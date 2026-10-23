@@ -1,6 +1,6 @@
 # 字体启动内存重构：源码审查与详细设计
 
-状态：**用户已于 2026-10-22 批准；F0/F1 后按用户要求暂停，生产切换尚未进行**。
+状态：**用户已于 2026-10-22 批准；2026-10-23 恢复 F2 生产接入，验证状态见实施记录**。
 审查工作区为 `/Volumes/App/worktrees/bb2b/Cell`，源码基线
 `8815d26b7998223a3bd21d9d0c7a54a20d3d7d02`（detached HEAD，开始时工作区干净）。
 本文记录源码审查、已批准设计与[施工方案](../development/font-memory-refactor-plan.md)。
@@ -305,6 +305,22 @@ AA／subpixel bin 和影响像素的 transform；量化值同时用于 key 和�
 hinted advance。度量所需 ink bounds 与 paint 必须使用同一 ppem/location/hint 策略。具体 hinting target
 按锁定 API 和 1×/2×画质在 F1 冻结，随后纳入 golden、缓存 key 和性能对照，不在测量时偷偷关闭。
 
+F2 的真实调用方回归补充一个显式兼容例外：内置 Inter `↺`（glyph 1882）在 ppem 26
+触发严格 hint 的 `InvalidCvtIndex`，同源独立 FreeType 2.14.3 DEFAULT 成功、PEDANTIC
+返回 Invalid_Reference。生产只对 typed CVT 索引错误进行同 glyph／来源／ppem／坐标的
+局部 unhinted 重试，测量和像素准备统一调用并单列计数；不是全局取消 hint。
+其它 HintingFailed、ExecutionBudget、Read、坏轮廓和路径／像素预算仍拒绝。
+不用 Skrifa 的 non-pedantic 分支整体吞掉 hint 错误；Skrifa vendor 只增加窄分类查询，
+不改其 VM／scaler 算法。新例外的源摘要、独立判据与图像保留在 F2，F1 冻结记录不回写。
+
+同轮畸形输入回归发现惰性 Glyf Reader 的数组读取失败可能被上层当成合法空 outline。
+EUI 在请求级别增加公开 Reader 的结构资格：contour／指令／点／component 完整、33 项
+祖先栈／32 深度、最多 `min(glyphs,4096)` 次出现及累计点工作预算，放在 Skrifa 递归准备前。
+合法 10 字节零 contour 的原最小 12 字节门槛由同版本 read-fonts 修正；快速读点在既有
+buffer 长度校验后对零点直接成功，避免读取末尾字节并越界写入空 flags。零点仍由原
+Skrifa 路径设置 phantom points 和执行指令，不用拒绝合法空 child 或尾部字节来换取
+坏数据门通过。该检查不是全字体扫描或完整 OpenType 验证器。
+
 **资源边界必须诚实：** Skrifa、Harfrust、Vello 均有内部准备／分配；像素准入不等于
 已限制 shaping 膨胀、复合 glyph、hinting 程序或 path 的临时成本。F1 核验各层递归与复杂度，并通过
 有超时子进程的畸形字体和高复杂 glyph 用例。测试完成不代表已经证明任意输入的硬实时边界。
@@ -362,6 +378,17 @@ metrics-only 内核返回 `Result`。正常 Scene 上下文把首个准备错误
 后必须用正式 context 重新资格检查；无字体作者结构验证 context 继续保持独立的既有作用域行为。
 公式区分内容语法错误与暂时字体／容量错误，后一类不得作为稳定公式布局结果缓存；恢复规则沿用
 原一次完整无输入候选，不因新的独立测量服务而绕过 Host。
+
+F2 回归明确了两个实施细节。第一，成功 fallback 若携带临时来源诊断，本次可以显示完整结果，
+但逻辑 LRU 及 TextInput／InputNumber／MathFormula 不得将其作为下一次 prepare 的长期
+查询缓存；同来源恢复后的新 prepare 应重新选择。文本控件还须保留当前已绘制 CPU 候选对应
+的命中／IME 几何，即使该候选使用 fallback。不可跨 prepare 复用不等于立即丢弃当前画面的
+编辑几何；下一次成功绘制再替换它，避免在旧保留网格上用新字体命中。第二，纯测量不会证明像素可准备，Scene 在非空闲内容输入派发前，需要对
+初始／外部变化或前一事务变脏的候选沿现有 `render_after_layout` 完成 CPU 准备并复查错误。
+成功沿现有 mesh cache 复用；失败在派发前走原 reject／retire，保留真实窗口 focus。
+这是 CPU 候选资格，不是 GPU present，也不是整个任意 Widget batch 的原子回滚协议。
+已经合法派发的输入若产生后续新字形失败，仍由原 Host 整候选失败与恢复处理，不能靠清掉
+输出动作冒称 Widget 未被触碰，也不能撤销 Project 已经确认成功的事实。
 
 ### 6.2 第一版预算提案
 

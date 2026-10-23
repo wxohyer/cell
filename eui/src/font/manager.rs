@@ -5,11 +5,14 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use super::backend::BackendFace;
+#[cfg(test)]
+use super::backend::BackendFace as Font;
 use super::{
-    cache::{FontCacheStats, ParsedFaceCache},
+    cache::{BackendCacheStats, BackendFaceCache, FontCacheStats},
     data::{FaceBytes, FaceData},
 };
-use fontdue::Font;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{FontId, FontLoadError};
 
@@ -233,6 +236,9 @@ impl FontDatabase {
         bytes: &[u8],
         collection_index: u32,
     ) -> Result<Arc<FaceData>, FontLoadError> {
+        if bytes.len() > super::backend::BackendLimits::default().source_bytes {
+            return Err(FontLoadError::AtlasCapacity);
+        }
         // Registration, not frame execution. Compare exact immutable bytes to reuse aliases and
         // styles of the same face without relying on a lossy hash or a family-name cache key.
         if let Some(face) = self
@@ -275,7 +281,14 @@ pub struct FontManager {
     built_in: Option<FontId>,
     system_fonts_registered: bool,
     defaults: [FontFamilyList; 5],
-    cache: Arc<ParsedFaceCache>,
+    cache: Arc<BackendFaceCache>,
+}
+
+impl Drop for FontManager {
+    fn drop(&mut self) {
+        self.database.faces.clear();
+        self.cache.retire_idle();
+    }
 }
 
 impl FontManager {
@@ -357,7 +370,7 @@ impl FontManager {
             monospace: Vec::new(),
             built_in: None,
             system_fonts_registered: false,
-            cache: ParsedFaceCache::shared(),
+            cache: BackendFaceCache::shared(),
             defaults: std::array::from_fn(|index| {
                 if index == FontRole::Monospace as usize || index == FontRole::Code as usize {
                     FontFamilyList::monospace()
@@ -399,9 +412,10 @@ impl FontManager {
         weight: FontWeight,
         style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
+        let _retirement = self.backend_scope();
         let data = self.database.application_data(bytes, 0)?;
-        // Explicit application registration retains its synchronous fontdue validation/error
-        // contract. Builtin/system catalog registration deliberately does not expand outlines.
+        // Explicit registration validates essential tables and scalable outline format now.
+        // Shaper data, hinting instances and individual outlines remain lazy.
         self.cache.acquire(&data)?;
         self.database.register_data(
             family.into(),
@@ -418,6 +432,7 @@ impl FontManager {
         bytes: &[u8],
         collection_index: u32,
     ) -> Result<FontId, FontLoadError> {
+        let _retirement = self.backend_scope();
         let data = self.database.application_data(bytes, collection_index)?;
         self.cache.acquire(&data)?;
         self.database.register_data(
@@ -484,7 +499,7 @@ impl FontManager {
                 return self.resolution_for(Some(id), !requested_ids.contains(&id));
             }
         }
-        self.resolution_for(self.built_in, true)
+        self.resolution_for(None, true)
     }
 
     pub(crate) fn resolve_chain(&self, request: &FontRequest) -> Vec<FontId> {
@@ -545,25 +560,52 @@ impl FontManager {
         ids
     }
 
-    /// Checks actual cmap coverage without preparing outlines or accepting replacement glyphs.
-    pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
-        let mut remaining: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
-        for id in self.resolve_chain(request) {
+    /// Cmap validation keeps missing content separate from an unavailable source.
+    pub(crate) fn try_formula_text_supported(
+        &self,
+        text: &str,
+        request: &FontRequest,
+    ) -> Result<bool, FontLoadError> {
+        if text.len() > super::backend::BackendLimits::default().text_bytes {
+            return Err(FontLoadError::AtlasCapacity);
+        }
+        let mut remaining: Vec<&str> = text
+            .graphemes(true)
+            .filter(|g| !g.chars().all(char::is_control))
+            .collect();
+        if remaining.is_empty() {
+            return Ok(true);
+        }
+        let mut source_error = None;
+        let chain = self.resolve_chain(request);
+        if chain.len() > super::backend::BackendLimits::default().faces {
+            return Err(FontLoadError::AtlasCapacity);
+        }
+        for id in chain {
             let Some(data) = self.database.data(id) else {
                 continue;
             };
-            if let Ok(covered) = data.covered(&remaining) {
-                remaining = remaining
-                    .into_iter()
-                    .zip(covered)
-                    .filter_map(|(c, present)| (!present).then_some(c))
-                    .collect();
-                if remaining.is_empty() {
-                    return true;
+            match data.covered_clusters(&remaining) {
+                Ok(covered) => {
+                    remaining = remaining
+                        .into_iter()
+                        .zip(covered)
+                        .filter_map(|(c, present)| (!present).then_some(c))
+                        .collect();
+                    if remaining.is_empty() {
+                        return Ok(true);
+                    }
                 }
+                Err(error) => source_error = Some(error),
             }
         }
-        remaining.is_empty()
+        if remaining.is_empty() {
+            Ok(true)
+        } else if let Some(error) = source_error {
+            Err(error)
+        } else {
+            Ok(false)
+        }
     }
 
     pub(crate) fn chain_with_primary(&self, primary: FontId) -> Vec<FontId> {
@@ -573,26 +615,55 @@ impl FontManager {
         result
     }
 
-    pub(crate) fn font(&self, id: FontId) -> Result<Arc<Font>, FontLoadError> {
+    pub(super) fn backend_face(&self, id: FontId) -> Result<Arc<BackendFace>, FontLoadError> {
         let source = self.database.data(id).ok_or(FontLoadError::Invalid(
             "font identity is not registered in this atlas",
         ))?;
-        self.cache.acquire(source)
+        self.cache.acquire_candidate(source)
     }
-
+    pub(super) fn backend_scope(&self) -> super::cache::BackendCacheScope {
+        self.cache.scope()
+    }
+    pub(super) fn matches_source(&self, id: FontId, key: uuid::Uuid, index: u32) -> bool {
+        self.database
+            .data(id)
+            .is_some_and(|source| source.key == key && source.collection_index == index)
+    }
+    pub(super) fn source_identity(&self, id: FontId) -> Option<uuid::Uuid> {
+        self.database.data(id).map(|source| source.key)
+    }
     #[cfg(test)]
     pub(super) fn candidate_source(&self, id: FontId) -> Result<Arc<FaceData>, FontLoadError> {
         self.database
             .data(id)
             .cloned()
-            .ok_or(FontLoadError::Invalid(
-                "font identity is not registered in this atlas",
-            ))
+            .ok_or(FontLoadError::Invalid("font identity is not registered"))
     }
 
-    /// Process-wide parsed-outline cache only; the counts exclude glyph atlas and layout bytes.
+    /// Legacy Fontdue diagnostics. The retired backend counters remain zero.
+    /// Use backend_cache_stats for active metadata/shaper/hint/outline/raster costs.
     pub fn parsed_font_cache_stats(&self) -> FontCacheStats {
         self.cache.stats()
+    }
+
+    pub fn backend_name(&self) -> &'static str {
+        "skrifa-harfrust-vello-cpu"
+    }
+    pub fn trim_unused_backend_faces(&self) -> usize {
+        self.cache.trim_unused()
+    }
+
+    pub fn backend_cache_stats(&self) -> BackendCacheStats {
+        self.cache.backend_stats()
+    }
+    pub(crate) fn touch_backend_faces(&self, ids: impl IntoIterator<Item = FontId>) {
+        self.cache.touch(
+            ids.into_iter()
+                .filter_map(|id| self.database.data(id).map(|data| data.key)),
+        );
+    }
+    pub(crate) fn retire_idle_backend_faces(&self) {
+        self.cache.retire_idle();
     }
 
     /// Explicit idle/pressure action. It never removes a catalog identity or caller-held Arc.
@@ -602,9 +673,38 @@ impl FontManager {
 
     #[cfg(test)]
     pub(super) fn isolate_parsed_cache(&mut self) {
-        self.cache = ParsedFaceCache::isolated();
+        self.cache = BackendFaceCache::isolated();
+        // Backend owners are shared by immutable source identity, independently of the
+        // metadata-cache instance. Give counter-sensitive tests their own identities while
+        // preserving aliases, bytes and the platform adapter (no font byte copies).
+        let mut identities = std::collections::HashMap::new();
+        for face in &mut self.database.faces {
+            let data = identities.entry(face.data.key).or_insert_with(|| {
+                let bytes = match &face.data.bytes {
+                    FaceBytes::Static(bytes) => FaceBytes::Static(bytes),
+                    FaceBytes::Application(bytes) => FaceBytes::Application(bytes.clone()),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    FaceBytes::System {
+                        database,
+                        id,
+                        stamp,
+                    } => FaceBytes::System {
+                        database: database.clone(),
+                        id: *id,
+                        stamp: stamp.clone(),
+                    },
+                };
+                Arc::new(FaceData {
+                    key: uuid::Uuid::new_v4(),
+                    collection_index: face.data.collection_index,
+                    bytes,
+                })
+            });
+            face.data = data.clone();
+        }
     }
 
+    #[cfg(test)]
     pub(super) fn prepare_text(
         &self,
         text: &str,
@@ -667,7 +767,7 @@ impl FontManager {
             ids.dedup();
             let mut fonts = Vec::new();
             for id in &ids {
-                match self.font(*id) {
+                match self.backend_face(*id) {
                     Ok(font) => fonts.push(font),
                     Err(error) => {
                         invalid.push(*id);
@@ -749,6 +849,77 @@ impl Default for FontManager {
     }
 }
 
+/// Native source-adapter regression fixture. Test runners place TMPDIR under their
+/// generated-artifact root; bytes are unchanged bundled fonts and no catalog is replaced.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) struct FontSourceRecoveryFixture {
+    pub manager: FontManager,
+    pub primary: FontId,
+    pub fallback: FontId,
+    pub primary_source: uuid::Uuid,
+    directory: std::path::PathBuf,
+    path: std::path::PathBuf,
+    hidden: std::path::PathBuf,
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl FontSourceRecoveryFixture {
+    pub(crate) fn new(label: &str) -> Self {
+        let directory =
+            std::env::temp_dir().join(format!("cell-font-source-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("primary.ttf");
+        let hidden = directory.join("primary-unavailable.ttf");
+        std::fs::write(&path, MONOSPACE_REGULAR_FONT).unwrap();
+        let mut database = fontdb::Database::new();
+        database.load_font_file(&path).unwrap();
+        let id = database.faces().next().unwrap().id;
+        let mut manager = FontManager::empty();
+        manager.cache = BackendFaceCache::isolated();
+        let primary = manager
+            .register_system_face(
+                "Transient Mono",
+                Arc::new(database),
+                id,
+                FontWeight::REGULAR,
+                FontStyle::Normal,
+            )
+            .unwrap();
+        let fallback = manager
+            .register_font("Stable Inter", UI_REGULAR_FONT)
+            .unwrap();
+        manager.set_default_family(FontRole::Ui, Self::families());
+        let primary_source = manager.source_identity(primary).unwrap();
+        let _ = label; // A descriptive test label is accepted without becoming a filesystem path.
+        Self {
+            manager,
+            primary,
+            fallback,
+            primary_source,
+            directory,
+            path,
+            hidden,
+        }
+    }
+    pub(crate) fn families() -> FontFamilyList {
+        FontFamilyList::new([
+            FontFamily::named("Transient Mono"),
+            FontFamily::named("Stable Inter"),
+        ])
+    }
+    pub(crate) fn hide(&self) {
+        std::fs::rename(&self.path, &self.hidden).unwrap();
+    }
+    pub(crate) fn restore(&self) {
+        std::fs::rename(&self.hidden, &self.path).unwrap();
+    }
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Drop for FontSourceRecoveryFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
 fn face_rank(face: &FontFace, request: &FontRequest) -> (FontSourceKind, u8, u16) {
     (
         face.source,
@@ -789,11 +960,13 @@ fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
         .clone()
 }
 
+#[cfg(test)]
 pub(super) struct PreparedFonts {
     pub ids: Vec<FontId>,
     pub fonts: Vec<Arc<Font>>,
     pub selected: std::collections::HashMap<char, FontId>,
 }
+#[cfg(test)]
 impl PreparedFonts {
     pub fn dense_index(&self, character: char) -> usize {
         self.ids
@@ -811,10 +984,160 @@ pub(super) fn test_font_bytes() -> &'static [u8] {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn same_source_rename_recovery_retries_same_text_instead_of_retaining_fallback_layout() {
+        let fixture = FontSourceRecoveryFixture::new("logical-cache-source-recovery");
+        let mut atlas = super::super::FontAtlas::with_manager(fixture.manager.clone());
+        let stamp = atlas.measurement_stamp();
+        fixture.hide();
+        let fallback = atlas
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                super::super::TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert!(!fallback.is_reusable());
+        assert!(!fallback.source_diagnostics.is_empty());
+        assert!(
+            fallback
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.key.font_id == fixture.fallback.0)
+        );
+        assert_eq!(atlas.text_layout_cache_stats().2, 0);
+        fixture.restore();
+        assert_eq!(
+            atlas.font_manager().source_identity(fixture.primary),
+            Some(fixture.primary_source)
+        );
+        assert_eq!(atlas.measurement_stamp(), stamp);
+        let recovered = atlas
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                super::super::TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert!(recovered.is_reusable());
+        assert!(recovered.source_diagnostics.is_empty());
+        assert!(
+            recovered
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.key.source == fixture.primary_source)
+        );
+        assert_ne!(recovered.bounds.width(), fallback.bounds.width());
+        let repeated = atlas
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                super::super::TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&recovered, &repeated));
+        assert_eq!(atlas.glyph_rasterizations(), 0);
+        assert_eq!(atlas.last_error(), None);
+    }
+
+    #[test]
+    fn unused_over_budget_fallback_stays_lazy_but_a_required_source_budget_is_not_swallowed() {
+        let limits = super::super::backend::BackendLimits::default();
+        let mut bytes = vec![0; limits.source_bytes + 1];
+        bytes[..UI_REGULAR_FONT.len()].copy_from_slice(UI_REGULAR_FONT);
+        // A platform catalog can reference a valid large collection without expanding it.
+        // Padding gives a deterministic, bounded stand-in without a machine-specific font.
+        let source = FaceData::new(FaceBytes::Application(Arc::from(bytes)), 0).unwrap();
+        let mut manager = FontManager::new();
+        manager.cache = BackendFaceCache::isolated();
+        let oversized_id = manager
+            .database
+            .register_data(
+                "Oversized".into(),
+                FontSourceKind::System,
+                source.clone(),
+                FontWeight::REGULAR,
+                FontStyle::Normal,
+            )
+            .unwrap();
+        // This is the eager preflight used by the paused candidate: it fails before layout
+        // can discover that the primary already covers the text.
+        assert!(matches!(
+            manager.cache.acquire(&source),
+            Err(FontLoadError::AtlasCapacity)
+        ));
+        let request = FontRequest::families(FontFamilyList::new([
+            FontFamily::named(UI_FAMILY),
+            FontFamily::named("Oversized"),
+        ]));
+        let mut atlas = super::super::FontAtlas::with_manager(manager);
+        let version = atlas.texture_version();
+        let measured = atlas
+            .try_measure_text_with_request_and_options(
+                "Latin ABC",
+                18.0,
+                super::super::TextLayoutOptions::default(),
+                &request,
+            )
+            .unwrap();
+        assert!(measured.bounds.width() > 0.0);
+        assert!(
+            measured
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.key.source != source.key)
+        );
+        assert_eq!(
+            atlas
+                .font_manager()
+                .backend_face(oversized_id)
+                .unwrap()
+                .stats()
+                .source_accesses,
+            0
+        );
+        let required = FontRequest::families(FontFamilyList::new([FontFamily::named("Oversized")]));
+        assert_eq!(
+            atlas
+                .try_measure_text_with_request_and_options(
+                    "Latin ABC",
+                    18.0,
+                    super::super::TextLayoutOptions::default(),
+                    &required
+                )
+                .unwrap_err(),
+            FontLoadError::AtlasCapacity
+        );
+        assert_eq!(atlas.take_error(), Some(FontLoadError::AtlasCapacity));
+        assert_eq!(atlas.texture_version(), version);
+        assert_eq!(atlas.glyph_rasterizations(), 0);
+    }
+
+    #[test]
+    fn register_only_manager_drop_releases_its_application_bytes_without_a_layout() {
+        let cache = BackendFaceCache::isolated();
+        for _ in 0..20 {
+            let weak = {
+                let mut manager = FontManager::empty();
+                manager.cache = cache.clone();
+                let id = manager
+                    .register_font("Application", UI_REGULAR_FONT)
+                    .unwrap();
+                Arc::downgrade(&manager.candidate_source(id).unwrap())
+            };
+            assert!(weak.upgrade().is_none());
+            assert_eq!(cache.backend_stats().metadata_faces, 0);
+        }
+    }
+
     #[test]
     fn default_catalog_and_cjk_coverage_do_not_expand_any_outlines() {
         let mut manager = FontManager::new();
-        manager.cache = ParsedFaceCache::isolated();
+        manager.cache = BackendFaceCache::isolated();
         assert_eq!(manager.database().len(), 7);
         assert_eq!(
             manager
@@ -827,7 +1150,7 @@ mod tests {
             .prepare_text("Latin 123", &manager.resolve_chain(&FontRequest::default()))
             .unwrap();
         assert_eq!(prepared.fonts.len(), 1);
-        assert_eq!(manager.parsed_font_cache_stats().parses, 1);
+        assert_eq!(manager.backend_cache_stats().metadata_builds, 1);
         assert_ne!(Some(prepared.ids[0]), manager.built_in);
     }
 
@@ -887,7 +1210,7 @@ mod tests {
     #[test]
     fn clone_keeps_local_registry_but_shares_selected_parsed_face() {
         let mut manager = FontManager::new();
-        manager.cache = ParsedFaceCache::isolated();
+        manager.cache = BackendFaceCache::isolated();
         let original = manager
             .prepare_text("abc", &manager.resolve_chain(&FontRequest::default()))
             .unwrap();
@@ -903,13 +1226,13 @@ mod tests {
             .prepare_text("abc", &cloned.resolve_chain(&request))
             .unwrap();
         assert!(Arc::ptr_eq(&original.fonts[0], &clone_prepared.fonts[0]));
-        assert_eq!(manager.parsed_font_cache_stats().parses, 1);
+        assert_eq!(manager.backend_cache_stats().metadata_builds, 1);
     }
 
     #[test]
     fn dense_layout_indices_are_not_stable_font_ids() {
         let mut manager = FontManager::empty();
-        manager.cache = ParsedFaceCache::isolated();
+        manager.cache = BackendFaceCache::isolated();
         manager.register_font("First", UI_REGULAR_FONT).unwrap();
         let last = manager.register_font("Last", UI_SEMIBOLD_FONT).unwrap();
         let prepared = manager.prepare_text("A", &[last]).unwrap();
@@ -918,11 +1241,17 @@ mod tests {
         assert_eq!(prepared.dense_index('A'), 0);
         assert!(Arc::ptr_eq(
             &prepared.fonts[0],
-            &manager.font(last).unwrap()
+            &manager.backend_face(last).unwrap()
         ));
         drop(prepared);
         manager.trim_unused_parsed_fonts();
-        assert!(manager.font(last).unwrap().has_glyph('A'));
+        assert!(
+            manager
+                .backend_face(last)
+                .unwrap()
+                .covers("A", super::super::backend::BackendLimits::default())
+                .unwrap()
+        );
         assert_eq!(
             manager
                 .resolve_font(&FontRequest::families(FontFamilyList::new([
@@ -934,18 +1263,19 @@ mod tests {
     }
 
     #[test]
-    fn coverage_agrees_with_fontdue_without_compiling_unused_faces() {
+    fn fixed_latin_coverage_keeps_cjk_and_missing_scalars_out_of_the_primary_face() {
         let source = bundled_source(Bundled::UiRegular).unwrap();
         let samples = ['A', 'z', 'é', '中', '\u{0301}', '🦀', '\u{10ffff}'];
-        let coverage = source.covered(&samples).unwrap();
-        let font = fontdue::Font::from_bytes(UI_REGULAR_FONT, Default::default()).unwrap();
-        assert_eq!(coverage, samples.map(|character| font.has_glyph(character)));
+        assert_eq!(
+            source.covered(&samples).unwrap(),
+            [true, true, true, false, true, false, false]
+        );
     }
 
     #[test]
     fn unavailable_first_face_reaches_valid_fallback_without_reusing_ids() {
         let mut manager = FontManager::empty();
-        manager.cache = ParsedFaceCache::isolated();
+        manager.cache = BackendFaceCache::isolated();
         let broken = manager
             .database
             .register_data(
@@ -985,6 +1315,15 @@ mod tests {
         let resolution = manager.resolve_fallback(&request, '中');
         assert_eq!(resolution.status, FontResolutionStatus::BuiltInFallback);
         assert_eq!(resolution.source, Some(FontSourceKind::BuiltIn));
+    }
+
+    #[test]
+    fn missing_scalar_resolution_reports_unresolved_instead_of_claiming_builtin_coverage() {
+        let manager = FontManager::new();
+        let resolution = manager.resolve_fallback(&FontRequest::default(), '\u{10ffff}');
+        assert_eq!(resolution.status, FontResolutionStatus::Unresolved);
+        assert_eq!(resolution.font, None);
+        assert_eq!(resolution.source, None);
     }
 
     #[test]

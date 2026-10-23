@@ -64,7 +64,7 @@ impl Config {
         while let Some(key) = args.next() {
             if key == "--help" || key == "-h" {
                 println!(
-                    "font_memory_probe: frozen F0, public EUI APIs, CPU only\n\
+                    "font_memory_probe: public EUI APIs, CPU only (preserve frozen F0 binary/report separately)\n\
 --scenario empty|directory|register|measure|layout|ladder|lifecycle [layout]\n\
 --fonts bundled|platform [bundled] --corpus latin|cjk|mixed|shaping|grapheme|math [mixed]\n\
 --role ui|mono|math [ui] --weight regular|semibold [regular] --style normal|italic [normal]\n\
@@ -77,7 +77,7 @@ impl Config {
 --output PATH (new complete JSON) --atlas-png PATH (new first atlas R8 PNG); parents must exist\n\
 stdout is JSONL: START, stages, READY, DONE; errors emit ERROR and exit nonzero.\n\
 measure holds without requesting further layout/geometry. layout and ladder measure, layout, CPU paint, repeat.\n\
-Styled measurement uses public try_layout.bounds because the measure API has no style request.\n\
+Styled measurement uses the public pure measurement API.\n\
 P0 holds only an empty manager; P1 holds a directory; neither constructs a pixel atlas.\n\
 --fonts platform scans via register_system_fonts; bundled is deterministic across Native/Web.\n\
 No source commit or font SHA is inferred; capture these in the external sample manifest."
@@ -251,8 +251,11 @@ No source commit or font SHA is inferred; capture these in the external sample m
             "repeat":self.repeat,"cycles":self.cycles,"atlases":self.atlases,
             "hold_seconds":self.hold_seconds,"cycle_hold_ms":self.cycle_hold_ms,
             "font_file":self.font_file,"face":self.face,"output":self.output,"atlas_png":self.atlas_png,
-            "shaping":{"backend":"fontdue 0.8 legacy character layout","features":null,"language":null,
-                "direction":"legacy LTR","script":null,"variation":[],"hinting":"legacy fontdue defaults"}})
+            "shaping":{"backend":"skrifa-harfrust-vello-cpu","features":null,"language":null,
+                "direction":"LTR","script":null,"variation":[],"backend_configuration":2,
+                "hinting":"strict-first; typed InvalidCvtIndex retries only that glyph unhinted",
+                "hint_target":{"kind":"smooth","mode":"normal","symmetric_rendering":false,
+                    "preserve_linear_metrics":true,"raster_output":"R8 grayscale"}}})
     }
 }
 fn number<T: std::str::FromStr>(key: &str, value: &str) -> ProbeResult<T> {
@@ -303,6 +306,7 @@ pub fn hold(ms: u64) {
 }
 pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
     let p = manager.parsed_font_cache_stats();
+    let backend = manager.backend_cache_stats();
     let atlas=atlas.map(|a| {
         let v=a.texture_version();let limits=a.limits();
         let (hits,misses,entries)=a.text_layout_cache_stats();
@@ -314,7 +318,15 @@ pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
             "limits":{"max_dimension":limits.max_dimension,"max_bytes":limits.max_bytes,"max_glyphs":limits.max_glyphs},
             "layout_cache":{"hits":hits,"misses":misses,"entries":entries,"estimated_bytes":bytes,"glyphs":glyphs}})
     });
-    json!({"registered_faces":manager.database().len(),"parsed_faces":{"ready":p.ready_faces,
+    json!({"registered_faces":manager.database().len(),"backend_name":manager.backend_name(),
+        "backend_cache":{"metadata_faces":backend.metadata_faces,"metadata_builds":backend.metadata_builds,
+            "hits":backend.hits,"failures":backend.failures,"evictions":backend.evictions,
+            "source_accesses":backend.source_accesses,"shaper_builds":backend.shaper_builds,
+            "style_builds":backend.style_builds,"hint_builds":backend.hint_builds,
+            "hint_compatibility_retries":backend.hint_compatibility_retries,
+            "outline_draws":backend.outline_draws,"rasterizations":backend.rasterizations,
+            "draw_scratch_peak":backend.draw_scratch_peak,"rgba_peak":backend.rgba_peak,"path_peak":backend.path_peak},
+        "parsed_faces_retired":true,"parsed_faces":{"ready":p.ready_faces,
         "inflight":p.inflight,"hits":p.hits,"parses":p.parses,"failures":p.failures,
         "evictions":p.evictions,"parse_microseconds":p.parse_microseconds},"atlas":atlas})
 }

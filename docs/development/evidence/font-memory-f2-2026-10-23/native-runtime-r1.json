@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "scope": "F2 actual Native smoke and QA author/save/reopen/publish/runtime, not full F4",
+  "artifact_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22",
+  "raw_receipt": "f2/native-validation-r1/native-validation-receipt.json",
+  "raw_receipt_sha256": "afc23bb7c842fc441a92a62741abe2524cbabb29db3447bab231ae5958758695",
+  "root_review_sha256": "9b3e5f7a26a3f206c933f150164a3fe55c30a54eab2255a2d2153a3d4734200c",
+  "source_head": "e31257a2e42ac15bedfebd822777cdfec3433842",
+  "font_source_manifest_sha256": "e30287a90944e008508a55656bef2c1b5d775b2560a49d81a8d2ade63a0a4c59",
+  "apps": [
+    {
+      "bundle_id": "dev.cell.font-f2.showcase.20261023",
+      "signed_main_sha256": "2adb6148d8797de54e176217c279d27c895957208dd8780dc5e136a225f7ceb0",
+      "helper_sha256": null,
+      "signature_verified": true
+    },
+    {
+      "bundle_id": "dev.cell.font-f2.editor.20261023",
+      "signed_main_sha256": "ad813a8e8cf2f9bc287a58cff062e66cdb800a1bae80427a04dc654a68a9ebe4",
+      "helper_sha256": "9e1da40044736b8673e6fe31535d49f6a55e757eafe602d7684d39135d78019b",
+      "signature_verified": true
+    },
+    {
+      "bundle_id": "dev.cell.font-f2.player.20261023",
+      "signed_main_sha256": "8be9df02182fd175a5ec6c186460386d7ea18be3337ff81b7b1493f4b5e94d79",
+      "helper_sha256": "9e1da40044736b8673e6fe31535d49f6a55e757eafe602d7684d39135d78019b",
+      "signature_verified": true
+    }
+  ],
+  "showcase": {
+    "bundle_id": "dev.cell.font-f2.showcase.20261023",
+    "actual_initial_pid": 71207,
+    "actual_initial_window_id": 1449,
+    "first_subprocess_pid71178_was_not_the_controlled_window": "CUA exactpath launched/bound actualPID71207; screenshot and CGWindow records identify controlled process",
+    "system_font_display": "PingFang SC / System",
+    "observed": [
+      "Native initial overview and reopened overview readable including U25A6/U25A4/U25A5",
+      "quadratic fraction/root/subscripts/superscripts displayed",
+      "ASCII whole-string and per-character y=x^2+2x+1 preview updated",
+      "Left/ShiftLeft/Backspace and replacement changed text as expected",
+      "Light theme changed actual drawing",
+      "mixed CJK paste, exact CJK selection, delete and replacement succeeded",
+      "normal CmdQ and exactbundle reopen successful"
+    ],
+    "limitations": [
+      "typeText CJK did not deliver characters; supported paste succeeded; no claim about true IME",
+      "Native DPR switch not exercised; scale100percent displayed; screenshot device pixels are not a DPR-switch test",
+      "not exhaustive multiline wrap/fractional caret pixel oracle"
+    ]
+  },
+  "editor": {
+    "qa_project": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/native-validation-r1/MinimalUI-native.cell",
+    "project_id": "project:01a14ee3-be14-7ea2-ad06-6d6d4ffbb47d",
+    "source_saved_pr": 8,
+    "new_saved_pr_from_actual_cli_report": 10,
+    "author_text": "F2 Native 字体保存重开 2026",
+    "method": "actual native Label property paste+Return through existing editor; Save UI; CmdQ; reopen sameQA and asset; no author JSON edits",
+    "observed_clean_and_reopened_text": true,
+    "raw_author_command_transaction_count_not_instrumented": true
+  },
+  "publication": {
+    "build": {
+      "report": {
+        "cellapp_bytes": 2536,
+        "chunks": 1,
+        "compiler_fingerprint": "blob:5686603423c2772776663206eaa81cf21b76b9d90cacbf4f7df2b67174c31993",
+        "content_id": "blob:cfb038672d69b20adcca766945ef6f5098fa811085ac451f15f04de6516a5a5c",
+        "creates_execution_approval": false,
+        "frozen_fingerprint": "blob:ec87251d62162334f782ae8f5785dd8de410da95ea7ce697eede2148a2316c6c",
+        "project": "project:01a14ee3-be14-7ea2-ad06-6d6d4ffbb47d",
+        "project_revision": 10,
+        "resources": 1,
+        "schema_id": "cell.runtime_publication_report",
+        "schema_version": 1,
+        "target_profile": "native.raster"
+      },
+      "status": "completed"
+    },
+    "delivery": {
+      "receipt": {
+        "bytes": 2536,
+        "delivered": true,
+        "output": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/native-validation-r1/edited-native.cellapp",
+        "sha256": "blob:983011991cea98c17242cd154305725a64b11d731800d48404bb30d92a7df5ca"
+      },
+      "status": "completed"
+    },
+    "retry_safe": false,
+    "source_policy": "saved_published",
+    "status": "completed"
+  },
+  "player": {
+    "bundle_id": "dev.cell.font-f2.player.20261023",
+    "pid": 72073,
+    "package": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/native-validation-r1/edited-native.cellapp",
+    "package_sha256": "983011991cea98c17242cd154305725a64b11d731800d48404bb30d92a7df5ca",
+    "runtime_log_confirms_loaded_content": true,
+    "observed": [
+      "actual window shows same newly saved author Label",
+      "ASCII input and cursor/selection/delete/replacement succeeded",
+      "mixedCJK paste visible, exactChinese selection then replace produced Player QA Abc 123",
+      "button click retained normal window"
+    ],
+    "not_only_verify": true
+  },
+  "screenshots": [
+    {
+      "path": "f2/native-validation-r1/editor-reopened.png",
+      "bytes": 839409,
+      "sha256": "27960a0bf221ac1dd72da4e19615ce02c5c7cd449654ce869879c070f773c662",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/editor-saved.png",
+      "bytes": 1081898,
+      "sha256": "d51e1672c934732880adf8182fc244d9212bb1753223f1827530aa787dbe7279",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/player-edited-package-input.png",
+      "bytes": 528962,
+      "sha256": "7fb97724dbb34be23d42fc0eda378d1c1323e9d177cd81cb19fae7b48cdd17a6",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/showcase-formula-edited.png",
+      "bytes": 1288190,
+      "sha256": "a6c1cbb4dc304e7c1836466a3002159e0a1888c8e84e10d8d179367be7a402ca",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/showcase-formula-light.png",
+      "bytes": 1306385,
+      "sha256": "1b3218cc3e1a6aa1f939199acaa6fa5da3cf0343616ecb681418b6850378a6cc",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/showcase-mixed-selection.png",
+      "bytes": 1307574,
+      "sha256": "133cffbbd0643d03020803dd6daefd96deb78e2c6d03acd31850ad7f5bd080b8",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    },
+    {
+      "path": "f2/native-validation-r1/showcase-reopen-overview.png",
+      "bytes": 1027037,
+      "sha256": "d908d6f23d58a2df74a05e4b9dbeb0c1865f8acde84d5278c2978282006a2994",
+      "capture": "screencapture exact CGWindowID; subsequently view_image inspected"
+    }
+  ],
+  "root_viewed_all_seven_images": true,
+  "owned_apps_normally_closed": true,
+  "original_publish_source_unchanged": true,
+  "remaining_unverified": [
+    "real IME marked/preedit/candidate/commit",
+    "Native DPR/display migration",
+    "F4 final delivery package and EngineLesson full authoring/runtime",
+    "audio heard validation",
+    "startup or input P95",
+    "GUI font fault/recovery fixture beyond earlier automated failure gates"
+  ],
+  "author_command_transaction_count_not_instrumented": true,
+  "timing_policy": "tool roundtrip seconds are not product startup or input metrics"
+}

@@ -5,6 +5,12 @@
 > 本文按当前讨论的轻量自实现方向设计：支持明确的 LaTeX 数学子集，复用 EUI 字体、布局、
 > 绘制和声明式入口。本文中的新增类型、方法、标签和参数均为拟议接口。
 
+2026-10-23 字体后端迁移说明：下文“设计时的代码基线”与“需要补充的字体接口”保留
+`a2a39b07` 时的 Fontdue／未保留 baseline 描述，属于设计输入。当前生产候选已改为
+Skrifa／Harfrust／Vello CPU，公式 atom 使用共享 `MeasuredText`，保留真实 line metrics，
+纯测量不准备像素；首次 paint 通过同一结果补 pixels。当前支持边界见[字体系统](fonts.md)，
+本次候选是否通过门禁以[字体重构实施记录](../../docs/development/font-memory-refactor-progress.md)为准。
+
 ## 目标与范围
 
 新增基础展示控件 `MathFormula`，用于教学页面中的函数表达式、分式、根式、上下标、

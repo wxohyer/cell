@@ -4,8 +4,8 @@
 与 [F0–F4 施工方案](font-memory-refactor-plan.md)。主代理整合，编码子代理为 GPT-6.1 Sol high，
 独立测试子代理为 GPT-6.1 sol low；每阶段测试、实际运行与文档完成后独立提交。
 
-用户随后要求“收尾，休息一下”。本轮完成 F1 阶段提交后暂停；F2 仅有任务目录候选，
-未整合、未构建、未验收，不继续自动推进 F2–F4。
+用户于 2026-10-22 要求“收尾，休息一下”，F1 提交后暂停；2026-10-23 明确要求继续工作，
+现恢复 F2 生产接入，继续原已批准的 F2–F4 分阶段验证与提交。
 
 ## 基线与生成物
 
@@ -20,10 +20,10 @@
 | 阶段 | 当前状态 | 提交与证据 |
 | --- | --- | --- |
 | F0 当前基线与冻结语料 | 完成，`988b72b7` | 66 项回归通过、120 个独立进程、Native Showcase 实际输入／公式／重开；下文单列边界 |
-| F1 三库后端与 shaping 候选 | 本阶段限定范围验收完成 | 仅 cfg(test) 候选与 dev 依赖；生产仍为原 Fontdue；下文列执行与限制 |
-| F2 测量分离与生产接入 | 暂停，未整合 | 三组 staging 候选保留；恢复后先核审计修复，再整合验证 |
-| F3 工作集与失败生命周期 | 未开始 | 等待 F2 |
-| F4 完整应用与平台验收 | 未开始 | 等待 F3 |
+| F1 三库后端与 shaping 候选 | 完成，`e31257a2` | 本阶段仅 cfg(test) 候选；下文列执行与限制 |
+| F2 测量分离与生产接入 | 功能交付完成，性能退出门待 F3 | EUI921、调用方440、Editor字体5项通过；Native保存重开／发布／Player／已确认作者字体故障保存恢复已验；固定热路径门仍失败 |
+| F3 工作集与失败生命周期 | 待正式整合 | 后续继续原≤1.10热路径门及未确认Draft／生命周期，不把F2收益当最终验收 |
+| F4 完整应用与平台验收 | 待最终候选 | 完整课件与最终Native/Web门独立执行 |
 
 ## F0 环境检查
 
@@ -159,7 +159,7 @@ pipeline 与 oracle 证据。前 50 样本不冒认最终 binary 的数据；格
 没有可执行逻辑变化；[前后摘要](evidence/font-memory-f1-2026-10-22/closing-whitespace.json)
 连接测试时的 vendor 源码与最终提交。未为这两处空白重复运行性能矩阵。
 
-## 暂停与恢复入口
+## 2026-10-22 暂停检查点
 
 目前应用生产路径仍使用 Fontdue，F1 三库代码仅供测试候选，不把本阶段提交冒称已降低正式程序占用。
 F2 候选分别保存在任务根的 `f2-core-staging/`、`f2-text-staging/`、`f2-formula-staging/`，
@@ -172,3 +172,386 @@ F2 候选分别保存在任务根的 `f2-core-staging/`、`f2-text-staging/`、`
 旧 TextLayout 的完整 source/face 身份、瞬态错误负缓存恢复，以及 Renderer paint scope 的同服务接线。
 按各目录最新 HANDOFF 区分已写修订和未完成回归，独立复核后再整合。F1 的后端、布局和测试最终源码
 应作为 F2 基础，不用旧 staging 副本覆盖。继续由 GPT-6.1 Sol high 编码、low 独立验证，逐阶段提交。
+
+## 2026-10-23 F2 恢复
+
+恢复起点为 `e31257a2`，分支和工作区均与暂停记录一致，开始时没有未提交修改。
+当日预检 `f2/environment.json`：Rust/Cargo 1.99.0、Native/wasm 目标、locked metadata 通过，
+954 个跟踪 LFS 资源全部实体化。原 F0/F1 冻结二进制和 oracle 摘要保持原值。
+
+三库从测试依赖移入 EUI 正式依赖，移除唯一的 Fontdue／ttf-parser 0.20 直接入口；
+定向离线解析锁文件，不升级其它工作区依赖。文本和公式代理仅在核对原文件摘要后整合各自文件，
+核心代理补齐 Renderer custom-font/DPR/export 回归并复核暂停时四项修复。
+此处记录整合过程，不表示生产候选已通过编译、运行、视觉或性能门。
+
+### F2 首轮回归与审查（尚未关闭）
+
+核心／文本／公式已正式整合；首轮 `--lib --no-run` 编译成功，字体组 56 passed / 4 ignored。
+完整 library 的修复前二进制运行结果为 737 passed / 1 failed / 4 ignored，原始日志
+`f2/logs/eui-lib-pre-cache-fix.log`。失败为
+`failed_measurement_rejects_pointer_and_ax_input_and_preserves_actual_focus_fact`：测量分离后
+AtlasCapacity 到 paint 才出现，尚未可呈现的初始候选提前接受 pointer／AX 并产生 action。
+需保留原合同修复前置资格，不能删除断言或只在结束时丢弃 action 掩盖 Widget 已被修改。
+这些是修复前结果，不冒充最终候选通过。
+
+独立只读审查另外定位：临时 Source 失败的成功 fallback 不应永久进入逻辑 LRU，也不能由
+TextInput／InputNumber／MathFormula 的持有者 cache 长期复用；direct render／mesh snapshot
+必须覆盖 overlay prepare、descriptor 与非 Portal paint 的同服务 scope。代理正补真实
+来源恢复与 overlay 回归，最终 Release 性能采样等统一冻结后执行。
+
+当前 lock 定向解析仅移除 Fontdue 0.8.0、hashbrown 0.14.5、ttf-parser 0.20.0，零新增／升级；
+剩余 ttf-parser 版本属于其它现有消费方。依赖对照保留 `f2/dependency-resolution.json`。
+字体／文本编辑／探针文档已按候选接口同步；首次 `check_docs` 通过 866 份 Markdown，
+最终检查待修复与证据汇总完成后执行。
+
+### F2 r3 冻结与完整 library
+
+11 份核心文件及文本／公式 owned 文件重新冻结，主代理核对核心清单 11/11 SHA 一致。
+独立测试 `f2/logs/eui-lib-r3.log`：747 passed / 0 failed / 4 ignored，修复前失败的输入门与
+新增十项回归均通过。真实同 inode 文件恢复与公式持有者恢复属于 Native 文件 Adapter 测试；
+文本／数字（含 prefix）属于注入式 holder 资格测试，两者分列，不冒称实际 GUI 文件故障验收。
+独立只读审查 R2 确认三项问题在源码层关闭；审查代理未运行测试。运行、视觉、GPU、
+受影响调用方、Web 及 Release A/B 仍待继续，不把 library 通过写成整个 F2 验收。
+
+### F2 集成回归：尾换行的 canonical hit stop
+
+r3 全部 library 通过后，完整 integration 在 `text_edit_geometry` 原有 roundtrip 用例失败：
+`"trailing \n"` 的 byte 9 caret 命中为 byte 10。原始错误位于
+`f2/logs/eui-all-tests-r3.log`。F1 当时的 integration 使用旧生产后端，本次失败属于 F2
+切换后的生产路径覆盖，不回写 F1 的通过范围。
+
+独立复核 F0 `TextGeometry::build` 及已冻结 `p4-grapheme/00/report.json`：非空尾行不列
+终止 newline 后的 byte；空 hard-break 行则只列已消耗换行后的 canonical byte。
+例如冻结 grapheme 语料的空行唯一 stop 是 50，末尾非空行 stop 是 54（文本总长 55）。
+新布局不应把同位置的终止 byte alias 额外列为第二个可命中 stop；final-byte caret 仍可
+沿原 locate clamp 映射到末端。修复与 LF／CRLF／连续尾空行回归正在执行，既有 roundtrip
+断言保持，未用微小 epsilon 制造虚假区分；修后继续重跑受影响和未执行门。
+
+尾换行 r4 的 library 为 748 passed / 1 failed / 4 ignored；失败是 F1 自建候选测试仍要求
+同一空尾行同时有 byte 6 与 7 两个停点。该旧候选假设与 F0 空 hard-break canonical 行为
+冲突，已按旧源码及冻结原件授权只修正这一处断言为唯一 stop 7，原 integration 保持。
+
+另补保留画面的来源恢复验收：当 Scene／Retainer／Portal 仍复用已绘制的 fallback mesh，
+文本控件不能因查询结果不可长期复用而丢弃该画面对应的 hit／IME 几何，然后在 pointer
+处理时直接换用已恢复 primary 的宽度。当前在隔离复现并准备最小修复：查询缓存仍按
+`is_reusable`；成功绘制的本次 CPU 几何可以保留，下一次 prepare／paint 重新选择并替换。
+不以缺源持续 dirty 驱动 idle 重绘，也不建立新的作品或 GPU present 事实。
+
+真实文件恢复的 Scene 自动化复现已执行。首次固定坐标落在输入框外，日志
+`f2/logs/scene-source-recovery-pre-fix.log` 的未命中观察不计产品缺陷证据；只修正 harness
+为实际 bounds 后，`scene-source-recovery-pre-fix-r2.log` 中 3 pointer failed / 1 AX passed：
+plain／Retainer／Portal 三种路径均实际派发，输入前 CPU paint 次数仍为 1、stamp 不变，
+旧 fallback 应命中 byte 1，恢复 primary 应命中 byte 0，而实际 cursor 是 0；只在输入后
+才生成第二版 primary CPU mesh。这是 CPU Scene／输入路由回归，不是实际窗口或 GPU 验收。
+
+已授权文本代理正式整合 query／当前 painted CPU 几何的窄区分；新增同尺寸导出快照门，
+保证 `mesh_snapshot` 的 fresh capture 不覆盖正常窗口仍使用的 hit／IME／scroll 派生状态。
+不采用主动源轮询／持续 dirty，也不声称下一输入会主动更新字体；下一次真实绘制重新测量。
+
+### F2 r5 完整 EUI 与持有层关闭
+
+修后同一组 Scene 用例 7/7 通过（`scene-source-recovery-post-fix.log`），原三种 pointer
+输入前仍只有一次正常 CPU paint，但 cursor 正确为当前 fallback 的 byte 1，之后普通
+重绘才切换 primary；AX byte-selection 控制与三个同尺寸 export 变体保持。实际窗口尚未运行。
+
+统一冻结后 `cargo test --locked --release -p eui --tests` 返回 0，25 个 test targets 合计
+**905 passed / 0 failed / 6 ignored**，其中 library 763 passed / 4 ignored。
+原 `text_edit_geometry` 6/6、TextInput 25/25、InputNumber 34/34；完整原始记录
+`f2/logs/eui-all-tests-r5.log`。新增 composition／password 命中投影、失败退休与专用导出
+RAII 恢复也在此次完整执行中通过，不把 ignored 计入执行。
+
+R4 只读复核检查 pin＋导出资格，无新增具体阻塞；审计代理仅读取低推理测试代理的执行日志，
+未自行运行测试。随后继续调用方、GPU、WASM、Release 应用与同日 A/B，未宣称 F2 整体完成。
+
+### F2 调用方与真实 GPU
+
+调用方首次执行：eui_components 318 passed；eui_winit 74 passed / 9 ignored。
+Showcase 为 46 passed / 2 failed / 1 ignored，两项 IconLab 完整页面交互出现空事件；
+`f2/logs/native-caller-lib-tests.log` 保留原始错误。当前仅向该测试加入字体错误／CPU candidate
+诊断，不改变原输入或断言，原因尚待确认。
+
+两个 GPU 门均已实际执行：`font_capacity_failure_keeps_previous_complete_gpu_pixels_and_does_not_publish_empty_mesh`
+显式选择 ignored 用例，1 passed；`two_gpu_renderers_receive_shared_font_and_image_updates`
+1 passed。前者日志确认 Apple M4 / IntegratedGpu / Metal 真实适配器，原始记录分别为
+`f2/logs/gpu-font-failure.log`、`gpu-shared-ui-atlas.log`。这只关闭指定 GPU 保留与共享上传门，
+不替代实际窗口、Web、Native 启动／输入和最终性能。
+
+### F2 Showcase 失败根因：Inter 的严格 hint 兼容
+
+仅加测试诊断后，两个原 Showcase 用例在首次 render 前均已锁存
+`Invalid("damaged hinted glyph")`，raster 仍为零；空事件来自原整候选门，输入点和断言
+无须放宽。Native opt-in 临时错误 trace 将其定位为内置 Inter Regular、face 0、glyph 1882
+（U+21BA `↺`）、26 ppem、空 variation，Skrifa 返回 Font program pc 223 RCVT 的
+`InvalidCvtIndex(-17)`。原始 trace 与测试诊断在 `f2/logs/showcase-*.log`，最终源码移除
+临时环境 trace。
+
+独立 FreeType C 2.14.3 / TT interpreter 40，无安装新包：同冻结字体 SHA-256
+`40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82`，每个模式新建 face，
+强制 NO_BITMAP。26 ppem 的 DEFAULT 成功，PEDANTIC 为 0x86 Invalid_Reference，
+NO_HINTING 成功；13／18／24／28 ppem 与 `A` 对照全部成功。脚本与原件为
+`f2/oracle/freetype_hint_policy.py`、`freetype-hint-policy.json`。
+
+按证据实施 typed CVT 错误的单字形局部 unhinted 重试，同一入口负责测量／paint，
+保留其它错误与预算门。Skrifa 同版本 vendor 只新增公开错误分类查询及其测试，Root
+定向 offline metadata 通过，零包新增／删除／升级，仅 0.44.0 从 registry 切换 path，
+依赖列表完全相同；对照记录 `f2/dependency-skrifa-vendor.json`。新策略仍待独立执行、
+原两 Showcase、画质与平台回归，不能把 FreeType 对照本身写成候选通过。
+
+上游发布版 Skrifa 的独立 `--locked --release --lib` 分类测试构建受包内测试支持缺失限制：
+`font_test_data` 等 cfg(test) 引用未声明／未发布，累计 156 编译错误，原件
+`f2/logs/vendor-skrifa-cvt-predicate.log`。没有为通过它升级依赖或改第三方算法。
+主 EUI 的实际兼容回归继续执行；另准备直接 include 精确补丁源的最小分类 harness，
+只隔离缺失的非分类 Program 上下文，须与完整库／实际 VM 验证分列，不冒称原测试通过。
+
+### F2 坏 Glyf 拒绝与合法空记录
+
+原坏 contour 负例经诊断确认实际返回 `Ok((None, None))`，并非错误种类不符；
+`f2/logs/damaged-glyf-diag.log` 保留该失败，不以换 fixture 关闭。新资格层在同一来源借用内，
+仅检查请求的 Glyf 及其复合子节点：声明 contour／指令范围、端点、公开点读取和组件完整，
+固定 33 项祖先栈，最大 32 层、访问次数 `min(limits.glyphs, 4096)`、累计点工作预算。
+结构缺损 Invalid，工作超限 Budget；不扫描整个 face，也不实现完整坐标／VM 解析器。
+
+规范合法的 header-only 零 contour 为 10 字节。原 read-fonts Reader 的最小值 12 会同时
+误拒顶层／复合子节点，因此同版本 0.41.0 vendor 仅修该常量，统一走原 Skrifa 流程，
+没有保留 EUI 顶层空轮廓特殊返回。Root offline metadata 成功，零依赖增删／升级，只有
+同版本 read-fonts registry→path；`f2/dependency-read-fonts-vendor.json` 给出精确对照。
+
+冻结后 9/9 hint／structure 回归通过（`f2/logs/eui-hint-structure-r2.log`）。原坏 contour
+断言不变，现在为 `Err(Invalid("glyf contour or instruction range"))`，retry/raster 皆零；
+合法 space、10／12 字节空记录与 phantom 指令、真实复合子节点、循环／深度／访问与点数
+预算均通过。单独 typed predicate harness 1/1 也已通过，仍不冒称完整 Skrifa／VM 测试。
+原两 Showcase 及最终调用方、平台、窗口和 A/B 继续执行。
+
+### F2 最终自动回归与运行环境
+
+结构／hint 最终冻结源的完整 EUI：25 targets，914 passed / 0 failed / 6 ignored，
+`eui-all-tests-r6.log`。调用方：eui_components 318 passed、eui_winit 74 passed / 9 ignored、
+Showcase 48 passed / 1 ignored，`native-caller-lib-tests-r2.log`。最终源码的两个真实 GPU
+门再次各 1/1 passed，Apple M4 / Metal，`gpu-font-failure-r2.log` 与
+`gpu-shared-ui-atlas-r2.log`；原先 pre-hint 源结果不套用为该版本的通过证据。
+
+生产 EUI／eui_winit／render／Showcase 四包 WASM check 成功（`wasm-eui-callers-r1.log`），
+EUI 自身 WASM `--tests` check 也成功（`wasm-eui-tests-r1.log`）。额外扩大到四包 `--tests`
+时，既有 render／Showcase Criterion dev 依赖引入 Rayon 的 WASM compile_error；原错误
+`wasm-eui-callers-tests-r1.log` 保留，没有扩范围改无关 manifest，也不把这条命令计作通过。
+
+Native GUI 控制工具返回 Mac 已锁定且自动解锁失败，已请求用户手动解锁。Editor／Player
+的自动回归、普通 Release 构建、CPU 探针与可执行 Browser 验证继续；Native 前台、实际
+窗口输入、视觉和首击时间等待解锁，不能用编译或锁屏图片替代。F2 尚未提交。
+正式 QA bundle 将保留普通 `--release` profile 与 F0 对齐，签名前后 SHA 分列。
+F3 代码只在生成物中隔离准备，正式 F2 源码冻结，不影响应用包或 A/B 的源身份。
+
+最终 TTC 与固定 variable fixture 显式回归各 1/1 passed；CPU pipeline 显式回归 1/1，
+输出在 `f2/final-pipeline-r1/`。八张 mixed／math、bundled／platform、1x／2x PNG 与
+F1 最终冻结图逐一 SHA-256 相同（`f1-image-comparison.json`），说明这组候选画质样本
+未漂移；它们仍是 CPU pipeline 图片，不替代生产 atlas／Native 窗口／Browser 图像。
+同次独立 C HarfBuzz 14.6.0／uharfbuzz 0.56.3 对照冻结 Inter 的 15 个 glyph，ID、
+cluster、advance、offset 零差异，原件 `independent-harfbuzz-comparison.json`。
+
+应用级自动回归首次：Cell library 60 passed / 12 ignored。Player/hosts 93 passed /
+15 failed / 26 ignored，其中 13 项报告正式函数助手缺失，另两项 Plot Sampling 断言独立
+保留，待按正式构建／签名／SHA 配方配置助手后再归因。Editor 字体相关用例 4 passed /
+1 failed，失败发生在注入故障之前的首次数字编辑建立，正以仅加诊断、保留原输入与断言的
+exact 用例确认；既有数字框交互文档已规定右侧按钮纵拖调数、文本区横拖选择，尚不以
+静态发现代替运行结论。原始日志 `player-cell-native-tests-r1.log` 与
+`editor-font-diagnostic-r1.log` 保留。最终产品包、实际浏览器与同日性能采样仍待完成。
+
+最终只读复核新增零 contour 尾部数据边界。原路径四项 root／真实 composite child、
+14／16 字节记录均实际 panic 于 `read-fonts/src/tables/glyf.rs:244`，0 passed / 4 failed，
+日志 `f2/logs/zero-contour-padding-pre-fix.log`；未 catch panic 或替换 fixture。
+零点快速读点在正确的空 buffer 上仍读取尾部字节并写 `flags[0]`，不是 Host 的可恢复
+字体错误。拟在既有 buffer 长度校验后对零点直接成功，并保留 Reader 错误 buffer、
+普通点、phantom 指令和真实复合路径回归；修后结果尚待独立执行，r6 旧结果不覆盖此缺口。
+
+窄修冻结后新增七项 7/7 passed，同一版本 hint／structure 全组 16/16 passed，原件
+`zero-contour-padding-post-fix.log`、`hint-structure-final-r3.log`。原四项 fixture 不变；
+另核空 buffer 的 fast／iterator 一致、三种错误 buffer 均返回 InvalidArrayLen，及带
+一字节 phantom 指令再补齐到 14 字节的真实 root／child。fixture 使用 long loca，
+这里验证的是 short loca 所需补齐的字节形态，不声称执行了 short loca 解码路径。
+Editor 修驱动、Player 助手配置及受影响最终回归继续执行。
+
+Editor 运行诊断确认原首次编辑失败来自过时测试驱动：字体 latch 始终为 None，正确
+InputNumber 已获得焦点和 Down／Move，但文本区横拖只选择文字，不产生数值 Draft。
+仅将该测试改为按真实 bounds／spinner_width 定位右上按钮并纵拖，保留真实输入和
+滚动／命中检查；从 Draft 已建立断言起至故障／焦点／迟到 Applied 的尾段逐字保留。
+新驱动 exact 1/1、最终字体作者组 5/5 passed，日志
+`editor-spinner-exact-r2.log`、`editor-font-author-regressions-r2.log`；Editor 生产代码未改。
+这组 CPU 应用回归不替代 Native 窗口验收。
+
+函数运行助手已使用同源普通 Release 构建、ad-hoc 签名并 strict verify；签名产物为
+任务 target 的 `release/Helpers/cell-function-runner`，固定 SHA-256
+`9e1da40044736b8673e6fe31535d49f6a55e757eafe602d7684d39135d78019b`。
+命令与签名前后摘要见 `f2/qa-helper-manifest.json`，Player 重新编译时显式 pin 此摘要。
+助手产物就绪不自动关闭原 15 项失败，最终复测结论仍待返回。
+
+助手 pin 后 Player 首次默认并发为 101 passed / 7 failed / 26 ignored：原 missing-helper
+失败已消失，五项转为共享 native scalar retention slots 满，另两项 Plot 仍独立失败。
+同一 binary／helper 改为单线程执行后 106 passed / 2 failed / 26 ignored，五项槽竞争
+失败不再出现；`player-native-pinned-r2.log` 与 `player-native-pinned-serial-r3.log` 分列。
+两项 Plot 单独 exact 仍各 0 passed / 1 failed，receipt `player-plot-exact-r1.json`。
+
+只读源码对照发现 Plot 的正式文档要求 Sampling 保留上一份完整几何，pump 同样只切换
+status／generation，直到新完整结果才替换；两条旧测试却在 Sampling 断言空 points。
+相关生产与测试文件和 e312 基线逐字一致，未修改其断言或生产行为。旧 Fontdue 基线的
+同两条 exact 验证已安排，以独立运行结果确认后再与迁移门分列；当前不能把 Player
+完整组写成全部通过。
+
+Reader 零点修复的最终完整 EUI 再冻结执行：25 targets，**921 passed / 0 failed /
+6 ignored**，`eui-all-tests-r7.log`。原两个 Showcase 完整页面交互各 1/1 passed
+（`showcase-final-buttons-r3.log`、`showcase-final-panel-drag-r3.log`）。生产四包 WASM
+和 EUI 自身 WASM tests check 再次成功（`wasm-eui-callers-r2.log`、
+`wasm-eui-tests-r2.log`）。本轮只重跑新增 Reader 叶边界影响的相关门，未无故重复 F1
+已经冻结且本轮图像／shaping 对照相同的矩阵。
+
+### F2 最终包与浏览器首轮
+
+普通 Release 的正式 probe、Showcase、Editor 和 Cell 已构建成功；产品 Native
+all-targets 与产品 WASM check 通过。Trunk 最终成功，Web 产物在 `f2/web-dist/`。
+三个 QA `.app` 已 ad-hoc 签名并 strict verify，原／签名后 main 及 helper SHA 见
+`f2/qa-apps-manifest.json`；这是普通 Release QA 包，不冒称 F4 最终发行包。
+F2 生产 probe 冻结为 SHA-256
+`ea3bc388b335dd0d984c5bbeaf791b55ee983cfb41825772ec8ae8c28db01b48`，
+`f2/frozen-probe-manifest.json` 包含完整 EUI 与三个 vendor、manifest／lock／语料摘要；
+采样尚未执行，不把构建产物就绪写成性能达标。
+
+独立端口 18222 的真实浏览器已显示 bundled 字体首屏与数学公式；主代理实际查看
+`showcase-web-overview.png`、`showcase-web-formulas.png`、
+`showcase-web-input-per-character.png`、`showcase-web-light-dpr2.png`，确认这组中文、
+根式／分式／上下标及输入 `y=x^2+2x+1` 同步预览没有明显裁切或错位。
+CSS viewport 为 1710×952，DPR 2→1→2 对应 canvas 3420×1904→1710×952→3420×1904，
+输入与公式保持；Dark→Light 实际切换，console 无 error／warn。
+
+这里仅确认逐字符编辑。整串浏览器 typeText 操作曾只插入首字母，原图保留，未算作
+批量输入／粘贴／系统 IME 通过。overview 的 `▦`／`▤`／`▥` 分类字符为空白待核；
+F0 Native 图使用 PingFang system，不能用不同字体模式直接判定 Web bundled 回归。
+当前仍不声称全页无缺字，Native 窗口仍待用户解锁。
+
+历史 `gui-minimal-ui.cellapp` 经当前 Cell `--verify` 因 runtime UI 缺少 `plot_curves`
+字段拒绝（`current-player-minimal-verify.log`），未手补包或修改 codec。已把其作者项目
+复制到 `f2/qa/MinimalUI-current-publish.cell` 并核对全部 52 个文件，原来源保持；后续
+使用当前 CLI 正式 CurrentSaved 发布再验证，旧包失败与当前新发布分列。
+
+分类符号的只读归因已完成：独立现有 C HarfBuzz 14.6.0 对全部七份实际 bundled 字体
+核对 cmap／shape／extent／outline，三符号均无 cmap，字体 SHA 与 F0 冻结字节相同。
+末 fallback SimSun glyph 0 的 advance／upem 为 256／256，extent 全零、outline 命令零；
+与当前保留缺字 cluster／advance、无 paint quad 的路径一致。`↗` 则为 Inter glyph 1811。
+`f2/oracle/bundled-category-symbols.json` 记录七份字体摘要、源码定位和限制。
+这是既有 bundled 覆盖限制的证据，没有新增字体或改 XML，也未声称已直接记录这张 Web
+帧的 glyph/source 或运行 F0 Web 同符号对照；Native 平台字库的可见图仍不用于替代。
+
+当前 CLI 的 CurrentSaved validate／publish 均成功：同一
+`project:01a14ee3-be14-7ea2-ad06-6d6d4ffbb47d`、Saved PR 8，输出
+`f2/qa/minimal-current.cellapp` 为 2528 bytes，content id
+`blob:d4df10202cfc235dce2d6fa95fcc5cfcef5c0bdece0a24adcab43374c1d1966e`，
+交付 SHA-256 `f425855d3c6070dd76268f582dcf531f5afa504918dadafe146b22216e17d71f`。
+源副本的 52 文件前后 SHA 完全相同；回执 `f2/current-saved-publish-receipt.json`。
+当前正式 Cell `--verify` exit 0，全部载荷完整性及领域 DTO 通过；日志明确未创建控件或
+窗口，不把它写成实例化／输入验收。包已冻结可用于解锁后的实际 Player QA。
+包就绪后 Native 控制再次核实仍返回 Mac locked，未启动或冒计窗口通过；随后开始
+停止全部本任务服务／页面／构建后的 CPU 采样准备。
+
+### F2 正式 CPU 对照与未达门
+
+固定 1000 个有效 CJK、18px、DPR 1、宽 360、重复 30 次；原 F0 与正式 F2 各 20 个
+新进程按 A/B、B/A 交替，另各 5 个同日 directory、5 个纯 measure，合计 60/60 有效，
+无失败样本替换。首末文本进程及目录／measure 首进程保留 5／15／60 秒驻留。
+完整统计 `f2/performance-summary-r1.json`，主代理从原 report／time／footprint 日志
+独立重算，`f2/performance-root-recheck-r1.json` 与独立 low 全部一致。
+可版本控制摘要见[CPU 证据](evidence/font-memory-f2-2026-10-23/cpu-performance-r1.json)。
+
+| 指标 | F0 Fontdue | F2 生产三库 | 当前判断 |
+| --- | --- | --- | --- |
+| 冷准备 P95，目录完成至首次 measure＋CPU paint | 86.050 ms | 9.264 ms | 本批下降 89.23%，达到 ≥50% 且 <100 ms |
+| 冷准备中位数／最大 | 83.629／111.672 ms | 9.118／9.270 ms | 20 独立进程，最大值未丢弃 |
+| 60s 文本后总 footprint，中位数 | 178.969 MiB | 14.102 MiB | 进程总值，不与 GPU／RSS 相加 |
+| 60s 文本后减同日目录后 footprint | 177.047 MiB | 12.070 MiB | 本批下降 93.18%，达到 ≥70% |
+| 全进程寿命 peak RSS P95 | 194.734 MiB | 21.422 MiB | 含 report／geometry，不能当字体区间精确 peak |
+| 热调用池 P95，600 次相关调用 | 9 µs | 77 µs | 8.56 倍，**不满足 ≤10% 回退** |
+| 每进程热 P95 再取 P95，20 个值 | 13 µs | 79 µs | 6.08 倍，同样未达 |
+
+P95 为 nearest-rank 经验值，600 次是每进程 30 次，存在相关性；不是 600 次独立冷启动。
+驻留 footprint 每后端文本 n=2、目录 n=1，不声称内存 P95 或严格置信界。144 份系统
+快照没有 compiler，本批外部应用保留，1 分钟 load 1.57–3.38，不宣称安静机器。
+五个 F2 纯 measure 样本均 atlas／backend raster=0、RGBA peak=0，初始 262144 bytes
+像素与纹理 version 保持；公共探针先创建 atlas，这不等于整个进程没有初始 atlas。
+
+热路径明确保留为失败门，不能用绝对微秒较小、冷准备／内存改善来替代。F3 隔离候选
+正在减掉全命中时的 scope／请求数组／重复 glyph 查询，尚未编译或测量，不能预报通过。
+九组旧几何对照中 CJK 两 DPR 行数及 caret 零差；其它样本的 advance、断行与组合字符
+差异继续独立归因，不自动覆盖旧 golden。Native 窗口仍待解锁，因此 F2 尚未验收或提交。
+
+九案例的独立 C HarfBuzz 归因已完成，产物
+`f2/geometry-final-r1/independent-attribution.json`／`.md`。全部非 math 案例新行宽被
+独立 HB 精确复现，math 最大余差约 0.0000198 logical px。主代理同时复核 e312 原批准
+设计第 235–236、304 行：明确保留 fractional advance、不对每 glyph 单独 ceil；这不是
+本轮为通过性能临时改的策略。旧几何严格阈值仍保留为迁移对照，新 target 使用独立 oracle。
+
+| 差异 | 精确归因 | 当前验收边界 |
+| --- | --- | --- |
+| Latin 6→5 行 | byte 0..41 旧 ceil 宽 368，新 HB 343.6259765625；关闭 kern 仍 <360 | 属已批准分数 advance 的断行变化；最大 262px caret 差由换行侧改变引起 |
+| Mixed 1x／2x | 12.0205078125 = 11.765625 取整 + 0.2548828125 kern；2x 为 6.0205078125 | 行数相同；仍需实际选区／命中审阅 |
+| Grapheme 1x／2x | 家庭 emoji 旧 7 scalar×18，新 4 missing×18 +3 ZWJ×0，差 54；其余为 Aé 取整 | 字素 byte 停点集合相同；没有新增 emoji 字形支持 |
+| Shaping 86→82 quad | 四处组合符各由两个 glyph 合成为一个 | 不是 ffi：Inter 默认 ffi 仍三个 glyph；组合位置继续视觉验收 |
+| Math prefix 差约 14.5159px | 旧 222，新 nominal／HB 同为 207.4841015625，主要为 ceil | 字号／DPR 未改；不能冒称数学视觉／ink 已全部通过 |
+| CJK 1x／2x | 整数 advance，3 行／49 quad，caret 零差 | 仅对这两个固定输入确认一致 |
+
+Advance 与轮廓分开：首个 Latin C 的 paint 宽同为 12，但高度 15→13，hint/raster
+差异仍须实际图像审阅。F0 未暴露真 ink／glyph→byte，不能把 quad envelope 对照写成
+完整轮廓等价。Native 实际窗口未完成，新几何数值符合 oracle 不自动关闭视觉与交互门。
+
+### F2 既有 Plot 失败的旧后端实证
+
+独立 e312 控制源码全部 954 LFS 已核验，以原 Fontdue 0.8 正常依赖、同签名 helper
+和独立 target 执行原两条 Plot exact；两条各 0 passed / 1 failed，均在相同
+`plot_tests.rs:319`／`:541` 的 Sampling `points.is_empty()` 断言失败。
+`f2/player-plot-e312-control-receipt.json` 保留控制源码／锁文件／helper 身份和日志，
+冻结测试 binary SHA-256
+`a042354aec503aa73e5eb499eb85093cd5e6e8fa812edeee6bf776cade720267`；控制 Cargo.lock
+前后不变。因此这两项是原后端已存在的政策／测试冲突，本轮没有修改其行为或断言。
+当前 Player 完整组仍是 106 passed / 2 failed / 26 ignored，不能写成全部通过。
+
+F2 当前可执行的独立构建／CPU／浏览器／发布链已完成；Native 仍被 Mac locked 阻挡，
+热路径门失败。按已批准 F3 范围，后续仅在任务目录的完整隔离源码上做编译与 CPU
+预验证，不覆盖正式 F2、不提前宣布阶段完成或提交，正式 F3 整合仍等待 F2 交付门。
+
+## F2 功能交付结论
+
+前述锁屏与运行等待是历史状态，以下为本阶段冻结入口的最终实证。F2 生产接入、
+测量不触发 raster、按需 shaping/raster 与调用方失败保护已经完成；严格热门仍失败，
+工作集与性能收尾进入 F3，未降低原1.10门，也不声称本提交完成全部字体重构。
+
+F2 Native批已完成并停止，root实际查看全部7张exact-window图，并重核7个截图SHA、
+3个签名主程序、新包SHA与真实Saved PR10。正式摘要已保存
+[evidence/font-memory-f2-2026-10-23/native-runtime-r1.json](evidence/font-memory-f2-2026-10-23/native-runtime-r1.json)。
+Showcase正常关闭重开、Light／中英混合粘贴选择删除替换／公式变更可用；Editor任务副本
+经正式属性编辑、Save UI、Clean、CmdQ后重开显示同一新文本。CurrentSaved从QA新PR10
+发布2536B包，ContentID为cfb03867…a5a5c，实际Player显示同一作者Label并支持输入／
+选区／删除替换。原PR8来源、旧包与三bundle内容未改，所有自有应用正常退出。
+这是F2基础Native与作者交付闭环；真实IME、Native DPR迁移、未确认Draft字体故障、启动/输入
+P95、音频及完整F4课件仍不算通过，原Command事务次数也未仪器化。
+
+用户再次明确回复“已解锁”后，low恢复原Native instance，无新writer；原PR10/cursor0
+fullyPublished。GUI标记FAULT-W保存为PR11，checked正常字号18保存为PR12。
+随后同Session checked4097只改字号，accepted cursor2→3；真实Host日志为
+`UI candidate rejected; content input suspended: font glyph atlas capacity exceeded`，
+Native标题显示对应错误，AX内容树退休。root实际查看`font-fault-window.png`，确认旧
+FAULT-W完整画面保留，未把它当新输入可用。原内容输入尝试后文档不变。
+故障后原Session Save completed/applied为PR13/cursor3，超限字号与标记均保留，
+无Unknown；明确的新repair18命令cursor4，再Save为PR14/fullyPublished。
+未宣称同窗口live恢复。CmdQ正常退出原PID77547，未kill；新PID80111已重开同QA，
+标记／正常输入／字号及后续正常关闭随后均通过。root查看故障与重开两张精确窗口图、
+重核其SHA和冻结F2 signed main，并读取原prepare/apply/save/reopen回执；独立断言
+FAULT-W保留、字号4097→18、document revision9→10及PR14/Clean。正式摘要见
+[native-font-fault-r1.json](evidence/font-memory-f2-2026-10-23/native-font-fault-r1.json)。
+两进程均正常退出，没有kill。这是冻结F2入口预验，最终F3仍须重做。
+
+本阶段最终源码、格式、依赖和文档检查已核；两项Player Plot Sampling既有失败仍原样报告。
+真实IME、Native跨DPR、未确认Draft字体故障、完整产品启动/交互P95与课件资源归因仍未通过，
+不得用F2基础Native与浏览器功能验证替代后续门。
+
+冻结F2 Web逐字符公式编辑／Light及DPR2→1→2的原始尺寸记录单独保留在
+[Web运行证据](evidence/font-memory-f2-2026-10-23/web-runtime-r1.json)；不把当时Native待解锁写作当前状态。
+
+提交时完整diff空白检查另记录53处固定上游原件空白（read-fonts37／Skrifa16，25文件），
+独立核对这些暂存文件均与固定原crate逐字节相同；为保留已测供应商字节不作整库格式化。
+排除这两个vendor目录的作者修改diff检查通过，完整原始诊断仍保存于任务phase-commits目录。

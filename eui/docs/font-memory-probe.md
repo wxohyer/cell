@@ -1,7 +1,7 @@
 # 字体独立进程基线探针
 
 `font_memory_probe` 通过正式公开 `FontManager`、`FontAtlas`、`Renderer` 入口执行 CPU 字体工作负载。
-它供[字体重构](../../docs/development/font-memory-refactor-plan.md)的 F0 基线使用，不替代 GPU 或窗口验收。
+它供[字体重构](../../docs/development/font-memory-refactor-plan.md)的 F0 基线与后续同入口 A/B 使用，不替代 GPU 或窗口验收。
 固定语料见 [corpora.json](../tests/fixtures/font-memory/corpora.json)。实际执行结果见
 [实施记录](../../docs/development/font-memory-refactor-progress.md)。
 
@@ -35,8 +35,9 @@ cargo build --locked --release -p eui --example font_memory_probe
 | `lifecycle` | 多轮创建／销毁 atlas，保留来源 manager，观察默认缓存与 atlas 退役 |
 
 `--role mono/math`、`--weight semibold`、`--style italic` 和 DPR/size 用于冻结不同请求。
-现有公开普通 measure 接口不含 weight/style；这些样式请求通过 `try_layout...bounds` 测量，
-报告明确记录所用 API，不称为新后端的纯 metrics 结果。
+F0 冻结二进制的普通 measure 不含 weight/style，样式请求曾通过 `try_layout...bounds` 测量。
+F2 使用公开 `try_measure_text_size_with_request_and_options` 覆盖全部请求；报告明确记录实际
+API 与 `backend`，不回写旧报告，也不将 F0 的 bitmap 测量冒称纯 metrics。
 
 ## 采样与结果解释
 
@@ -55,8 +56,9 @@ stdout 是逐阶段 flush 的 JSONL。`READY` 包含 PID 和驻留秒数，所�
 ## 边界
 
 - `paint` 仅表示正式 Renderer 产生 CPU mesh，没有 GPU 上传、窗口 present 或真实交互。
-- parsed face 统计为进程共享，atlas 统计为各 owner 局部；`FontManager` clone 共享来源，注册表仍独立。
-- 当前公开 API 不暴露实际 glyph ID、来源访问次数和准确 atlas glyph 数，这些字段明确缺失。
+- backend face 统计为进程共享，atlas 统计为各 owner 局部；`FontManager` clone 共享来源，注册表仍独立。
+  F2 的 `backend_cache` 增加 metadata／source／shaper／hinting／outline／raster 计数，旧 parsed 计数为零。
+- 当前公开 API 不暴露实际 glyph ID、raw source bytes 和准确 atlas glyph 数，这些字段明确缺失。
   工作负载后的 fallback 诊断不能冒充真实 shaping trace 或所有字符均显示正确的证明。
 - `math` 语料只覆盖字体 run，MathFormula 的分式、根式和交互要在真实 Showcase 另验。
 - lifecycle 保留目录 manager，不声称证明所有来源管理器已经释放，也不自动调用 trim 改变默认策略。

@@ -1,4 +1,4 @@
-//! Independent-process F0 baseline, using public EUI APIs and the unchanged backend.
+//! Independent-process font probe. F0 binaries/reports are frozen before backend replacement.
 //! Run `--help` for bounded inputs. JSONL on stdout; optional complete JSON report.
 //! `paint` means CPU Renderer mesh submission, not GPU/window presentation.
 
@@ -100,18 +100,17 @@ fn run() -> ProbeResult<()> {
                     };
                     (measured, "FontAtlas::measure_text_with_role_or_families")
                 } else {
-                    let layout = atlas
-                        .try_layout_text_with_request_and_options(
+                    let measured = atlas
+                        .try_measure_text_size_with_request_and_options(
                             &text,
                             config.size,
-                            Vec2::ZERO,
                             config.options(),
                             &request,
                         )
-                        .map_err(|e| format!("styled bounds measurement: {e}"))?;
+                        .map_err(|e| format!("styled measurement: {e}"))?;
                     (
-                        layout.bounds.size(),
-                        "FontAtlas::try_layout_text_with_request_and_options.bounds",
+                        measured,
+                        "FontAtlas::try_measure_text_size_with_request_and_options",
                     )
                 };
                 if let Some(error) = atlas.last_error() {
@@ -222,13 +221,13 @@ fn run() -> ProbeResult<()> {
         let text = config.text()?;
         support::resolutions(&manager, &config.request(), &text)
     };
-    let report = json!({"schema_version":1,"backend":"fontdue-f0",
+    let report = json!({"schema_version":1,"backend":manager.backend_name(),
         "pid":std::process::id(),"config":config.json(),"stages":stages,
         "geometry":geometry,"post_workload_fallback_diagnostics":resolutions,
         "process_elapsed_before_report_us":started.elapsed().as_micros(),
         "limitations":["CPU only; no GPU upload or window presentation",
             "parsed-face statistics are process-wide; atlas statistics are per owner",
-            "source access counts, raw source bytes, glyph IDs and atlas glyph count have no public counters",
+            "source accesses and backend work are backend_cache statistics; raw source bytes, glyph IDs and atlas glyph count have no public counters",
             "fallback resolution is post-workload diagnostic, not actual shaping trace or missing-glyph proof",
             "report/geometry allocations can affect allocator resident pages; report payload is dropped before READY",
             "math corpus is font-run coverage, not MathFormula widget acceptance",

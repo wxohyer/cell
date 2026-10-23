@@ -1,0 +1,480 @@
+{
+  "status": "F2 CPU evidence only; phase not accepted/committed; hot regression, geometry review and Native gates remain",
+  "parent_commit": "e31257a2e42ac15bedfebd822777cdfec3433842",
+  "provenance": {
+    "F0_binary_sha256": "0e22f59b93e296dc00b100f5838bc2d657254fa455770dcf1d6a690e32220aa2",
+    "F0_frozen_manifest_sha256": "3f44d41f91cbc29d7925e7519dbb351e9da607d7968ee614ccc15eadada75a55",
+    "F2_binary_sha256": "ea3bc388b335dd0d984c5bbeaf791b55ee983cfb41825772ec8ae8c28db01b48",
+    "F2_frozen_manifest_sha256": "d7ecd876b1f2baf49352f4c769c7a5978a235e456d49a3dac4e8c220f6c911d8",
+    "F2_source_manifest_sha256": "e30287a90944e008508a55656bef2c1b5d775b2560a49d81a8d2ade63a0a4c59",
+    "harness_manifest": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/sampling-harness-r2.json"
+  },
+  "valid_counts": {
+    "main": 40,
+    "directory": 10,
+    "measure": 10,
+    "excluded_functional_smoke": 1
+  },
+  "workload": "unchanged public ladder CLI: U+4E00..U+51E7,1000 unique CJK,size18,DPR1,width360,repeat30; ladder ignores corpus selector in both frozen binaries",
+  "statistics": "nearest-rank empirical P95;20independent cold processes per backend;600warm calls are30within each process and correlated, also report20per-processP95; microsecond integer resolution; no strict confidence bound",
+  "independent_root_recomputed": {
+    "method": "Root independent recomputation from original reports/time/footprint logs, nearest-rank empirical P95",
+    "backends": {
+      "F0": {
+        "cold_n": 20,
+        "cold_median_us": 83629.0,
+        "cold_p95_us": 86050,
+        "cold_max_us": 111672,
+        "warm_n": 600,
+        "warm_median_us": 7.0,
+        "warm_pooled_p95_us": 9,
+        "per_process_p95_p95_us": 13,
+        "lifetime_peak_rss_p95_bytes": 204193792,
+        "footprint_text60s_bytes": [
+          187794056,
+          187531888
+        ],
+        "footprint_directory60s_bytes": 2015712,
+        "text_minus_directory60s_bytes": 185647260.0
+      },
+      "F2": {
+        "cold_n": 20,
+        "cold_median_us": 9117.5,
+        "cold_p95_us": 9264,
+        "cold_max_us": 9270,
+        "warm_n": 600,
+        "warm_median_us": 71.0,
+        "warm_pooled_p95_us": 77,
+        "per_process_p95_p95_us": 79,
+        "lifetime_peak_rss_p95_bytes": 22462464,
+        "footprint_text60s_bytes": [
+          14795256,
+          14778848
+        ],
+        "footprint_directory60s_bytes": 2130376,
+        "text_minus_directory60s_bytes": 12656676.0
+      }
+    },
+    "reductions": {
+      "cold_p95_fraction": 0.8923416618245206,
+      "footprint_increment_fraction": 0.9318240624720235,
+      "warm_pooled_p95_ratio": 8.555555555555555
+    },
+    "matches_independent_tester_summary": true
+  },
+  "main": {
+    "F0": {
+      "directory_to_first_measure_and_cpu_paint_us": {
+        "n": 20,
+        "min": 82543,
+        "median": 83629.0,
+        "p95_nearest_rank": 86050,
+        "max": 111672
+      },
+      "warm_calls_us": {
+        "n": 600,
+        "min": 6,
+        "median": 7.0,
+        "p95_nearest_rank": 9,
+        "max": 88
+      },
+      "per_process_warm_p95_us": {
+        "n": 20,
+        "min": 8,
+        "median": 9.0,
+        "p95_nearest_rank": 13,
+        "max": 15
+      },
+      "directory_us": {
+        "n": 20,
+        "min": 33,
+        "median": 35.0,
+        "p95_nearest_rank": 41,
+        "max": 660
+      },
+      "probe_internal_start_to_first_cpu_paint_us": {
+        "n": 20,
+        "min": 82602,
+        "median": 83693.0,
+        "p95_nearest_rank": 86116,
+        "max": 112519
+      },
+      "whole_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "min": 203931648,
+        "median": 204111872.0,
+        "p95_nearest_rank": 204193792,
+        "max": 204390400
+      },
+      "cold_us_raw": [
+        111672,
+        82690,
+        82686,
+        86050,
+        82543,
+        83303,
+        83251,
+        83137,
+        84202,
+        83563,
+        83110,
+        83184,
+        84261,
+        84092,
+        84333,
+        83796,
+        83695,
+        83535,
+        84486,
+        84062
+      ],
+      "per_process_warm_p95_us_raw": [
+        9,
+        9,
+        9,
+        10,
+        8,
+        9,
+        12,
+        9,
+        9,
+        9,
+        9,
+        11,
+        9,
+        15,
+        8,
+        10,
+        9,
+        9,
+        13,
+        9
+      ]
+    },
+    "F2": {
+      "directory_to_first_measure_and_cpu_paint_us": {
+        "n": 20,
+        "min": 8502,
+        "median": 9117.5,
+        "p95_nearest_rank": 9264,
+        "max": 9270
+      },
+      "warm_calls_us": {
+        "n": 600,
+        "min": 63,
+        "median": 71.0,
+        "p95_nearest_rank": 77,
+        "max": 152
+      },
+      "per_process_warm_p95_us": {
+        "n": 20,
+        "min": 71,
+        "median": 76.0,
+        "p95_nearest_rank": 79,
+        "max": 83
+      },
+      "directory_us": {
+        "n": 20,
+        "min": 28,
+        "median": 31.0,
+        "p95_nearest_rank": 34,
+        "max": 216
+      },
+      "probe_internal_start_to_first_cpu_paint_us": {
+        "n": 20,
+        "min": 8563,
+        "median": 9188.0,
+        "p95_nearest_rank": 9336,
+        "max": 9513
+      },
+      "whole_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "min": 22282240,
+        "median": 22405120.0,
+        "p95_nearest_rank": 22462464,
+        "max": 22544384
+      },
+      "cold_us_raw": [
+        9263,
+        8502,
+        8801,
+        8835,
+        8976,
+        9019,
+        9045,
+        9063,
+        9171,
+        9152,
+        9201,
+        9157,
+        9086,
+        9118,
+        9157,
+        9270,
+        9128,
+        9117,
+        9264,
+        9038
+      ],
+      "per_process_warm_p95_us_raw": [
+        74,
+        79,
+        79,
+        79,
+        74,
+        71,
+        74,
+        73,
+        75,
+        83,
+        73,
+        79,
+        79,
+        75,
+        79,
+        75,
+        77,
+        79,
+        75,
+        77
+      ]
+    }
+  },
+  "physical_footprint_text_minus_same_day_directory": [
+    {
+      "F0": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 187531888,
+          "median": 187662972.0,
+          "p95_nearest_rank": 187794056,
+          "max": 187794056,
+          "values": [
+            187794056,
+            187531888
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2015712,
+          "median": 2015712,
+          "p95_nearest_rank": 2015712,
+          "max": 2015712,
+          "values": [
+            2015712
+          ]
+        },
+        "text_minus_directory_bytes": 185647260.0
+      },
+      "F2": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 14778848,
+          "median": 14787052.0,
+          "p95_nearest_rank": 14795256,
+          "max": 14795256,
+          "values": [
+            14795256,
+            14778848
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2130376,
+          "median": 2130376,
+          "p95_nearest_rank": 2130376,
+          "max": 2130376,
+          "values": [
+            2130376
+          ]
+        },
+        "text_minus_directory_bytes": 12656676.0
+      },
+      "ready_seconds": 5,
+      "increment_reduction_fraction": 0.9318240624720235,
+      "total_reduction_fraction": 0.9212042107059883,
+      "increment_fence_observed_pass": true
+    },
+    {
+      "F0": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 187531888,
+          "median": 187662972.0,
+          "p95_nearest_rank": 187794056,
+          "max": 187794056,
+          "values": [
+            187794056,
+            187531888
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2015712,
+          "median": 2015712,
+          "p95_nearest_rank": 2015712,
+          "max": 2015712,
+          "values": [
+            2015712
+          ]
+        },
+        "text_minus_directory_bytes": 185647260.0
+      },
+      "F2": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 14778848,
+          "median": 14787052.0,
+          "p95_nearest_rank": 14795256,
+          "max": 14795256,
+          "values": [
+            14795256,
+            14778848
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2130376,
+          "median": 2130376,
+          "p95_nearest_rank": 2130376,
+          "max": 2130376,
+          "values": [
+            2130376
+          ]
+        },
+        "text_minus_directory_bytes": 12656676.0
+      },
+      "ready_seconds": 15,
+      "increment_reduction_fraction": 0.9318240624720235,
+      "total_reduction_fraction": 0.9212042107059883,
+      "increment_fence_observed_pass": true
+    },
+    {
+      "F0": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 187531888,
+          "median": 187662972.0,
+          "p95_nearest_rank": 187794056,
+          "max": 187794056,
+          "values": [
+            187794056,
+            187531888
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2015712,
+          "median": 2015712,
+          "p95_nearest_rank": 2015712,
+          "max": 2015712,
+          "values": [
+            2015712
+          ]
+        },
+        "text_minus_directory_bytes": 185647260.0
+      },
+      "F2": {
+        "text_total_bytes": {
+          "n": 2,
+          "min": 14778848,
+          "median": 14787052.0,
+          "p95_nearest_rank": 14795256,
+          "max": 14795256,
+          "values": [
+            14795256,
+            14778848
+          ]
+        },
+        "directory_total_bytes": {
+          "n": 1,
+          "min": 2130376,
+          "median": 2130376,
+          "p95_nearest_rank": 2130376,
+          "max": 2130376,
+          "values": [
+            2130376
+          ]
+        },
+        "text_minus_directory_bytes": 12656676.0
+      },
+      "ready_seconds": 60,
+      "increment_reduction_fraction": 0.9318240624720235,
+      "total_reduction_fraction": 0.9212042107059883,
+      "increment_fence_observed_pass": true
+    }
+  ],
+  "pure_measure_f2_zero_raster": [
+    {
+      "index": 0,
+      "atlas_rasterizations": 0,
+      "backend_rasterizations": 0,
+      "rgba_peak": 0,
+      "initial_and_final_pixel_bytes": 262144,
+      "texture_version_unchanged": true
+    },
+    {
+      "index": 1,
+      "atlas_rasterizations": 0,
+      "backend_rasterizations": 0,
+      "rgba_peak": 0,
+      "initial_and_final_pixel_bytes": 262144,
+      "texture_version_unchanged": true
+    },
+    {
+      "index": 2,
+      "atlas_rasterizations": 0,
+      "backend_rasterizations": 0,
+      "rgba_peak": 0,
+      "initial_and_final_pixel_bytes": 262144,
+      "texture_version_unchanged": true
+    },
+    {
+      "index": 3,
+      "atlas_rasterizations": 0,
+      "backend_rasterizations": 0,
+      "rgba_peak": 0,
+      "initial_and_final_pixel_bytes": 262144,
+      "texture_version_unchanged": true
+    },
+    {
+      "index": 4,
+      "atlas_rasterizations": 0,
+      "backend_rasterizations": 0,
+      "rgba_peak": 0,
+      "initial_and_final_pixel_bytes": 262144,
+      "texture_version_unchanged": true
+    }
+  ],
+  "observed_fences": {
+    "cold_p95_reduction_fraction": 0.8923416618245206,
+    "cold_reduction_at_least50percent": true,
+    "cold_p95_under100ms": true,
+    "warm_pooled_p95_ratio_F2_over_F0": 8.555555555555555,
+    "warm_per_process_p95_distribution_ratio_F2_over_F0": 6.076923076923077,
+    "warm_no_more_than10percent_regression": false,
+    "memory_increment_at60s_at_least70percent": true
+  },
+  "competition": {
+    "process_snapshots": 144,
+    "compiler_observations": [],
+    "load_one_minute_range": [
+      1.57,
+      3.38
+    ],
+    "load_five_minute_range": [
+      2.35,
+      3.97
+    ],
+    "no_quiet_machine_claim": true,
+    "limits": "external apps/system services retained; snapshots are finite observations, not continuous monitoring; prior build history appears in load averages"
+  },
+  "metric_limits": [
+    "All peaks are whole-process lifetime RSS/time-l or observed footprint peak, not precise interval font-only peak",
+    "Reported preparation metric is directory-complete through first measure and first CPU paint success; no window/GPU present/input timing",
+    "Resident text2 versus directory1 processes per backend at each time;5directory processes provide peak screening, not5residentreplicates",
+    "F0trueink and glyph-byte mapping absent; geometry separately compared paint envelopes and same-byte carets; non-CJK differences need approved-shaping attribution",
+    "No Native GUI/startupP95/inputP95 acceptance while Mac locked"
+  ],
+  "raw_evidence_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2"
+}

@@ -214,6 +214,12 @@ impl UiScene {
 
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
+        let service = self.font.borrow_mut().measurement_service();
+        crate::widgets::widget::with_font_measurement_service_context(service, || {
+            self.render_in_font_context(size)
+        })
+    }
+    fn render_in_font_context(&mut self, size: Vec2) -> SharedUiMesh {
         self.refresh_resource_dirtiness();
         // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
         let size_changed = self
@@ -231,10 +237,7 @@ impl UiScene {
             self.last_size = Some(size);
         }
         if needs_layout {
-            let font = self.font.clone();
-            crate::widgets::widget::with_font_measurement_context(&font, || {
-                self.arrange_root(size);
-            });
+            self.arrange_root(size);
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
@@ -265,16 +268,19 @@ impl UiScene {
     /// Captures the current UI as one mesh per painted widget while retaining
     /// the widget parent/child relationships for diagnostics and DCC export.
     pub fn mesh_snapshot(&mut self, size: Vec2) -> UiMeshSnapshot {
+        let service = self.font.borrow_mut().measurement_service();
+        crate::widgets::widget::with_font_measurement_service_context(service, || {
+            self.mesh_snapshot_in_font_context(size)
+        })
+    }
+    fn mesh_snapshot_in_font_context(&mut self, size: Vec2) -> UiMeshSnapshot {
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
         let needs_layout = size_changed || tree_invalidation(self.root.as_ref()).needs_layout();
         if needs_layout {
-            let font = self.font.clone();
-            crate::widgets::widget::with_font_measurement_context(&font, || {
-                self.arrange_root(size);
-            });
+            self.arrange_root(size);
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.last_size = Some(size);

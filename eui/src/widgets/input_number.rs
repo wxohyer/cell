@@ -46,7 +46,29 @@ struct NumberGeometry {
     padding: Vec2,
     prefix: String,
     geometry: Arc<crate::font::TextGeometry>,
+    stamp: crate::font::MeasurementStamp,
     origin: Vec2,
+}
+
+/// Widget-capture export is an observer of author-independent paint state;
+/// its fresh geometry must not replace the normal Scene's current hit snapshot.
+struct RestoreNumberExport<'a> {
+    input: &'a InputNumber,
+    caret: Option<Rect>,
+    caret_stamp: Option<crate::font::MeasurementStamp>,
+    query: Option<NumberGeometry>,
+    painted: Option<NumberGeometry>,
+    scroll: f32,
+}
+
+impl Drop for RestoreNumberExport<'_> {
+    fn drop(&mut self) {
+        self.input.caret_rect.set(self.caret);
+        self.input.caret_stamp.set(self.caret_stamp);
+        *self.input.text_geometry.borrow_mut() = self.query.take();
+        *self.input.painted_geometry.borrow_mut() = self.painted.take();
+        self.input.text_scroll.set(self.scroll);
+    }
 }
 
 // Use shortest decimal operands so repeated decimal steps do not accumulate binary tails.
@@ -95,6 +117,7 @@ pub struct InputNumber {
     prefix_color: Option<Color32>,
     suffix: String,
     caret_rect: Cell<Option<Rect>>,
+    caret_stamp: Cell<Option<crate::font::MeasurementStamp>>,
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     dragging: bool,
@@ -103,6 +126,7 @@ pub struct InputNumber {
     pointer_selecting: bool,
     buffer_modified: bool,
     text_geometry: RefCell<Option<NumberGeometry>>,
+    painted_geometry: RefCell<Option<NumberGeometry>>,
     text_scroll: Cell<f32>,
     drag_start_value: f64,
     focused: bool,
@@ -161,6 +185,7 @@ impl InputNumber {
             prefix_color: None,
             suffix: String::new(),
             caret_rect: Cell::new(None),
+            caret_stamp: Cell::new(None),
             hovered: None,
             active: None,
             dragging: false,
@@ -169,6 +194,7 @@ impl InputNumber {
             pointer_selecting: false,
             buffer_modified: false,
             text_geometry: RefCell::new(None),
+            painted_geometry: RefCell::new(None),
             text_scroll: Cell::new(0.0),
             drag_start_value: 0.0,
             focused: false,
@@ -713,12 +739,16 @@ impl InputNumber {
         let prefix = if self.prefix.is_empty() {
             0.0
         } else {
-            let layout = super::widget::editing_text_layout_with_request(
+            let Ok(layout) = super::widget::editing_text_layout_with_request(
                 &self.prefix,
                 self.style.font_size,
                 None,
                 &crate::font::FontRequest::default(),
-            );
+            ) else {
+                self.text_geometry.borrow_mut().take();
+                self.caret_rect.set(None);
+                return Vec2::ZERO;
+            };
             self.prefix_column_width(layout.bounds.width())
         };
         Vec2::new(
@@ -727,26 +757,75 @@ impl InputNumber {
         )
     }
 
-    fn cursor_from_pointer(&self, position: Vec2) -> usize {
-        let cache = self.text_geometry.borrow();
-        if let Some(cache) = cache.as_ref()
-            && cache.text == self.edit_buffer
+    fn cache_geometry(
+        &self,
+        text: &str,
+        layout: &crate::font::MeasuredText,
+        origin: Vec2,
+        placement_reusable: bool,
+    ) {
+        // Prefix metrics determine the text origin too. A transient failure in
+        // either measurement must be retried even when the catalog stamp stays.
+        *self.text_geometry.borrow_mut() = (placement_reusable && layout.is_reusable())
+            .then(|| self.make_geometry(text, layout, origin));
+    }
+
+    fn make_geometry(
+        &self,
+        text: &str,
+        layout: &crate::font::MeasuredText,
+        origin: Vec2,
+    ) -> NumberGeometry {
+        NumberGeometry {
+            text: text.to_owned(),
+            field: self.field_bounds,
+            font_size: self.style.font_size,
+            padding: self.style.padding,
+            prefix: self.prefix.clone(),
+            geometry: Arc::clone(&layout.geometry),
+            stamp: layout.stamp,
+            origin,
+        }
+    }
+
+    fn geometry_matches(&self, cache: &NumberGeometry) -> bool {
+        cache.text == self.edit_buffer
             && cache.field == self.field_bounds
             && cache.font_size == self.style.font_size
             && cache.padding == self.style.padding
             && cache.prefix == self.prefix
+            && cache.stamp == super::widget::font_measurement_stamp()
+    }
+
+    fn cursor_from_pointer(&self, position: Vec2) -> usize {
+        if let Some(cache) = self.painted_geometry.borrow().as_ref()
+            && self.geometry_matches(cache)
         {
             return cache
                 .geometry
                 .hit_test(position - cache.origin)
                 .min(self.edit_buffer.len());
         }
-        let layout = super::widget::editing_text_layout_with_request(
+        let cache = self.text_geometry.borrow();
+        if let Some(cache) = cache.as_ref()
+            && self.geometry_matches(cache)
+        {
+            return cache
+                .geometry
+                .hit_test(position - cache.origin)
+                .min(self.edit_buffer.len());
+        }
+        drop(cache);
+        let Ok(layout) = super::widget::editing_text_layout_with_request(
             &self.edit_buffer,
             self.style.font_size,
             None,
             &crate::font::FontRequest::default(),
-        );
+        ) else {
+            self.text_geometry.borrow_mut().take();
+            self.caret_rect.set(None);
+            return 0;
+        };
         layout
             .geometry
             .hit_test(position - self.text_origin())
@@ -1399,7 +1478,19 @@ impl Widget for InputNumber {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        let _export_restore = renderer
+            .is_recording_widgets()
+            .then(|| RestoreNumberExport {
+                input: self,
+                caret: self.caret_rect.get(),
+                caret_stamp: self.caret_stamp.get(),
+                query: self.text_geometry.borrow().clone(),
+                painted: self.painted_geometry.borrow().clone(),
+                scroll: self.text_scroll.get(),
+            });
         self.caret_rect.set(None);
+        self.painted_geometry.borrow_mut().take();
+        let mut painted_candidate = None;
         let mut border_color = if !self.enabled {
             self.style.border_disabled
         } else if self.focus_visible {
@@ -1535,14 +1626,24 @@ impl Widget for InputNumber {
                 self.field_bounds.max.y - self.style.padding.y,
             ),
         );
+        let mut prefix_reusable = true;
         if !self.prefix.is_empty() && text_rect.width() > 0.0 && text_rect.height() > 0.0 {
-            let prefix_size = estimate_text_size(&self.prefix, self.style.font_size);
+            let Ok(prefix_layout) = renderer.measure_text_with_request(
+                &self.prefix,
+                self.style.font_size,
+                crate::font::TextLayoutOptions::default(),
+                &crate::font::FontRequest::default(),
+            ) else {
+                self.text_geometry.borrow_mut().take();
+                self.caret_rect.set(None);
+                return;
+            };
+            prefix_reusable = prefix_layout.is_reusable();
+            let prefix_size = prefix_layout.bounds.size();
             let origin = Vec2::new(
                 text_rect.min.x,
                 text_rect.min.y + (text_rect.height() - prefix_size.y).max(0.0) * 0.5,
             );
-            let prefix_layout =
-                renderer.layout_text(&self.prefix, self.style.font_size, origin, None);
             let column = self.prefix_column_width(prefix_layout.bounds.width());
             let prefix_clip = Rect::from_min_max(
                 text_rect.min,
@@ -1552,17 +1653,21 @@ impl Widget for InputNumber {
                 ),
             );
             renderer.push_clip(prefix_clip);
-            renderer
-                .draw_text_layout(
-                    &prefix_layout,
-                    if self.enabled {
-                        self.prefix_color.unwrap_or(text_color)
-                    } else {
-                        self.style.text_disabled
-                    },
-                )
-                .expect("same renderer layout");
+            let draw_result = renderer.draw_measured_text(
+                &prefix_layout,
+                origin,
+                if self.enabled {
+                    self.prefix_color.unwrap_or(text_color)
+                } else {
+                    self.style.text_disabled
+                },
+            );
             renderer.pop_clip();
+            if draw_result.is_err() {
+                self.text_geometry.borrow_mut().take();
+                self.caret_rect.set(None);
+                return;
+            }
             text_rect.min.x = (text_rect.min.x + column).min(text_rect.max.x);
         }
         if text_rect.max.x > text_rect.min.x && text_rect.max.y > text_rect.min.y {
@@ -1571,13 +1676,21 @@ impl Widget for InputNumber {
             } else {
                 self.format_value()
             };
-            let text_size = estimate_text_size(&display_value, self.style.font_size);
+            let Ok(text_layout) = renderer.measure_text_with_request(
+                &display_value,
+                self.style.font_size,
+                crate::font::TextLayoutOptions::default(),
+                &crate::font::FontRequest::default(),
+            ) else {
+                self.text_geometry.borrow_mut().take();
+                self.caret_rect.set(None);
+                return;
+            };
+            let text_size = text_layout.bounds.size();
             let mut text_origin = Vec2::new(
                 text_rect.min.x,
                 text_rect.min.y + (text_rect.height() - text_size.y).max(0.0) * 0.5,
             );
-            let mut text_layout =
-                renderer.layout_text(&display_value, self.style.font_size, text_origin, None);
             let scroll = if self.focused {
                 let caret = text_layout
                     .geometry
@@ -1602,18 +1715,8 @@ impl Widget for InputNumber {
             self.text_scroll.set(scroll);
             if scroll > 0.0 {
                 text_origin.x -= scroll;
-                text_layout =
-                    renderer.layout_text(&display_value, self.style.font_size, text_origin, None);
             }
-            *self.text_geometry.borrow_mut() = Some(NumberGeometry {
-                text: display_value.clone(),
-                field: self.field_bounds,
-                font_size: self.style.font_size,
-                padding: self.style.padding,
-                prefix: self.prefix.clone(),
-                geometry: Arc::clone(&text_layout.geometry),
-                origin: text_layout.origin,
-            });
+            self.cache_geometry(&display_value, &text_layout, text_origin, prefix_reusable);
             renderer.push_clip(text_rect);
             if self.focused
                 && self.enabled
@@ -1621,18 +1724,21 @@ impl Widget for InputNumber {
             {
                 for rect in text_layout.geometry.selection(range.start, range.end) {
                     renderer.draw_rect(
-                        Rect::from_min_max(
-                            rect.min + text_layout.origin,
-                            rect.max + text_layout.origin,
-                        ),
+                        Rect::from_min_max(rect.min + text_origin, rect.max + text_origin),
                         Some(multiply_alpha(self.style.focused_border_color, 0.28)),
                         None,
                     );
                 }
             }
-            renderer
-                .draw_text_layout(&text_layout, text_color)
-                .expect("same renderer layout");
+            if renderer
+                .draw_measured_text(&text_layout, text_origin, text_color)
+                .is_err()
+            {
+                self.text_geometry.borrow_mut().take();
+                self.caret_rect.set(None);
+                renderer.pop_clip();
+                return;
+            }
 
             if !self.is_editing() && !self.suffix.is_empty() {
                 let suffix_x =
@@ -1661,8 +1767,10 @@ impl Widget for InputNumber {
                 let caret_rect = Rect::from_min_max(caret_min, caret_max);
                 renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
                 self.caret_rect.set(Some(caret_rect));
+                self.caret_stamp.set(Some(text_layout.stamp));
             }
             renderer.pop_clip();
+            painted_candidate = Some(self.make_geometry(&display_value, &text_layout, text_origin));
         }
 
         if let Some(error) = self
@@ -1681,6 +1789,11 @@ impl Widget for InputNumber {
                 None,
             );
         }
+        if renderer.formula_font_atlas().last_error().is_none() {
+            *self.painted_geometry.borrow_mut() = painted_candidate;
+        } else {
+            self.caret_rect.set(None);
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1688,7 +1801,10 @@ impl Widget for InputNumber {
     }
 
     fn ime_cursor_rect(&self) -> Option<Rect> {
-        self.is_editing().then(|| self.caret_rect.get()).flatten()
+        let caret = self.is_editing().then(|| self.caret_rect.get()).flatten()?;
+        super::widget::active_font_measurement_stamp()
+            .is_none_or(|stamp| self.caret_stamp.get() == Some(stamp))
+            .then_some(caret)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -2919,5 +3035,235 @@ mod precision_acceptance_tests {
                 value.to_bits()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod measurement_context_tests {
+    use super::*;
+    use crate::font::{FontAtlas, FontManager, TextBoundary};
+    use crate::widgets::widget::with_font_measurement_context;
+
+    #[test]
+    fn stale_numeric_hit_cache_and_ime_caret_are_rejected_before_repaint() {
+        let atlas = std::rc::Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        let mut input = InputNumber::new();
+        input.set_value(12345.);
+        input.set_prefix("kg");
+        input.layout(Vec2::ZERO, Vec2::new(220., 36.));
+        input.update_interaction(EventState {
+            focus: true,
+            ..Default::default()
+        });
+        with_font_measurement_context(&atlas, || {
+            {
+                let mut font = atlas.borrow_mut();
+                let mut renderer = Renderer::new(&mut font, None);
+                input.render(&mut renderer);
+            }
+            assert!(input.ime_cursor_rect().is_some());
+            {
+                let mut cache = input.text_geometry.borrow_mut();
+                let cache = cache.as_mut().unwrap();
+                let mut poisoned = (*cache.geometry).clone();
+                poisoned.lines[0].boundaries = vec![TextBoundary {
+                    byte: input.edit_buffer.len(),
+                    x: 0.,
+                }];
+                cache.geometry = Arc::new(poisoned);
+            }
+            atlas.borrow_mut().set_scale_factor(2.);
+            let rasterizations = atlas.borrow().glyph_rasterizations();
+            let version = atlas.borrow().texture_version();
+            assert_eq!(input.ime_cursor_rect(), None);
+            assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
+            assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
+            assert_eq!(atlas.borrow().texture_version(), version);
+        });
+    }
+
+    #[test]
+    fn transient_numeric_or_prefix_geometry_is_retried_with_the_same_stamp() {
+        let atlas = std::rc::Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        let mut input = InputNumber::new();
+        input.set_value(12345.);
+        input.set_prefix("kg");
+        input.layout(Vec2::ZERO, Vec2::new(220., 36.));
+        with_font_measurement_context(&atlas, || {
+            let primary = super::super::widget::editing_text_layout_with_request(
+                &input.edit_buffer,
+                input.style.font_size,
+                None,
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+            let stamp = primary.stamp;
+            let origin = input.text_origin();
+            let rasterizations = atlas.borrow().glyph_rasterizations();
+            let version = atlas.borrow().texture_version();
+            let mut degraded = (*primary).clone();
+            degraded
+                .source_diagnostics
+                .push(crate::font::MeasuredSourceDiagnostic {
+                    font: crate::font::FontId::default(),
+                    source: uuid::Uuid::nil(),
+                    error: crate::font::FontLoadError::Invalid(
+                        "injected transient source access failure",
+                    ),
+                });
+            let mut poisoned = (*degraded.geometry).clone();
+            poisoned.lines[0].boundaries = vec![TextBoundary {
+                byte: input.edit_buffer.len(),
+                x: 0.,
+            }];
+            degraded.geometry = Arc::new(poisoned);
+
+            for (candidate, prefix_reusable) in [(&degraded, true), (&*primary, false)] {
+                input.cache_geometry(&input.edit_buffer, &primary, origin, true);
+                assert!(input.text_geometry.borrow().is_some());
+                input.cache_geometry(&input.edit_buffer, candidate, origin, prefix_reusable);
+                assert!(input.text_geometry.borrow().is_none());
+                assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
+                assert_eq!(super::super::widget::font_measurement_stamp(), stamp);
+            }
+            // A healthy measurement may again be retained under the same stamp.
+            input.cache_geometry(&input.edit_buffer, &primary, origin, true);
+            let cache = input.text_geometry.borrow();
+            let recovered = cache.as_ref().unwrap();
+            assert_eq!(recovered.stamp, stamp);
+            assert!(Arc::ptr_eq(&recovered.geometry, &primary.geometry));
+            assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
+            assert_eq!(atlas.borrow().texture_version(), version);
+        });
+    }
+
+    #[test]
+    fn painted_numeric_fallback_keeps_its_prefix_origin_until_repaint() {
+        let atlas = std::rc::Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        let mut input = InputNumber::new();
+        input.set_value(12345.);
+        input.set_prefix("kg");
+        input.layout(Vec2::ZERO, Vec2::new(240., 36.));
+        with_font_measurement_context(&atlas, || {
+            let primary = super::super::widget::editing_text_layout_with_request(
+                &input.edit_buffer,
+                input.style.font_size,
+                None,
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+            let mut fallback = (*primary).clone();
+            fallback
+                .source_diagnostics
+                .push(crate::font::MeasuredSourceDiagnostic {
+                    font: crate::font::FontId::default(),
+                    source: uuid::Uuid::nil(),
+                    error: crate::font::FontLoadError::Invalid("injected transient source"),
+                });
+            let mut wide = (*fallback.geometry).clone();
+            for boundary in wide.lines.iter_mut().flat_map(|line| &mut line.boundaries) {
+                boundary.x *= 3.;
+            }
+            fallback.geometry = Arc::new(wide);
+            let local = (0..1000)
+                .map(|x| Vec2::new(x as f32 * 0.25, 1.))
+                .find(|p| primary.geometry.hit_test(*p) != fallback.geometry.hit_test(*p))
+                .unwrap();
+            let displayed_origin = Vec2::new(77., 4.);
+            input.cache_geometry(&input.edit_buffer, &fallback, displayed_origin, false);
+            assert!(input.text_geometry.borrow().is_none());
+            *input.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit_buffer, &fallback, displayed_origin));
+            assert_eq!(
+                input.cursor_from_pointer(local + displayed_origin),
+                fallback.geometry.hit_test(local)
+            );
+            assert_eq!(
+                super::super::widget::font_measurement_stamp(),
+                primary.stamp
+            );
+            let next_origin = Vec2::new(33., 4.);
+            *input.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit_buffer, &primary, next_origin));
+            assert_eq!(
+                input.cursor_from_pointer(local + next_origin),
+                primary.geometry.hit_test(local)
+            );
+        });
+    }
+
+    #[test]
+    fn failed_numeric_prefix_paint_retires_the_previous_cpu_hit_candidate() {
+        let atlas = std::rc::Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        let mut input = InputNumber::new();
+        input.set_value(12345.);
+        input.set_prefix("kg");
+        input.layout(Vec2::ZERO, Vec2::new(240., 36.));
+        with_font_measurement_context(&atlas, || {
+            let measured = super::super::widget::editing_text_layout_with_request(
+                &input.edit_buffer,
+                input.style.font_size,
+                None,
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+            *input.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit_buffer, &measured, Vec2::ZERO));
+            assert!(input.painted_geometry.borrow().is_some());
+            atlas
+                .borrow_mut()
+                .set_limits(crate::font::FontAtlasLimits {
+                    max_glyphs: 1,
+                    ..Default::default()
+                })
+                .unwrap();
+            {
+                let mut font = atlas.borrow_mut();
+                let mut renderer = Renderer::new(&mut font, None);
+                input.render(&mut renderer);
+            }
+            assert!(atlas.borrow().last_error().is_some());
+            assert!(input.painted_geometry.borrow().is_none());
+            assert!(input.ime_cursor_rect().is_none());
+        });
+    }
+
+    #[test]
+    fn widget_capture_restores_held_numeric_editing_projections() {
+        let atlas = std::rc::Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        let mut input = InputNumber::new();
+        input.set_value(12345.);
+        input.set_prefix("kg");
+        input.layout(Vec2::ZERO, Vec2::new(240., 36.));
+        with_font_measurement_context(&atlas, || {
+            let measured = super::super::widget::editing_text_layout_with_request(
+                &input.edit_buffer,
+                input.style.font_size,
+                None,
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+            let held_origin = Vec2::new(77., 4.);
+            let held_caret = Rect::from_min_max(Vec2::new(17., 4.), Vec2::new(18., 24.));
+            *input.painted_geometry.borrow_mut() =
+                Some(input.make_geometry(&input.edit_buffer, &measured, held_origin));
+            input.text_geometry.borrow_mut().take();
+            input.text_scroll.set(9.);
+            input.caret_rect.set(Some(held_caret));
+            input.caret_stamp.set(Some(measured.stamp));
+            {
+                let mut font = atlas.borrow_mut();
+                let mut capture = Renderer::new_with_widget_capture(&mut font, None);
+                input.render(&mut capture);
+            }
+            let snapshot = input.painted_geometry.borrow();
+            let snapshot = snapshot.as_ref().unwrap();
+            assert!(Arc::ptr_eq(&snapshot.geometry, &measured.geometry));
+            assert_eq!(snapshot.origin, held_origin);
+            assert!(input.text_geometry.borrow().is_none());
+            assert_eq!(input.text_scroll.get(), 9.);
+            assert_eq!(input.caret_rect.get(), Some(held_caret));
+            assert_eq!(input.caret_stamp.get(), Some(measured.stamp));
+        });
     }
 }

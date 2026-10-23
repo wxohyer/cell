@@ -1,12 +1,12 @@
 use super::*;
-use crate::{FontManager, formula::parse_formula_source};
+use crate::{FontAtlas, FontManager, formula::parse_formula_source};
 
 fn prepared(source: &str, size: f32) -> PreparedFormula {
     let tree = parse_formula_source(source, FormulaLimits::default()).unwrap();
     let mut atlas = FontAtlas::with_manager(FontManager::new());
     prepare_formula(
         &tree,
-        &mut atlas,
+        &mut atlas.measurement_service(),
         &FontRequest::default(),
         size,
         MathStyle::Display,
@@ -36,10 +36,12 @@ fn all_paint_ink_is_contained_in_normalized_size() {
             assert!(formula.baseline >= 0.0 && formula.baseline <= formula.size.y);
             for item in formula.items {
                 match item {
-                    FormulaPaint::Text { layout, origin } => {
-                        for glyph in layout.glyphs {
-                            inside(glyph.rect.min + origin, formula.size);
-                            inside(glyph.rect.max + origin, formula.size);
+                    FormulaPaint::Text { measured, origin } => {
+                        for glyph in &measured.glyphs {
+                            for rect in [glyph.ink_rect, glyph.paint_rect].into_iter().flatten() {
+                                inside(rect.min + origin, formula.size);
+                                inside(rect.max + origin, formula.size);
+                            }
                         }
                     }
                     FormulaPaint::Rule { rect } => {
@@ -80,8 +82,8 @@ fn fraction_rule_separates_numerator_and_denominator_ink() {
         .items
         .iter()
         .filter_map(|item| {
-            if let FormulaPaint::Text { layout, origin } = item {
-                Some((layout, origin))
+            if let FormulaPaint::Text { measured, origin } = item {
+                Some((measured, origin))
             } else {
                 None
             }
@@ -92,13 +94,13 @@ fn fraction_rule_separates_numerator_and_denominator_ink() {
         .0
         .glyphs
         .iter()
-        .map(|g| g.rect.max.y + glyphs[0].1.y)
+        .filter_map(|g| g.ink_rect.map(|r| r.max.y + glyphs[0].1.y))
         .fold(f32::NEG_INFINITY, f32::max);
     let denominator = glyphs[1]
         .0
         .glyphs
         .iter()
-        .map(|g| g.rect.min.y + glyphs[1].1.y)
+        .filter_map(|g| g.ink_rect.map(|r| r.min.y + glyphs[1].1.y))
         .fold(f32::INFINITY, f32::min);
     assert!(
         numerator < rule.min.y && rule.max.y < denominator,
@@ -114,7 +116,7 @@ fn empty_formula_is_zero_and_missing_glyph_is_explicit() {
     let mut atlas = FontAtlas::with_manager(FontManager::new());
     let error = prepare_formula(
         &tree,
-        &mut atlas,
+        &mut atlas.measurement_service(),
         &FontRequest::default(),
         24.0,
         MathStyle::Display,
@@ -129,7 +131,7 @@ fn global_geometry_budget_does_not_reset_per_subtree() {
     let mut atlas = FontAtlas::with_manager(FontManager::new());
     let result = prepare_formula(
         &tree,
-        &mut atlas,
+        &mut atlas.measurement_service(),
         &FontRequest::default(),
         24.0,
         MathStyle::Display,
@@ -147,16 +149,16 @@ fn global_geometry_budget_does_not_reset_per_subtree() {
 }
 
 fn text_ink_and_baseline(item: &FormulaPaint) -> (Rect, f32) {
-    let FormulaPaint::Text { layout, origin } = item else {
+    let FormulaPaint::Text { measured, origin } = item else {
         panic!("expected a text paint item");
     };
-    let ink = layout
+    let ink = measured
         .glyphs
         .iter()
-        .map(|glyph| translated(glyph.rect, *origin))
+        .filter_map(|glyph| glyph.ink_rect.map(|rect| translated(rect, *origin)))
         .reduce(union)
         .expect("nonempty text ink");
-    (ink, layout.geometry.lines[0].baseline + origin.y)
+    (ink, measured.geometry.lines[0].baseline + origin.y)
 }
 
 fn prepare_with_context(
@@ -167,7 +169,14 @@ fn prepare_with_context(
     atlas: &mut FontAtlas,
 ) -> PreparedFormula {
     let tree = parse_formula_source(source, FormulaLimits::default()).unwrap();
-    prepare_formula(&tree, atlas, request, size, style).unwrap()
+    prepare_formula(
+        &tree,
+        &mut atlas.measurement_service(),
+        request,
+        size,
+        style,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -309,4 +318,49 @@ fn fraction_and_radical_gaps_follow_visible_ink_in_both_math_styles() {
             );
         }
     }
+}
+
+#[test]
+fn formula_measurement_retains_ink_and_paint_without_touching_atlas_pixels() {
+    let mut atlas = FontAtlas::with_manager(FontManager::new());
+    let version = atlas.texture_version();
+    let pixels = atlas.texture_data().to_vec();
+    let rasterizations = atlas.glyph_rasterizations();
+    let formula = prepare_with_context(
+        r"\sqrt{x_1^2}+\frac{a}{b}",
+        24.0,
+        MathStyle::Display,
+        &FontRequest::default(),
+        &mut atlas,
+    );
+    assert!(formula.size.x > 0.0 && formula.size.y > 0.0);
+    assert!(
+        formula.is_reusable(),
+        "healthy measurements remain cacheable"
+    );
+    assert_eq!(atlas.texture_version(), version);
+    assert_eq!(atlas.texture_data(), pixels);
+    assert_eq!(atlas.glyph_rasterizations(), rasterizations);
+    let mut text_items = 0;
+    for item in &formula.items {
+        if let FormulaPaint::Text { measured, origin } = item {
+            text_items += 1;
+            assert!(measured.conservative_bytes() > std::mem::size_of::<Arc<MeasuredText>>());
+            assert!(measured.glyphs.iter().any(|glyph| glyph.ink_rect.is_some()));
+            assert!(
+                measured
+                    .glyphs
+                    .iter()
+                    .any(|glyph| glyph.paint_rect.is_some())
+            );
+            assert_eq!(measured.geometry.lines.len(), 1);
+            for glyph in &measured.glyphs {
+                for rect in [glyph.ink_rect, glyph.paint_rect].into_iter().flatten() {
+                    inside(rect.min + *origin, formula.size);
+                    inside(rect.max + *origin, formula.size);
+                }
+            }
+        }
+    }
+    assert!(text_items >= 5);
 }

@@ -135,7 +135,10 @@ fn candidate_hard_lines_controls_and_dpr_are_logical() {
     assert_eq!(zero_width.geometry.lines.len(), 3);
     let text = measured("A\t B\r\n\n", &faces, LayoutOptions::default());
     assert_eq!(text.geometry.lines.len(), 2);
-    assert_eq!(text.geometry.lines[1].boundaries[0].byte, 6);
+    // Frozen F0 empty hard-break lines keep one canonical stop after the
+    // terminator; a pre-LF alias at the same x is not an editable extra stop.
+    assert_eq!(text.geometry.lines[1].boundaries.len(), 1);
+    assert_eq!(text.geometry.lines[1].boundaries[0].byte, 7);
     assert_eq!(text.geometry.lines[1].boundaries.last().unwrap().byte, 7);
     let a = measured(
         "AV office 中文",

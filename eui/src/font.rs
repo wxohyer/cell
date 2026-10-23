@@ -8,45 +8,42 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use fontdue::Font;
-use fontdue::layout::{CoordinateSystem, GlyphPosition, Layout, LayoutSettings, TextStyle};
-
 use math::{Rect, Vec2};
 use thiserror::Error;
 
 use crate::image::TextureDirtyRegion;
 
-#[cfg(test)]
 mod backend;
 mod cache;
 #[cfg(test)]
 mod candidate_tests;
 mod data;
-#[cfg(test)]
 mod layout;
 mod manager;
+mod measurement;
 mod system;
 mod text_geometry;
 pub use text_geometry::{TextBoundary, TextGeometry, TextLine};
 
-pub use cache::FontCacheStats;
+use backend::{BackendFace, BackendLimits, InstanceKey};
+pub use cache::{BackendCacheStats, FontCacheStats};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use manager::FontSourceRecoveryFixture;
 pub(crate) use manager::MATH_FAMILY;
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
     FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,
 };
+#[cfg(test)]
+pub(crate) use measurement::MeasuredSourceDiagnostic;
+pub(crate) use measurement::{LogicalMeasurementService, MeasuredText, MeasurementStamp};
+use measurement::{SharedFontError, backend_error};
 
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;
 const TEXT_LAYOUT_CACHE_CAPACITY: usize = 4096;
 const TEXT_LAYOUT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const TEXT_LAYOUT_CACHE_GLYPHS: usize = 256 * 1024;
-struct CachedTextLayout {
-    layout: TextLayout,
-    bytes: usize,
-    glyphs: usize,
-}
-
 /// 单个字形的布局结果，包含其在画布坐标系的矩形与采样 UV
 #[derive(Clone, Debug)]
 pub struct TextGlyph {
@@ -109,11 +106,13 @@ impl Default for TextLayoutOptions {
 }
 
 /// 通过字形索引 + 像素大小作为缓存 key
-#[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
+#[derive(Hash, Eq, PartialEq, Clone, Debug)]
 struct GlyphKey {
     font_id: u16,
+    source: uuid::Uuid,
+    collection_index: u32,
     glyph_index: usize,
-    px_key: u32,
+    instance: InstanceKey,
 }
 
 /// 图集中缓存的字形信息，记录 UV、尺寸以及基线偏移量
@@ -122,6 +121,12 @@ struct GlyphInfo {
     uv_min: Vec2,
     uv_max: Vec2,
     size: Vec2,
+}
+
+#[derive(Clone, Copy, Default)]
+struct GlyphBitmapMetrics {
+    width: usize,
+    height: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -175,18 +180,11 @@ pub struct FontAtlas {
     cursor_y: u32,
     row_height: u32,
     glyphs: HashMap<GlyphKey, GlyphInfo>,
-    text_layouts: lru::LruCache<TextLayoutKey, CachedTextLayout>,
-    text_layout_bytes: usize,
-    text_layout_glyphs: usize,
-    #[cfg(test)]
-    legacy_clear_on_full: bool,
-    text_layout_hits: u64,
-    text_layout_misses: u64,
+    measurement: LogicalMeasurementService,
     /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
     scale_factor: f32,
     texture_state: TextureState,
     limits: FontAtlasLimits,
-    error: Option<FontLoadError>,
     glyph_rasterizations: u64,
 }
 
@@ -212,6 +210,7 @@ impl FontAtlas {
     /// 在图集中追加一套字体，返回对应的 FontId。
     pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, FontLoadError> {
         self.metrics_revision = self.metrics_revision.wrapping_add(1);
+        self.measurement.invalidate_catalog(self.metrics_revision);
         let family = format!("Application Font {}", self.manager.database().len());
         self.manager.register_font(family, bytes)
     }
@@ -220,6 +219,13 @@ impl FontAtlas {
     pub fn with_manager(manager: FontManager) -> Self {
         let width = INITIAL_ATLAS_SIZE;
         let height = INITIAL_ATLAS_SIZE;
+        let texture_state = TextureState::new(width, height);
+        let error: SharedFontError = Default::default();
+        let measurement = LogicalMeasurementService::new(
+            manager.clone(),
+            texture_state.version().identity,
+            error.clone(),
+        );
         Self {
             manager,
             metrics_revision: 0,
@@ -230,19 +236,10 @@ impl FontAtlas {
             cursor_y: 0,
             row_height: 0,
             glyphs: HashMap::new(),
-            text_layouts: lru::LruCache::new(
-                std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap(),
-            ),
-            text_layout_bytes: 0,
-            text_layout_glyphs: 0,
-            #[cfg(test)]
-            legacy_clear_on_full: false,
-            text_layout_hits: 0,
-            text_layout_misses: 0,
+            measurement,
             scale_factor: 1.0,
-            texture_state: TextureState::new(width, height),
+            texture_state,
             limits: FontAtlasLimits::default(),
-            error: None,
             glyph_rasterizations: 0,
         }
     }
@@ -277,18 +274,16 @@ impl FontAtlas {
     /// Diagnostic latch for the host's all-or-nothing frame failure path.
     /// Taking it does not make a failed TextLayout valid.
     pub fn take_error(&mut self) -> Option<FontLoadError> {
-        self.error.take()
+        self.measurement.take_error()
     }
     pub fn last_error(&self) -> Option<FontLoadError> {
-        self.error
+        self.measurement.last_error()
     }
     pub fn glyph_rasterizations(&self) -> u64 {
         self.glyph_rasterizations
     }
-    fn record_error(&mut self, error: FontLoadError) {
-        if self.error.is_none() {
-            self.error = Some(error);
-        }
+    pub(crate) fn record_error(&self, error: FontLoadError) {
+        self.measurement.record_error(error);
     }
 
     /// Explicit idle/retirement action. Previously retained layouts rebuild under a new epoch.
@@ -313,6 +308,7 @@ impl FontAtlas {
     pub fn font_manager_mut(&mut self) -> &mut FontManager {
         self.metrics_revision = self.metrics_revision.wrapping_add(1);
         self.clear_glyph_cache();
+        self.measurement.invalidate_catalog(self.metrics_revision);
         &mut self.manager
     }
 
@@ -325,7 +321,13 @@ impl FontAtlas {
     }
 
     pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
-        self.manager.formula_text_supported(text, request)
+        match self.manager.try_formula_text_supported(text, request) {
+            Ok(supported) => supported,
+            Err(error) => {
+                self.record_error(error);
+                false
+            }
+        }
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
@@ -389,6 +391,34 @@ impl FontAtlas {
         )
     }
 
+    pub(crate) fn measurement_service(&mut self) -> LogicalMeasurementService {
+        self.measurement.sync_catalog(&self.manager);
+        self.measurement.clone()
+    }
+    pub(crate) fn measurement_stamp(&self) -> MeasurementStamp {
+        self.measurement.measurement_stamp()
+    }
+    pub(crate) fn try_measure_text_with_request_and_options(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Result<std::sync::Arc<MeasuredText>, FontLoadError> {
+        self.measurement_service()
+            .try_measure_text_with_request_and_options(text, font_size, options, request)
+    }
+    /// Measure styled text without preparing bitmap pixels or mutating the atlas texture.
+    pub fn try_measure_text_size_with_request_and_options(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Result<Vec2, FontLoadError> {
+        self.try_measure_text_with_request_and_options(text, font_size, options, request)
+            .map(|measured| measured.bounds.size())
+    }
     pub fn measure_text_with_role(
         &mut self,
         text: &str,
@@ -396,21 +426,18 @@ impl FontAtlas {
         max_width: Option<f32>,
         role: FontRole,
     ) -> Vec2 {
-        let chain = self.manager.resolve_chain(&FontRequest::role(role));
-        self.layout_text_with_chain(
+        self.try_measure_text_with_request_and_options(
             text,
             font_size,
-            Vec2::ZERO,
             TextLayoutOptions {
                 max_width,
-                ..TextLayoutOptions::default()
+                ..Default::default()
             },
-            &chain,
+            &FontRequest::role(role),
         )
-        .bounds
-        .size()
+        .map(|m| m.bounds.size())
+        .unwrap_or(Vec2::ZERO)
     }
-
     pub fn measure_text_with_families(
         &mut self,
         text: &str,
@@ -418,34 +445,23 @@ impl FontAtlas {
         max_width: Option<f32>,
         families: FontFamilyList,
     ) -> Vec2 {
-        let chain = self.manager.resolve_chain(&FontRequest::families(families));
-        self.layout_text_with_chain(
+        self.try_measure_text_with_request_and_options(
             text,
             font_size,
-            Vec2::ZERO,
             TextLayoutOptions {
                 max_width,
-                ..TextLayoutOptions::default()
+                ..Default::default()
             },
-            &chain,
+            &FontRequest::families(families),
         )
-        .bounds
-        .size()
+        .map(|m| m.bounds.size())
+        .unwrap_or(Vec2::ZERO)
     }
-
-    /// Returns cumulative retained text-layout cache statistics.
     pub fn text_layout_cache_stats(&self) -> (u64, u64, usize) {
-        (
-            self.text_layout_hits,
-            self.text_layout_misses,
-            self.text_layouts.len(),
-        )
+        self.measurement.cache_stats()
     }
-
-    /// Estimated retained layout bytes and glyph count, excluding atlas pixels,
-    /// font data, allocator bookkeeping and layouts held by external consumers.
     pub fn text_layout_cache_memory(&self) -> (usize, usize) {
-        (self.text_layout_bytes, self.text_layout_glyphs)
+        self.measurement.cache_memory()
     }
 
     fn layout_text_with_request(
@@ -528,186 +544,143 @@ impl FontAtlas {
         options: TextLayoutOptions,
         chain: &[FontId],
     ) -> Result<TextLayout, FontLoadError> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
-        if text.is_empty() || self.manager.database().is_empty() || chain.is_empty() {
-            return Ok(TextLayout {
-                geometry: Default::default(),
-                origin,
-                bounds: Rect::from_min_max(origin, origin),
-                glyphs: Vec::new(),
-                version: self.texture_version(),
-                error: None,
-            });
-        }
-
-        let font_size = finite_non_negative(font_size);
-        let max_width = options.max_width.map(finite_non_negative);
-        let line_height = if options.line_height.is_finite() {
-            options.line_height.max(0.1)
-        } else {
-            TextLayoutOptions::default().line_height
-        };
-        let key = TextLayoutKey {
-            text: text.to_owned(),
-            font_size_bits: font_size.to_bits(),
-            max_width_bits: max_width.map(f32::to_bits),
-            line_height_bits: line_height.to_bits(),
-            chain: chain.into(),
-        };
-        if let Some(layout) = self.text_layouts.get(&key) {
-            self.text_layout_hits = self.text_layout_hits.saturating_add(1);
-            return Ok(translate_text_layout(&layout.layout, origin));
-        }
-        self.text_layout_misses = self.text_layout_misses.saturating_add(1);
-
-        let scale_factor = self.scale_factor;
-        let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
-        layout.reset(&LayoutSettings {
-            max_width: max_width.map(|width| width * scale_factor),
-            max_height: None,
-            line_height,
-            ..Default::default()
-        });
-
-        let physical_px = font_size * scale_factor;
-        if !physical_px.is_finite() || physical_px > self.limits.max_dimension as f32 {
-            return Err(FontLoadError::AtlasCapacity);
-        }
-        let prepared = self.manager.prepare_text(text, chain)?;
-        let fonts_refs: Vec<&Font> = prepared.fonts.iter().map(AsRef::as_ref).collect();
-        append_fallback_runs(
-            &mut layout,
-            &fonts_refs,
-            text,
-            font_size * scale_factor,
-            &prepared,
-        );
-
-        let geometry = std::sync::Arc::new(TextGeometry::build(
-            text,
-            &layout,
-            &fonts_refs,
-            scale_factor,
-            line_height,
-            font_size,
-        ));
-
-        // Populate the atlas first. Atlas growth changes every cached vertical
-        // UV, so geometry must read GlyphInfo only after all insertions finish.
-        for glyph in layout.glyphs() {
-            if glyph.width == 0 || glyph.height == 0 {
+        // Forced-font compatibility callers already resolved their exact fallback chain.
+        let measured = self
+            .measurement_service()
+            .try_measure_text_with_chain(text, font_size, options, chain)?;
+        self.prepare_measured_text(&measured, origin)
+    }
+    pub(crate) fn prepare_measured_text(
+        &mut self,
+        measured: &MeasuredText,
+        origin: Vec2,
+    ) -> Result<TextLayout, FontLoadError> {
+        self.prepare_measured_pixels(measured)?;
+        let mut glyphs = Vec::new();
+        glyphs
+            .try_reserve_exact(measured.glyphs.len())
+            .map_err(|_| FontLoadError::Allocation)?;
+        for glyph in &measured.glyphs {
+            let Some(rect) = glyph.paint_rect else {
                 continue;
-            }
-            self.get_or_insert(
-                prepared.ids[glyph.font_index].0,
-                glyph,
-                fonts_refs[glyph.font_index],
-            )?;
-        }
-
-        let mut glyph_quads = Vec::new();
-        let mut logical_width: f32 = 0.0;
-        for glyph in layout.glyphs() {
-            if glyph.width == 0 || glyph.height == 0 {
-                continue;
-            }
-
-            let key = GlyphKey {
-                font_id: prepared.ids[glyph.font_index].0,
-                glyph_index: glyph.key.glyph_index as usize,
-                px_key: (glyph.key.px * 64.0).round() as u32,
             };
-            let info = &self.glyphs[&key];
-            // fontdue's GlyphPosition already points at the raster bitmap's
-            // top-left corner. Applying xmin/ymin again shifts bearings twice.
-            let x = glyph.x / scale_factor;
-            let y = glyph.y / scale_factor;
-            let size = info.size / scale_factor;
-            let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + size.x, y + size.y));
-
-            logical_width = logical_width.max((glyph.x + glyph.width as f32) / scale_factor);
-
-            glyph_quads.push(TextGlyph {
-                rect,
+            let info = &self.glyphs[&glyph.key];
+            if info.size.x == 0.0 || info.size.y == 0.0 {
+                continue;
+            }
+            glyphs.push(TextGlyph {
+                rect: Rect::from_min_max(rect.min + origin, rect.max + origin),
                 uv_min: info.uv_min,
                 uv_max: info.uv_max,
-                key,
-                logical_px: glyph.key.px / scale_factor,
+                key: glyph.key.clone(),
+                logical_px: glyph.logical_px,
             });
         }
-
-        if text.is_empty() {
-            return Ok(TextLayout {
-                geometry: Default::default(),
-                origin,
-                bounds: Rect::from_min_max(origin, origin),
-                glyphs: glyph_quads,
-                version: self.texture_version(),
-                error: None,
-            });
-        }
-
-        if let (Some(width), Some(lines)) = (max_width, layout.lines()) {
-            for line in lines {
-                logical_width = logical_width.max((width - line.padding / scale_factor).max(0.0));
-            }
-        }
-        // Logical advances include whitespace and side bearings, even without
-        // wrapping. Editing scroll extents must contain the final caret.
-        for line in &geometry.lines {
-            if let Some(end) = line.boundaries.last() {
-                logical_width = logical_width.max(end.x);
-            }
-        }
-        let logical_height = (layout.height() / scale_factor).max(font_size * line_height);
-        let cached = TextLayout {
-            geometry,
-            origin: Vec2::ZERO,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(logical_width, logical_height)),
-            glyphs: glyph_quads,
+        Ok(TextLayout {
+            geometry: measured.geometry.clone(),
+            origin,
+            bounds: Rect::from_min_max(measured.bounds.min + origin, measured.bounds.max + origin),
+            glyphs,
             version: self.texture_version(),
             error: None,
-        };
-        let glyphs = cached.glyphs.len();
-        let bytes = key.text.capacity()
-            + key.chain.len() * std::mem::size_of::<FontId>()
-            + cached.glyphs.capacity() * std::mem::size_of::<TextGlyph>()
-            + cached.geometry.heap_bytes()
-            + std::mem::size_of::<CachedTextLayout>()
-            + std::mem::size_of::<TextLayoutKey>()
-            + 64;
-        // An oversized one-off layout must not evict the entire useful working set.
-        if bytes <= TEXT_LAYOUT_CACHE_BYTES && glyphs <= TEXT_LAYOUT_CACHE_GLYPHS {
-            #[cfg(test)]
-            if self.legacy_clear_on_full && self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY {
-                self.text_layouts.clear();
-                self.text_layout_bytes = 0;
-                self.text_layout_glyphs = 0;
+        })
+    }
+    fn prepare_measured_pixels(&mut self, measured: &MeasuredText) -> Result<(), FontLoadError> {
+        let result = (|| {
+            if let Some(error) = self.last_error() {
+                return Err(error);
             }
-            while self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY
-                || self.text_layout_bytes + bytes > TEXT_LAYOUT_CACHE_BYTES
-                || self.text_layout_glyphs + glyphs > TEXT_LAYOUT_CACHE_GLYPHS
-            {
-                let Some((_, old)) = self.text_layouts.pop_lru() else {
-                    break;
+            if measured.stamp != self.measurement_stamp() {
+                return Err(FontLoadError::Invalid("measured text stamp is stale"));
+            }
+            let _retirement = self.manager.backend_scope();
+            let mut leases = HashMap::new();
+            for glyph in &measured.glyphs {
+                let Some(rect) = glyph.paint_rect else {
+                    continue;
                 };
-                self.text_layout_bytes -= old.bytes;
-                self.text_layout_glyphs -= old.glyphs;
+                self.validate_glyph_source(&glyph.key)?;
+                let expected = self.measured_glyph_dimensions(rect)?;
+                if let Some(info) = self.glyphs.get(&glyph.key) {
+                    if info.size != Vec2::new(expected.0 as f32, expected.1 as f32) {
+                        return Err(FontLoadError::AtlasDimensions);
+                    }
+                    continue;
+                }
+                if !leases.contains_key(&glyph.key.font_id) {
+                    leases.insert(
+                        glyph.key.font_id,
+                        self.manager.backend_face(FontId(glyph.key.font_id))?,
+                    );
+                }
+                self.rasterize_glyph(
+                    glyph.key.clone(),
+                    &leases[&glyph.key.font_id],
+                    Some(expected),
+                )?;
             }
-            self.text_layout_bytes += bytes;
-            self.text_layout_glyphs += glyphs;
-            self.text_layouts.put(
-                key,
-                CachedTextLayout {
-                    layout: cached.clone(),
-                    bytes,
-                    glyphs,
-                },
-            );
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.record_error(error);
         }
-        Ok(translate_text_layout(&cached, origin))
+        result
+    }
+    fn validate_glyph_source(&self, key: &GlyphKey) -> Result<(), FontLoadError> {
+        if !self
+            .manager
+            .matches_source(FontId(key.font_id), key.source, key.collection_index)
+        {
+            return Err(FontLoadError::Invalid(
+                "retained glyph font source identity changed",
+            ));
+        }
+        Ok(())
+    }
+    fn measured_glyph_dimensions(&self, rect: Rect) -> Result<(usize, usize), FontLoadError> {
+        let width = rect.width() * self.scale_factor;
+        let height = rect.height() * self.scale_factor;
+        if ![
+            rect.min.x, rect.min.y, rect.max.x, rect.max.y, width, height,
+        ]
+        .iter()
+        .all(|n| n.is_finite())
+            || width < 0.0
+            || height < 0.0
+            || width > self.limits.max_dimension as f32
+            || height > self.limits.max_dimension as f32
+        {
+            return Err(FontLoadError::AtlasDimensions);
+        }
+        Ok((width.round() as usize, height.round() as usize))
+    }
+    /// Pixel coordinates are finalized after the whole measured run was prepared.
+    pub(crate) fn measured_pixel_quads(
+        &mut self,
+        measured: &MeasuredText,
+        origin: Vec2,
+    ) -> Result<Vec<(Rect, Vec2, Vec2)>, FontLoadError> {
+        self.prepare_measured_pixels(measured)?;
+        let size = Vec2::new(self.width as f32, self.height as f32);
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(measured.glyphs.len())
+            .map_err(|_| FontLoadError::Allocation)?;
+        for glyph in &measured.glyphs {
+            let Some(rect) = glyph.paint_rect else {
+                continue;
+            };
+            let info = &self.glyphs[&glyph.key];
+            if info.size.x == 0.0 || info.size.y == 0.0 {
+                continue;
+            }
+            output.push((
+                Rect::from_min_max(rect.min + origin, rect.max + origin),
+                Vec2::new(info.uv_min.x * size.x, info.uv_min.y * size.y),
+                Vec2::new(info.uv_max.x * size.x, info.uv_max.y * size.y),
+            ));
+        }
+        Ok(output)
     }
 
     /// Resolve retained layouts into pixel sampling coordinates. Geometry can
@@ -717,7 +690,7 @@ impl FontAtlas {
         &mut self,
         layout: &TextLayout,
     ) -> Result<Vec<(Vec2, Vec2)>, crate::renderer::StaleMeshError> {
-        if self.error.is_some() {
+        if self.last_error().is_some() {
             return Err(crate::renderer::StaleMeshError::FontAtlas);
         }
         if let Some(error) = layout.error {
@@ -726,6 +699,12 @@ impl FontAtlas {
         }
         if layout.version.identity != self.texture_version().identity {
             return Err(crate::renderer::StaleMeshError::FontAtlas);
+        }
+        for glyph in &layout.glyphs {
+            if let Err(error) = self.validate_glyph_source(&glyph.key) {
+                self.record_error(error);
+                return Err(crate::renderer::StaleMeshError::FontAtlas);
+            }
         }
         if layout.version.content_epoch == self.texture_version().content_epoch {
             let (w, h) = layout.version.dimensions;
@@ -741,31 +720,34 @@ impl FontAtlas {
                 })
                 .collect());
         }
-        let keys: Vec<_> = layout
+        let keys = layout
             .glyphs
             .iter()
             .map(|glyph| {
-                let px = glyph.logical_px * self.scale_factor;
-                (
-                    GlyphKey {
-                        px_key: (px * 64.0).round() as u32,
-                        ..glyph.key
-                    },
-                    px,
-                )
+                let instance = glyph
+                    .key
+                    .instance
+                    .with_ppem(glyph.logical_px * self.scale_factor)
+                    .map_err(backend_error)?;
+                Ok(GlyphKey {
+                    instance,
+                    ..glyph.key.clone()
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, FontLoadError>>()
+            .map_err(|error| {
+                self.record_error(error);
+                crate::renderer::StaleMeshError::FontAtlas
+            })?;
+        let _retirement = self.manager.backend_scope();
         let mut leases = HashMap::new();
-        for (key, px) in &keys {
+        for key in &keys {
             if !self.glyphs.contains_key(key) {
                 let result = (|| -> Result<(), FontLoadError> {
-                    if !px.is_finite() || *px > self.limits.max_dimension as f32 {
-                        return Err(FontLoadError::AtlasCapacity);
-                    }
                     if !leases.contains_key(&key.font_id) {
-                        leases.insert(key.font_id, self.manager.font(FontId(key.font_id))?);
+                        leases.insert(key.font_id, self.manager.backend_face(FontId(key.font_id))?);
                     }
-                    self.rasterize_glyph(*key, *px, &leases[&key.font_id])
+                    self.rasterize_glyph(key.clone(), &leases[&key.font_id], None)
                 })();
                 if let Err(error) = result {
                     self.record_error(error);
@@ -776,7 +758,7 @@ impl FontAtlas {
         let size = Vec2::new(self.width as f32, self.height as f32);
         Ok(keys
             .iter()
-            .map(|(key, _)| {
+            .map(|key| {
                 let glyph = &self.glyphs[key];
                 (
                     Vec2::new(glyph.uv_min.x * size.x, glyph.uv_min.y * size.y),
@@ -811,6 +793,7 @@ impl FontAtlas {
         }
 
         self.scale_factor = scale_factor;
+        self.measurement.set_scale(scale_factor);
         self.clear_glyph_cache();
         true
     }
@@ -855,49 +838,54 @@ impl FontAtlas {
         Ok(())
     }
 
-    /// Uses the current layout's short font lease; never re-enters the process cache per glyph.
-    fn get_or_insert(
-        &mut self,
-        font_id: u16,
-        glyph: &GlyphPosition<usize>,
-        font: &Font,
-    ) -> Result<(), FontLoadError> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
-        let key = GlyphKey {
-            font_id,
-            glyph_index: glyph.key.glyph_index as usize,
-            px_key: (glyph.key.px * 64.0).round() as u32,
-        };
-        if !self.glyphs.contains_key(&key) {
-            self.rasterize_glyph(key, glyph.key.px, font)?;
-        }
-        Ok(())
-    }
-
     fn rasterize_glyph(
         &mut self,
         key: GlyphKey,
-        px: f32,
-        font: &Font,
+        font: &BackendFace,
+        expected: Option<(usize, usize)>,
     ) -> Result<(), FontLoadError> {
-        if let Some(error) = self.error {
+        if let Some(error) = self.last_error() {
             return Err(error);
         }
         if self.glyphs.len() >= self.limits.max_glyphs {
             return Err(FontLoadError::AtlasCapacity);
         }
-        let expected = font.metrics_indexed(key.glyph_index as u16, px);
-        // Entry count, rounded placement, resize dimensions and bytes are all checked before
-        // fontdue allocates the bitmap. No pixels, UVs, cursor, or texture epoch change here.
-        let placement = self.plan_glyph(expected.width, expected.height)?;
-        self.glyph_rasterizations = self.glyph_rasterizations.saturating_add(1);
-        let (metrics, bitmap) = font.rasterize_indexed(key.glyph_index as u16, px);
-        if metrics != expected {
+        self.validate_glyph_source(&key)?;
+        if font.source_key() != key.source || font.collection_index() != key.collection_index {
+            return Err(FontLoadError::Invalid(
+                "glyph backend face identity changed",
+            ));
+        }
+        let px = key.instance.ppem();
+        if !px.is_finite() || px > self.limits.max_dimension as f32 {
+            return Err(FontLoadError::AtlasCapacity);
+        }
+        let limits = BackendLimits::default();
+        let outline = font
+            .outline(key.glyph_index as u32, &key.instance, limits)
+            .map_err(backend_error)?;
+        let (width, height) = outline
+            .paint
+            .map(|b| ((b.right - b.left) as usize, (b.bottom - b.top) as usize))
+            .unwrap_or((0, 0));
+        if expected.is_some_and(|expected| expected != (width, height)) {
             return Err(FontLoadError::AtlasDimensions);
         }
-        self.commit_glyph(key, &metrics, &bitmap, placement)
+        // Admit texture dimensions/capacity before any RGBA bitmap is allocated.
+        let placement = self.plan_glyph(width, height)?;
+        let bitmap = font
+            .rasterize(&outline, limits, true)
+            .map_err(backend_error)?;
+        self.glyph_rasterizations = self.glyph_rasterizations.saturating_add(1);
+        self.commit_glyph(
+            key,
+            &GlyphBitmapMetrics {
+                width: bitmap.width as usize,
+                height: bitmap.height as usize,
+            },
+            &bitmap.alpha,
+            placement,
+        )
     }
 
     fn plan_glyph(&self, width: usize, height: usize) -> Result<GlyphPlacement, FontLoadError> {
@@ -970,7 +958,7 @@ impl FontAtlas {
     fn insert_glyph(
         &mut self,
         key: GlyphKey,
-        metrics: &fontdue::Metrics,
+        metrics: &GlyphBitmapMetrics,
         bitmap: &[u8],
     ) -> Result<(), FontLoadError> {
         let placement = self.plan_glyph(metrics.width, metrics.height)?;
@@ -980,7 +968,7 @@ impl FontAtlas {
     fn commit_glyph(
         &mut self,
         key: GlyphKey,
-        metrics: &fontdue::Metrics,
+        metrics: &GlyphBitmapMetrics,
         bitmap: &[u8],
         placement: GlyphPlacement,
     ) -> Result<(), FontLoadError> {
@@ -1082,9 +1070,6 @@ impl FontAtlas {
             glyph.uv_max.x *= scale.x;
             glyph.uv_max.y *= scale.y;
         }
-        self.text_layouts.clear();
-        self.text_layout_bytes = 0;
-        self.text_layout_glyphs = 0;
         self.texture_state
             .invalidate_coordinates(width, height, false);
         Ok(())
@@ -1096,9 +1081,6 @@ impl FontAtlas {
         self.cursor_y = 0;
         self.row_height = 0;
         self.glyphs.clear();
-        self.text_layouts.clear();
-        self.text_layout_bytes = 0;
-        self.text_layout_glyphs = 0;
         self.texture_state
             .invalidate_coordinates(self.width, self.height, true);
     }
@@ -1129,7 +1111,7 @@ pub(crate) fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLa
                 rect: Rect::from_min_max(glyph.rect.min + origin, glyph.rect.max + origin),
                 uv_min: glyph.uv_min,
                 uv_max: glyph.uv_max,
-                key: glyph.key,
+                key: glyph.key.clone(),
                 logical_px: glyph.logical_px,
             })
             .collect(),
@@ -1146,55 +1128,364 @@ impl Default for FontAtlas {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u16);
 
-fn append_fallback_runs(
-    layout: &mut Layout<usize>,
-    fonts: &[&Font],
-    text: &str,
-    px: f32,
-    prepared: &manager::PreparedFonts,
-) {
-    let mut run_start = 0;
-    let mut run_font = None;
-    for (offset, character) in text.char_indices() {
-        let selected = Some(prepared.dense_index(character));
-        if selected != run_font {
-            if let Some(font) = run_font {
-                append_run(layout, fonts, &text[run_start..offset], px, font, run_start);
-            }
-            run_start = offset;
-            run_font = selected;
-        }
-    }
-    if let Some(font) = run_font {
-        append_run(layout, fonts, &text[run_start..], px, font, run_start);
-    }
-}
-
-fn append_run(
-    layout: &mut Layout<usize>,
-    fonts: &[&Font],
-    text: &str,
-    px: f32,
-    font: usize,
-    byte_offset: usize,
-) {
-    if text.is_empty() || font >= fonts.len() {
-        return;
-    }
-    layout.append(
-        fonts,
-        &TextStyle {
-            text,
-            px,
-            font_index: font,
-            user_data: byte_offset,
-        },
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trailing_line_breaks_keep_f0_canonical_carets_without_duplicate_x_aliases() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        // Canonical stops follow the frozen F0 builder: printable lines stop
+        // before a final terminator; empty hard-break lines consume it.
+        for (text, expected_ends) in [
+            ("", vec![]),
+            ("\n", vec![1]),
+            ("\r\n", vec![2]),
+            ("trailing \n", vec![9]),
+            ("trailing \r\n", vec![9]),
+            ("A\n\n", vec![1, 3]),
+            ("A\r\n\r\n", vec![1, 5]),
+            ("A\n\n\n", vec![1, 3, 4]),
+            ("\nA\n", vec![1, 2]),
+        ] {
+            let layout = atlas
+                .try_layout_text_with_request_and_options(
+                    text,
+                    18.0,
+                    Vec2::ZERO,
+                    TextLayoutOptions::default(),
+                    &FontRequest::default(),
+                )
+                .unwrap();
+            let actual = layout
+                .geometry
+                .lines
+                .iter()
+                .map(|line| line.boundaries.last().unwrap().byte)
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected_ends, "text={text:?}");
+            if text.is_empty() {
+                assert_eq!(layout.bounds.size(), Vec2::ZERO);
+                continue;
+            }
+            let canonical = *actual.last().unwrap();
+            assert_eq!(
+                layout.geometry.caret(text.len()),
+                layout.geometry.caret(canonical)
+            );
+            let final_caret = layout.geometry.caret(text.len());
+            assert_eq!(
+                layout
+                    .geometry
+                    .hit_test(Vec2::new(final_caret.min.x, final_caret.min.y + 1.0)),
+                canonical
+            );
+            for line in &layout.geometry.lines {
+                for boundary in &line.boundaries {
+                    assert!(text.is_char_boundary(boundary.byte));
+                    let caret = layout.geometry.caret(boundary.byte);
+                    assert_eq!(
+                        layout
+                            .geometry
+                            .hit_test(Vec2::new(caret.min.x, caret.min.y + 1.0)),
+                        boundary.byte,
+                        "text={text:?}"
+                    );
+                }
+            }
+        }
+        for text in ["trailing \n", "trailing \r\n"] {
+            let layout = atlas.layout_text(text, 18.0, Vec2::ZERO, None);
+            let marker = layout.geometry.selection(9, text.len());
+            assert_eq!(marker.len(), 1);
+            assert!(marker[0].width() >= 1.0);
+        }
+    }
+
+    #[test]
+    fn trailing_controls_remain_source_cursor_and_selection_bytes_even_when_caret_is_canonical() {
+        use unicode_segmentation::UnicodeSegmentation;
+        for text in ["\n", "\r\n", "A\n", "A\r\n", "A\n\n", "A\r\n\r\n"] {
+            let mut editor = crate::TextInput::new();
+            editor.set_multiline(true);
+            editor.set_text(text);
+            editor.set_cursor(text.len());
+            assert_eq!(editor.cursor(), text.len());
+            editor.update_interaction(crate::EventState {
+                focus: true,
+                text_edit: Some(crate::TextEditState {
+                    move_left: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            assert_eq!(
+                editor.cursor(),
+                text.grapheme_indices(true).last().unwrap().0
+            );
+            editor.update_interaction(crate::EventState {
+                focus: true,
+                text_edit: Some(crate::TextEditState {
+                    select_all: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            assert_eq!(editor.cursor(), text.len());
+            assert_eq!(editor.selection_range(), Some(0..text.len()));
+            assert_eq!(editor.text(), text);
+        }
+    }
+
+    #[test]
+    fn malformed_measured_dimensions_reject_before_commit_and_remain_rejected_after_retry() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let measured = atlas
+            .try_measure_text_with_request_and_options(
+                "A",
+                18.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        let mut malformed = (*measured).clone();
+        malformed.glyphs[0].paint_rect.as_mut().unwrap().max.x += 1.0;
+        let pixels = atlas.texture_data().to_vec();
+        let version = atlas.texture_version();
+        for _ in 0..2 {
+            assert_eq!(
+                atlas
+                    .prepare_measured_text(&malformed, Vec2::ZERO)
+                    .unwrap_err(),
+                FontLoadError::AtlasDimensions
+            );
+            assert_eq!(atlas.take_error(), Some(FontLoadError::AtlasDimensions));
+            assert_eq!(atlas.texture_data(), pixels);
+            assert_eq!(atlas.texture_version(), version);
+            assert_eq!(atlas.glyph_rasterizations(), 0);
+            assert!(atlas.glyphs.is_empty());
+        }
+        atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
+        let pixels = atlas.texture_data().to_vec();
+        let version = atlas.texture_version();
+        let rasters = atlas.glyph_rasterizations();
+        // The exact same validation also applies when a legitimate bitmap is already cached.
+        for _ in 0..2 {
+            assert_eq!(
+                atlas
+                    .prepare_measured_text(&malformed, Vec2::ZERO)
+                    .unwrap_err(),
+                FontLoadError::AtlasDimensions
+            );
+            assert_eq!(atlas.take_error(), Some(FontLoadError::AtlasDimensions));
+            assert_eq!(atlas.texture_data(), pixels);
+            assert_eq!(atlas.texture_version(), version);
+            assert_eq!(atlas.glyph_rasterizations(), rasters);
+        }
+    }
+
+    #[test]
+    fn retained_layout_rejects_reused_font_id_after_manager_replacement_but_allows_append() {
+        let mut original = FontManager::empty();
+        let original_id = original
+            .register_font("Primary", manager::test_font_bytes())
+            .unwrap();
+        let mut atlas = FontAtlas::with_manager(original);
+        let old = atlas.layout_text_with_font("AB", 18.0, Vec2::ZERO, None, original_id);
+        let mono = FontManager::new().candidate_source(FontId(2)).unwrap();
+        mono.with_bytes(|bytes| atlas.font_manager_mut().register_font("Additional", bytes))
+            .unwrap();
+        assert!(atlas.layout_pixel_uvs(&old).is_ok());
+        let mut replacement = FontManager::empty();
+        let replacement_id = mono
+            .with_bytes(|bytes| replacement.register_font("Primary", bytes))
+            .unwrap();
+        assert_eq!(replacement_id, original_id);
+        *atlas.font_manager_mut() = replacement;
+        let pixels = atlas.texture_data().to_vec();
+        let version = atlas.texture_version();
+        let rasters = atlas.glyph_rasterizations();
+        for _ in 0..2 {
+            assert_eq!(
+                atlas.layout_pixel_uvs(&old),
+                Err(crate::renderer::StaleMeshError::FontAtlas)
+            );
+            assert!(atlas.take_error().is_some());
+            assert_eq!(atlas.texture_data(), pixels);
+            assert_eq!(atlas.texture_version(), version);
+            assert_eq!(atlas.glyph_rasterizations(), rasters);
+        }
+        let fresh = atlas.layout_text_with_font("AB", 18.0, Vec2::ZERO, None, replacement_id);
+        assert_eq!(fresh.error(), None);
+        assert!(!fresh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn logical_measurement_never_changes_pixels_and_paint_uses_the_same_geometry() {
+        let mut manager = FontManager::new();
+        manager.isolate_parsed_cache();
+        let mut atlas = FontAtlas::with_manager(manager);
+        atlas.take_dirty_region();
+        let before = atlas.texture_version();
+        let measured = atlas
+            .try_measure_text_with_request_and_options(
+                "Latin 中文 fi ffi e\u{301}",
+                18.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert_eq!(atlas.glyph_rasterizations(), 0);
+        assert_eq!(atlas.texture_version(), before);
+        assert!(atlas.texture_data().iter().all(|p| *p == 0));
+        assert_eq!(atlas.take_dirty_region(), None);
+        let painted = atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &painted.geometry,
+            &measured.geometry
+        ));
+        assert!(!painted.glyphs.is_empty());
+        let rasters = atlas.glyph_rasterizations();
+        let again = atlas
+            .try_measure_text_with_request_and_options(
+                "Latin 中文 fi ffi e\u{301}",
+                18.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&measured, &again));
+        atlas
+            .prepare_measured_text(&again, Vec2::new(5.0, 7.0))
+            .unwrap();
+        assert_eq!(atlas.glyph_rasterizations(), rasters);
+    }
+
+    #[test]
+    fn cloned_logical_service_measures_while_renderer_exclusively_borrows_the_atlas() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let service = atlas.measurement_service();
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        let measured = service
+            .try_measure_text_with_request_and_options(
+                "Renderer 中文",
+                16.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        renderer
+            .draw_measured_text(&measured, Vec2::ZERO, math::Color32::white())
+            .unwrap();
+        assert!(!renderer.into_mesh().glyphs.is_empty());
+    }
+
+    #[test]
+    fn pixel_trim_keeps_logical_layout_but_scale_and_catalog_retire_its_stamp() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let options = TextLayoutOptions::default();
+        let request = FontRequest::default();
+        let first = atlas
+            .try_measure_text_with_request_and_options("first", 16.0, options, &request)
+            .unwrap();
+        atlas.trim_glyph_cache();
+        let after_trim = atlas
+            .try_measure_text_with_request_and_options("first", 16.0, options, &request)
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &after_trim));
+        atlas.set_scale_factor(2.0);
+        assert_ne!(atlas.measurement_stamp(), first.stamp);
+        let service = atlas.measurement_service();
+        atlas
+            .font_manager_mut()
+            .set_default_family(FontRole::Ui, FontFamilyList::monospace());
+        assert!(
+            service
+                .try_measure_text_with_request_and_options("stale", 16.0, options, &request)
+                .is_err()
+        );
+        assert!(atlas.take_error().is_some());
+        let current = atlas
+            .try_measure_text_with_request_and_options("first", 16.0, options, &request)
+            .unwrap();
+        assert_eq!(current.stamp, atlas.measurement_stamp());
+        assert_ne!(current.stamp, first.stamp);
+    }
+
+    #[test]
+    fn measurement_budget_failure_reaches_the_shared_host_error_latch_without_pixels() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let service = atlas.measurement_service();
+        let before = atlas.texture_version();
+        assert_eq!(
+            service
+                .try_measure_text_with_request_and_options(
+                    &"a".repeat(64 * 1024 + 1),
+                    16.0,
+                    TextLayoutOptions::default(),
+                    &FontRequest::default()
+                )
+                .unwrap_err(),
+            FontLoadError::AtlasCapacity
+        );
+        assert_eq!(atlas.last_error(), Some(FontLoadError::AtlasCapacity));
+        assert_eq!(atlas.glyph_rasterizations(), 0);
+        assert_eq!(atlas.texture_version(), before);
+    }
+
+    #[test]
+    fn missing_cluster_keeps_replacement_geometry_and_does_not_retire_normal_text() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let text = "A\u{10ffff}中";
+        let measured = atlas
+            .try_measure_text_with_request_and_options(
+                text,
+                18.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        assert!(measured.missing_clusters.contains(&(1..5)));
+        assert!(measured.glyphs.iter().any(|glyph| glyph.missing));
+        for byte in [0, 1, 5, text.len()] {
+            let caret = measured.geometry.caret(byte);
+            assert_eq!(
+                measured
+                    .geometry
+                    .hit_test(Vec2::new(caret.min.x, caret.min.y + 1.0)),
+                byte
+            );
+        }
+        let layout = atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
+        assert!(!layout.glyphs.is_empty());
+        assert_eq!(atlas.last_error(), None);
+    }
+
+    #[test]
+    fn unsupported_script_compatibility_remains_editable_and_is_not_a_host_failure() {
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        for text in ["Aمرحبا中", "Aनमस्ते中", "Aשלום中"] {
+            let measured = atlas
+                .try_measure_text_with_request_and_options(
+                    text,
+                    18.0,
+                    TextLayoutOptions::default(),
+                    &FontRequest::default(),
+                )
+                .unwrap();
+            assert!(!measured.compatibility_clusters.is_empty());
+            assert!(
+                measured
+                    .geometry
+                    .lines
+                    .iter()
+                    .flat_map(|line| &line.boundaries)
+                    .all(|boundary| text.is_char_boundary(boundary.byte))
+            );
+            atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
+            assert_eq!(atlas.last_error(), None);
+        }
+    }
 
     #[test]
     fn stable_face_id_and_caret_geometry_survive_trim_and_dense_remapping() {
@@ -1238,7 +1529,7 @@ mod tests {
         let version = atlas.texture_version();
         let before = atlas.layout_pixel_uvs(&good).unwrap();
         let rasterizations = atlas.glyph_rasterizations();
-        let parses = atlas.manager.parsed_font_cache_stats().parses;
+
         atlas
             .set_limits(FontAtlasLimits {
                 max_glyphs: 1,
@@ -1248,12 +1539,13 @@ mod tests {
         let bad = atlas.layout_text("B", 18.0, Vec2::ZERO, None);
         assert_eq!(bad.error(), Some(FontLoadError::AtlasCapacity));
         assert_eq!(atlas.glyph_rasterizations(), rasterizations);
+        let failed_stats = atlas.manager.backend_cache_stats();
         // Even a different request that would need the large CJK face is retired before
         // coverage, parsing or rasterization in this failed candidate frame.
         let repeated = atlas.layout_text("中文", 64.0, Vec2::ZERO, None);
         assert_eq!(repeated.error(), Some(FontLoadError::AtlasCapacity));
         assert_eq!(atlas.glyph_rasterizations(), rasterizations);
-        assert_eq!(atlas.manager.parsed_font_cache_stats().parses, parses);
+        assert_eq!(atlas.manager.backend_cache_stats(), failed_stats);
         assert_eq!(atlas.take_error(), Some(FontLoadError::AtlasCapacity));
         assert!(atlas.layout_pixel_uvs(&bad).is_err());
         assert_eq!(atlas.take_error(), Some(FontLoadError::AtlasCapacity));
@@ -1325,10 +1617,12 @@ mod tests {
         let mut atlas = FontAtlas::with_manager(FontManager::empty());
         let key = GlyphKey {
             font_id: 0,
+            source: uuid::Uuid::nil(),
+            collection_index: 0,
             glyph_index: 1,
-            px_key: 1024,
+            instance: InstanceKey::new(16.0, &[], true).unwrap(),
         };
-        let metrics = fontdue::Metrics {
+        let metrics = GlyphBitmapMetrics {
             width: 3,
             height: 2,
             ..Default::default()
@@ -1347,11 +1641,13 @@ mod tests {
         let mut atlas = FontAtlas::with_manager(FontManager::empty());
         let key = GlyphKey {
             font_id: 0,
+            source: uuid::Uuid::nil(),
+            collection_index: 0,
             glyph_index: 1,
-            px_key: 1024,
+            instance: InstanceKey::new(16.0, &[], true).unwrap(),
         };
         let placement = atlas.plan_glyph(3, 2).unwrap();
-        let returned = fontdue::Metrics {
+        let returned = GlyphBitmapMetrics {
             width: 4,
             height: 2,
             ..Default::default()
@@ -1368,58 +1664,6 @@ mod tests {
         assert_eq!((atlas.cursor_x, atlas.cursor_y), (0, 0));
     }
 
-    /// Exact old clear-at-capacity insertion policy, measured on the same M8
-    /// shaping/cache-hit path as the LRU candidate. No production policy switch.
-    #[test]
-    #[ignore = "release-only cache policy experiment"]
-    fn compare_layout_cache_policies() {
-        use std::{hint::black_box, time::Instant};
-        for repeat in 0..3 {
-            for (name, count, step) in [
-                ("stable", 64, 0),
-                ("near", 4000, 0),
-                ("over", 4200, 0),
-                ("sliding", 4000, 200),
-            ] {
-                for legacy in [true, false] {
-                    let mut atlas = FontAtlas {
-                        legacy_clear_on_full: legacy,
-                        ..FontAtlas::default()
-                    };
-                    let texts = (0..6000)
-                        .map(|i| format!("Cache row {i:05}: 中a"))
-                        .collect::<Vec<_>>();
-                    for value in &texts[..count] {
-                        atlas.layout_text(value, 14.0, Vec2::ZERO, None);
-                    }
-                    let before = atlas.text_layout_cache_stats();
-                    let mut times = Vec::new();
-                    let mut peak = 0;
-                    for pass in 1..=5 {
-                        for index in 0..count {
-                            let value = &texts[(index + pass * step) % texts.len()];
-                            let started = Instant::now();
-                            black_box(atlas.layout_text(value, 14.0, Vec2::ZERO, None));
-                            times.push(started.elapsed().as_nanos());
-                            peak = peak.max(atlas.text_layout_bytes);
-                        }
-                    }
-                    times.sort_unstable();
-                    let after = atlas.text_layout_cache_stats();
-                    println!(
-                        "repeat={repeat},case={name},policy={},hits={},misses={},p50_ns={},p95_ns={},mean_ns={},peak_estimated_bytes={peak}",
-                        if legacy { "clear" } else { "lru" },
-                        after.0 - before.0,
-                        after.1 - before.1,
-                        times[times.len() / 2],
-                        times[times.len() * 95 / 100],
-                        times.iter().sum::<u128>() / times.len() as u128
-                    );
-                }
-            }
-        }
-    }
-
     #[test]
     fn layout_lru_preserves_recent_entries_and_enforces_memory_budgets() {
         let mut atlas = FontAtlas::default();
@@ -1433,8 +1677,8 @@ mod tests {
         assert_eq!(atlas.text_layout_cache_stats().0, before.0 + 1);
         atlas.layout_text("row1", 14.0, Vec2::ZERO, None);
         assert_eq!(atlas.text_layout_cache_stats().1, before.1 + 1);
-        assert!(atlas.text_layout_bytes <= TEXT_LAYOUT_CACHE_BYTES);
-        assert!(atlas.text_layout_glyphs <= TEXT_LAYOUT_CACHE_GLYPHS);
+        assert!(atlas.text_layout_cache_memory().0 <= TEXT_LAYOUT_CACHE_BYTES);
+        assert!(atlas.text_layout_cache_memory().1 <= TEXT_LAYOUT_CACHE_GLYPHS);
         for i in 0..40 {
             atlas.layout_text(
                 &format!("{i}{}", "a".repeat(10_000)),
@@ -1443,14 +1687,14 @@ mod tests {
                 None,
             );
         }
-        assert!(atlas.text_layout_bytes <= TEXT_LAYOUT_CACHE_BYTES);
-        assert!(atlas.text_layout_glyphs <= TEXT_LAYOUT_CACHE_GLYPHS);
+        assert!(atlas.text_layout_cache_memory().0 <= TEXT_LAYOUT_CACHE_BYTES);
+        assert!(atlas.text_layout_cache_memory().1 <= TEXT_LAYOUT_CACHE_GLYPHS);
         atlas.set_scale_factor(2.0);
         assert_eq!(atlas.text_layout_cache_memory(), (0, 0));
     }
 
     #[test]
-    fn glyph_positions_use_fontdue_coordinates_without_double_bearing() {
+    fn glyph_positions_keep_single_bearing_and_origin_translation() {
         let mut atlas = FontAtlas::default();
         let layout = atlas.layout_text("Ag中文", 20.0, Vec2::new(11.0, 13.0), None);
         assert!(layout.bounds.min == Vec2::new(11.0, 13.0));
@@ -1494,7 +1738,7 @@ mod tests {
         let retina = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
         let retina_size = retina.glyphs[0].uv_max.x - retina.glyphs[0].uv_min.x;
 
-        // fontdue rounds every glyph at physical-pixel boundaries. At 2x the
+        // Hinted ink bounds may round differently at each physical ppem. At 2x the
         // accumulated logical-width difference is therefore bounded by half a
         // logical pixel per visible glyph, including across fallback runs.
         let width_rounding_bound = normal.glyphs.len() as f32 * 0.5 + 0.01;

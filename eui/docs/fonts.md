@@ -10,16 +10,17 @@ Cell Bundled Fonts + Application Fonts + System Fonts + Cell Built-in Fallback
                          ↓
               FontDatabase / FontManager
                          ↓
-        fontdue layout + per-character fallback runs
+        Skrifa metrics + Harfrust shaping + cluster fallback
                          ↓
-                 FontAtlas glyph cache
+                 MeasuredText → Vello CPU → FontAtlas glyph cache
                          ↓
                UiMesh GlyphQuad → WGPU
 ```
 
-`FontDatabase` 保存已解析 face、字体族别名和来源。`FontManager` 负责默认字体族、匹配和
-fallback；`FontAtlas` 只负责布局结果的字形栅格化和纹理缓存。渲染后端仍只读取 atlas
-尺寸、灰度像素和 dirty 状态。
+`FontDatabase` 保存 face 元数据、字体族别名和不可变来源身份。`FontManager` 负责默认
+字体族、匹配和 fallback；共享逻辑服务负责测量与编辑几何，`FontAtlas` 在绘制时准备
+字形像素和纹理缓存。
+渲染后端仍只读取 atlas 尺寸、灰度像素和 dirty 状态。
 
 ## 必需资源校验
 
@@ -53,7 +54,7 @@ Scene 合成 Portal 时也会对齐已缓存的基础网格。尺寸增长可直
 
 ## 默认优先级
 
-默认 UI 文本按以下顺序逐字符解析：
+默认 UI 文本按以下候选次序匹配；排版按完整 grapheme cluster 选择覆盖 face：
 
 1. 样式或应用显式指定的字体族；
 2. Cell 内置 Inter UI 字体或 JetBrains Mono 等宽字体；
@@ -62,8 +63,8 @@ Scene 合成 Portal 时也会对齐已缓存的基础网格。尺寸增长可直
 5. Cell 内置 SimSun fallback。
 
 Inter Regular/SemiBold 与 JetBrains Mono Regular/SemiBold 会同时编入桌面和 Web 构建，并
-分别作为 `system-ui` 与 `monospace` 的首选 face。这样 EUI 自己的 fontdue/WGPU 文本管线
-在两个后端使用相同字体文件、字宽和字重，而不是让 Web 因无法读取系统字体而退回 SimSun。
+分别作为 `system-ui` 与 `monospace` 的首选 face。EUI 共享的 Skrifa／Harfrust／Vello CPU
+和 WGPU 文本管线在两个后端使用相同字体文件、字宽和字重，而不是让 Web 因无法读取系统字体而退回 SimSun。
 两套字体均按 SIL Open Font License 1.1 分发，许可证随字体文件保存在
 `assets/fonts/inter/` 与 `assets/fonts/jetbrains-mono/`。
 
@@ -84,13 +85,13 @@ name table 标记为 SIL OFL 1.1，相关版权和完整许可证随资源分发
 单独保留。
 
 数学 face 在现有 Inter、JetBrains Mono 和 SimSun 的 5 个 identity 之后追加，不改变
-现有 FontId 顺序。注册仍只保存静态字节与元数据，按需通过原有缓存准备轮廓；未显示公式
-时不会提前栅格化或展开完整数学字体。
+现有 FontId 顺序。内置目录注册只保存静态字节与元数据，按实际请求准备 shaper、metrics
+与字形轮廓；未显示公式时不会提前栅格化或展开完整数学字体。
 
 ## Web
 
-浏览器不会把 CSS `system-ui` 的字体二进制暴露给当前 fontdue/WGPU 字形管线。因此 WASM
-构建不会扫描文件系统；`system-ui` 和 `monospace` 在 Web 上解析为上述 Cell 内置字体，
+浏览器不会把 CSS `system-ui` 的字体二进制暴露给 EUI 的 Rust 字形管线。WASM 构建不会
+扫描文件系统；`system-ui` 和 `monospace` 在 Web 上解析为上述 Cell 内置字体，
 再回退到 SimSun。桌面仍会注册系统字体用于内置字体不覆盖的字符；因此中日韩文字在桌面
 可能使用平台 fallback、在 Web 使用 SimSun。若后续要求这部分也逐像素一致，应再加入共享
 CJK 字体，而不是在 Workbench 样式中做平台特判。
@@ -125,15 +126,68 @@ Label { font-family: system-ui, sans-serif; }
 .localized { font-family: "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; }
 ```
 
-## 当前限制
+## 测量、缓存与错误
 
-第一阶段只按字符覆盖范围建立 fallback runs，并继续使用 fontdue 的基础布局。尚未实现：
+`FontAtlas::try_measure_text_size_with_request_and_options` 走纯逻辑测量；Widget 使用内部
+共享服务，文本输入与公式保存同一 `MeasuredText`。精确 ink 可能需要 hinted outline，
+因此零 raster 不等于零轮廓工作。measurement stamp 包含 service 身份、目录代际、DPR
+与固定后端配置；像素 trim 不使逻辑结果失效，目录／DPR 变化则使旧命中、IME 与公式几何失去资格。
+直接 Scene render、capture 和 mesh snapshot 同样安装该 service scope。
 
-- HarfBuzz/rustybuzz 级 shaping；
-- Bidi；
-- grapheme、复杂 caret 和完整编辑模型；
-- 彩色 Emoji；
-- 完整 CSS weight/style/stretch 匹配；
-- iOS/Android provider。
+布局保留 Harfrust 的分数 advance／offset，不再把每个 physical glyph advance 单独向上
+取整；hinted ink 与布局推进分开。这是批准设计中的固定策略，不能为了匹配旧字号取整
+再次替换 shaping 的 advance。旧 Fontdue 每字形 ceil 的累计误差会改变英文／混排行宽
+和断行，CJK 整数 advance 则可能完全相同。字号与 DPR 输入保持原值，实际 hint/raster
+图像仍单独验收；宽度变化不能当成字体整体缩放的证明，也不能免除实际视觉审阅。
 
+公开 `TextLayout` 仍是带 UV 的绘制结果。逻辑 LRU、atlas bitmap 和调用方持有的布局分别
+记账；逻辑 cache 默认最多 4096 项、256k glyph、32 MiB 估算 payload，Scene 外共用服务
+降为 2 MiB。`backend_cache_stats` 是当前后端诊断入口；旧 `parsed_font_cache_stats`
+只保留兼容零计数，`trim_unused_parsed_fonts` 兼容转发到 backend owner trim。
+
+来源 UUID／TTC index 与 glyph instance 共同决定像素身份。坏表在显式注册时报错，坏 glyph
+在首用时报错；来源暂不可用、分配或预算失败可在消费错误后重试。整帧 Host 错误门仍负责
+阻止失败的新 mesh、命中、AX 与 IME 几何发布。不能只清掉错误后继续沿用失败候选。
+
+## Hint 程序兼容
+
+正常字形先按固定 grayscale 目标严格 hint。F2 的完整 Showcase 回归定位到内置 Inter
+`↺`（glyph 1882）在 26 物理像素时的 `InvalidCvtIndex`：独立 FreeType 默认 outline
+加载成功，PEDANTIC 模式失败，其它测试字号与 `A` 对照成功。这是可选 hint 程序的严格
+兼容问题，不能把整个字形当成损坏或空白。
+
+仅在该**类型**的 hint 错误下，对同来源、face、glyph、ppem 与 variation 使用明确的
+单字形 unhinted compatibility retry；测量与 paint 共用同一轮廓入口，因此 bounds 一致。
+其它字形继续原 hint 策略。Source／Read、坏轮廓、递归、尺寸、路径、分配和执行预算错误
+保持失败，不用 non-pedantic 模式隐藏其它 hint 错误。
+`backend_cache_stats().hint_compatibility_retries` 单列实际尝试次数。
+
+锁定 Skrifa 0.44.0 的本地补丁只公开 `HintError::is_invalid_cvt_index()` 分类查询，不改库的
+hint 算法或预算；来源与补丁见仓库 `vendor/skrifa/CELL-PATCH.md`。移除条件为上游提供
+等价稳定分类 API并通过同一真实字体／坏轮廓／预算回归。
+
+## Glyf 请求的结构资格
+
+字形首用前，EUI 以同一来源借用和公开 read-fonts Reader 校验该 Glyf 请求及复合子节点，
+检查 contour／指令／点数据／组件完整性。祖先栈限制为 33 项、深度最多 32，访问次数为
+`min(BackendLimits.glyphs, 4096)`，累计点数也先准入；重复引用子树按实际出现次数记账。
+结构损坏和预算超限分别失败，不让惰性读取返回的空数组冒充合法空 outline。
+
+正常 space、空 loca、零 contour 与 phantom 指令保留。read-fonts 0.41.0 的同版本补丁
+将固定头最小长度修为规范允许的 10 字节，并在快速读点的 buffer 校验后直接接受零点，
+避免尾部字节触发空数组越界；顶层与复合 child、phantom 指令均走原 Skrifa 流程。补丁说明
+在仓库 `vendor/read-fonts/CELL-PATCH.md`。这个检查不扫描整个 face，不是完整 OpenType
+验证器；CFF／CFF2／VARC 继续既有路径，不宣称新增这些格式的全面畸形输入验证。
+
+## 当前支持与限制
+
+默认 kern／liga／mark 由 Harfrust 执行；产品首版主要覆盖 LTR Latin、中文与数学符号。
+合字内部 caret 按原文 grapheme 的数量分配，组合符与 ZWJ 字素保持完整编辑边界；
+这不是字体 GDEF caret 表的完整实现。Common／Inherited 跟随相邻脚本，未纳入主要范围的
+文字保留兼容诊断，不能据此宣称完整复杂脚本排版。行尾需要时重新 shaping，并维护
+cluster 到原字符串 UTF-8 byte span 的映射。
+
+仍未提供完整 Bidi、彩色 Emoji、完整 CSS weight/style/stretch 匹配及 iOS/Android provider。
 这些能力应在文本布局层与 `FontManager` 之间演进，不改变 `FontAtlas` 到 WGPU 的上传协议。
+
+本次后端迁移的阶段状态、测试与实机证据见[实施记录](../../docs/development/font-memory-refactor-progress.md)。

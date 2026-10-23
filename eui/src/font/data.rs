@@ -1,5 +1,6 @@
 //! Immutable face sources and allocation-free coverage, separate from parsed outlines.
 use super::FontLoadError;
+use skrifa::{FontRef, MetadataProvider, raw::TableProvider};
 use std::sync::Arc;
 
 pub(super) enum FaceBytes {
@@ -26,11 +27,7 @@ impl FaceData {
             bytes,
             collection_index,
         });
-        source.with_bytes(|bytes| {
-            ttf_parser::Face::parse(bytes, collection_index)
-                .map(|_| ())
-                .map_err(|_| FontLoadError::Invalid("font metadata or collection index is invalid"))
-        })?;
+        source.with_bytes(|bytes| validate_metadata(bytes, collection_index).map(|_| ()))?;
         Ok(source)
     }
 
@@ -63,24 +60,52 @@ impl FaceData {
         }
     }
 
-    /// Matches fontdue's nonzero cmap mappings without compiling any glyph outlines.
-    /// The callback consumes all requested characters while the source mapping is open once.
+    /// The exact Skrifa charmap selected by shaping/outline metadata, with no outline
+    /// preparation. Do not scan all cmap subtables and accept conflicting mappings.
     pub fn covered(&self, characters: &[char]) -> Result<Vec<bool>, FontLoadError> {
+        if characters.len() > super::backend::BackendLimits::default().glyphs {
+            return Err(FontLoadError::AtlasCapacity);
+        }
         self.with_bytes(|bytes| {
-            let face = ttf_parser::Face::parse(bytes, self.collection_index)
-                .map_err(|_| FontLoadError::Invalid("font metadata is no longer valid"))?;
-            Ok(characters
+            let font = validate_metadata(bytes, self.collection_index)?;
+            let cmap = font.charmap();
+            let mut result = Vec::new();
+            result
+                .try_reserve_exact(characters.len())
+                .map_err(|_| FontLoadError::Allocation)?;
+            for &ch in characters {
+                result.push(
+                    super::backend::is_ignorable(ch)
+                        || cmap.map(ch).is_some_and(|g| g.to_u32() != 0),
+                );
+            }
+            Ok(result)
+        })
+    }
+    pub fn covered_clusters(&self, clusters: &[&str]) -> Result<Vec<bool>, FontLoadError> {
+        let limits = super::backend::BackendLimits::default();
+        if clusters.len() > limits.glyphs
+            || clusters
                 .iter()
-                .map(|character| {
-                    face.tables().cmap.is_some_and(|table| {
-                        table.subtables.into_iter().any(|subtable| {
-                            subtable
-                                .glyph_index(*character as u32)
-                                .is_some_and(|glyph| glyph.0 != 0)
-                        })
-                    })
-                })
-                .collect())
+                .try_fold(0usize, |n, s| n.checked_add(s.len()))
+                .is_none_or(|n| n > limits.text_bytes)
+        {
+            return Err(FontLoadError::AtlasCapacity);
+        }
+        self.with_bytes(|bytes| {
+            let font = validate_metadata(bytes, self.collection_index)?;
+            let cmap = font.charmap();
+            let mut result = Vec::new();
+            result
+                .try_reserve_exact(clusters.len())
+                .map_err(|_| FontLoadError::Allocation)?;
+            for text in clusters {
+                result.push(text.chars().all(|ch| {
+                    super::backend::is_ignorable(ch)
+                        || cmap.map(ch).is_some_and(|g| g.to_u32() != 0)
+                }));
+            }
+            Ok(result)
         })
     }
 
@@ -93,6 +118,28 @@ impl FaceData {
                 FaceBytes::System { .. } => false,
             }
     }
+}
+
+/// Validate mandatory metadata without expanding a face or constructing hint/shaper data.
+fn validate_metadata(bytes: &[u8], index: u32) -> Result<FontRef<'_>, FontLoadError> {
+    let font = FontRef::from_index(bytes, index)
+        .map_err(|_| FontLoadError::Invalid("font metadata or collection index is invalid"))?;
+    let head = font
+        .head()
+        .map_err(|_| FontLoadError::Invalid("head table"))?;
+    let maxp = font
+        .maxp()
+        .map_err(|_| FontLoadError::Invalid("maxp table"))?;
+    if head.units_per_em() == 0 || maxp.num_glyphs() == 0 {
+        return Err(FontLoadError::Invalid("empty font metrics"));
+    }
+    font.hhea()
+        .map_err(|_| FontLoadError::Invalid("hhea table"))?;
+    font.hmtx()
+        .map_err(|_| FontLoadError::Invalid("hmtx table"))?;
+    font.cmap()
+        .map_err(|_| FontLoadError::Invalid("cmap table"))?;
+    Ok(font)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

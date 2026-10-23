@@ -1,0 +1,60 @@
+{
+  "status": "frozen_F2_actual_browser_smoke",
+  "raw_path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/browser-smoke.json",
+  "raw_sha256": "1a2f1198487e6ae16b34d13278b1cb9d9c311d2df92eb0e4ccc5e9cf469bc798",
+  "observed": {
+    "latin_cjk_text": true,
+    "formula_roots_scripts": true,
+    "input": "y=x^2+2x+1 typed as individual supported keyboard actions; matching preview visible",
+    "dpr_sequence": [
+      {
+        "dpr": 2,
+        "canvas": [
+          3420,
+          1904
+        ]
+      },
+      {
+        "dpr": 1,
+        "canvas": [
+          1710,
+          952
+        ]
+      },
+      {
+        "dpr": 2,
+        "canvas": [
+          3420,
+          1904
+        ]
+      }
+    ],
+    "light_theme": true,
+    "temporary_dpr_override_cleared": true
+  },
+  "dimensions": {
+    "canvas": [
+      {
+        "height": 1904,
+        "width": 3420
+      }
+    ],
+    "dpr": 2,
+    "height": 952,
+    "title": "Cell UI Lab · EUI Components Showcase",
+    "url": "http://127.0.0.1:18222/",
+    "width": 1710
+  },
+  "console": [],
+  "category_icon_followup": {
+    "independent_oracle": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f2/oracle/bundled-category-symbols.json",
+    "classification": "frozen bundled font repertoire limit; all seven bundled faces lack U25A6/U25A4/U25A5; final glyph0 has advance but no outline",
+    "f0_web_runtime_comparison": "not executed; do not claim old Web visually reproduced"
+  },
+  "limitations": [
+    "per-character input only, no batch/IME acceptance",
+    "F0 Web visual comparison not run",
+    "Native pending in original receipt was later closed by separate native-runtime and native-font-fault receipts",
+    "tool timing is not startup/interaction P95"
+  ]
+}

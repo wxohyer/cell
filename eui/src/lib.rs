@@ -81,10 +81,10 @@ pub use declarative::{
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
 pub use font::{
-    FontAtlas, FontAtlasLimits, FontCacheStats, FontDatabase, FontFamily, FontFamilyList, FontId,
-    FontLoadError, FontManager, FontRegistrationReport, FontRequest, FontResolution,
-    FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight, SharedFontAtlas,
-    TextLayoutOptions,
+    BackendCacheStats, FontAtlas, FontAtlasLimits, FontCacheStats, FontDatabase, FontFamily,
+    FontFamilyList, FontId, FontLoadError, FontManager, FontRegistrationReport, FontRequest,
+    FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,
+    SharedFontAtlas, TextLayoutOptions,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{

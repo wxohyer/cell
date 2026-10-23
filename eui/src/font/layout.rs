@@ -245,6 +245,16 @@ pub(super) fn measure_with_instances(
                 &mut lines,
                 &mut ink_cache,
             )?;
+            if paragraph_start == at {
+                // F0 has no printable boundary on an empty hard-break line: its lone
+                // canonical stop consumes the entire terminator (including CRLF).
+                if let Some(boundary) = lines
+                    .last_mut()
+                    .and_then(|line| line.boundaries.first_mut())
+                {
+                    boundary.byte = at + grapheme.len();
+                }
+            }
             paragraph_start = at + grapheme.len();
         }
     }
@@ -261,24 +271,10 @@ pub(super) fn measure_with_instances(
             &mut lines,
             &mut ink_cache,
         )?;
-    } else if let Some(line) = lines.last_mut() {
-        // Fontdue creates the next line only when a following scalar arrives. Preserve
-        // that observable trailing-newline height while retaining a valid final-byte caret.
-        let x = line.boundaries.last().map_or(0.0, |boundary| boundary.x);
-        if line
-            .boundaries
-            .last()
-            .is_none_or(|boundary| boundary.byte != text.len())
-        {
-            line.boundaries
-                .try_reserve(1)
-                .map_err(|_| BackendError::Allocation)?;
-            line.boundaries.push(TextBoundary {
-                byte: text.len(),
-                x,
-            });
-        }
     }
+    // A nonempty trailing hard-break line ends at its existing pre-terminator
+    // canonical stop. caret(text.len()) naturally clamps there; adding a second
+    // stop at the same x would break caret -> hit_test round trips.
     if !result.height.is_finite() {
         return Err(BackendError::Budget("layout height"));
     }

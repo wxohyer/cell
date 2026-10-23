@@ -170,30 +170,33 @@ impl<'a> Renderer<'a> {
         widget: &dyn Widget,
         paint: impl FnOnce(&mut Self),
     ) {
-        let Some(capture) = self.widget_capture.as_mut() else {
+        let service = self.font.measurement_service();
+        crate::widgets::widget::with_font_measurement_service_context(service, || {
+            let Some(capture) = self.widget_capture.as_mut() else {
+                paint(self);
+                return;
+            };
+            let span_index = capture.spans.len();
+            let parent = capture.active.last().copied();
+            capture.spans.push(WidgetCaptureSpan {
+                id: widget.id(),
+                widget_type: widget.type_name(),
+                parent,
+                index_start: self.builder.index_count(),
+                index_end: 0,
+                glyph_start: self.builder.glyph_count(),
+                glyph_end: 0,
+            });
+            capture.active.push(span_index);
+
             paint(self);
-            return;
-        };
-        let span_index = capture.spans.len();
-        let parent = capture.active.last().copied();
-        capture.spans.push(WidgetCaptureSpan {
-            id: widget.id(),
-            widget_type: widget.type_name(),
-            parent,
-            index_start: self.builder.index_count(),
-            index_end: 0,
-            glyph_start: self.builder.glyph_count(),
-            glyph_end: 0,
+
+            let capture = self.widget_capture.as_mut().expect("capture stays enabled");
+            debug_assert_eq!(capture.active.pop(), Some(span_index));
+            let span = &mut capture.spans[span_index];
+            span.index_end = self.builder.index_count();
+            span.glyph_end = self.builder.glyph_count();
         });
-        capture.active.push(span_index);
-
-        paint(self);
-
-        let capture = self.widget_capture.as_mut().expect("capture stays enabled");
-        debug_assert_eq!(capture.active.pop(), Some(span_index));
-        let span = &mut capture.spans[span_index];
-        span.index_end = self.builder.index_count();
-        span.glyph_end = self.builder.glyph_count();
     }
 
     pub(crate) fn is_recording_widgets(&self) -> bool {
@@ -916,6 +919,45 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Logical layout through the same service held by the Scene; no pixel preparation.
+    pub(crate) fn measure_text_with_request(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Result<std::sync::Arc<crate::font::MeasuredText>, crate::font::FontLoadError> {
+        self.font
+            .try_measure_text_with_request_and_options(text, font_size, options, request)
+    }
+    pub(crate) fn draw_measured_text(
+        &mut self,
+        measured: &crate::font::MeasuredText,
+        origin: Vec2,
+        color: Color32,
+    ) -> Result<(), StaleMeshError> {
+        let quads = self
+            .font
+            .measured_pixel_quads(measured, origin)
+            .map_err(|error| {
+                self.font.record_error(error);
+                StaleMeshError::FontAtlas
+            })?;
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
+        for (rect, uv_min, uv_max) in quads {
+            self.builder.add_glyph(GlyphQuad {
+                min: rect.min,
+                max: rect.max,
+                uv_min,
+                uv_max,
+                color,
+                clip_min,
+                clip_max,
+            });
+        }
+        Ok(())
+    }
+
     pub fn layout_text_with_request(
         &mut self,
         text: &str,
@@ -1392,6 +1434,209 @@ mod shadow_clip_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct PaintMeasurementProbe {
+        id: crate::WidgetId,
+        bounds: Rect,
+        observations: std::rc::Rc<std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>>,
+        overlay_observations: Option<
+            std::rc::Rc<
+                std::cell::RefCell<Vec<(&'static str, crate::font::MeasurementStamp, Vec2)>>,
+            >,
+        >,
+    }
+    impl PaintMeasurementProbe {
+        fn new(
+            observations: std::rc::Rc<
+                std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>,
+            >,
+        ) -> Self {
+            Self {
+                id: crate::WidgetId::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(240.0, 80.0)),
+                observations,
+                overlay_observations: None,
+            }
+        }
+        fn observe_overlay(&self, stage: &'static str) {
+            if let Some(observations) = &self.overlay_observations {
+                observations.borrow_mut().push((
+                    stage,
+                    crate::widgets::widget::text_measure::font_measurement_stamp(),
+                    crate::widgets::widget::estimate_text_size("iiiiWW", 19.0),
+                ));
+            }
+        }
+    }
+    impl crate::Widget for PaintMeasurementProbe {
+        fn id(&self) -> crate::WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(240.0, 80.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            // Menu and Tab also measure from inside paint. This equivalent probe records
+            // the selected context and then paints through the same Renderer instance.
+            let stamp = crate::widgets::widget::text_measure::font_measurement_stamp();
+            let size = crate::widgets::widget::estimate_text_size("iiiiWW", 19.0);
+            self.observations.borrow_mut().push((stamp, size));
+            renderer.draw_text(self.bounds.min, "iiiiWW", Color32::white(), 19.0, None);
+        }
+        fn is_dirty(&self) -> bool {
+            true
+        }
+        fn invalidation(&self) -> crate::WidgetInvalidation {
+            crate::WidgetInvalidation::Paint
+        }
+        fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
+            self.overlay_observations.as_ref()?;
+            self.observe_overlay("descriptor");
+            Some(crate::OverlayDescriptor::popup(
+                crate::OverlayKind::CustomPopup,
+                self.bounds,
+            ))
+        }
+        fn prepare_overlay(&mut self, _: Rect) {
+            self.observe_overlay("prepare");
+        }
+        fn render_overlay(&self, renderer: &mut Renderer) {
+            self.observe_overlay("nonportal_paint");
+            self.render(renderer);
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    fn custom_paint_font() -> FontAtlas {
+        let mut fonts = crate::FontManager::empty();
+        fonts
+            .register_font(
+                "Paint Mono",
+                include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            )
+            .unwrap();
+        fonts.set_default_family(
+            crate::FontRole::Ui,
+            crate::FontFamilyList::new([crate::FontFamily::named("Paint Mono")]),
+        );
+        let mut atlas = FontAtlas::with_manager(fonts);
+        atlas.set_scale_factor(2.0);
+        atlas
+    }
+    #[test]
+    fn ordinary_and_capture_renderer_paint_measure_from_their_custom_font_and_dpr() {
+        for capture in [false, true] {
+            let mut font = custom_paint_font();
+            let service = font.measurement_service();
+            let expected = service
+                .try_measure_text_with_request_and_options(
+                    "iiiiWW",
+                    19.0,
+                    TextLayoutOptions::default(),
+                    &FontRequest::default(),
+                )
+                .unwrap();
+            let previous = crate::widgets::widget::text_measure::active_font_measurement_stamp();
+            let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let widget = PaintMeasurementProbe::new(observations.clone());
+            let mut renderer = if capture {
+                Renderer::new_with_widget_capture(&mut font, None)
+            } else {
+                Renderer::new(&mut font, None)
+            };
+            renderer.render_widget(&widget);
+            assert!(!renderer.into_mesh().glyphs.is_empty());
+            assert_eq!(
+                &*observations.borrow(),
+                &[(service.measurement_stamp(), expected.bounds.size())]
+            );
+            assert_eq!(
+                crate::widgets::widget::text_measure::active_font_measurement_stamp(),
+                previous
+            );
+        }
+    }
+    #[test]
+    fn direct_scene_render_and_export_snapshot_keep_paint_measurement_on_the_scene_service() {
+        let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let widget = PaintMeasurementProbe::new(observations.clone());
+        let id = widget.id();
+        let mut font = custom_paint_font();
+        let service = font.measurement_service();
+        let expected = service
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        let mut scene = crate::UiScene::with_font(widget, font);
+        assert!(!scene.render(Vec2::new(240.0, 80.0)).glyphs.is_empty());
+        let snapshot = scene.mesh_snapshot(Vec2::new(240.0, 80.0));
+        assert!(!snapshot.combined_mesh.glyphs.is_empty());
+        assert!(snapshot.nodes.iter().any(|node| node.id == id));
+        assert!(observations.borrow().len() >= 2);
+        assert!(
+            observations
+                .borrow()
+                .iter()
+                .all(|actual| *actual == (service.measurement_stamp(), expected.bounds.size()))
+        );
+        assert_eq!(
+            snapshot.font_atlas.pixels,
+            scene.font_atlas().borrow().texture_data()
+        );
+    }
+    #[test]
+    fn direct_render_and_snapshot_keep_overlay_preparation_descriptors_and_nonportal_paint_in_scope()
+     {
+        let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let overlays = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut widget = PaintMeasurementProbe::new(observations);
+        widget.overlay_observations = Some(overlays.clone());
+        let mut font = custom_paint_font();
+        let service = font.measurement_service();
+        let expected = service
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        let mut scene = crate::UiScene::with_font(widget, font);
+        overlays.borrow_mut().clear();
+        for snapshot in [false, false, true] {
+            if snapshot {
+                scene.mesh_snapshot(Vec2::new(240.0, 80.0));
+            } else {
+                scene.root_mut();
+                scene.render(Vec2::new(240.0, 80.0));
+            }
+        }
+        let actual = overlays.borrow();
+        for stage in ["descriptor", "prepare", "nonportal_paint"] {
+            assert!(
+                actual.iter().any(|entry| entry.0 == stage),
+                "missing {stage}"
+            );
+        }
+        assert!(actual.iter().all(
+            |entry| entry.1 == service.measurement_stamp() && entry.2 == expected.bounds.size()
+        ));
+    }
 
     #[test]
     fn failed_text_preparation_never_panics_or_publishes_a_partial_ui_mesh() {

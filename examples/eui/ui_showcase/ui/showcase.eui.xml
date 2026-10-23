@@ -159,7 +159,7 @@
             <Frame class="preview-card"><VBox class="preview-content">
               <HBox class="section-row"><Label class="value">Button / Input / Selection</Label><Label class="value-accent">Declarative</Label><Label class="value-chip">Rust API</Label></HBox>
               <Label class="rail-section">BUTTON STATES</Label>
-              <HBox class="demo-row"><Button class="demo-button" text="默认"/><Button class="demo-button hover" text="悬停"/><Button class="demo-button primary" text="主要"/><Button class="demo-button focus" text="聚焦"/><Button class="demo-button disabled" text="禁用"/></HBox>
+              <HBox class="demo-row"><Button text="默认"/><Button type="primary" text="主要"/><Button type="dashed" text="虚线"/><Button type="text" text="文本"/><Button text="禁用" disabled="true"/></HBox>
               <Label class="rail-section">FORM CONTROLS</Label>
               <HBox class="demo-row"><TextInput class="demo-input" text="Print String"/><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><Switch class="demo-switch" checked="true"/><Slider class="demo-slider" min="0" max="100" value="62"/><Label class="value">62%</Label></HBox>
               <HBox class="evidence-row"><Label class="pass-dot">●</Label><Label class="value">Automated</Label><Label class="pass">PASS</Label><Label class="pass-dot">●</Label><Label class="value">Desktop</Label><Label class="pass">RUNNING</Label><Label class="pending-dot">●</Label><Label class="value">Web</Label><Label class="pending" bind="runtime.web-state"/><Label class="pending-dot">●</Label><Label class="value">Visual</Label><Label class="pending">REVIEW</Label></HBox>
@@ -207,7 +207,18 @@
 
           <Tab title="General"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">GENERAL · 6 COMPONENTS</Label><Label class="hero-title small-title">通用</Label><Label class="hero-subtitle">Button、Icon、Text、Label、Image 与 Divider。</Label>
-            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Button / Icon / Label · Declarative</Label><HBox class="demo-row"><Button class="demo-button primary" text="Primary" on-click="button-primary"/><Button class="demo-button" text="Default"/><Button class="demo-button danger" text="Danger"/><Icon class="large-icon" svg-path="M4 3 H18 L21 6 V21 H3 V3 Z" view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"/><Label class="value-chip">Label</Label></HBox></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Button · 类型、状态与交互</Label>
+              <Label class="muted">五种语义类型 · 悬停、按压与键盘焦点均为实际状态</Label>
+              <HBox class="demo-row"><Button id="button-demo-primary" type="primary" text="Primary" on-click="button-primary"/><Button id="button-demo-default" type="default" text="Default"/><Button id="button-demo-dashed" type="dashed" text="Dashed"/><Button id="button-demo-text" type="text" text="Text"/><Button id="button-demo-link" type="link" text="Link"/></HBox>
+              <HBox class="demo-row"><Button type="primary" danger="true" text="危险操作"/><Button danger="true" text="Danger"/><Button type="dashed" danger="true" text="Dashed"/><Button type="text" danger="true" text="Text"/><Button type="link" danger="true" text="Link"/></HBox>
+              <Frame class="button-ghost-stage"><HBox class="demo-row"><Button id="button-demo-ghost" ghost="true" text="Ghost"/><Button type="primary" ghost="true" text="Primary ghost"/><Button danger="true" ghost="true" text="Danger ghost"/></HBox></Frame>
+              <Label class="muted">尺寸 · 24 / 32 / 40 px；图标可位于文字两侧</Label>
+              <HBox class="demo-row"><Button id="button-demo-small" size="small" text="Small"/><Button id="button-demo-medium" size="medium" text="Medium"/><Button id="button-demo-large" size="large" type="primary" text="Large"/><Button id="button-demo-round" shape="round" icon-ref="cell/navigation/search" text="Search"/><Button id="button-demo-icon-end" icon-ref="cell/navigation/search" icon-placement="end" text="Search"/><Button id="button-demo-icon-only" shape="circle" icon-ref="cell/navigation/search" semantics-label="搜索"/></HBox>
+              <HBox class="demo-row"><Button id="button-demo-loading" type="primary" text="开始任务"/><Button id="button-demo-loading-static" loading="true" text="Loading"/><Button id="button-demo-disabled" disabled="true" text="Disabled"/><Button type="primary" disabled="true" text="Primary"/><Label id="button-demo-summary" class="value" bind="button.summary"/></HBox>
+              <VBox class="button-block-stage"><Button id="button-demo-block" type="primary" block="true" text="Block · 填满内容宽度"/><Button block="true" text="第二行块按钮"/></VBox>
+              <Label class="muted">点击“开始任务”进入 1.5 秒 loading，期间阻止重复触发。Tab 切换焦点，Enter / Space 激活，Escape 取消当前按压。</Label>
+            </VBox></Frame>
             <GeneralNative/>
           </VBox></Panel></Tab>
 

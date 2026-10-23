@@ -65,6 +65,7 @@ struct ShowcaseIds {
 }
 
 pub struct UiShowcase {
+    button_demo: crate::button_demo::ButtonDemo,
     icon_clipboard: Option<String>,
     last_icon_dpr: f32,
     last_vector_gpu: [u64; 6],
@@ -238,6 +239,7 @@ impl UiShowcase {
             .push_event("可用帧命令：ui.frame fixed <fps> · ui.frame max · ui.frame dirty");
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
+            button_demo: crate::button_demo::ButtonDemo::default(),
             icon_clipboard: None,
             last_icon_dpr: 0.0,
             last_vector_gpu: [0; 6],
@@ -1072,6 +1074,10 @@ impl EuiApplication for UiShowcase {
         }
     }
 
+    fn needs_continuous_redraw(&self) -> bool {
+        self.button_demo.is_running()
+    }
+
     fn frame_policy(&self) -> FramePolicy {
         self.frame_control.policy()
     }
@@ -1122,6 +1128,9 @@ impl EuiApplication for UiShowcase {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.pending_model_sync |= self
+            .button_demo
+            .advance(&mut self.declarative, input.delta_seconds());
         if self.last_layout_size != Some(size) {
             self.last_layout_size = Some(size);
             self.declarative
@@ -1235,9 +1244,13 @@ impl EuiApplication for UiShowcase {
             }
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
+        let button_changed = self.button_demo.sync(&mut self.declarative, &frame.actions);
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
-        let mut changed =
-            bindings_changed || checkbox_changed || self.pending_model_sync || icon_changed;
+        let mut changed = bindings_changed
+            || button_changed
+            || checkbox_changed
+            || self.pending_model_sync
+            || icon_changed;
         self.pending_model_sync = false;
         if bindings_changed {
             changed |= self.sync_search_route();
@@ -1570,6 +1583,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     ])
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
+    .chain(crate::button_demo::initial_model())
     .collect()
 }
 

@@ -169,3 +169,11 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 系数事件、受控Plot和通用函数画廊的可编辑作品；生成物目录与实际版本见
 [Plot阶段记录](../../docs/development/plot-implementation-progress.md)。它只在example/dev依赖中
 读取真实builtin合同目录，生产作者模块不依赖或执行Player。
+
+### Plot 课件的蓝图历史
+
+含 `plot_curves` 的 UI 也可对蓝图节点位置使用会话 typed delta；不涉及折叠组的自动排版、
+对齐、等距分布复用同一 `nodes_move` 历史表示，避免每次移动重复记录课件附件全文。
+Plot 的数值签名、变量默认值与其他非几何修改仍走完整 owning Adapter 校验，
+不会因几何编辑优化而放宽绑定合同。保存、重开和恢复沿用 ProjectSession 同一权威；
+冷开后的历史 delta 也必须满足该几何限制。

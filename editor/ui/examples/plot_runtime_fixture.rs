@@ -587,7 +587,13 @@ mod native {
                     command_id: self.ids.generate::<ProjectCommandId>(),
                     expected_revision: self.session.revision(),
                     principal: self.principal.clone(),
-                    label: format!("{command:?}"),
+                    label: match &command {
+                        ProjectCommand::ReplaceAssetContent { .. } => "更新课件正文",
+                        ProjectCommand::ApplySemanticAction { .. } => "编辑课件",
+                        ProjectCommand::SaveAll => "保存课件",
+                        _ => "课件项目操作",
+                    }
+                    .into(),
                     merge_key: None,
                     dry_run: false,
                     command,

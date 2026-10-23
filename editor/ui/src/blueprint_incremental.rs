@@ -340,6 +340,15 @@ impl EmbeddedBlueprintHost for UiShell {
     ) -> Result<(), ProjectCommandError> {
         self.guard.location(definitions)
     }
+    fn supports_action(&self, request: &SemanticActionRequest) -> bool {
+        // Plot's numeric signatures/defaults remain guarded by the full owning
+        // reducer. Geometry-only changes cannot alter that binding contract.
+        self._validated_host.plot_curves.is_empty()
+            || matches!(
+                request.operation.as_str(),
+                "blueprint.node_move" | "blueprint.nodes_move" | "blueprint.organize"
+            )
+    }
     fn validate_action(
         &self,
         definition: DefinitionId,
@@ -352,6 +361,11 @@ impl EmbeddedBlueprintHost for UiShell {
         definition: DefinitionId,
         delta: &Value,
     ) -> Result<(), ProjectCommandError> {
+        if !self._validated_host.plot_curves.is_empty() && delta.get("moves").is_none() {
+            return Err(invalid(
+                "Plot-bound embedded author history requires a geometry-only delta",
+            ));
+        }
         self.guard.delta(definition, delta)
     }
     fn encode_with_definitions(&self, definitions: &[BlueprintDefinition]) -> Vec<u8> {
@@ -376,12 +390,8 @@ pub(crate) fn open(
     references: Vec<ProjectDomainAssetReference>,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_cold();
-    // Numeric source signatures/variable types are part of the UI binding contract.
-    // The scalar embedded fast path does not revalidate that cross-domain contract.
-    // Use the existing complete Project reducer until a guarded delta is supported.
-    if !document.plot_curves.is_empty() {
-        return Ok(None);
-    }
+    // A Plot-bound UI may still accept geometry-only deltas. Its frozen shell
+    // explicitly leaves contract-sensitive edits to the full owning reducer.
     let Some(definition) = document
         .attachment
         .as_ref()
@@ -934,6 +944,87 @@ mod tests {
             "/attachment/source/definition",
         )
     }
+    #[test]
+    #[ignore = "requires CELL_PARABOLA_COMPACTION_QA_FILE pointing to a backed-up real lesson"]
+    fn real_parabola_plot_bound_moves_organize_and_inverse_keep_host_exact() {
+        let path = std::env::var("CELL_PARABOLA_COMPACTION_QA_FILE").unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let adapter = crate::UiProjectAdapter::new();
+        let document = adapter.decode_layout(&bytes).unwrap();
+        assert!(
+            !document.plot_curves.is_empty(),
+            "must exercise the Plot owning contract"
+        );
+        let mut ids = SequenceIdGenerator::new(97_380_000);
+        let asset = ids.generate();
+        let definition = document
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        let graph = definition
+            .graphs
+            .iter()
+            .find(|graph| graph.data.nodes.len() > 1 && graph.data.presentation.groups.is_empty())
+            .expect("lesson contains a graph without collapsed groups");
+        let target = GraphTarget::Definition {
+            definition: definition.id,
+            graph: graph.id,
+        };
+        let state = adapter
+            .open_working_state(asset, &bytes)
+            .unwrap()
+            .expect("Plot UI opens typed shell");
+        let operation = blueprint_editor::organization::OrganizationOperation::AutoArrange {
+            nodes: vec![],
+            axis: blueprint_editor::organization::OrganizationAxis::Horizontal,
+            spacing: [300., 80.],
+        };
+        let mut request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: blueprint_editor::graph_semantic_ref(asset.into_raw(), target),
+            operation: name("blueprint.organize"),
+            arguments: BTreeMap::from([(
+                name("blueprint.organization"),
+                SemanticValue::Text(serde_json::to_string(&operation).unwrap()),
+            )]),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        let edit = state
+            .prepare_action(asset, 0, &request)
+            .unwrap()
+            .expect("real organize uses typed delta");
+        let history = serde_json::to_string(&edit.diff).unwrap();
+        assert!(!history.contains("attachment_record"));
+        assert!(!history.contains("graph_record"));
+        assert!(history.len() < bytes.len());
+        let next = state.transition(&edit.delta, false).unwrap();
+        let undone = next.transition(&edit.delta, true).unwrap();
+        assert_eq!(undone.encode(), bytes);
+        let redone = undone.transition(&edit.delta, false).unwrap();
+        assert_eq!(redone.encode(), next.encode());
+        let reopened = adapter
+            .open_working_state(asset, &next.encode())
+            .unwrap()
+            .unwrap();
+        let reverted = reopened.transition(&edit.delta, true).unwrap();
+        assert_eq!(adapter.decode_layout(&reverted.encode()).unwrap(), document);
+        // Numeric edits must still select the full owning reducer for Plot-bound UI.
+        request.target =
+            blueprint_editor::node_semantic_ref(asset.into_raw(), target, graph.data.nodes[0].id);
+        request.operation = name("blueprint.property_set");
+        request.arguments = BTreeMap::from([
+            (
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.enabled".into()),
+            ),
+            (name("blueprint.property_value"), SemanticValue::Bool(false)),
+        ]);
+        assert!(state.prepare_action(asset, 0, &request).unwrap().is_none());
+    }
+
     #[test]
     fn real_ui_embedded_accept_undo_recovery_save_reopen_uses_zero_warm_host_codecs() {
         pollster::block_on(exercise(false));

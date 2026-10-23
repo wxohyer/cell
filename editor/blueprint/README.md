@@ -271,3 +271,11 @@ UI／Scene embedded working state 在动作与 delta 回放时都检查 immutabl
 M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普通Propagate保持纯数据；
 稳定角色Pin、分支支配、成功数据退休、带线切换拒绝和原Project Command共用原作者边界。
 正式说明见[同步业务错误](../../app/cell_editor/docs/sync-number-business-errors.md)，本阶段必要实际已完成，Web冷首软截止与作者核对范围见本版记录。
+
+### 排版历史体积
+
+`blueprint.organize` 中不涉及折叠组的自动排版、对齐和等距分布，在共享领域 Adapter
+验证完整 presentation 后复用 `nodes_move` typed delta；GUI 和 CLI 保留同一个操作入口。
+历史完整记录实际节点坐标和 presentation 的前后值，不再重复内嵌整张图或附件正文。
+包含折叠组、注释、路由或其他 presentation 字段修改的操作继续走完整回退，
+不会为节省历史而省略实际作品变化。Undo/Redo 和恢复仍由 ProjectSession 统一维护。

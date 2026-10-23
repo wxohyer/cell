@@ -273,7 +273,7 @@ mod session_commands {
                 command_id: self.ids.generate::<ProjectCommandId>(),
                 expected_revision: self.session.revision(),
                 principal: self.principal.clone(),
-                label: format!("{command:?}"),
+                label: "测试项目命令".into(),
                 merge_key: None,
                 dry_run: false,
                 command,
@@ -590,13 +590,134 @@ fn shared_copy_remaps_function_identities_in_the_library_namespace_only_when_cop
 
 #[cfg(feature = "memory-first-authoring")]
 #[test]
-fn bound_plot_forces_full_reducer_instead_of_unchecked_embedded_incremental_state() {
+fn bound_plot_allows_geometry_but_keeps_numeric_and_signature_edits_on_full_reducer() {
     use cell_project::ProjectDomainAdapter;
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
     let adapter = ui_editor::UiProjectAdapter::new();
     let asset = SystemIdGenerator.generate();
     let mut doc = document();
     let bytes = adapter.encode_layout(&doc).unwrap();
-    assert!(adapter.open_working_state(asset, &bytes).unwrap().is_none());
+    let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+    let definition = doc
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let graph = &definition.graphs[0];
+    let target = blueprint_editor::GraphTarget::Definition {
+        definition: definition.id,
+        graph: graph.id,
+    };
+    let request = |target, operation: &str, arguments| SemanticActionRequest {
+        request_id: SystemIdGenerator.generate(),
+        target,
+        operation: operation.parse().unwrap(),
+        arguments,
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let movement = request(
+        blueprint_editor::node_semantic_ref(asset.into_raw(), target, graph.data.nodes[0].id),
+        "blueprint.node_move",
+        BTreeMap::from([
+            (
+                "blueprint.position_x".parse().unwrap(),
+                SemanticValue::Number(13.),
+            ),
+            (
+                "blueprint.position_y".parse().unwrap(),
+                SemanticValue::Number(27.),
+            ),
+        ]),
+    );
+    let edit = state.prepare_action(asset, 0, &movement).unwrap().unwrap();
+    let moved = state.transition(&edit.delta, false).unwrap();
+    let moved_doc = adapter.decode_layout(&moved.encode()).unwrap();
+    assert_eq!(moved_doc.plot_curves, doc.plot_curves);
+    assert_eq!(moved.transition(&edit.delta, true).unwrap().encode(), bytes);
+    let variable = definition.variables[0].id;
+    let variable_target = blueprint_editor::behavior::member_ref(
+        asset.into_raw(),
+        definition.id,
+        "variables",
+        variable,
+    );
+    let default_edit = request(
+        variable_target.clone(),
+        "behavior.variable_set",
+        BTreeMap::from([(
+            "behavior.value".parse().unwrap(),
+            blueprint_editor::behavior::author_value_semantic(&AuthorValue::Number(2.)),
+        )]),
+    );
+    assert!(
+        state
+            .prepare_action(asset, 0, &default_edit)
+            .unwrap()
+            .is_none()
+    );
+    let changed = adapter
+        .apply_action(asset, &bytes, 0, &default_edit)
+        .unwrap();
+    let changed_doc = adapter.decode_layout(&changed.bytes).unwrap();
+    assert_eq!(changed_doc.plot_curves, doc.plot_curves);
+    assert_eq!(
+        changed_doc
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap()
+            .variables[0]
+            .default,
+        AuthorValue::Number(2.)
+    );
+    let incompatible_type = request(
+        variable_target,
+        "behavior.variable_set",
+        BTreeMap::from([(
+            "behavior.type".parse().unwrap(),
+            SemanticValue::Text("boolean".into()),
+        )]),
+    );
+    assert!(
+        state
+            .prepare_action(asset, 0, &incompatible_type)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &bytes, 0, &incompatible_type)
+            .is_err()
+    );
+    let impure_function = request(
+        blueprint_editor::behavior::member_ref(
+            asset.into_raw(),
+            definition.id,
+            "interfaces",
+            definition.interfaces[0].id,
+        ),
+        "behavior.interface_set",
+        BTreeMap::from([("behavior.pure".parse().unwrap(), SemanticValue::Bool(false))]),
+    );
+    assert!(
+        state
+            .prepare_action(asset, 0, &impure_function)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        adapter
+            .apply_action(asset, &bytes, 0, &impure_function)
+            .is_err()
+    );
+    assert_eq!(
+        adapter.decode_layout(&bytes).unwrap(),
+        doc,
+        "failed candidates do not mutate source"
+    );
     doc.plot_curves.clear();
     let unbound = adapter.encode_layout(&doc).unwrap();
     assert!(

@@ -4,6 +4,7 @@ use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 use blueprint_definition::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use eui::WidgetFactoryRegistry;
 
 fn name(value: &str) -> cell_semantics::SemanticName {
     value.parse().unwrap()

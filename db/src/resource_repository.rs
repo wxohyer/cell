@@ -88,15 +88,10 @@ where
                             StorageScheme::Project,
                             format!("publication/objects/{}", head.catalog_hash.hex()),
                         )?,
-                        &OperationContext::default(),
+                        &OperationContext::default().with_budget(64 * 1024 * 1024),
                     )
                     .await?;
-                if BlobId::for_bytes(&bytes) != head.catalog_hash {
-                    return Err(ResourceError::InconsistentCatalog(
-                        "managed Catalog hash mismatch".into(),
-                    ));
-                }
-                bytes
+                crate::publication_object_codec::decode(bytes, head.catalog_hash, 64 * 1024 * 1024)?
             }
             Err(StorageError::NotFound(_)) => {
                 storage

@@ -11,6 +11,11 @@ pub trait EmbeddedBlueprintHost: Send + Sync {
         &self,
         definitions: &[BlueprintDefinition],
     ) -> Result<(), ProjectCommandError>;
+    /// Applicability only: unsupported host-sensitive edits retain the complete
+    /// owning adapter path instead of being rejected by a frozen shell.
+    fn supports_action(&self, _request: &SemanticActionRequest) -> bool {
+        true
+    }
     fn validate_action(
         &self,
         definition: DefinitionId,
@@ -308,6 +313,9 @@ impl ProjectDomainWorkingState for EmbeddedWorking {
         };
         if asset != self.asset {
             return Err(invalid("embedded author owner differs"));
+        }
+        if !self.shell.supports_action(request) {
+            return Ok(None);
         }
         self.shell.validate_action(definition, request)?;
         self.definitions[&definition].prepare_action(asset, revision, request)

@@ -76,6 +76,14 @@ struct Journal {
 #[derive(Clone, Copy, Debug)]
 pub struct PreparedPublication(pub ProjectCommitId);
 
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct PublicationCompactionReport {
+    pub objects: u64,
+    pub rewritten_objects: u64,
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+}
+
 pub struct ProjectPublisher<S> {
     storage: S,
     head_read_admission: Option<crate::ProjectReadAdmissionHandle>,
@@ -99,6 +107,75 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     pub fn storage(&self) -> &S {
         &self.storage
     }
+    /// Re-encode private publication objects without changing any logical bytes,
+    /// IDs, roots or history. The caller must hold the existing writer lease and
+    /// provide its health/ownership check; run on a backed-up candidate first.
+    /// A failure may leave a mixture of raw and compressed, equally valid objects.
+    pub async fn compact_objects(
+        &self,
+        expected: &ProjectHead,
+        mut check_writer: impl FnMut() -> Result<(), ProjectCommitError>,
+    ) -> Result<PublicationCompactionReport, ProjectCommitError> {
+        check_writer()?;
+        self.ensure_settled(None).await?;
+        if self.head().await?.as_ref() != Some(expected) {
+            return Err(conflict("Head changed before compaction"));
+        }
+        let entries = self.storage.list_async(&path(OBJECTS)?).await?;
+        if entries.len() > 100_000 {
+            return Err(conflict("compaction entry budget exceeded"));
+        }
+        let mut report = PublicationCompactionReport::default();
+        for entry in entries {
+            check_writer()?;
+            if entry.is_directory {
+                return Err(conflict("unexpected publication object directory"));
+            }
+            let name = entry.path.path().rsplit('/').next().unwrap_or("");
+            let hash: BlobId = format!("blob:{name}")
+                .parse()
+                .map_err(|_| conflict("invalid publication object name"))?;
+            if entry.len > crate::object_codec::MAX_OBJECT_BYTES {
+                return Err(conflict("compaction object budget exceeded"));
+            }
+            let context =
+                OperationContext::default().with_budget(crate::object_codec::MAX_OBJECT_BYTES);
+            let original = self.storage.read_async(&entry.path, &context).await?;
+            let original_len = original.len();
+            let logical =
+                crate::object_codec::decode(original, hash, crate::object_codec::MAX_OBJECT_BYTES)?;
+            let encoded = crate::object_codec::encode(&logical)?;
+            report.objects += 1;
+            report.before_bytes += original_len as u64;
+            if encoded.len() < original_len {
+                check_writer()?;
+                if self.head().await?.as_ref() != Some(expected) {
+                    return Err(conflict("Head changed during compaction"));
+                }
+                self.storage
+                    .write_atomic_async(&entry.path, &encoded, &context)
+                    .await?;
+                // Verify the installed representation before continuing.
+                if self.object(hash).await? != logical {
+                    return Err(conflict("compaction readback mismatch"));
+                }
+                report.rewritten_objects += 1;
+                report.after_bytes += encoded.len() as u64;
+            } else {
+                report.after_bytes += original_len as u64;
+            }
+        }
+        self.storage
+            .flush_async(cell_storage::StorageScheme::Project)
+            .await?;
+        check_writer()?;
+        self.ensure_settled(None).await?;
+        if self.head().await?.as_ref() != Some(expected) {
+            return Err(conflict("Head changed after compaction"));
+        }
+        Ok(report)
+    }
+
     pub fn into_storage(self) -> S {
         self.storage
     }
@@ -600,7 +677,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         if metadata.is_directory || metadata.len > 64 * 1024 * 1024 {
             return Err(conflict("project metadata byte budget exceeded"));
         }
-        self.object_bounded(hash, metadata.len, &OperationContext::default())
+        self.read_object_with_limit(hash, 64 * 1024 * 1024, &OperationContext::default())
             .await
     }
     pub async fn recover(&self) -> Result<(), ProjectCommitError> {
@@ -1055,7 +1132,24 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         context.check(bytes.len() as u64)?;
         let hash = BlobId::for_bytes(bytes);
         let target = object_path(hash)?;
-        self.store_immutable_at(target, bytes, context).await?;
+        match self.storage.metadata_async(&target).await {
+            Ok(_) => {
+                if self
+                    .object_bounded(hash, bytes.len() as u64, context)
+                    .await?
+                    != bytes
+                {
+                    return Err(conflict("immutable object changed"));
+                }
+            }
+            Err(StorageError::NotFound(_)) => {
+                let encoded = crate::object_codec::encode(bytes)?;
+                self.storage
+                    .write_atomic_async(&target, &encoded, context)
+                    .await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         Ok(hash)
     }
 
@@ -1106,28 +1200,39 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         context: &OperationContext,
     ) -> Result<Vec<u8>, ProjectCommitError> {
         context.check(len)?;
-        let target = object_path(hash)?;
-        let metadata = self.storage.metadata_async(&target).await?;
-        if metadata.is_directory || metadata.len != len {
+        let bytes = self.read_object_with_limit(hash, len, context).await?;
+        if bytes.len() as u64 != len {
             return Err(conflict("immutable object length mismatch"));
         }
-        let bounded = context.clone().with_budget(len);
-        let bytes = self.storage.read_async(&target, &bounded).await?;
-        if bytes.len() as u64 != len || BlobId::for_bytes(&bytes) != hash {
-            return Err(conflict("immutable object hash mismatch"));
-        }
-        bounded.check(bytes.len() as u64)?;
         Ok(bytes)
     }
-    pub(crate) async fn object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
+    async fn read_object_with_limit(
+        &self,
+        hash: BlobId,
+        limit: u64,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, ProjectCommitError> {
+        let target = object_path(hash)?;
+        let metadata = self.storage.metadata_async(&target).await?;
+        if metadata.is_directory || metadata.len > limit.min(crate::object_codec::MAX_OBJECT_BYTES)
+        {
+            return Err(conflict("publication object byte budget exceeded"));
+        }
         let bytes = self
             .storage
-            .read_async(&object_path(hash)?, &OperationContext::default())
+            .read_async(&target, &context.clone().with_budget(metadata.len))
             .await?;
-        if BlobId::for_bytes(&bytes) != hash {
-            return Err(conflict("immutable object hash mismatch"));
-        }
-        Ok(bytes)
+        let decoded = crate::object_codec::decode(bytes, hash, limit)?;
+        context.check(decoded.len() as u64)?;
+        Ok(decoded)
+    }
+    pub(crate) async fn object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
+        self.read_object_with_limit(
+            hash,
+            crate::object_codec::MAX_OBJECT_BYTES,
+            &OperationContext::default(),
+        )
+        .await
     }
     async fn apply(&self, mutation: &StorageMutation) -> Result<(), ProjectCommitError> {
         match mutation {

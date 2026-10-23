@@ -119,7 +119,13 @@ pub async fn project_retention_report<S: AsyncStorage>(
     let mut inline = BTreeSet::new();
     for (name, bytes) in &files {
         if let Some(hash) = object_hash(name) {
-            if BlobId::for_bytes(bytes) != hash {
+            if name.starts_with(".cell/publication/objects/") {
+                crate::object_codec::decode(
+                    bytes.clone(),
+                    hash,
+                    crate::object_codec::MAX_OBJECT_BYTES,
+                )?;
+            } else if BlobId::for_bytes(bytes) != hash {
                 return Err(error(&format!("object digest mismatch: {name}")));
             }
             objects.entry(hash).or_default().push(name.clone());
@@ -162,7 +168,18 @@ pub async fn project_retention_report<S: AsyncStorage>(
             missing.insert(hash);
             continue;
         };
-        let bytes = &files[&paths[0]];
+        let stored = &files[&paths[0]];
+        let decoded;
+        let bytes = if paths[0].starts_with(".cell/publication/objects/") {
+            decoded = crate::object_codec::decode(
+                stored.clone(),
+                hash,
+                crate::object_codec::MAX_OBJECT_BYTES,
+            )?;
+            &decoded
+        } else {
+            stored
+        };
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) {
             let mut children = BTreeSet::new();
             let mut bodies = BTreeSet::new();

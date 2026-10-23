@@ -28,6 +28,12 @@ Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1，�
 再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。
 `ResourceRepository` 未受管模式服务于受控初始资源暂存；受管写入统一由 ProjectSession 发布。
 受管读取验证当前 Head 的版本和 Catalog 摘要，不按历史 schema 选择 decoder。
+受管 Catalog 的 publication 私有 CAS 可为原始字节或 `CELLOBZ1` 有界 zlib 封装；
+`publication_object_codec` 只处理物理字节，不改变 Blob ID 或逻辑长度。
+ResourceRepository 打开受管目录先解封装再校验逻辑摘要（Catalog 限额 64 MiB）。
+资源 CAS 保持原字节，不使用此 codec；Project 持有写者租约后编排无损精简，
+详见 [Publication 对象精简](../project/README.md#publication-对象无损精简)。
+旧程序不能读取新压缩对象，回退使用升级前完整备份。
 
 ## 多 Blob 与版本
 

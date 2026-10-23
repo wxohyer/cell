@@ -178,7 +178,7 @@ fn library_uses_same_delta_and_structural_actions_explicitly_fall_back() {
     let reverted = next.transition(&edit.delta, true).unwrap();
     assert_eq!(counts(), (0, 0));
     assert_eq!(reverted.encode(), bytes);
-    request.operation = name("blueprint.organize");
+    request.operation = name("blueprint.node_create");
     assert!(body.prepare_action(asset, 0, &request).unwrap().is_none());
     request.operation = name("blueprint.property_set");
     request.arguments.insert(
@@ -543,4 +543,58 @@ fn embedded_shell_preserves_other_host_fields_and_uses_no_warm_host_codecs() {
     assert_eq!(rebuilt["binding"], "exact-owning-slot");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(reversed.encode(), bytes);
+}
+
+#[test]
+fn layout_organization_uses_small_lossless_move_history() {
+    let (asset, document) = document(128);
+    let definition = document.attachment.inline_definition().unwrap();
+    let graph = &definition.graphs[0];
+    let target = GraphTarget::Definition {
+        definition: definition.id,
+        graph: graph.id,
+    };
+    let bytes = encode_program(&document).unwrap();
+    let body = open_program(asset, &bytes).unwrap().unwrap();
+    let operation = organization::OrganizationOperation::AutoArrange {
+        nodes: vec![],
+        axis: organization::OrganizationAxis::Horizontal,
+        spacing: [300., 80.],
+    };
+    let request = SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: graph_semantic_ref(asset.into_raw(), target),
+        operation: name("blueprint.organize"),
+        arguments: BTreeMap::from([(
+            name("blueprint.organization"),
+            SemanticValue::Text(serde_json::to_string(&operation).unwrap()),
+        )]),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    reset_counts();
+    let applied = body.prepare_action(asset, 0, &request).unwrap().unwrap();
+    let history = serde_json::to_string(&applied.diff).unwrap();
+    assert!(!history.contains("behavior.graph_record"));
+    assert!(!history.contains("behavior.attachment_record"));
+    assert!(history.len() < 256 * 1024);
+    let next = body.transition(&applied.delta, false).unwrap();
+    let undone = next.transition(&applied.delta, true).unwrap();
+    let redone = undone.transition(&applied.delta, false).unwrap();
+    assert_eq!(
+        counts(),
+        (0, 0),
+        "layout/history do not encode/decode author bytes"
+    );
+    assert_eq!(undone.encode(), bytes);
+    let expected = organization::reduce_organization(&graph.data, &operation).unwrap();
+    for state in [next, redone] {
+        let materialized = decode_program(&state.encode()).unwrap();
+        assert_eq!(
+            materialized.attachment.inline_definition().unwrap().graphs[0]
+                .data
+                .presentation,
+            expected
+        );
+    }
 }

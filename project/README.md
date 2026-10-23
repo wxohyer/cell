@@ -435,3 +435,29 @@ materialize or replace its byte image, publish Head, or advance history/cursor.
 Missing Adapters remain Unsupported; identity, authorization and byte-budget
 checks still precede the view. The import marker remains in the original accepted
 state until a formal domain command transforms it.
+
+## Publication 对象无损精简
+
+Publication 私有 CAS 支持 `CELLOBZ1`（8 字节标记、8 字节 little-endian 原长度、
+zlib 数据）物理封装。CAS 文件名、Head、引用长度和所有校验身份仍以**解压后的原字节**计算；
+小对象和压缩无收益对象保留 raw。旧 raw 文件继续可读；`.cell/objects` 资源库、Content、
+恢复日志和公开工程格式不改。读取先核 raw digest，避免旧原文恰好以魔数开头时误判。
+解码最多 512 MiB，Catalog/Session 的 header 验证仍限制 64 MiB；拒绝超限、截断、
+尾随数据和错误 digest。调用方的逻辑字节预算不会被压缩绕过。
+
+`ProjectPublisher::compact_objects(expected_head, check_writer)` 只改变私有 CAS 的物理表示，
+保留全部版本、恢复帧、撤销重做和旧说明文字，不做垃圾删除或历史截断。调用方必须先完整备份，
+在候选副本上持有原有 Project writer lease，使用 `check_writer` 复核租约所有权/健康；
+入口、每次替换前和出口复核 Head，拒绝未决 publication intent。每个对象先验证逻辑身份，
+再原子替换并读回；中途失败只留下可共同读取的 raw/压缩混合对象，可安全重试。
+候选必须通过会话打开、保存、冷开和撤销重做验收，才由 Host 在无写者时替换原项目。
+
+**兼容范围**：新 reader 同时读旧 raw 与新封装；旧版本程序不能读压缩文件。
+部署新程序后再交换项目，旧程序回退必须使用完整备份。此能力节省磁盘重复 JSON，
+不声称消除全量语义历史的内存/序列化成本；领域适配器仍应产生局部 Diff。
+
+新 Project Command 请求的 `label` 和 `merge_key` 各最多 1024 UTF-8 字节；
+共享会话准入在任何作者写入之前以 `BudgetExceeded` 拒绝超限请求，不静默截断。
+旧历史说明继续完整读取，撤销重做不会因旧说明超限而失效。
+
+完整执行顺序、兼容边界和验证语义见[项目历史无损精简](../docs/development/project-history-compaction.md)。

@@ -1,0 +1,130 @@
+{
+  "status": "UNEXERCISED targetDraft/fontfault case notpassed",
+  "app": "frozen parentP1 QA3787; not coordinateowner newcandidate",
+  "pid": 10967,
+  "CGWindowID": 2892,
+  "actual_OS_input_delivery": [
+    {
+      "batch": 1046,
+      "kind": "Down",
+      "local_point": [
+        1418.0,
+        582.0
+      ]
+    },
+    {
+      "batch": 1047,
+      "kind": "Move",
+      "local_point": [
+        1418.0,
+        592.0
+      ]
+    },
+    {
+      "batch": 1048,
+      "kind": "Up",
+      "local_point": [
+        1418.0,
+        592.0
+      ]
+    }
+  ],
+  "helper_release": "exactmatchingUp returned; no releaseerror; originalHost trace confirms receipt, not onlyCGPost",
+  "root_visual_finding": "Inspector scrolled between approvedbaseline andhover; approved PNGpoint2836,1164 is no longer lengthfield; rootsees materialbinding region there. Causeunknown. Window/pointer geometry does not establish currentcontrol target.",
+  "root_process_correction": "before dispatch needed current semanticcontrol geometry/pixelprecondition; sourceauthor check insufficient for viewstate; no alternate point/retry performed",
+  "hook_events": [
+    "Configured",
+    "BaselineReady"
+  ],
+  "injection_count": 0,
+  "failure_callback_count": 0,
+  "author_after": {
+    "SavedPR": 6,
+    "document_revision": 4,
+    "cursor": {
+      "seq": 0,
+      "session": "projectedit:01a166d9-843b-7300-b4ca-a3e08be11ab1"
+    },
+    "fully_published": true,
+    "dirty": false,
+    "unknown": false,
+    "complete_component_ref": {
+      "kind": "scene.component",
+      "identity": {
+        "identity": "document_path",
+        "document": "01a1661b-bf33-70f1-a5a2-4d868c77f646",
+        "path": "scene/entity/sceneentity:01a1661c-513e-7273-9b75-6a7c10c26d95/component/scenecomponent:01a1661c-5140-72f2-9421-9174b02e3c43"
+      }
+    },
+    "marker": "F3NativeDraftBaseline",
+    "length": 2.8
+  },
+  "no_Save_repair_or_author_write": true,
+  "image_review_and_hash": {
+    "hover-no-shadow.png": {
+      "sha256": "e423b3c3c97babbe965f7e117161f394727525b3d11296166a561b9026a3dfc7",
+      "pixels": [
+        2880,
+        1800
+      ]
+    },
+    "final-no-shadow.png": {
+      "sha256": "e423b3c3c97babbe965f7e117161f394727525b3d11296166a561b9026a3dfc7",
+      "pixels": [
+        2880,
+        1800
+      ]
+    }
+  },
+  "source_input_pre_post_equal": true,
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/case-receipt.json",
+      "sha256": "df5f2b30232c783c0560b4099b4fa0981bdc7db4d6dba1c2bf4d739d4e0d4d3c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/result.json",
+      "sha256": "f780eebfe7b70a6a09e7c1e01cab5991a1df92d568d55a0ac2a78537a5c53915"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/input-sha256.json",
+      "sha256": "d7c7636751d5aa53922b5dcf9d0b3d5fce4d78ceb77594e1129eab1cf4eda1f2"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/mouse-once.stdout",
+      "sha256": "a35f1ffc03d9f692cdf6ca43d8263fae017864bab12f6a708b49e871daded358"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/mouse-once-execution.json",
+      "sha256": "ef646f803286bb590ec358b1cf1bb16168eac3cb25cdf65ad28b35b7ed571dd0"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/final-status.stdout",
+      "sha256": "d18985f9a3ebf199cbce260510edeadcbe09273f898b7b4a535cba9a151c54c2"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/final-document.stdout",
+      "sha256": "487c549a5dd93d618e04166bfe7d07c1c485b5033202ee0d8208dff24b3f93eb"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/final-hook.json",
+      "sha256": "04d44a055f26a1e634be847d5b48a5a3b951d7b4514ff29c6984fa85b3a46afa"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/actual-input-trace.log",
+      "sha256": "6184e073fa0f4d5eafa57d115e9c28746d5b1022344d1b346f7404695e020467"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/hover-no-shadow.png",
+      "sha256": "e423b3c3c97babbe965f7e117161f394727525b3d11296166a561b9026a3dfc7"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/serial-execution-r1/final-no-shadow.png",
+      "sha256": "e423b3c3c97babbe965f7e117161f394727525b3d11296166a561b9026a3dfc7"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-draft-fault-run-r3/runtime.log",
+      "sha256": "6718d59667cca14f073d70adc64c123ba56591f81989d426e6362157f9d6e74f"
+    }
+  ]
+}

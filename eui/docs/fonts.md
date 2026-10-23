@@ -149,6 +149,31 @@ Label { font-family: system-ui, sans-serif; }
 在首用时报错；来源暂不可用、分配或预算失败可在消费错误后重试。整帧 Host 错误门仍负责
 阻止失败的新 mesh、命中、AX 与 IME 几何发布。不能只清掉错误后继续沿用失败候选。
 
+## 绘制工作集与退役
+
+F3 在原逻辑 LRU 项内保存至多一份有预算的 paint sampling projection：只保存 glyph
+索引、像素矩形与完整来源资格，不复制 geometry、key 或 bitmap，也不另建永久绘制缓存。
+逻辑结果仅以 Weak locator 指回原项。命中须同时匹配 measurement stamp、atlas UUID、
+content epoch、limits 和来源 UUID／TTC index；原项已逐出或资格改变时沿原准备路径重建。
+投影与逻辑项共用 glyph／payload 额度，容量而非长度参与 checked 计费；atlas 退役时按身份
+撤销投影，调用方持有旧逻辑结果不会因此留住其像素采样数据。
+
+全命中绘制直接借用已资格化的采样并输出 UV，不重复取得 backend lease、构造轮廓请求数组或
+逐 glyph 查像素缓存。需要准备时，按来源批量借用原 backend，同一批次完成结构验证与 raster；
+失败仍不得发布部分 mesh。逻辑测量命中不触发 backend retirement sweep，实际 backend scope
+结束后统一处理闲置 face；活动 lease 不受闲置预算逐出。共享缓存默认保留最多4个可退役的暖 face，
+它不是所有来源／第三方堆或进程 footprint 的硬上界。
+
+默认空 variation coordinates 不分配 owner；非空坐标为不可变共享值，保持内容 Eq／Hash
+与完整 instance 身份。`coordinates_bytes` 保留原 capacity 口径，新保守 owner 字节另含共享
+分配块并按引用收费；后者已含前者，不重复相加。逻辑／Formula 预算也计入该保守费用。
+这减少普通空坐标 glyph key 的尺寸，不新增公开 variable-axis 作者能力。
+
+`backend_residency`、`source_memory_stats` 和逻辑 measurement residency 分别呈现活动 scope、
+lease／idle face、shaper／hint owner、来源字节与 projection 费用。静态字库与暖缓存可能合法保留；
+`opaque_heap_bytes=None` 表示不可观测，不能写成0。公开 JSON 报告的历史 Value 自身也会占内存，
+所以原保留式 probe 与流式观察控制分别报告，不用控制组覆盖原生命周期失败。
+
 ## Hint 程序兼容
 
 正常字形先按固定 grayscale 目标严格 hint。F2 的完整 Showcase 回归定位到内置 Inter

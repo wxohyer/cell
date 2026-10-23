@@ -1,0 +1,85 @@
+{
+  "status": "finalnormalF3 confirmed-author-fontfault/save/explicitrepair/normalclose/reopen succeeded",
+  "project": "project:01a14ee3-be14-7ea2-ad06-6d6d4ffbb47d",
+  "asset": "asset:01a14ee4-587e-7740-a1af-3aa1be4fd544",
+  "target": {
+    "identity": {
+      "document": "01a14ee4-587e-7740-a1af-3aa1be4fd544",
+      "identity": "document_path",
+      "path": "ui/widget/uinode:01a14eef-863c-7401-a1d9-6c3e8dd0c5f9"
+    },
+    "kind": "ui.widget"
+  },
+  "marker": "F3-CONFIRMED-W",
+  "baseline_PR": 15,
+  "fault_saved_PR": 16,
+  "fault_saved_by": "originalHost autosave; explicit staleSave revision_conflict retained, explicit currentSave validatedNoChange at16",
+  "repair_saved_PR": 17,
+  "repair_font_size": 18,
+  "reopen_document_revision": 13,
+  "reopened_clean": true,
+  "reopen_normal_input": "component search Label filtered correctly",
+  "samewindow_live_recovery_claim": false,
+  "pids": [
+    89688,
+    90276
+  ],
+  "normalclose_both": true,
+  "DPR2_from_hostlog": true,
+  "physical_ppem4097_times2_rejected_before_raster": true,
+  "AX_content_retired": true,
+  "oldframe_does_not_mean_input_success": true,
+  "no_unknown_or_blind_retry": true,
+  "signed_main_sha256": "45c3ea329db80064d9201db57f032fe254cb86b9a6628541dedec91527a07012",
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/reopened-normal-input.png",
+      "sha256": "5f8b568cfe99475738864a1530a1ad956c34457279c17a946b0dd57574a6865f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/fault-window.png",
+      "sha256": "d51516ffff496e759a87d92fa36515085f7303feb4e1c53bb9831062a07ca570"
+    }
+  ],
+  "not_covered": [
+    "unconfirmedDraftfontfailure",
+    "genuineIME",
+    "DPRmigration",
+    "P95audio"
+  ],
+  "root_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/root-review.json",
+    "sha256": "ab9f1e0bf9a33c6afc4f474fee9b5d04e770e765eb9815c28d3d154fa48cce21"
+  },
+  "source_full_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "raw_provenance": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/fault-save.jsonl",
+      "sha256": "04ded3e931268d8f70185ae2ec77211af007dc95a400731c4f8cc94b49997a19"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/fault-save-explicit-current.jsonl",
+      "sha256": "e4bc89d8c1b52e726354df61ce06ff02e0a408cea8c47f1bb779d4177b5885df"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/fault-saved-document.jsonl",
+      "sha256": "595fdf5992b62286b290e2d778b80b16cd7585879fc1eb3fc74463f1fc19527e"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/repair-save.jsonl",
+      "sha256": "8b779c54a6b110fc5d1d8a2316ab2268695909e4d2f202aa297ad84ab05220fe"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/repair-document.jsonl",
+      "sha256": "a20e6b193b878b3bf12d4230e9ba78b36c4911233ec2ff79c39ce4c5313cee47"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/reopen-status.jsonl",
+      "sha256": "d93158a4c3c3e883236307afe6a21ad2a8104d52f4fbee121535360f605d1439"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-confirmed-fault-r1/reopen-document.jsonl",
+      "sha256": "8261d6132fede37da4ee6b92dc9073cef23d75de223104dd71794978f05a24bd"
+    }
+  ]
+}

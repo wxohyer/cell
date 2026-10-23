@@ -39,6 +39,37 @@ pub struct BackendCacheStats {
     pub draw_scratch_peak: usize,
     pub rgba_peak: usize,
     pub path_peak: usize,
+    pub raster_batches: u64,
+    pub raster_batch_requests: u64,
+    pub glyf_validation_visits: u64,
+    pub glyf_validation_points: u64,
+    pub unopened_evictions: u64,
+    pub opened_unprepared_evictions: u64,
+    pub prepared_evictions: u64,
+    pub auto_sweeps_deferred: u64,
+}
+/// Current cache-owned residency. Known payload is not transitive heap or OS footprint.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BackendCacheResidency {
+    pub active_scopes: usize,
+    pub ready_faces: usize,
+    pub leased_faces: usize,
+    pub idle_faces: usize,
+    pub unopened_faces: usize,
+    pub opened_unprepared_faces: usize,
+    pub prepared_faces: usize,
+    pub negative_entries: usize,
+    pub shaper_owners: usize,
+    pub style_owners: usize,
+    pub hint_instances: usize,
+    pub hint_slots_capacity: usize,
+    pub owner_value_bytes: usize,
+    pub hint_slots_payload_bytes: usize,
+    pub hint_key_coords_capacity_bytes: usize,
+    /// Per-reference coordinate payload plus shared Arc/value block; includes the
+    /// previous capacity field, so do not add both. Not deduplicated physical heap.
+    pub hint_key_coordinate_owner_conservative_bytes: usize,
+    pub opaque_heap_bytes: Option<usize>,
 }
 struct Entry {
     source: Weak<FaceData>,
@@ -50,6 +81,7 @@ struct Entry {
 struct State {
     entries: BTreeMap<uuid::Uuid, Entry>,
     tick: u64,
+    active_scopes: usize,
     totals: BackendCacheStats,
 }
 pub(super) struct BackendFaceCache {
@@ -69,6 +101,16 @@ fn add_backend(output: &mut BackendCacheStats, stats: &BackendStats) {
     output.draw_scratch_peak = output.draw_scratch_peak.max(stats.draw_scratch_peak);
     output.rgba_peak = output.rgba_peak.max(stats.rgba_peak);
     output.path_peak = output.path_peak.max(stats.path_peak);
+    output.raster_batches = output.raster_batches.saturating_add(stats.raster_batches);
+    output.raster_batch_requests = output
+        .raster_batch_requests
+        .saturating_add(stats.raster_batch_requests);
+    output.glyf_validation_visits = output
+        .glyf_validation_visits
+        .saturating_add(stats.glyf_validation_visits);
+    output.glyf_validation_points = output
+        .glyf_validation_points
+        .saturating_add(stats.glyf_validation_points);
 }
 impl BackendFaceCache {
     pub fn shared() -> Arc<Self> {
@@ -180,6 +222,15 @@ impl BackendFaceCache {
         result
     }
     pub fn scope(self: &Arc<Self>) -> BackendCacheScope {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active_scopes = state
+            .active_scopes
+            .checked_add(1)
+            .expect("backend scope count overflow");
+        drop(state);
         BackendCacheScope(self.clone())
     }
     /// Keep the actual shaped faces most recent before retiring unleased candidates.
@@ -207,6 +258,14 @@ impl BackendFaceCache {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Full-chain collection pins its front entries before later prepared faces are
+        // reacquired. Sweeping here would evict the latter solely because the cold front
+        // is pinned. Final scope Drop sweeps after leases end; direct/unscoped callers
+        // still converge and explicit pressure trim keeps its original lease protection.
+        if !all && state.active_scopes != 0 {
+            state.totals.auto_sweeps_deferred = state.totals.auto_sweeps_deferred.saturating_add(1);
+            return 0;
+        }
         let mut count = 0;
         loop {
             let ready = state.entries.values().filter(|e| e.value.is_ok()).count();
@@ -225,7 +284,19 @@ impl BackendFaceCache {
             let Some(key) = victim else { break };
             let entry = state.entries.remove(&key).unwrap();
             if let Ok(face) = entry.value {
-                add_backend(&mut state.totals, &face.stats());
+                let stats = face.stats();
+                let resident = face.resident_stats();
+                if resident.shaper_ready || resident.styles_ready || resident.hint_instances != 0 {
+                    state.totals.prepared_evictions =
+                        state.totals.prepared_evictions.saturating_add(1);
+                } else if stats.source_accesses == 0 {
+                    state.totals.unopened_evictions =
+                        state.totals.unopened_evictions.saturating_add(1);
+                } else {
+                    state.totals.opened_unprepared_evictions =
+                        state.totals.opened_unprepared_evictions.saturating_add(1);
+                }
+                add_backend(&mut state.totals, &stats);
             }
             state.totals.evictions = state.totals.evictions.saturating_add(1);
             count += 1;
@@ -249,6 +320,64 @@ impl BackendFaceCache {
         }
         stats
     }
+    pub fn residency(&self) -> BackendCacheResidency {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut result = BackendCacheResidency {
+            active_scopes: state.active_scopes,
+            opaque_heap_bytes: Some(0),
+            ..Default::default()
+        };
+        for entry in state.entries.values() {
+            let Ok(face) = &entry.value else {
+                result.negative_entries += 1;
+                continue;
+            };
+            result.ready_faces += 1;
+            if Arc::strong_count(face) > 1 {
+                result.leased_faces += 1;
+            } else {
+                result.idle_faces += 1;
+            }
+            let stats = face.stats();
+            let resident = face.resident_stats();
+            if resident.shaper_ready || resident.styles_ready || resident.hint_instances != 0 {
+                result.prepared_faces += 1;
+            } else if stats.source_accesses == 0 {
+                result.unopened_faces += 1;
+            } else {
+                result.opened_unprepared_faces += 1;
+            }
+            result.shaper_owners += usize::from(resident.shaper_ready);
+            result.style_owners += usize::from(resident.styles_ready);
+            result.hint_instances = result
+                .hint_instances
+                .saturating_add(resident.hint_instances);
+            result.hint_slots_capacity = result
+                .hint_slots_capacity
+                .saturating_add(resident.hint_slots_capacity);
+            result.owner_value_bytes = result
+                .owner_value_bytes
+                .saturating_add(resident.owner_value_bytes);
+            result.hint_slots_payload_bytes = result
+                .hint_slots_payload_bytes
+                .saturating_add(resident.hint_slots_payload_bytes);
+            result.hint_key_coords_capacity_bytes = result
+                .hint_key_coords_capacity_bytes
+                .saturating_add(resident.hint_key_coords_capacity_bytes);
+            result.hint_key_coordinate_owner_conservative_bytes = result
+                .hint_key_coordinate_owner_conservative_bytes
+                .saturating_add(resident.hint_key_coordinate_owner_conservative_bytes);
+            result.opaque_heap_bytes = match (result.opaque_heap_bytes, resident.opaque_heap_bytes)
+            {
+                (Some(a), Some(b)) => a.checked_add(b),
+                _ => None,
+            };
+        }
+        result
+    }
     #[cfg(test)]
     pub fn isolated() -> Arc<Self> {
         Arc::new(Self {
@@ -262,6 +391,19 @@ impl BackendFaceCache {
 pub(super) struct BackendCacheScope(Arc<BackendFaceCache>);
 impl Drop for BackendCacheScope {
     fn drop(&mut self) {
+        {
+            let mut state = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active_scopes = state
+                .active_scopes
+                .checked_sub(1)
+                .expect("unbalanced backend scope");
+        }
+        // retire() rechecks under its mutex in case a new concurrent scope began after
+        // decrement-to-zero. Never reuse an unlocked 'last scope' decision.
         self.0.retire_idle();
     }
 }
@@ -369,5 +511,246 @@ mod tests {
                 .contains_key(&source.key)
         );
         assert!(cache.acquire(&source).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod scoped_retirement_tests {
+    use super::*;
+    use crate::font::{
+        backend::{InstanceKey, RunScript},
+        data::FaceBytes,
+        manager::test_font_bytes,
+    };
+    fn sources(count: usize) -> Vec<Arc<FaceData>> {
+        (0..count)
+            .map(|_| FaceData::new(FaceBytes::Static(test_font_bytes()), 0).unwrap())
+            .collect()
+    }
+    fn prepare(face: &BackendFace) {
+        let key = InstanceKey::new(24.0, &[], true).unwrap();
+        let run = face
+            .shape("A", 0, &key, RunScript::Latin, BackendLimits::default())
+            .unwrap();
+        face.outline(run.glyphs[0].glyph, &key, BackendLimits::default())
+            .unwrap();
+    }
+    #[test]
+    fn a_prepared_late_face_survives_the_pinned_candidate_frontier() {
+        let cache = BackendFaceCache::isolated();
+        let sources = sources(6);
+        let early = cache.acquire_candidate(&sources[0]).unwrap();
+        prepare(&early);
+        let late = cache.acquire_candidate(&sources[5]).unwrap();
+        prepare(&late);
+        let late_weak = Arc::downgrade(&late);
+        let before = late.stats();
+        drop(early);
+        drop(late);
+        cache.acquire_candidate(&sources[1]).unwrap();
+        cache.acquire_candidate(&sources[2]).unwrap();
+        cache.touch([sources[0].key, sources[5].key]);
+        let scope = cache.scope();
+        let mut leases = Vec::new();
+        for source in &sources[..4] {
+            leases.push(cache.acquire_candidate(source).unwrap());
+        }
+        assert!(
+            late_weak.upgrade().is_some(),
+            "a most-recent prepared owner must not be evicted only because earlier candidates are pinned"
+        );
+        leases.push(cache.acquire_candidate(&sources[4]).unwrap());
+        leases.push(cache.acquire_candidate(&sources[5]).unwrap());
+        assert!(Arc::ptr_eq(
+            &late_weak.upgrade().unwrap(),
+            leases.last().unwrap()
+        ));
+        prepare(leases.last().unwrap());
+        assert_eq!(
+            leases.last().unwrap().stats().shaper_builds,
+            before.shaper_builds
+        );
+        assert_eq!(
+            leases.last().unwrap().stats().hint_builds,
+            before.hint_builds
+        );
+        cache.touch([sources[0].key, sources[5].key]);
+        assert_eq!(cache.residency().active_scopes, 1);
+        drop(leases);
+        drop(scope);
+        assert!(cache.residency().ready_faces <= 4);
+        assert!(late_weak.upgrade().is_some());
+        assert_eq!(cache.backend_stats().prepared_evictions, 0);
+    }
+    #[test]
+    fn nested_scope_early_error_and_unwind_balance_before_final_retirement() {
+        let cache = BackendFaceCache::isolated();
+        let sources = sources(6);
+        let outer = cache.scope();
+        let result: Result<(), FontLoadError> = (|| {
+            let _inner = cache.scope();
+            let leases: Vec<_> = sources
+                .iter()
+                .map(|source| cache.acquire_candidate(source).unwrap())
+                .collect();
+            assert_eq!(cache.residency().active_scopes, 2);
+            drop(leases);
+            Err(FontLoadError::AtlasCapacity)
+        })();
+        assert_eq!(result, Err(FontLoadError::AtlasCapacity));
+        assert_eq!(cache.residency().active_scopes, 1);
+        assert_eq!(cache.residency().ready_faces, 6);
+        drop(outer);
+        assert_eq!(cache.residency().active_scopes, 0);
+        assert!(cache.residency().ready_faces <= 4);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _scope = cache.scope();
+            let _lease = cache.acquire_candidate(&sources[0]).unwrap();
+            panic!("injected caller unwind");
+        }));
+        assert!(result.is_err());
+        assert_eq!(cache.residency().active_scopes, 0);
+        assert!(cache.residency().ready_faces <= 4);
+    }
+    #[test]
+    fn explicit_pressure_trim_still_respects_live_leases_inside_a_scope() {
+        let cache = BackendFaceCache::isolated();
+        let sources = sources(6);
+        let scope = cache.scope();
+        let live = cache.acquire_candidate(&sources[0]).unwrap();
+        for source in &sources[1..] {
+            cache.acquire_candidate(source).unwrap();
+        }
+        assert_eq!(cache.residency().ready_faces, 6);
+        assert_eq!(cache.trim_unused(), 5);
+        assert_eq!(cache.residency().ready_faces, 1);
+        assert!(Arc::ptr_eq(
+            &live,
+            &cache.acquire_candidate(&sources[0]).unwrap()
+        ));
+        drop(live);
+        drop(scope);
+        assert_eq!(cache.residency().active_scopes, 0);
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn concurrent_scope_drop_does_not_sweep_another_collectors_idle_candidates() {
+        use std::sync::Barrier;
+        let cache = BackendFaceCache::isolated();
+        let sources = sources(6);
+        let barrier = Arc::new(Barrier::new(2));
+        let a = cache.scope();
+        std::thread::scope(|threads| {
+            let worker_cache = cache.clone();
+            let sources = &sources;
+            let worker_barrier = barrier.clone();
+            threads.spawn(move || {
+                let b = worker_cache.scope();
+                let leases: Vec<_> = sources
+                    .iter()
+                    .map(|source| worker_cache.acquire_candidate(source).unwrap())
+                    .collect();
+                drop(leases);
+                drop(b);
+                worker_barrier.wait();
+                worker_barrier.wait();
+            });
+            barrier.wait();
+            assert_eq!(cache.residency().active_scopes, 1);
+            assert_eq!(cache.residency().ready_faces, 6);
+            // retire() must recheck the scope under its own mutex, regardless of which
+            // thread requested it or whether some previous scope just reached Drop.
+            assert_eq!(cache.retire_idle(), 0);
+            barrier.wait();
+        });
+        drop(a);
+        assert_eq!(cache.residency().active_scopes, 0);
+        assert!(cache.residency().ready_faces <= 4);
+    }
+    #[test]
+    fn residency_separates_unopened_shells_prepared_opaque_state_and_retired_work() {
+        let cache = BackendFaceCache::isolated();
+        let sources = sources(1);
+        let face = cache.acquire_candidate(&sources[0]).unwrap();
+        let cold = cache.residency();
+        assert_eq!(cold.unopened_faces, 1);
+        assert_eq!(cold.opaque_heap_bytes, Some(0));
+        cache.acquire(&sources[0]).unwrap();
+        let opened = cache.residency();
+        assert_eq!(opened.opened_unprepared_faces, 1);
+        assert_eq!(opened.prepared_faces, 0);
+        prepare(&face);
+        let prepared = cache.residency();
+        assert_eq!(prepared.prepared_faces, 1);
+        assert_eq!(prepared.shaper_owners, 1);
+        assert_eq!(prepared.hint_instances, 1);
+        assert_eq!(prepared.opaque_heap_bytes, None);
+        drop(face);
+        cache.trim_unused();
+        assert_eq!(cache.residency().ready_faces, 0);
+        assert_eq!(cache.residency().opaque_heap_bytes, Some(0));
+        assert!(cache.backend_stats().shaper_builds > 0);
+    }
+}
+
+#[cfg(test)]
+mod coordinate_owner_residency_tests {
+    use super::*;
+    use crate::font::{
+        backend::{InstanceKey, RunScript},
+        data::FaceBytes,
+        manager::test_font_bytes,
+    };
+
+    #[test]
+    fn aggregate_owner_charge_keeps_payload_field_and_hint_slot_limits_distinct() {
+        let cache = BackendFaceCache::isolated();
+        let source = FaceData::new(FaceBytes::Static(test_font_bytes()), 0).unwrap();
+        let face = cache.acquire(&source).unwrap();
+        let key = InstanceKey::reserved_empty_coordinates_for_test(18.25, true, 8);
+        let run = face
+            .shape("A", 0, &key, RunScript::Latin, BackendLimits::default())
+            .unwrap();
+        face.outline(run.glyphs[0].glyph, &key, BackendLimits::default())
+            .unwrap();
+        let resident = face.resident_stats();
+        assert_eq!(resident.hint_instances, 1);
+        assert_eq!(
+            resident.hint_key_coords_capacity_bytes,
+            key.coordinates_bytes()
+        );
+        assert_eq!(
+            resident.hint_key_coordinate_owner_conservative_bytes,
+            key.coordinates_conservative_bytes().unwrap()
+        );
+        assert!(
+            resident.hint_key_coordinate_owner_conservative_bytes
+                > resident.hint_key_coords_capacity_bytes
+        );
+        let aggregate = cache.residency();
+        assert_eq!(
+            aggregate.hint_key_coords_capacity_bytes,
+            resident.hint_key_coords_capacity_bytes
+        );
+        assert_eq!(
+            aggregate.hint_key_coordinate_owner_conservative_bytes,
+            resident.hint_key_coordinate_owner_conservative_bytes
+        );
+        // Content-equal default and reserved-empty instances reuse the original slot.
+        let empty = InstanceKey::new(18.25, &[], true).unwrap();
+        let before = face.stats().hint_builds;
+        face.outline(run.glyphs[0].glyph, &empty, BackendLimits::default())
+            .unwrap();
+        assert_eq!(face.stats().hint_builds, before);
+        assert_eq!(face.resident_stats().hint_instances, 1);
+        assert_eq!(
+            face.resident_stats().hint_key_coords_capacity_bytes,
+            key.coordinates_bytes()
+        );
+        face.trim();
+        let retired = cache.residency();
+        assert_eq!(retired.hint_instances, 0);
+        assert_eq!(retired.hint_key_coords_capacity_bytes, 0);
+        assert_eq!(retired.hint_key_coordinate_owner_conservative_bytes, 0);
     }
 }

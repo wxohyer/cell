@@ -836,20 +836,21 @@ impl<'a> Renderer<'a> {
         layout: &TextLayout,
         color: Color32,
     ) -> Result<(), StaleMeshError> {
-        let uvs = self.font.layout_pixel_uvs(layout)?;
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
-        for (glyph, (uv_min, uv_max)) in layout.glyphs.iter().zip(uvs) {
-            self.builder.add_glyph(GlyphQuad {
-                min: glyph.rect.min,
-                max: glyph.rect.max,
-                uv_min,
-                uv_max,
-                color,
-                clip_min,
-                clip_max,
+        let builder = &mut self.builder;
+        self.font.with_layout_pixel_uvs(layout, |view| {
+            view.for_each(|glyph, uv_min, uv_max| {
+                builder.add_glyph(GlyphQuad {
+                    min: glyph.rect.min,
+                    max: glyph.rect.max,
+                    uv_min,
+                    uv_max,
+                    color,
+                    clip_min,
+                    clip_max,
+                });
             });
-        }
-        Ok(())
+        })
     }
 
     pub fn draw_text(
@@ -2180,5 +2181,89 @@ mod tests {
             &FontRequest::default().with_weight(crate::FontWeight::SEMIBOLD),
         );
         assert_ne!(regular.glyphs[0].uv_min, semibold.glyphs[0].uv_min);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod uv_streaming_atomic_tests {
+    use super::*;
+    use crate::font::{FontAtlasLimits, FontLoadError, FontSourceRecoveryFixture};
+
+    #[test]
+    fn rejected_layouts_leave_raw_builder_and_merged_tail_range_unchanged() {
+        let fixture = FontSourceRecoveryFixture::new("uv-streaming-builder-atomicity");
+        let mut foreign_font = FontAtlas::default();
+        let foreign = foreign_font.layout_text("BA", 18.0, Vec2::ZERO, None);
+        assert_eq!(foreign.error(), None);
+        for failure in 0..4 {
+            let mut font = FontAtlas::with_manager(fixture.manager.clone());
+            let good = font.layout_text("AB", 18.0, Vec2::ZERO, None);
+            assert_eq!(good.error(), None);
+            assert_eq!(good.glyphs.len(), 2);
+            let mut renderer = Renderer::new(&mut font, None);
+            renderer.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(40.0)),
+                Some(Color32::white()),
+                None,
+            );
+            renderer.draw_text_layout(&good, Color32::white()).unwrap();
+            // Read the real unfinalized builder using its existing consuming API,
+            // then seed it back. This bypasses into_mesh's error-latch clearing.
+            let before = std::mem::take(&mut renderer.builder).finish();
+            assert!(!before.vertices.is_empty());
+            assert_eq!(before.glyphs.len(), 2);
+            assert_eq!(
+                before.draw_ranges.last().unwrap().kind,
+                cell_graphics::UiDrawKind::Glyph
+            );
+            renderer.builder.append_mesh(&before);
+            let checkpoint = format!("{:?}", renderer.builder.checkpoint());
+            let mut bad = good.clone();
+            let expected_error = match failure {
+                0 => {
+                    // Header remains the target atlas; the leading glyph is valid.
+                    // Only the last source comes from an unrelated real font source.
+                    *bad.glyphs.last_mut().unwrap() = foreign.glyphs[0].clone();
+                    Some(FontLoadError::Invalid(
+                        "retained glyph font source identity changed",
+                    ))
+                }
+                1 => {
+                    bad = foreign.clone();
+                    None
+                }
+                2 => {
+                    renderer.font.trim_glyph_cache();
+                    renderer
+                        .font
+                        .set_limits(FontAtlasLimits {
+                            max_glyphs: 1,
+                            ..renderer.font.limits()
+                        })
+                        .unwrap();
+                    Some(FontLoadError::AtlasCapacity)
+                }
+                _ => {
+                    renderer.font.record_error(FontLoadError::Allocation);
+                    Some(FontLoadError::Allocation)
+                }
+            };
+            assert_eq!(
+                renderer.draw_text_layout(&bad, Color32::white()),
+                Err(StaleMeshError::FontAtlas)
+            );
+            assert_eq!(format!("{:?}", renderer.builder.checkpoint()), checkpoint);
+            assert_eq!(renderer.font.take_error(), expected_error);
+            let after = renderer.builder.finish(); // Deliberately do not call into_mesh.
+            assert_eq!(after.vertices, before.vertices);
+            assert_eq!(after.indices, before.indices);
+            assert_eq!(after.glyphs, before.glyphs);
+            assert_eq!(after.primitives, before.primitives);
+            assert_eq!(after.draw_ranges, before.draw_ranges);
+            assert_eq!(after.font_mapping, before.font_mapping);
+            assert_eq!(after.image_mapping, before.image_mapping);
+            assert!(after.paint_images.is_empty());
+            assert!(before.paint_images.is_empty());
+        }
     }
 }

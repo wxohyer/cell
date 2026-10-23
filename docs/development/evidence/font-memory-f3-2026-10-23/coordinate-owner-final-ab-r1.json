@@ -1,0 +1,168 @@
+{
+  "status": "fixed40 CPU cold/hot empirical gates PASS; not phase/product acceptance",
+  "root_independent_raw_recalculation": "all40raw reports,1200warmvalues,40cold,40RSS,40uniquePID,exactABBAorder,all1000rectUVgeometry andcorpus; equals independentlycomputed summary",
+  "source_FULL_sha256": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "candidate_binary_sha256": "96f2a7706540f7046d62a44ec09ae65b22de222bd791b71601b008acadad3bd8",
+  "source10_actual": {
+    "eui/src/font.rs": "4e4ea2bdd6ac8f8cab0b519bd5cb5cb4462186cf979bcb62129b076fbd6cd285",
+    "eui/src/font/manager.rs": "9cc071fbc44c2d14695c1f17f4a26da97ef19d0dcea75d8b0ba319083fb0ee81",
+    "eui/src/font/measurement.rs": "416a340f388fb1ca9d4b31a348e4cd0d95918ea598a1836ce4f04ca7430665a5",
+    "eui/examples/font_memory_probe.rs": "5cf8cb43f936c7220f8810407f9f57f6a1f066c327d1319ff69d39328e7de535",
+    "eui/examples/font_memory_probe/support.rs": "b26f60e1fd57daca4bb49ef832089d3d26b97378335a83e26b84d3b8c555b985",
+    "eui/src/font/backend.rs": "56342bc0cb9e1d8b67df8f6dc04cb01522b7bc7185b36b2ba6b494ea5d0c8e66",
+    "eui/src/font/cache.rs": "95cb100c9d04409ee970569dd0d173585dd1762738c07abe37d9dd4ba32122b0",
+    "eui/src/font/data.rs": "c2c4c1c8d103efad167ed8c11c082003dddf681310abc5aa52412715bb5e25cf",
+    "eui/src/font/paint_projection_tests.rs": "ec3e0343f88121ec6581410d98d3c5c60ace7475f2329d0f9a382a83acfd7115",
+    "eui/src/renderer.rs": "0c080fffba9947e733bf42d542b88bb2be8d08090ae5c1b820ec0167b67af046"
+  },
+  "comparison": {
+    "f0": {
+      "cold_us": {
+        "n": 20,
+        "median": 83516.5,
+        "p95_nearest_rank": 86591,
+        "max": 86662
+      },
+      "warm_pooled_us": {
+        "n": 600,
+        "median": 7.0,
+        "p95_nearest_rank": 10,
+        "max": 22
+      },
+      "perprocess_hot_p95_us": {
+        "n": 20,
+        "median": 9.0,
+        "p95_nearest_rank": 11,
+        "max": 12
+      },
+      "whole_process_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "median": 204128256.0,
+        "p95_nearest_rank": 204177408,
+        "max": 204193792
+      }
+    },
+    "coordinateowner": {
+      "cold_us": {
+        "n": 20,
+        "median": 9183.0,
+        "p95_nearest_rank": 9382,
+        "max": 9582
+      },
+      "warm_pooled_us": {
+        "n": 600,
+        "median": 9.0,
+        "p95_nearest_rank": 10,
+        "max": 19
+      },
+      "perprocess_hot_p95_us": {
+        "n": 20,
+        "median": 10.0,
+        "p95_nearest_rank": 11,
+        "max": 14
+      },
+      "whole_process_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "median": 22519808.0,
+        "p95_nearest_rank": 22659072,
+        "max": 22659072
+      }
+    }
+  },
+  "perprocess_hot_p95_us": {
+    "f0": [
+      9,
+      10,
+      10,
+      9,
+      9,
+      12,
+      9,
+      9,
+      9,
+      9,
+      10,
+      10,
+      10,
+      9,
+      10,
+      9,
+      10,
+      11,
+      9,
+      9
+    ],
+    "coordinateowner": [
+      9,
+      9,
+      10,
+      11,
+      10,
+      10,
+      10,
+      11,
+      10,
+      9,
+      10,
+      10,
+      10,
+      10,
+      10,
+      10,
+      10,
+      14,
+      11,
+      10
+    ]
+  },
+  "pooled_hot_P95_ratio": 1.0,
+  "perprocess_P95_distribution_P95_ratio": 1.0,
+  "both_at_most1_10": true,
+  "cold_preparation_P95_reduction_fraction": 0.8916515573211996,
+  "hot_median_still_7_to9us": true,
+  "precheck_metadata_omission": {
+    "raw_map_empty": true,
+    "raw_preserved": true,
+    "reason": "wrongsha256field insteadisolated_sha256",
+    "coverage": "beforebatch root independentlyhashedactualfrozenMAIN96 and10source earlier; independentlow full11888 verifiedbeforecompile andafterfunctionalsmoke; afterbatch rootall10+actualbothMAINverify; no raw repair/resampling",
+    "no_claim_that_empty_source_map_was_nonempty": true
+  },
+  "statistics": "integerus empiricalnearest-rank quantiles;20independentprocesses/backend,30correlatedwarmcalls/process; no confidencebound/quietmachine claim",
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-final-ab-r1/summary.json",
+      "sha256": "e680d6ff984dca7d2a7174d78bd12c6dd4299ea3ff7ab37f660e87cc64c3b62a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-final-ab-r1/execution.json",
+      "sha256": "6214bf764a5cfcee4b6a36c79c07030a8537609c7d5be02d2c2014fb708c1558"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-final-ab-r1/postcheck.json",
+      "sha256": "48af8778d9e0d4c52d2f9cbdae94c0cc41ef4d4c85a7ea2f997b0e49bf6b0a47"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-final-ab-r1/source-font-precheck.json",
+      "sha256": "a502133a3e4083ea9a4d6f84b4a6ce926c57b4f94c7d25c0f8c5a41681196737"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-final-ab-r1/source10-verification-correction.json",
+      "sha256": "4e5bdb8647709d7a878e15843afc6b64fb6aba6dbbfc7fc049705f59f3c5caba"
+    }
+  ],
+  "root_rechecked_original_thresholds_exact": true,
+  "competition": {
+    "process_snapshots": 80,
+    "compiler_token_observations": 0,
+    "load1_range": [
+      2.9,
+      3.84
+    ],
+    "load5_range": [
+      3.31,
+      3.5
+    ],
+    "no_quiet_machine_claim": true,
+    "finite_snapshots_notcontinuous": true
+  }
+}

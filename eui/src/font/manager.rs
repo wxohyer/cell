@@ -9,7 +9,7 @@ use super::backend::BackendFace;
 #[cfg(test)]
 use super::backend::BackendFace as Font;
 use super::{
-    cache::{BackendCacheStats, BackendFaceCache, FontCacheStats},
+    cache::{BackendCacheResidency, BackendCacheStats, BackendFaceCache, FontCacheStats},
     data::{FaceBytes, FaceData},
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -22,6 +22,20 @@ const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 /// Explicit math-only family; never added to ordinary UI fallback chains.
 pub(crate) const MATH_FAMILY: &str = "Cell Math";
 include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
+
+/// Catalog-owned immutable source payloads. Platform mapping/database heaps are
+/// opaque and are not reported as zero. TTC faces share an application owner.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FontSourceMemoryStats {
+    pub registered_faces: usize,
+    pub source_faces: usize,
+    pub static_owners: usize,
+    pub static_bytes: usize,
+    pub application_owners: usize,
+    pub application_bytes: usize,
+    pub system_face_sources: usize,
+    pub opaque_system_heap_bytes: Option<usize>,
+}
 
 /// Origin of a registered font face. Resolution uses this order when multiple
 /// faces expose the same family name.
@@ -248,7 +262,14 @@ impl FontDatabase {
         {
             return Ok(face.data.clone());
         }
-        FaceData::new(FaceBytes::Application(Arc::from(bytes)), collection_index)
+        let owner = self
+            .faces
+            .iter()
+            .find_map(|face| face.data.shared_application_bytes(bytes))
+            .unwrap_or_else(|| FaceBytes::Application(Arc::from(bytes)));
+        // A new TTC face keeps its own UUID/index while aliases of one face
+        // above keep the identical FaceData; only immutable source bytes share.
+        FaceData::new(owner, collection_index)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -656,6 +677,47 @@ impl FontManager {
     pub fn backend_cache_stats(&self) -> BackendCacheStats {
         self.cache.backend_stats()
     }
+    pub fn backend_residency(&self) -> BackendCacheResidency {
+        self.cache.residency()
+    }
+    pub fn source_memory_stats(&self) -> FontSourceMemoryStats {
+        let mut stats = FontSourceMemoryStats {
+            registered_faces: self.database.faces.len(),
+            ..Default::default()
+        };
+        let mut faces = HashSet::new();
+        let mut statics = HashSet::new();
+        let mut applications = HashSet::new();
+        for face in &self.database.faces {
+            if !faces.insert(face.data.key) {
+                continue;
+            }
+            match &face.data.bytes {
+                FaceBytes::Static(bytes) => {
+                    if statics.insert((bytes.as_ptr() as usize, bytes.len())) {
+                        stats.static_owners += 1;
+                        stats.static_bytes = stats.static_bytes.saturating_add(bytes.len());
+                    }
+                }
+                FaceBytes::Application(bytes) => {
+                    if applications.insert((bytes.as_ptr() as usize, bytes.len())) {
+                        stats.application_owners += 1;
+                        stats.application_bytes =
+                            stats.application_bytes.saturating_add(bytes.len());
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                FaceBytes::System { .. } => stats.system_face_sources += 1,
+            }
+        }
+        stats.source_faces = faces.len();
+        stats.opaque_system_heap_bytes = if stats.system_face_sources == 0 {
+            Some(0)
+        } else {
+            None
+        };
+        stats
+    }
     pub(crate) fn touch_backend_faces(&self, ids: impl IntoIterator<Item = FontId>) {
         self.cache.touch(
             ids.into_iter()
@@ -905,6 +967,31 @@ impl FontSourceRecoveryFixture {
             FontFamily::named("Transient Mono"),
             FontFamily::named("Stable Inter"),
         ])
+    }
+    pub(crate) fn primary_file_path(&self) -> &std::path::Path {
+        &self.path
+    }
+    pub(crate) fn reloaded_manager(&self) -> FontManager {
+        let mut database = fontdb::Database::new();
+        database.load_font_file(&self.path).unwrap();
+        let id = database.faces().next().unwrap().id;
+        let mut manager = FontManager::empty();
+        manager.cache = BackendFaceCache::isolated();
+        let primary = manager
+            .register_system_face(
+                "Transient Mono",
+                Arc::new(database),
+                id,
+                FontWeight::REGULAR,
+                FontStyle::Normal,
+            )
+            .unwrap();
+        manager.set_default_family(
+            FontRole::Ui,
+            FontFamilyList::new([FontFamily::named("Transient Mono")]),
+        );
+        assert_eq!(primary, FontId(0));
+        manager
     }
     pub(crate) fn hide(&self) {
         std::fs::rename(&self.path, &self.hidden).unwrap();
@@ -1423,5 +1510,46 @@ mod tests {
         let resolution = manager.resolve_fallback(&FontRequest::default(), 'A');
         assert_eq!(resolution.family.as_deref(), Some(UI_FAMILY));
         assert_eq!(resolution.source, Some(FontSourceKind::Application));
+    }
+}
+
+#[cfg(test)]
+mod source_ownership_f3_tests {
+    use super::*;
+    #[test]
+    fn collection_faces_share_bytes_but_keep_distinct_face_identities_and_metadata() {
+        let bytes = super::super::data::test_two_face_collection();
+        let mut manager = FontManager::empty();
+        manager.isolate_parsed_cache();
+        let a = manager
+            .register_font_collection_face("Collection UI", &bytes, 0)
+            .unwrap();
+        let b = manager
+            .register_font_collection_face("Collection Mono", &bytes, 1)
+            .unwrap();
+        let alias = manager
+            .register_font_collection_face("Collection Alias", &bytes, 0)
+            .unwrap();
+        let source_a = manager.database.data(a).unwrap();
+        let source_b = manager.database.data(b).unwrap();
+        assert_ne!(source_a.key, source_b.key);
+        assert_eq!(
+            (source_a.collection_index, source_b.collection_index),
+            (0, 1)
+        );
+        assert!(Arc::ptr_eq(source_a, manager.database.data(alias).unwrap()));
+        let (FaceBytes::Application(bytes_a), FaceBytes::Application(bytes_b)) =
+            (&source_a.bytes, &source_b.bytes)
+        else {
+            panic!("application collection expected")
+        };
+        assert!(Arc::ptr_eq(bytes_a, bytes_b));
+        let stats = manager.source_memory_stats();
+        assert_eq!(stats.registered_faces, 3);
+        assert_eq!(stats.source_faces, 2);
+        assert_eq!(stats.application_owners, 1);
+        assert_eq!(stats.application_bytes, bytes.len());
+        assert_eq!(stats.opaque_system_heap_bytes, Some(0));
+        assert_eq!(manager.backend_cache_stats().metadata_builds, 2);
     }
 }

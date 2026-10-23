@@ -50,6 +50,18 @@ Skrifa 0.44.0 当前未暴露可命名的内部错误种类，因此沿既有 ve
 避免把尾部字节当成不存在的点 flag 而越界。真实顶层／复合子节点、phantom 指令与非零点
 路径保持；版本及其它读取算法不变。
 
+## F3 工作集细化（2026-10-23）
+
+严格保留热路径P95不回退超过10%的原门。为避免全命中绘制重复构造backend请求和查表，
+成功paint可在原逻辑LRU项中附带一份有预算的sampling projection；它只保存索引／像素矩形
+与完整来源和atlas资格，逻辑结果仅保留Weak locator，不另建永久第二套布局或像素缓存。
+内容epoch、limits、DPR stamp、来源／face身份不匹配时回到原准备路径，atlas退役撤销其投影。
+逻辑命中不取得backend lease；实际准备按来源批次借用，scope结束后统一退役闲置face。
+
+默认空variation坐标没有堆owner；非空坐标为不可变共享值，保持内容Eq/Hash与完整instance身份。
+逻辑／Formula预算以checked运算计入payload capacity和共享块的保守费用；诊断不重复相加旧capacity。
+这些是内部成本与所有权调整，不增加公开variable-axis作者能力，不放宽失败或作者状态规则。
+
 ## 与既有决策的关系
 
 [ADR-0013](0013-eui-font-resource-system.md) 的目录、平台适配、错误与 UI 共享上下文边界继续有效。

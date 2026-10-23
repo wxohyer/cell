@@ -307,24 +307,53 @@ pub fn hold(ms: u64) {
 pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
     let p = manager.parsed_font_cache_stats();
     let backend = manager.backend_cache_stats();
+    let residency = manager.backend_residency();
+    let sources = manager.source_memory_stats();
     let atlas=atlas.map(|a| {
         let v=a.texture_version();let limits=a.limits();
         let (hits,misses,entries)=a.text_layout_cache_stats();
         let (bytes,glyphs)=a.text_layout_cache_memory();
+        let memory=a.memory_stats();let logical=a.logical_measurement_residency();
         json!({"dimensions":a.texture_dimensions(),"pixel_bytes":a.texture_data().len(),
             "rasterizations":a.glyph_rasterizations(),"cached_unique_glyphs":null,
             "version":{"identity":v.identity.to_string(),"generation":v.generation,
                 "content_epoch":v.content_epoch,"revision":v.revision},
             "limits":{"max_dimension":limits.max_dimension,"max_bytes":limits.max_bytes,"max_glyphs":limits.max_glyphs},
-            "layout_cache":{"hits":hits,"misses":misses,"entries":entries,"estimated_bytes":bytes,"glyphs":glyphs}})
+            "layout_cache":{"hits":hits,"misses":misses,"entries":entries,"estimated_bytes":bytes,"glyphs":glyphs,
+                "entry_limit":logical.entry_limit,"byte_limit":logical.byte_limit,"sparse":logical.sparse,
+                "opaque_bookkeeping_bytes":logical.opaque_bookkeeping_bytes,
+                "paint_projection":{"entries":logical.paint_projection_entries,"samples":logical.paint_projection_samples,
+                    "capacity_payload_bytes_included_in_estimated_bytes":logical.paint_projection_payload_bytes}},
+            "memory":{"pixel_bytes":memory.pixel_bytes,"pixel_capacity_bytes":memory.pixel_capacity_bytes,
+                "glyph_entries":memory.glyph_entries,"glyph_entry_capacity":memory.glyph_entry_capacity,
+                "glyph_entry_storage_lower_bound_bytes":memory.glyph_entry_storage_lower_bound_bytes,
+                "glyph_key_coordinate_capacity_bytes":memory.glyph_key_coordinate_capacity_bytes,
+                "opaque_glyph_bookkeeping_bytes":memory.opaque_glyph_bookkeeping_bytes,
+                "raster_journal_peak_bytes":memory.raster_journal_peak_bytes,"live_raster_journal_bytes":memory.live_raster_journal_bytes}})
     });
     json!({"registered_faces":manager.database().len(),"backend_name":manager.backend_name(),
+        "source_memory":{"registered_faces":sources.registered_faces,"source_faces":sources.source_faces,
+            "static_owners":sources.static_owners,"static_bytes":sources.static_bytes,
+            "application_owners":sources.application_owners,"application_bytes":sources.application_bytes,
+            "system_face_sources":sources.system_face_sources,"opaque_system_heap_bytes":sources.opaque_system_heap_bytes},
+        "backend_residency":{"active_scopes":residency.active_scopes,"ready_faces":residency.ready_faces,
+            "leased_faces":residency.leased_faces,"idle_faces":residency.idle_faces,"unopened_faces":residency.unopened_faces,
+            "opened_unprepared_faces":residency.opened_unprepared_faces,"prepared_faces":residency.prepared_faces,
+            "negative_entries":residency.negative_entries,"shaper_owners":residency.shaper_owners,
+            "style_owners":residency.style_owners,"hint_instances":residency.hint_instances,
+            "hint_slots_capacity":residency.hint_slots_capacity,"owner_value_bytes":residency.owner_value_bytes,
+            "hint_slots_payload_bytes":residency.hint_slots_payload_bytes,
+            "hint_key_coords_capacity_bytes":residency.hint_key_coords_capacity_bytes,"opaque_heap_bytes":residency.opaque_heap_bytes},
         "backend_cache":{"metadata_faces":backend.metadata_faces,"metadata_builds":backend.metadata_builds,
             "hits":backend.hits,"failures":backend.failures,"evictions":backend.evictions,
             "source_accesses":backend.source_accesses,"shaper_builds":backend.shaper_builds,
             "style_builds":backend.style_builds,"hint_builds":backend.hint_builds,
             "hint_compatibility_retries":backend.hint_compatibility_retries,
             "outline_draws":backend.outline_draws,"rasterizations":backend.rasterizations,
+            "raster_batches":backend.raster_batches,"raster_batch_requests":backend.raster_batch_requests,
+            "glyf_validation_visits":backend.glyf_validation_visits,"glyf_validation_points":backend.glyf_validation_points,
+            "unopened_evictions":backend.unopened_evictions,"opened_unprepared_evictions":backend.opened_unprepared_evictions,
+            "prepared_evictions":backend.prepared_evictions,"auto_sweeps_deferred":backend.auto_sweeps_deferred,
             "draw_scratch_peak":backend.draw_scratch_peak,"rgba_peak":backend.rgba_peak,"path_peak":backend.path_peak},
         "parsed_faces_retired":true,"parsed_faces":{"ready":p.ready_faces,
         "inflight":p.inflight,"hits":p.hits,"parses":p.parses,"failures":p.failures,

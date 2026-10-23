@@ -63,3 +63,13 @@ stdout 是逐阶段 flush 的 JSONL。`READY` 包含 PID 和驻留秒数，所�
 - `math` 语料只覆盖字体 run，MathFormula 的分式、根式和交互要在真实 Showcase 另验。
 - lifecycle 保留目录 manager，不声称证明所有来源管理器已经释放，也不自动调用 trim 改变默认策略。
 - 负例、容量失败、缺失字体或采样失败保留原错误，不能计入成功性能样本。
+
+## F3 资源统计的解释
+
+`manager_stats` 中的 backend residency、source memory 与逻辑 measurement residency 分开观察；
+lease／scope归零不意味着静态来源或暖 shaper／hint缓存必须归零，opaque heap未知时保持缺失值。
+projection计费是逻辑LRU项的子账，coordinate owner保守费用已包含旧capacity费用，不能重复相加。
+
+公开lifecycle保留完整stage报告的JSON Value，报告本身也属于进程工作集。资源退出门同时保留
+原CLI的失败与独立流式观察控制，完整owner字段／geometry须对齐后才解释差异；控制组通过
+不覆盖原失败，也不代替Native Run/Stop、GPU或完整产品的生命周期验收。

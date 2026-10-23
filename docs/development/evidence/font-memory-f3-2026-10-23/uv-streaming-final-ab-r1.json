@@ -1,0 +1,160 @@
+{
+  "scope": "Final cumulative isolatedF3 CPU only; correctness975 passed, hot threshold failed, no phase acceptance",
+  "source_full_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "binary_sha256": "8c8ce86d0bd3daa320f6e458030293a82c9c2cb177d8c678933cf6fb4f6693a6",
+  "valid_processes": 40,
+  "fixed_process_count": 40,
+  "replacements": 0,
+  "results": {
+    "f0": {
+      "cold_us": {
+        "n": 20,
+        "median": 85050.0,
+        "p95_nearest_rank": 86227,
+        "max": 86366
+      },
+      "warm_pooled_us": {
+        "n": 600,
+        "median": 7.0,
+        "p95_nearest_rank": 10,
+        "max": 79
+      },
+      "perprocess_hot_p95_us": {
+        "n": 20,
+        "median": 10.0,
+        "p95_nearest_rank": 12,
+        "max": 25
+      },
+      "whole_process_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "median": 204111872.0,
+        "p95_nearest_rank": 204193792,
+        "max": 204242944
+      }
+    },
+    "uvstreaming": {
+      "cold_us": {
+        "n": 20,
+        "median": 9199.5,
+        "p95_nearest_rank": 9462,
+        "max": 10510
+      },
+      "warm_pooled_us": {
+        "n": 600,
+        "median": 9.0,
+        "p95_nearest_rank": 12,
+        "max": 21
+      },
+      "perprocess_hot_p95_us": {
+        "n": 20,
+        "median": 12.0,
+        "p95_nearest_rank": 16,
+        "max": 21
+      },
+      "whole_process_lifetime_peak_rss_bytes": {
+        "n": 20,
+        "median": 22700032.0,
+        "p95_nearest_rank": 22757376,
+        "max": 22822912
+      }
+    }
+  },
+  "perprocess_warm_p95_us": {
+    "f0": [
+      10,
+      9,
+      9,
+      10,
+      9,
+      25,
+      10,
+      10,
+      9,
+      10,
+      9,
+      10,
+      12,
+      10,
+      10,
+      9,
+      12,
+      9,
+      10,
+      9
+    ],
+    "uvstreaming": [
+      12,
+      11,
+      12,
+      11,
+      11,
+      11,
+      12,
+      11,
+      12,
+      21,
+      11,
+      14,
+      12,
+      11,
+      16,
+      11,
+      12,
+      11,
+      16,
+      12
+    ]
+  },
+  "observed_hot_conditions": {
+    "pooled_p95_ratio": 1.2,
+    "pooled_ratio_at_most1_10": false,
+    "perprocess_p95_distribution_ratio": 1.3333333333333333,
+    "perprocess_ratio_at_most1_10": false,
+    "both_required_pass": false,
+    "rule": "strict raw ratios <=1.10; no rounding/no sample exclusions"
+  },
+  "observed_cold_conditions": {
+    "reduction_fraction": 0.8902663898778804,
+    "at_least50percent_reduction": true,
+    "p95_under100ms": true
+  },
+  "competition": {
+    "process_snapshots": 80,
+    "compiler_observations": [],
+    "load1_range": [
+      3.37,
+      4.23
+    ],
+    "load5_range": [
+      6.73,
+      7.23
+    ],
+    "no_quiet_machine_claim": true,
+    "finite_ps_snapshots_not_continuous_monitoring": true
+  },
+  "statistics": "nearest-rank empiricalP95;20 independent cold processes/backend;600warm calls/backend correlated30/process;also20perprocessP95;integer microsecond reporting;no confidence-bound claim",
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-final-ab-r1/summary.json",
+      "sha256": "b043331ac9c75609450dcb301d5a39c1d46ce23cb08eb4f90a5098b4db6116ca"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-final-ab-r1/execution.json",
+      "sha256": "165c5260f0e1531cb8da6b5301b8f70e10429d84923d6053b4aa83e109ff6e18"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-final-ab-r1/root-recheck.json",
+      "sha256": "4485288075ed0d677aa9ca131dabbf5c30bb242c6ca7a5ea71acad06cd86b7c4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-validation-r1/screen-summary-r1.json",
+      "sha256": "54ed02d6549bd43a636278d4e99df69cbf783f7971efc79e7ce62e5080255ae9"
+    }
+  ],
+  "limits": [
+    "Wholeprocess lifetime peak RSS is not resident physical footprint, fontincrement memory or fontstage peak",
+    "40 processes only, 30warm calls each correlated; empirical quantiles no confidencebound",
+    "Native final apps never launched due new Maclock; IME/Draft/normal product acceptance pending",
+    "No F2/F3 commit or phasepass"
+  ]
+}

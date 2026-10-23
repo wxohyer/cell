@@ -1,18 +1,20 @@
 //! Shared logical layout authority. No bitmap, texture or atlas allocation lives here.
+//! A successful paint may attach one bounded sampling projection to its original LRU entry;
+//! the immutable logical result owns only a weak locator, never the sampling payload.
 //!
 //! The Scene keeps a clone before borrowing its atlas for Renderer, so widget measurement
 //! during paint never has to reborrow the atlas or silently choose another font directory.
 
 use super::{
-    FontId, FontLoadError, FontManager, FontRequest, GlyphKey, TEXT_LAYOUT_CACHE_BYTES,
-    TEXT_LAYOUT_CACHE_CAPACITY, TEXT_LAYOUT_CACHE_GLYPHS, TextGeometry, TextLayoutKey,
-    TextLayoutOptions,
+    FontAtlasLimits, FontId, FontLoadError, FontManager, FontRequest, GlyphKey,
+    TEXT_LAYOUT_CACHE_BYTES, TEXT_LAYOUT_CACHE_CAPACITY, TEXT_LAYOUT_CACHE_GLYPHS, TextGeometry,
+    TextLayoutKey, TextLayoutOptions,
     backend::{BackendError, BackendLimits, Bounds},
     layout::{self, LayoutOptions},
 };
 use math::{Rect, Vec2};
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 pub(super) type SharedFontError = Arc<Mutex<Option<FontLoadError>>>;
 
@@ -46,6 +48,67 @@ pub(crate) struct MeasuredText {
     pub missing_clusters: Vec<Range<usize>>,
     pub compatibility_clusters: Vec<Range<usize>>,
     pub source_diagnostics: Vec<MeasuredSourceDiagnostic>,
+    cache_locator: Option<MeasurementLocator>,
+}
+/// A weak capability back to the original LRU entry, never an owner of its paint data.
+#[derive(Clone, Debug)]
+struct MeasurementLocator {
+    key: Weak<TextLayoutKey>,
+    serial: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct PaintQualification {
+    pub stamp: MeasurementStamp,
+    pub atlas: uuid::Uuid,
+    pub content_epoch: u64,
+    pub limits: FontAtlasLimits,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PaintSample {
+    pub glyph: usize,
+    pub pixel_min: Vec2,
+    pub pixel_max: Vec2,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct PaintSource {
+    pub font: FontId,
+    pub source: uuid::Uuid,
+    pub collection_index: u32,
+}
+/// One optional payload of the existing logical entry. No geometry/key/bitmap copy.
+pub(super) struct PaintProjection {
+    pub qualification: PaintQualification,
+    pub samples: Vec<PaintSample>,
+    pub sources: Vec<PaintSource>,
+    /// Inline slot metadata, charged by size_of<CachedMeasurement> at logical
+    /// admission. Only samples actually emitted contribute to this proof.
+    pub all_sample_coordinates_empty: bool,
+}
+impl PaintProjection {
+    pub(super) fn include_sample_coordinates(all_empty: &mut bool, key: &GlyphKey) {
+        *all_empty = *all_empty && key.instance.coordinates_bytes() == 0;
+    }
+    fn checked_payload_bytes(samples_capacity: usize, sources_capacity: usize) -> Option<usize> {
+        samples_capacity
+            .checked_mul(std::mem::size_of::<PaintSample>())?
+            .checked_add(sources_capacity.checked_mul(std::mem::size_of::<PaintSource>())?)
+    }
+    pub(super) fn payload_bytes(&self) -> Option<usize> {
+        Self::checked_payload_bytes(self.samples.capacity(), self.sources.capacity())
+    }
+}
+/// A field-level guard preserves FontAtlas's existing field-move/struct-update APIs.
+/// It owns no atlas or strong service reference; a retained service alone is notified.
+pub(super) struct PaintProjectionOwner {
+    state: Weak<Mutex<State>>,
+    atlas: uuid::Uuid,
+}
+impl Drop for PaintProjectionOwner {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            lock(&state).retire_projections(self.atlas);
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub(crate) struct MeasuredSourceDiagnostic {
@@ -59,26 +122,80 @@ impl MeasuredText {
     pub(crate) fn is_reusable(&self) -> bool {
         self.source_diagnostics.is_empty()
     }
+    fn checked_heap_bytes(&self, include_coordinate_owners: bool) -> Option<usize> {
+        let coordinates = self.glyphs.iter().try_fold(0usize, |bytes, glyph| {
+            let next = if include_coordinate_owners {
+                glyph.key.instance.coordinates_conservative_bytes()?
+            } else {
+                glyph.key.instance.coordinates_bytes()
+            };
+            bytes.checked_add(next)
+        })?;
+        self.geometry
+            .heap_bytes()
+            .checked_add(
+                self.glyphs
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<MeasuredGlyph>())?,
+            )?
+            .checked_add(coordinates)?
+            .checked_add(
+                self.missing_clusters
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<Range<usize>>())?,
+            )?
+            .checked_add(
+                self.compatibility_clusters
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<Range<usize>>())?,
+            )?
+            .checked_add(
+                self.source_diagnostics
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<MeasuredSourceDiagnostic>())?,
+            )
+    }
+    /// Accessible vector payload capacities, repeated per coordinate reference;
+    /// excludes the new shared coordinate owner block, as the original field did.
     pub fn heap_bytes(&self) -> usize {
-        self.geometry.heap_bytes()
-            + self.glyphs.capacity() * std::mem::size_of::<MeasuredGlyph>()
-            + self
-                .glyphs
-                .iter()
-                .map(|g| g.key.instance.coordinates_bytes())
-                .sum::<usize>()
-            + self.missing_clusters.capacity() * std::mem::size_of::<Range<usize>>()
-            + self.compatibility_clusters.capacity() * std::mem::size_of::<Range<usize>>()
-            + self.source_diagnostics.capacity() * std::mem::size_of::<MeasuredSourceDiagnostic>()
+        self.checked_heap_bytes(false).unwrap_or(usize::MAX)
     }
-    /// Each consumer may conservatively charge the complete shared payload rather than
-    /// treating a retained Arc as a constant-size object.
-    pub fn conservative_bytes(&self) -> usize {
+    fn coordinate_owner_conservative_bytes(&self) -> Option<usize> {
+        self.glyphs.iter().try_fold(0usize, |bytes, glyph| {
+            bytes.checked_add(glyph.key.instance.coordinates_conservative_bytes()?)
+        })
+    }
+    fn checked_conservative_bytes(&self) -> Option<usize> {
         std::mem::size_of::<Self>()
-            + std::mem::size_of::<TextGeometry>()
-            + 4 * std::mem::size_of::<usize>()
-            + self.heap_bytes()
+            .checked_add(std::mem::size_of::<TextGeometry>())?
+            .checked_add(4 * std::mem::size_of::<usize>())?
+            .checked_add(self.checked_heap_bytes(true)?)
     }
+    /// Each consumer conservatively charges the complete shared payload and
+    /// coordinate owner blocks per reference rather than treating Arcs as constant-size.
+    pub fn conservative_bytes(&self) -> usize {
+        self.checked_conservative_bytes().unwrap_or(usize::MAX)
+    }
+}
+
+/// Budget accounting for the single logical LRU. Internal lru map
+/// buckets/nodes remain opaque through the locked crate's public API.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LogicalMeasurementResidency {
+    pub entries: usize,
+    pub accounted_entry_bytes: usize,
+    /// Subset of accounted_entry_bytes: coordinate payload plus shared owner blocks
+    /// charged per glyph reference, not deduplicated physical heap or an extra budget.
+    pub coordinate_owner_conservative_bytes: usize,
+    pub glyphs: usize,
+    pub entry_limit: usize,
+    pub byte_limit: usize,
+    pub sparse: bool,
+    pub opaque_bookkeeping_bytes: Option<usize>,
+    /// Included in accounted_entry_bytes, not an additional independent cache budget.
+    pub paint_projection_entries: usize,
+    pub paint_projection_samples: usize,
+    pub paint_projection_payload_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -90,17 +207,20 @@ struct State {
     manager: FontManager,
     stamp: MeasurementStamp,
     catalog_stale: bool,
-    layouts: lru::LruCache<TextLayoutKey, CachedMeasurement>,
+    layouts: lru::LruCache<Arc<TextLayoutKey>, CachedMeasurement>,
     bytes: usize,
     glyphs: usize,
     hits: u64,
     misses: u64,
     max_bytes: usize,
+    next_serial: u64,
 }
 struct CachedMeasurement {
     value: Arc<MeasuredText>,
     bytes: usize,
     glyphs: usize,
+    serial: u64,
+    projection: Option<PaintProjection>,
 }
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -122,7 +242,7 @@ impl LogicalMeasurementService {
                     backend_configuration: 2,
                 },
                 catalog_stale: false,
-                layouts: lru::LruCache::new(
+                layouts: lru::LruCache::sparse(
                     std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap(),
                 ),
                 bytes: 0,
@@ -130,6 +250,7 @@ impl LogicalMeasurementService {
                 hits: 0,
                 misses: 0,
                 max_bytes: TEXT_LAYOUT_CACHE_BYTES,
+                next_serial: 1,
             })),
             error,
         }
@@ -227,6 +348,210 @@ impl LogicalMeasurementService {
         let state = lock(&self.state);
         (state.bytes, state.glyphs)
     }
+    pub(super) fn trim_cache(&self) {
+        lock(&self.state).clear();
+    }
+    pub(super) fn residency(&self) -> LogicalMeasurementResidency {
+        let state = lock(&self.state);
+        let mut projection_entries = 0;
+        let mut projection_samples = 0;
+        let mut projection_bytes = 0;
+        for (_, entry) in state.layouts.iter() {
+            if let Some(projection) = &entry.projection {
+                projection_entries += 1;
+                projection_samples += projection.samples.len();
+                projection_bytes += projection
+                    .payload_bytes()
+                    .expect("admitted projection byte size");
+            }
+        }
+        LogicalMeasurementResidency {
+            entries: state.layouts.len(),
+            accounted_entry_bytes: state.bytes,
+            coordinate_owner_conservative_bytes: state
+                .layouts
+                .iter()
+                .map(|(_, entry)| {
+                    entry
+                        .value
+                        .coordinate_owner_conservative_bytes()
+                        .unwrap_or(usize::MAX)
+                })
+                .fold(0usize, usize::saturating_add),
+            glyphs: state.glyphs,
+            entry_limit: TEXT_LAYOUT_CACHE_CAPACITY,
+            byte_limit: state.max_bytes,
+            sparse: true,
+            // Locked lru exposes its entry limit, not its current hash bucket
+            // capacity or node allocation. Empty sparse still owns sentinels.
+            opaque_bookkeeping_bytes: None,
+            paint_projection_entries: projection_entries,
+            paint_projection_samples: projection_samples,
+            paint_projection_payload_bytes: projection_bytes,
+        }
+    }
+    pub(super) fn projection_owner(&self, atlas: uuid::Uuid) -> PaintProjectionOwner {
+        PaintProjectionOwner {
+            state: Arc::downgrade(&self.state),
+            atlas,
+        }
+    }
+    pub(super) fn retire_projections(&self, atlas: uuid::Uuid) {
+        lock(&self.state).retire_projections(atlas);
+    }
+    /// Error-latch and backend operations stay outside this state guard. The callback
+    /// may only build local output from this immutable payload and measured value.
+    pub(super) fn with_paint_projection<T>(
+        &self,
+        measured: &MeasuredText,
+        qualification: PaintQualification,
+        manager: &FontManager,
+        output: impl FnOnce(&PaintProjection) -> Result<T, FontLoadError>,
+    ) -> Result<Option<T>, FontLoadError> {
+        let Some(locator) = &measured.cache_locator else {
+            return Ok(None);
+        };
+        let Some(key) = locator.key.upgrade() else {
+            return Ok(None);
+        };
+        let mut state = lock(&self.state);
+        if state.catalog_stale || state.stamp != measured.stamp {
+            return Err(FontLoadError::Invalid("measured text stamp is stale"));
+        }
+        // Borrow the same LRU's current head only for its canonical key allocation.
+        // The boolean ends this borrow before the unchanged non-MRU promote path.
+        let is_canonical_mru = state
+            .layouts
+            .peek_mru()
+            .is_some_and(|(head_key, _)| Arc::ptr_eq(head_key, &key));
+        let entry: Option<&CachedMeasurement> = if is_canonical_mru {
+            state.layouts.peek_mru().map(|(_, entry)| entry)
+        } else {
+            state.layouts.get_mut(key.as_ref()).map(|entry| &*entry)
+        };
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        if entry.serial != locator.serial || !std::ptr::eq(entry.value.as_ref(), measured) {
+            return Ok(None);
+        }
+        let Some(projection) = &entry.projection else {
+            return Ok(None);
+        };
+        if projection.qualification != qualification {
+            return Ok(None);
+        }
+        for source in &projection.sources {
+            if !manager.matches_source(source.font, source.source, source.collection_index) {
+                return Err(FontLoadError::Invalid(
+                    "retained glyph font source identity changed",
+                ));
+            }
+        }
+        output(projection).map(Some)
+    }
+    /// None also means this exact payload is already present. Large/uncached/clone
+    /// results receive no temporary projection allocations.
+    pub(super) fn projection_budget(
+        &self,
+        measured: &MeasuredText,
+        qualification: PaintQualification,
+    ) -> Option<usize> {
+        let locator = measured.cache_locator.as_ref()?;
+        let key = locator.key.upgrade()?;
+        let state = lock(&self.state);
+        if state.catalog_stale || state.stamp != measured.stamp {
+            return None;
+        }
+        let entry = state.layouts.peek(key.as_ref())?;
+        if entry.serial != locator.serial || !std::ptr::eq(entry.value.as_ref(), measured) {
+            return None;
+        }
+        if entry
+            .projection
+            .as_ref()
+            .is_some_and(|p| p.qualification == qualification)
+        {
+            return None;
+        }
+        let old = entry
+            .projection
+            .as_ref()
+            .and_then(PaintProjection::payload_bytes)
+            .unwrap_or(0);
+        state.max_bytes.checked_sub(entry.bytes.checked_sub(old)?)
+    }
+    /// Optional admission never changes a successful paint into an error. Build and
+    /// source scopes finished before entering this lock; no callback escapes it.
+    pub(super) fn publish_projection(&self, measured: &MeasuredText, projection: PaintProjection) {
+        // Fixed lock order: pin the error latch before taking State, never acquire
+        // it from a State callback. A concurrently reported failure cannot race publication.
+        let error = lock(&self.error);
+        if error.is_some() || !measured.is_reusable() {
+            return;
+        }
+        let Some(extra) = projection.payload_bytes() else {
+            return;
+        };
+        let Some(locator) = &measured.cache_locator else {
+            return;
+        };
+        let Some(key) = locator.key.upgrade() else {
+            return;
+        };
+        let mut state = lock(&self.state);
+        if state.catalog_stale
+            || state.stamp != measured.stamp
+            || projection.qualification.stamp != state.stamp
+        {
+            return;
+        }
+        let Some(entry) = state.layouts.peek(key.as_ref()) else {
+            return;
+        };
+        if entry.serial != locator.serial || !std::ptr::eq(entry.value.as_ref(), measured) {
+            return;
+        }
+        let old_extra = entry
+            .projection
+            .as_ref()
+            .and_then(PaintProjection::payload_bytes)
+            .unwrap_or(0);
+        let Some(base) = entry.bytes.checked_sub(old_extra) else {
+            return;
+        };
+        let Some(new_bytes) = base.checked_add(extra) else {
+            return;
+        };
+        if new_bytes > state.max_bytes {
+            return;
+        }
+        let Some(total) = state
+            .bytes
+            .checked_sub(entry.bytes)
+            .and_then(|n| n.checked_add(new_bytes))
+        else {
+            return;
+        };
+        state.layouts.promote(key.as_ref());
+        let mut total = total;
+        while total > state.max_bytes {
+            // The target is MRU and fits alone, so only other entries can be victims.
+            let Some((_, old)) = state.layouts.pop_lru() else {
+                return;
+            };
+            state.bytes -= old.bytes;
+            state.glyphs -= old.glyphs;
+            total -= old.bytes;
+        }
+        let entry = state
+            .layouts
+            .peek_mut(key.as_ref())
+            .expect("projection target remains MRU");
+        entry.bytes = new_bytes;
+        entry.projection = Some(projection);
+        state.bytes = total;
+    }
     pub fn try_measure_text_with_request_and_options(
         &self,
         text: &str,
@@ -254,7 +579,6 @@ impl LogicalMeasurementService {
                     "font measurement catalog snapshot is stale",
                 ));
             }
-            let _retirement = state.manager.backend_scope();
             let chain = chain.to_vec();
             if text.is_empty() || state.manager.database().is_empty() || chain.is_empty() {
                 return Ok(Arc::new(MeasuredText {
@@ -265,6 +589,7 @@ impl LogicalMeasurementService {
                     missing_clusters: Vec::new(),
                     compatibility_clusters: Vec::new(),
                     source_diagnostics: Vec::new(),
+                    cache_locator: None,
                 }));
             }
             let font_size = super::finite_non_negative(font_size);
@@ -293,6 +618,7 @@ impl LogicalMeasurementService {
                     missing_clusters: Vec::new(),
                     compatibility_clusters: Vec::new(),
                     source_diagnostics: Vec::new(),
+                    cache_locator: None,
                 }));
             }
             let key = TextLayoutKey {
@@ -308,6 +634,8 @@ impl LogicalMeasurementService {
                 return Ok(value);
             }
             state.misses = state.misses.saturating_add(1);
+            // Logical hits do not acquire backend leases or request a retirement sweep.
+            let _retirement = state.manager.backend_scope();
             let scale = f32::from_bits(state.stamp.scale_bits);
             // Face list preserves the manager's exact request/fallback order. Backend coverage
             // chooses complete graphemes; metadata is shared by immutable source identity.
@@ -390,7 +718,7 @@ impl LogicalMeasurementService {
                     error: backend_error(diagnostic.error),
                 });
             }
-            let value = Arc::new(MeasuredText {
+            let mut value = MeasuredText {
                 geometry: raw.geometry,
                 bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(raw.width, raw.height)),
                 stamp: state.stamp,
@@ -398,20 +726,47 @@ impl LogicalMeasurementService {
                 missing_clusters: raw.missing_clusters,
                 compatibility_clusters: raw.compatibility_clusters,
                 source_diagnostics,
-            });
+                cache_locator: None,
+            };
             state
                 .manager
                 .touch_backend_faces(value.glyphs.iter().map(|glyph| FontId(glyph.key.font_id)));
             drop(faces);
             drop(leases);
-            let bytes = value.conservative_bytes()
-                + key.text.capacity()
-                + key.chain.len() * std::mem::size_of::<FontId>()
-                + std::mem::size_of::<TextLayoutKey>()
-                + 64;
+            // The optional inline projection slot and locator/key ownership are charged
+            // at logical admission. Dynamic Vec capacities are charged only on paint.
+            let bytes = value
+                .checked_conservative_bytes()
+                .and_then(|n| n.checked_add(key.text.capacity()))
+                .and_then(|n| {
+                    key.chain
+                        .len()
+                        .checked_mul(std::mem::size_of::<FontId>())
+                        .and_then(|b| n.checked_add(b))
+                })
+                .and_then(|n| n.checked_add(std::mem::size_of::<TextLayoutKey>()))
+                .and_then(|n| n.checked_add(std::mem::size_of::<CachedMeasurement>()))
+                .and_then(|n| n.checked_add(2 * std::mem::size_of::<usize>() + 64));
             let count = value.glyphs.len();
-            if value.is_reusable() && bytes <= state.max_bytes && count <= TEXT_LAYOUT_CACHE_GLYPHS
-            {
+            let admission = bytes
+                .filter(|bytes| {
+                    value.is_reusable()
+                        && *bytes <= state.max_bytes
+                        && count <= TEXT_LAYOUT_CACHE_GLYPHS
+                })
+                .zip(state.next_serial.checked_add(1));
+            let admission = admission.map(|(bytes, next)| {
+                let serial = state.next_serial;
+                state.next_serial = next;
+                let key = Arc::new(key);
+                value.cache_locator = Some(MeasurementLocator {
+                    key: Arc::downgrade(&key),
+                    serial,
+                });
+                (key, bytes, serial)
+            });
+            let value = Arc::new(value);
+            if let Some((key, bytes, serial)) = admission {
                 while state.layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY
                     || state.bytes.saturating_add(bytes) > state.max_bytes
                     || state.glyphs.saturating_add(count) > TEXT_LAYOUT_CACHE_GLYPHS
@@ -430,6 +785,8 @@ impl LogicalMeasurementService {
                         value: value.clone(),
                         bytes,
                         glyphs: count,
+                        serial,
+                        projection: None,
                     },
                 );
             }
@@ -442,8 +799,27 @@ impl LogicalMeasurementService {
     }
 }
 impl State {
+    fn retire_projections(&mut self, atlas: uuid::Uuid) {
+        for (_, entry) in self.layouts.iter_mut() {
+            if entry
+                .projection
+                .as_ref()
+                .is_some_and(|p| p.qualification.atlas == atlas)
+            {
+                let projection = entry.projection.take().unwrap();
+                let bytes = projection
+                    .payload_bytes()
+                    .expect("admitted projection byte size");
+                entry.bytes -= bytes;
+                self.bytes -= bytes;
+            }
+        }
+    }
     fn clear(&mut self) {
-        self.layouts.clear();
+        // clear() preserves the map buckets. Retirement replaces the one LRU
+        // so the old buckets/nodes retire, while the new empty LRU grows lazily.
+        self.layouts =
+            lru::LruCache::sparse(std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap());
         self.bytes = 0;
         self.glyphs = 0;
     }
@@ -495,11 +871,13 @@ mod tests {
             state.bytes = bytes;
             state.glyphs = glyphs;
             state.layouts.put(
-                key,
+                Arc::new(key),
                 CachedMeasurement {
                     value: fallback.clone(),
                     bytes,
                     glyphs,
+                    serial: 0,
+                    projection: None,
                 },
             );
         }
@@ -522,3 +900,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "paint_projection_tests.rs"]
+mod paint_projection_tests;

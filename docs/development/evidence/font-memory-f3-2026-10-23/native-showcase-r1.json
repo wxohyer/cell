@@ -1,0 +1,56 @@
+{
+  "status": "final F3 normal Showcase Native smoke complete, genuineIME not verified",
+  "bundle_id": "dev.cell.font-f3.showcase.20261023",
+  "signed_main_sha256": "d485dd32502a66bd7680b1419c340be02d3e0c6874e7aa40f9919efc4e5bad51",
+  "pids": [
+    88849,
+    89161
+  ],
+  "normal_close_reopen_and_final_close": true,
+  "observed": [
+    "OverviewCJK/categorysymbols/typography",
+    "ASCII text caret/selection/delete/replacement F3 Native ABC123\u2192193",
+    "mixedpaste F3\u4e2d\u6587ABC123 and exactCJKselection\u2192QA replacement",
+    "InputNumber42\u2192125 confirmedReturn",
+    "quadratic root/fraction/subscript/superscript visible",
+    "percharacter y=x^2+2x+1 preview",
+    "Light/Dark and newprocessOverview"
+  ],
+  "displayed_font": "PingFangSC/System",
+  "input_source_original": "com.tencent.inputmethod.wetype.pinyin",
+  "input_source_restore_exact": true,
+  "ime_attempt": "physical printable key nihao yielded plainASCII with no marked/candidate; CtrlSpace switchedABC then restored originalWeType; SystemUIServer querytimeout; no genuineIME claim",
+  "not_verified": [
+    "trueIME preedit/candidate/commit",
+    "DPRcrossdisplay",
+    "P95/audio"
+  ],
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/showcase-formula-edited-light.png",
+      "sha256": "396a9077af6c87ba9d614405d61c6b2fa585a1be472ae29fc0a6cef6e4697515"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/showcase-formula-root.png",
+      "sha256": "b87084772e86de108e6175582b9eee39af40cedc15009eb4ba5e60462aebb2ae"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/showcase-mixed-selection.png",
+      "sha256": "3c4367a11d359b76219516c1d4b70b919362c3cc07d9aff73a284da0e49bd156"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/showcase-overview.png",
+      "sha256": "d908d6f23d58a2df74a05e4b9dbeb0c1865f8acde84d5278c2978282006a2994"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/showcase-reopened.png",
+      "sha256": "d908d6f23d58a2df74a05e4b9dbeb0c1865f8acde84d5278c2978282006a2994"
+    }
+  ],
+  "root_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-validation-r1/root-showcase-review.json",
+    "sha256": "b3b3667f6519ff09d15ce208be13e5e9355b08d16358cec8c8a9cc38d75b429f"
+  },
+  "source_full_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "phase_pass": false
+}

@@ -13,6 +13,7 @@ use super::{
         EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInvalidation,
         WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
+    widget::{PointerEventKind, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey},
 };
 use crate::{
     frame::Shadow,
@@ -45,6 +46,18 @@ pub struct Button {
     text_origin: Vec2,
     interaction: PressableState,
     enabled: bool,
+    loading: bool,
+    danger: bool,
+    ghost: bool,
+    block: bool,
+    size: ButtonSize,
+    shape: ButtonShape,
+    icon_placement: ButtonIconPlacement,
+    keyboard_pressed: bool,
+    enter_pressed: bool,
+    spinner_phase: f32,
+    reduced_motion: bool,
+    theme: Theme,
     activation_focus_policy: crate::ActivationFocusPolicy,
     motion: InteractionMotion,
     theme_managed: bool,
@@ -66,6 +79,18 @@ impl Button {
             text_origin: Vec2::new(0.0, 0.0),
             interaction: PressableState::default(),
             enabled: true,
+            loading: false,
+            danger: false,
+            ghost: false,
+            block: false,
+            size: ButtonSize::Medium,
+            shape: ButtonShape::Default,
+            icon_placement: ButtonIconPlacement::Start,
+            keyboard_pressed: false,
+            enter_pressed: false,
+            spinner_phase: 0.,
+            reduced_motion: false,
+            theme: Theme::default(),
             activation_focus_policy: crate::ActivationFocusPolicy::Default,
             motion: InteractionMotion::default(),
             theme_managed: true,
@@ -101,11 +126,103 @@ impl Button {
     }
 
     fn icon_width(&self) -> f32 {
-        if self.icon.is_some() {
-            16. + if self.label.is_empty() { 0. } else { 6. }
+        if self.icon.is_some() || self.loading {
+            16. + if self.label.is_empty() { 0. } else { 8. }
         } else {
             0.
         }
+    }
+
+    pub fn kind(&self) -> ButtonKind {
+        self.style.kind
+    }
+    pub fn set_kind(&mut self, kind: ButtonKind) {
+        if self.style.kind != kind {
+            let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
+            self.size.apply(&mut style);
+            self.apply_resolved_style(style);
+        }
+    }
+    pub fn size(&self) -> ButtonSize {
+        self.size
+    }
+    pub fn set_size(&mut self, size: ButtonSize) {
+        self.size = size;
+        let mut style = self.style;
+        size.apply(&mut style);
+        self.apply_resolved_style(style);
+    }
+    pub fn shape(&self) -> ButtonShape {
+        self.shape
+    }
+    pub fn set_shape(&mut self, shape: ButtonShape) {
+        if self.shape != shape {
+            self.shape = shape;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    pub fn icon_placement(&self) -> ButtonIconPlacement {
+        self.icon_placement
+    }
+    pub fn set_icon_placement(&mut self, placement: ButtonIconPlacement) {
+        if self.icon_placement != placement {
+            self.icon_placement = placement;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+    pub fn set_loading(&mut self, loading: bool) {
+        if self.loading != loading {
+            self.loading = loading;
+            self.dirty = true;
+            self.layout_dirty = true;
+            self.keyboard_pressed = false;
+            self.enter_pressed = false;
+            if loading {
+                self.cancel_interaction_preserving_focus();
+            }
+        }
+    }
+    pub fn is_danger(&self) -> bool {
+        self.danger
+    }
+    pub fn set_danger(&mut self, danger: bool) {
+        if self.danger != danger {
+            self.danger = danger;
+            self.dirty = true;
+        }
+    }
+    pub fn is_ghost(&self) -> bool {
+        self.ghost
+    }
+    pub fn set_ghost(&mut self, ghost: bool) {
+        if self.ghost != ghost {
+            self.ghost = ghost;
+            self.dirty = true;
+        }
+    }
+    pub fn is_block(&self) -> bool {
+        self.block
+    }
+    pub fn set_block(&mut self, block: bool) {
+        if self.block != block {
+            self.block = block;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+    fn cancel_interaction_preserving_focus(&mut self) {
+        let focused = self.interaction.focused();
+        let visible = self.interaction.focus_visible();
+        self.interaction.reset();
+        self.interaction.set_focused(focused, visible);
+    }
+    fn interactive(&self) -> bool {
+        self.enabled && !self.loading
     }
 
     pub fn label(&self) -> &str {
@@ -166,6 +283,10 @@ impl Button {
 
     pub fn set_focused(&mut self, focused: bool) {
         let focused = self.enabled && focused;
+        if !focused {
+            self.keyboard_pressed = false;
+            self.enter_pressed = false;
+        }
         if self.interaction.set_focused(focused, focused) {
             self.dirty = true;
         }
@@ -176,7 +297,7 @@ impl Button {
     }
 
     pub fn is_pressed(&self) -> bool {
-        self.interaction.pressed()
+        self.interaction.pressed() || self.keyboard_pressed
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -189,6 +310,8 @@ impl Button {
             self.dirty = true;
         }
         if !enabled {
+            self.keyboard_pressed = false;
+            self.enter_pressed = false;
             self.dirty |= self.interaction.reset();
             self.motion.snap_to(false, false, false);
         }
@@ -196,6 +319,12 @@ impl Button {
 
     /// 根据输入状态更新按钮，并返回一次性事件
     pub fn update_interaction(&mut self, interaction: EventState) -> ButtonEvent {
+        if self.loading && self.enabled {
+            self.dirty |= self
+                .interaction
+                .set_focused(interaction.focus, interaction.focus_visible);
+            return ButtonEvent::None;
+        }
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -204,7 +333,7 @@ impl Button {
         );
         let response = self
             .interaction
-            .update_legacy(self.bounds, self.enabled, interaction);
+            .update_legacy(self.bounds, self.interactive(), interaction);
         let after = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -223,7 +352,7 @@ impl Button {
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         if self.motion.update(
             self.enabled && self.interaction.hovered(),
-            self.enabled && self.interaction.pressed(),
+            self.enabled && self.is_pressed(),
             self.enabled && self.interaction.focus_visible(),
             delta_seconds,
             theme,
@@ -249,12 +378,21 @@ impl Button {
         let text_size = self.measure_label();
         let icon_width = self.icon_width();
         let content_width = text_size.x + icon_width;
-        let start_x = rect.min.x + (text_area_size.x - content_width) * 0.5;
+        let start_x = rect.min.x + ((text_area_size.x - content_width) * 0.5).max(0.);
+        let leading = self.icon_placement == ButtonIconPlacement::Start;
         let new_origin = Vec2::new(
-            start_x + icon_width,
+            start_x + if leading { icon_width } else { 0. },
             rect.min.y + (text_area_size.y - text_size.y) * 0.5,
         );
-        let icon_origin = Vec2::new(start_x, rect.min.y + (text_area_size.y - 16.) * 0.5);
+        let icon_origin = Vec2::new(
+            start_x
+                + if leading {
+                    0.
+                } else {
+                    text_size.x + if self.label.is_empty() { 0. } else { 8. }
+                },
+            rect.min.y + (text_area_size.y - 16.) * 0.5,
+        );
         self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(16.));
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
@@ -297,7 +435,16 @@ impl Widget for Button {
         Ok(WidgetSemantics {
             role: SemanticsRole::Button,
             label: Some(budget.copy_text(self.semantics_label.as_deref().unwrap_or(&self.label))?),
-            actions: vec![crate::SemanticsActionKind::Activate],
+            actions: if self.interactive() {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                vec![]
+            },
+            description: if self.loading {
+                Some(budget.copy_text("加载中")?)
+            } else {
+                None
+            },
             ..Default::default()
         })
     }
@@ -306,37 +453,171 @@ impl Widget for Button {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        match self
-            .interaction
-            .handle_event(self.bounds, self.enabled, ctx, event)
-        {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            ctx.set_cursor_icon(
+                if self.interactive()
+                    && pointer.kind != PointerEventKind::Leave
+                    && pointer.kind != PointerEventKind::Cancel
+                {
+                    crate::CursorIcon::Pointer
+                } else {
+                    crate::CursorIcon::Default
+                },
+            );
+        }
+        if !self.interactive() {
+            self.keyboard_pressed = false;
+            self.enter_pressed = false;
+            if self.loading && self.enabled {
+                self.cancel_interaction_preserving_focus();
+                if matches!(event.kind, UiEventKind::Focus(_)) {
+                    self.interaction.handle_event(self.bounds, true, ctx, event);
+                }
+            } else {
+                self.interaction.reset();
+            }
+            ctx.release_pointer();
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Key(key) if matches!(key.key, UiKey::Space | UiKey::Enter) => {
+                if ctx.is_semantic_activation() {
+                    ctx.emit_action(UiActionKind::Activated);
+                } else if self.interaction.focused() || ctx.is_focused() {
+                    if key.key == UiKey::Space && !self.keyboard_pressed {
+                        self.keyboard_pressed = true;
+                        ctx.emit_action(UiActionKind::Pressed);
+                    }
+                    if key.key == UiKey::Enter && !self.enter_pressed {
+                        self.enter_pressed = true;
+                        ctx.emit_action(UiActionKind::Activated);
+                    }
+                } else {
+                    return;
+                }
+                self.dirty = true;
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Space,
+                pressed: false,
+                ..
+            } => {
+                if self.keyboard_pressed {
+                    self.keyboard_pressed = false;
+                    if self.interaction.focused() || ctx.is_focused() {
+                        ctx.emit_action(UiActionKind::Activated);
+                    } else {
+                        ctx.emit_action(UiActionKind::Released);
+                    }
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Enter,
+                pressed: false,
+                ..
+            } => {
+                self.enter_pressed = false;
+                return;
+            }
+            UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out => {
+                self.keyboard_pressed = false;
+                self.enter_pressed = false;
+                self.interaction.reset();
+                ctx.release_pointer();
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Escape => {
+                let focused = self.interaction.focused();
+                let visible = self.interaction.focus_visible();
+                self.keyboard_pressed = false;
+                self.enter_pressed = false;
+                self.interaction.reset();
+                self.interaction.set_focused(focused, visible);
+                ctx.release_pointer();
+                self.dirty = true;
+                ctx.request_paint();
+                return;
+            }
+            UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel => {
+                self.keyboard_pressed = false;
+                self.enter_pressed = false;
+            }
+            _ => {}
+        }
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        match self.interaction.handle_event(self.bounds, true, ctx, event) {
             PressableResponse::None => {}
             PressableResponse::Pressed => ctx.emit_action(UiActionKind::Pressed),
             PressableResponse::Released => ctx.emit_action(UiActionKind::Released),
             PressableResponse::Activated => ctx.emit_action(UiActionKind::Activated),
         }
+        self.dirty |= before
+            != (
+                self.interaction.hovered(),
+                self.interaction.focus_visible(),
+                self.interaction.pressed(),
+            );
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        let delta_seconds = if delta_seconds.is_finite() {
+            delta_seconds.max(0.)
+        } else {
+            0.
+        };
+        self.reduced_motion = motion_theme.reduced_motion;
         self.advance_motion(delta_seconds, motion_theme);
+        if self.loading && !self.reduced_motion && delta_seconds > 0. {
+            self.spinner_phase = (self.spinner_phase + delta_seconds.min(0.1).max(0.) * 5.)
+                .rem_euclid(std::f32::consts::TAU);
+            self.dirty = true;
+        }
         WidgetUpdate::default()
     }
 
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
+        if self.shape == ButtonShape::Circle
+            || (self.label.is_empty() && (self.icon.is_some() || self.loading))
+        {
+            return Vec2::splat(self.style.min_size.y);
+        }
         Vec2::new(
             (text_size.x + self.icon_width() + self.style.padding.x * 2.0)
                 .max(self.style.min_size.x),
-            (text_size.y.max(if self.icon.is_some() { 16. } else { 0. })
-                + self.style.padding.y * 2.0)
-                .max(self.style.min_size.y),
+            if self.theme_managed {
+                self.style.min_size.y
+            } else {
+                (text_size.y.max(if self.icon.is_some() { 16. } else { 0. })
+                    + self.style.padding.y * 2.0)
+                    .max(self.style.min_size.y)
+            },
         )
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_size();
-        let width = preferred.x.min(max_size.x.max(preferred.x));
-        let height = preferred.y;
+        let width = if self.block && max_size.x.is_finite() {
+            max_size.x.max(0.)
+        } else {
+            preferred.x.min(max_size.x.max(0.))
+        };
+        let height = preferred.y.min(max_size.y.max(0.));
         let size = Vec2::new(width, height);
         self.set_layout_rect(Rect::from_min_max(origin, origin + size), size);
     }
@@ -354,7 +635,7 @@ impl Widget for Button {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let visual = if !self.enabled {
+        let mut visual = if !self.enabled {
             self.style.disabled
         } else {
             let pointer_visual = ButtonVisual::lerp(
@@ -365,26 +646,176 @@ impl Widget for Button {
             ButtonVisual::lerp(pointer_visual, self.style.focus, self.motion.focus())
         };
 
+        if self.enabled && self.danger {
+            let color = lerp_color(
+                lerp_color(
+                    self.theme.palette.danger,
+                    Color32::white(),
+                    self.motion.hover() * 0.15,
+                ),
+                Color32::black(),
+                self.motion.press() * 0.15,
+            );
+            visual.text_color = color;
+            visual.border_color = visual.border_color.map(|_| color);
+            if self.style.kind == ButtonKind::Primary && !self.ghost {
+                visual.background = color;
+                visual.text_color = Color32::white();
+            }
+        }
+        if self.enabled && self.ghost {
+            visual.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+            if !self.danger {
+                let color = if self.style.kind == ButtonKind::Primary {
+                    lerp_color(
+                        lerp_color(
+                            self.theme.palette.accent,
+                            Color32::white(),
+                            self.motion.hover() * 0.15,
+                        ),
+                        Color32::black(),
+                        self.motion.press() * 0.15,
+                    )
+                } else {
+                    lerp_color(
+                        Color32::white(),
+                        self.theme.palette.accent,
+                        self.motion
+                            .hover()
+                            .max(self.motion.press())
+                            .max(self.motion.focus()),
+                    )
+                };
+                visual.text_color = color;
+                visual.border_color = visual.border_color.map(|_| color);
+            }
+        }
+        if self.loading {
+            visual.text_color = lerp_color(visual.text_color, visual.background, 0.35);
+            visual.background = lerp_color(visual.background, self.theme.palette.surface, 0.35);
+        }
+        let radii = if self.shape == ButtonShape::Default {
+            self.style.corner_radii
+        } else {
+            CornerRadii::same(self.bounds.height() * 0.5)
+        };
+        if self.interaction.focus_visible() && self.enabled {
+            let ring = Rect::from_min_max(
+                self.bounds.min - Vec2::splat(3.),
+                self.bounds.max + Vec2::splat(3.),
+            );
+            renderer.draw_rounded_rect(
+                ring,
+                radii,
+                None,
+                Some(StrokeStyle::new(self.theme.palette.accent, 2.)),
+            );
+        }
         renderer.draw_rounded_rect_with_shadow(
             self.bounds,
-            self.style.corner_radii,
+            radii,
             Some(visual.background),
-            visual
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+            if self.style.kind == ButtonKind::Dashed {
+                None
+            } else {
+                visual
+                    .border_color
+                    .map(|color| StrokeStyle::new(color, self.style.border_width))
+            },
             self.style.shadow,
         );
-        if let Some(icon) = &self.icon {
+        if self.style.kind == ButtonKind::Dashed {
+            if let Some(color) = visual.border_color {
+                let inset = self.style.border_width * 0.5;
+                let min = self.bounds.min + Vec2::splat(inset);
+                let max = self.bounds.max - Vec2::splat(inset);
+                let radius = if self.shape == ButtonShape::Default {
+                    self.style.corner_radii.top_left
+                } else {
+                    self.bounds.height() * 0.5
+                };
+                let radius = radius
+                    .min((max.x - min.x).max(0.) * 0.5)
+                    .min((max.y - min.y).max(0.) * 0.5);
+                let corners = [
+                    Vec2::new(max.x - radius, min.y + radius),
+                    Vec2::new(max.x - radius, max.y - radius),
+                    Vec2::new(min.x + radius, max.y - radius),
+                    Vec2::new(min.x + radius, min.y + radius),
+                ];
+                let mut outline = Vec::new();
+                for (i, center) in corners.iter().enumerate() {
+                    for j in 0..=12 {
+                        let a = -std::f32::consts::FRAC_PI_2
+                            + i as f32 * std::f32::consts::FRAC_PI_2
+                            + j as f32 / 12. * std::f32::consts::FRAC_PI_2;
+                        outline.push(*center + Vec2::new(a.cos(), a.sin()) * radius);
+                    }
+                }
+                outline.push(outline[0]);
+                let mut distance = 0.;
+                for pair in outline.windows(2) {
+                    let delta = pair[1] - pair[0];
+                    let length = delta.length();
+                    let mut offset = 0.;
+                    while offset < length {
+                        let phase = (distance + offset) % 7.;
+                        let step = (if phase < 4. { 4. - phase } else { 7. - phase })
+                            .min(length - offset)
+                            .max(0.001);
+                        if phase < 4. && length > 0. {
+                            renderer.draw_polyline_aa(
+                                &[
+                                    pair[0] + delta * (offset / length),
+                                    pair[0] + delta * ((offset + step) / length),
+                                ],
+                                StrokeStyle::new(color, self.style.border_width),
+                            );
+                        }
+                        offset += step;
+                    }
+                    distance += length;
+                }
+            }
+        }
+        renderer.push_clip(self.bounds);
+        if self.loading {
+            let center = (self.icon_bounds.min + self.icon_bounds.max) * 0.5;
+            let points: Vec<_> = (0..24)
+                .map(|i| {
+                    let a = self.spinner_phase + i as f32 / 23. * 4.7;
+                    center + Vec2::new(a.cos(), a.sin()) * 6.
+                })
+                .collect();
+            renderer.draw_polyline_aa(&points, StrokeStyle::new(visual.text_color, 1.8));
+        } else if let Some(icon) = &self.icon {
             renderer.draw_icon(icon, self.icon_bounds, visual.text_color);
         }
-        renderer.draw_text_with_request_and_options(
-            self.text_origin,
+        let mut layout = renderer.layout_text_with_request(
             &self.label,
-            visual.text_color,
             self.style.font_size,
-            crate::TextLayoutOptions::default(),
+            self.text_origin,
+            None,
             &crate::FontRequest::default().with_weight(self.style.font_weight),
         );
+        if let Some(first) = layout.glyphs.first() {
+            let mut min_y = first.rect.min.y;
+            let mut max_y = first.rect.max.y;
+            for glyph in &layout.glyphs {
+                min_y = min_y.min(glyph.rect.min.y);
+                max_y = max_y.max(glyph.rect.max.y);
+            }
+            let dy = (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5;
+            for glyph in &mut layout.glyphs {
+                glyph.rect.min.y += dy;
+                glyph.rect.max.y += dy;
+            }
+            layout.origin.y += dy;
+            layout.bounds.min.y += dy;
+            layout.bounds.max.y += dy;
+        }
+        let _ = renderer.draw_text_layout(&layout, visual.text_color);
+        renderer.pop_clip();
     }
 
     fn is_dirty(&self) -> bool {
@@ -407,12 +838,16 @@ impl Widget for Button {
     }
 
     fn needs_frame(&self) -> bool {
-        self.motion.is_active()
+        (self.loading && !self.reduced_motion) || self.motion.is_active()
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = theme.clone();
+        self.reduced_motion = theme.motion.reduced_motion;
         if self.theme_managed {
-            self.apply_resolved_style(ButtonStyle::from_theme_kind(theme, self.style.kind));
+            let mut style = ButtonStyle::from_theme_kind(theme, self.style.kind);
+            self.size.apply(&mut style);
+            self.apply_resolved_style(style);
         }
     }
 
@@ -466,7 +901,43 @@ pub enum ButtonKind {
     Primary,
     #[default]
     Secondary,
+    Dashed,
     Text,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+impl ButtonSize {
+    fn apply(self, style: &mut ButtonStyle) {
+        let (height, padding, font, radius) = match self {
+            Self::Small => (24., 7., 14., 4.),
+            Self::Medium => (32., 15., 14., 6.),
+            Self::Large => (40., 15., 16., 8.),
+        };
+        style.min_size = Vec2::splat(height);
+        style.padding = Vec2::new(padding, 0.);
+        style.font_size = font;
+        style.corner_radii = CornerRadii::same(radius);
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonShape {
+    #[default]
+    Default,
+    Circle,
+    Round,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonIconPlacement {
+    #[default]
+    Start,
+    End,
 }
 
 /// 按钮整体样式，包括不同状态的视觉参数
@@ -492,7 +963,7 @@ impl ButtonStyle {
         let mut style = Self::from_theme(theme);
         style.kind = kind;
         match kind {
-            ButtonKind::Secondary => {}
+            ButtonKind::Secondary | ButtonKind::Dashed => {}
             ButtonKind::Primary => {
                 for state in [
                     &mut style.normal,
@@ -508,7 +979,7 @@ impl ButtonStyle {
                 style.focus.background = style.hover.background;
                 style.pressed.background = lerp_color(theme.palette.accent, Color32::black(), 0.14);
             }
-            ButtonKind::Text => {
+            ButtonKind::Text | ButtonKind::Link => {
                 for state in [
                     &mut style.normal,
                     &mut style.hover,
@@ -520,7 +991,22 @@ impl ButtonStyle {
                 }
                 style.normal.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
                 style.disabled.background = style.normal.background;
-                style.normal.text_color = theme.palette.accent;
+                style.normal.text_color = theme.palette.text;
+                if kind == ButtonKind::Link {
+                    for state in [
+                        &mut style.normal,
+                        &mut style.hover,
+                        &mut style.focus,
+                        &mut style.pressed,
+                    ] {
+                        state.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+                        state.text_color = theme.palette.accent;
+                    }
+                    style.hover.text_color =
+                        lerp_color(theme.palette.accent, Color32::white(), 0.15);
+                    style.pressed.text_color =
+                        lerp_color(theme.palette.accent, Color32::black(), 0.15);
+                }
             }
         }
         style
@@ -528,20 +1014,20 @@ impl ButtonStyle {
 
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
-        let metrics = theme.metrics;
+
         Self {
             normal: ButtonVisual::new(palette.surface, palette.text, Some(palette.border)),
-            hover: ButtonVisual::new(palette.elevated, palette.text, Some(palette.accent)),
-            focus: ButtonVisual::new(palette.elevated, palette.text, Some(palette.accent)),
-            pressed: ButtonVisual::new(palette.field, palette.text, Some(palette.accent)),
+            hover: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
+            focus: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
+            pressed: ButtonVisual::new(palette.field, palette.accent, Some(palette.accent)),
             disabled: ButtonVisual::new(palette.surface, palette.muted, Some(palette.border)),
             border_width: 1.0,
-            padding: Vec2::new(12.0, 6.0),
-            font_size: 15.0,
+            padding: Vec2::new(15.0, 4.0),
+            font_size: 14.0,
             font_weight: crate::FontWeight::REGULAR,
             kind: ButtonKind::Secondary,
-            min_size: Vec2::new(72.0, metrics.control_height),
-            corner_radii: CornerRadii::same(metrics.corner_radius),
+            min_size: Vec2::new(32.0, 32.0),
+            corner_radii: CornerRadii::same(6.),
             shadow: None,
         }
     }
@@ -632,12 +1118,12 @@ mod tests {
         let mut button = plain
             .clone()
             .with_icon_ref(IconRef::from_static("cell/actions/save"));
-        assert_eq!(button.preferred_size().x, plain.preferred_size().x + 22.);
+        assert_eq!(button.preferred_size().x, plain.preferred_size().x + 24.);
         let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(400., 40.));
         button.arrange_in_slot(slot);
         plain.arrange_in_slot(slot);
-        assert_eq!(button.text_origin.x, plain.text_origin.x + 11.);
-        assert_eq!(button.icon_bounds.max.x + 6., button.text_origin.x);
+        assert_eq!(button.text_origin.x, plain.text_origin.x + 12.);
+        assert_eq!(button.icon_bounds.max.x + 8., button.text_origin.x);
         let mut collector = IconRequestCollector::new(slot, 2.);
         button.collect_icon_requests(&mut collector);
         assert_eq!(collector.len(), 1);
@@ -663,7 +1149,7 @@ mod tests {
         button.layout(origin, Vec2::new(400.0, 120.0));
         assert_eq!(button.bounds().size(), preferred);
         button.layout(origin, Vec2::new(1.0, 1.0));
-        assert_eq!(button.bounds().size(), preferred);
+        assert_eq!(button.bounds().size(), Vec2::splat(1.));
 
         let slot = Rect::from_min_max(origin, origin + Vec2::new(400.0, 120.0));
         button.arrange_in_slot(slot);

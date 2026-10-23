@@ -450,7 +450,9 @@ mod tests {
 
     #[test]
     fn slot_minimum_overflows_content_without_resizing_the_parent_allocated_box() {
-        let mut size_box = SizeBox::new().with_child(Button::new("OK"));
+        let button = Button::new("OK");
+        let button_width = button.preferred_size().x;
+        let mut size_box = SizeBox::new().with_child(button);
         size_box.set_min_width(Some(200.0));
         let available = Vec2::new(100.0, 80.0);
         let legacy_size = size_box.measure(LayoutConstraints::loose(available));
@@ -476,6 +478,6 @@ mod tests {
             size_box.bounds(),
             Rect::from_min_max(slot.min, slot.min + legacy_size)
         );
-        assert_eq!(size_box.child().unwrap().bounds().width(), 72.0);
+        assert_eq!(size_box.child().unwrap().bounds().width(), button_width);
     }
 }

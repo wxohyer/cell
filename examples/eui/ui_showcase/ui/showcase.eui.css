@@ -163,3 +163,7 @@ Label { font-family: system-ui, sans-serif; }
 .formula-example { font-size: 24; color: token(color.text); }
 
 .formula-script-reference { spacing: 12; padding: 16; background: token(color.surface); }
+
+/* Button examples use component defaults; no painted fake interaction states. */
+.button-ghost-stage { padding: 12; background: #303c50; border-color: none; corner-radius: 6; }
+.button-block-stage { spacing: 8; padding: 0; background: #00000000; border-color: none; }

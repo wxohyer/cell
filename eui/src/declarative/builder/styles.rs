@@ -83,12 +83,53 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 if owned {
                     prepared = *button.style();
                 }
+                let size = match property(&element("Button"), style, "size") {
+                    None => None,
+                    Some("small") => Some(crate::widgets::ButtonSize::Small),
+                    Some("medium" | "middle") => Some(crate::widgets::ButtonSize::Medium),
+                    Some("large") => Some(crate::widgets::ButtonSize::Large),
+                    _ => return Err(build_error(&element("Button"), "invalid Button size")),
+                };
+                if !owned && let Some(size) = size {
+                    let mut sized = Button::new("").with_style(prepared);
+                    sized.set_size(size);
+                    prepared = *sized.style();
+                    apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                }
+                let shape = match property(&element("Button"), style, "shape").unwrap_or("default")
+                {
+                    "default" => crate::widgets::ButtonShape::Default,
+                    "circle" => crate::widgets::ButtonShape::Circle,
+                    "round" => crate::widgets::ButtonShape::Round,
+                    _ => return Err(build_error(&element("Button"), "invalid Button shape")),
+                };
+                let placement = match property(&element("Button"), style, "icon-placement")
+                    .unwrap_or("start")
+                {
+                    "start" => crate::widgets::ButtonIconPlacement::Start,
+                    "end" => crate::widgets::ButtonIconPlacement::End,
+                    _ => {
+                        return Err(build_error(
+                            &element("Button"),
+                            "invalid Button icon-placement",
+                        ));
+                    }
+                };
+                let danger = bool_property(&element("Button"), style, "danger")?.unwrap_or(false);
+                let ghost = bool_property(&element("Button"), style, "ghost")?.unwrap_or(false);
+                let block = bool_property(&element("Button"), style, "block")?.unwrap_or(false);
                 Ok(PreparedWidgetStyle::new(move |widget| {
-                    widget
+                    let button = widget
                         .as_any_mut()
                         .downcast_mut::<Button>()
-                        .expect("validated Button")
-                        .set_declarative_style(prepared);
+                        .expect("validated Button");
+                    button.set_size(size.unwrap_or(crate::widgets::ButtonSize::Medium));
+                    button.set_declarative_style(prepared);
+                    button.set_shape(shape);
+                    button.set_icon_placement(placement);
+                    button.set_danger(danger);
+                    button.set_ghost(ghost);
+                    button.set_block(block);
                 })
                 .with_state((prepared, owned)))
             },
@@ -433,11 +474,13 @@ pub(super) fn button_kind(
 ) -> Result<crate::widgets::ButtonKind, DeclarativeError> {
     match property(element, style, "type").unwrap_or("secondary") {
         "primary" => Ok(crate::widgets::ButtonKind::Primary),
-        "secondary" => Ok(crate::widgets::ButtonKind::Secondary),
+        "secondary" | "default" => Ok(crate::widgets::ButtonKind::Secondary),
+        "dashed" => Ok(crate::widgets::ButtonKind::Dashed),
+        "link" => Ok(crate::widgets::ButtonKind::Link),
         "text" => Ok(crate::widgets::ButtonKind::Text),
         _ => Err(build_error(
             element,
-            "Button type supports primary, secondary or text",
+            "Button type supports primary, default/secondary, dashed, text or link",
         )),
     }
 }
@@ -2163,6 +2206,12 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "padding",
         ],
         "Button" => &[
+            "size",
+            "shape",
+            "icon-placement",
+            "danger",
+            "ghost",
+            "block",
             "background",
             "border-color",
             "border-width",

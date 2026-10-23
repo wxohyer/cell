@@ -854,7 +854,59 @@ impl Builder<'_> {
         if let Some(value) = property(element, style, "icon-ref") {
             button.set_icon_ref(parse_icon_reference(value, element, "icon-ref")?);
         }
-        button.set_enabled(bool_property(element, style, "enabled")?.unwrap_or(true));
+        if let Some(value) = property(element, style, "size") {
+            button.set_size(match value {
+                "small" => crate::widgets::ButtonSize::Small,
+                "medium" | "middle" => crate::widgets::ButtonSize::Medium,
+                "large" => crate::widgets::ButtonSize::Large,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Button size supports small, medium/middle or large",
+                    ));
+                }
+            });
+        }
+        // Explicit author geometry wins over the size preset.
+        if property(element, style, "size").is_some() {
+            styles::apply_author_button_style(element, style, button.style_mut())?;
+        }
+        if let Some(value) = property(element, style, "shape") {
+            button.set_shape(match value {
+                "default" => crate::widgets::ButtonShape::Default,
+                "circle" => crate::widgets::ButtonShape::Circle,
+                "round" => crate::widgets::ButtonShape::Round,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Button shape supports default, circle or round",
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "icon-placement") {
+            button.set_icon_placement(match value {
+                "start" => crate::widgets::ButtonIconPlacement::Start,
+                "end" => crate::widgets::ButtonIconPlacement::End,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Button icon-placement supports start or end",
+                    ));
+                }
+            });
+        }
+        button.set_danger(bool_property(element, style, "danger")?.unwrap_or(false));
+        button.set_ghost(bool_property(element, style, "ghost")?.unwrap_or(false));
+        button.set_block(bool_property(element, style, "block")?.unwrap_or(false));
+        button.set_loading(bool_property(element, style, "loading")?.unwrap_or(false));
+        if let Some(value) = property(element, style, "semantics-label") {
+            button.set_semantics_label(Some(value.to_string()));
+        }
+        button.set_enabled(
+            bool_property(element, style, "enabled")?.unwrap_or(true)
+                && !bool_property(element, style, "disabled")?.unwrap_or(false),
+        );
         Ok(button)
     }
 
@@ -3319,7 +3371,7 @@ mod author_parameter_tests {
             }
         }
         assert!(build("<Button type=\"fake\"/>").is_err());
-        assert!(build("<Button type=\"default\"/>").is_err());
+        assert!(build("<Button type=\"default\"/>").is_ok());
         assert!(build("<Label text-align=\"justify\"/>").is_err());
         assert!(build("<Label font-weight=\"900\"/>").is_err());
         let mut output = build(r##"<TextInput disabled="true" background="#ff0000" background-disabled="#112233" text-disabled="#445566" font-weight="600"/>"##).unwrap();
@@ -3332,6 +3384,32 @@ mod author_parameter_tests {
         );
         assert_eq!(input.style().font_weight, crate::FontWeight::SEMIBOLD);
     }
+    #[test]
+    fn button_semantic_options_parse_and_validate() {
+        let mut output = build(r#"<Button type="dashed" size="small" shape="round" icon-placement="end" danger="true" ghost="true" block="true" loading="true" disabled="true" semantics-label="保存"/>"#).unwrap();
+        let root = output.take_root();
+        let button = root.as_any().downcast_ref::<Button>().unwrap();
+        assert_eq!(button.kind(), crate::widgets::ButtonKind::Dashed);
+        assert_eq!(button.size(), crate::widgets::ButtonSize::Small);
+        assert_eq!(button.shape(), crate::widgets::ButtonShape::Round);
+        assert_eq!(
+            button.icon_placement(),
+            crate::widgets::ButtonIconPlacement::End
+        );
+        assert!(
+            button.is_danger() && button.is_ghost() && button.is_block() && button.is_loading()
+        );
+        assert!(!button.is_enabled());
+        for xml in [
+            r#"<Button size="huge"/>"#,
+            r#"<Button shape="square"/>"#,
+            r#"<Button icon-placement="top"/>"#,
+            r#"<Button loading="maybe"/>"#,
+        ] {
+            assert!(build(xml).is_err(), "{xml}");
+        }
+    }
+
     #[test]
     fn button_variant_updates_and_inheritance_keep_identity_and_theme() {
         let mut output =

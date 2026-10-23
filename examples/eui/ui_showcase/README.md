@@ -31,6 +31,17 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
+## Button
+
+`General` 页通过正式声明式 Button 展示 primary / default / dashed / text / link、危险按钮、
+深色舞台上的 ghost、24 / 32 / 40 px 尺寸、round / circle、前后图标和带语义名称的纯图标按钮。
+示例 ID 使用 `button-demo-*`；不通过 CSS 假装悬停、焦点或禁用状态。
+
+点击 `button-demo-loading` 的“开始任务”进入真实 loading，1.5 秒后恢复；旁边读数分别记录启动
+和完成次数，loading 期间重复激活不会增加次数。静态 Loading、Disabled 和两行 block 同页展示。
+Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁用预览同样设置真实禁用属性。
+接口、兼容边界与验证范围见 [Button 合同](../../../eui/docs/button.md)。
+
 ## Checkbox
 
 `Data Entry` 页的首张卡片展示 Checkbox 基础三态、禁用三态、中英标签对齐、长文换行、

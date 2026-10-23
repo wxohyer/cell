@@ -69,7 +69,10 @@ pub use badge::{
     BadgeStatus, BadgeStyle,
 };
 pub use breadcrumb::{Breadcrumb, BreadcrumbItem, BreadcrumbStyle};
-pub use button::{Button, ButtonEvent, ButtonKind, ButtonStyle, ButtonVisual};
+pub use button::{
+    Button, ButtonEvent, ButtonIconPlacement, ButtonKind, ButtonShape, ButtonSize, ButtonStyle,
+    ButtonVisual,
+};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use collapse::{
     Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,

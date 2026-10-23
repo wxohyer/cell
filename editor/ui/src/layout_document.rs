@@ -955,7 +955,7 @@ pub fn default_slot(
     }
 }
 
-pub use cell_ui_eui::lowering::{bypass_attribute, validate_slot_parent};
+pub use cell_ui_eui::lowering::{bypass_attribute, bypass_attribute_for, validate_slot_parent};
 fn error(field: impl Into<String>, reason: impl Into<String>) -> LayoutError {
     LayoutError::new(field, reason)
 }

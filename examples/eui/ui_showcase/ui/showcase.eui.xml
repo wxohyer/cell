@@ -274,6 +274,41 @@
               <Label class="value">窄宽度与多行标签 · 不溢出、不截掉末行</Label>
               <SizeBox width="320"><Checkbox id="checkbox-demo-long" text="较长的中文标签与 English text 会根据可用宽度换行，方框与整段文字居中对齐。"/></SizeBox>
             </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">TextInput · 尺寸、形态与输入合同</Label>
+              <Label class="value">使用顶栏切换真实 Light / Dark 与密度。点击或 Tab 聚焦；Enter 提交，输入法确认不重复提交。</Label>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">Small · 24 px</Label><TextInput id="text-input-demo-small" class="text-input-demo" size="small" placeholder="Small"/></VBox>
+                <VBox spacing="6"><Label class="value">Medium · 32 px</Label><TextInput id="text-input-demo-medium" class="text-input-demo" size="medium" placeholder="Medium"/></VBox>
+                <VBox spacing="6"><Label class="value">Large · 40 px</Label><TextInput id="text-input-demo-large" class="text-input-demo" size="large" placeholder="Large"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">Outlined</Label><TextInput id="text-input-demo-outlined" class="text-input-demo" variant="outlined" text="Outlined"/></VBox>
+                <VBox spacing="6"><Label class="value">Filled</Label><TextInput id="text-input-demo-filled" class="text-input-demo" variant="filled" text="Filled"/></VBox>
+                <VBox spacing="6"><Label class="value">Borderless</Label><TextInput id="text-input-demo-borderless" class="text-input-demo" variant="borderless" text="Borderless"/></VBox>
+                <VBox spacing="6"><Label class="value">Underlined</Label><TextInput id="text-input-demo-underlined" class="text-input-demo" variant="underlined" text="Underlined"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">Error</Label><TextInput id="text-input-demo-error" class="text-input-demo" status="error" placeholder="校验失败"/></VBox>
+                <VBox spacing="6"><Label class="value">Warning</Label><TextInput id="text-input-demo-warning" class="text-input-demo" status="warning" placeholder="需要留意"/></VBox>
+                <VBox spacing="6"><Label class="value">Disabled</Label><TextInput id="text-input-demo-disabled" class="text-input-demo" text="Disabled" disabled="true" allow-clear="true"/></VBox>
+                <VBox spacing="6"><Label class="value">Readonly · 选择 / 复制</Label><TextInput id="text-input-demo-readonly" class="text-input-demo" text="Read only · 只读" read-only="true" allow-clear="true"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">图标 + 文本前后缀 / clear</Label><TextInput id="text-input-demo-affixes" class="text-input-demo-wide" prefix-icon="cell/navigation/search" prefix="https://" suffix=".com" suffix-icon="cell/actions/copy" text="cell" allow-clear="true"/></VBox>
+                <VBox spacing="6"><Label class="value">密码显隐 · Tab / Space</Label><TextInput id="text-input-demo-password" class="text-input-demo-wide" password="true" password-reveal="true" text="demo-password" placeholder="输入密码" allow-clear="true"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">硬上限 8 · UTF-16</Label><TextInput id="text-input-demo-hard" class="text-input-demo-wide" text="A🔥中" max-length="8" show-count="true" count-mode="utf16" allow-clear="true"/></VBox>
+                <VBox spacing="6"><Label class="value">软提示 3 · 扩展字素 · 允许超长</Label><TextInput id="text-input-demo-soft" class="text-input-demo-wide" text="A🔥中文" count-max="3" show-count="true" count-mode="graphemes" allow-clear="true"/></VBox>
+              </HBox>
+              <Label class="value">受控绑定 · 两个输入同步同一值；动态装饰保持同一个输入身份、正文和选择。</Label>
+              <HBox class="demo-row"><TextInput id="text-input-demo-controlled" class="text-input-demo-wide" bind="text-input.value" allow-clear="true" show-count="true" max-length="12"/><TextInput id="text-input-demo-mirror" class="text-input-demo-wide" bind="text-input.value" read-only="true"/></HBox>
+              <HBox class="demo-row"><Button id="text-input-demo-toggle" class="demo-button" text="切换前后缀 / 计数"/><Button id="text-input-demo-host" class="demo-button" text="宿主赋超上限值"/><Button id="text-input-demo-reset" class="demo-button" text="宿主重置"/></HBox>
+              <Label id="text-input-demo-events" class="value-accent" bind="text-input.events"/>
+              <Label class="value">多行兼容 · 中文 / emoji / 选区替换 / IME；长行在内容区内滚动。</Label>
+              <TextInput id="text-input-demo-multiline" class="text-input-demo-multiline" multiline="true" text="第一行 · A🔥中" placeholder="Enter 换行；使用原有 multiline 合同"/>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">InputNumber · 文本选择与纵向步进</Label>

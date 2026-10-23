@@ -8,6 +8,9 @@
 
 ## 当前能力
 
+TextInput 的三档尺寸、四种形态、装饰、清除、Unicode 计数、长度与密码显隐见
+[TextInput 合同](docs/text-input.md)；作者投影和运行输入仍沿同一个正式控件入口。
+
 Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
 [Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
 

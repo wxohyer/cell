@@ -155,9 +155,11 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的 focus 环也复用
 共享 motion，并且持续帧只触发 Paint。
 
-`TextInput` 使用 Field 背景和覆盖率抗锯齿边缘，支持 enabled、readonly、disabled 与带说明
-文字的 error 状态。只有 Tab 导航产生可见 focus 外环；hover、选择拖拽和 focus 过渡只产生
-Paint 失效，错误说明的出现与消失则正确产生 Layout 失效。
+`TextInput` 提供 24 / 32 / 40 px、Outlined / Filled / Borderless / Underlined，基线从主题
+计算后应用明确的宽高、字号、内边距和颜色。disabled / read-only、error / warning、hover
+和 focus 使用真实交互状态；纯颜色变化只产生 Paint，尺寸、装饰或错误文案改变相应布局。
+声明式在一次最终样式应用中同步 size / variant，避免中间 preset 产生重复 Layout。
+完整字段与状态合同见[TextInput](text-input.md)。
 
 `InputNumber` 使用统一 AA 文字与圆角矩形边框，支持拖拽增量、disabled、readonly、error、
 Focus 外环与 hover/press 渐变。Tab 聚焦时显示外环（focus ring），并且错误文案会影响布局高度，

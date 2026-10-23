@@ -473,12 +473,42 @@ impl WidgetFactoryRegistry {
             return validate(element);
         }
         if entry.descriptor.builtin {
+            if element.tag == "TextInput" {
+                builtins::validate_text_input_properties(element)?;
+                styles::text_input_size(element, &ResolvedStyle::default())?;
+                styles::text_input_variant(element, &ResolvedStyle::default())?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
             tag: element.tag.clone(),
             message: "custom widget has no pure author property contract".into(),
         })
+    }
+
+    /// Validates effective style values for built-ins with a pure author contract.
+    /// This uses the runtime parser and never constructs a Widget or loads fonts.
+    pub fn validate_author_style(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<(), DeclarativeError> {
+        if element.tag == "TextInput" {
+            // Match the builder's XML-over-CSS precedence and token resolution.
+            let theme = Theme::default();
+            let mut resolved = style.clone();
+            let mut element = element.clone();
+            for name in styles::supported_fields("TextInput") {
+                if let Some(value) = element.attribute(name).map(str::to_owned) {
+                    resolved.override_attribute(name, &value, &theme)?;
+                    if let Some(value) = resolved.get(name) {
+                        element.attributes.insert((*name).into(), value.into());
+                    }
+                }
+            }
+            styles::validate_text_input_style(&element, &resolved)?;
+        }
+        Ok(())
     }
 
     /// Returns the complete declarative contract for one registered tag.
@@ -1052,9 +1082,23 @@ impl WidgetFactoryRegistry {
                 "password",
                 "submit-on-blur",
                 "error",
+                "size",
+                "variant",
+                "status",
+                "prefix",
+                "suffix",
+                "prefix-icon",
+                "suffix-icon",
+                "allow-clear",
+                "show-count",
+                "max-length",
+                "count-max",
+                "count-mode",
+                "password-reveal",
+                "password-visible",
                 "bind"
             ],
-            &[ValueChanged, Submitted],
+            &[ValueChanged, Submitted, Cleared],
             NoChildren
         );
         builtin!(

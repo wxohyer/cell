@@ -1,5 +1,92 @@
 use super::*;
 
+pub(super) fn text_input_limit(
+    element: &UiElement,
+    name: &str,
+) -> Result<Option<usize>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be a nonnegative integer"),
+                ));
+            }
+            value
+                .parse::<u32>()
+                .map(|value| value as usize)
+                .map_err(|_| build_error(element, format!("{name} must be within 0..=4294967295")))
+        })
+        .transpose()
+}
+
+fn text_input_status(element: &UiElement) -> Result<crate::TextInputStatus, DeclarativeError> {
+    match element.attribute("status").unwrap_or("none") {
+        "none" => Ok(crate::TextInputStatus::None),
+        "error" => Ok(crate::TextInputStatus::Error),
+        "warning" => Ok(crate::TextInputStatus::Warning),
+        _ => Err(build_error(
+            element,
+            "TextInput status must be none, error, or warning",
+        )),
+    }
+}
+
+fn text_input_count_mode(
+    element: &UiElement,
+) -> Result<crate::TextInputCountMode, DeclarativeError> {
+    match element.attribute("count-mode").unwrap_or("utf16") {
+        "utf16" => Ok(crate::TextInputCountMode::Utf16),
+        "graphemes" => Ok(crate::TextInputCountMode::Graphemes),
+        _ => Err(build_error(
+            element,
+            "TextInput count-mode must be utf16 or graphemes",
+        )),
+    }
+}
+
+fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<bool>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| match value {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(build_error(
+                element,
+                format!("{name} must be true or false"),
+            )),
+        })
+        .transpose()
+}
+
+pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    for name in [
+        "multiline",
+        "disabled",
+        "read-only",
+        "password",
+        "submit-on-blur",
+        "allow-clear",
+        "show-count",
+        "password-reveal",
+        "password-visible",
+    ] {
+        text_input_bool(element, name)?;
+    }
+    for name in ["max-length", "count-max"] {
+        text_input_limit(element, name)?;
+    }
+    for name in ["prefix-icon", "suffix-icon"] {
+        if let Some(value) = element.attribute(name) {
+            parse_icon_reference(value, element, name)?;
+        }
+    }
+    text_input_status(element)?;
+    text_input_count_mode(element)?;
+    Ok(())
+}
+
 /// Grouped preset schema is deliberately data-only; it never embeds executable UI.
 fn color_picker_preset_color(
     element: &UiElement,
@@ -1732,24 +1819,43 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<TextInput, DeclarativeError> {
+        validate_text_input_properties(element)?;
+        styles::validate_text_input_style(element, style)?;
         let mut input = TextInput::new();
+        input.set_multiline(text_input_bool(element, "multiline")?.unwrap_or(false));
         input.set_text(element.attribute("text").unwrap_or_default());
         if let Some(placeholder) = element.attribute("placeholder") {
             input.set_placeholder(placeholder);
         }
-        if bool_attribute(element, "disabled")?.unwrap_or(false) {
-            input.set_enabled(false);
-        }
-        if bool_attribute(element, "read-only")?.unwrap_or(false) {
-            input.set_read_only(true);
-        }
-        input.set_password(bool_attribute(element, "password")?.unwrap_or(false));
-        input.set_multiline(bool_attribute(element, "multiline")?.unwrap_or(false));
-        input.set_submit_on_blur(bool_attribute(element, "submit-on-blur")?.unwrap_or(false));
+        input.set_read_only(text_input_bool(element, "read-only")?.unwrap_or(false));
+        input.set_password(text_input_bool(element, "password")?.unwrap_or(false));
+        input.set_submit_on_blur(text_input_bool(element, "submit-on-blur")?.unwrap_or(false));
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
         }
-        styles::apply_text_input_style(element, style, input.style_mut())?;
+        input.set_status(text_input_status(element)?);
+        if let Some(prefix) = element.attribute("prefix") {
+            input.set_prefix(prefix);
+        }
+        if let Some(suffix) = element.attribute("suffix") {
+            input.set_suffix(suffix);
+        }
+        if let Some(value) = element.attribute("prefix-icon") {
+            input.set_prefix_icon(parse_icon_reference(value, element, "prefix-icon")?);
+        }
+        if let Some(value) = element.attribute("suffix-icon") {
+            input.set_suffix_icon(parse_icon_reference(value, element, "suffix-icon")?);
+        }
+        input.set_allow_clear(text_input_bool(element, "allow-clear")?.unwrap_or(false));
+        input.set_show_count(text_input_bool(element, "show-count")?.unwrap_or(false));
+        input.set_max_length(text_input_limit(element, "max-length")?);
+        input.set_count_max(text_input_limit(element, "count-max")?);
+        input.set_count_mode(text_input_count_mode(element)?);
+        input.set_password_reveal(text_input_bool(element, "password-reveal")?.unwrap_or(false));
+        input.set_password_visible(text_input_bool(element, "password-visible")?.unwrap_or(false));
+        input.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
+        // The registered style adapter computes size/variant + explicit overrides once.
+        // No temporary style_mut()/set_size() may take ownership of this baseline.
         Ok(input)
     }
 
@@ -3339,6 +3445,151 @@ mod author_parameter_tests {
             assert_eq!(input.value(), 12.5);
         }
         assert!(build("<InputNumber drag-snap-to-step=\"maybe\"/>").is_err());
+    }
+
+    #[test]
+    fn text_input_contract_parses_size_variant_decorations_and_limits() {
+        let mut output = build(r#"<TextInput id="entry" size="large" variant="filled" status="warning" text="A🔥中" prefix="https://" suffix=".com" prefix-icon="cell/navigation/search" suffix-icon="cell/actions/copy" allow-clear="true" show-count="true" max-length="0" count-max="3" count-mode="graphemes" password="true" password-reveal="true"/>"#).unwrap();
+        let root = output.take_root();
+        let input = root.as_any().downcast_ref::<TextInput>().unwrap();
+        assert_eq!(input.size(), crate::TextInputSize::Large);
+        assert_eq!(input.variant(), crate::TextInputVariant::Filled);
+        assert_eq!(input.status(), crate::TextInputStatus::Warning);
+        assert_eq!(input.style().min_size.y, 40.);
+        assert_eq!(input.prefix(), Some("https://"));
+        assert_eq!(input.suffix(), Some(".com"));
+        assert!(input.prefix_icon().is_some() && input.suffix_icon().is_some());
+        assert!(input.allow_clear() && input.show_count() && input.has_password_reveal());
+        assert_eq!(input.max_length(), Some(0));
+        assert_eq!(input.count_max(), Some(3));
+        assert_eq!(input.count_mode(), crate::TextInputCountMode::Graphemes);
+        assert_eq!(
+            input.text(),
+            "A🔥中",
+            "host initial value must remain complete"
+        );
+    }
+
+    #[test]
+    fn text_input_invalid_values_are_rejected_by_runtime_and_pure_author_contracts() {
+        let registry = WidgetFactoryRegistry::new();
+        for (name, value) in [
+            ("size", "huge"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("count-mode", "bytes"),
+            ("allow-clear", "maybe"),
+            ("show-count", "1"),
+            ("password-reveal", "yes"),
+            ("password-visible", "yes"),
+            ("max-length", "-1"),
+            ("max-length", "1.5"),
+            ("max-length", "+1"),
+            ("max-length", "1px"),
+            ("count-max", "NaN"),
+            ("count-max", "184467440737095516160"),
+            ("max-length", "4294967296"),
+            ("prefix-icon", "bad key"),
+        ] {
+            let xml = format!("<TextInput {name}=\"{value}\"/>");
+            let document = UiDocument::parse(&xml).unwrap();
+            assert!(build(&xml).is_err(), "runtime accepted {xml}");
+            assert!(
+                registry.validate_author_properties(&document.root).is_err(),
+                "author accepted {xml}"
+            );
+        }
+        for name in [
+            "multiline",
+            "disabled",
+            "read-only",
+            "password",
+            "submit-on-blur",
+            "allow-clear",
+            "show-count",
+            "password-reveal",
+            "password-visible",
+        ] {
+            for value in ["1", "0", "TRUE", "False", " true ", "yes", ""] {
+                let xml = format!("<TextInput {name}=\"{value}\"/>");
+                let document = UiDocument::parse(&xml).unwrap();
+                assert!(build(&xml).is_err(), "runtime accepted {xml}");
+                assert!(
+                    registry.validate_author_properties(&document.root).is_err(),
+                    "author accepted {xml}"
+                );
+            }
+        }
+        let descriptor = registry.descriptor("TextInput").unwrap();
+        assert!(descriptor.actions.contains(&crate::UiActionKind::Cleared));
+    }
+
+    #[test]
+    fn text_input_final_style_preserves_explicit_geometry_and_rejects_partial_updates() {
+        let mut output = build(r##"<TextInput id="entry" size="large" variant="filled" width="220" height="27" padding="2 7" font-size="12" background="#123456" text="保留 A🔥中"/>"##).unwrap();
+        let id = output.id("entry").unwrap();
+        let mut scene = UiScene::from_boxed(output.take_root());
+        let before = scene
+            .with_widget(id, |w| {
+                *w.as_any().downcast_ref::<TextInput>().unwrap().style()
+            })
+            .unwrap();
+        assert_eq!(before.min_size, Vec2::new(220., 27.));
+        assert_eq!(before.padding, Vec2::new(7., 2.));
+        assert_eq!(
+            before.background_filled,
+            Color32::from_rgb(0x12, 0x34, 0x56)
+        );
+        assert!(
+            output
+                .update_style_field(&mut scene, id, "size", StyleSource::Literal("huge".into()))
+                .is_err()
+        );
+        scene
+            .with_widget(id, |w| {
+                let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+                assert_eq!(input.style(), &before);
+                assert_eq!(input.text(), "保留 A🔥中");
+                assert_eq!(input.size(), crate::TextInputSize::Large);
+            })
+            .unwrap();
+        output
+            .update_style_field(
+                &mut scene,
+                id,
+                "variant",
+                StyleSource::Literal("underlined".into()),
+            )
+            .unwrap();
+        scene
+            .with_widget(id, |w| {
+                let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+                assert_eq!(input.variant(), crate::TextInputVariant::Underlined);
+                assert_eq!(input.style().min_size, Vec2::new(220., 27.));
+                assert_eq!(input.style().padding, Vec2::new(7., 2.));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn text_input_theme_colors_do_not_schedule_layout_through_temporary_size_presets() {
+        let mut output = build(r##"<TextInput id="entry" size="large" variant="filled" width="220" height="27" padding="2 7" font-size="12" text="保持输入状态"/>"##).unwrap();
+        let scene = UiScene::from_boxed(output.take_root());
+        let mut runtime = crate::UiRuntime::new(scene);
+        let size = Vec2::new(300., 80.);
+        runtime.update(size);
+        assert_eq!(runtime.update(size).timings.layout_passes, 0);
+        for theme in [Theme::light(), Theme::dark()] {
+            let prepared = output
+                .prepare_theme_update(runtime.scene(), &theme)
+                .unwrap();
+            output.apply_theme_update(runtime.scene_mut(), prepared);
+            assert_eq!(
+                runtime.update(size).timings.layout_passes,
+                0,
+                "only final colors changed; no transient preset may force Layout"
+            );
+        }
     }
 
     #[test]

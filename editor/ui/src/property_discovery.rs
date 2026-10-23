@@ -1,12 +1,18 @@
 //! Public author property contracts from the same registered EUI allowlists as validation.
 #[allow(unused_imports)]
 use crate::layout_document::IntoStoredSlot;
-use crate::layout_document::bypass_attribute;
+use crate::layout_document::bypass_attribute_for;
 use eui::WidgetFactoryRegistry;
 use serde_json::{Value, json};
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
+        "size" if tag == "TextInput" => Some(vec!["small", "medium", "middle", "large"]),
+        "variant" if tag == "TextInput" => {
+            Some(vec!["outlined", "filled", "borderless", "underlined"])
+        }
+        "status" if tag == "TextInput" => Some(vec!["none", "error", "warning"]),
+        "count-mode" if tag == "TextInput" => Some(vec!["utf16", "graphemes"]),
         "font-weight" => Some(vec!["regular", "semibold"]),
         "text-align" => Some(vec!["left", "center", "right"]),
         "type" => Some(vec!["primary", "secondary", "text"]),
@@ -27,12 +33,30 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             | "password"
             | "read-only"
             | "submit-on-blur"
+            | "multiline"
+            | "allow-clear"
+            | "show-count"
+            | "password-reveal"
+            | "password-visible"
             | "checked"
             | "autoplay"
             | "loop"
     ) {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
+    } else if tag == "TextInput" && matches!(key, "max-length" | "count-max") {
+        v["literal_type"] = json!("NonnegativeInteger");
+        v["minimum"] = json!(0);
+        v["maximum"] = json!(u32::MAX);
+        v["unit"] = json!(if key == "max-length" {
+            "UTF-16 code units"
+        } else {
+            "count-mode units"
+        });
+        v["syntax"] = json!("digits only; no sign, fraction, exponent, whitespace, or px suffix");
+    } else if tag == "TextInput" && matches!(key, "prefix-icon" | "suffix-icon") {
+        v["literal_type"] = json!("IconRef");
+        v["syntax"] = json!("registered pack/path key; empty clears the icon");
     } else if tag == "Plot" && matches!(key, "x-min" | "x-max" | "y-min" | "y-max") {
         v["literal_type"] = json!("FiniteNumber");
         v["range"] =
@@ -61,6 +85,10 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
                 | "background-focus"
                 | "background-disabled"
                 | "background-read-only"
+                | "background-filled"
+                | "background-filled-hover"
+                | "focus-ring-error"
+                | "focus-ring-warning"
                 | "border-disabled"
                 | "text-disabled"
                 | "text-read-only"
@@ -109,7 +137,7 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
     let styles = registry.supported_style_fields(tag).unwrap_or_default();
     let mut fields = std::collections::BTreeMap::new();
     for key in descriptor.properties.iter().chain(styles.iter()) {
-        if bypass_attribute(key)
+        if bypass_attribute_for(tag, key)
             || key == "bind"
             || key.starts_with("bind-")
             || key.starts_with("on-")
@@ -133,6 +161,31 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_input_catalog_matches_the_registered_author_contract() {
+        let registry = WidgetFactoryRegistry::new();
+        let properties = allowed_properties(&registry, "TextInput");
+        let attrs = properties["attributes"].as_array().unwrap();
+        for (key, kind) in [
+            ("size", "Enum"),
+            ("variant", "Enum"),
+            ("status", "Enum"),
+            ("count-mode", "Enum"),
+            ("show-count", "Boolean"),
+            ("allow-clear", "Boolean"),
+            ("password-reveal", "Boolean"),
+            ("max-length", "NonnegativeInteger"),
+            ("count-max", "NonnegativeInteger"),
+            ("prefix-icon", "IconRef"),
+        ] {
+            let entry = attrs
+                .iter()
+                .find(|entry| entry["field"] == format!("attribute.{key}"))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(entry["literal_type"], kind, "{key}");
+        }
+    }
+
     #[test]
     fn catalog_exposes_real_label_font_color_and_container_spacing_without_reserved_style() {
         let r = WidgetFactoryRegistry::new();

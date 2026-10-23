@@ -1008,7 +1008,13 @@ fn apply_property(
         .map_err(adapter_error)?,
         key if key.starts_with("attribute.") => {
             let attribute = key.strip_prefix("attribute.").expect("checked prefix");
-            if crate::layout_document::bypass_attribute(attribute) {
+            let tag = document
+                .nodes
+                .get(&target)
+                .ok_or_else(|| invalid("target UI node is missing"))?
+                .tag
+                .as_str();
+            if crate::layout_document::bypass_attribute_for(tag, attribute) {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::Unsupported,
                     "reserved UI attribute: use discovered typed name/text/visible or ui.layout_set; attribute.style is unsupported, use ui.allowed_properties individual style fields",
@@ -1673,6 +1679,66 @@ mod tests {
         }
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
+    #[test]
+    fn text_input_size_and_functional_properties_use_atomic_author_commands() {
+        let (adapter, asset, mut doc, child) = fixture();
+        doc.nodes.get_mut(&child).unwrap().tag = "TextInput".into();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let set = |key: &str, value: &str| {
+            request(
+                asset,
+                child,
+                "ui.property_set",
+                vec![
+                    (
+                        "ui.property_name",
+                        SemanticValue::Text(format!("attribute.{key}")),
+                    ),
+                    ("ui.property_value", SemanticValue::Text(value.into())),
+                ],
+            )
+        };
+        let applied = adapter
+            .apply_action(asset, &bytes, 0, &set("size", "large"))
+            .unwrap();
+        let reopened = adapter.decode_layout(&applied.bytes).unwrap();
+        assert_eq!(
+            reopened.nodes[&child]
+                .attributes
+                .get("size")
+                .map(String::as_str),
+            Some("large")
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(adapter.validate_commit(&applied.bytes).is_ok());
+        for (key, value) in [
+            ("size", "100 20"),
+            ("size", "huge"),
+            ("max-length", "-1"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("allow-clear", "yes"),
+            ("width", "25"),
+            ("height", "25"),
+        ] {
+            assert!(
+                adapter
+                    .apply_action(asset, &bytes, 0, &set(key, value))
+                    .is_err(),
+                "{key}={value}"
+            );
+        }
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+        doc.nodes.get_mut(&child).unwrap().tag = "Button".into();
+        let button_bytes = adapter.encode_layout(&doc).unwrap();
+        assert!(
+            adapter
+                .apply_action(asset, &button_bytes, 0, &set("size", "large"))
+                .is_err(),
+            "other tags retain the established geometry-bypass policy"
+        );
+    }
+
     #[test]
     fn copies_remap_identity_and_preserve_internal_slots() {
         let (adapter, asset, doc, _) = fixture();

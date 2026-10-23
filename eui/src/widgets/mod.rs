@@ -142,7 +142,10 @@ pub use slider::{
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
-pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
+pub use text_input::{
+    TextInput, TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
+    TextInputVariant,
+};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{
     TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle,

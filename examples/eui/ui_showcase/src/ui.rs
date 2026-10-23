@@ -66,6 +66,7 @@ struct ShowcaseIds {
 
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
+    text_input_demo: crate::text_input_demo::TextInputDemo,
     icon_clipboard: Option<String>,
     last_icon_dpr: f32,
     last_vector_gpu: [u64; 6],
@@ -190,6 +191,7 @@ impl UiShowcase {
             resources,
         )
         .expect("failed to build Cell EUI Showcase");
+        crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         let font_resolution = declarative
             .runtime()
             .font_atlas()
@@ -240,6 +242,7 @@ impl UiShowcase {
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
+            text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             icon_clipboard: None,
             last_icon_dpr: 0.0,
             last_vector_gpu: [0; 6],
@@ -1245,10 +1248,14 @@ impl EuiApplication for UiShowcase {
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
         let button_changed = self.button_demo.sync(&mut self.declarative, &frame.actions);
+        let text_input_changed = self
+            .text_input_demo
+            .sync(&mut self.declarative, &frame.actions);
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
         let mut changed = bindings_changed
             || button_changed
             || checkbox_changed
+            || text_input_changed
             || self.pending_model_sync
             || icon_changed;
         self.pending_model_sync = false;
@@ -1584,6 +1591,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
+    .chain(crate::text_input_demo::initial_model())
     .collect()
 }
 
@@ -2200,6 +2208,111 @@ mod tests {
                 .flatten(),
             Some("Redraw Hz".to_owned())
         );
+    }
+
+    #[test]
+    fn text_input_demo_matrix_uses_real_widgets_and_theme_round_trip_keeps_values() {
+        let mut showcase = UiShowcase::build();
+        let toggle = showcase
+            .declarative
+            .output()
+            .id("text-input-demo-toggle")
+            .unwrap();
+        assert_eq!(
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(toggle, |widget| widget.activation_focus_policy()),
+            Some(eui::ActivationFocusPolicy::Preserve)
+        );
+        for (mode, density) in [
+            (ThemeMode::Light, ThemeDensity::Comfortable),
+            (ThemeMode::Dark, ThemeDensity::Compact),
+        ] {
+            showcase.set_appearance(mode, density);
+            for (name, height) in [
+                ("text-input-demo-small", 24.),
+                ("text-input-demo-medium", 32.),
+                ("text-input-demo-large", 40.),
+            ] {
+                let id = showcase.declarative.output().id(name).unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                        assert_eq!(input.style().min_size.y, height, "{name}");
+                        assert_eq!(
+                            input.style().text_color,
+                            showcase.declarative.theme().palette.text
+                        );
+                    })
+                    .unwrap();
+            }
+            for (name, variant) in [
+                ("outlined", eui::TextInputVariant::Outlined),
+                ("filled", eui::TextInputVariant::Filled),
+                ("borderless", eui::TextInputVariant::Borderless),
+                ("underlined", eui::TextInputVariant::Underlined),
+            ] {
+                let id = showcase
+                    .declarative
+                    .output()
+                    .id(&format!("text-input-demo-{name}"))
+                    .unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        assert_eq!(
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .unwrap()
+                                .variant(),
+                            variant
+                        );
+                    })
+                    .unwrap();
+            }
+            for name in ["text-input-demo-controlled", "text-input-demo-mirror"] {
+                let id = showcase.declarative.output().id(name).unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        assert_eq!(
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .unwrap()
+                                .text(),
+                            "A🔥中"
+                        );
+                    })
+                    .unwrap();
+            }
+            let id = showcase
+                .declarative
+                .output()
+                .id("text-input-demo-password")
+                .unwrap();
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                    assert!(input.is_password() && input.has_password_reveal());
+                    assert!(widget.semantics().sensitive);
+                    assert!(widget.semantics().value.is_none());
+                })
+                .unwrap();
+        }
     }
 
     #[test]

@@ -50,6 +50,18 @@ Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁�
 由同一批选项派生；不维护另一套选择状态。Tab 聚焦，Space 松开切换一次，Enter 不切换。
 对应接口和范围见[Checkbox 合同](../../../eui/docs/checkbox.md)。
 
+## TextInput
+
+`Data Entry` 页的 TextInput 专用卡片展示 24 / 32 / 40 px、四种 variant、error / warning、
+真实 disabled / read-only、前后文本与图标、clear、UTF-16 硬上限、扩展字素软计数、
+中文 / emoji、密码显隐和既有多行模式。示例 ID 使用 `text-input-demo-*`。
+受控输入与只读镜像共享 `text-input.value`，旁边分别记录 Change / Enter / Clear 次数。
+“切换前后缀 / 计数”使用正式 Button 的 `ActivationFocusPolicy::Preserve`，指针点击时
+保持原输入焦点、选区与 IME 预编辑，再修改同一个输入对象；键盘 Tab 仍遵循真实焦点导航。
+“宿主赋超上限值”显示完整权威值，
+不会伪造用户事件。顶栏切换真实主题与密度，示例 CSS 只指定宽度，不绘制假的交互状态。
+接口与独立验收边界见[TextInput 合同](../../../eui/docs/text-input.md)。
+
 ## InputNumber
 
 `Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大

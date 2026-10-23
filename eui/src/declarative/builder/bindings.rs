@@ -733,3 +733,46 @@ pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
 pub(super) fn segmented_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
 }
+
+#[cfg(test)]
+mod text_input_tests {
+    use super::*;
+
+    #[test]
+    fn controlled_echo_preserves_selection_and_clipboard_revision() {
+        let mut input = TextInput::new();
+        input.set_text("A🔥中");
+        input.set_max_length(Some(1));
+        input
+            .perform_semantics_action(
+                input.id(),
+                &crate::SemanticsAction::SetTextSelection {
+                    anchor: 1,
+                    focus: 5,
+                },
+            )
+            .unwrap();
+        let before = input.clipboard_snapshot().unwrap();
+        assert!(!apply_text_input_binding(
+            &mut input,
+            BindingProperty::Text,
+            &UiValue::Text("A🔥中".into())
+        ));
+        assert_eq!(input.selection_range(), Some(1..5));
+        assert_eq!(
+            input.clipboard_snapshot().unwrap().edit_revision,
+            before.edit_revision
+        );
+        assert!(apply_text_input_binding(
+            &mut input,
+            BindingProperty::Text,
+            &UiValue::Text("宿主完整值超过上限🔥".into())
+        ));
+        assert_eq!(input.text(), "宿主完整值超过上限🔥");
+        assert!(input.selection_range().is_none());
+        assert_ne!(
+            input.clipboard_snapshot().unwrap().edit_revision,
+            before.edit_revision
+        );
+    }
+}

@@ -40,7 +40,7 @@ impl<R: Clone> UiTree<'_, R> {
             StyleSheet::parse(self.stylesheet).map_err(|e| error("stylesheet", e.to_string()))?;
         for (id, node) in self.nodes {
             for key in node.attributes.keys() {
-                if bypass_attribute(key) {
+                if bypass_attribute_for(&node.tag, key) {
                     return Err(error(
                         format!("node.{id}.attributes.{key}"),
                         "layout and node identity/content must use their typed fields",
@@ -107,7 +107,14 @@ impl<R: Clone> UiTree<'_, R> {
             let resolved = styles
                 .resolve(&element)
                 .map_err(|e| error("stylesheet", e.to_string()))?;
-            if let Some(key) = resolved.properties().keys().find(|key| layout_bypass(key)) {
+            registry
+                .validate_author_style(&element, &resolved)
+                .map_err(|e| error("node.style", e.to_string()))?;
+            if let Some(key) = resolved
+                .properties()
+                .keys()
+                .find(|key| layout_bypass(key) && !text_input_size_field(&node.tag, key))
+            {
                 return Err(error(
                     format!("stylesheet.{key}"),
                     "effective external layout must be stored on the parent link",
@@ -378,6 +385,14 @@ pub fn layout_bypass(key: &str) -> bool {
                 | "bottom"
         )
 }
+fn text_input_size_field(tag: &str, key: &str) -> bool {
+    tag == "TextInput" && key == "size"
+}
+/// TextInput's size is an enum preset, not external geometry. The owning parser
+/// still rejects vectors and invalid enum values before an author candidate applies.
+pub fn bypass_attribute_for(tag: &str, key: &str) -> bool {
+    bypass_attribute(key) && !text_input_size_field(tag, key)
+}
 pub fn bypass_attribute(key: &str) -> bool {
     layout_bypass(key)
         || matches!(
@@ -464,4 +479,86 @@ pub fn validate_public_slots<R>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod text_input_tests {
+    use super::*;
+
+    fn validate(attributes: &[(&str, &str)], stylesheet: &str) -> Result<(), LayoutError> {
+        let mut node: UiLayoutNode<String> = UiLayoutNode::new("TextInput");
+        node.attributes = attributes
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect();
+        let root = node.id;
+        let nodes = BTreeMap::from([(root, node)]);
+        UiTree {
+            root,
+            nodes: &nodes,
+            title: "TextInput",
+            stylesheet,
+        }
+        .validate(&crate::author_registry(), LayoutBudget::default())
+    }
+
+    #[test]
+    fn only_text_input_size_enum_is_exempt_from_external_geometry_bypass() {
+        assert!(!bypass_attribute_for("TextInput", "size"));
+        for tag in ["Button", "Label", "Frame", "SizeBox", "Unknown"] {
+            assert!(bypass_attribute_for(tag, "size"), "{tag}");
+        }
+        for key in ["width", "height", "slot-width", "bounds", "Size"] {
+            assert!(bypass_attribute_for("TextInput", key), "{key}");
+        }
+        assert!(validate(&[], "TextInput { size: large; }").is_ok());
+        assert!(validate(&[], "TextInput { size: 100 20; }").is_err());
+    }
+
+    #[test]
+    fn neutral_author_text_input_uses_runtime_functional_and_style_parsers() {
+        assert!(
+            validate(
+                &[
+                    ("size", "small"),
+                    ("variant", "underlined"),
+                    ("count-mode", "graphemes"),
+                    ("max-length", "0"),
+                    ("show-count", "true")
+                ],
+                ""
+            )
+            .is_ok()
+        );
+        for (name, value) in [
+            ("size", "huge"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("allow-clear", "yes"),
+            ("password-reveal", "1"),
+            ("max-length", "-1"),
+            ("count-max", "1.5"),
+            ("size", "100 20"),
+        ] {
+            assert!(
+                validate(&[(name, value)], "").is_err(),
+                "author accepted {name}={value}"
+            );
+        }
+        assert!(
+            validate(
+                &[("background", "token(color.field)"), ("font-size", "14")],
+                ""
+            )
+            .is_ok()
+        );
+        for css in [
+            "TextInput { size: huge; }",
+            "TextInput { variant: flat; }",
+            "TextInput { padding: -1; }",
+            "TextInput { font-size: NaN; }",
+        ] {
+            assert!(validate(&[], css).is_err(), "author accepted {css}");
+        }
+    }
 }

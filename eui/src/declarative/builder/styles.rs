@@ -133,12 +133,36 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 .with_state((prepared, owned)))
             },
         )),
-        "TextInput" => Some(WidgetStyleAdapter::typed_with_setter(
-            TextInput::style,
-            TextInput::set_declarative_style,
-            |_, theme| crate::TextInputStyle::from_theme(theme),
-            |style, target| apply_text_input_style(&element("TextInput"), style, target),
-            TextInput::declarative_style_owned,
+        "TextInput" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let input = widget
+                    .as_any()
+                    .downcast_ref::<TextInput>()
+                    .ok_or_else(|| build_error(&element("TextInput"), "style target mismatch"))?;
+                let previous =
+                    previous.and_then(|value| value.downcast_ref::<(TextInputStyle, bool)>());
+                let owned = previous.is_some_and(|(value, owned)| {
+                    *owned || input.declarative_style_owned() || input.style() != value
+                });
+                let element = element("TextInput");
+                let size = text_input_size(&element, style)?;
+                let variant = text_input_variant(&element, style)?;
+                let mut prepared = TextInputStyle::from_theme_with(theme, size, variant);
+                apply_text_input_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *input.style();
+                }
+                let theme = *theme;
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    let input = widget
+                        .as_any_mut()
+                        .downcast_mut::<TextInput>()
+                        .expect("validated TextInput");
+                    input.set_declarative_style_with(prepared, size, variant);
+                    input.apply_theme(&theme);
+                })
+                .with_state((prepared, owned)))
+            },
         )),
         "TimePicker" => Some(WidgetStyleAdapter::typed_with_setter(
             TimePicker::style,
@@ -551,6 +575,50 @@ pub(super) fn apply_label_style(
     Ok(())
 }
 
+pub(super) fn text_input_size(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputSize, DeclarativeError> {
+    match property(element, style, "size").unwrap_or("medium") {
+        "small" => Ok(crate::TextInputSize::Small),
+        "medium" | "middle" => Ok(crate::TextInputSize::Medium),
+        "large" => Ok(crate::TextInputSize::Large),
+        _ => Err(build_error(
+            element,
+            "TextInput size must be small, medium, middle, or large",
+        )),
+    }
+}
+
+pub(super) fn text_input_variant(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputVariant, DeclarativeError> {
+    match property(element, style, "variant").unwrap_or("outlined") {
+        "outlined" => Ok(crate::TextInputVariant::Outlined),
+        "filled" => Ok(crate::TextInputVariant::Filled),
+        "borderless" => Ok(crate::TextInputVariant::Borderless),
+        "underlined" => Ok(crate::TextInputVariant::Underlined),
+        _ => Err(build_error(
+            element,
+            "TextInput variant must be outlined, filled, borderless, or underlined",
+        )),
+    }
+}
+
+/// The neutral UI author adapter uses the same parser without constructing widgets or fonts.
+pub(super) fn validate_text_input_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    let mut prepared = TextInputStyle::from_theme_with(
+        &Theme::default(),
+        text_input_size(element, style)?,
+        text_input_variant(element, style)?,
+    );
+    apply_text_input_style(element, style, &mut prepared)
+}
+
 pub(super) fn apply_text_input_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -559,13 +627,18 @@ pub(super) fn apply_text_input_style(
     if let Some(weight) = font_weight(element, style)? {
         target.font_weight = weight;
     }
-    if let Some(value) = size(element, style)? {
-        target.min_size = value;
+    if let Some(value) = number(element, style, "width")? {
+        target.min_size.x = value;
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.min_size.y = value;
     }
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.background = value;
         target.background_hover = value;
         target.background_focus = value;
+        target.background_filled = value;
+        target.background_filled_hover = value;
     }
     if let Some(value) = color(element, style, "border-color")?.flatten() {
         target.border_color = value;
@@ -607,6 +680,16 @@ pub(super) fn apply_text_input_style(
         ("background-hover", &mut target.background_hover),
         ("background-focus", &mut target.background_focus),
         ("border-disabled", &mut target.border_disabled),
+        ("hover-border-color", &mut target.border_hover),
+        ("warning-color", &mut target.border_warning),
+        ("background-filled", &mut target.background_filled),
+        (
+            "background-filled-hover",
+            &mut target.background_filled_hover,
+        ),
+        ("focus-ring-color", &mut target.focus_ring_color),
+        ("focus-ring-error", &mut target.focus_ring_error),
+        ("focus-ring-warning", &mut target.focus_ring_warning),
         ("text-disabled", &mut target.text_disabled),
         ("text-read-only", &mut target.text_read_only),
     ] {
@@ -2228,6 +2311,15 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "TextInput" => &[
+            "size",
+            "variant",
+            "hover-border-color",
+            "warning-color",
+            "background-filled",
+            "background-filled-hover",
+            "focus-ring-color",
+            "focus-ring-error",
+            "focus-ring-warning",
             "font-weight",
             "background-disabled",
             "background-read-only",

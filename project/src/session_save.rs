@@ -202,6 +202,10 @@ impl FrozenSessionSave {
             let flight = self.flight.lock().expect("save flight lock");
             (flight.request.clone(), flight.cursor)
         };
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveWorker,
+            Some(request.command_id),
+        );
         if self.reviewed_ready {
             let prepared = self
                 .flight
@@ -210,7 +214,7 @@ impl FrozenSessionSave {
                 .prepared
                 .clone()
                 .expect("reviewed save candidate");
-            self.publish_candidate(storage, cursor.session, &prepared)
+            self.publish_candidate(storage, cursor.session, request.command_id, &prepared)
                 .await;
         } else if let Some(author) = self.author.take() {
             let snapshot = ProjectResourceSession {
@@ -255,7 +259,7 @@ impl FrozenSessionSave {
                         flight.prepared = Some(prepared.clone());
                         flight.phase = SavePhase::Publishing;
                     }
-                    self.publish_candidate(storage, cursor.session, &prepared)
+                    self.publish_candidate(storage, cursor.session, request.command_id, &prepared)
                         .await;
                 }
             }
@@ -272,8 +276,13 @@ impl FrozenSessionSave {
         &self,
         storage: &S,
         session: ProjectEditSessionId,
+        command_id: crate::ProjectCommandId,
         prepared: &PreparedSessionSave,
     ) {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SavePublish,
+            Some(command_id),
+        );
         if let Some(discard) = &prepared.discard {
             let result = lifecycle::publish_discard(storage, discard).await;
             match result {
@@ -716,6 +725,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         expected: ProjectEditCursor,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<Option<FrozenSessionSave>, Box<ProjectSessionSaveResult>> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveFreeze,
+            Some(request.command_id),
+        );
         let fail = |session: &Self, error| Box::new(session.save_failure(request, error));
         if history_policy == crate::ProjectSessionSaveHistory::Preserve
             && !matches!(request.command, ProjectCommand::SaveAll)
@@ -1112,8 +1125,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         completed: CompletedSessionSave,
     ) -> ProjectSessionSaveResult {
-        let (request, cursor, prepared, outcome, uncertain, diagnostics, tail) = {
+        let (request, cursor, prepared, outcome, uncertain, diagnostics, tail, _performance) = {
             let flight = completed.flight.lock().expect("save flight lock");
+            let performance = crate::diagnostics::ProjectPerformanceSpan::start(
+                crate::diagnostics::ProjectPerformanceStage::SaveComplete,
+                Some(flight.request.command_id),
+            );
             (
                 flight.request.clone(),
                 flight.cursor,
@@ -1122,6 +1139,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 flight.phase == SavePhase::Uncertain,
                 flight.diagnostics.clone(),
                 flight.tail.clone(),
+                performance,
             )
         };
         let release = || {
@@ -1338,6 +1356,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SavePrepare,
+            Some(request.command_id),
+        );
         if matches!(request.command, ProjectCommand::DiscardAllSessionEdits) {
             return self.prepare_discard_candidate(request).await;
         }

@@ -385,6 +385,8 @@ pub struct CellEditor {
     project_dialog: Option<ProjectSelectionPurpose>,
     #[cfg(target_arch = "wasm32")]
     web_project_items: Vec<(ListItemId, db::ProjectId)>,
+    // Export after normal app-owned fields retire; diagnostics never delays close.
+    authoring_observations: crate::authoring_diagnostics::UiObservations,
 }
 
 impl CellEditor {
@@ -645,6 +647,8 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
+            authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
+            ),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation: None,
             #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -1079,6 +1083,11 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        let _receipt_refresh = outcome.authoring_trace.map(|trace| {
+            trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiReceiptRefresh)
+        });
+        self.authoring_observations
+            .received(outcome.authoring_trace);
         // Retire disposable package projections at the lifecycle completion,
         // before a following close/open request can reuse the same project path.
         self.retire_function_library_scope();
@@ -1854,11 +1863,17 @@ impl CellEditor {
                 }
             }
         }
-        self.editor_documents.sync(
+        let scene_observation = self.authoring_observations.spans(
+            cell_project::diagnostics::ProjectPerformanceStage::UiSceneBuild,
+            &self.project_controller,
+        );
+        self.editor_documents.sync_observed(
             &mut self.declarative,
             &mut self.project_controller,
             self.preview_error.is_some(),
+            self.authoring_observations.pending(),
         );
+        drop(scene_observation);
         self.sync_project_browser_thumbnails();
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
@@ -1875,6 +1890,10 @@ impl CellEditor {
             views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
             self.author_views = views;
         }
+        let inspector_observation = self.authoring_observations.spans(
+            cell_project::diagnostics::ProjectPerformanceStage::UiInspectorRefresh,
+            &self.project_controller,
+        );
         let ui_owner = self
             .project_controller
             .current_project_id()
@@ -1913,6 +1932,9 @@ impl CellEditor {
         self.blueprint_inspector_rows
             .sync(&mut self.declarative, &self.blueprint_views)
             .expect("Blueprint Inspector rows must reconcile");
+        drop(inspector_observation);
+        self.authoring_observations
+            .after_refresh(&self.project_controller, &self.editor_documents);
 
         let document = self
             .project_controller
@@ -4487,7 +4509,12 @@ impl EuiApplication for CellEditor {
         self.basic_edits.merge_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+        self.authoring_observations.update_complete();
         frame
+    }
+
+    fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
+        self.authoring_observations.observe_host_frame(stats);
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
@@ -5179,6 +5206,10 @@ impl EuiApplication for CellEditor {
         let mut mesh_changed = changed || frame.mesh_changed;
         let mut mesh = if changed {
             self.declarative.apply_bindings();
+            let _render_observation = self.authoring_observations.spans(
+                cell_project::diagnostics::ProjectPerformanceStage::UiRenderFrame,
+                &self.project_controller,
+            );
             self.declarative.runtime_mut().render(size)
         } else {
             frame.mesh.clone()

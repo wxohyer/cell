@@ -66,3 +66,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0031：函数库声明业务错误的显式调用点捕获](0031-library-business-error-capture.md)
 - [ADR-0032：共享应用运行层与独立发布运行包](0032-cell-player-and-runtime-package.md)
 - [ADR-0033：按需字体轮廓、统一 Shaping 与灰度字形图集](0033-demand-driven-font-shaping-and-raster.md)
+
+- [ADR-0034：大文档作者根、分块发布与受预算历史](0034-large-document-roots-and-chunk-storage.md)

@@ -94,9 +94,19 @@ impl Default for ProjectDocumentBytes {
 impl Deref for ProjectDocumentBytes {
     type Target = Vec<u8>;
     fn deref(&self) -> &Vec<u8> {
-        self.0
-            .bytes
-            .get_or_init(|| self.0.state.as_ref().expect("typed document body").encode())
+        self.0.bytes.get_or_init(|| {
+            let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+                crate::diagnostics::ProjectPerformanceStage::DocumentMaterialize,
+                None,
+            );
+            let bytes = self.0.state.as_ref().expect("typed document body").encode();
+            span.set_work(crate::diagnostics::ProjectPerformanceWork {
+                items: 1,
+                logical_bytes: bytes.len() as u64,
+                physical_bytes: 0,
+            });
+            bytes
+        })
     }
 }
 

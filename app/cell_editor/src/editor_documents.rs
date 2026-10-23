@@ -36,6 +36,8 @@ struct Record {
     surface: Surface,
     spatial: Option<crate::spatial_author_document::SpatialAuthorView>,
     blueprint_metadata_context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    /// Only stamped after the existing UI document installation actually returns.
+    ui_observation: Option<crate::authoring_diagnostics::Trace>,
 }
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 
@@ -183,11 +185,44 @@ impl EditorDocuments {
         self.scene_camera_inertia_active = false;
         self.active = None;
     }
+    #[cfg(test)]
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
         controller: &mut ProjectController,
         preview_blocked: bool,
+    ) {
+        self.sync_observed(ui, controller, preview_blocked, &[]);
+    }
+    pub(crate) fn observed_projection_ready(
+        &self,
+        trace: crate::authoring_diagnostics::Trace,
+        controller: &ProjectController,
+    ) -> bool {
+        let Some(record) = self.active.as_ref().and_then(|key| self.records.get(key)) else {
+            return false;
+        };
+        if self.project != Some(trace.project) || record.asset != trace.asset {
+            return false;
+        }
+        match trace.domain {
+            crate::authoring_diagnostics::Domain::Blueprint => {
+                record.blueprint_metadata_context.is_some()
+                    && record.blueprint_metadata_context == controller.blueprint_edit_context()
+            }
+            crate::authoring_diagnostics::Domain::Ui => {
+                matches!(&record.surface, Surface::Ui(document)
+                if document.views.surface() == ui_editor_frontend::author_view::UiAuthorSurface::Layout)
+                    && record.ui_observation == Some(trace)
+            }
+        }
+    }
+    pub(crate) fn sync_observed(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        preview_blocked: bool,
+        observations: &[crate::authoring_diagnostics::Trace],
     ) {
         #[cfg(feature = "pathtrace")]
         self.sync_trace_cpu_budget(controller);
@@ -410,6 +445,7 @@ impl EditorDocuments {
                             surface,
                             spatial,
                             blueprint_metadata_context: None,
+                            ui_observation: None,
                         },
                     );
                 }
@@ -565,6 +601,12 @@ impl EditorDocuments {
                                 snapshot.document_revision,
                                 font_receipt,
                             );
+                            record.ui_observation = observations.iter().copied().find(|trace| {
+                                trace.domain == crate::authoring_diagnostics::Domain::Ui
+                                    && trace.project == project
+                                    && trace.asset == record.asset
+                                    && trace.ready(controller)
+                            });
                             views.set_selections(
                                 controller.ui_selected_node(),
                                 controller.ui_selected_nodes().to_vec(),
@@ -655,6 +697,8 @@ impl EditorDocuments {
                             controller.blueprint_status(),
                         );
                         if record.blueprint_metadata_context != Some(context) {
+                            let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
+                                .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
                             let metadata = snapshot.author_definition.clone().and_then(|definition| {
                                 blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
                                     context, definition, blueprint::builtin_operation_specs(),
@@ -739,6 +783,8 @@ impl EditorDocuments {
                             document_revision: snapshot.document_revision,
                         };
                         if record.blueprint_metadata_context != Some(context) {
+                            let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
+                                .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
                             let metadata = snapshot.author_definition.clone().and_then(|definition| {
                                 blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
                                     context, definition, blueprint::builtin_operation_specs(),
@@ -807,6 +853,8 @@ impl EditorDocuments {
                         controller.blueprint_status(),
                     );
                     if record.blueprint_metadata_context != Some(context) {
+                        let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
+                            .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
                         // Definitions and object categories share this exact
                         // authorized owner read/receipt. Rendering's independent
                         // Scene resource snapshot may still be on an older author.

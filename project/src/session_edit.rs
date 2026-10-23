@@ -253,6 +253,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         verified_noop: bool,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::Accept,
+            Some(command.command_id),
+        );
         if let Some((previous, receipt, _)) = self.edit_receipts.get(&command.command_id) {
             return if previous == request {
                 receipt.clone()
@@ -470,7 +474,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         let recovery_seed =
             (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
+                let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+                    crate::diagnostics::ProjectPerformanceStage::HistorySeedCapture,
+                    Some(command.command_id),
+                );
                 let (undo, redo) = self.history.entries_for_backup();
+                span.set_work(crate::diagnostics::ProjectPerformanceWork {
+                    items: (undo.len() + redo.len()) as u64,
+                    ..Default::default()
+                });
                 (undo.to_vec(), redo.to_vec())
             });
         let mut nonundo_change = None;
@@ -1157,6 +1169,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         command: &ProjectCommandRequest,
     ) -> Result<Option<PreparedIncrementalEdit>, ProjectCommandError> {
+        use crate::diagnostics::{
+            ProjectPerformanceSpan, ProjectPerformanceStage, ProjectTypedAdmission,
+        };
+        let mut span = ProjectPerformanceSpan::start(
+            ProjectPerformanceStage::TypedAdmission,
+            Some(command.command_id),
+        );
         let ProjectCommand::ApplySemanticAction { asset, request } = &command.command else {
             return Ok(None);
         };
@@ -1170,15 +1189,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )?;
         let adapter = self.adapter_for(*asset)?;
         if !adapter.supports_incremental_action(request) {
+            span.set_typed_admission(ProjectTypedAdmission::UnsupportedAction);
             return Ok(None);
         }
         let Some(schema) = adapter.working_state_schema() else {
+            span.set_typed_admission(ProjectTypedAdmission::MissingSchema);
             return Ok(None);
         };
         let Some(copy) = self.state.working_copies.get(asset) else {
+            span.set_typed_admission(ProjectTypedAdmission::MissingWorkingCopy);
             return Ok(None);
         };
         if copy.domain != adapter.domain().as_str() {
+            span.set_typed_admission(ProjectTypedAdmission::DomainMismatch);
             return Ok(None);
         }
         if copy
@@ -1188,8 +1211,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         {
             // Cold initialization validates the existing body and its complete sources once.
             // The byte adapter remains the explicit fallback for unsupported document shapes.
+            let _cold = ProjectPerformanceSpan::start(
+                ProjectPerformanceStage::TypedColdOpen,
+                Some(command.command_id),
+            );
             let bytes = copy.bytes.as_ref().clone();
             let Some(state) = adapter.open_working_state(*asset, &bytes)? else {
+                span.set_typed_admission(ProjectTypedAdmission::UnsupportedDocument);
                 return Ok(None);
             };
             let descriptors = crate::domain_relations::resolve_action_sources(
@@ -1209,6 +1237,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             if adapter.validate_relations(*asset, &bytes, &descriptors)?
                 != crate::ProjectDomainRelationCheck::Complete
             {
+                span.set_typed_admission(ProjectTypedAdmission::IncompleteRelations);
                 return Ok(None);
             }
             self.state
@@ -1225,6 +1254,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             body.referenced_assets(),
         )?;
         let Some(applied) = body.prepare_action(*asset, copy.revision, request)? else {
+            span.set_typed_admission(ProjectTypedAdmission::UnsupportedTransition);
             return Ok(None);
         };
         if crate::domain::verified_noop_action(
@@ -1247,11 +1277,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .map(|reference| reference.asset),
             );
             self.authorize_change_set(&command.principal, &change, false)?;
+            span.set_typed_admission(ProjectTypedAdmission::VerifiedNoop);
             return Ok(Some(PreparedIncrementalEdit {
                 change,
                 no_op: true,
             }));
         }
+        span.set_typed_admission(ProjectTypedAdmission::Typed);
         let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
         let after = crate::session_recovery::RecoveryCopyMeta {
             domain: copy.domain.clone(),
@@ -1373,6 +1405,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(crate) fn freeze_recovery_batch(
         &self,
     ) -> Result<Option<RecoveryBatchSnapshot>, RecoveryLogError> {
+        let mut performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryFreeze,
+            None,
+        );
+        if let Some(frame) = self.recovery_pending.last() {
+            performance.set_recovery_cursor(ProjectEditCursor {
+                session: self.edit_session,
+                seq: frame.seq(),
+            });
+        }
         if self.recovery_disabled {
             return Err(RecoveryLogError::Unsupported);
         }
@@ -1396,6 +1438,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         prepared: PreparedRecoveryBatch,
     ) -> Result<u64, RecoveryLogError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryAck,
+            None,
+        )
+        .with_recovery_cursor(ProjectEditCursor {
+            session: prepared.log.header.session,
+            seq: prepared.through_seq,
+        });
         if self.recovery_disabled
             || !self.has_unpublished_edits()
             || self.recovery_synced_seq != prepared.from_synced_seq

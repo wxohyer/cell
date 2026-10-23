@@ -7,6 +7,7 @@ mod change_set;
 mod command;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
+pub mod diagnostics;
 mod diff;
 mod domain;
 mod working_document;

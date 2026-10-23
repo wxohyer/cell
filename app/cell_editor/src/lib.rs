@@ -17,6 +17,7 @@ mod application_runtime_rollback_tests;
 mod audio_device;
 mod audio_preview;
 pub mod author_run_service;
+pub mod authoring_diagnostics;
 pub mod automation;
 mod blueprint_navigation_view;
 mod builtin_function_libraries;

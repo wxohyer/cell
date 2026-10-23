@@ -1,5 +1,7 @@
 # Cell Editor
 
+大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
+
 “运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，
 通过统一 Input 配置触发已有 `run.project` 命令。
 

@@ -41,13 +41,25 @@ typed 工作态，核对 Adapter/schema/Domain、正文预算、领域关系、�
   迟到坏节点/位置不安装部分结果，整批只推进一次 EditSeq/Undo。
 - `interface_set` 名称与 `variable_set` 名称/同类型普通标量 default 使用成员 delta。
   完整不变的 kind、purity、visibility、ports 和关联引用保留快路径，声明表按 COW 更新。
+- `blueprint.property_set` 的 `blueprint.library_input`、`blueprint.library_parameter` 与
+  `blueprint.library_context` 已接入保留完整 LibraryCall 节点属性的有界 delta；所属定义与宿主
+  校验实际字段、类型和 context target。相同 override/context 可以通过领域严格证明返回 no-op。
+- `blueprint.library_error_mode` 使用完整节点及 presentation 前后像的有界 delta，保留或新增
+  错误/Flow Pin 的真实身份；所属声明与现存连接不满足条件、节点或 Diff 超预算时仍回退。
+  相同模式走同一领域校验后的 verified no-op，不新增历史、恢复帧或作者游标。
 
-动态 Pin/签名、Format Text 参数数、Print String 设置、结构性声明修改、Shared 源、增删节点、
+除上述 LibraryCall 错误模式的特定 delta 外，动态 Pin/签名、Format Text 参数数、Print String 设置、结构性声明修改、Shared 源、增删节点、
 连线等操作保留受控物化回退，不能宣称它们已增量优化。
 `blueprint.organize` 的 AutoArrange／Align／Distribute 在没有折叠组且纯 reducer 证明只有节点位置变化时，
 复用已有 `nodes_move` 增量协议；注释、分组、路由等其它组织变化继续完整回退。
+当前 `prepare_organization` 在产出 move delta 前仍克隆、覆盖并扫描当前图，不能由 delta 回执
+推导其准备成本已经只与实际移动节点数成正比。
 含 Plot 绑定的 UI 宿主只允许这类 presentation move，标量、接口或默认值修改仍完整回退。
 回退仍使用同一 WorkingCopy、Project History 和会话接受协议。
+
+逐操作、generic 属性字段族、正式 Adapter schema 集合与格式消费者边界见
+[大文档 P0 清单](../../docs/development/large-document-p0-inventory.md)。清单记录源码适用性，
+不替代对应阶段的 Native/Web、GUI 或性能验收。
 
 局部 Diff 包含节点及 Pin 的有界投影变化，并通过节点完整 SemanticRef 携带实际持久字段
 `behavior.node_title`、`behavior.node_enabled`、`behavior.node_property` 或

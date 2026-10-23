@@ -152,8 +152,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 if self.head().await?.as_ref() != Some(expected) {
                     return Err(conflict("Head changed during compaction"));
                 }
-                self.storage
-                    .write_atomic_async(&entry.path, &encoded, &context)
+                crate::diagnostics::write_atomic(&self.storage, &entry.path, &encoded, &context)
                     .await?;
                 // Verify the installed representation before continuing.
                 if self.object(hash).await? != logical {
@@ -766,13 +765,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 let bytes = self.target_after_bytes(target).await?;
                 self.verify_target(target).await?;
                 if self.target_current(target).await? != target.after {
-                    self.storage
-                        .write_atomic_async(
-                            &target.path,
-                            &bytes,
-                            &OperationContext::default().with_budget(len),
-                        )
-                        .await?;
+                    crate::diagnostics::write_atomic(
+                        &self.storage,
+                        &target.path,
+                        &bytes,
+                        &OperationContext::default().with_budget(len),
+                    )
+                    .await?;
                 }
             }
         }
@@ -825,6 +824,21 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             self.storage
                 .apply_batch_atomic_async(&mutations, &OperationContext::default())
                 .await?;
+            if crate::diagnostics::project_performance_enabled() {
+                let mut work = crate::diagnostics::ProjectPerformanceWork::default();
+                for mutation in &mutations {
+                    if let StorageMutation::Write { bytes, .. } = mutation {
+                        work.items += 1;
+                        work.physical_bytes =
+                            work.physical_bytes.saturating_add(bytes.len() as u64);
+                    }
+                }
+                crate::diagnostics::ProjectPerformanceSpan::record(
+                    crate::diagnostics::ProjectPerformanceStage::PhysicalWrite,
+                    None,
+                    work,
+                );
+            }
         } else {
             for (mutation, target) in mutations.iter().zip(
                 journal
@@ -1086,9 +1100,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             Some(_) => {}
             None => {
-                self.storage
-                    .write_atomic_async(&destination, &bytes, &OperationContext::default())
-                    .await?
+                crate::diagnostics::write_atomic(
+                    &self.storage,
+                    &destination,
+                    &bytes,
+                    &OperationContext::default(),
+                )
+                .await?
             }
         }
         self.storage.flush_async(StorageScheme::Project).await?;
@@ -1099,13 +1117,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(())
     }
     async fn write_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
-        self.storage
-            .write_atomic_async(
-                &journal_path(journal.after.commit_id)?,
-                &serde_json::to_vec(journal)?,
-                &OperationContext::default(),
-            )
-            .await?;
+        crate::diagnostics::write_atomic(
+            &self.storage,
+            &journal_path(journal.after.commit_id)?,
+            &serde_json::to_vec(journal)?,
+            &OperationContext::default(),
+        )
+        .await?;
         Ok(())
     }
     async fn optional(&self, path: &VirtualPath) -> Result<Option<Vec<u8>>, ProjectCommitError> {
@@ -1129,6 +1147,15 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         bytes: &[u8],
         context: &OperationContext,
     ) -> Result<BlobId, ProjectCommitError> {
+        crate::diagnostics::ProjectPerformanceSpan::record(
+            crate::diagnostics::ProjectPerformanceStage::ObjectStoreRequest,
+            None,
+            crate::diagnostics::ProjectPerformanceWork {
+                items: 1,
+                logical_bytes: bytes.len() as u64,
+                physical_bytes: 0,
+            },
+        );
         context.check(bytes.len() as u64)?;
         let hash = BlobId::for_bytes(bytes);
         let target = object_path(hash)?;
@@ -1144,9 +1171,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             Err(StorageError::NotFound(_)) => {
                 let encoded = crate::object_codec::encode(bytes)?;
-                self.storage
-                    .write_atomic_async(&target, &encoded, context)
-                    .await?;
+                crate::diagnostics::write_atomic(&self.storage, &target, &encoded, context).await?;
             }
             Err(error) => return Err(error.into()),
         }
@@ -1159,6 +1184,15 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         bytes: &[u8],
         context: &OperationContext,
     ) -> Result<BlobId, ProjectCommitError> {
+        crate::diagnostics::ProjectPerformanceSpan::record(
+            crate::diagnostics::ProjectPerformanceStage::ObjectStoreRequest,
+            None,
+            crate::diagnostics::ProjectPerformanceWork {
+                items: 1,
+                logical_bytes: bytes.len() as u64,
+                physical_bytes: 0,
+            },
+        );
         context.check(bytes.len() as u64)?;
         let hash = BlobId::for_bytes(bytes);
         self.store_immutable_at(resource_object_path(hash)?, bytes, context)
@@ -1183,9 +1217,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 }
             }
             Err(StorageError::NotFound(_)) => {
-                self.storage
-                    .write_atomic_async(&target, bytes, context)
-                    .await?;
+                crate::diagnostics::write_atomic(&self.storage, &target, bytes, context).await?;
             }
             Err(error) => return Err(error.into()),
         }
@@ -1237,9 +1269,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     async fn apply(&self, mutation: &StorageMutation) -> Result<(), ProjectCommitError> {
         match mutation {
             StorageMutation::Write { path, bytes } => {
-                self.storage
-                    .write_atomic_async(path, bytes, &OperationContext::default())
-                    .await?
+                crate::diagnostics::write_atomic(
+                    &self.storage,
+                    path,
+                    bytes,
+                    &OperationContext::default(),
+                )
+                .await?
             }
             StorageMutation::Remove { path } => match self.storage.remove_async(path).await {
                 Ok(()) | Err(StorageError::NotFound(_)) => {}

@@ -12,6 +12,7 @@ use db::ProjectId;
 use web_time::Instant;
 
 struct RecoveryEvent {
+    observation: Option<crate::authoring_diagnostics::BoundCapture>,
     through: u64,
     result: Result<u64, ProjectSessionPortError>,
 }
@@ -189,6 +190,20 @@ impl RecoveryProject {
     fn tick(&mut self, now_ms: u64) -> Option<String> {
         let mut warning = None;
         if let Some(receipt) = self.tasks.poll() {
+            if let Ok(event) = &receipt {
+                let mut observation = event.observation.as_ref().map(|capture| {
+                    capture.point(
+                        cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume,
+                        None,
+                    )
+                });
+                if let (Some(observation), Ok(synced)) = (&mut observation, &event.result) {
+                    observation.set_recovery_cursor(ProjectEditCursor {
+                        session: self.edit_session,
+                        seq: *synced,
+                    });
+                }
+            }
             self.retirement_retry = true;
             let pending = self.pending_through.take();
             match receipt {
@@ -197,11 +212,14 @@ impl RecoveryProject {
                 Ok(RecoveryEvent {
                     through,
                     result: Ok(synced),
+                    ..
                 }) if synced >= through => {
                     self.scheduler.recovery_synced(through, now_ms);
                     self.last_error = None;
                 }
-                Ok(RecoveryEvent { through, result }) => {
+                Ok(RecoveryEvent {
+                    through, result, ..
+                }) => {
                     self.scheduler.recovery_failed(through, now_ms);
                     warning = Some(result.err().map_or_else(
                         || "恢复日志确认序号小于冻结点".to_owned(),
@@ -231,10 +249,27 @@ impl RecoveryProject {
         }
         let through = self.scheduler.take_recovery_due(now_ms)?;
         let session = self.session.clone();
+        let epoch = self.edit_session;
+        let observation = crate::authoring_diagnostics::bind_capture();
         match self.tasks.dispatch(move || async move {
+            let mut flush_observation = observation.as_ref().map(|capture| {
+                capture.span(
+                    cell_project::diagnostics::ProjectPerformanceStage::UiRecoveryFlush,
+                    None,
+                )
+            });
+            let result = session.flush_session_recovery().await;
+            if let (Some(observation), Ok(synced)) = (&mut flush_observation, &result) {
+                // Use the actual returned prefix, which may exceed the scheduled ticket.
+                observation.set_recovery_cursor(ProjectEditCursor {
+                    session: epoch,
+                    seq: *synced,
+                });
+            }
             RecoveryEvent {
                 through,
-                result: session.flush_session_recovery().await,
+                result,
+                observation,
             }
         }) {
             Ok(ProjectTaskDispatch::Pending) => {

@@ -319,6 +319,8 @@ pub enum PreviewPixelsChange {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
+    /// P0 observer identity only; never participates in author state or input policy.
+    pub(crate) authoring_trace: Option<crate::authoring_diagnostics::Trace>,
     pub status: String,
     /// Resource-only progress does not invalidate the editor input or toolbar.
     pub scene_residency_only: bool,
@@ -371,6 +373,11 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    Observed {
+        trace: crate::authoring_diagnostics::Trace,
+        busy: cell_project::diagnostics::ProjectPerformanceSpan,
+        event: Box<ProjectTaskEvent>,
+    },
     #[cfg(not(target_arch = "wasm32"))]
     FileManagerRevealed {
         host_generation: u64,
@@ -592,6 +599,23 @@ enum ProjectTaskFailure {
     Session(ProjectSessionPortError),
     Store(ProjectStoreError),
     Internal(String),
+}
+
+impl ProjectTaskEvent {
+    fn observed(
+        self,
+        trace: Option<crate::authoring_diagnostics::Trace>,
+        busy: Option<cell_project::diagnostics::ProjectPerformanceSpan>,
+    ) -> Self {
+        match (trace, busy) {
+            (Some(trace), Some(busy)) => Self::Observed {
+                trace,
+                busy,
+                event: Box::new(self),
+            },
+            _ => self,
+        }
+    }
 }
 
 impl ProjectController {
@@ -3989,6 +4013,14 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::Observed { trace, busy, event } => {
+                drop(busy);
+                let _consume = trace
+                    .span(cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume);
+                let mut outcome = self.apply_task_event(*event);
+                outcome.authoring_trace = Some(trace);
+                outcome
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::FileManagerRevealed {
                 host_generation,
@@ -4916,11 +4948,21 @@ impl ProjectController {
                 .document_revision
                 .unwrap_or(cell_project::ProjectRevision::INITIAL);
             let source = session.clone();
+            let command_id = cell_id::SystemIdGenerator.generate();
+            let observation = crate::authoring_diagnostics::bind_capture();
             return Some(self.dispatch_session_save(
                 move || async move {
+                    let _autosave_observation = observation.map(|capture| {
+                        capture
+                            .span(
+                                cell_project::diagnostics::ProjectPerformanceStage::UiAutosave,
+                                Some(command_id),
+                            )
+                            .with_recovery_cursor(cursor)
+                    });
                     let result = source
                         .save_all_session_edits_with_history(
-                            cell_id::SystemIdGenerator.generate(),
+                            command_id,
                             "自动保存项目".into(),
                             revision,
                             cursor,
@@ -5568,3 +5610,7 @@ mod cli_author_admission_tests {
         assert!(controller.external_command_pending);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "project_controller/authoring_observation_tests.rs"]
+mod authoring_observation_tests;

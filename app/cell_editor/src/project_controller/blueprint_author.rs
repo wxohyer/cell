@@ -3696,8 +3696,36 @@ impl ProjectController {
         let label = label.to_owned();
         let projection = self.browser_projection.clone();
         self.blueprint_author.pending_edit = true;
+        let mut trace = crate::authoring_diagnostics::Trace::new(
+            crate::authoring_diagnostics::Domain::Blueprint,
+            key.0,
+            key.1,
+            self.application_session_generation(),
+            key.3,
+        )
+        .map(|trace| trace.command_metadata(&command));
+        let busy = trace.and_then(|trace| {
+            trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiBusyInterval)
+        });
+        if let Some(trace) = trace {
+            drop(
+                trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiCommandDispatch),
+            );
+        }
         let outcome = self.dispatch_task(
             move || async move {
+                if let Some(trace) = trace {
+                    drop(
+                        trace.point(
+                            cell_project::diagnostics::ProjectPerformanceStage::UiWorkerAccept,
+                        ),
+                    );
+                }
+                let _round_trip = trace.and_then(|trace| {
+                    trace.span(
+                        cell_project::diagnostics::ProjectPerformanceStage::UiCommandRoundTrip,
+                    )
+                });
                 #[cfg(target_arch = "wasm32")]
                 yield_blueprint_feedback_frame().await;
                 #[cfg(target_arch = "wasm32")]
@@ -3721,6 +3749,9 @@ impl ProjectController {
                     let prepared = session
                         .prepare_command(command, label.clone(), revision)
                         .await?;
+                    if let Some(trace) = &mut trace {
+                        trace.prepared(prepared.preview().command_id);
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     let prepared_at = Instant::now();
                     #[cfg(target_arch = "wasm32")]
@@ -3739,6 +3770,12 @@ impl ProjectController {
                     result
                 }
                 .await;
+                if let (Some(trace), Ok(result)) = (&mut trace, &result) {
+                    trace.command = Some(result.command_id);
+                    if result.status == cell_project::ProjectCommandStatus::Applied {
+                        trace.revision = Some(result.revision);
+                    }
+                }
                 let delivery = match &result {
                     Ok(result) if result.status == ProjectCommandStatus::Applied => {
                         if let Some((snapshot, property)) =
@@ -3798,6 +3835,7 @@ impl ProjectController {
                     result,
                     delivery: delivery.map(Box::new),
                 })
+                .observed(trace, busy)
             },
             "正在更新 Blueprint…".into(),
         );
@@ -3846,8 +3884,30 @@ impl ProjectController {
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
         self.blueprint_author.pending_edit = true;
+        let mut trace = crate::authoring_diagnostics::Trace::new(
+            crate::authoring_diagnostics::Domain::Blueprint,
+            key.0,
+            key.1,
+            self.application_session_generation(),
+            key.3,
+        )
+        .map(|trace| trace.command_metadata(&command));
+        let busy = trace.and_then(|trace| {
+            trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiBusyInterval)
+        });
+        if let Some(trace) = trace {
+            drop(
+                trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiCommandDispatch),
+            );
+        }
+        let command_id = cell_id::SystemIdGenerator.generate();
+        if let Some(trace) = &mut trace {
+            trace.link(command_id);
+        }
         let outcome = self.dispatch_task(
             move || async move {
+                if let Some(trace) = trace { drop(trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiWorkerAccept)); }
+                let _round_trip = trace.and_then(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiCommandRoundTrip));
                 let result = if guard.load(Ordering::Acquire) != generation {
                     Err(blueprint_failure(
                         ProjectSessionErrorCode::Cancelled,
@@ -3856,7 +3916,7 @@ impl ProjectController {
                 } else {
                     session
                         .accept_session_edit(
-                            cell_id::SystemIdGenerator.generate(),
+                            command_id,
                             command,
                             label.clone(),
                             ProjectRevision::new(key.2),
@@ -3864,6 +3924,13 @@ impl ProjectController {
                         )
                         .await
                 };
+                if let (Some(trace), Ok(result)) = (&mut trace, &result) {
+                    trace.command = Some(result.command_id);
+                    if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession {
+                        trace.revision = Some(ProjectRevision::new(key.2));
+                        trace.cursor = Some(result.to);
+                    }
+                }
                 let (delivery, incremental) = match &result {
                     Ok(accepted)
                         if accepted.status
@@ -3894,7 +3961,7 @@ impl ProjectController {
                     result,
                     delivery,
                     incremental,
-                })
+                }).observed(trace, busy)
             },
             "正在接受 Blueprint 编辑…".into(),
         );

@@ -1008,7 +1008,13 @@ fn apply_property(
         .map_err(adapter_error)?,
         key if key.starts_with("attribute.") => {
             let attribute = key.strip_prefix("attribute.").expect("checked prefix");
-            if crate::layout_document::bypass_attribute(attribute) {
+            let tag = document
+                .nodes
+                .get(&target)
+                .ok_or_else(|| invalid("target UI node is missing"))?
+                .tag
+                .as_str();
+            if crate::layout_document::bypass_attribute_for(tag, attribute) {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::Unsupported,
                     "reserved UI attribute: use discovered typed name/text/visible or ui.layout_set; attribute.style is unsupported, use ui.allowed_properties individual style fields",
@@ -1673,6 +1679,338 @@ mod tests {
         }
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
+    #[test]
+    fn text_input_size_and_functional_properties_use_atomic_author_commands() {
+        let (adapter, asset, mut doc, child) = fixture();
+        doc.nodes.get_mut(&child).unwrap().tag = "TextInput".into();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let set = |key: &str, value: &str| {
+            request(
+                asset,
+                child,
+                "ui.property_set",
+                vec![
+                    (
+                        "ui.property_name",
+                        SemanticValue::Text(format!("attribute.{key}")),
+                    ),
+                    ("ui.property_value", SemanticValue::Text(value.into())),
+                ],
+            )
+        };
+        let applied = adapter
+            .apply_action(asset, &bytes, 0, &set("size", "large"))
+            .unwrap();
+        let reopened = adapter.decode_layout(&applied.bytes).unwrap();
+        assert_eq!(
+            reopened.nodes[&child]
+                .attributes
+                .get("size")
+                .map(String::as_str),
+            Some("large")
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(adapter.validate_commit(&applied.bytes).is_ok());
+        for (key, value) in [
+            ("size", "100 20"),
+            ("size", "huge"),
+            ("max-length", "-1"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("allow-clear", "yes"),
+            ("width", "25"),
+            ("height", "25"),
+        ] {
+            assert!(
+                adapter
+                    .apply_action(asset, &bytes, 0, &set(key, value))
+                    .is_err(),
+                "{key}={value}"
+            );
+        }
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+        doc.nodes.get_mut(&child).unwrap().tag = "Button".into();
+        let button_bytes = adapter.encode_layout(&doc).unwrap();
+        assert!(
+            adapter
+                .apply_action(asset, &button_bytes, 0, &set("size", "large"))
+                .is_err(),
+            "other tags retain the established geometry-bypass policy"
+        );
+    }
+
+    #[test]
+    fn time_picker_properties_are_atomic_and_survive_encode_reopen() {
+        let (adapter, asset, mut doc, child) = fixture();
+        doc.nodes.get_mut(&child).unwrap().tag = "TimePicker".into();
+        let mut bytes = adapter.encode_layout(&doc).unwrap();
+        let set = |key: &str, value: &str| {
+            request(
+                asset,
+                child,
+                "ui.property_set",
+                vec![
+                    (
+                        "ui.property_name",
+                        SemanticValue::Text(format!("attribute.{key}")),
+                    ),
+                    ("ui.property_value", SemanticValue::Text(value.into())),
+                ],
+            )
+        };
+        for (key, value) in [
+            ("size", "large"),
+            ("variant", "filled"),
+            ("status", "warning"),
+            ("value", "13:30:56"),
+            ("format", "HH:mm"),
+            ("minute-step", "15"),
+            ("disabled-hours", "0,1,2"),
+            ("need-confirm", "true"),
+            ("input-read-only", "true"),
+            ("placement", "top-right"),
+        ] {
+            let applied = adapter
+                .apply_action(asset, &bytes, 0, &set(key, value))
+                .unwrap();
+            assert!(!applied.diff.changes.is_empty());
+            bytes = applied.bytes;
+            adapter.validate_commit(&bytes).unwrap();
+            let reopened = adapter.decode_layout(&bytes).unwrap();
+            assert_eq!(reopened.nodes[&child].attributes[key], value);
+        }
+        let saved = bytes.clone();
+        for (key, value) in [
+            ("size", "100 20"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("value", "1::2"),
+            ("value", "13:30:56:99"),
+            ("format", "garbage"),
+            ("need-confirm", "yes"),
+            ("hour-step", "25"),
+            ("minute-step", "0"),
+            ("second-step", "1.5"),
+            ("disabled-hours", "24"),
+            ("disabled-minutes", "-1"),
+            ("disabled-seconds", "60"),
+            ("placement", "middle"),
+            ("width", "25"),
+            ("height", "25"),
+        ] {
+            assert!(
+                adapter
+                    .apply_action(asset, &saved, 0, &set(key, value))
+                    .is_err(),
+                "{key}={value}"
+            );
+            assert_eq!(
+                adapter
+                    .encode_layout(&adapter.decode_layout(&saved).unwrap())
+                    .unwrap(),
+                saved
+            );
+        }
+        let reopened = adapter.decode_layout(&saved).unwrap();
+        assert_eq!(reopened.nodes[&child].attributes["value"], "13:30:56");
+        assert_eq!(reopened.nodes[&child].attributes["format"], "HH:mm");
+    }
+
+    #[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+    #[test]
+    fn time_picker_project_command_save_and_cold_reopen_preserve_author_properties() {
+        use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+        use cell_project::*;
+        use cell_storage::MemoryStorage;
+        use std::sync::Arc;
+        pollster::block_on(async {
+            let (adapter, asset, mut doc, child) = fixture();
+            doc.nodes.get_mut(&child).unwrap().tag = "TimePicker".into();
+            let bytes = adapter.encode_layout(&doc).unwrap();
+            let adapter = Arc::new(adapter);
+            let mut ids = SequenceIdGenerator::new(88_000_000);
+            let principal = PrincipalContext::new(ids.generate());
+            let mut catalog =
+                db::ResourceCatalog::new(ids.generate(), "TimePicker author acceptance");
+            let scope = db::project_scope(&catalog).unwrap();
+            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
+                catalog
+                    .policies
+                    .insert(PolicyRule::new(
+                        ids.generate(),
+                        SubjectSelector::Principal(principal.principal()),
+                        capability.parse().unwrap(),
+                        scope.clone(),
+                        Effect::Allow,
+                    ))
+                    .unwrap();
+            }
+            let now = chrono::Utc::now();
+            catalog.assets.insert(
+                asset,
+                db::AssetRecord {
+                    id: asset,
+                    kind: db::AssetKind::Custom("ui".into()),
+                    path: db::AssetPath::new("Documents/TimePicker.ui").unwrap(),
+                    display_name: "TimePicker".into(),
+                    tags: Default::default(),
+                    current_revision: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+            let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+            state.working_copies.insert(
+                asset,
+                ProjectWorkingCopy {
+                    domain: adapter.domain().to_string(),
+                    revision: 0,
+                    dirty: false,
+                    bytes: bytes.into(),
+                },
+            );
+            let mut session = ProjectResourceSession::create(
+                MemoryStorage::default(),
+                state,
+                ProjectAccessMode::Writable,
+                ids,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            session.register_domain_adapter(adapter.clone()).unwrap();
+            let edits = [
+                ("size", "large"),
+                ("variant", "underlined"),
+                ("status", "warning"),
+                ("value", "13:30:56"),
+                ("format", "HH:mm"),
+                ("minute-step", "15"),
+                ("disabled-hours", "0,1,2"),
+                ("placement", "top-right"),
+            ];
+            for (key, value) in edits {
+                let mut semantic = request(
+                    asset,
+                    child,
+                    "ui.property_set",
+                    vec![
+                        (
+                            "ui.property_name",
+                            SemanticValue::Text(format!("attribute.{key}")),
+                        ),
+                        ("ui.property_value", SemanticValue::Text(value.into())),
+                    ],
+                );
+                semantic.expected_revision = Some(session.state().working_copies[&asset].revision);
+                let request = ProjectSessionEditRequest {
+                    expected: session.edit_cursor(),
+                    command: ProjectCommandRequest {
+                        command_id: cell_id::SystemIdGenerator.generate(),
+                        expected_revision: session.revision(),
+                        principal: principal.clone(),
+                        label: "修改 TimePicker 作者属性".into(),
+                        merge_key: None,
+                        dry_run: false,
+                        command: ProjectCommand::ApplySemanticAction {
+                            asset,
+                            request: semantic,
+                        },
+                    },
+                };
+                let before = session.edit_cursor();
+                let result = session.accept_in_session(&request).await;
+                assert_eq!(
+                    result.status,
+                    ProjectSessionEditStatus::AcceptedInSession,
+                    "{:?}",
+                    result.diagnostics
+                );
+                assert_eq!(session.edit_cursor().seq, before.seq + 1);
+            }
+            let accepted = session.state().working_copies[&asset]
+                .bytes
+                .as_ref()
+                .clone();
+            let cursor = session.edit_cursor();
+            let revision = session.revision();
+            let mut semantic = request(
+                asset,
+                child,
+                "ui.property_set",
+                vec![
+                    (
+                        "ui.property_name",
+                        SemanticValue::Text("attribute.minute-step".into()),
+                    ),
+                    ("ui.property_value", SemanticValue::Text("0".into())),
+                ],
+            );
+            semantic.expected_revision = Some(session.state().working_copies[&asset].revision);
+            let invalid = ProjectSessionEditRequest {
+                expected: cursor,
+                command: ProjectCommandRequest {
+                    command_id: cell_id::SystemIdGenerator.generate(),
+                    expected_revision: revision,
+                    principal: principal.clone(),
+                    label: "非法 TimePicker candidate".into(),
+                    merge_key: None,
+                    dry_run: false,
+                    command: ProjectCommand::ApplySemanticAction {
+                        asset,
+                        request: semantic,
+                    },
+                },
+            };
+            let rejected = session.accept_in_session(&invalid).await;
+            assert_ne!(rejected.status, ProjectSessionEditStatus::AcceptedInSession);
+            assert_eq!(session.edit_cursor(), cursor);
+            assert_eq!(session.revision(), revision);
+            assert_eq!(
+                session.state().working_copies[&asset].bytes.as_ref(),
+                &accepted
+            );
+            let save = ProjectCommandRequest {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                expected_revision: session.revision(),
+                principal: principal.clone(),
+                label: "保存 TimePicker".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::SaveAll,
+            };
+            let saved = session
+                .save_all_in_session(&save, session.edit_cursor())
+                .await;
+            assert_eq!(
+                saved.command.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                saved.command.diagnostics
+            );
+            let mut reopened = ProjectResourceSession::open(
+                session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(89_000_000),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            reopened.register_domain_adapter(adapter.clone()).unwrap();
+            let copy = &reopened.state().working_copies[&asset];
+            assert!(!copy.dirty);
+            assert_eq!(copy.bytes.as_ref(), &accepted);
+            let document = adapter.decode_layout(&copy.bytes).unwrap();
+            for (key, value) in edits {
+                assert_eq!(document.nodes[&child].attributes[key], value);
+            }
+            assert_eq!(
+                document.nodes.keys().collect::<Vec<_>>(),
+                doc.nodes.keys().collect::<Vec<_>>()
+            );
+        });
+    }
+
     #[test]
     fn copies_remap_identity_and_preserve_internal_slots() {
         let (adapter, asset, doc, _) = fixture();

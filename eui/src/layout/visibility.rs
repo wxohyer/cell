@@ -134,6 +134,23 @@ impl Widget for Visibility {
             child.mark_clean();
         }
     }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.child.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index != 0 || !self.state.is_visible() {
+            return None;
+        }
+        self.child.as_deref()
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index != 0 || !self.state.is_visible() {
+            return None;
+        }
+        self.child
+            .as_mut()
+            .map(|child| child.as_mut() as &mut dyn Widget)
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if self.state.is_visible()
             && let Some(child) = &self.child
@@ -169,6 +186,38 @@ impl Widget for Visibility {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_single_slot_keeps_identity_without_exposing_hidden_child() {
+        let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+        assert_eq!(wrapper.bounded_semantics_child_count(), Some(0));
+        assert!(wrapper.bounded_semantics_child(0).is_none());
+        let child = crate::InputNumber::new();
+        let id = child.id();
+        wrapper.set_child(Box::new(child));
+        for state in [
+            WidgetVisibility::Visible,
+            WidgetVisibility::Hidden,
+            WidgetVisibility::Collapsed,
+            WidgetVisibility::Visible,
+        ] {
+            wrapper.set_visibility(state);
+            assert_eq!(wrapper.bounded_semantics_child_count(), Some(1));
+            assert_eq!(
+                wrapper.bounded_semantics_child(0).map(Widget::id),
+                state.is_visible().then_some(id)
+            );
+            assert_eq!(
+                wrapper.bounded_semantics_child_mut(0).map(|w| w.id()),
+                state.is_visible().then_some(id)
+            );
+            assert!(wrapper.bounded_semantics_child(1).is_none());
+            assert!(wrapper.bounded_semantics_child_mut(usize::MAX).is_none());
+            let mut retained = None;
+            wrapper.visit_all_children(&mut |w| retained = Some(w.id()));
+            assert_eq!(retained, Some(id));
+        }
+    }
 
     #[test]
     fn hidden_retainer_updates_survive_unpainted_frames_and_show_fresh_mesh() {

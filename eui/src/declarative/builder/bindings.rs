@@ -59,21 +59,29 @@ pub(super) fn time_picker_binding_value_from_action(
     property: BindingProperty,
     action: &crate::widgets::UiAction,
 ) -> Option<UiValue> {
-    if let (
-        BindingProperty::Text,
-        crate::widgets::UiActionKind::ValueChanged,
-        crate::widgets::UiActionValue::Time {
-            hour,
-            minute,
-            second,
-        },
-    ) = (property, action.kind, &action.value)
-    {
-        let value = TimeValue::from_hms(*hour, *minute, *second)?;
-        let picker = widget.as_any().downcast_ref::<TimePicker>()?;
-        return Some(UiValue::Text(picker.format_value_for_binding(value)));
+    use crate::widgets::{UiActionKind, UiActionValue};
+    if property != BindingProperty::Text {
+        return None;
     }
-    standard_binding_value_from_action(widget, property, action)
+    let picker = widget.as_any().downcast_ref::<TimePicker>()?;
+    match (action.kind, &action.value) {
+        (
+            UiActionKind::ValueChanged,
+            UiActionValue::Time {
+                hour,
+                minute,
+                second,
+            },
+        ) => {
+            let value = TimeValue::from_hms(*hour, *minute, *second)?;
+            Some(UiValue::Text(picker.format_value_for_binding(value)))
+        }
+        (UiActionKind::ValueChanged, UiActionValue::None) | (UiActionKind::Cleared, _) => {
+            Some(UiValue::Text(String::new()))
+        }
+        // TextInput's local edit/submit actions are not TimePicker confirmations.
+        _ => None,
+    }
 }
 
 pub(super) fn date_picker_binding_value_from_action(
@@ -320,7 +328,15 @@ pub(super) fn apply_time_picker_binding(
     let Some(widget) = widget.as_any_mut().downcast_mut::<TimePicker>() else {
         return false;
     };
-    let value = TimeValue::parse(&value.display_text());
+    let text = value.display_text();
+    let value = if text.is_empty() {
+        None
+    } else {
+        let Some(value) = widget.parse_value_for_binding(&text) else {
+            return false;
+        };
+        Some(value)
+    };
     if widget.value() == value {
         return false;
     }
@@ -739,4 +755,47 @@ pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
 
 pub(super) fn segmented_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
+}
+
+#[cfg(test)]
+mod text_input_tests {
+    use super::*;
+
+    #[test]
+    fn controlled_echo_preserves_selection_and_clipboard_revision() {
+        let mut input = TextInput::new();
+        input.set_text("A🔥中");
+        input.set_max_length(Some(1));
+        input
+            .perform_semantics_action(
+                input.id(),
+                &crate::SemanticsAction::SetTextSelection {
+                    anchor: 1,
+                    focus: 5,
+                },
+            )
+            .unwrap();
+        let before = input.clipboard_snapshot().unwrap();
+        assert!(!apply_text_input_binding(
+            &mut input,
+            BindingProperty::Text,
+            &UiValue::Text("A🔥中".into())
+        ));
+        assert_eq!(input.selection_range(), Some(1..5));
+        assert_eq!(
+            input.clipboard_snapshot().unwrap().edit_revision,
+            before.edit_revision
+        );
+        assert!(apply_text_input_binding(
+            &mut input,
+            BindingProperty::Text,
+            &UiValue::Text("宿主完整值超过上限🔥".into())
+        ));
+        assert_eq!(input.text(), "宿主完整值超过上限🔥");
+        assert!(input.selection_range().is_none());
+        assert_ne!(
+            input.clipboard_snapshot().unwrap().edit_revision,
+            before.edit_revision
+        );
+    }
 }

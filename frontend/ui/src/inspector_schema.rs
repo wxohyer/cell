@@ -498,7 +498,7 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
         AttributeDefinition {
             key: "placeholder",
             label: "占位文字",
-            tags: &["TextInput"],
+            tags: &["TextInput", "TimePicker"],
             choices: &[],
             default: "",
             text: true,
@@ -514,7 +514,7 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
         AttributeDefinition {
             key: "disabled",
             label: "禁用",
-            tags: &["TextInput"],
+            tags: &["TextInput", "TimePicker"],
             choices: &[("false", "否"), ("true", "是")],
             default: "false",
             text: false,
@@ -576,49 +576,150 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
             text: false,
         },
     ];
+    for (key, label, choices, default) in [
+        (
+            "size",
+            "时间框尺寸",
+            &[("small", "小 24"), ("medium", "中 32"), ("large", "大 40")][..],
+            "medium",
+        ),
+        (
+            "variant",
+            "时间框形态",
+            &[
+                ("outlined", "描边"),
+                ("filled", "填充"),
+                ("borderless", "无边框"),
+                ("underlined", "下划线"),
+            ][..],
+            "outlined",
+        ),
+        (
+            "status",
+            "时间框状态",
+            &[("none", "正常"), ("error", "错误"), ("warning", "警告")][..],
+            "none",
+        ),
+        (
+            "placement",
+            "面板方位",
+            &[
+                ("bottom-left", "左下"),
+                ("bottom-right", "右下"),
+                ("top-left", "左上"),
+                ("top-right", "右上"),
+            ][..],
+            "bottom-left",
+        ),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["TimePicker"],
+            choices,
+            default,
+            text: false,
+        });
+    }
+    for (key, label, default) in [
+        ("use-12-hours", "十二小时制", "false"),
+        ("allow-clear", "允许清除", "true"),
+        ("show-now", "显示此刻", "true"),
+        ("need-confirm", "需要确认", "true"),
+        ("open", "展开面板", "false"),
+        ("input-read-only", "只读时间输入", "false"),
+        ("change-on-scroll", "滚动选择", "false"),
+        ("hide-disabled-options", "隐藏禁用项", "false"),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["TimePicker"],
+            choices: &[("false", "否"), ("true", "是")],
+            default,
+            text: false,
+        });
+    }
+    for (key, label, default) in [
+        ("value", "时间值", ""),
+        ("format", "显示格式", "HH:mm:ss"),
+        ("hour-step", "小时步长", "1"),
+        ("minute-step", "分钟步长", "1"),
+        ("second-step", "秒钟步长", "1"),
+        ("disabled-hours", "禁用小时", ""),
+        ("disabled-minutes", "禁用分钟", ""),
+        ("disabled-seconds", "禁用秒钟", ""),
+        ("prefix", "前缀文字", ""),
+        ("prefix-icon", "前缀图标", ""),
+        ("suffix-icon", "后缀图标", ""),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["TimePicker"],
+            choices: &[],
+            default,
+            text: true,
+        });
+    }
     for (key, label, tags) in [
         (
             "font-size",
             "字号",
-            &["Label", "Button", "TextInput", "MathFormula"][..],
+            &["Label", "Button", "TextInput", "TimePicker", "MathFormula"][..],
         ),
         ("font-family", "字体族", &["Label", "MathFormula"][..]),
         (
             "color",
             "文字颜色",
-            &["Label", "Button", "TextInput", "MathFormula"][..],
+            &["Label", "Button", "TextInput", "TimePicker", "MathFormula"][..],
         ),
         (
             "background",
             "背景",
-            &["Label", "Button", "TextInput", "Frame", "ScrollView"][..],
+            &[
+                "Label",
+                "Button",
+                "TextInput",
+                "TimePicker",
+                "Frame",
+                "ScrollView",
+            ][..],
         ),
         (
             "border-color",
             "边框颜色",
-            &["Label", "Button", "TextInput", "Frame"][..],
+            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
         ),
         (
             "border-width",
             "边框厚度",
-            &["Label", "Button", "TextInput", "Frame"][..],
+            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
         ),
         (
             "corner-radius",
             "圆角",
-            &["Button", "TextInput", "Frame"][..],
+            &["Button", "TextInput", "TimePicker", "Frame"][..],
         ),
         (
             "padding",
             "内容边距",
-            &["Label", "Button", "TextInput", "Frame"][..],
+            &["Label", "Button", "TextInput", "TimePicker", "Frame"][..],
         ),
         ("hover-background", "悬停背景", &["Button"][..]),
         ("hover-color", "悬停文字", &["Button"][..]),
         ("focus-background", "聚焦背景", &["Button"][..]),
         ("pressed-background", "按下背景", &["Button"][..]),
-        ("focus-border-color", "聚焦边框", &["TextInput"][..]),
-        ("placeholder-color", "占位颜色", &["TextInput"][..]),
+        (
+            "focus-border-color",
+            "聚焦边框",
+            &["TextInput", "TimePicker"][..],
+        ),
+        (
+            "placeholder-color",
+            "占位颜色",
+            &["TextInput", "TimePicker"][..],
+        ),
         ("background-hover", "悬停背景", &["TextInput"][..]),
         ("background-focus", "聚焦背景", &["TextInput"][..]),
         ("background-disabled", "禁用背景", &["TextInput"][..]),
@@ -863,6 +964,47 @@ mod tests {
 
     use super::*;
     use ui_editor::layout_document::{ChildLink, StoredAlign, StoredItemLayout, UiLayoutNode};
+
+    #[test]
+    fn time_picker_inspector_uses_registered_functional_and_enum_fields() {
+        let registry = eui::WidgetFactoryRegistry::new();
+        let document = LayoutDocument::new("TimePicker Inspector", UiLayoutNode::new("TimePicker"));
+        let rows = project_inspector_fields(&document, Some(document.root), &[document.root], true);
+        for key in [
+            "size",
+            "variant",
+            "status",
+            "placement",
+            "value",
+            "format",
+            "minute-step",
+            "disabled-hours",
+            "need-confirm",
+            "input-read-only",
+            "change-on-scroll",
+            "hide-disabled-options",
+            "prefix-icon",
+        ] {
+            assert!(
+                attribute_is_supported(&registry, "TimePicker", key),
+                "{key}"
+            );
+            assert!(
+                rows.iter().any(|row| row.key == format!("attribute.{key}")),
+                "missing Inspector {key}"
+            );
+        }
+        assert_eq!(
+            rows.iter()
+                .map(|row| &row.key)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            rows.len()
+        );
+        for key in ["width", "height", "min", "max"] {
+            assert!(!attribute_is_supported(&registry, "TimePicker", key));
+        }
+    }
 
     #[test]
     fn root_has_no_slot_and_child_field_keys_are_unique() {

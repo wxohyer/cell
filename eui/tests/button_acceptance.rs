@@ -1,7 +1,7 @@
 //! Button activation acceptance through the same UiRuntime path as physical input.
 use eui::*;
 use input::{UiInputCollector, UiInputKey};
-use math::Vec2;
+use math::{CornerRadii, Vec2};
 const SIZE: Vec2 = Vec2::new(360., 120.);
 fn setup() -> (UiRuntime, WidgetId) {
     let button = Button::new("Execute");
@@ -185,6 +185,42 @@ fn shape_block_and_tiny_available_size_obey_geometry_constraints() {
     button.layout(Vec2::ZERO, Vec2::new(280., 40.));
     assert_eq!(button.bounds().size(), Vec2::new(280., 40.));
 }
+
+#[test]
+fn public_set_size_reapplies_the_preset_even_when_size_metadata_matches() {
+    for (size, height, horizontal_padding, font_size, corner_radius) in [
+        (ButtonSize::Small, 24., 7., 14., 4.),
+        (ButtonSize::Medium, 32., 15., 14., 6.),
+        (ButtonSize::Large, 40., 15., 16., 8.),
+    ] {
+        let mut button = Button::new("Preset");
+        button.set_size(size);
+        // Taking ownership and overriding geometry does not change size metadata.
+        let style = button.style_mut();
+        style.font_size = 29.;
+        style.padding = Vec2::new(21., 9.);
+        style.min_size = Vec2::new(170., 60.);
+        style.corner_radii = CornerRadii::same(17.);
+        style.normal.text_color = math::Color32::from_rgb(0x12, 0x34, 0x56);
+        let visual = style.normal;
+        button.mark_clean();
+        button.set_size(size);
+        assert_eq!(button.size(), size);
+        assert_eq!(button.style().min_size, Vec2::splat(height));
+        assert_eq!(button.style().padding, Vec2::new(horizontal_padding, 0.));
+        assert_eq!(button.style().font_size, font_size);
+        assert_eq!(
+            button.style().corner_radii,
+            CornerRadii::same(corner_radius)
+        );
+        assert_eq!(button.style().normal, visual);
+        assert_eq!(button.invalidation(), WidgetInvalidation::Layout);
+        button.mark_clean();
+        button.set_size(size);
+        assert_eq!(button.invalidation(), WidgetInvalidation::Clean);
+    }
+}
+
 #[test]
 fn declarative_small_size_survives_theme_reapplication() {
     use std::collections::BTreeMap;
@@ -243,6 +279,13 @@ fn declarative_explicit_geometry_overrides_the_size_preset_across_themes() {
     use std::collections::BTreeMap;
     let mut ui=DeclarativeUi::new_with_theme(r#"<Button id="button" size="small" width="120" padding="20, 10" font-size="18">Wide</Button>"#,"",&WidgetFactoryRegistry::new(),BTreeMap::new(),Theme::light(),FontAtlas::default()).unwrap();
     let id = ui.output().id("button").unwrap();
+    ui.runtime_mut().focus_widget(id);
+    ui.runtime_mut().update(SIZE);
+    let bounds = ui
+        .runtime()
+        .scene()
+        .with_widget(id, |w| w.bounds())
+        .unwrap();
     for theme in [Theme::light(), Theme::dark()] {
         ui.set_theme(theme).unwrap();
         ui.runtime()
@@ -252,6 +295,15 @@ fn declarative_explicit_geometry_overrides_the_size_preset_across_themes() {
                 assert_eq!(b.style().min_size.x, 120.);
                 assert_eq!(b.style().font_size, 18.);
                 assert_eq!(b.style().padding, Vec2::new(10., 20.));
+            })
+            .unwrap();
+        ui.runtime_mut().update(SIZE);
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+        ui.runtime()
+            .scene()
+            .with_widget(id, |w| {
+                assert_eq!(w.bounds(), bounds);
+                assert!(w.as_any().downcast_ref::<Button>().unwrap().is_focused());
             })
             .unwrap();
     }

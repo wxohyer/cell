@@ -3,6 +3,10 @@
 本页收集与字体后端本身无关的问题。按用户 2026-10-23 的范围要求，本轮不扩大修复，
 不把未完成的通用控件改动混入字体阶段提交。
 
+2026-10-23 合并后的源码复核、重点排序与旧代码清理范围见
+[重点收尾实施计划（已批准）](font-memory-followups-closeout-plan.md)。
+用户已批准编码及计划列出的旧代码清理；各项修复状态以[实施记录](font-memory-followups-closeout-progress.md)为准。
+
 ## Inspector 的有界结构查询
 
 实际 Native 诊断已确认：`with_widget_bounded` 查询 Cube 长度控件返回
@@ -25,8 +29,10 @@ Saved PR6、原 fresh cursor0、fully published；全程 CG0、字体注入0，�
 未格式化、未编译、未测试、未审查，也未接入 QA。正式源码、字体候选及已测二进制均未覆盖，
 不得把它当作可合入补丁或已修复结果。
 
-当前字体故障验收使用具体 Native 控件的最新 AX/窗口图像与实际输入轨迹核对目标，
-保留原字体故障、Draft、Input、Project Command 和作者状态保护规则；不声称上述通用查询已恢复。
+原字体故障验收使用具体 Native 控件的 AX/窗口图像与实际输入轨迹核对目标，
+原记录保留，不回写为通用查询通过。后续 C3 已补齐实际 Cube 字段包装链的有界访问、
+逐项正文裁剪和 InputNumber 只读语义；集成回归及本次 Native 观察/正常重开已通过。
+Web 通过正式新建 QA 项目完成字段观察与重开，目录导入和完整 Session 查询仍有明确限制；平台结论分列，见[收尾实施记录](font-memory-followups-closeout-progress.md#c3inspector-有界观察)。
 
 ## 公开探针报告保留与内存观测
 
@@ -36,6 +42,10 @@ Saved PR6、原 fresh cursor0、fully published；全程 CG0、字体注入0，�
 不修改已冻结CLI工作负载来重写本轮通过，不把控制组结果覆盖原失败，也不将物理差额
 未经分配归因全部归为字体缓存。详见
 [资源对照](evidence/font-memory-f3-2026-10-23/coordinate-owner-resources-r1.json)。
+
+后续 C4 已删除历史报告 Value 累积与最终整份复制，改为逐 stage spool 和有界回读，
+同时移除恒零旧诊断生产接口。原失败报告保留，最终集成十轮实测独立归档；
+验收状态见[收尾实施记录](font-memory-followups-closeout-progress.md#c4流式报告与旧诊断接口清理)。
 
 ## 自动化窗口与选中态观察限制
 
@@ -62,7 +72,9 @@ PR5/cursor0/fullyPublished、无pending；没有发作者编辑／Save／Run后�
 Player两项 `pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces` 与
 `two_curve_parameter_generation_replaces_old_geometry_together_without_advancing_runtime_in_pump`
 分别在 `plot_tests.rs:541`／`:319` 的Sampling空点断言失败；旧Fontdue e312控制同样复现，
-本轮保留失败而未改政策或测试期望。原控制回执位于任务生成物
+字体迁移阶段保留失败而未改政策或测试期望。后续 C2 已按现行 last-valid 合同修正这两项旧预期，
+并加强完整分段/参数冻结/错误清理回归，见[收尾实施记录](font-memory-followups-closeout-progress.md#c2plot-合同回归)。
+原控制回执位于任务生成物
 `f2/player-plot-e312-control-receipt.json`，详细结果见[实施记录](font-memory-refactor-progress.md)。
 
 ## main 合并回归中的 Button 主题失效级别
@@ -77,3 +89,6 @@ Player两项 `pending_author_handler_blocks_parameter_freeze_until_its_queue_qui
 完整 EUI `--no-fail-fast` 回归为 1054 通过、1 失败、9 忽略，唯一失败即此项。
 按字体优先范围留待独立控件任务处理。原日志与独立审查保留在任务生成目录
 `merge-main-2026-10-23/eui-all-tests-r4b.log` 和 `fixture-audit-r4.md`。
+
+C1 已在独立收尾分支修复上述 Button 最终样式应用问题，完整 EUI 回归恢复通过。
+具体提交阶段、Native/Web 观察与保留限制见[收尾实施记录](font-memory-followups-closeout-progress.md#c1最终样式一次应用)。

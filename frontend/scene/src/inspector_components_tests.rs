@@ -1286,3 +1286,363 @@ fn audio_source_inspector_sync_uses_label_status_widget_without_panicking() {
             .is_some()
     );
 }
+
+fn cube_bounded_inspector_fixture() -> Fixture {
+    let mut f = fixture(true);
+    for component in f.components {
+        f.snapshot
+            .scene
+            .components
+            .get_mut(&component)
+            .unwrap()
+            .kind = cell_3d::parametric::ParametricMeshKind::Cube
+            .default_mesh()
+            .into_component();
+    }
+    mount_cube_bounded_inspector(f)
+}
+
+fn mount_cube_bounded_inspector(mut f: Fixture) -> Fixture {
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    eui_components::register_declarative_factories(&mut factories).unwrap();
+    // Same production owner/secondary host/hidden-tab chain, with the actual
+    // Scene Inspector template and dynamically mounted component template.
+    let xml = format!(
+        r#"<ApplicationLayerHost><Content>
+      <Workbench primary-visible="false" secondary-visible="true" panel-visible="false" secondary-size="300">
+      <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
+      <EditorArea><Label text="Scene viewport"/></EditorArea>
+      <SecondarySideBar><SideBarHost selected-key="properties"><SideBarPage key="properties" title="属性">
+      <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="scene">
+      <Tab key="other" title="Other"><Label text="Other"/></Tab>{}
+      </TabView></SideBarPage></SideBarHost></SecondarySideBar>
+      <PanelRegion><Label text="Panel"/></PanelRegion></Workbench>
+      </Content></ApplicationLayerHost>"#,
+        crate::INSPECTOR_TEMPLATE
+    );
+    let style = format!(
+        "{}\n.ce-side-page {{padding:0;}}\n.ce-side-content {{padding:10 12;spacing:8;}}",
+        crate::INSPECTOR_STYLES
+    );
+    f.ui = DeclarativeUi::new_with_theme(
+        &xml,
+        &style,
+        &factories,
+        Default::default(),
+        Theme::dark(),
+        FontAtlas::default(),
+    )
+    .unwrap();
+    f.groups = ComponentInspectors::new(f.ui.output()).unwrap();
+    sync(&mut f);
+    f.ui.runtime_mut().update(math::Vec2::new(1200., 500.));
+    f
+}
+
+#[test]
+fn bounded_cube_inspector_leaf_uses_real_shell_templates_identity_scroll_and_visibility() {
+    use eui::{SemanticsSnapshotError as Error, Widget};
+    let mut f = cube_bounded_inspector_fixture();
+    let size = math::Vec2::new(1200., 500.);
+    let author = serde_json::to_vec(&f.snapshot.scene).unwrap();
+    let version = (
+        f.snapshot.project,
+        f.snapshot.scene_asset,
+        f.snapshot.project_revision,
+        f.snapshot.author_revision,
+        f.snapshot.author_dirty,
+    );
+    let focused = f.ui.runtime().scene().focused_widget();
+    let numbers = f
+        .components
+        .map(|component| control(&f, component, "scene-geometry-length"));
+    for component in f.components {
+        assert!(f.groups.views.keys().any(|key| key.targets
+            == vec![(
+                f.snapshot.project,
+                f.snapshot.scene_asset,
+                f.entity,
+                component
+            )]));
+    }
+    assert_ne!(numbers[0], numbers[1]);
+    let scroll = f.ui.output().id("scene-inspector-scroll").unwrap();
+    for number in numbers {
+        let scene = f.ui.runtime().scene();
+        let initial = scene
+            .semantics_subtree_bounded(number, Default::default())
+            .unwrap();
+        assert_eq!(
+            initial.nodes.len(),
+            1,
+            "do not request semantics from unsupported siblings"
+        );
+        assert_eq!(initial.nodes[0].id, number);
+        assert_eq!(initial.nodes[0].owner, number);
+        assert_eq!(initial.nodes[0].semantics.value.as_deref(), Some("2"));
+        let retained = scene
+            .with_widget_bounded(number, Default::default(), |widget| {
+                assert!(widget.as_any().is::<eui::InputNumber>());
+                widget.bounds()
+            })
+            .unwrap();
+        let (viewport, offset) = scene
+            .with_widget(scroll, |w| {
+                let scroll = w
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap();
+                (scroll.viewport_rect(), scroll.scroll_offset())
+            })
+            .unwrap();
+        assert_eq!(initial.nodes[0].bounds.min, retained.min - offset);
+        let desired_y = offset.y + initial.nodes[0].bounds.min.y - viewport.min.y - 20.;
+        f.ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(scroll, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .set_scroll_offset(math::Vec2::new(0., desired_y.max(0.)));
+            });
+        let frame = f.ui.runtime_mut().update(size);
+        assert!(
+            frame.actions.is_empty(),
+            "observation/scroll must not emit author edits"
+        );
+        let snapshot =
+            f.ui.runtime()
+                .scene()
+                .semantics_subtree_bounded(number, Default::default())
+                .unwrap();
+        let leaf = &snapshot.nodes[0];
+        let visible = leaf.clip.unwrap();
+        assert!(visible.min.x >= viewport.min.x && visible.max.x <= viewport.max.x);
+        assert!(visible.min.y >= viewport.min.y && visible.max.y <= viewport.max.y);
+        let min = math::Vec2::new(
+            leaf.bounds.min.x.max(visible.min.x),
+            leaf.bounds.min.y.max(visible.min.y),
+        );
+        let max = math::Vec2::new(
+            leaf.bounds.max.x.min(visible.max.x),
+            leaf.bounds.max.y.min(visible.max.y),
+        );
+        assert!(max.x > min.x && max.y > min.y);
+        assert_eq!(
+            f.ui.runtime().scene().hit_test_widget((min + max) * 0.5),
+            Some(number)
+        );
+    }
+    assert_eq!(f.ui.runtime().scene().focused_widget(), focused);
+    assert_eq!(serde_json::to_vec(&f.snapshot.scene).unwrap(), author);
+    assert_eq!(
+        (
+            f.snapshot.project,
+            f.snapshot.scene_asset,
+            f.snapshot.project_revision,
+            f.snapshot.author_revision,
+            f.snapshot.author_dirty
+        ),
+        version
+    );
+    let number = numbers[0];
+    let visibility_ids = {
+        let outputs = f.groups.outputs_mut();
+        let output = outputs
+            .into_iter()
+            .find(|out| out.id("scene-geometry-length") == Some(number))
+            .unwrap();
+        ["scene-component-parametric", "scene-geometry-length-row"]
+            .map(|name| output.id(name).unwrap())
+    };
+    for wrapper in visibility_ids {
+        for state in [
+            eui::WidgetVisibility::Hidden,
+            eui::WidgetVisibility::Collapsed,
+        ] {
+            f.ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(wrapper, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(state)
+                });
+            f.ui.runtime_mut().update(size);
+            assert_eq!(
+                f.ui.runtime()
+                    .scene()
+                    .semantics_subtree_bounded(number, Default::default()),
+                Err(Error::RootUnavailable)
+            );
+            f.ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(wrapper, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(eui::WidgetVisibility::Visible)
+                });
+            f.ui.runtime_mut().update(size);
+        }
+    }
+    let disclosure = control(&f, f.components[0], "scene-component-group");
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(disclosure, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("component", false);
+        });
+    let mut input = input::UiInputCollector::default();
+    f.ui.runtime_mut()
+        .update_with_input(size, &input.next_frame_with_delta(None, 1.));
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(number, Default::default()),
+        Err(Error::RootUnavailable)
+    );
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(disclosure, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("component", true);
+        });
+    f.ui.runtime_mut()
+        .update_with_input(size, &input.next_frame_with_delta(None, 1.));
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .with_widget_bounded(number, Default::default(), Widget::id),
+        Ok(number)
+    );
+    let tabs = f.ui.output().id("scene-properties-tabs").unwrap();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(tabs, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TabView>()
+                .unwrap()
+                .set_active_key("other");
+        });
+    f.ui.runtime_mut().update(size);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(number, Default::default()),
+        Err(Error::RootUnavailable)
+    );
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(tabs, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TabView>()
+                .unwrap()
+                .set_active_key("scene");
+        });
+    f.ui.runtime_mut().update(size);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .with_widget_bounded(number, Default::default(), Widget::id),
+        Ok(number)
+    );
+    // Same source IDs survive a serialized author reopen; view Widget IDs do not
+    // become project authority and observations do not dirty the author bytes.
+    let reopened: SceneDocument = serde_json::from_slice(&author).unwrap();
+    assert_eq!(reopened, f.snapshot.scene);
+    f.snapshot.scene = reopened;
+    let mut f = mount_cube_bounded_inspector(f);
+    let reopened_number = control(&f, f.components[0], "scene-geometry-length");
+    assert_ne!(reopened_number, number);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(number, Default::default()),
+        Err(Error::RootUnavailable)
+    );
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(reopened_number, Default::default())
+            .unwrap()
+            .nodes[0]
+            .semantics
+            .value
+            .as_deref(),
+        Some("2")
+    );
+    sync(&mut f);
+    assert_eq!(serde_json::to_vec(&f.snapshot.scene).unwrap(), author);
+    assert_eq!(f.ui.runtime().scene().focused_widget(), focused);
+    assert_eq!(
+        (
+            f.snapshot.project,
+            f.snapshot.scene_asset,
+            f.snapshot.project_revision,
+            f.snapshot.author_revision,
+            f.snapshot.author_dirty
+        ),
+        version
+    );
+}
+
+#[test]
+fn bounded_cube_component_and_entity_retirement_rejects_old_widget_identity() {
+    use eui::SemanticsSnapshotError as Error;
+    let mut f = cube_bounded_inspector_fixture();
+    let size = math::Vec2::new(1200., 500.);
+    let old = control(&f, f.components[0], "scene-geometry-length");
+    let mut ids = cell_id::SystemIdGenerator;
+    let next_entity = f
+        .snapshot
+        .scene
+        .create_entity(&mut ids, None, "Next cube")
+        .unwrap();
+    let next_component = f
+        .snapshot
+        .scene
+        .add_component(
+            &mut ids,
+            next_entity,
+            cell_3d::parametric::ParametricMeshKind::Cube
+                .default_mesh()
+                .into_component(),
+        )
+        .unwrap();
+    f.entity = next_entity;
+    f.context.entity = Some(next_entity);
+    f.context.slots = Vec::new().into();
+    sync(&mut f);
+    f.ui.runtime_mut().update(size);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(old, Default::default()),
+        Err(Error::RootUnavailable)
+    );
+    let current = control(&f, next_component, "scene-geometry-length");
+    assert_ne!(old, current);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(current, Default::default())
+            .unwrap()
+            .nodes[0]
+            .id,
+        current
+    );
+    assert!(f.snapshot.scene.remove_component(next_component));
+    sync(&mut f);
+    f.ui.runtime_mut().update(size);
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .semantics_subtree_bounded(current, Default::default()),
+        Err(Error::RootUnavailable)
+    );
+}

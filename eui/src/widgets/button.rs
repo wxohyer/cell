@@ -914,7 +914,7 @@ pub enum ButtonSize {
     Large,
 }
 impl ButtonSize {
-    fn apply(self, style: &mut ButtonStyle) {
+    pub(crate) fn apply(self, style: &mut ButtonStyle) {
         let (height, padding, font, radius) = match self {
             Self::Small => (24., 7., 14., 4.),
             Self::Medium => (32., 15., 14., 6.),
@@ -1083,9 +1083,12 @@ impl Button {
         self.style = style;
         self.dirty = true;
     }
-    pub(crate) fn set_declarative_style(&mut self, style: ButtonStyle) {
+    pub(crate) fn set_declarative_style(&mut self, style: ButtonStyle, size: ButtonSize) {
         self.theme_managed = false;
         self.declarative_managed = true;
+        // The adapter has already resolved presets and author/runtime overrides.
+        // Store metadata without temporarily reapplying the preset to live style.
+        self.size = size;
         self.apply_resolved_style(style);
     }
 }

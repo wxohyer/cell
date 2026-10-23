@@ -1,0 +1,254 @@
+{
+  "tests": [
+    {
+      "label": "c2-exact-two-curve",
+      "counts": [
+        1,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-exact-two-curve.log"
+    },
+    {
+      "label": "c2-exact-pending-handler",
+      "counts": [
+        1,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-exact-pending-handler.log"
+    },
+    {
+      "label": "c2-plot-host-group",
+      "counts": [
+        8,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-plot-host-group.log"
+    },
+    {
+      "label": "c2-runtime-driver",
+      "counts": [
+        4,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-runtime-driver.log"
+    },
+    {
+      "label": "c2-runtime-input-gates",
+      "counts": [
+        1,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-runtime-input-gates.log"
+    },
+    {
+      "label": "c2-runtime-input-frame",
+      "counts": [
+        7,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-runtime-input-frame.log"
+    },
+    {
+      "label": "c2-run-lifecycle",
+      "counts": [
+        1,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-run-lifecycle.log"
+    },
+    {
+      "label": "c2-run-domain-failure",
+      "counts": [
+        1,
+        0,
+        0
+      ],
+      "log": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/logs/c2-run-domain-failure.log"
+    }
+  ],
+  "source_freeze": {
+    "parent": "1be3ac7cfac49754cb6c2e07f9aa1262d6344821",
+    "integration_source": "/Volumes/App/worktrees/bb2b/Cell",
+    "files": [
+      {
+        "path": "player/src/ui/host/plot_tests.rs",
+        "sha256": "ad0abf7c3cf487c54b900bb1c24e5be412319928f8344ebaf495e75a347936d0"
+      },
+      {
+        "path": "player/docs/plot-runtime.md",
+        "sha256": "6590c7a2fd7ead9ce5ef4aca2faaea116582377a6214249936c54d100aa3e267"
+      }
+    ],
+    "production_changes": false
+  },
+  "freeze_match": true,
+  "helper_pin": {
+    "helper": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/function-helper-signed/release/cell-function-runner",
+    "sha256": "9c0f93f6b5f043d3f40fcff15c4bbf75ec70140db18f0d232b598906cc71510b",
+    "recipe": "scripts/package_macos_app.py::prepare_function_helper(release,offline=True)"
+  },
+  "native_runtime": {
+    "status": "passed scoped formal PlayerVM functional effect",
+    "pid": 2033,
+    "window_id": 5987,
+    "initial": "Parabola a1,b-2,c-3 curve/roots/vertex visible",
+    "gallery_initial": "a1,b1,c0 fivecurves visible",
+    "gallery_final": "a2,b1,c0; sine amplitude doubled and exponential updated; fivecurves remain visible",
+    "input_path": "standard bundle activation; actual gallery Button; focus InputNumber; Cmd+A/paste2/Return; UIHost/BlueprintVM same formal product path",
+    "focus": "focused stepper value2 confirmed by finalAX",
+    "termination": {
+      "returncode": 0,
+      "stdout": "",
+      "stderr": "",
+      "immediate_ps": " 2033 R    /Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/apps/C2 Plot Lesson.app/Contents/MacOS/cell\n",
+      "forced_cleanup_sent": false,
+      "followup_pid_exited": true,
+      "normal_quit_confirmed": true
+    },
+    "screenshots": [
+      "screenshots/c2-player-initial.png",
+      "screenshots/c2-player-gallery-initial.png",
+      "screenshots/c2-player-after-input-cg.png",
+      "screenshots/c2-player-gallery-a2.png"
+    ],
+    "limits": [
+      "PreactivationAX input had no effect; AXRaise was insufficient; standard activate resolved navigation",
+      "AX numeric SetValue yielded no visible effect; not counted",
+      "Keyboard input batch timeout30s, single readonly recovery confirmed finala2; no replay",
+      "Only terminal screenshots, no GPUframe-by-frame video; Sampling continuity verified by pointwise automated tests",
+      "No new WebPlayerVM run; NativeformalVM is actual effect gate",
+      "Ordinaryrelease functional package; no performance/distribution claim",
+      "Initial quadratic formula visibly clipped at viewport, not investigated as C2 test-only scope"
+    ]
+  },
+  "zero_filter": "plot_sampling:: yielded0, not counted; generatedrecipe corrected to listed driver::tests; raw0test log retained",
+  "freeze_match_final": true,
+  "staged_test_helper_sha256": "9c0f93f6b5f043d3f40fcff15c4bbf75ec70140db18f0d232b598906cc71510b",
+  "test_binary": "4fbed6f3db017d93865c40bce7dfab69c6081380f1794248f251cf234d546373",
+  "distinct_tests_passed": 22,
+  "test_executions_passed": 24,
+  "failed": 0,
+  "runtime_package": {
+    "app": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/apps/C2 Plot Lesson.app",
+    "files": {
+      "Contents/MacOS/cell": "6cd16ea110c84f7d60670c03b4451553eb2770943b5606db72a43dab4e3a7580",
+      "Contents/Helpers/cell-function-runner": "9f1dad2b88b2668ab113ff24c7e61e485d8574a14516ee11330aaffd7787b345",
+      "Contents/Resources/Project.cellapp": "11e0eac34ec1e27329bb22fb3f224c3025cb2f568e04a7df5bb7f80f7f0d34db",
+      "Contents/Resources/cell-function-helper.json": "2f50f23493054c05a2a9616f1f6ce3ee2337a2b47d02ed7c7d472e5479abfd3e",
+      "Contents/Resources/cell-dev-build.json": "626d4d9dd0b583fa0109dededcadcd642c03547506a1c65e22b745f7df302409"
+    },
+    "profile": {
+      "lto": false,
+      "codegen_units": 16,
+      "strip": "debuginfo",
+      "debug": 0
+    },
+    "helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "9f1dad2b88b2668ab113ff24c7e61e485d8574a14516ee11330aaffd7787b345"
+    },
+    "metadata": {
+      "source_head": "1be3ac7cfac49754cb6c2e07f9aa1262d6344821",
+      "source_dirty": true,
+      "profile": "release",
+      "built_at_utc": "2026-10-23T13:13:12.222303+00:00",
+      "startup_environment": {},
+      "cargo_release_overrides": {
+        "CARGO_PROFILE_RELEASE_DEBUG": "0",
+        "CARGO_PROFILE_RELEASE_STRIP": "debuginfo",
+        "CARGO_PROFILE_RELEASE_LTO": "false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+      },
+      "native_function_helper": {
+        "policy": 1,
+        "relative_path": "../Helpers/cell-function-runner",
+        "sha256": "9f1dad2b88b2668ab113ff24c7e61e485d8574a14516ee11330aaffd7787b345"
+      },
+      "embedded_project": {
+        "relative_path": "Contents/Resources/Project.cellapp",
+        "sha256": "11e0eac34ec1e27329bb22fb3f224c3025cb2f568e04a7df5bb7f80f7f0d34db",
+        "bytes": 174272
+      },
+      "schema_version": 1,
+      "managed_by": "cell.package_macos_app",
+      "source_path": "/Volumes/App/worktrees/bb2b/Cell",
+      "bundle_id": "dev.cell.font-followups.c2.plot.20261023",
+      "executable": "cell",
+      "source_binary_sha256": "160437b2ab3a987d4e668a7bfc250760e20ed56cd1a14401b116b67a605a7f94",
+      "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+      "signing": "ad-hoc"
+    }
+  },
+  "production_equivalence": {
+    "C1_commit": "1be3ac7cfac49754cb6c2e07f9aa1262d6344821",
+    "tracked_changed_files": [
+      "player/docs/plot-runtime.md",
+      "player/src/ui/host/plot_tests.rs"
+    ],
+    "production_equivalent_to_C1": true,
+    "lesson": {
+      "source": "/Volumes/App/codex/cell-plot/interaction-fix/native/Cell Plot Interaction Lesson.app/Contents/Resources/Project.cellapp",
+      "sha256": "11e0eac34ec1e27329bb22fb3f224c3025cb2f568e04a7df5bb7f80f7f0d34db"
+    },
+    "scope": "C1 existing Showcase artifacts cover standalone Rust Plot only; formal C2 CellPlayer package newly built for VM runtime"
+  },
+  "documentation": {
+    "check_docs": "passed880Markdown",
+    "fmt_log_bytes": 0,
+    "diff_log_bytes": 0
+  },
+  "screenshot_sha256": {
+    "c2-player-after-input-cg.png": "e485c89fa6682ecda22c870f5a5fd7e376c0f8efa54efa44198c37d8b5e43cea",
+    "c2-player-double-root.png": "cc5c1904d5de87ede9f2e5e677cbed35c2b8beb3ea8ed0dc04fa92cba3e92156",
+    "c2-player-gallery-a2.png": "b027d2ada43178f17a7654a3458f23d5b4d2d3f0156431dcba84bd8e8301d593",
+    "c2-player-gallery-initial.png": "5726f2f9e512c8f242b9b4805be61e4c2a40da47202efdd21ce351f0933dba52",
+    "c2-player-initial.png": "b76324797d2c849c37ce5dd544ec7a1d353a1112b77c579de37ae94ae6eeb9e7"
+  },
+  "toolchain": "rustc/cargo1.99.0",
+  "Cargo_lock_sha256": "fb0c76eee5bdc1eaaa44306d440f97a1ef9db7d129f6c97ae3f005716b541288",
+  "no_source_or_git_mutations": true,
+  "status": "C2 verification complete with explicit runtime/tool limits",
+  "artifact_root": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation",
+  "primary_review": {
+    "freeze_verified": true,
+    "images_viewed": [
+      "c2-player-gallery-initial.png",
+      "c2-player-gallery-a2.png"
+    ],
+    "observed": "a changes1to2; sine amplitude and exponential curve visibly change, five final curves and domain/discontinuity gaps remain. No frame-by-frame continuity claim."
+  },
+  "raw_logs_sha256": {
+    "logs/c2-test-list.log": "d94ab04f9a28f0b0a75389fb115bfc6eb9153e6ef4beac203758f6787a203513",
+    "logs/c2-run-lifecycle.log": "02c38126f2146b93a74ec624f36b128aa989480a263c23a32d1b66df93888eff",
+    "logs/c2-related-tests-driver.log": "f4239f97dccdf0f700c2f98fb94ad2f8247fab42c53afe2a608735dd6f1bcc43",
+    "logs/c2-player-package-r2.log": "9bebf7dd2b6504ec567a3c3cbab4d023566650ffe89ec528fe50d9a9520c69ed",
+    "logs/c2-docs.log": "6201b816822426bf461a6058d8179e123fcece171c70678f89bbc5769282baa3",
+    "logs/c2-native-activate.json": "6379c17d798191f995d43b0950ea7787779fe29c9af7354b25de37a514ff207d",
+    "logs/c2-fmt.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logs/c2-runtime-driver.log": "3e7446807b1d116edadc41c681794a0e4521d97a3d802ea231ff9c044e5daf08",
+    "logs/c2-run-domain-failure.log": "a76b99dd620b3909a05f9026ff713e3999a1a1b78ce6b333145ff738a9cd7d46",
+    "logs/c2-runtime-input-frame.log": "f796de142ebba33056a0ab667486c5e62312aa812f312ce3d2f306fcdd7ce535",
+    "logs/c2-plot-sampling.log": "b66d8bbe9fe64baf75fd549bfa30fdbce7a02a7dca10ce15dbafd2fc02345d09",
+    "logs/c2-player-package.log": "3230822e3451391903da44cc863dc53479cc1421de24dea5ee98f37b7781dd1c",
+    "logs/c2-exact-two-curve.log": "2cf49666903c870b2ceef3d395a8814e0295562fd12269d6a9819ff2ef620f69",
+    "logs/c2-prepare-helper.log": "7054d33c7e9b9106f996a56ea6c065c762608667620665b57222e9d39054de3a",
+    "logs/c2-exact-pending-handler.log": "cc72446a17361e1040df84b79954be0eeff5b34e42f57f2ca8b70e1f9ce7ff10",
+    "logs/c2-diff-check.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logs/c2-native-standard-quit.json": "9d45dc64c5636f9a851797993cdd3a221bf6b308add360e879a7933a6e198625",
+    "logs/c2-native-timeout-windows.json": "23c78ec6b8154c6e9532247fc3b794e89f7a56f8e1b00b37f15971a6a8147246",
+    "logs/c2-player-final-ax.txt": "1238779f9e9468cf4e4cc07616c44da6b29c079de2f55410f85368f024be94b5",
+    "logs/c2-test-compile.log": "ef1010edcf839ecdd1b5cfb6e564824ff446306e3a6d75756df730a542f2371c",
+    "logs/c2-runtime-input-gates.log": "d2cc3f3dc898143447facba2240a6e33be4f7bc4f61e2367216e059cd3ccd2fe",
+    "logs/c2-plot-host-group.log": "bbb321e22a1a6a8fd7bbd88ab4cdc2ea41af8688d4d0de71ab464a6ed4cea73f",
+    "logs/c2-tests-driver.log": "4f92dbc968d746f1d0562e7838cce759dd03708ec38c7f383ac399c882e63697",
+    "logs/c2-test-compile-cargo.jsonl": "a78f4dfc924f535fc779d215ab06963e30a1bff7a44a00ee32cf3df3fddc2bd0"
+  }
+}

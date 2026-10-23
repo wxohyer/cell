@@ -35,6 +35,27 @@ Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦�
 进入快照，enabled、focused、bounds 与角色/名称/值保持同帧一致。平台宿主只负责把该树
 映射到操作系统的 accessibility API，不重新推断控件类型。虚拟条目和可执行请求见
 [无障碍语义与动作](accessibility.md)。
+有界观察使用 `semantics_subtree_bounded(id)` 从干净活动索引读取指定子树，按完整路径继承
+可见性、禁用、焦点作用域、逻辑坐标平移和 clip；未知控件、过期索引、歧义身份和预算不足
+均拒绝，不回退到普通整树遍历。`with_widget_bounded` 只验证结构与身份，不提供几何。
+Collapse 使用固定潜在槽 `2i`（HeaderExtra）与 `2i+1`（正文），扫描前计入全部潜在槽；
+缺少 HeaderExtra 或 motion 为零的正文槽为合法空槽。Visibility 有 child 时保留单个潜在槽，
+只有 Visible 状态暴露活动 child。关闭再打开保留原 WidgetId。
+
+`Widget::bounded_semantics_child_clip(slot)` 是常数时间、只读的逐槽额外裁剪，rect 位于父节点
+保留坐标空间。收集器先按父级继承 translation 将父 clip 和逐槽 clip 移到窗口逻辑空间并求交，
+再对子节点累计 `children_translation`；祖先定位与子树递归共用该规则。Collapse 正文直接读取
+绘制使用的 item body rect，未绘制正文返回空区域；HeaderExtra 不受正文 clip。该 clip 不声明
+新的可滚动视口，也不改变普通 pointer 路由。宿主仍须结合当前 client rect、已接受帧与输入目标
+验证实际可见交集；快照不证明任意兄弟像素遮挡。绘制 visible/clip 也不独立证明每一点
+可交互：硬 Slot overflow 可以超出祖先布局 bounds，而普通 pointer 路由仍检查这些 bounds。
+窄 Host 取点必须通过同帧实际 hit_test／输入 target 核验，否则拒绝该点。
+
+InputNumber 提供 bounded 单叶只读观察，数值和错误文本遵守字符串预算；普通辅助功能
+语义通过同一描述实现保留原 SetValue 行为。有界观察的语义可达性不扩大 guarded dispatcher 的
+动作支持范围，SpinButton 的 guarded 数值写入仍拒绝。观察不改变值、焦点、滚动或作者状态，
+宿主的项目身份、Draft、权限、Revision 和 Command 校验继续由原路径负责。
+
 场景根保存为通用 `WidgetRef`，普通 Rust 根可直接传给构造函数，声明式或插件生成的动态根
 使用 `from_boxed*` 构造函数；Scene 始终以视口紧约束安排根节点。声明式运行时不再要求根
 `SizeBox`、约定 ID 或按类型缩放，背景只通过零边距 `FrameContainer` 组合。

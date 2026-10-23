@@ -10,7 +10,7 @@ test-support = ["dep:serde_json"]
 functions = ["dep:math", "dep:cell_blueprint_function", "dep:cell_blueprint_function_wasm", "dep:sha2", "dep:web-time"]
 ui = ["dep:cell_ui", "dep:cell_ui_eui", "dep:eui", "dep:math"]
 hosts = ["ui", "functions", "scene", "dep:input", "dep:cell_resources", "dep:db", "dep:cell_3d", "dep:cell_storage", "dep:uuid", "dep:serde", "dep:serde_json", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
-scene = ["ui", "dep:cell_resources", "dep:cell_3d", "dep:cell_storage", "dep:db", "dep:cell_graphics", "dep:cell_audio", "dep:render", "dep:eui_winit", "dep:wgpu", "dep:web-sys"]
+scene = ["ui", "dep:cell_resources", "dep:cell_3d", "dep:cell_storage", "dep:db", "dep:cell_graphics", "dep:cell_audio", "dep:render", "dep:eui_winit", "dep:wgpu", "dep:web-sys", "dep:wasm-bindgen"]
 
 [dependencies]
 blueprint = { workspace = true }

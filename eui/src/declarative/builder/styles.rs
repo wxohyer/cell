@@ -77,12 +77,6 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 let owned = previous.is_some_and(|(value, owned)| {
                     *owned || button.declarative_style_owned() || button.style() != value
                 });
-                let mut prepared =
-                    ButtonStyle::from_theme_kind(theme, button_kind(&element("Button"), style)?);
-                apply_author_button_style(&element("Button"), style, &mut prepared)?;
-                if owned {
-                    prepared = *button.style();
-                }
                 let size = match property(&element("Button"), style, "size") {
                     None => None,
                     Some("small") => Some(crate::widgets::ButtonSize::Small),
@@ -90,11 +84,14 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                     Some("large") => Some(crate::widgets::ButtonSize::Large),
                     _ => return Err(build_error(&element("Button"), "invalid Button size")),
                 };
-                if !owned && let Some(size) = size {
-                    let mut sized = Button::new("").with_style(prepared);
-                    sized.set_size(size);
-                    prepared = *sized.style();
-                    apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                let mut prepared =
+                    ButtonStyle::from_theme_kind(theme, button_kind(&element("Button"), style)?);
+                if let Some(size) = size {
+                    size.apply(&mut prepared);
+                }
+                apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                if owned {
+                    prepared = *button.style();
                 }
                 let shape = match property(&element("Button"), style, "shape").unwrap_or("default")
                 {
@@ -123,8 +120,10 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                         .as_any_mut()
                         .downcast_mut::<Button>()
                         .expect("validated Button");
-                    button.set_size(size.unwrap_or(crate::widgets::ButtonSize::Medium));
-                    button.set_declarative_style(prepared);
+                    button.set_declarative_style(
+                        prepared,
+                        size.unwrap_or(crate::widgets::ButtonSize::Medium),
+                    );
                     button.set_shape(shape);
                     button.set_icon_placement(placement);
                     button.set_danger(danger);
@@ -134,19 +133,66 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 .with_state((prepared, owned)))
             },
         )),
-        "TextInput" => Some(WidgetStyleAdapter::typed_with_setter(
-            TextInput::style,
-            TextInput::set_declarative_style,
-            |_, theme| crate::TextInputStyle::from_theme(theme),
-            |style, target| apply_text_input_style(&element("TextInput"), style, target),
-            TextInput::declarative_style_owned,
+        "TextInput" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let input = widget
+                    .as_any()
+                    .downcast_ref::<TextInput>()
+                    .ok_or_else(|| build_error(&element("TextInput"), "style target mismatch"))?;
+                let previous =
+                    previous.and_then(|value| value.downcast_ref::<(TextInputStyle, bool)>());
+                let owned = previous.is_some_and(|(value, owned)| {
+                    *owned || input.declarative_style_owned() || input.style() != value
+                });
+                let element = element("TextInput");
+                let size = text_input_size(&element, style)?;
+                let variant = text_input_variant(&element, style)?;
+                let mut prepared = TextInputStyle::from_theme_with(theme, size, variant);
+                apply_text_input_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *input.style();
+                }
+                let theme = *theme;
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    let input = widget
+                        .as_any_mut()
+                        .downcast_mut::<TextInput>()
+                        .expect("validated TextInput");
+                    input.set_declarative_style_with(prepared, size, variant);
+                    input.apply_theme(&theme);
+                })
+                .with_state((prepared, owned)))
+            },
         )),
-        "TimePicker" => Some(WidgetStyleAdapter::typed_with_setter(
-            TimePicker::style,
-            TimePicker::set_declarative_style,
-            |_, theme| crate::TimePickerStyle::from_theme(theme),
-            |style, target| apply_time_picker_style(&element("TimePicker"), style, target),
-            TimePicker::declarative_style_owned,
+        "TimePicker" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let picker = widget
+                    .as_any()
+                    .downcast_ref::<TimePicker>()
+                    .ok_or_else(|| build_error(&element("TimePicker"), "style target mismatch"))?;
+                let previous = previous
+                    .and_then(|value| value.downcast_ref::<(crate::TimePickerStyle, bool)>());
+                let owned = previous.is_some_and(|(value, owned)| {
+                    *owned || picker.declarative_style_owned() || picker.style() != value
+                });
+                let element = element("TimePicker");
+                let size = text_input_size(&element, style)?;
+                let variant = text_input_variant(&element, style)?;
+                let status = builtins::time_picker_status(&element, style)?;
+                let mut prepared = crate::TimePickerStyle::from_theme_with(theme, size, variant);
+                apply_time_picker_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *picker.style();
+                }
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<TimePicker>()
+                        .expect("validated TimePicker")
+                        .set_declarative_style_with(prepared, size, variant, status);
+                })
+                .with_state((prepared, owned)))
+            },
         )),
         "DatePicker" => Some(WidgetStyleAdapter::typed_with_setter(
             DatePicker::style,
@@ -552,6 +598,56 @@ pub(super) fn apply_label_style(
     Ok(())
 }
 
+pub(super) fn text_input_size(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputSize, DeclarativeError> {
+    match property(element, style, "size").unwrap_or("medium") {
+        "small" => Ok(crate::TextInputSize::Small),
+        "medium" | "middle" => Ok(crate::TextInputSize::Medium),
+        "large" => Ok(crate::TextInputSize::Large),
+        _ => Err(build_error(
+            element,
+            format!(
+                "{} size must be small, medium, middle, or large",
+                element.tag
+            ),
+        )),
+    }
+}
+
+pub(super) fn text_input_variant(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputVariant, DeclarativeError> {
+    match property(element, style, "variant").unwrap_or("outlined") {
+        "outlined" => Ok(crate::TextInputVariant::Outlined),
+        "filled" => Ok(crate::TextInputVariant::Filled),
+        "borderless" => Ok(crate::TextInputVariant::Borderless),
+        "underlined" => Ok(crate::TextInputVariant::Underlined),
+        _ => Err(build_error(
+            element,
+            format!(
+                "{} variant must be outlined, filled, borderless, or underlined",
+                element.tag
+            ),
+        )),
+    }
+}
+
+/// The neutral UI author adapter uses the same parser without constructing widgets or fonts.
+pub(super) fn validate_text_input_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    let mut prepared = TextInputStyle::from_theme_with(
+        &Theme::default(),
+        text_input_size(element, style)?,
+        text_input_variant(element, style)?,
+    );
+    apply_text_input_style(element, style, &mut prepared)
+}
+
 pub(super) fn apply_text_input_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -560,13 +656,18 @@ pub(super) fn apply_text_input_style(
     if let Some(weight) = font_weight(element, style)? {
         target.font_weight = weight;
     }
-    if let Some(value) = size(element, style)? {
-        target.min_size = value;
+    if let Some(value) = number(element, style, "width")? {
+        target.min_size.x = value;
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.min_size.y = value;
     }
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.background = value;
         target.background_hover = value;
         target.background_focus = value;
+        target.background_filled = value;
+        target.background_filled_hover = value;
     }
     if let Some(value) = color(element, style, "border-color")?.flatten() {
         target.border_color = value;
@@ -608,6 +709,16 @@ pub(super) fn apply_text_input_style(
         ("background-hover", &mut target.background_hover),
         ("background-focus", &mut target.background_focus),
         ("border-disabled", &mut target.border_disabled),
+        ("hover-border-color", &mut target.border_hover),
+        ("warning-color", &mut target.border_warning),
+        ("background-filled", &mut target.background_filled),
+        (
+            "background-filled-hover",
+            &mut target.background_filled_hover,
+        ),
+        ("focus-ring-color", &mut target.focus_ring_color),
+        ("focus-ring-error", &mut target.focus_ring_error),
+        ("focus-ring-warning", &mut target.focus_ring_warning),
         ("text-disabled", &mut target.text_disabled),
         ("text-read-only", &mut target.text_read_only),
     ] {
@@ -618,14 +729,54 @@ pub(super) fn apply_text_input_style(
     Ok(())
 }
 
+pub(super) fn validate_time_picker_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    let size = text_input_size(element, style)?;
+    let variant = text_input_variant(element, style)?;
+    builtins::time_picker_status(element, style)?;
+    for name in [
+        "width",
+        "height",
+        "font-size",
+        "column-width",
+        "row-height",
+        "corner-radius",
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if !value.is_finite()
+                || value < 0.0
+                || ((name == "column-width" || name == "row-height") && value == 0.0)
+            {
+                return Err(build_error(element, format!("invalid TimePicker {name}")));
+            }
+        }
+    }
+    if let Some(value) = u64_property(element, style, "visible-rows")? {
+        if !(3..=15).contains(&value) {
+            return Err(build_error(
+                element,
+                "visible-rows must be between 3 and 15",
+            ));
+        }
+    }
+    let mut prepared = crate::TimePickerStyle::from_theme_with(&Theme::default(), size, variant);
+    apply_time_picker_style(element, style, &mut prepared)
+}
+
 pub(super) fn apply_time_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut crate::TimePickerStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(size) = size(element, style)? {
-        target.size = size;
+    if let Some(value) = number(element, style, "width")? {
+        target.size.x = value;
     }
+    if let Some(value) = number(element, style, "height")? {
+        target.size.y = value;
+    }
+    apply_text_input_style(element, style, &mut target.input)?;
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.background = value;
     }
@@ -680,6 +831,9 @@ pub(super) fn apply_time_picker_style(
     if let Some(value) = color(element, style, "muted-color")?.flatten() {
         target.icon_color = value;
         target.clear_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_color = value;
     }
     Ok(())
 }
@@ -2232,6 +2386,15 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "TextInput" => &[
+            "size",
+            "variant",
+            "hover-border-color",
+            "warning-color",
+            "background-filled",
+            "background-filled-hover",
+            "focus-ring-color",
+            "focus-ring-error",
+            "focus-ring-warning",
             "font-weight",
             "background-disabled",
             "background-read-only",
@@ -2256,6 +2419,10 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "TimePicker" => &[
+            "size",
+            "variant",
+            "status",
+            "disabled-color",
             "accent-color",
             "muted-color",
             "background",

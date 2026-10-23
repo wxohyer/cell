@@ -93,6 +93,7 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
         widget: &dyn Widget,
         context: &[u32],
         translation: Vec2,
+        inherited_hit_clip: Option<Rect>,
         overlays: &mut OverlayManager,
     ) {
         if !widget.visibility().is_visible() {
@@ -100,14 +101,43 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
         }
         let mut child_context = context.to_vec();
         let translation = overlay_owner_translation(widget, translation);
+        // Fixed overlays establish a new scene space, including their hit clip.
+        let inherited_hit_clip = if widget
+            .overlay_descriptor()
+            .is_some_and(|overlay| overlay_uses_scene_viewport(overlay.kind))
+        {
+            None
+        } else {
+            inherited_hit_clip
+        };
         if let Some(mut descriptor) = widget.overlay_descriptor() {
             descriptor.bounds = translated_rect(descriptor.bounds, translation);
-            let path = overlays.register_descriptor(widget.id(), descriptor, context);
+            let trigger = widget.overlay_trigger_bounds().map(|bounds| {
+                let bounds = translated_rect(bounds, translation);
+                inherited_hit_clip
+                    .map(|clip| intersect_rect(bounds, clip))
+                    .unwrap_or(bounds)
+            });
+            let path = overlays.register_descriptor_with_trigger(
+                widget.id(),
+                descriptor,
+                context,
+                trigger,
+            );
             if descriptor.creates_stacking_context {
                 child_context = path;
             }
         }
 
+        // A normal hit must pass both every ancestor's bounds and its child clip.
+        let owner_clip = translated_rect(widget.bounds(), translation);
+        let child_hit_clip = inherited_hit_clip
+            .map(|clip| intersect_rect(clip, owner_clip))
+            .unwrap_or(owner_clip);
+        let child_hit_clip = widget
+            .hit_test_children_clip()
+            .map(|clip| intersect_rect(child_hit_clip, translated_rect(clip, translation)))
+            .unwrap_or(child_hit_clip);
         let child_translation = translation + widget.children_translation();
         widget.visit_children(&mut |child| {
             let translation = if child.layout_participation() == crate::LayoutParticipation::Overlay
@@ -116,12 +146,18 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
             } else {
                 child_translation
             };
-            collect(child, &child_context, translation, overlays)
+            collect(
+                child,
+                &child_context,
+                translation,
+                Some(child_hit_clip),
+                overlays,
+            )
         });
     }
 
     let mut overlays = OverlayManager::default();
-    collect(root, &[], Vec2::ZERO, &mut overlays);
+    collect(root, &[], Vec2::ZERO, None, &mut overlays);
     overlays.finish();
     overlays
 }
@@ -185,6 +221,14 @@ pub(super) fn overlay_owner_hit_path(
 ) -> Option<Vec<WidgetId>> {
     let owner_path = index.active_path(entry.owner)?;
     let relative = visit_widget_on_path(root, owner_path, |widget| {
+        // Detached popup hit testing may bypass ancestor clips. An opt-in
+        // inline trigger must not expose its clipped/scroll-hidden children.
+        if widget.overlay_trigger_bounds().is_some()
+            && !rect_contains(entry.bounds, position)
+            && !entry.trigger_contains(position)
+        {
+            return None;
+        }
         let translation = widget
             .overlay_descriptor()
             .map(|descriptor| entry.bounds.min - descriptor.bounds.min)

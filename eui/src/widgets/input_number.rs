@@ -1296,18 +1296,28 @@ impl Widget for InputNumber {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
             role: SemanticsRole::SpinButton,
             actions: if self.read_only {
                 vec![]
             } else {
                 vec![crate::SemanticsActionKind::SetValue]
             },
-            description: self.error.clone(),
-            value: Some(self.value.to_string()),
+            description: budget.copy_optional_text(self.error.as_deref())?,
+            value: Some(budget.copy_text(&self.value.to_string())?),
             read_only: self.read_only,
             ..WidgetSemantics::default()
-        }
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

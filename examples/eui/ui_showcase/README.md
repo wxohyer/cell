@@ -57,6 +57,18 @@ Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁�
 导航，Escape 取消；确认模式的下方读数只在确认后更新。接口与独立验收范围见
 [DatePicker 合同](../../../eui/docs/date-picker.md)。
 
+## TextInput
+
+`Data Entry` 页的 TextInput 专用卡片展示 24 / 32 / 40 px、四种 variant、error / warning、
+真实 disabled / read-only、前后文本与图标、clear、UTF-16 硬上限、扩展字素软计数、
+中文 / emoji、密码显隐和既有多行模式。示例 ID 使用 `text-input-demo-*`。
+受控输入与只读镜像共享 `text-input.value`，旁边分别记录 Change / Enter / Clear 次数。
+“切换前后缀 / 计数”使用正式 Button 的 `ActivationFocusPolicy::Preserve`，指针点击时
+保持原输入焦点、选区与 IME 预编辑，再修改同一个输入对象；键盘 Tab 仍遵循真实焦点导航。
+“宿主赋超上限值”显示完整权威值，
+不会伪造用户事件。顶栏切换真实主题与密度，示例 CSS 只指定宽度，不绘制假的交互状态。
+接口与独立验收边界见[TextInput 合同](../../../eui/docs/text-input.md)。
+
 ## InputNumber
 
 `Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大
@@ -284,3 +296,20 @@ MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同
 
 Icons 页面另有“函数与变量”入口，展示已确认的 B 方案四项：函数、纯函数（菱形内 ƒ）、
 异步函数、实例变量。默认 24px，可切换尺寸并复制正式 `cell/editor/` 引用。
+
+## TimePicker 验证卡
+
+Data Entry 的 `time-picker-demo-*` 提供真实单值时间控件矩阵：默认确认、免确认、12h 午夜/中午、
+隐藏秒且绑定保留完整秒、步长、禁用/隐藏禁用、只读输入、默认浏览/显式滚动选择、三尺寸、
+四形态、error/warning、前缀/图标与四方位。默认受控框旁的只读 mirror 显示规范 `HH:mm:ss`，
+计数器分别显示 Open / Close / Change / Clear；committed/draft 只读取正式控件公开观察接口。
+宿主赋值按钮保留焦点，可核对相同值 echo、合法替换与非法宿主串保留最后合法值。
+
+验收时分别记录选列未提交、确定/合法 Enter 一次提交、Escape/外部取消、非法输入纠正、
+Clear 完整点击保焦，以及视口边缘面板与独立列滚动。编译/单元测试不替代 Native/Web、
+中文 IME、真实剪贴板和本地此刻时间核验。接口与旧格式输出变更见
+[TimePicker 合同](../../../eui/docs/time-picker.md)。
+
+TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式运行
+`cargo test --locked -p ui_editor --features memory-first-authoring time_picker --lib`，
+覆盖正式 Command 接受未保存作者状态、非法候选原子拒绝、SaveAll 与冷开。

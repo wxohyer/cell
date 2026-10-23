@@ -9,7 +9,7 @@ use eui::{FontAtlas, FontManager};
 use image::ImageEncoder;
 use math::Vec2;
 use serde_json::{Value, json};
-use std::{io::Write, time::Instant};
+use std::time::Instant;
 use support::{Config, ProbeResult, emit, snapshot};
 
 fn main() -> std::process::ExitCode {
@@ -29,7 +29,7 @@ fn run() -> ProbeResult<()> {
     };
     let started = Instant::now();
     emit(&json!({"event":"START", "pid":std::process::id(), "config":config.json()}))?;
-    let mut stages = Vec::new();
+    let mut report = support::report::StageReport::new()?;
     let t = Instant::now();
     let mut manager = if config.scenario == "empty" {
         FontManager::empty()
@@ -42,13 +42,11 @@ fn run() -> ProbeResult<()> {
     } else {
         Value::Null
     };
-    stages.push(
-        json!({"stage":"directory", "duration_us":t.elapsed().as_micros(),
+    let directory = json!({"stage":"directory", "duration_us":t.elapsed().as_micros(),
         "elapsed_us":started.elapsed().as_micros(), "stats":snapshot(&manager, None),
-        "discovery":discovery}),
-    );
+        "discovery":discovery});
     let directory_done = Instant::now();
-    emit(stages.last().unwrap())?;
+    report.stage(directory, true)?;
 
     if let Some(path) = &config.font_file {
         let t = Instant::now();
@@ -56,17 +54,17 @@ fn run() -> ProbeResult<()> {
         let id = manager
             .register_font_collection_face("Probe Application", &bytes, config.face)
             .map_err(|e| format!("application font registration: {e}"))?;
-        stages.push(
+        report.stage(
             json!({"stage":"register", "duration_us":t.elapsed().as_micros(),
             "elapsed_us":started.elapsed().as_micros(), "face":config.face,
             "file":path, "file_bytes":bytes.len(), "font_id":id.0,
             "stats":snapshot(&manager,None)}),
-        );
-        emit(stages.last().unwrap())?;
+            true,
+        )?;
     }
 
     let mut atlases = Vec::new();
-    let mut geometry = Value::Null;
+    let mut has_geometry = false;
     if !matches!(config.scenario.as_str(), "empty" | "directory" | "register") {
         let text = config.text()?;
         let request = config.request();
@@ -82,9 +80,12 @@ fn run() -> ProbeResult<()> {
             for owner in 0..config.atlases {
                 let mut atlas = FontAtlas::with_manager(manager.clone());
                 atlas.set_scale_factor(config.dpr);
-                stages.push(json!({"stage":"atlas_create", "cycle":cycle,"owner":owner,
+                report.stage(
+                    json!({"stage":"atlas_create", "cycle":cycle,"owner":owner,
                     "elapsed_us":started.elapsed().as_micros(),
-                    "stats":snapshot(atlas.font_manager(),Some(&atlas))}));
+                    "stats":snapshot(atlas.font_manager(),Some(&atlas))}),
+                    false,
+                )?;
                 let before_raster = atlas.glyph_rasterizations();
                 let measure_start = Instant::now();
                 let (measured, api) = if config.weight == "regular" && config.style == "normal" {
@@ -120,12 +121,14 @@ fn run() -> ProbeResult<()> {
                     return Err("measurement returned nonfinite dimensions".into());
                 }
                 let measure_us = measure_start.elapsed().as_micros();
-                stages.push(json!({"stage":"measure", "cycle":cycle,"owner":owner,
+                report.stage(
+                    json!({"stage":"measure", "cycle":cycle,"owner":owner,
                     "duration_us":measure_us,"elapsed_us":started.elapsed().as_micros(),
                     "directory_to_stage_us":directory_done.elapsed().as_micros(),
                     "api":api,"size":[measured.x,measured.y],
-                    "stats":snapshot(atlas.font_manager(),Some(&atlas))}));
-                emit(stages.last().unwrap())?;
+                    "stats":snapshot(atlas.font_manager(),Some(&atlas))}),
+                    true,
+                )?;
                 if config.scenario == "measure" {
                     // Deliberately do not ask for layout/geometry after measurement.
                     atlases.push(atlas);
@@ -156,17 +159,18 @@ fn run() -> ProbeResult<()> {
                         layout.glyphs.len()
                     ));
                 }
-                stages.push(
+                report.stage(
                     json!({"stage":"first_layout_and_cpu_paint", "cycle":cycle,"owner":owner,
                     "layout_us":layout_us,"paint_us":paint_us,
                     "directory_to_first_paint_us":cumulative_us,
                     "elapsed_us":started.elapsed().as_micros(),
                     "stats":snapshot(atlas.font_manager(),Some(&atlas))}),
-                );
-                emit(stages.last().unwrap())?;
+                    true,
+                )?;
                 // Geometry serialization and optional image I/O are outside first-paint timing.
                 if cycle == 0 && owner == 0 {
-                    geometry = support::geometry(&text, &layout);
+                    report.geometry(support::geometry(&text, &layout))?;
+                    has_geometry = true;
                     if let Some(path) = &config.atlas_png {
                         let (w, h) = atlas.texture_dimensions();
                         let file = support::new_output(path)?;
@@ -190,40 +194,37 @@ fn run() -> ProbeResult<()> {
                     support::paint(&mut atlas, &repeat_layout)?;
                     durations.push(t.elapsed().as_micros());
                 }
-                stages.push(
+                report.stage(
                     json!({"stage":"repeat_layout_and_cpu_paint", "cycle":cycle,"owner":owner,
                     "durations_us":durations,"elapsed_us":started.elapsed().as_micros(),
                     "stats":snapshot(atlas.font_manager(),Some(&atlas))}),
-                );
+                    false,
+                )?;
                 atlases.push(atlas);
             }
             if config.scenario == "lifecycle" {
-                let retained = atlases
-                    .iter()
-                    .map(|a| snapshot(a.font_manager(), Some(a)))
-                    .collect::<Vec<_>>();
-                emit(&json!({"event":"CYCLE_LIVE","cycle":cycle,"stats":retained}))?;
+                emit(&json!({"event":"CYCLE_LIVE","cycle":cycle,"stats":atlases
+                    .iter().map(|a| snapshot(a.font_manager(), Some(a))).collect::<Vec<_>>()}))?;
                 support::hold(config.cycle_hold_ms);
                 atlases.clear();
-                stages.push(json!({"stage":"cycle_drop", "cycle":cycle,
+                report.stage(json!({"stage":"cycle_drop", "cycle":cycle,
                     "duration_us":cycle_start.elapsed().as_micros(),"elapsed_us":started.elapsed().as_micros(),
-                    "stats":snapshot(&manager,None)}));
-                emit(stages.last().unwrap())?;
+                    "stats":snapshot(&manager,None)}), true)?;
                 support::hold(config.cycle_hold_ms);
             }
         }
     }
     // Fallback diagnostics are intentionally after the workload: cmap lookups must not
     // warm a cold measurement. The public API does not expose actual glyph/face IDs.
-    let resolutions = if geometry.is_null() {
+    let resolutions = if !has_geometry {
         Value::Null
     } else {
         let text = config.text()?;
         support::resolutions(&manager, &config.request(), &text)
     };
-    let report = json!({"schema_version":1,"backend":manager.backend_name(),
-        "pid":std::process::id(),"config":config.json(),"stages":stages,
-        "geometry":geometry,"post_workload_fallback_diagnostics":resolutions,
+    let mut metadata = json!({"schema_version":1,"backend":manager.backend_name(),
+        "pid":std::process::id(),"config":config.json(),"stages":null,
+        "geometry":null,"post_workload_fallback_diagnostics":null,
         "process_elapsed_before_report_us":started.elapsed().as_micros(),
         "limitations":["CPU only; no GPU upload or window presentation",
             "parsed-face statistics are process-wide; atlas statistics are per owner",
@@ -232,14 +233,8 @@ fn run() -> ProbeResult<()> {
             "report/geometry allocations can affect allocator resident pages; report payload is dropped before READY",
             "math corpus is font-run coverage, not MathFormula widget acceptance",
             "no manual trim; lifecycle retains the directory manager and observes default parsed cache policy"]});
-    if let Some(path) = &config.output {
-        let mut file = support::new_output(path)?;
-        serde_json::to_writer_pretty(&mut file, &report).map_err(|e| e.to_string())?;
-        file.write_all(b"\n").map_err(|e| e.to_string())?;
-    } else {
-        emit(&json!({"event":"REPORT","report":report}))?;
-    }
-    drop(report);
+    metadata["post_workload_fallback_diagnostics"] = resolutions;
+    report.finish(metadata, config.output.as_deref())?;
     emit(&json!({"event":"READY", "pid":std::process::id(),
         "elapsed_us":started.elapsed().as_micros(),"hold_seconds":config.hold_seconds,
         "live_atlases":atlases.len(),"manager_stats":snapshot(&manager,None)}))?;

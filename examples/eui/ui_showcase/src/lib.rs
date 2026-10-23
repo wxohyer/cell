@@ -9,6 +9,8 @@ mod formula_lab;
 mod icon_lab;
 mod native;
 mod plot_lab;
+mod text_input_demo;
+mod time_picker_demo;
 mod ui;
 mod vector_lab;
 

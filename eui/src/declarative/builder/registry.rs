@@ -473,12 +473,52 @@ impl WidgetFactoryRegistry {
             return validate(element);
         }
         if entry.descriptor.builtin {
+            if element.tag == "TextInput" {
+                builtins::validate_text_input_properties(element)?;
+                styles::text_input_size(element, &ResolvedStyle::default())?;
+                styles::text_input_variant(element, &ResolvedStyle::default())?;
+            }
+            if element.tag == "TimePicker" {
+                builtins::validate_time_picker_properties(element)?;
+                styles::text_input_size(element, &ResolvedStyle::default())?;
+                styles::text_input_variant(element, &ResolvedStyle::default())?;
+                builtins::time_picker_status(element, &ResolvedStyle::default())?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
             tag: element.tag.clone(),
             message: "custom widget has no pure author property contract".into(),
         })
+    }
+
+    /// Validates effective style values for built-ins with a pure author contract.
+    /// This uses the runtime parser and never constructs a Widget or loads fonts.
+    pub fn validate_author_style(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<(), DeclarativeError> {
+        if matches!(element.tag.as_str(), "TextInput" | "TimePicker") {
+            // Match the builder's XML-over-CSS precedence and token resolution.
+            let theme = Theme::default();
+            let mut resolved = style.clone();
+            let mut element = element.clone();
+            for name in styles::supported_fields(&element.tag) {
+                if let Some(value) = element.attribute(name).map(str::to_owned) {
+                    resolved.override_attribute(name, &value, &theme)?;
+                    if let Some(value) = resolved.get(name) {
+                        element.attributes.insert((*name).into(), value.into());
+                    }
+                }
+            }
+            if element.tag == "TimePicker" {
+                styles::validate_time_picker_style(&element, &resolved)?;
+            } else {
+                styles::validate_text_input_style(&element, &resolved)?;
+            }
+        }
+        Ok(())
     }
 
     /// Returns the complete declarative contract for one registered tag.
@@ -633,7 +673,6 @@ impl WidgetFactoryRegistry {
 
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
         let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
-        let picker_properties = &["value", "format", "min", "max", "disabled", "bind"];
         let date_picker_properties = &[
             "value",
             "format",
@@ -1066,9 +1105,23 @@ impl WidgetFactoryRegistry {
                 "password",
                 "submit-on-blur",
                 "error",
+                "size",
+                "variant",
+                "status",
+                "prefix",
+                "suffix",
+                "prefix-icon",
+                "suffix-icon",
+                "allow-clear",
+                "show-count",
+                "max-length",
+                "count-max",
+                "count-mode",
+                "password-reveal",
+                "password-visible",
                 "bind"
             ],
-            &[ValueChanged, Submitted],
+            &[ValueChanged, Submitted, Cleared],
             NoChildren
         );
         builtin!(
@@ -1093,8 +1146,32 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(time_picker_binding()),
             build_time_picker,
-            picker_properties,
-            &[Opened, Closed, ValueChanged],
+            &[
+                "value",
+                "format",
+                "placeholder",
+                "hour-step",
+                "minute-step",
+                "second-step",
+                "use-12-hours",
+                "allow-clear",
+                "show-now",
+                "need-confirm",
+                "open",
+                "disabled",
+                "input-read-only",
+                "change-on-scroll",
+                "hide-disabled-options",
+                "disabled-hours",
+                "disabled-minutes",
+                "disabled-seconds",
+                "placement",
+                "prefix",
+                "prefix-icon",
+                "suffix-icon",
+                "bind"
+            ],
+            &[Opened, Closed, ValueChanged, Cleared],
             NoChildren
         );
         builtin!(
@@ -1436,6 +1513,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "Button"
         | "Label"
         | "TextInput"
+        | "TimePicker"
         | "Slider"
         | "Typography"
         | "MathFormula"
@@ -1631,7 +1709,14 @@ fn builtin_descriptor(
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
         style_properties: (if matches!(
             tag,
-            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula" | "Slider" | "ColorPicker"
+            "Label"
+                | "Button"
+                | "TextInput"
+                | "TimePicker"
+                | "Frame"
+                | "MathFormula"
+                | "Slider"
+                | "ColorPicker"
         ) {
             styles::supported_fields(tag)
         } else {

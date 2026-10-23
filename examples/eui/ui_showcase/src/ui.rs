@@ -66,6 +66,8 @@ struct ShowcaseIds {
 
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
+    text_input_demo: crate::text_input_demo::TextInputDemo,
+    time_picker_demo: crate::time_picker_demo::TimePickerDemo,
     icon_clipboard: Option<String>,
     last_icon_dpr: f32,
     last_vector_gpu: [u64; 6],
@@ -190,6 +192,8 @@ impl UiShowcase {
             resources,
         )
         .expect("failed to build Cell EUI Showcase");
+        crate::text_input_demo::TextInputDemo::configure(&mut declarative);
+        crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
         let font_resolution = declarative
             .runtime()
             .font_atlas()
@@ -240,6 +244,8 @@ impl UiShowcase {
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
+            text_input_demo: crate::text_input_demo::TextInputDemo::default(),
+            time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
             icon_clipboard: None,
             last_icon_dpr: 0.0,
             last_vector_gpu: [0; 6],
@@ -1245,10 +1251,18 @@ impl EuiApplication for UiShowcase {
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
         let button_changed = self.button_demo.sync(&mut self.declarative, &frame.actions);
+        let text_input_changed = self
+            .text_input_demo
+            .sync(&mut self.declarative, &frame.actions);
+        let time_picker_changed = self
+            .time_picker_demo
+            .sync(&mut self.declarative, &frame.actions);
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
         let mut changed = bindings_changed
             || button_changed
             || checkbox_changed
+            || text_input_changed
+            || time_picker_changed
             || self.pending_model_sync
             || icon_changed;
         self.pending_model_sync = false;
@@ -1596,6 +1610,8 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
+    .chain(crate::text_input_demo::initial_model())
+    .chain(crate::time_picker_demo::initial_model())
     .collect()
 }
 
@@ -2215,6 +2231,111 @@ mod tests {
     }
 
     #[test]
+    fn text_input_demo_matrix_uses_real_widgets_and_theme_round_trip_keeps_values() {
+        let mut showcase = UiShowcase::build();
+        let toggle = showcase
+            .declarative
+            .output()
+            .id("text-input-demo-toggle")
+            .unwrap();
+        assert_eq!(
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(toggle, |widget| widget.activation_focus_policy()),
+            Some(eui::ActivationFocusPolicy::Preserve)
+        );
+        for (mode, density) in [
+            (ThemeMode::Light, ThemeDensity::Comfortable),
+            (ThemeMode::Dark, ThemeDensity::Compact),
+        ] {
+            showcase.set_appearance(mode, density);
+            for (name, height) in [
+                ("text-input-demo-small", 24.),
+                ("text-input-demo-medium", 32.),
+                ("text-input-demo-large", 40.),
+            ] {
+                let id = showcase.declarative.output().id(name).unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                        assert_eq!(input.style().min_size.y, height, "{name}");
+                        assert_eq!(
+                            input.style().text_color,
+                            showcase.declarative.theme().palette.text
+                        );
+                    })
+                    .unwrap();
+            }
+            for (name, variant) in [
+                ("outlined", eui::TextInputVariant::Outlined),
+                ("filled", eui::TextInputVariant::Filled),
+                ("borderless", eui::TextInputVariant::Borderless),
+                ("underlined", eui::TextInputVariant::Underlined),
+            ] {
+                let id = showcase
+                    .declarative
+                    .output()
+                    .id(&format!("text-input-demo-{name}"))
+                    .unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        assert_eq!(
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .unwrap()
+                                .variant(),
+                            variant
+                        );
+                    })
+                    .unwrap();
+            }
+            for name in ["text-input-demo-controlled", "text-input-demo-mirror"] {
+                let id = showcase.declarative.output().id(name).unwrap();
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        assert_eq!(
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .unwrap()
+                                .text(),
+                            "A🔥中"
+                        );
+                    })
+                    .unwrap();
+            }
+            let id = showcase
+                .declarative
+                .output()
+                .id("text-input-demo-password")
+                .unwrap();
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                    assert!(input.is_password() && input.has_password_reveal());
+                    assert!(widget.semantics().sensitive);
+                    assert!(widget.semantics().value.is_none());
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn showcase_updates_semantic_css_in_place_for_light_comfortable_appearance() {
         let mut showcase = UiShowcase::build();
         assert!(showcase.set_appearance(ThemeMode::Light, ThemeDensity::Comfortable));
@@ -2386,7 +2507,7 @@ mod tests {
         use input::{UiInputCollector, UiInputKey};
         let mut app = UiShowcase::build();
         assert!(app.navigate(4, "Data Entry"));
-        let size = Vec2::new(1600.0, 4000.0);
+        let size = INITIAL_SIZE;
         let mut input = UiInputCollector::default();
         let drive = |app: &mut UiShowcase, input: &mut UiInputCollector| {
             let frame = EuiApplication::update(app, &input.next_frame_with_delta(None, 0.0), size);
@@ -2398,12 +2519,12 @@ mod tests {
         let number = app.declarative.output().id("slider-demo-input").unwrap();
         let range = app.declarative.output().id("slider-demo-range").unwrap();
         let point = |app: &UiShowcase, id, fraction| {
-            app.declarative
-                .runtime()
-                .scene()
+            let scene = app.declarative.runtime().scene();
+            // Semantic bounds include every ancestor's scroll translation.
+            let b = scene.semantics_tree().unwrap().find(id).unwrap().bounds;
+            let point = scene
                 .with_widget(id, |w| {
                     let slider = w.as_any().downcast_ref::<eui::Slider>().unwrap();
-                    let b = w.bounds();
                     Vec2::new(
                         b.min.x
                             + slider.style().padding.x
@@ -2411,7 +2532,9 @@ mod tests {
                         (b.min.y + b.max.y) * 0.5,
                     )
                 })
-                .unwrap()
+                .unwrap();
+            assert_eq!(scene.hit_test_widget(point), Some(id));
+            point
         };
         let bounds = |app: &UiShowcase, id| {
             app.declarative
@@ -2420,6 +2543,20 @@ mod tests {
                 .with_widget(id, |w| w.bounds())
                 .unwrap()
         };
+        let scroll_into_view = |app: &mut UiShowcase, input: &mut UiInputCollector, id| {
+            app.declarative
+                .runtime_mut()
+                .perform_semantics_action(eui::SemanticsActionRequest {
+                    target: id,
+                    action: eui::SemanticsAction::ScrollIntoView,
+                });
+            let scrolled = drive(app, input);
+            assert!(
+                scrolled.actions.is_empty(),
+                "scrolling must not edit a value"
+            );
+        };
+        scroll_into_view(&mut app, &mut input, scalar);
         let original_bounds = [bounds(&app, scalar), bounds(&app, number)];
         input.pointer_moved(point(&app, scalar, 0.35));
         input.primary_pressed();
@@ -2490,9 +2627,18 @@ mod tests {
         );
         input.primary_released();
         drive(&mut app, &mut input);
+        scroll_into_view(&mut app, &mut input, range);
         input.pointer_moved(point(&app, range, 0.2));
         input.primary_pressed();
-        drive(&mut app, &mut input);
+        let begin = drive(&mut app, &mut input);
+        assert_eq!(
+            begin
+                .actions
+                .iter()
+                .filter(|a| a.source == range && a.kind == UiActionKind::EditStarted)
+                .count(),
+            1
+        );
         for fraction in [0.3, 0.4] {
             input.pointer_moved(point(&app, range, fraction));
             let moved = drive(&mut app, &mut input);
@@ -2536,3 +2682,7 @@ mod plot_tests;
 #[cfg(test)]
 #[path = "checkbox_demo_tests.rs"]
 mod checkbox_demo_tests;
+
+#[cfg(test)]
+#[path = "time_picker_demo_tests.rs"]
+mod time_picker_demo_tests;

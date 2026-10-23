@@ -1,5 +1,240 @@
 use super::*;
 
+pub(super) fn text_input_limit(
+    element: &UiElement,
+    name: &str,
+) -> Result<Option<usize>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be a nonnegative integer"),
+                ));
+            }
+            value
+                .parse::<u32>()
+                .map(|value| value as usize)
+                .map_err(|_| build_error(element, format!("{name} must be within 0..=4294967295")))
+        })
+        .transpose()
+}
+
+fn text_input_status(element: &UiElement) -> Result<crate::TextInputStatus, DeclarativeError> {
+    match element.attribute("status").unwrap_or("none") {
+        "none" => Ok(crate::TextInputStatus::None),
+        "error" => Ok(crate::TextInputStatus::Error),
+        "warning" => Ok(crate::TextInputStatus::Warning),
+        _ => Err(build_error(
+            element,
+            "TextInput status must be none, error, or warning",
+        )),
+    }
+}
+
+fn text_input_count_mode(
+    element: &UiElement,
+) -> Result<crate::TextInputCountMode, DeclarativeError> {
+    match element.attribute("count-mode").unwrap_or("utf16") {
+        "utf16" => Ok(crate::TextInputCountMode::Utf16),
+        "graphemes" => Ok(crate::TextInputCountMode::Graphemes),
+        _ => Err(build_error(
+            element,
+            "TextInput count-mode must be utf16 or graphemes",
+        )),
+    }
+}
+
+fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<bool>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| match value {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(build_error(
+                element,
+                format!("{name} must be true or false"),
+            )),
+        })
+        .transpose()
+}
+
+pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    for name in [
+        "multiline",
+        "disabled",
+        "read-only",
+        "password",
+        "submit-on-blur",
+        "allow-clear",
+        "show-count",
+        "password-reveal",
+        "password-visible",
+    ] {
+        text_input_bool(element, name)?;
+    }
+    for name in ["max-length", "count-max"] {
+        text_input_limit(element, name)?;
+    }
+    for name in ["prefix-icon", "suffix-icon"] {
+        if let Some(value) = element.attribute(name) {
+            parse_icon_reference(value, element, name)?;
+        }
+    }
+    text_input_status(element)?;
+    text_input_count_mode(element)?;
+    Ok(())
+}
+
+/// Shared runtime/author parsing. Disabled lists are bounded comma-separated integers.
+pub(super) fn time_picker_disabled_values(
+    element: &UiElement,
+    name: &str,
+    limit: u8,
+) -> Result<Vec<u8>, DeclarativeError> {
+    let Some(value) = element.attribute(name) else {
+        return Ok(Vec::new());
+    };
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    if value.len() > 256 {
+        return Err(build_error(element, format!("{name} exceeds 256 bytes")));
+    }
+    let values = value
+        .split(',')
+        .map(|part| {
+            let part = part.trim();
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be comma-separated unsigned integers"),
+                ));
+            }
+            part.parse::<u8>()
+                .map_err(|_| build_error(element, format!("invalid {name} entry")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    TimePicker::validate_disabled_values(&values, limit)
+        .map_err(|error| build_error(element, error))?;
+    Ok(values)
+}
+pub(super) fn time_picker_status(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputStatus, DeclarativeError> {
+    match property(element, style, "status").unwrap_or("none") {
+        "none" => Ok(crate::TextInputStatus::None),
+        "error" => Ok(crate::TextInputStatus::Error),
+        "warning" => Ok(crate::TextInputStatus::Warning),
+        _ => Err(build_error(
+            element,
+            "TimePicker status must be none, error, or warning",
+        )),
+    }
+}
+pub(super) fn time_picker_placement(
+    element: &UiElement,
+) -> Result<crate::TimePickerPlacement, DeclarativeError> {
+    use crate::TimePickerPlacement::*;
+    match element.attribute("placement").unwrap_or("bottom-left") {
+        "bottom-left" => Ok(BottomLeft),
+        "bottom-right" => Ok(BottomRight),
+        "top-left" => Ok(TopLeft),
+        "top-right" => Ok(TopRight),
+        _ => Err(build_error(
+            element,
+            "TimePicker placement must be bottom-left, bottom-right, top-left, or top-right",
+        )),
+    }
+}
+pub(super) fn time_picker_step(
+    element: &UiElement,
+    name: &str,
+    max: u8,
+) -> Result<Option<u8>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be an unsigned integer"),
+                ));
+            }
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|v| (1..=max).contains(v))
+                .ok_or_else(|| build_error(element, format!("{name} must be between 1 and {max}")))
+        })
+        .transpose()
+}
+pub(super) fn time_picker_value(
+    element: &UiElement,
+) -> Result<Option<TimeValue>, DeclarativeError> {
+    let Some(value) = element.attribute("value") else {
+        return Ok(None);
+    };
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let default_format = if text_input_bool(element, "use-12-hours")?.unwrap_or(false) {
+        "h:mm:ss a"
+    } else {
+        "HH:mm:ss"
+    };
+    let format = element.attribute("format").unwrap_or(default_format);
+    TimePicker::parse_value_with_format(value, format, TimeValue::MIDNIGHT)
+        .map(Some)
+        .ok_or_else(|| build_error(element, format!("invalid TimePicker value '{value}'")))
+}
+pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    for name in ["min", "max"] {
+        if element.attribute(name).is_some() {
+            return Err(build_error(
+                element,
+                format!("TimePicker {name} was never enforced; use disabled-hours/minutes/seconds"),
+            ));
+        }
+    }
+    time_picker_value(element)?;
+    if let Some(format) = element.attribute("format") {
+        TimePicker::validate_format(format).map_err(|error| build_error(element, error))?;
+    }
+    for name in [
+        "use-12-hours",
+        "allow-clear",
+        "show-now",
+        "need-confirm",
+        "open",
+        "disabled",
+        "input-read-only",
+        "change-on-scroll",
+        "hide-disabled-options",
+    ] {
+        text_input_bool(element, name)?;
+    }
+    for (name, max) in [("hour-step", 24), ("minute-step", 60), ("second-step", 60)] {
+        time_picker_step(element, name, max)?;
+    }
+    for (name, limit) in [
+        ("disabled-hours", 24),
+        ("disabled-minutes", 60),
+        ("disabled-seconds", 60),
+    ] {
+        time_picker_disabled_values(element, name, limit)?;
+    }
+    for name in ["prefix-icon", "suffix-icon"] {
+        if let Some(value) = element.attribute(name) {
+            parse_icon_reference(value, element, name)?;
+        }
+    }
+    time_picker_placement(element)?;
+    Ok(())
+}
+
 /// Grouped preset schema is deliberately data-only; it never embeds executable UI.
 fn color_picker_preset_color(
     element: &UiElement,
@@ -1732,24 +1967,43 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<TextInput, DeclarativeError> {
+        validate_text_input_properties(element)?;
+        styles::validate_text_input_style(element, style)?;
         let mut input = TextInput::new();
+        input.set_multiline(text_input_bool(element, "multiline")?.unwrap_or(false));
         input.set_text(element.attribute("text").unwrap_or_default());
         if let Some(placeholder) = element.attribute("placeholder") {
             input.set_placeholder(placeholder);
         }
-        if bool_attribute(element, "disabled")?.unwrap_or(false) {
-            input.set_enabled(false);
-        }
-        if bool_attribute(element, "read-only")?.unwrap_or(false) {
-            input.set_read_only(true);
-        }
-        input.set_password(bool_attribute(element, "password")?.unwrap_or(false));
-        input.set_multiline(bool_attribute(element, "multiline")?.unwrap_or(false));
-        input.set_submit_on_blur(bool_attribute(element, "submit-on-blur")?.unwrap_or(false));
+        input.set_read_only(text_input_bool(element, "read-only")?.unwrap_or(false));
+        input.set_password(text_input_bool(element, "password")?.unwrap_or(false));
+        input.set_submit_on_blur(text_input_bool(element, "submit-on-blur")?.unwrap_or(false));
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
         }
-        styles::apply_text_input_style(element, style, input.style_mut())?;
+        input.set_status(text_input_status(element)?);
+        if let Some(prefix) = element.attribute("prefix") {
+            input.set_prefix(prefix);
+        }
+        if let Some(suffix) = element.attribute("suffix") {
+            input.set_suffix(suffix);
+        }
+        if let Some(value) = element.attribute("prefix-icon") {
+            input.set_prefix_icon(parse_icon_reference(value, element, "prefix-icon")?);
+        }
+        if let Some(value) = element.attribute("suffix-icon") {
+            input.set_suffix_icon(parse_icon_reference(value, element, "suffix-icon")?);
+        }
+        input.set_allow_clear(text_input_bool(element, "allow-clear")?.unwrap_or(false));
+        input.set_show_count(text_input_bool(element, "show-count")?.unwrap_or(false));
+        input.set_max_length(text_input_limit(element, "max-length")?);
+        input.set_count_max(text_input_limit(element, "count-max")?);
+        input.set_count_mode(text_input_count_mode(element)?);
+        input.set_password_reveal(text_input_bool(element, "password-reveal")?.unwrap_or(false));
+        input.set_password_visible(text_input_bool(element, "password-visible")?.unwrap_or(false));
+        input.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
+        // The registered style adapter computes size/variant + explicit overrides once.
+        // No temporary style_mut()/set_size() may take ownership of this baseline.
         Ok(input)
     }
 
@@ -1833,75 +2087,68 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<TimePicker, DeclarativeError> {
+        validate_time_picker_properties(element)?;
+        styles::validate_time_picker_style(element, style)?;
         let mut picker = TimePicker::new();
-        if let Some(value) = element.attribute("value") {
-            picker.set_value(Some(TimeValue::parse(value).ok_or_else(|| {
-                build_error(element, format!("invalid TimePicker value '{value}'"))
-            })?));
+        if element.attribute("value").is_some() {
+            picker.set_value(time_picker_value(element)?);
         }
-        let explicit_format = property(element, style, "format");
-        if let Some(value) = explicit_format {
-            picker.set_format(value);
+        picker.set_use12_hours(text_input_bool(element, "use-12-hours")?.unwrap_or(false));
+        if let Some(value) = element.attribute("format") {
+            picker
+                .try_set_format(value)
+                .map_err(|error| build_error(element, error))?;
         }
-        if let Some(value) = property(element, style, "placeholder") {
+        if let Some(value) = element.attribute("placeholder") {
             picker.set_placeholder(value);
         }
-        if let Some(value) = u64_property(element, style, "hour-step")? {
-            if !(1..=24).contains(&value) {
-                return Err(build_error(element, "hour-step must be between 1 and 24"));
-            }
-            picker.set_hour_step(value as u8);
+        if let Some(value) = time_picker_step(element, "hour-step", 24)? {
+            picker.set_hour_step(value);
         }
-        if let Some(value) = u64_property(element, style, "minute-step")? {
-            if !(1..=60).contains(&value) {
-                return Err(build_error(element, "minute-step must be between 1 and 60"));
-            }
-            picker.set_minute_step(value as u8);
+        if let Some(value) = time_picker_step(element, "minute-step", 60)? {
+            picker.set_minute_step(value);
         }
-        if let Some(value) = u64_property(element, style, "second-step")? {
-            if !(1..=60).contains(&value) {
-                return Err(build_error(element, "second-step must be between 1 and 60"));
-            }
-            picker.set_second_step(value as u8);
+        if let Some(value) = time_picker_step(element, "second-step", 60)? {
+            picker.set_second_step(value);
         }
-        let use12_hours = bool_property(element, style, "use-12-hours")?.unwrap_or(false);
-        if use12_hours && explicit_format.is_none() {
-            picker.set_format("h:mm:ss a");
+        picker.set_allow_clear(text_input_bool(element, "allow-clear")?.unwrap_or(true));
+        picker.set_show_now(text_input_bool(element, "show-now")?.unwrap_or(true));
+        picker.set_need_confirm(text_input_bool(element, "need-confirm")?.unwrap_or(true));
+        picker.set_input_read_only(text_input_bool(element, "input-read-only")?.unwrap_or(false));
+        picker.set_change_on_scroll(text_input_bool(element, "change-on-scroll")?.unwrap_or(false));
+        picker.set_hide_disabled_options(
+            text_input_bool(element, "hide-disabled-options")?.unwrap_or(false),
+        );
+        picker.set_placement(time_picker_placement(element)?);
+        picker
+            .set_disabled_hours(time_picker_disabled_values(element, "disabled-hours", 24)?)
+            .map_err(|error| build_error(element, error))?;
+        picker
+            .set_disabled_minutes(time_picker_disabled_values(
+                element,
+                "disabled-minutes",
+                60,
+            )?)
+            .map_err(|error| build_error(element, error))?;
+        picker
+            .set_disabled_seconds(time_picker_disabled_values(
+                element,
+                "disabled-seconds",
+                60,
+            )?)
+            .map_err(|error| build_error(element, error))?;
+        if let Some(value) = element.attribute("prefix") {
+            picker.set_prefix(value);
         }
-        picker.set_use12_hours(use12_hours);
-        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
-        picker.set_show_now(bool_property(element, style, "show-now")?.unwrap_or(false));
-        picker.set_need_confirm(bool_property(element, style, "need-confirm")?.unwrap_or(false));
-        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
-        if bool_attribute(element, "disabled")?.unwrap_or(false) {
-            picker.set_enabled(false);
+        if let Some(value) = element.attribute("prefix-icon") {
+            picker.set_prefix_icon(parse_icon_reference(value, element, "prefix-icon")?);
         }
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "background",
-                "disabled-background",
-                "color",
-                "placeholder-color",
-                "border-color",
-                "focus-border-color",
-                "font-size",
-                "padding",
-                "corner-radius",
-                "popup-background",
-                "popup-border-color",
-                "selected-background",
-                "hover-background",
-                "column-width",
-                "row-height",
-                "visible-rows",
-            ],
-        ) {
-            styles::apply_time_picker_style(element, style, picker.style_mut())?;
+        if let Some(value) = element.attribute("suffix-icon") {
+            picker.set_suffix_icon(parse_icon_reference(value, element, "suffix-icon")?);
         }
+        picker.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
+        picker.set_open(text_input_bool(element, "open")?.unwrap_or(false));
+        // Final style metadata is installed once by the registered adapter.
         Ok(picker)
     }
 
@@ -3348,6 +3595,151 @@ mod author_parameter_tests {
             assert_eq!(input.value(), 12.5);
         }
         assert!(build("<InputNumber drag-snap-to-step=\"maybe\"/>").is_err());
+    }
+
+    #[test]
+    fn text_input_contract_parses_size_variant_decorations_and_limits() {
+        let mut output = build(r#"<TextInput id="entry" size="large" variant="filled" status="warning" text="A🔥中" prefix="https://" suffix=".com" prefix-icon="cell/navigation/search" suffix-icon="cell/actions/copy" allow-clear="true" show-count="true" max-length="0" count-max="3" count-mode="graphemes" password="true" password-reveal="true"/>"#).unwrap();
+        let root = output.take_root();
+        let input = root.as_any().downcast_ref::<TextInput>().unwrap();
+        assert_eq!(input.size(), crate::TextInputSize::Large);
+        assert_eq!(input.variant(), crate::TextInputVariant::Filled);
+        assert_eq!(input.status(), crate::TextInputStatus::Warning);
+        assert_eq!(input.style().min_size.y, 40.);
+        assert_eq!(input.prefix(), Some("https://"));
+        assert_eq!(input.suffix(), Some(".com"));
+        assert!(input.prefix_icon().is_some() && input.suffix_icon().is_some());
+        assert!(input.allow_clear() && input.show_count() && input.has_password_reveal());
+        assert_eq!(input.max_length(), Some(0));
+        assert_eq!(input.count_max(), Some(3));
+        assert_eq!(input.count_mode(), crate::TextInputCountMode::Graphemes);
+        assert_eq!(
+            input.text(),
+            "A🔥中",
+            "host initial value must remain complete"
+        );
+    }
+
+    #[test]
+    fn text_input_invalid_values_are_rejected_by_runtime_and_pure_author_contracts() {
+        let registry = WidgetFactoryRegistry::new();
+        for (name, value) in [
+            ("size", "huge"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("count-mode", "bytes"),
+            ("allow-clear", "maybe"),
+            ("show-count", "1"),
+            ("password-reveal", "yes"),
+            ("password-visible", "yes"),
+            ("max-length", "-1"),
+            ("max-length", "1.5"),
+            ("max-length", "+1"),
+            ("max-length", "1px"),
+            ("count-max", "NaN"),
+            ("count-max", "184467440737095516160"),
+            ("max-length", "4294967296"),
+            ("prefix-icon", "bad key"),
+        ] {
+            let xml = format!("<TextInput {name}=\"{value}\"/>");
+            let document = UiDocument::parse(&xml).unwrap();
+            assert!(build(&xml).is_err(), "runtime accepted {xml}");
+            assert!(
+                registry.validate_author_properties(&document.root).is_err(),
+                "author accepted {xml}"
+            );
+        }
+        for name in [
+            "multiline",
+            "disabled",
+            "read-only",
+            "password",
+            "submit-on-blur",
+            "allow-clear",
+            "show-count",
+            "password-reveal",
+            "password-visible",
+        ] {
+            for value in ["1", "0", "TRUE", "False", " true ", "yes", ""] {
+                let xml = format!("<TextInput {name}=\"{value}\"/>");
+                let document = UiDocument::parse(&xml).unwrap();
+                assert!(build(&xml).is_err(), "runtime accepted {xml}");
+                assert!(
+                    registry.validate_author_properties(&document.root).is_err(),
+                    "author accepted {xml}"
+                );
+            }
+        }
+        let descriptor = registry.descriptor("TextInput").unwrap();
+        assert!(descriptor.actions.contains(&crate::UiActionKind::Cleared));
+    }
+
+    #[test]
+    fn text_input_final_style_preserves_explicit_geometry_and_rejects_partial_updates() {
+        let mut output = build(r##"<TextInput id="entry" size="large" variant="filled" width="220" height="27" padding="2 7" font-size="12" background="#123456" text="保留 A🔥中"/>"##).unwrap();
+        let id = output.id("entry").unwrap();
+        let mut scene = UiScene::from_boxed(output.take_root());
+        let before = scene
+            .with_widget(id, |w| {
+                *w.as_any().downcast_ref::<TextInput>().unwrap().style()
+            })
+            .unwrap();
+        assert_eq!(before.min_size, Vec2::new(220., 27.));
+        assert_eq!(before.padding, Vec2::new(7., 2.));
+        assert_eq!(
+            before.background_filled,
+            Color32::from_rgb(0x12, 0x34, 0x56)
+        );
+        assert!(
+            output
+                .update_style_field(&mut scene, id, "size", StyleSource::Literal("huge".into()))
+                .is_err()
+        );
+        scene
+            .with_widget(id, |w| {
+                let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+                assert_eq!(input.style(), &before);
+                assert_eq!(input.text(), "保留 A🔥中");
+                assert_eq!(input.size(), crate::TextInputSize::Large);
+            })
+            .unwrap();
+        output
+            .update_style_field(
+                &mut scene,
+                id,
+                "variant",
+                StyleSource::Literal("underlined".into()),
+            )
+            .unwrap();
+        scene
+            .with_widget(id, |w| {
+                let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+                assert_eq!(input.variant(), crate::TextInputVariant::Underlined);
+                assert_eq!(input.style().min_size, Vec2::new(220., 27.));
+                assert_eq!(input.style().padding, Vec2::new(7., 2.));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn text_input_theme_colors_do_not_schedule_layout_through_temporary_size_presets() {
+        let mut output = build(r##"<TextInput id="entry" size="large" variant="filled" width="220" height="27" padding="2 7" font-size="12" text="保持输入状态"/>"##).unwrap();
+        let scene = UiScene::from_boxed(output.take_root());
+        let mut runtime = crate::UiRuntime::new(scene);
+        let size = Vec2::new(300., 80.);
+        runtime.update(size);
+        assert_eq!(runtime.update(size).timings.layout_passes, 0);
+        for theme in [Theme::light(), Theme::dark()] {
+            let prepared = output
+                .prepare_theme_update(runtime.scene(), &theme)
+                .unwrap();
+            output.apply_theme_update(runtime.scene_mut(), prepared);
+            assert_eq!(
+                runtime.update(size).timings.layout_passes,
+                0,
+                "only final colors changed; no transient preset may force Layout"
+            );
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 171 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 172 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -237,3 +237,7 @@ Showcase 的 Icons 页面点击“菜单图标”可集中查看这 9 项，并�
 使用普通同步函数的新造型；通用 `variable` 仍用于局部变量，避免与实例成员混淆。
 来源和规范化记录见[函数图标 B 方案](packs/cell/function-icons-b.json)。
 Showcase 的 Icons 页面点击“函数与变量”集中展示四项，可切换尺寸并复制引用。
+
+TimePicker 使用 `cell/widgets/clock`（`builtin::widgets::CLOCK`），为本项目原创、
+Cell-owned、Symbolic 圈形时钟，默认 24px 源采用 1.75px 圆角描边，16px 源采用
+等效 1.5px 描边并保留两根指针。颜色由控件主题提供。

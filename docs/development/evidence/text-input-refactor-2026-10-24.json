@@ -1,0 +1,170 @@
+{
+  "base_commit": "03494e235a6574abb8e40acfa9afa1d1b07bede7",
+  "branch": "codex/text-input-refactor",
+  "started": "2026-10-23",
+  "verification_date": "2026-10-24",
+  "scope": "Core single-line TextInput and existing password/multiline compatibility; Ant Input reference; Cell theme tokens retained",
+  "models": {
+    "implementation_and_review": "gpt-6.1-sol/high",
+    "independent_reference_and_verification": "gpt-6.1-sol/low"
+  },
+  "source_files": {
+    "eui/src/widgets/text_input.rs": "01919af203b84317703c7d793e6bc5bff060bbed8d486fd6abf88c3406e170e9",
+    "eui/src/widgets/text_input/features.rs": "61198b7f4acdb35d8ff21934596ea58c81e8966a1b94d63ffc3a9079146a617d",
+    "eui/src/widgets/text_input/reveal.rs": "1fcd6f5f619add2fa7d6573417b4d950e11296baf3251b45fbb578a1e5c2cbe7",
+    "eui/src/widgets/text_input/regression_tests.rs": "8cabab421e3c2f1ffd7b1bef1dcaded26c6caa4f6ebae235c8c76d6a498a497d",
+    "eui/src/widgets/mod.rs": "e6679bd73835113e94cd33573d003118e60a2f4d6cffc1ecf50ebe2bbb8bc3db",
+    "eui/src/lib.rs": "a86688c29c5fea5554153a137ea6cf1acfa63aafc40d9e7044ef9574767e2577",
+    "eui/src/widgets/color_picker/fields.rs": "c0320f047b3ef2a124ff7dac870a42b5b2398c797a912594c033b79240de5cf3",
+    "eui_components/src/console_drawer.rs": "5eeeaa6f8fbd225addbe6ae2fdb88a27b9d6a977a5877689e06f538dd722da4e",
+    "eui/src/widget_api.rs": "12ea17f1e1eef8c096d8af9a6eb84292c32927b3cf7a0f446c08de92142c9135",
+    "editor/ui/src/layout_adapter.rs": "19f9110cd4a6c366524cea81afd072d798253775c73f1fc429b9de75f162cb5d",
+    "editor/ui/src/layout_document.rs": "b27c55d96de386804b0e97cdad1ac7133fa2920e7f1874f5d9e26f414dfc3b9a",
+    "editor/ui/src/property_discovery.rs": "de9e3130a9bf99adfaa8790fa60ce2f6b03c99da2aef5ca8aa3dd87a708b66fc",
+    "ui_eui/src/lowering.rs": "cfc6f5aa0e7561fcd882d27a85f2af25858d78169977e8cefd31714cc5f55470",
+    "eui/src/declarative/builder/styles.rs": "118e481996da9eb33efc648f616507c353f1a8b12ed8be1acb3e56adcb8c5cd2",
+    "eui/src/declarative/builder/builtins.rs": "0c7382e1901b3cc3171cb0544958239adf9cfacb765d9c795ff6cb8c9a73ddf8",
+    "eui/src/declarative/builder/registry.rs": "fdb42945f1efa3682d65f053d4db3e0b74bb46f3b5bc87379423b0515d80b6ba",
+    "eui/src/declarative/builder/bindings.rs": "4f8db16d0d79f8e816e37ab5da5a7d72d6fd3137218be989bb559d3ce830efc3",
+    "eui/README.md": "8b4ee470ac3d05388b5252fa005b4fd94e7fac730cab937242eee56bc7efa727",
+    "eui/docs/text-input.md": "cd143e755cfde4de0fda3abae125bb609e293092de7075188a5442f28d3ab12a",
+    "eui/docs/theme.md": "7ce12bdd0043c25bd3e197938fc78438ff16a896c7622222becd42204afb5844",
+    "eui/docs/text-editing.md": "7e93a88cb59fb15ec97497c0c5da921d0149c14d5ed34665c2ed721eb4635b24",
+    "eui/docs/password-and-author-fields.md": "d5315435611f10dc750be4e55e9143ba18a6140f2590cdb258945d03a7481bbd",
+    "examples/eui/ui_showcase/README.md": "078c2035db49e10662156937deda912f007a4cd7f2cd6fb97f34b635ce0d591b",
+    "examples/eui/ui_showcase/src/lib.rs": "17fdc815f983a670f65f9c065444fc6f0440112530feb2b95c3d14d95f44e540",
+    "examples/eui/ui_showcase/src/ui.rs": "df29916dfe01296e3445efd911bf41456467560283323564a1f91a61b15f9a03",
+    "examples/eui/ui_showcase/src/text_input_demo.rs": "453b8b68ca58c4603d735d7a6f67d9df8b3b99436661547c7f626ed6cc524d6b",
+    "examples/eui/ui_showcase/ui/showcase.eui.xml": "5d4f3916da106e8b3ddb2c615645e5bf97aae49f044388428858e1074d7dde32",
+    "examples/eui/ui_showcase/ui/showcase.eui.css": "b9eb2a87861e9c44eb02d493c4bebdc37d94ad415b29e1965d6ad63cf20a5fd2",
+    "editor/ui/src/behavior/tests.rs": "8a216b14f3fc3c7c0075d276030c2edade9453463366ae3f16bb3c9cc6d66386"
+  },
+  "official_reference": "https://ant.design/components/input-cn/",
+  "reference_version_observed": "6.6.7",
+  "tests": {
+    "full_eui_core_r6": {
+      "passed": 1090,
+      "failed": 0,
+      "ignored": 9,
+      "suites": 37
+    },
+    "callers_core_r6": {
+      "cell_ui_eui": 2,
+      "eui_components": 318,
+      "ui_editor": 93,
+      "failed": 0
+    },
+    "showcase_final_r7": {
+      "passed": 60,
+      "failed": 0,
+      "ignored": 1
+    },
+    "wasm_core_r6": {
+      "packages": [
+        "eui",
+        "eui_components",
+        "cell_ui_eui",
+        "ui_editor",
+        "ui_showcase"
+      ],
+      "passed": true
+    },
+    "runtime_builds_r7": {
+      "native": "passed",
+      "web_trunk": "passed"
+    }
+  },
+  "runtime": {
+    "native_r7": "CJK/selection/mirror/Enter/Clear/pointer cancel/password keyboard/readonly/hard limit/theme variants observed; normal exit",
+    "web_r7": "dynamic decoration selection preservation and major smoke observed; unchanged core matrix in web-r6 evidence; normal tab and server close",
+    "system_IME": "not exercised; canonical composition tests separate",
+    "emoji": "UTF16/grapheme logic and AX value verified; fire glyph not visible in baseline/candidate",
+    "narrow_viewport": "Web1180x820: long62ASCII and Home/End horizontal text scroll/caret bounded within affixes; host23/12 and clear isolated; viewport restored1710x952 and owned resources closed. Desktop minimum only.",
+    "screenshots": "precise app/tab tool records; no local PNG paths fabricated",
+    "precise_hover_pixels": "not measured"
+  },
+  "static_checks": {
+    "cargo_fmt_check": 0,
+    "check_docs_markdown_count": 882,
+    "dependency_policy_check": 0,
+    "diff_check": 0
+  },
+  "original_failures_preserved": [
+    "initial module visibility compile error",
+    "composition and masked-cache old assertions reviewed against revised contract",
+    "strict TextInput boolean parser mismatch",
+    "baseline ui_editor tests missing WidgetFactoryRegistry import",
+    "native r6 unknown UI state changes; final r7 stable"
+  ],
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/reference/reference.md",
+      "sha256": "78e03a59e5670a96ff09d487fa8b1fd5d66d9987233deddf50a40274258ab1e1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/source-audit.md",
+      "sha256": "c0cbe83b6d988b97e6bf4ceec23edfb99310f0e2364fd1724fbbc35298f66888"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/core/freeze-r6.json",
+      "sha256": "4d44c115bdb745f663d64843c2bea540224bb466a6368df007e21bd68abcb5a8"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/core/report-r6.md",
+      "sha256": "298dc374ca5431c6d1d3cb5ca168aba7f3dd2b42a46e25b6961138a14ad379f0"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/integration/source-sha256.json",
+      "sha256": "c75879cbb20c6346caac528dda409cb6ab74526f44531c7032c1a0da0d3b75c6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/integration/handoff.md",
+      "sha256": "5230e33f85901888c754bc406a604b4fa62568b2605f7922f4b46eed80580fd6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/integration/behavior-tests-import-fix.md",
+      "sha256": "9ffed8cc31e96c78a384bd9ec17a470b42c1137ef605a8517c9f789f15f0b0ef"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/integration/r7-showcase-focus-fix.md",
+      "sha256": "1ba1ca3b4b7062572c35aaec1996a2bac43cae81ff873484d99d3c2baa41cf87"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/independent-review.md",
+      "sha256": "0d352a8296f4c0cf0931e7297acac17ace2896456f915238e13b4ca81bbbe802"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/independent-review-source-binding.json",
+      "sha256": "c0e9b99d068621978ecf00ed9ac16ec6efc3a19520fa02c48fa09649f49f4174"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/baseline.md",
+      "sha256": "35fd1219ee5655d14e535892fb5498fdc2b1d697c6c7db9734b8f92b4f7fc96c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/automated-r6-receipt.json",
+      "sha256": "72c20cf7e7b1acea72733912e1d860d3d7175056926f4908501847e755d823b3"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/final-receipt.json",
+      "sha256": "883fb97dfc21d008f2c8ab11cb0e6a93b9e0a256f0511404c53eb20b1a9e2050"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/runtime-r7.md",
+      "sha256": "0655c05c670451e3e37e3c7734c63bea9ac2814a5cc6c3c62b15ba21b99b86ab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/web-runtime-r6.md",
+      "sha256": "128a162e7a7edbe349621e5ad83677010c16c70ef1aa849dd97deb9c8f600cec"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/native-package-r7.json",
+      "sha256": "01f38c7f6c0f334dce8e0a6ede68d425b2f1da87459cdf8643802ab265b457e1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-text-input-refactor-2026-10-23/verification/narrow-runtime-r7.md",
+      "sha256": "fa86c902dcf1cfafc9420032dd75f757ae01c1a8cbf16983ff78da95da4c3a4f"
+    }
+  ],
+  "status": "implemented, independently reviewed, tested and scoped Native/Web runtime verified"
+}

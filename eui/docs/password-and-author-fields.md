@@ -24,7 +24,9 @@ EUI 的参数是作者文档的渲染投影。作者修改仍由领域 Adapter �
 | Button | `type` | `primary` / `secondary` / `text`；默认 `secondary` |
 | Button | `enabled` | `true` / `false` |
 
-这些功能参数从 XML 属性读取，不能宣称任意 CSS 声明或绑定会同步改变功能状态。
+TextInput 的尺寸、四形态、装饰、清除、计数、长度和密码显隐完整合同见
+[TextInput](text-input.md)。其中 `size` / `variant` 支持 CSS 与原位样式更新，其他新增功能
+参数从 XML 属性读取。不能宣称任意 CSS 声明或绑定会同步改变功能状态。
 文本绑定保留现有单一业务路径。公开 Rust API 包括 `TextInput::is_password` 和
 `TextInput::set_password`；只读与禁用沿用现有 setter。
 
@@ -49,7 +51,8 @@ TextInput 增加可配置状态样式：`background-disabled`、`background-read
 
 ## 密码模式
 
-真实编辑缓冲保留 UTF-8 字节索引，每个扩展 grapheme 显示一个 `•`。指针命中、选择、
+真实编辑缓冲保留 UTF-8 字节索引，遮罩状态下每个扩展 grapheme 显示一个 `•`。
+开启密码显隐并显示明文时，只改变视觉投影，密码身份与所有 sensitive 保护保持。指针命中、选择、
 光标、IME 组合文字、横向滚动、布局与 glyph 准备均使用遮罩字符串及索引映射，不以真实
 密码的字符宽度计算显示几何。粘贴和正常 Unicode 编辑仍可用，复制和剪切不导出密码。
 

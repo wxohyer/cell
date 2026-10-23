@@ -168,6 +168,10 @@ impl UiScene {
             .flatten();
         if let Some(output) = output {
             let mut output = output;
+            let descendant_cleared = output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Cleared);
             let descendant_value_edited = matches!(request.action, SemanticsAction::SetValue(_))
                 || output.actions.iter().any(|action| {
                     matches!(
@@ -200,7 +204,13 @@ impl UiScene {
                         self.root.as_mut(),
                         &path[..len],
                         bounded_slots.map(|slots| &slots[..len - 1]),
-                        |widget| widget.descendant_semantics_edited(node.owner),
+                        |widget| {
+                            if descendant_cleared {
+                                widget.descendant_semantics_cleared(node.owner)
+                            } else {
+                                widget.descendant_semantics_edited(node.owner)
+                            }
+                        },
                     ) {
                         merge_widget_update(frame, output, path[len - 1]);
                     }
@@ -544,5 +554,182 @@ fn visit_semantics_widget_mut<R>(
             .filter(|widget| path.last() == Some(&widget.id()))
             .map(visitor),
         None => visit_widget_mut_on_path(root, path, visitor),
+    }
+}
+
+#[cfg(test)]
+mod descendant_clear_tests {
+    use crate::*;
+    use math::{Rect, Vec2};
+    use std::{cell::RefCell, rc::Rc};
+
+    // This ancestor intentionally implements only the old edit hook. A clear
+    // must continue to notify it through the new hook's default implementation.
+    struct LegacyOwner {
+        id: WidgetId,
+        child: TextInput,
+        edited: Rc<RefCell<Vec<WidgetId>>>,
+    }
+    impl Widget for LegacyOwner {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(200.0, 40.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.child.layout(origin, size);
+        }
+        fn bounds(&self) -> Rect {
+            self.child.bounds()
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            self.child.is_dirty()
+        }
+        fn mark_clean(&mut self) {
+            self.child.mark_clean();
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            visitor(&self.child);
+        }
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            visitor(&mut self.child);
+        }
+        fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+            self.edited.borrow_mut().push(source);
+            WidgetUpdate::default()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    struct ClearAwareOwner {
+        id: WidgetId,
+        child: LegacyOwner,
+        edited: Rc<RefCell<Vec<WidgetId>>>,
+        cleared: Rc<RefCell<Vec<WidgetId>>>,
+    }
+    impl Widget for ClearAwareOwner {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            self.child.preferred_size()
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.child.layout(origin, size);
+        }
+        fn bounds(&self) -> Rect {
+            self.child.bounds()
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            self.child.is_dirty()
+        }
+        fn mark_clean(&mut self) {
+            self.child.mark_clean();
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            visitor(&self.child);
+        }
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            visitor(&mut self.child);
+        }
+        fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+            self.edited.borrow_mut().push(source);
+            WidgetUpdate::default()
+        }
+        fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
+            self.cleared.borrow_mut().push(source);
+            WidgetUpdate::default()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn semantic_descendant_clear_preserves_intent_and_legacy_notification_once() {
+        run(true);
+    }
+    #[test]
+    fn semantic_descendant_empty_set_value_keeps_edit_intent() {
+        run(false);
+    }
+    fn run(clear: bool) {
+        let legacy_edits = Rc::new(RefCell::new(Vec::new()));
+        let aware_edits = Rc::new(RefCell::new(Vec::new()));
+        let aware_clears = Rc::new(RefCell::new(Vec::new()));
+        let mut input = TextInput::new();
+        input.set_text("12:34:56");
+        input.set_allow_clear(true);
+        let input_id = input.id();
+        let mut scene = UiScene::new(ClearAwareOwner {
+            id: WidgetId::new_v4(),
+            child: LegacyOwner {
+                id: WidgetId::new_v4(),
+                child: input,
+                edited: legacy_edits.clone(),
+            },
+            edited: aware_edits.clone(),
+            cleared: aware_clears.clone(),
+        });
+        let size = Vec2::new(300.0, 100.0);
+        scene.update(size, UiInput::default());
+        let clear_id = scene
+            .widget(input_id)
+            .unwrap()
+            .semantics_children()
+            .into_iter()
+            .find(|node| node.semantics.label.as_deref() == Some("清除文本"))
+            .expect("real TextInput exposes its clear decoration")
+            .id;
+        let frame = scene.update_with_semantics_action(
+            size,
+            UiInput::default(),
+            SemanticsActionRequest {
+                target: if clear { clear_id } else { input_id },
+                action: if clear {
+                    SemanticsAction::Activate
+                } else {
+                    SemanticsAction::SetValue(String::new())
+                },
+            },
+        );
+        assert_eq!(
+            scene
+                .widget(input_id)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<TextInput>()
+                .unwrap()
+                .text(),
+            ""
+        );
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.source == input_id && action.kind == UiActionKind::Cleared)
+                .count(),
+            usize::from(clear)
+        );
+        let expected_source = [input_id];
+        assert_eq!(&*legacy_edits.borrow(), &expected_source);
+        assert_eq!(
+            &*aware_edits.borrow(),
+            if clear { &[][..] } else { &expected_source[..] }
+        );
+        assert_eq!(
+            &*aware_clears.borrow(),
+            if clear { &expected_source[..] } else { &[][..] }
+        );
     }
 }

@@ -2024,6 +2024,7 @@ dependencies = [
  "cell_graphics",
  "criterion",
  "eui",
+ "input",
  "math",
  "serde",
  "serde_json",

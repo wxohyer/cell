@@ -29,7 +29,7 @@ use backend::{
     BackendFace, BackendLimits, Bounds, InstanceKey, RasterBatchRequest, RasterBatchTarget,
     RasterGlyph,
 };
-pub use cache::{BackendCacheResidency, BackendCacheStats, FontCacheStats};
+pub use cache::{BackendCacheResidency, BackendCacheStats};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use manager::FontSourceRecoveryFixture;
 pub(crate) use manager::MATH_FAMILY;
@@ -2407,7 +2407,7 @@ mod tests {
         let caret = layout.geometry.caret(1);
         assert_eq!(layout.geometry.hit_test(caret.min), 1);
         atlas.trim_glyph_cache();
-        atlas.manager.trim_unused_parsed_fonts();
+        atlas.manager.trim_unused_backend_faces();
         let after = atlas.layout_pixel_uvs(&layout).unwrap();
         assert_eq!(before, after);
         assert_eq!(layout.geometry.caret(1), caret);

@@ -1607,6 +1607,7 @@ pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
         "Label" | "Text" | "Typography" | "MathFormula" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
         "TextInput" => builtin::widgets::TEXT_INPUT,
+        "TimePicker" => builtin::widgets::CLOCK,
         "InputNumber" => builtin::widgets::INPUT_NUMBER,
         "Checkbox" => builtin::widgets::CHECKBOX,
         "Switch" => builtin::widgets::SWITCH,
@@ -3700,6 +3701,13 @@ impl AuthorView {
 mod tests {
     use super::*;
     use eui::{UiInput, UiKey};
+
+    #[test]
+    fn time_picker_authoring_uses_the_clock_icon() {
+        let tags = ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new());
+        assert!(tags.iter().any(|tag| tag == "TimePicker"));
+        assert_eq!(author_widget_icon("TimePicker"), builtin::widgets::CLOCK);
+    }
 
     #[test]
     fn layout_icons_are_specific_and_aliases_keep_their_semantics() {

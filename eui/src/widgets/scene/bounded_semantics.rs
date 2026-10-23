@@ -37,16 +37,19 @@ fn clipped(a: Option<Rect>, b: Rect) -> Rect {
         }
     }
 }
-fn descend(widget: &dyn Widget, inherited: Inherited) -> Result<Inherited, Error> {
+fn descend(widget: &dyn Widget, slot: usize, inherited: Inherited) -> Result<Inherited, Error> {
     if !widget.visibility().is_visible() {
         return Err(Error::RootUnavailable);
     }
-    let clip = widget
+    let mut clip = widget
         .hit_test_children_clip()
         .map(|clip| shifted(clip, inherited.translation))
         .transpose()?
         .map(|clip| clipped(inherited.clip, clip))
         .or(inherited.clip);
+    if let Some(extra) = widget.bounded_semantics_child_clip(slot) {
+        clip = Some(clipped(clip, shifted(extra, inherited.translation)?));
+    }
     let translation = inherited.translation + widget.children_translation();
     if !translation.x.is_finite() || !translation.y.is_finite() {
         return Err(Error::InvalidGeometry);
@@ -161,7 +164,6 @@ impl UiScene {
             return Err(Error::RootUnavailable);
         }
         for id in &path[1..] {
-            inherited = descend(widget, inherited)?;
             let count = children(widget, budget)?;
             let mut selected = None;
             for index in 0..count {
@@ -174,6 +176,7 @@ impl UiScene {
                 }
             }
             let (index, child) = selected.ok_or(Error::RootUnavailable)?;
+            inherited = descend(widget, index, inherited)?;
             slots.push(index);
             widget = child;
         }
@@ -255,7 +258,6 @@ fn collect(
         semantics,
     });
     result.paths.push(slots.clone());
-    let child_inherited = descend(widget, inherited)?;
     let count = children(widget, budget)?;
     for index in 0..count {
         let Some(child) = widget.bounded_semantics_child(index) else {
@@ -265,7 +267,7 @@ fn collect(
         collect(
             child,
             Some(id),
-            child_inherited,
+            descend(widget, index, inherited)?,
             focused,
             slots,
             budget,
@@ -501,21 +503,41 @@ fn bounded_scroll_geometry(
     slots: &[usize],
     parent_depth: usize,
 ) -> Option<(Rect, Option<Rect>)> {
-    let mut translation = Vec2::ZERO;
-    let mut clip = None;
+    let mut inherited = Inherited {
+        enabled: true,
+        translation: Vec2::ZERO,
+        clip: None,
+    };
+    let mut viewport = None;
     for depth in 0..=slots.len() {
         if depth == parent_depth {
-            clip = widget
+            // Only this widget's own viewport can request scrolling. An
+            // enclosing body clip is not a new scroll container.
+            viewport = widget
                 .hit_test_children_clip()
-                .and_then(|clip| shifted(clip, translation).ok());
+                .map(|clip| shifted(clip, inherited.translation))
+                .transpose()
+                .ok()?;
+            inherited.clip = None;
         }
         if depth == slots.len() {
-            return shifted(widget.bounds(), translation)
-                .ok()
-                .map(|bounds| (bounds, clip));
+            let bounds = shifted(widget.bounds(), inherited.translation).ok()?;
+            let target = clipped(inherited.clip, bounds);
+            return (target.width() > 0. && target.height() > 0.).then_some((target, viewport));
         }
-        translation += widget.children_translation();
-        widget = widget.bounded_semantics_child(slots[depth])?;
+        let slot = slots[depth];
+        let mut next = descend(widget, slot, inherited).ok()?;
+        if depth == parent_depth {
+            // Keep the target's intervening clips, but exclude the viewport
+            // we are trying to scroll into and all clips outside it.
+            next.clip = widget
+                .bounded_semantics_child_clip(slot)
+                .map(|clip| shifted(clip, inherited.translation))
+                .transpose()
+                .ok()?;
+        }
+        inherited = next;
+        widget = widget.bounded_semantics_child(slot)?;
     }
     None
 }

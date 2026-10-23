@@ -1,0 +1,500 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-10-23T19:43:49.409257+00:00",
+  "purpose": "用户要求将 codex/time-picker-refactor 合并到本地 main；保留 main 为第一父提交。",
+  "parents": {
+    "main": "a10af058daa286d582aea1f72feebb81813bd8d9",
+    "feature": "9b99e7929e407cf9262a572b753824bbed59bb6f",
+    "merge_base": "52b35d0c42bd0e2e3525482c69ef9641f7930465"
+  },
+  "integration_branch": "codex/merge-time-picker-main-20261024",
+  "source_binding": {
+    "r1_index_tree": "ced1cb7ffc2fde637f2a0de7e7c0402f5571ca12",
+    "r2_index_tree": "3b7009d6c817efb867d3abfc1eb7a4fa3bc04e70",
+    "path_count": 134,
+    "mismatches": [],
+    "files": {
+      "Cargo.lock": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+      "db/Cargo.toml": "924cc9568fa85a9f020b96b9cdb7b57a6a3a456786b8f8cf942a00b8162babfa",
+      "db/README.md": "53fa36fd29809d5bdb76e8ab29949ede6b22a6404a15a0adeb35b6a6abdda44e",
+      "db/src/lib.rs": "136563d9524618ae604ebcff56c9567786929b50310d8f5056ff9e3a4c6c4b49",
+      "db/src/publication_object_codec.rs": "7b7336b2b59272e51e4a9e8fae5b439d74f803aa24f4def9a48258484bc94e46",
+      "db/src/resource_repository.rs": "054de2c3b6250d3356d5a9fa61543a0119ea08a7b115ceb779ccf73f4493d287",
+      "docs/README.md": "076f671e60a7a581582238c6560f4be51bbabc8b446412a2cfb47496c5024093",
+      "docs/architecture/large-document-authoring-and-storage-design.md": "ae94d80edf9ed8c3a8b8f4ad69cfc1d7423a98ff2c451bd14f932315c9d43af6",
+      "docs/architecture/workspace-dependencies.md": "72bd230e65ade47824c74a7747ea80714f5d254a8bfdefe1eb7e33a4c60fa646",
+      "docs/development/evidence/font-memory-closeout-2026-10-23/c1.json": "712d846979c90c6b7dbfc8a87475f02299388677c4e3521e8b08c28d0bff78a6",
+      "docs/development/evidence/font-memory-closeout-2026-10-23/c2.json": "4933f35cab813de3807fafed6699b05fc5f3fa3b8fca450ea3419469269dd5ee",
+      "docs/development/evidence/font-memory-closeout-2026-10-23/c3.json": "d4dcecc1b7de76d375e20daf40a12bbc5e600d4f02acbe4c7f1cfccaf005178e",
+      "docs/development/evidence/font-memory-closeout-2026-10-23/c4.json": "d8e0b27e6c612ab8c4af1ca2ef03c040e3b483dd238edcab1608185cb6030506",
+      "docs/development/evidence/text-input-refactor-2026-10-24.json": "7f511cb1b4f541b53311b77629dc2c59190007c22dbfc5869e413922c18a7b44",
+      "docs/development/evidence/time-picker-refactor-2026-10-24.json": "84c607440ff18c9ff976a253d10361542ff92ddc6cb317fd50fda20807afe680",
+      "docs/development/font-memory-followups-closeout-plan.md": "19feb2c7b4dff0cc37ef97a471b47b769b1a800b0f40e6cd045c7f53e4682d46",
+      "docs/development/font-memory-followups-closeout-progress.md": "75d78c8103db3f521975c3cdc80b97c20ddb8171a7c08e23dec6490fca765104",
+      "docs/development/font-memory-refactor-followups.md": "497774930400e0455cddc2f164ef2c711696a4c0a99bf474d5c53da11198b33a",
+      "docs/development/large-document-authoring-implementation-plan.md": "1c45afd26a875368db84f84d0a02ecaae03d22c32f10b6243c29918a74107afc",
+      "docs/development/project-history-compaction.md": "552ba7d034b3456fd792954dbc6427f8f8a0b4c0123239987bf08d048ee287d4",
+      "docs/development/text-input-refactor.md": "4a3aec54d391d252a36ac8444efd81ac6ef877c52903d9edc03e48e576e029e1",
+      "docs/development/time-picker-refactor.md": "b32df145f7fb6e4afca25600ac4deea98ec8ffa5168080e9047825d056f05e02",
+      "editor/blueprint/README.md": "5b755c5ec709e54d908e2c62fef6636de65acf2480f985084b8338874d41684e",
+      "editor/blueprint/src/embedded_incremental_adapter.rs": "884e0363212aba01c30f7e8c4ce1dacf2ff12198f8be2374e6f7dbfb97092986",
+      "editor/blueprint/src/incremental_adapter.rs": "92cbb867ef8ab37ff2b6f6a974334dcf5221a4b56053ad866a0881d70a35875d",
+      "editor/blueprint/src/incremental_adapter_tests.rs": "309dd7cecfec5095d1584cbea50ef783fedda28ede3e23bc3210706157776458",
+      "editor/blueprint/tests/project_session.rs": "833053517f9eb76670031bc899444ee3b8142787fa0114e331dd20a8144a72dd",
+      "editor/ui/README.md": "7b41ae7102452dbf78521030ec1b8ba6eb087138159fe3f0ba84b8d4b21bdad8",
+      "editor/ui/examples/parabola_lesson.rs": "e27c7fee6e8560910e8bbb607d420c0a24e84a10c908244248aeae9c7020a32d",
+      "editor/ui/examples/plot_author_fixture.rs": "75542341d0128267ca9e295dcef6b44e009db27f007147e7d2861840ee3b4af2",
+      "editor/ui/examples/plot_runtime_fixture.rs": "74d52e81485c0dc1f22941029e262ea2220163f19f42d65cd52c67257fab7e43",
+      "editor/ui/src/behavior/tests.rs": "8a216b14f3fc3c7c0075d276030c2edade9453463366ae3f16bb3c9cc6d66386",
+      "editor/ui/src/blueprint_incremental.rs": "93920a64654faf5feb9ba214c16918f3818acba52a473b07a0d91d43d68a00e5",
+      "editor/ui/src/layout_adapter.rs": "22eebba0df84bed22a87ce23694582b31934cbf990d6778f6cff835ea28744cf",
+      "editor/ui/src/layout_document.rs": "b27c55d96de386804b0e97cdad1ac7133fa2920e7f1874f5d9e26f414dfc3b9a",
+      "editor/ui/src/property_discovery.rs": "a625b8439c223a77e1f71309f3bc60857f5ca16e5d5c15c875b25bc7fbfb13f5",
+      "editor/ui/tests/constructor_compound_authoring.rs": "5b83b1add1028f0ae4eb413f7f4571c603019876dab6f7c29a71038443d83a2e",
+      "editor/ui/tests/layout_project_session.rs": "b47c93b07c084b9e3dbefc1dc820c21067fa2efdc4c147a62474f9c20b8ee4e6",
+      "editor/ui/tests/math_formula_authoring.rs": "f03475010784f91bbb4f3326e143a0214139f6f73030348b8e4a6fe7a8aa41ea",
+      "editor/ui/tests/plot_authoring.rs": "5aeaf61781997e548bc12867430a7ea94af0b3635152a85ddf3e3291d2fec5c9",
+      "editor/ui/tests/project_session.rs": "8926310560cab78c62a4dc2a6b5c66677b451916b2d54ecd6f49daad45dc6301",
+      "eui/README.md": "7cbe33dd4905c1bfc84724cfc2b3105a1b6b5d144153cb85effc03723d2bb448",
+      "eui/docs/architecture.md": "4593939f8224429ee3e497e97f3ad4b6e7c8ee41cdb87634c0c3ec0f1039dd3f",
+      "eui/docs/button.md": "09fa61b481ea3d4e047bc121896b50eb5aea61270aa3de30c1abe1f85d981c8e",
+      "eui/docs/date-picker-validation.md": "aed8b7043ed65090f40a3db65bd9457a9c93ec2bd033e95d330135c024df61ff",
+      "eui/docs/date-picker.md": "833869ddd8225c90aef91ecbc55d84f4970eebc9301ef5d7a4374ed452eff4e3",
+      "eui/docs/font-memory-probe.md": "7e35c2548707be97242f671a999fb571fdaa7c48032dfd5cacb1d6c057a30892",
+      "eui/docs/fonts.md": "b5c67279c9db62c0ff38dbc82bae793ab55c34c886d4c34d3f07e0760d5076b7",
+      "eui/docs/password-and-author-fields.md": "d5315435611f10dc750be4e55e9143ba18a6140f2590cdb258945d03a7481bbd",
+      "eui/docs/text-editing.md": "7e93a88cb59fb15ec97497c0c5da921d0149c14d5ed34665c2ed721eb4635b24",
+      "eui/docs/text-input.md": "cd143e755cfde4de0fda3abae125bb609e293092de7075188a5442f28d3ab12a",
+      "eui/docs/theme.md": "7ce12bdd0043c25bd3e197938fc78438ff16a896c7622222becd42204afb5844",
+      "eui/docs/time-picker.md": "66315f18a7bb7470669b14cca3de534f978094f2c9309da8aed80644343cb926",
+      "eui/examples/font_memory_probe.rs": "31a4d06bf5e7a985beb58921640ac4797898f50103923582515caa927f160e16",
+      "eui/examples/font_memory_probe/report.rs": "b98e08224c5f9c009ccae227d5033d1e80ac43629459fb36252fb13a879a5546",
+      "eui/examples/font_memory_probe/support.rs": "d839651074c7cd37a49fd42244c8dd5b6e0eff26d113f38fe3d32f7d8e2b6d5d",
+      "eui/src/declarative/builder/bindings.rs": "b830025dc719bc6c34d8a669fbbaa1af2be53bd30e6f6ecabb6d3154a1f97966",
+      "eui/src/declarative/builder/builtins.rs": "463b7cc785580dc586bc1f0b16fbc9c495d2ea07a5ccb69d7f5511df0d53a766",
+      "eui/src/declarative/builder/registry.rs": "63d02bb367cb5fe38046bcfc51e80053c0ec19ee10974d91c87380e3ba4d3f11",
+      "eui/src/declarative/builder/styles.rs": "153a9dfd838c98dc0e3ced93445ad8801820b231112bcf71d1f0bfa47254c7c8",
+      "eui/src/declarative/builder/tests.rs": "23177157336d229148deb5fa040d51ce2cad78e582b80767846f341ad17d1e36",
+      "eui/src/font.rs": "eea22a5a4698a92df3c2fb88d59c4cb5aae6c9411c087a2886cceba32f51780f",
+      "eui/src/font/cache.rs": "fe78a582b0f61964e297b0b78c0ae838e5f479b3456a243ffe12201cee516415",
+      "eui/src/font/manager.rs": "461788e8881c900a64cc465aa6497c1e42bd11e746510880fb2216c28354e698",
+      "eui/src/layout/visibility.rs": "ad7747c123d2c690265183789371fd7675b36c865f94c74f65a8972578aca9d2",
+      "eui/src/lib.rs": "a86688c29c5fea5554153a137ea6cf1acfa63aafc40d9e7044ef9574767e2577",
+      "eui/src/widget_api.rs": "3827feccf6d02ffbdf0613a0ed1dcf3f27eeae15f7fab82340e302253fdf5bb3",
+      "eui/src/widgets/button.rs": "453c2dece8f35662d8554acbe6387d2a0ee4593afd5eed852fda831baeec6ef5",
+      "eui/src/widgets/collapse.rs": "8a8d99e76c87d441aa8045dd34381518e37d3f1b77bee610acb315b21735fe99",
+      "eui/src/widgets/color_picker/fields.rs": "c0320f047b3ef2a124ff7dac870a42b5b2398c797a912594c033b79240de5cf3",
+      "eui/src/widgets/date_picker.rs": "fa716378a7f269a3d11f31f6250966b82dae58fbe9adfe993f57a8f73b3091e8",
+      "eui/src/widgets/date_picker/events.rs": "210b6f5c5e69fe02a3e090279ec25efe3d6a1e309393eaa0f5cf21fc3a9de898",
+      "eui/src/widgets/date_picker/interaction.rs": "991a7c5c3d3a4a853cd83bd436150eade27a95bb0c7bbee80675e02fb87344ea",
+      "eui/src/widgets/date_picker/paint.rs": "e7128eff18bf7cac8ef2cc9b654b7c9613820c39a84d73edc2166ec7f078c83d",
+      "eui/src/widgets/date_picker/tests.rs": "b4a73fe2c90ad386d9d351ac838c9c5da9703512764e99205894120b54bc0bb7",
+      "eui/src/widgets/input_number.rs": "c189ab1320320f4b1696abefa6f07ed386bc74800774a6f7ed742ab907dd9c74",
+      "eui/src/widgets/mod.rs": "c85c239ac7149ab6bf3d16383f572820014ce9d819eaa9f72fb45a43c6df0617",
+      "eui/src/widgets/overlay.rs": "151c2db50562ecf1335bd17e70b006e7e0a33e15b273c90c4a15b3f5c5ef80d8",
+      "eui/src/widgets/scene.rs": "9b71e7b4e6d1bd49e03f7c1b10c7a29ec7de04390bc596e30dc9519421deeefa",
+      "eui/src/widgets/scene/bounded_semantics.rs": "5de7b2409732f68f84bfdeb852cc1429306be92de37558d713d9da55cd3f139e",
+      "eui/src/widgets/scene/bounded_semantics_tests.rs": "0ad6752ea2245b41337b1f46efc0dd7dff9c15366a375d01e0fc528771ce8552",
+      "eui/src/widgets/scene/composition.rs": "5ba08a86ef40aa04703ef571fc4de30c6cbad9e9fa7703622d71933067c274c0",
+      "eui/src/widgets/scene/overlay_trigger_tests.rs": "f0bf20c51d0cefd5109e8d77fef7ad5cd8b2ab973fbbc138ad15e02cb8e059ab",
+      "eui/src/widgets/scene/semantics.rs": "f49b7901f47d636a413384074ed6158680c64869d4aa7502e25f4c9d81c1a3c1",
+      "eui/src/widgets/text_input.rs": "63d79bc503f50480c6e4cdd45dad8443b0f13439594ab08e61c78deb1344211e",
+      "eui/src/widgets/text_input/features.rs": "e24a1f04ff41a138f3d997871eb80c4ea2353613473f3293a74994144f08a379",
+      "eui/src/widgets/text_input/regression_tests.rs": "8cabab421e3c2f1ffd7b1bef1dcaded26c6caa4f6ebae235c8c76d6a498a497d",
+      "eui/src/widgets/text_input/reveal.rs": "1fcd6f5f619add2fa7d6573417b4d950e11296baf3251b45fbb578a1e5c2cbe7",
+      "eui/src/widgets/time_picker.rs": "c4a53cbaa16b49310fd4a846090a95ff33f37a2dae56c44c55ef18639a562b85",
+      "eui/src/widgets/time_picker/format.rs": "ce771bdf7d08d052efa0d0913a5702390b63b248f3a0f4fac68ecff75de68c92",
+      "eui/src/widgets/time_picker/rules.rs": "6b8fd2fe8612272c6fa47ba351d84bf2e48ae883d40875c730ce5d2c65ee1c5e",
+      "eui/src/widgets/time_picker/tests.rs": "f90712dfea2ac749d563015ce22fdc35901d0f5079a759f30478f02405030550",
+      "eui/src/widgets/widget/widget_trait.rs": "3b410646cf489a7a473924130c0dee505f60b70a5f37cffe1094acfcf81795df",
+      "eui/tests/button_acceptance.rs": "f5f457d0c571a18e7b36f7c6402b07e63a0a0c57e063993d3bb0e2e8267d0db4",
+      "eui/tests/declarative_theme.rs": "c8b9c6c1a872a5db1c79091396d6811f490ebc6c6bac64b5320240b3598b4821",
+      "eui_components/Cargo.toml": "92731d3a2e9c014e4598d28c0449ed408d6a80aee737bc24dd5818ed033e0e39",
+      "eui_components/src/console_drawer.rs": "5eeeaa6f8fbd225addbe6ae2fdb88a27b9d6a977a5877689e06f538dd722da4e",
+      "eui_components/src/view_navigation.rs": "fec908172509cda56f0d92cfe90a4ca1a4aee66ba4bff9af198f8a1f3f445ab1",
+      "examples/eui/ui_showcase/README.md": "e672fd9e557a0c009c08fa29f528cae129da0a1045ce25d096ab169ed264bbb4",
+      "examples/eui/ui_showcase/src/lib.rs": "92b959273458063eaa781606a4bc3478a16452f79287828050cf9ccc9db024ad",
+      "examples/eui/ui_showcase/src/text_input_demo.rs": "453b8b68ca58c4603d735d7a6f67d9df8b3b99436661547c7f626ed6cc524d6b",
+      "examples/eui/ui_showcase/src/time_picker_demo.rs": "bcb90fd9892f8da6f1246cb4d6a8376a49e8a07cb61a47760fb592a5abb477da",
+      "examples/eui/ui_showcase/src/time_picker_demo_tests.rs": "5c42193d761424baebc68e049bd00a89f8220cd3e4910dd872e2423aabd459cc",
+      "examples/eui/ui_showcase/src/ui.rs": "5dc6393fb8c122520a0432300d39cc9588b87eb30498a5bc5d42380b4cf9c3d1",
+      "examples/eui/ui_showcase/ui/showcase.eui.css": "fcce7ec796244cb2d8e4b37425ff2b1c66f8c31aaec0116e65b85ef803aa1c4c",
+      "examples/eui/ui_showcase/ui/showcase.eui.xml": "764ee257a4345b8949ce2321824cb10eec09f6a802ac3b2794d951186565c70f",
+      "frontend/scene/docs/inspector.md": "a6e185e3f6796bcc94cee139bf260ecd31cb889b251d61d2d12449aae02db99c",
+      "frontend/scene/src/inspector_components_tests.rs": "f056b3a9d19b7baf52305cdeafb9d05a0fc1bcb4c81e57b24aac699055d21b72",
+      "frontend/ui/src/author_view.rs": "19f9d512851c234b0d8caf4bebc5bc977e4cf4f23c2aec7e92ac7068ddbc4655",
+      "frontend/ui/src/inspector_schema.rs": "728947e484fc03b497029745c00482d19c62fff534f95ba9408bfa683b983b3b",
+      "icons/README.md": "6f87df55f23f56f441b6e2f8c04bba1359441847a06198dd8a5d4a834f52d275",
+      "icons/packs/cell/assets/widgets/clock.svg": "45e531137365e977faa6be68bf84688ca15dde0ecfef623c9118231be45e5ac9",
+      "icons/packs/cell/assets/widgets/variants/16/clock.svg": "6ddd34546f34217b6dce4b300fa5a5efa6525884bc7277bff9e1d018dfa368c4",
+      "icons/packs/cell/manifest.json": "b6aad418f378f8232411767caafb62949fe49e6b388aae82eca1336498905eb5",
+      "icons/src/builtin.rs": "2e2a671b636d0dc355a1a11bb70ffd9e25eb94d85eeed4f50b4e7a77a28c2b3a",
+      "player/Cargo.toml": "9d872ae827110877d79ee15026076ae5b4701f7e7643e9569ac7a4ee64e798cd",
+      "player/README.md": "4150b54edf0aad36c6694db4e5d660c2b5ef274086c7e980a057bcf7e4cf0d2c",
+      "player/docs/plot-runtime.md": "6590c7a2fd7ead9ce5ef4aca2faaea116582377a6214249936c54d100aa3e267",
+      "player/src/ui/host/plot_tests.rs": "ad0abf7c3cf487c54b900bb1c24e5be412319928f8344ebaf495e75a347936d0",
+      "project/README.md": "820d500e1ff171090f971cfa9b1369c40d8466dec8a6db5631225e182793cf77",
+      "project/docs/session-incremental-authoring.md": "a253efdcfcd46fe2d34c1ef4006ebc2fc84bdc4742860933c3422afd68c53269",
+      "project/examples/compact_project.rs": "65f553da3831306478c01435a122b4f16e038d9bb190f1d327918dd8a4a3a88e",
+      "project/src/history.rs": "5b70bff8b1fc7e4a346738f41c5b6bcca6fb067658afb48aa819debf8d7775b1",
+      "project/src/lib.rs": "1b66849e2cc9a3aae8bc0d5e469109d36f35dff4a74d65a639d74efdb2376cd2",
+      "project/src/object_codec.rs": "e0c9f05a1f3f6fbdba07ef4826b96d84f2364947331844bb1c20dacd09119b43",
+      "project/src/object_codec_tests.rs": "03acd8438f0292da2156852180f8ada100200dee5385324494deff80814080f5",
+      "project/src/publication.rs": "74cf94126a77836698765a2563f8f4d62640c909337bd3e29a0ad05698d86e9d",
+      "project/src/retention.rs": "b04fb81ea48eb56a3c05fa107b31448326422962ecb6d26d8d934641a4eb60af",
+      "project/src/session_document_save_tests.rs": "d5ca57a7ab889e1c7389350e288050698bd3f2430fd91633a84546133ce94707",
+      "project/src/session_retention_gc_tests.rs": "b19f3c017312bac7a8c851e2c1257c9eff1741fd069a5b2b2385ebedc7eb8acb",
+      "project/tests/history_compaction_acceptance.rs": "41c8c8d1b3fbd678e84a22ccd333e39c215b95fb01d268a08faacdd1fca11136",
+      "project/tests/json_format.rs": "f5d31773c7e1441474e749ccb58d856743647496d935b2c7a8a32b325bdb37ec",
+      "scripts/workspace-policy.json": "838356c2e8c65b87ca46f9cf3ea9a5f46c682fd170ae77af77aa8014600e072d",
+      "ui_eui/src/lowering.rs": "1fd2c06bd2f315a273e4538fa965d54674b428d585a9b470f9921546d7361588"
+    },
+    "excluded": "仅本次新增合并说明与此验收 JSON，不属于生产源码。"
+  },
+  "resolution": {
+    "conflicts": [
+      "eui/README.md",
+      "eui/src/declarative/builder/tests.rs",
+      "examples/eui/ui_showcase/README.md"
+    ],
+    "builder_tests": {
+      "main": 69,
+      "feature": 69,
+      "union": 73,
+      "common_unchanged": 65
+    },
+    "additional_cleanup": "删除 registry.rs 无使用方的 picker_properties；保留双方专属属性列表。",
+    "r2_only_change": "examples/eui/ui_showcase/src/ui.rs 一个 cfg(test) fixture 改用 ScrollIntoView 与滚动后的语义 bounds；生产代码未变。",
+    "lockfile": "641 个 package 的名称、版本、source、checksum 不变；依赖边取双方并集。"
+  },
+  "test_results": {
+    "eui": {
+      "passed": 1146,
+      "failed": 0,
+      "ignored": 9,
+      "revision": "r1"
+    },
+    "eui_components": {
+      "passed": 337,
+      "failed": 0,
+      "revision": "r1"
+    },
+    "cell_ui_eui": {
+      "passed": 4,
+      "failed": 0,
+      "revision": "r1"
+    },
+    "ui_editor": {
+      "passed": 128,
+      "failed": 0,
+      "revision": "r1"
+    },
+    "ui_editor_frontend": {
+      "passed": 185,
+      "failed": 3,
+      "ignored": 1,
+      "revision": "r1",
+      "classification": "与独立 fresh-target 旧基线同名的三项既存失败"
+    },
+    "ui_showcase": {
+      "passed": 63,
+      "failed": 0,
+      "ignored": 1,
+      "revision": "r2"
+    },
+    "time_picker_memory_first_authoring": {
+      "passed": 3,
+      "failed": 0,
+      "save_and_cold_reopen_test_executed": true
+    },
+    "db_complete": {
+      "passed": 34,
+      "failed": 0
+    },
+    "history_compaction_acceptance": {
+      "passed": 2,
+      "failed": 0,
+      "ignored": 1,
+      "covers": [
+        "CELLOBZ1 legacy object",
+        "hash",
+        "stable Head after compact",
+        "cold reopen",
+        "30 Undo/Redo",
+        "recovery"
+      ],
+      "generated_directory_exception": "沿用 main 的 /Volumes/App/codex/cell-project-compaction/qa 随机临时子目录"
+    },
+    "player": {
+      "groups": 8,
+      "executions": 24,
+      "distinct_tests": 22,
+      "failed": 0,
+      "helper": "正式签名布局及编译期摘要，无运行时路径/摘要覆盖"
+    },
+    "six_package_wasm_release_check": {
+      "exit_code": 0,
+      "revision": "r1",
+      "r2_change_only_cfg_test": true
+    },
+    "native_release_build": {
+      "exit_code": 0,
+      "revision": "r2"
+    },
+    "web_release_build": {
+      "exit_code": 0,
+      "revision": "r2",
+      "success_receipt": "showcase-r2-web-build-cwd-receipt.json"
+    },
+    "raw_first_six_package_command": {
+      "exit_code": 101,
+      "failed_tests": 4,
+      "resolution": "Showcase 新增 fixture 失败经诊断修复；完整 Showcase R2 重跑通过。其余三项既存失败保留。"
+    }
+  },
+  "known_baseline_failures": {
+    "fresh_target": "verification/baseline-target",
+    "passed": 183,
+    "failed": 3,
+    "ignored": 1,
+    "candidate_failed_same_names": true,
+    "names": [
+      "author_view::tests::layout_icons_are_specific_and_aliases_keep_their_semantics",
+      "inspector_rows::tests::inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme",
+      "runtime_instance::tests::runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events"
+    ],
+    "production_and_assertions_changed": false
+  },
+  "prior_component_evidence": {
+    "path": "docs/development/evidence/time-picker-refactor-2026-10-24.json",
+    "sha256": "84c607440ff18c9ff976a253d10361542ff92ddc6cb317fd50fda20807afe680"
+  },
+  "joint_runtime": {
+    "native_and_web": [
+      "TimePicker legal 14:25:36; display 14:25 and canonical seconds preserved",
+      "draft 15:00:10 Escape preserves prior value",
+      "closed clear drag cancellation preserves value and counters",
+      "closed full clear does not open popup",
+      "open pointer clear closes once",
+      "ordinary TextInput smoke and pointer clear synchronize mirror",
+      "DatePicker legal/invalid input and confirmation draft cancellation"
+    ],
+    "native_only": [
+      "visible Slider lower bound 20 to 40 with upper 80 and mirror synchronized",
+      "DatePicker month navigation and 2020-2029 year panel observed; no new year selected"
+    ],
+    "web_only": [
+      "DatePicker select 2027 / November / day 2; unconfirmed candidate 2027-11-02 and cancel restores prior mirror",
+      "captured warn/error empty"
+    ],
+    "excluded_attempts": [
+      "Native CUA action batch timeout",
+      "Web typeText multi-character attempt inserted only first character"
+    ],
+    "shutdown": {
+      "native": "normal Cmd+Q; PID 17367 disappeared",
+      "web_tab": "1849948844 closed",
+      "own_server": "18788 stopped with Ctrl+C, exit 0"
+    }
+  },
+  "draft_preservation": {
+    "stash_oid": "2223cfbb57d808f358457b2736c95fa5cbbb25f8",
+    "files": {
+      "docs/development/font-memory-refactor-followups.md": {
+        "stash_object": "2223cfbb57d808f358457b2736c95fa5cbbb25f8:docs/development/font-memory-refactor-followups.md",
+        "sha256": "296d60576821083058edd4514eca4bf1628fcc5171f754ba879b5204bed4cd9e",
+        "backup": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/main-drafts-before-merge/docs/development/font-memory-refactor-followups.md"
+      },
+      "docs/development/font-memory-followups-closeout-plan.md": {
+        "stash_object": "2223cfbb57d808f358457b2736c95fa5cbbb25f8^3:docs/development/font-memory-followups-closeout-plan.md",
+        "sha256": "dac586db914518d3e032e88517d62eac4bc699768faff406bdf163bfcadd5dd6",
+        "backup": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/main-drafts-before-merge/docs/development/font-memory-followups-closeout-plan.md"
+      }
+    },
+    "keep_stash": true,
+    "reapply_obsolete_approval_states": false
+  },
+  "limitations": [
+    "三个 frontend 既存测试失败，未声称六包全绿",
+    "未重复完整组件视觉矩阵",
+    "系统中文 IME、VoiceOver 未验证",
+    "ProjectSession memory storage 冷重开测试不等于完整 Editor GUI 项目保存重开"
+  ],
+  "artifact_root": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24",
+  "artifacts": {
+    "frozen-merge-before.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/frozen-merge-before.json",
+      "sha256": "7cf87eb4337e6697e7101f576dec24350dc1034e511b059a613464f9f1398b71"
+    },
+    "frozen-merge-r2.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/frozen-merge-r2.json",
+      "sha256": "8ddcdcdbdc66a280b5c2a39ea6d793fb4100240ca8d180ede43451118e6ba887"
+    },
+    "resolve-report.md": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/resolve-report.md",
+      "sha256": "9365a4f5b11408dab235e0f07f94b35357a4b424262914608aeb581ea7eab93f"
+    },
+    "audit-report.md": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/audit-report.md",
+      "sha256": "f1cdb7c5894097c4bd909e24a6fd744443650865f80b394996b7277e760738de"
+    },
+    "verification-r1-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/verification-r1-receipt.json",
+      "sha256": "83373f0f9310190020c3e5139b80b7daaf183aaa72c0f41177107cbc7f9d2a64"
+    },
+    "six-package-native-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/six-package-native-receipt.json",
+      "sha256": "181528ba5772f5a5cff5e6533a34f970549802ec18b40dcd99993e12589b7cd4"
+    },
+    "slider-fixture-report.md": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/slider-fixture-report.md",
+      "sha256": "cee4b76d7965cfb887efc38bdef13085628a9427a8b730057eb8948c35c7ab67"
+    },
+    "slider-fixture-final.patch": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/slider-fixture-final.patch",
+      "sha256": "7f89dcbbdb6bb4a4aeae672707112e6acc72a67c1ff34d9a4330a6d395593442"
+    },
+    "slider-fixture-final-exact-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/slider-fixture-final-exact-receipt.json",
+      "sha256": "0429c640e522ee0a1227996776bad13b9942941a79cff4b0fe5297b934efec35"
+    },
+    "showcase-final-complete-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/showcase-final-complete-receipt.json",
+      "sha256": "2817de8ffabb3a57179171e3d18c1611836ed38016688179c27616d112ac0b18"
+    },
+    "time-picker-session-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/time-picker-session-receipt.json",
+      "sha256": "bfee3c6aef0275841824e3230b501f6e0cf263b4a7b48a833006c09796c51516"
+    },
+    "db-complete-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/db-complete-receipt.json",
+      "sha256": "057af8132a370e6d2279971c2af6d2e25da96691320cf399f180b6e3e2b3c268"
+    },
+    "project-history-compaction-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/project-history-compaction-receipt.json",
+      "sha256": "221998944e1ea191f931f27de4149d84ead4c389144eb5654dd0908a956586bb"
+    },
+    "six-package-wasm-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/six-package-wasm-receipt.json",
+      "sha256": "b7edb59f761a5141e49e98f0ea1c2575f9810e38349effe80595c2dcaff33679"
+    },
+    "player-helper-pin.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-helper-pin.json",
+      "sha256": "5e1c1e15b880f364745e34a130bc57838e5bebfae75b9cc83efcd655064a5468"
+    },
+    "player-plot-exact-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-plot-exact-receipt.json",
+      "sha256": "dd92ca71c83d1d20931f027aefcbcd6f4d7107292186870189f7975ebf0528cf"
+    },
+    "player-handler-exact-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-handler-exact-receipt.json",
+      "sha256": "04950593d033443b67153981afd336f91b42720fcce8f81875e8a4499b3d3251"
+    },
+    "player-plot-group-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-plot-group-receipt.json",
+      "sha256": "ad27fccb667beebf7f2f7eab4105e76600d47ba2e8c00a6d365d05c12b2e4912"
+    },
+    "player-driver-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-driver-receipt.json",
+      "sha256": "9159eb63562a7e92a3e9440e2d3b0437bdeadd34cfcf75d7a17df53bcc85b30a"
+    },
+    "player-input-gate-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-input-gate-receipt.json",
+      "sha256": "eceb6ba77998e6e7b88410e1e033b937540d45ba3409252c516c56e9c8fa84a0"
+    },
+    "player-input-frame-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-input-frame-receipt.json",
+      "sha256": "5d0e4057b97df103b5229a861fe538fd11a9efc1a744124bd44a17c4541e36d2"
+    },
+    "player-lifecycle-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-lifecycle-receipt.json",
+      "sha256": "d3772fb29b39aa61c580117c9bbc43ad5511dc25c33846c0ee1456dc88c4d3f6"
+    },
+    "player-domain-failure-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/player-domain-failure-receipt.json",
+      "sha256": "7a2e4218af52a3364aead299c0e8df967df79985bf8fe1c27bf8b8d577afa9ef"
+    },
+    "showcase-r2-native-build-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/showcase-r2-native-build-receipt.json",
+      "sha256": "0e5729b03f30f06649837e281efc0964be775d2603803f67915cb09adc06f301"
+    },
+    "showcase-r2-web-build-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/showcase-r2-web-build-receipt.json",
+      "sha256": "95d5917f18504c72f530116f99a1144395a7b0e0c08353261023178e588472de"
+    },
+    "showcase-r2-web-build-cwd-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/showcase-r2-web-build-cwd-receipt.json",
+      "sha256": "8d60ff0c0c94f73adb6d5e785600a030f1a021ae09c2956b159c7429685de64a"
+    },
+    "native-package.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/native-package.json",
+      "sha256": "966b373479bc8bf2af8bd87a69d9175a6543f49dede4e0a922825b26def5790f"
+    },
+    "main-drafts-backup-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/main-drafts-backup-receipt.json",
+      "sha256": "e93780ebf2aec21811e0050abaf1b3d275d75b157e01b4cf999153257af5ff15"
+    },
+    "main-drafts-stash-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/main-drafts-stash-receipt.json",
+      "sha256": "d48ba4178b9cdde21719b16ab7783fc2da0d98be6c1c3856743232c988634ce4"
+    },
+    "static-checks.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/static-checks.json",
+      "sha256": "9475e546a551ef3297e336dc92306c987d47b5aec9f3bbb6871c1d87c929ce98"
+    },
+    "verification-report.md": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/verification-report.md",
+      "sha256": "c6e3d6f8bea7fcc9a7d0046da861ae84eea40f5356556127a02eb0db01da661d"
+    },
+    "verification-final-receipt.json": {
+      "path": "/Volumes/App/codex/cell-time-picker-merge-main-2026-10-24/verification-final-receipt.json",
+      "sha256": "4865893c6325c65ab95a28fcb9a169ef15b63cf209b0053fefe0b2cad8af2691"
+    }
+  },
+  "delivery": "本回执绑定已验证内容；实际合并提交与 main 最终引用由所在 Git 历史和外部 merge-result.json 确认。",
+  "final_verifier_binding": {
+    "status": "independent verification completed; three known baseline frontend failures remain",
+    "completed_at_utc": "2026-10-23T19:43:01.377827+00:00",
+    "source_final_mismatches": [],
+    "report_sha256": "c6e3d6f8bea7fcc9a7d0046da861ae84eea40f5356556127a02eb0db01da661d",
+    "receipt_sha256": "4865893c6325c65ab95a28fcb9a169ef15b63cf209b0053fefe0b2cad8af2691"
+  },
+  "final_static_checks": {
+    "fmt_after_r2": {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0
+    },
+    "docs": {
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "markdown_files": 890
+    },
+    "worktree_diff": {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0
+    },
+    "index_diff": {
+      "command": [
+        "git",
+        "diff",
+        "--cached",
+        "--check"
+      ],
+      "exit_code": 0
+    },
+    "dependencies_and_icons": "static-checks.json exit0；后续仅一个 cfg(test) fixture 与本合并文档变化"
+  }
+}

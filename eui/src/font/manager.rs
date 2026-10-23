@@ -9,7 +9,7 @@ use super::backend::BackendFace;
 #[cfg(test)]
 use super::backend::BackendFace as Font;
 use super::{
-    cache::{BackendCacheResidency, BackendCacheStats, BackendFaceCache, FontCacheStats},
+    cache::{BackendCacheResidency, BackendCacheStats, BackendFaceCache},
     data::{FaceBytes, FaceData},
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -661,15 +661,10 @@ impl FontManager {
             .ok_or(FontLoadError::Invalid("font identity is not registered"))
     }
 
-    /// Legacy Fontdue diagnostics. The retired backend counters remain zero.
-    /// Use backend_cache_stats for active metadata/shaper/hint/outline/raster costs.
-    pub fn parsed_font_cache_stats(&self) -> FontCacheStats {
-        self.cache.stats()
-    }
-
     pub fn backend_name(&self) -> &'static str {
         "skrifa-harfrust-vello-cpu"
     }
+    /// Explicit idle/pressure action. It never removes a catalog identity or caller-held Arc.
     pub fn trim_unused_backend_faces(&self) -> usize {
         self.cache.trim_unused()
     }
@@ -726,11 +721,6 @@ impl FontManager {
     }
     pub(crate) fn retire_idle_backend_faces(&self) {
         self.cache.retire_idle();
-    }
-
-    /// Explicit idle/pressure action. It never removes a catalog identity or caller-held Arc.
-    pub fn trim_unused_parsed_fonts(&self) -> usize {
-        self.cache.trim_unused()
     }
 
     #[cfg(test)]
@@ -1224,7 +1214,7 @@ mod tests {
     #[test]
     fn default_catalog_and_cjk_coverage_do_not_expand_any_outlines() {
         let mut manager = FontManager::new();
-        manager.cache = BackendFaceCache::isolated();
+        manager.isolate_parsed_cache();
         assert_eq!(manager.database().len(), 7);
         assert_eq!(
             manager
@@ -1232,12 +1222,18 @@ mod tests {
                 .source,
             Some(FontSourceKind::BuiltIn)
         );
-        assert_eq!(manager.parsed_font_cache_stats().parses, 0);
+        let coverage = manager.backend_cache_stats();
+        assert_eq!(coverage.metadata_builds, 0);
+        assert_eq!(coverage.outline_draws, 0);
+        assert_eq!(coverage.rasterizations, 0);
         let prepared = manager
             .prepare_text("Latin 123", &manager.resolve_chain(&FontRequest::default()))
             .unwrap();
         assert_eq!(prepared.fonts.len(), 1);
-        assert_eq!(manager.backend_cache_stats().metadata_builds, 1);
+        let prepared_stats = manager.backend_cache_stats();
+        assert_eq!(prepared_stats.metadata_builds, 1);
+        assert_eq!(prepared_stats.outline_draws, 0);
+        assert_eq!(prepared_stats.rasterizations, 0);
         assert_ne!(Some(prepared.ids[0]), manager.built_in);
     }
 
@@ -1331,7 +1327,7 @@ mod tests {
             &manager.backend_face(last).unwrap()
         ));
         drop(prepared);
-        manager.trim_unused_parsed_fonts();
+        manager.trim_unused_backend_faces();
         assert!(
             manager
                 .backend_face(last)

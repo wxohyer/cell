@@ -10,6 +10,17 @@ fn fixture() -> (
     blueprint_definition::VariableId,
     Vec<cell_ui::plot::PlotSeriesId>,
 ) {
+    fixture_with_domain(None)
+}
+fn fixture_with_domain(
+    domain: Option<[f64; 2]>,
+) -> (
+    RuntimeUiHost,
+    ApplicationRun<PreparedRunInput>,
+    UiNodeId,
+    blueprint_definition::VariableId,
+    Vec<cell_ui::plot::PlotSeriesId>,
+) {
     let (raw, _) = crate::tests::fixture();
     let key = FrozenAssetKey {
         asset: db::AssetId::from_raw(raw.root.asset),
@@ -26,6 +37,37 @@ fn fixture() -> (
     math.program.owner.project = raw.project;
     math.program.owner.resource = raw.root.asset;
     let variable = math.variable;
+    // Two independently written coefficients make freezing a half-written
+    // parameter tuple observable: y = a * b * x, initially a = b = 1.
+    let second_parameter = SystemIdGenerator.generate();
+    let second_variable = SystemIdGenerator.generate();
+    math.program
+        .variables
+        .insert(second_variable, (ValueType::Float, Value::Float(1.)));
+    math.program
+        .entries
+        .get_mut(&EntryKey::Function(math.selector.function))
+        .unwrap()
+        .inputs
+        .push(EntryPort {
+            id: second_parameter,
+            name: "b".into(),
+            ty: ValueType::Float,
+        });
+    let graph = Arc::make_mut(math.program.graphs.get_mut(&math.graph).unwrap());
+    graph.add_node(Node::new(
+        "b",
+        NodeKind::Input {
+            name: second_parameter.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    graph.add_node(Node::new("mul_b", NodeKind::Mul));
+    graph.connect("mul", "prod", "mul_b", "lhs").unwrap();
+    graph.connect("b", "out", "mul_b", "rhs").unwrap();
+    graph
+        .connect("mul_b", "prod", "return", &math.selector.y.to_string())
+        .unwrap();
     let slot = SystemIdGenerator.generate();
     let code_source = DefinitionSourceKey {
         definition: math.program.owner.definition,
@@ -56,10 +98,13 @@ fn fixture() -> (
             x: math.selector.x,
             y: math.selector.y,
             valid: None,
-            parameters: BTreeMap::from([(math.parameter, variable)]),
+            parameters: BTreeMap::from([
+                (math.parameter, variable),
+                (second_parameter, second_variable),
+            ]),
             label: format!("curve{index}"),
             color: [0.2, 0.4, 0.8, 1.],
-            domain: None,
+            domain,
         })
         .collect();
     let series = curves.iter().map(|curve| curve.id).collect();
@@ -178,12 +223,13 @@ fn viewport(host: &mut RuntimeUiHost, scope: &InvocationScope, node: UiNodeId) -
     let args = args(host, scope, node);
     operation(host, scope, HostOperation::UiPlotGetViewport, args).unwrap()
 }
+type CurveSnapshot = (cell_ui_eui::plot::Status, Vec<Vec<math::plot::PlotPoint>>);
 fn widget_curves(
     host: &RuntimeUiHost,
     owner: OwnerHandle,
     node: UiNodeId,
     series: &[cell_ui::plot::PlotSeriesId],
-) -> Vec<(cell_ui_eui::plot::Status, Vec<math::plot::PlotPoint>)> {
+) -> Vec<CurveSnapshot> {
     let driver = host.driver(owner).unwrap();
     let widget = driver.widget_for(node).unwrap();
     driver
@@ -201,15 +247,76 @@ fn widget_curves(
                         plot.sampled_curve(&id.to_string())
                             .unwrap()
                             .segments
-                            .iter()
-                            .flatten()
-                            .copied()
-                            .collect(),
+                            .clone(),
                     )
                 })
                 .collect()
         })
         .unwrap()
+}
+fn pump_without_advancing_time(
+    host: &mut RuntimeUiHost,
+    run: &mut ApplicationRun<PreparedRunInput>,
+) {
+    let before = run.observe().active_time;
+    host.pump_plots(run.session_mut()).unwrap();
+    assert_eq!(run.observe().active_time, before);
+}
+fn parameter_revision(host: &mut RuntimeUiHost, scope: &InvocationScope, node: UiNodeId) -> i64 {
+    let Value::Int(revision) = viewport(host, scope, node)["parameter_revision"] else {
+        panic!("parameter revision must be an Integer")
+    };
+    revision
+}
+fn assert_ready_line(curve: &CurveSnapshot, slope: f64) {
+    assert_eq!(curve.0, cell_ui_eui::plot::Status::Ready);
+    assert!(curve.1.iter().any(|segment| !segment.is_empty()));
+    for p in curve.1.iter().flatten() {
+        assert!((p.y - slope * p.x).abs() < 1e-12);
+    }
+}
+fn assert_sampling_preserves(current: &[CurveSnapshot], previous: &[CurveSnapshot]) {
+    assert_eq!(current.len(), previous.len());
+    for ((status, segments), (_, previous_segments)) in current.iter().zip(previous) {
+        assert_eq!(*status, cell_ui_eui::plot::Status::Sampling);
+        // Preserve segment boundaries and point order, not just a nonempty image.
+        assert_eq!(segments, previous_segments);
+    }
+}
+fn finish_line_replacement(
+    host: &mut RuntimeUiHost,
+    run: &mut ApplicationRun<PreparedRunInput>,
+    scope: &InvocationScope,
+    node: UiNodeId,
+    series: &[cell_ui::plot::PlotSeriesId],
+    previous: &[CurveSnapshot],
+    slope: f64,
+    revision: i64,
+) -> Vec<CurveSnapshot> {
+    for _ in 0..1000 {
+        run.session_mut()
+            .tick(std::time::Duration::ZERO, host)
+            .unwrap();
+        pump_without_advancing_time(host, run);
+        assert_eq!(parameter_revision(host, scope, node), revision);
+        let current = widget_curves(host, scope.owner, node, series);
+        // Each series replaces its own complete result when ready. Different
+        // series need not finish in the same pump/frame.
+        for (curve, old) in current.iter().zip(previous) {
+            if curve.0 == cell_ui_eui::plot::Status::Sampling {
+                assert_eq!(curve.1, old.1);
+            } else {
+                assert_ready_line(curve, slope);
+            }
+        }
+        if current
+            .iter()
+            .all(|curve| curve.0 == cell_ui_eui::plot::Status::Ready)
+        {
+            return current;
+        }
+    }
+    panic!("both complete curves must eventually reach the final parameter revision")
 }
 #[test]
 fn viewport_host_noop_and_invalid_changes_are_atomic_and_widget_scope_is_enforced() {
@@ -281,66 +388,59 @@ fn two_curve_parameter_generation_replaces_old_geometry_together_without_advanci
 {
     let (mut host, mut run, node, variable, series) = fixture();
     let scope = scope(&run);
-    host.pump_plots(run.session_mut()).unwrap();
-    let before = run.observe().active_time;
+    pump_without_advancing_time(&mut host, &mut run);
+    let initial_revision = parameter_revision(&mut host, &scope, node);
+    let initial = widget_curves(&host, scope.owner, node, &series);
+    for (status, segments) in &initial {
+        assert_eq!(*status, cell_ui_eui::plot::Status::Sampling);
+        assert!(segments.is_empty(), "no completed geometry exists at first");
+    }
     for _ in 0..4 {
-        host.pump_plots(run.session_mut()).unwrap();
+        pump_without_advancing_time(&mut host, &mut run);
+        assert_eq!(widget_curves(&host, scope.owner, node, &series), initial);
+        assert_eq!(
+            parameter_revision(&mut host, &scope, node),
+            initial_revision
+        );
     }
-    assert_eq!(run.observe().active_time, before);
-    for (_, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert!(points.is_empty());
-    }
-    for _ in 0..1000 {
-        run.session_mut()
-            .tick(std::time::Duration::ZERO, &mut host)
-            .unwrap();
-        host.pump_plots(run.session_mut()).unwrap();
-        if widget_curves(&host, scope.owner, node, &series)
-            .iter()
-            .all(|(s, _)| *s == cell_ui_eui::plot::Status::Ready)
-        {
-            break;
-        }
-    }
-    for (status, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert_eq!(status, cell_ui_eui::plot::Status::Ready);
-        assert!(!points.is_empty());
-        for p in points {
-            assert!((p.y - p.x).abs() < 1e-12);
-        }
-    }
-    let old_revision = viewport(&mut host, &scope, node)["parameter_revision"].clone();
+    let previous = finish_line_replacement(
+        &mut host,
+        &mut run,
+        &scope,
+        node,
+        &series,
+        &initial,
+        1.,
+        initial_revision,
+    );
     run.session_mut()
         .set_variable(scope.instance, variable, Value::Float(3.))
         .unwrap();
-    host.pump_plots(run.session_mut()).unwrap();
-    for (status, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert_eq!(status, cell_ui_eui::plot::Status::Sampling);
-        assert!(points.is_empty());
+    pump_without_advancing_time(&mut host, &mut run);
+    assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
+    let final_revision = parameter_revision(&mut host, &scope, node);
+    assert_eq!(final_revision, initial_revision + 1);
+    for _ in 0..4 {
+        pump_without_advancing_time(&mut host, &mut run);
+        assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
+        assert_eq!(parameter_revision(&mut host, &scope, node), final_revision);
     }
-    assert_ne!(
-        viewport(&mut host, &scope, node)["parameter_revision"],
-        old_revision
+    let completed = finish_line_replacement(
+        &mut host,
+        &mut run,
+        &scope,
+        node,
+        &series,
+        &previous,
+        3.,
+        final_revision,
     );
-    for _ in 0..1000 {
-        run.session_mut()
-            .tick(std::time::Duration::ZERO, &mut host)
-            .unwrap();
-        host.pump_plots(run.session_mut()).unwrap();
-        if widget_curves(&host, scope.owner, node, &series)
-            .iter()
-            .all(|(s, _)| *s == cell_ui_eui::plot::Status::Ready)
-        {
-            break;
-        }
+    for (new, old) in completed.iter().zip(&previous) {
+        assert_ne!(new.1, old.1);
     }
-    for (status, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert_eq!(status, cell_ui_eui::plot::Status::Ready);
-        assert!(!points.is_empty());
-        for p in points {
-            assert!((p.y - 3. * p.x).abs() < 1e-12);
-        }
-    }
+    pump_without_advancing_time(&mut host, &mut run);
+    assert_eq!(widget_curves(&host, scope.owner, node, &series), completed);
+    assert_eq!(parameter_revision(&mut host, &scope, node), final_revision);
 }
 
 fn empty_annotations() -> Value {
@@ -492,21 +592,26 @@ fn annotation_host_accepts_exact_sdk_snapshot_and_rejects_untyped_or_retired_rev
 fn pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces() {
     let (mut host, mut run, node, variable, series) = fixture();
     let scope = scope(&run);
-    host.pump_plots(run.session_mut()).unwrap();
-    for _ in 0..1000 {
-        run.session_mut()
-            .tick(std::time::Duration::ZERO, &mut host)
-            .unwrap();
-        host.pump_plots(run.session_mut()).unwrap();
-        if widget_curves(&host, scope.owner, node, &series)
-            .iter()
-            .all(|(s, _)| *s == cell_ui_eui::plot::Status::Ready)
-        {
-            break;
-        }
-    }
-    let previous = viewport(&mut host, &scope, node)["parameter_revision"].clone();
+    pump_without_advancing_time(&mut host, &mut run);
+    let previous_revision = parameter_revision(&mut host, &scope, node);
+    let initial = widget_curves(&host, scope.owner, node, &series);
+    let previous = finish_line_replacement(
+        &mut host,
+        &mut run,
+        &scope,
+        node,
+        &series,
+        &initial,
+        1.,
+        previous_revision,
+    );
     let binding = host.driver(scope.owner).unwrap().plot_bindings()[0].clone();
+    assert_eq!(binding.parameters.len(), 2);
+    let second_variable = *binding
+        .parameters
+        .values()
+        .find(|candidate| **candidate != variable)
+        .unwrap();
     let mut arguments = NamedValues::from([(binding.x, Value::Float(1.))]);
     arguments.extend(
         binding
@@ -521,6 +626,8 @@ fn pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces() {
             arguments,
         )
         .unwrap();
+    // The ordinary handler is still active between the two writes: (2, 1)
+    // must never become a published parameter generation.
     run.session_mut()
         .set_variable(scope.instance, variable, Value::Float(2.))
         .unwrap();
@@ -531,56 +638,132 @@ fn pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces() {
             .tasks
             > 0
     );
-    host.pump_plots(run.session_mut()).unwrap();
     assert_eq!(
-        viewport(&mut host, &scope, node)["parameter_revision"],
-        previous
+        run.session()
+            .variable(scope.instance, second_variable)
+            .unwrap(),
+        Value::Float(1.)
     );
-    for (status, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert_eq!(status, cell_ui_eui::plot::Status::Sampling);
-        assert!(points.is_empty());
+    for _ in 0..4 {
+        pump_without_advancing_time(&mut host, &mut run);
+        assert_eq!(
+            parameter_revision(&mut host, &scope, node),
+            previous_revision
+        );
+        assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
     }
     run.session_mut()
-        .set_variable(scope.instance, variable, Value::Float(4.))
+        .set_variable(scope.instance, second_variable, Value::Float(2.))
         .unwrap();
+    // Even the final tuple stays unpublished until the handler queue quiesces.
+    pump_without_advancing_time(&mut host, &mut run);
+    assert_eq!(
+        parameter_revision(&mut host, &scope, node),
+        previous_revision
+    );
+    assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
     run.session_mut()
         .tick(std::time::Duration::ZERO, &mut host)
         .unwrap();
+    let observation = run.session().observe_instance(scope.instance).unwrap();
+    assert_eq!(observation.tasks, 0);
+    assert_eq!(observation.queued_events, 0);
+    pump_without_advancing_time(&mut host, &mut run);
+    let final_revision = parameter_revision(&mut host, &scope, node);
+    assert_eq!(final_revision, previous_revision + 1);
+    assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
+    let completed = finish_line_replacement(
+        &mut host,
+        &mut run,
+        &scope,
+        node,
+        &series,
+        &previous,
+        4.,
+        final_revision,
+    );
+    for (new, old) in completed.iter().zip(&previous) {
+        assert_ne!(new.1, old.1);
+    }
+    pump_without_advancing_time(&mut host, &mut run);
+    assert_eq!(widget_curves(&host, scope.owner, node, &series), completed);
+    assert_eq!(parameter_revision(&mut host, &scope, node), final_revision);
+}
+#[test]
+fn numeric_failure_clears_the_last_complete_geometry_instead_of_retaining_it_as_ready() {
+    let (mut host, mut run, node, variable, series) = fixture();
+    let scope = scope(&run);
+    pump_without_advancing_time(&mut host, &mut run);
+    let revision = parameter_revision(&mut host, &scope, node);
+    let initial = widget_curves(&host, scope.owner, node, &series);
+    let previous = finish_line_replacement(
+        &mut host, &mut run, &scope, node, &series, &initial, 1., revision,
+    );
+    let binding = host.driver(scope.owner).unwrap().plot_bindings()[0].clone();
+    for variable in binding.parameters.values() {
+        run.session_mut()
+            .set_variable(scope.instance, *variable, Value::Float(f64::MAX))
+            .unwrap();
+    }
     assert_eq!(
-        run.session()
-            .observe_instance(scope.instance)
-            .unwrap()
-            .tasks,
-        0
+        run.session().variable(scope.instance, variable).unwrap(),
+        Value::Float(f64::MAX)
     );
-    host.pump_plots(run.session_mut()).unwrap();
-    assert_ne!(
-        viewport(&mut host, &scope, node)["parameter_revision"],
-        previous
-    );
+    pump_without_advancing_time(&mut host, &mut run);
+    assert_sampling_preserves(&widget_curves(&host, scope.owner, node, &series), &previous);
     for _ in 0..1000 {
         run.session_mut()
             .tick(std::time::Duration::ZERO, &mut host)
             .unwrap();
-        host.pump_plots(run.session_mut()).unwrap();
-        if widget_curves(&host, scope.owner, node, &series)
+        pump_without_advancing_time(&mut host, &mut run);
+        let current = widget_curves(&host, scope.owner, node, &series);
+        for (curve, old) in current.iter().zip(&previous) {
+            match &curve.0 {
+                cell_ui_eui::plot::Status::Sampling => assert_eq!(curve.1, old.1),
+                cell_ui_eui::plot::Status::Error(message) => {
+                    assert!(message.contains("finite"), "unexpected error: {message}");
+                    assert!(curve.1.is_empty());
+                }
+                status => panic!("nonfinite function results must fail, got {status:?}"),
+            }
+        }
+        if current
             .iter()
-            .all(|(s, _)| *s == cell_ui_eui::plot::Status::Ready)
+            .all(|curve| matches!(curve.0, cell_ui_eui::plot::Status::Error(_)))
         {
-            break;
+            assert_eq!(parameter_revision(&mut host, &scope, node), revision + 1);
+            return;
         }
     }
-    for (status, points) in widget_curves(&host, scope.owner, node, &series) {
-        assert_eq!(status, cell_ui_eui::plot::Status::Ready);
-        assert!(!points.is_empty());
-        for p in points {
-            assert!((p.y - 4. * p.x).abs() < 1e-12);
-        }
-    }
+    panic!("both failed numeric curves must retire their cached geometry")
 }
+
+#[test]
+fn disjoint_explicit_domain_clears_the_last_complete_geometry_without_resampling() {
+    let (mut host, mut run, node, _, series) = fixture_with_domain(Some([0., 1.]));
+    let scope = scope(&run);
+    pump_without_advancing_time(&mut host, &mut run);
+    let revision = parameter_revision(&mut host, &scope, node);
+    let initial = widget_curves(&host, scope.owner, node, &series);
+    finish_line_replacement(
+        &mut host, &mut run, &scope, node, &series, &initial, 1., revision,
+    );
+    let mut set = args(&host, &scope, node);
+    set.insert("min".into(), Value::Float(2.));
+    set.insert("max".into(), Value::Float(3.));
+    set.insert("policy".into(), Value::Name("exact".into()));
+    operation(&mut host, &scope, HostOperation::UiPlotSetXRange, set).unwrap();
+    pump_without_advancing_time(&mut host, &mut run);
+    for (status, segments) in widget_curves(&host, scope.owner, node, &series) {
+        assert_eq!(status, cell_ui_eui::plot::Status::Ready);
+        assert!(segments.is_empty());
+    }
+    assert_eq!(parameter_revision(&mut host, &scope, node), revision);
+}
+
 #[test]
 fn hiding_plot_releases_pending_vm_reservations_and_stop_retires_widget_scope() {
-    let (mut host, mut run, node, _, _) = fixture();
+    let (mut host, mut run, node, _, series) = fixture();
     let scope = scope(&run);
     host.pump_plots(run.session_mut()).unwrap();
     let ancestor = host.ui[&scope.owner].root;
@@ -617,10 +800,30 @@ fn hiding_plot_releases_pending_vm_reservations_and_stop_retires_widget_scope() 
             .cancel_numeric_batch(handle, &mut host)
             .unwrap();
     }
+    host.driver_mut(scope.owner)
+        .unwrap()
+        .set_visible(ancestor, true)
+        .unwrap();
+    pump_without_advancing_time(&mut host, &mut run);
+    let revision = parameter_revision(&mut host, &scope, node);
+    let initial = widget_curves(&host, scope.owner, node, &series);
+    finish_line_replacement(
+        &mut host, &mut run, &scope, node, &series, &initial, 1., revision,
+    );
+    let retired_target = args(&host, &scope, node);
     run.stop(&mut host);
     assert!(host.driver(scope.owner).is_err());
     assert!(host.widget_handle(scope.owner, node).is_err());
-    host.pump_plots(run.session_mut()).unwrap();
+    pump_without_advancing_time(&mut host, &mut run);
+    assert!(
+        operation(
+            &mut host,
+            &scope,
+            HostOperation::UiPlotGetViewport,
+            retired_target,
+        )
+        .is_err()
+    );
 }
 
 #[test]

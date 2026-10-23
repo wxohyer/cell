@@ -125,6 +125,24 @@ impl Widget for ColorField {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         self.inner().bounded_semantics_child_count()
     }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.inner().bounded_semantics_child(index)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.inner_mut().bounded_semantics_child_mut(index)
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.inner().visit_children(visitor)
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.inner_mut().visit_children_mut(visitor)
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.inner().visit_all_children(visitor)
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.inner_mut().visit_all_children_mut(visitor)
+    }
     fn id(&self) -> WidgetId {
         self.inner().id()
     }

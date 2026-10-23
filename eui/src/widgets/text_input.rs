@@ -1,5 +1,11 @@
 //! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
 
+mod features;
+#[cfg(test)]
+mod regression_tests;
+mod reveal;
+pub use features::{TextInputCountMode, TextInputSize, TextInputStatus, TextInputVariant};
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -23,13 +29,35 @@ use crate::{
 };
 
 /// 单行文本输入控件，支持基础的插入、删除和光标移动。
-#[derive(Clone)]
 pub struct TextInput {
     id: WidgetId,
     text: String,
     edit_revision: u64,
     placeholder: Option<String>,
     style: TextInputStyle,
+    theme: Theme,
+    size: TextInputSize,
+    variant: TextInputVariant,
+    status: TextInputStatus,
+    prefix: Option<String>,
+    suffix: Option<String>,
+    prefix_icon: Option<crate::IconRef>,
+    suffix_icon: Option<crate::IconRef>,
+    allow_clear: bool,
+    // Composite fields may retain their own clear intent while prohibiting typing.
+    // None colors preserve the ordinary TextInput palette without a style migration.
+    decoration_icon_color: Option<Color32>,
+    decoration_clear_color: Option<Color32>,
+    clear_in_read_only: bool,
+    show_count: bool,
+    max_length: Option<usize>,
+    count_max: Option<usize>,
+    count_mode: TextInputCountMode,
+    password_reveal: bool,
+    password_visible: std::rc::Rc<Cell<bool>>,
+    reveal_button: Option<Box<reveal::RevealButton>>,
+    enter_pressed: bool,
+    decoration_pressed: Option<features::DecorationAction>,
     bounds: Rect,
     field_bounds: Rect,
     cursor: usize,
@@ -59,10 +87,77 @@ pub struct TextInput {
     preferred_column: Option<f32>,
     text_scroll: Cell<Vec2>,
 }
+impl Clone for TextInput {
+    fn clone(&self) -> Self {
+        let visible = std::rc::Rc::new(Cell::new(self.password_visible.get()));
+        let mut button = self.reveal_button.clone();
+        if let Some(button) = &mut button {
+            button.rebind(std::rc::Rc::clone(&visible));
+        }
+        Self {
+            id: self.id.clone(),
+            text: self.text.clone(),
+            edit_revision: self.edit_revision.clone(),
+            placeholder: self.placeholder.clone(),
+            style: self.style.clone(),
+            theme: self.theme.clone(),
+            size: self.size.clone(),
+            variant: self.variant.clone(),
+            status: self.status.clone(),
+            prefix: self.prefix.clone(),
+            suffix: self.suffix.clone(),
+            prefix_icon: self.prefix_icon.clone(),
+            suffix_icon: self.suffix_icon.clone(),
+            allow_clear: self.allow_clear.clone(),
+            decoration_icon_color: self.decoration_icon_color,
+            decoration_clear_color: self.decoration_clear_color,
+            clear_in_read_only: self.clear_in_read_only,
+            show_count: self.show_count.clone(),
+            max_length: self.max_length.clone(),
+            count_max: self.count_max.clone(),
+            count_mode: self.count_mode.clone(),
+            password_reveal: self.password_reveal.clone(),
+            password_visible: visible,
+            reveal_button: button,
+            enter_pressed: self.enter_pressed.clone(),
+            decoration_pressed: self.decoration_pressed.clone(),
+            bounds: self.bounds.clone(),
+            field_bounds: self.field_bounds.clone(),
+            cursor: self.cursor.clone(),
+            preedit: self.preedit.clone(),
+            preedit_cursor: self.preedit_cursor.clone(),
+            selection_anchor: self.selection_anchor.clone(),
+            pointer_selecting: self.pointer_selecting.clone(),
+            focused: self.focused.clone(),
+            focus_visible: self.focus_visible.clone(),
+            hovered: self.hovered.clone(),
+            enabled: self.enabled.clone(),
+            read_only: self.read_only.clone(),
+            password: self.password.clone(),
+            submit_on_blur: self.submit_on_blur.clone(),
+            suppress_blur_once: self.suppress_blur_once.clone(),
+            error: self.error.clone(),
+            multiline: self.multiline.clone(),
+            motion: self.motion.clone(),
+            theme_managed: self.theme_managed.clone(),
+            declarative_managed: self.declarative_managed.clone(),
+            dirty: self.dirty.clone(),
+            layout_dirty: self.layout_dirty.clone(),
+            caret_rect: self.caret_rect.clone(),
+            caret_stamp: self.caret_stamp.clone(),
+            editing_geometry: self.editing_geometry.clone(),
+            painted_geometry: self.painted_geometry.clone(),
+            preferred_column: self.preferred_column.clone(),
+            text_scroll: self.text_scroll.clone(),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 struct EditingGeometry {
     text: String,
+    source: String,
+    masked: bool,
     font_size: f32,
     font_weight: crate::FontWeight,
     field: Rect,
@@ -78,7 +173,7 @@ struct EditingGeometry {
 #[derive(Clone, Debug)]
 struct PaintedEditingGeometry {
     editing: EditingGeometry,
-    preedit: String,
+    source_preedit: String,
 }
 
 /// Dedicated mesh export may prepare fresh text while the normal Scene mesh
@@ -118,12 +213,34 @@ impl TextInput {
     }
 
     fn themed(style: TextInputStyle, theme_managed: bool) -> Self {
+        let visible = std::rc::Rc::new(Cell::new(false));
         Self {
             id: Uuid::new_v4(),
             text: String::new(),
             edit_revision: 0,
             placeholder: None,
             style,
+            theme: Theme::default(),
+            size: TextInputSize::default(),
+            variant: TextInputVariant::default(),
+            status: TextInputStatus::default(),
+            prefix: None,
+            suffix: None,
+            prefix_icon: None,
+            suffix_icon: None,
+            allow_clear: false,
+            decoration_icon_color: None,
+            decoration_clear_color: None,
+            clear_in_read_only: false,
+            show_count: false,
+            max_length: None,
+            count_max: None,
+            count_mode: TextInputCountMode::default(),
+            password_reveal: false,
+            password_visible: std::rc::Rc::clone(&visible),
+            reveal_button: None,
+            enter_pressed: false,
+            decoration_pressed: None,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cursor: 0,
@@ -168,17 +285,15 @@ impl TextInput {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.edit_revision = self.edit_revision.wrapping_add(1);
-        let new_text = text.into();
-        if self.text != new_text {
-            self.text = new_text;
-            self.cursor = self.text.len();
-            self.selection_anchor = None;
-            self.dirty = true;
-        } else {
-            self.cursor = self.text.len();
-            self.selection_anchor = None;
+        let text = text.into();
+        // Controlled binding echoes must preserve the live selection/composition.
+        if self.text == text {
+            return;
         }
+        self.text = text;
+        self.cursor = self.text.len();
+        self.retire_edit_session(false);
+        self.layout_dirty |= self.multiline;
     }
 
     /// Replace the host-owned projection without producing user edit actions.
@@ -197,14 +312,17 @@ impl TextInput {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.preedit.clear();
         self.preedit_cursor = None;
+        self.enter_pressed = false;
         self.selection_anchor = None;
         self.pointer_selecting = false;
+        self.decoration_pressed = None;
         self.preferred_column = None;
         self.caret_rect.set(None);
         *self.editing_geometry.borrow_mut() = None;
         self.painted_geometry.borrow_mut().take();
         self.text_scroll.set(Vec2::ZERO);
         self.suppress_blur_once = suppress_blur_once && self.focused;
+        self.layout_dirty |= self.multiline;
         self.dirty = true;
     }
 
@@ -243,12 +361,17 @@ impl TextInput {
         }
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.enabled = enabled;
+        if let Some(button) = &mut self.reveal_button {
+            button.set_enabled(enabled && self.password && self.password_reveal);
+        }
         if !enabled {
             self.hovered = false;
             self.focused = false;
             self.focus_visible = false;
             self.pointer_selecting = false;
             self.selection_anchor = None;
+            self.cancel_composition();
+            self.decoration_pressed = None;
             self.motion.snap_to(false, false, false);
         }
         self.dirty = true;
@@ -263,7 +386,9 @@ impl TextInput {
             self.edit_revision = self.edit_revision.wrapping_add(1);
             self.read_only = read_only;
             if read_only {
+                self.decoration_pressed = None;
                 self.pointer_selecting = false;
+                self.cancel_composition();
             }
             self.dirty = true;
         }
@@ -278,16 +403,19 @@ impl TextInput {
     pub fn set_password(&mut self, password: bool) {
         if self.password != password {
             self.password = password;
+            if !password {
+                self.password_visible.set(false);
+            }
             self.edit_revision = self.edit_revision.wrapping_add(1);
             self.editing_geometry.borrow_mut().take();
             self.painted_geometry.borrow_mut().take();
             self.text_scroll.set(Vec2::ZERO);
-            self.dirty = true;
+            self.decorations_changed();
         }
     }
 
     fn display_text(&self, text: &str) -> String {
-        if self.password {
+        if self.password && !self.password_visible.get() {
             "•".repeat(text.graphemes(true).count())
         } else {
             text.to_owned()
@@ -295,7 +423,7 @@ impl TextInput {
     }
 
     fn display_byte(&self, text: &str, byte: usize) -> usize {
-        if self.password {
+        if self.password && !self.password_visible.get() {
             text[..clamp_grapheme_index(text, byte)]
                 .graphemes(true)
                 .count()
@@ -306,7 +434,7 @@ impl TextInput {
     }
 
     fn source_byte(&self, text: &str, byte: usize) -> usize {
-        if self.password {
+        if self.password && !self.password_visible.get() {
             text.grapheme_indices(true)
                 .nth(byte / '•'.len_utf8())
                 .map_or(text.len(), |(i, _)| i)
@@ -395,7 +523,7 @@ impl TextInput {
         if self.motion.update(
             self.enabled && self.hovered,
             self.enabled && self.pointer_selecting,
-            self.enabled && self.focus_visible,
+            self.enabled && self.focused,
             delta_seconds,
             theme,
         ) {
@@ -426,6 +554,7 @@ impl TextInput {
             self.cursor = clamped;
             self.dirty = true;
         }
+        self.arrange_reveal();
         self.layout_dirty = false;
     }
 
@@ -444,6 +573,11 @@ impl TextInput {
             self.suppress_blur_once = false;
         }
         let mut event = self.update_interaction_inner(interaction);
+        if event.changed {
+            self.cursor = clamp_grapheme_index(&self.text, self.cursor);
+            self.caret_rect.set(None);
+        }
+        self.layout_dirty |= event.changed && self.multiline;
         if event.changed
             || before
                 != (
@@ -482,7 +616,30 @@ impl TextInput {
                 self.hovered = inside;
                 self.dirty = true;
             }
-            if inside && pointer.pressed && !self.pointer_selecting {
+            let decoration = self.decoration_at(pointer.position);
+            if pointer.pressed
+                && !self.pointer_selecting
+                && self.decoration_pressed.is_none()
+                && let Some(action) = decoration
+            {
+                self.decoration_pressed = Some(action);
+                event.focus_requested = true;
+                self.dirty = true;
+            }
+            if pointer.released
+                && let Some(pressed) = self.decoration_pressed.take()
+            {
+                if Some(pressed) == decoration {
+                    self.activate_decoration(pressed, &mut event);
+                }
+                self.dirty = true;
+            }
+            if inside
+                && pointer.pressed
+                && decoration.is_none()
+                && self.decoration_pressed.is_none()
+                && !self.pointer_selecting
+            {
                 let cursor = self.cursor_from_pointer(pointer.position);
                 self.preferred_column = None;
                 self.selection_anchor = Some(cursor);
@@ -514,7 +671,8 @@ impl TextInput {
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
             if !self.focused {
-                self.preedit.clear();
+                self.cancel_composition();
+                self.decoration_pressed = None;
                 self.pointer_selecting = false;
             }
             self.dirty = true;
@@ -527,13 +685,19 @@ impl TextInput {
         if self.focused
             && let Some(mut edit) = interaction.text_edit
         {
-            if let Some(preedit) = edit.preedit.as_ref()
-                && self.preedit != *preedit
+            let composing = !self.preedit.is_empty()
+                || edit.preedit.as_ref().is_some_and(|text| !text.is_empty());
+            if !self.read_only
+                && let Some(preedit) = edit.preedit.as_ref()
+                && self.preedit != self.normalize_insert(preedit)
             {
-                self.preedit.clone_from(preedit);
+                self.preedit = self.normalize_insert(preedit);
                 self.dirty = true;
             }
-            if edit.preedit.is_some() && self.preedit_cursor != edit.preedit_cursor {
+            if !self.read_only
+                && edit.preedit.is_some()
+                && self.preedit_cursor != edit.preedit_cursor
+            {
                 self.preedit_cursor = edit.preedit_cursor;
                 self.dirty = true;
             }
@@ -570,18 +734,9 @@ impl TextInput {
                 });
                 edit.insert = None;
             }
-            if let Some(mut insert) = edit.insert.take() {
-                self.preedit.clear();
-                if !self.multiline {
-                    insert.retain(|ch| ch != '\n');
-                }
-                if !insert.is_empty() {
-                    self.delete_selection();
-                    self.text.insert_str(self.cursor, &insert);
-                    self.cursor += insert.len();
-                    event.changed = true;
-                    self.dirty = true;
-                }
+            if let Some(insert) = edit.insert.take() {
+                self.cancel_composition();
+                event.changed |= self.replace_selection(&insert);
             }
 
             let mut backspace = edit.backspace;
@@ -612,13 +767,9 @@ impl TextInput {
 
             self.apply_navigation(&edit);
 
-            if edit.submit {
+            if edit.submit && !composing {
                 if self.multiline {
-                    let newline = '\n';
-                    self.text.insert(self.cursor, newline);
-                    self.cursor += newline.len_utf8();
-                    event.changed = true;
-                    self.dirty = true;
+                    event.changed |= self.replace_selection("\n");
                 } else {
                     event.submitted = true;
                 }
@@ -655,26 +806,22 @@ impl TextInput {
         if edit.move_up + edit.move_down > 0 && self.multiline {
             let (geometry, _) = self.geometry();
             let caret_x = geometry
-                .caret(self.display_byte(&self.text, self.cursor))
+                .caret(self.geometry_display_byte(self.cursor))
                 .min
                 .x;
             let x = *self.preferred_column.get_or_insert(caret_x);
-            self.cursor = self.source_byte(
-                &self.text,
-                geometry.vertical(
-                    self.display_byte(&self.text, self.cursor),
-                    edit.move_down as isize - edit.move_up as isize,
-                    x,
-                ),
-            );
+            self.cursor = self.geometry_source_byte(geometry.vertical(
+                self.geometry_display_byte(self.cursor),
+                edit.move_down as isize - edit.move_up as isize,
+                x,
+            ));
         }
         if edit.move_to_start || edit.move_to_end {
             self.cursor = if self.multiline {
-                self.source_byte(
-                    &self.text,
+                self.geometry_source_byte(
                     self.geometry()
                         .0
-                        .line_edge(self.display_byte(&self.text, self.cursor), edit.move_to_end),
+                        .line_edge(self.geometry_display_byte(self.cursor), edit.move_to_end),
                 )
             } else if edit.move_to_end {
                 self.text.len()
@@ -689,22 +836,61 @@ impl TextInput {
         self.dirty |= before != (self.cursor, self.selection_anchor);
     }
 
-    fn geometry_matches(&self, cache: &EditingGeometry) -> bool {
-        cache.text == self.display_text(&self.text)
+    fn geometry_matches_base(&self, cache: &EditingGeometry) -> bool {
+        cache.source == self.text
             && cache.font_size == self.style.font_size
             && cache.font_weight == self.style.font_weight
-            && cache.field == self.field_bounds
+            && cache.field == self.content_rect()
             && cache.padding == self.style.padding
             && cache.multiline == self.multiline
             && cache.stamp == super::widget::font_measurement_stamp()
+    }
+    fn geometry_matches(&self, cache: &EditingGeometry) -> bool {
+        self.geometry_matches_base(cache) && cache.text == self.display_text(&self.text)
+    }
+    fn painted_mask(&self) -> Option<bool> {
+        self.painted_geometry
+            .borrow()
+            .as_ref()
+            .filter(|painted| {
+                self.geometry_matches_base(&painted.editing)
+                    && painted.source_preedit == self.preedit
+            })
+            .map(|painted| painted.editing.masked)
+    }
+    fn geometry_display_byte(&self, byte: usize) -> usize {
+        if self
+            .painted_mask()
+            .unwrap_or(self.password && !self.password_visible.get())
+        {
+            self.text[..clamp_grapheme_index(&self.text, byte)]
+                .graphemes(true)
+                .count()
+                * '•'.len_utf8()
+        } else {
+            byte
+        }
+    }
+    fn geometry_source_byte(&self, byte: usize) -> usize {
+        if self
+            .painted_mask()
+            .unwrap_or(self.password && !self.password_visible.get())
+        {
+            self.text
+                .grapheme_indices(true)
+                .nth(byte / '•'.len_utf8())
+                .map_or(self.text.len(), |(index, _)| index)
+        } else {
+            byte
+        }
     }
 
     fn geometry(&self) -> (Arc<crate::font::TextGeometry>, Vec2) {
         // A clean Scene/Retainer may still show a fallback after its source has
         // recovered. Input must follow that displayed candidate until repaint.
         if let Some(painted) = self.painted_geometry.borrow().as_ref()
-            && self.geometry_matches(&painted.editing)
-            && painted.preedit == self.display_text(&self.preedit)
+            && self.geometry_matches_base(&painted.editing)
+            && painted.source_preedit == self.preedit
         {
             return (
                 Arc::clone(&painted.editing.geometry),
@@ -719,7 +905,7 @@ impl TextInput {
                 cache.origin - self.text_scroll.get(),
             );
         }
-        let width = (self.field_bounds.width() - self.style.padding.x * 2.0).max(1.0);
+        let width = self.content_rect().width().max(1.0);
         let Ok(layout) = super::widget::editing_text_layout_with_request(
             &self.display_text(&self.text),
             self.style.font_size,
@@ -752,9 +938,11 @@ impl TextInput {
     fn make_geometry(&self, layout: &crate::font::MeasuredText, origin: Vec2) -> EditingGeometry {
         EditingGeometry {
             text: self.display_text(&self.text),
+            source: self.text.clone(),
+            masked: self.password && !self.password_visible.get(),
             font_size: self.style.font_size,
             font_weight: self.style.font_weight,
-            field: self.field_bounds,
+            field: self.content_rect(),
             padding: self.style.padding,
             multiline: self.multiline,
             geometry: Arc::clone(&layout.geometry),
@@ -774,7 +962,8 @@ impl TextInput {
             // Painting keeps the composed geometry unchanged. Editing projects
             // its selectable bytes back to the committed display buffer: IME
             // internals do not become committed cursor/deletion boundaries.
-            let insertion = self.cursor;
+            let replacement = self.composition_range();
+            let insertion = replacement.start;
             let preedit_end = insertion + self.preedit.len();
             let mut projected = (*layout.geometry).clone();
             for boundary in projected
@@ -788,7 +977,7 @@ impl TextInput {
                 } else if source_byte <= preedit_end {
                     insertion
                 } else {
-                    source_byte - self.preedit.len()
+                    source_byte - self.preedit.len() + replacement.len()
                 };
                 boundary.byte =
                     self.display_byte(&self.text, clamp_grapheme_index(&self.text, committed));
@@ -797,26 +986,24 @@ impl TextInput {
         }
         *self.painted_geometry.borrow_mut() = Some(PaintedEditingGeometry {
             editing,
-            preedit: self.display_text(&self.preedit),
+            source_preedit: self.preedit.clone(),
         });
     }
 
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
         let (geometry, origin) = self.geometry();
-        self.source_byte(&self.text, geometry.hit_test(position - origin))
+        self.geometry_source_byte(geometry.hit_test(position - origin))
     }
     fn text_origin(&self, base: &crate::font::MeasuredText) -> Vec2 {
-        let padding = self.style.padding;
+        let content = self.content_rect();
         let height = base.bounds.height().max(self.style.font_size * 1.15);
-        let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
         Vec2::new(
-            self.field_bounds.min.x + padding.x,
-            self.field_bounds.min.y
-                + padding.y
+            content.min.x,
+            content.min.y
                 + if self.multiline {
                     0.0
                 } else {
-                    (inner_height - height).max(0.0) * 0.5
+                    (content.height() - height).max(0.0) * 0.5
                 },
         )
     }
@@ -846,7 +1033,7 @@ impl TextInput {
         }
         let index = previous_grapheme(&self.text, self.cursor);
         self.text.drain(index..self.cursor);
-        self.cursor = index;
+        self.cursor = clamp_grapheme_index(&self.text, index);
         self.preferred_column = None;
         self.dirty = true;
         true
@@ -858,7 +1045,7 @@ impl TextInput {
         };
         let start = range.start;
         self.text.drain(range);
-        self.cursor = start;
+        self.cursor = clamp_grapheme_index(&self.text, start);
         self.selection_anchor = None;
         self.dirty = true;
         true
@@ -879,6 +1066,7 @@ impl TextInput {
         }
         let next = next_grapheme(&self.text, self.cursor);
         self.text.drain(self.cursor..next);
+        self.cursor = clamp_grapheme_index(&self.text, self.cursor);
         self.preferred_column = None;
         self.dirty = true;
         true
@@ -911,7 +1099,18 @@ impl Widget for TextInput {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if target != self.id || !self.enabled {
+        if !self.enabled {
+            return None;
+        }
+        if let Some(decoration) = self.decoration_for_id(target) {
+            if matches!(action, crate::SemanticsAction::Activate) {
+                let mut event = TextInputEvent::default();
+                self.activate_decoration(decoration, &mut event);
+                return Some(self.decoration_update(event));
+            }
+            return None;
+        }
+        if target != self.id {
             return None;
         }
         match action {
@@ -991,6 +1190,7 @@ impl Widget for TextInput {
         };
         if changed {
             self.edit_revision = self.edit_revision.wrapping_add(1);
+            self.layout_dirty |= self.multiline;
             self.dirty = true;
             Some(
                 WidgetUpdate::default().with_action(
@@ -1045,7 +1245,54 @@ impl Widget for TextInput {
         })
     }
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
+        Some(usize::from(self.reveal_button.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 && self.password && self.password_reveal {
+            self.reveal_button
+                .as_deref()
+                .map(|button| button as &dyn Widget)
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 && self.password && self.password_reveal {
+            self.reveal_button
+                .as_deref_mut()
+                .map(|button| button as &mut dyn Widget)
+        } else {
+            None
+        }
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.password
+            && self.password_reveal
+            && let Some(button) = &self.reveal_button
+        {
+            visitor(button.as_ref());
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.password
+            && self.password_reveal
+            && let Some(button) = &mut self.reveal_button
+        {
+            visitor(button.as_mut());
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(button) = &self.reveal_button {
+            visitor(button.as_ref());
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(button) = &mut self.reveal_button {
+            visitor(button.as_mut());
+        }
+    }
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.decoration_semantics()
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
@@ -1057,12 +1304,34 @@ impl Widget for TextInput {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
+        if let UiEventKind::KeyState {
+            key: input::UiInputKey::Enter,
+            pressed: false,
+            ..
+        } = event.kind
+        {
+            self.enter_pressed = false;
+        }
+        if let UiEventKind::Key(key) = &event.kind
+            && key.key == crate::UiKey::Enter
+        {
+            if self.enter_pressed {
+                ctx.stop_propagation();
+                return;
+            }
+            self.enter_pressed = true;
+        }
+        if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == crate::UiFocusEventKind::Out)
+        {
+            self.enter_pressed = false;
+        }
         if let UiEventKind::Pointer(pointer) = &event.kind {
             match pointer.kind {
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Up => ctx.release_pointer(),
                 PointerEventKind::Cancel => {
                     self.pointer_selecting = false;
+                    self.decoration_pressed = None;
                     self.hovered = false;
                     self.dirty = true;
                     ctx.release_pointer();
@@ -1100,6 +1369,11 @@ impl Widget for TextInput {
                     .with_value(UiActionValue::Text(self.text.clone()))
                     .with_sensitive(self.password),
             );
+        }
+        if event.cleared {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Cleared).with_sensitive(self.password));
         }
         let lost_focus = was_focused && !self.focused;
         let suppress_blur = lost_focus && std::mem::take(&mut self.suppress_blur_once);
@@ -1149,7 +1423,11 @@ impl Widget for TextInput {
         if self.multiline
             && let Some(width) = input.known_outer_size[0]
         {
-            let content_width = (width - self.style.padding.x * 2.0).max(1.0);
+            let content_width = (width
+                - self.style.padding.x * 2.0
+                - self.decoration_widths().0
+                - self.decoration_widths().1)
+                .max(1.0);
             let text = super::widget::editing_text_layout_with_request(
                 &self.display_text(&self.text),
                 self.style.font_size,
@@ -1203,62 +1481,89 @@ impl Widget for TextInput {
         self.caret_rect.set(None);
         self.painted_geometry.borrow_mut().take();
 
-        let (background, mut border_color, text_color, placeholder_color) = if !self.enabled {
+        let active_status = if self.error.is_some() || self.count_exceeded() {
+            TextInputStatus::Error
+        } else {
+            self.status
+        };
+        let focus = self.motion.focus();
+        let (mut background, mut border_color, text_color, placeholder_color) = if !self.enabled {
             (
                 self.style.background_disabled,
                 self.style.border_disabled,
                 self.style.text_disabled,
                 self.style.text_disabled,
             )
-        } else if self.read_only {
-            (
-                self.style.background_read_only,
-                self.style.border_color,
-                self.style.text_read_only,
-                self.style.placeholder_color,
-            )
         } else {
-            let pointer_background = lerp_color(
+            let base = if self.variant == TextInputVariant::Filled {
+                self.style.background_filled
+            } else {
+                self.style.background
+            };
+            let hover = if self.variant == TextInputVariant::Filled {
+                self.style.background_filled_hover
+            } else {
+                self.style.background_hover
+            };
+            let background = if self.read_only {
+                self.style.background_read_only
+            } else {
                 lerp_color(
-                    self.style.background,
-                    self.style.background_hover,
-                    self.motion.hover(),
-                ),
-                self.style.background_focus,
-                self.motion.press(),
-            );
-            (
-                lerp_color(
-                    pointer_background,
+                    lerp_color(base, hover, self.motion.hover()),
                     self.style.background_focus,
-                    self.motion.focus(),
-                ),
+                    focus,
+                )
+            };
+            let border = lerp_color(
                 lerp_color(
                     self.style.border_color,
-                    self.style.border_focus,
-                    self.motion.focus(),
+                    self.style.border_hover,
+                    self.motion.hover(),
                 ),
-                self.style.text_color,
+                self.style.border_focus,
+                focus,
+            );
+            (
+                background,
+                border,
+                if self.read_only {
+                    self.style.text_read_only
+                } else {
+                    self.style.text_color
+                },
                 self.style.placeholder_color,
             )
         };
-        if self.error.is_some() && self.enabled {
-            border_color = self.style.border_error;
-        }
-
-        if self.motion.focus() > 0.0 {
-            let focus_extent = self.style.focus_ring_gap + self.style.focus_ring_width;
-            let focus_color = if self.error.is_some() {
-                self.style.border_error
-            } else {
-                self.style.border_focus
+        if self.enabled {
+            border_color = match active_status {
+                TextInputStatus::Error => self.style.border_error,
+                TextInputStatus::Warning => self.style.border_warning,
+                TextInputStatus::None => border_color,
             };
+            if self.variant == TextInputVariant::Filled && active_status == TextInputStatus::None {
+                border_color = multiply_alpha(border_color, focus);
+            }
+        }
+        if self.variant == TextInputVariant::Borderless {
+            background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        }
+        if focus > 0.0
+            && self.enabled
+            && self.variant == TextInputVariant::Outlined
+            && self.style.focus_ring_width > 0.0
+        {
+            let color = match active_status {
+                TextInputStatus::Error => self.style.focus_ring_error,
+                TextInputStatus::Warning => self.style.focus_ring_warning,
+                TextInputStatus::None => self.style.focus_ring_color,
+            };
+            let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
             renderer.draw_rounded_rect_aa(
-                expand_rect(self.field_bounds, focus_extent),
-                expand_radii(self.style.corner_radii, focus_extent),
+                expand_rect(self.field_bounds, extent),
+                expand_radii(self.style.corner_radii, extent),
                 None,
                 Some(StrokeStyle::new(
-                    multiply_alpha(focus_color, self.motion.focus()),
+                    multiply_alpha(color, focus),
                     self.style.focus_ring_width,
                 )),
             );
@@ -1272,7 +1577,19 @@ impl Widget for TextInput {
             Some(background),
             None,
         );
-        if self.style.border_width > 0.0 {
+        if self.style.border_width > 0.0 && self.variant == TextInputVariant::Underlined {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(
+                        self.field_bounds.min.x,
+                        self.field_bounds.max.y - self.style.border_width,
+                    ),
+                    self.field_bounds.max,
+                ),
+                Some(border_color),
+                None,
+            );
+        } else if self.style.border_width > 0.0 && self.variant != TextInputVariant::Borderless {
             let half = self.style.border_width * 0.5;
             let border_bounds = Rect::from_min_max(
                 self.field_bounds.min + Vec2::splat(half),
@@ -1287,11 +1604,13 @@ impl Widget for TextInput {
         }
 
         let padding = self.style.padding;
-        let available_width = (self.field_bounds.width() - padding.x * 2.0).max(1.0);
+        self.render_decorations(renderer, text_color, placeholder_color);
+        let content = self.content_rect();
+        let available_width = content.width().max(1.0);
 
         let composition = (!self.preedit.is_empty()).then(|| {
             let mut text = self.text.clone();
-            text.insert_str(self.cursor, &self.preedit);
+            text.replace_range(self.composition_range(), &self.preedit);
             text
         });
         let source_text = composition.as_deref().unwrap_or(&self.text);
@@ -1304,16 +1623,16 @@ impl Widget for TextInput {
             self.caret_rect.set(None);
             return;
         };
-        let caret_byte = self.cursor
-            + self
-                .preedit_cursor
-                .map(|(_, end)| clamp_grapheme_index(&self.preedit, end))
-                .unwrap_or(self.preedit.len());
+        let caret_byte = if composition.is_some() {
+            self.composition_range().start
+        } else {
+            self.cursor
+        } + self
+            .preedit_cursor
+            .map(|(_, end)| clamp_grapheme_index(&self.preedit, end))
+            .unwrap_or(self.preedit.len());
         let caret_byte = self.display_byte(source_text, caret_byte);
-        let clip = Rect::from_min_max(
-            self.field_bounds.min + padding,
-            self.field_bounds.max - padding,
-        );
+        let clip = content;
         let mut scroll = self.text_scroll.get();
         if self.focused {
             let caret = base_layout.geometry.caret(caret_byte);
@@ -1354,10 +1673,7 @@ impl Widget for TextInput {
             self.cache_geometry(&base_layout, base_origin);
         }
         let translate = |rect: Rect| Rect::from_min_max(rect.min + origin, rect.max + origin);
-        renderer.push_clip(Rect::from_min_max(
-            self.field_bounds.min + padding,
-            self.field_bounds.max - padding,
-        ));
+        renderer.push_clip(content);
         if visual_text.is_empty() {
             if let Some(placeholder) = self.placeholder.as_deref() {
                 let result = self.layout_text_at_field(renderer, placeholder, available_width);
@@ -1376,6 +1692,7 @@ impl Widget for TextInput {
             }
         } else {
             if self.focused
+                && composition.is_none()
                 && let Some(selection) = self.selection_range()
             {
                 let visual_byte = |byte| {
@@ -1411,8 +1728,11 @@ impl Widget for TextInput {
             }
             if !self.preedit.is_empty() {
                 for rect in layout.geometry.selection(
-                    self.display_byte(source_text, self.cursor),
-                    self.display_byte(source_text, self.cursor + self.preedit.len()),
+                    self.display_byte(source_text, self.composition_range().start),
+                    self.display_byte(
+                        source_text,
+                        self.composition_range().start + self.preedit.len(),
+                    ),
                 ) {
                     let rect = translate(rect);
                     renderer.draw_rect(
@@ -1423,7 +1743,7 @@ impl Widget for TextInput {
                 }
             }
         }
-        if self.enabled && self.focused {
+        if self.enabled && self.focused && content.width() > 0.0 {
             let mut caret = translate(layout.geometry.caret(caret_byte));
             if layout.geometry.lines.is_empty() {
                 caret = Rect::from_min_max(
@@ -1440,6 +1760,13 @@ impl Widget for TextInput {
             }
         }
         renderer.pop_clip();
+
+        if self.password
+            && self.password_reveal
+            && let Some(button) = &self.reveal_button
+        {
+            renderer.render_widget(button.as_ref());
+        }
 
         if let Some(error) = self.error.as_deref()
             && self.bounds.max.y - self.field_bounds.max.y >= self.error_height()
@@ -1464,6 +1791,35 @@ impl Widget for TextInput {
 
     fn ime_cursor_rect(&self) -> Option<Rect> {
         self.caret_rect()
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        let size = self.style.font_size;
+        let y = self.field_bounds.min.y + (self.field_bounds.height() - size) * 0.5;
+        if let Some(icon) = &self.prefix_icon {
+            collector.request(
+                icon,
+                Rect::from_min_max(
+                    Vec2::new(self.field_bounds.min.x + self.style.padding.x, y),
+                    Vec2::new(
+                        self.field_bounds.min.x + self.style.padding.x + size,
+                        y + size,
+                    ),
+                ),
+            );
+        }
+        if let Some(icon) = &self.suffix_icon {
+            let x = self.content_rect().max.x
+                + 4.0
+                + self
+                    .suffix
+                    .as_deref()
+                    .map_or(0.0, |text| self.decoration_text_width(text) + 4.0);
+            collector.request(
+                icon,
+                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + size, y + size)),
+            );
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1498,8 +1854,13 @@ impl Widget for TextInput {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
         if self.theme_managed {
-            self.apply_resolved_style(TextInputStyle::from_theme(theme));
+            self.apply_resolved_style(TextInputStyle::from_theme_with(
+                theme,
+                self.size,
+                self.variant,
+            ));
         }
     }
 }
@@ -1541,6 +1902,13 @@ pub struct TextInputStyle {
     pub background_focus: Color32,
     pub background_read_only: Color32,
     pub background_disabled: Color32,
+    pub border_hover: Color32,
+    pub border_warning: Color32,
+    pub background_filled: Color32,
+    pub background_filled_hover: Color32,
+    pub focus_ring_color: Color32,
+    pub focus_ring_error: Color32,
+    pub focus_ring_warning: Color32,
     pub border_color: Color32,
     pub border_focus: Color32,
     pub border_disabled: Color32,
@@ -1564,25 +1932,44 @@ pub struct TextInputStyle {
 
 impl TextInputStyle {
     pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_theme_with(theme, TextInputSize::Medium, TextInputVariant::Outlined)
+    }
+    pub fn from_theme_with(theme: &Theme, size: TextInputSize, variant: TextInputVariant) -> Self {
         let palette = theme.palette;
+        let (height, font_size, padding, radius) = match size {
+            TextInputSize::Small => (24.0, 14.0, Vec2::new(7.0, 0.0), 4.0),
+            TextInputSize::Medium => (32.0, 14.0, Vec2::new(11.0, 4.0), 6.0),
+            TextInputSize::Large => (40.0, 16.0, Vec2::new(11.0, 7.0), 8.0),
+        };
         Self {
-            font_size: 14.0,
+            font_size,
             font_weight: crate::FontWeight::REGULAR,
-            padding: Vec2::new(10.0, 6.0),
-            min_size: Vec2::new(220.0, theme.metrics.control_height),
+            padding,
+            min_size: Vec2::new(220.0, height),
             background: palette.field,
             background_hover: lerp_color(palette.field, palette.elevated, 0.28),
             background_focus: palette.field,
-            background_read_only: lerp_color(palette.field, palette.surface, 0.55),
+            background_read_only: palette.field,
             background_disabled: multiply_alpha(palette.field, 0.65),
+            border_hover: lerp_color(palette.accent, palette.field, 0.2),
+            border_warning: palette.warning,
+            background_filled: lerp_color(palette.field, palette.text, 0.04),
+            background_filled_hover: lerp_color(palette.field, palette.text, 0.06),
+            focus_ring_color: multiply_alpha(palette.accent, 0.1),
+            focus_ring_error: multiply_alpha(palette.danger, 0.06),
+            focus_ring_warning: multiply_alpha(palette.warning, 0.1),
             border_color: palette.border,
             border_focus: palette.accent,
             border_disabled: multiply_alpha(palette.border, 0.55),
             border_error: palette.danger,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
+            corner_radii: CornerRadii::same(if variant == TextInputVariant::Underlined {
+                0.0
+            } else {
+                radius
+            }),
             text_color: palette.text,
-            text_read_only: palette.muted,
+            text_read_only: palette.text,
             text_disabled: multiply_alpha(palette.muted, 0.55),
             placeholder_color: palette.muted,
             caret_color: palette.accent,
@@ -1591,8 +1978,8 @@ impl TextInputStyle {
             error_color: palette.danger,
             error_font_size: 12.0,
             error_gap: 4.0,
-            focus_ring_width: theme.metrics.focus_ring_width,
-            focus_ring_gap: theme.metrics.focus_ring_gap,
+            focus_ring_width: 2.0,
+            focus_ring_gap: 0.0,
         }
     }
 }
@@ -1606,6 +1993,7 @@ impl Default for TextInputStyle {
 /// 文本输入控件在一帧内产生的事件信息。
 #[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
+    pub cleared: bool,
     pub changed: bool,
     pub submitted: bool,
     pub focus_requested: bool,
@@ -1624,6 +2012,9 @@ impl TextInput {
         }
         self.layout_dirty |= !self.style.same_layout(&style);
         self.style = style;
+        if let Some(button) = &mut self.reveal_button {
+            button.configure(&self.style);
+        }
         self.dirty = true;
     }
     pub(crate) fn set_declarative_style(&mut self, style: TextInputStyle) {
@@ -2113,12 +2504,30 @@ mod password_tests {
             MotionTheme::default(),
         );
         assert_eq!(input.text(), "密碼");
-        assert!(output.actions.len() >= 2);
+        // Confirming the active composition must not also submit the form.
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].kind, UiActionKind::ValueChanged);
         for action in &output.actions {
             assert!(action.sensitive);
             assert_eq!(action.value, UiActionValue::Text("密碼".into()));
             assert!(!format!("{action:?}").contains("密碼"));
         }
+        let submitted = input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(submitted.actions.len(), 1);
+        assert_eq!(submitted.actions[0].kind, UiActionKind::Submitted);
+        assert!(submitted.actions[0].sensitive);
+        assert!(!format!("{:?}", submitted.actions[0]).contains("密碼"));
     }
 
     #[test]
@@ -2519,7 +2928,10 @@ mod measurement_context_tests {
                     let cache = input.painted_geometry.borrow();
                     let cache = cache.as_ref().unwrap();
                     assert_eq!(cache.editing.text, "•••");
-                    assert_eq!(cache.preedit, "••");
+                    // Actual composed mask geometry was hit-tested above;
+                    // this cache retains the source only to qualify that paint.
+                    assert!(cache.editing.masked);
+                    assert_eq!(cache.source_preedit, "拼音");
                 }
             });
         }

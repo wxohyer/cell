@@ -2256,3 +2256,191 @@ fn date_picker_partial_size_keeps_the_other_theme_dimension() {
     assert!(picker.preferred_size().x >= 180.);
     assert_eq!(picker.preferred_size().y, 40.);
 }
+
+#[test]
+fn time_picker_binding_is_canonical_and_rejects_invalid_host_values() {
+    let mut output =
+        build(r#"<TimePicker id="time" bind="time" value="13:30:56" format="HH:mm"/>"#);
+    let id = output.id("time").unwrap();
+    let mut scene = scene_from(&mut output);
+    let mut values = BTreeMap::from([("time".into(), UiValue::Text("bad host value".into()))]);
+    assert!(!output.apply_bindings(&mut scene, &values));
+    let value = scene
+        .widget(id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<crate::TimePicker>()
+        .unwrap()
+        .value();
+    assert_eq!(value, crate::TimeValue::parse("13:30:56"));
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::UiAction::new(id, UiActionKind::ValueChanged).with_value(
+            crate::UiActionValue::Time {
+                hour: 9,
+                minute: 10,
+                second: 57,
+            },
+        ),
+    );
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["time"], UiValue::Text("09:10:57".into()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert_eq!(
+        scene
+            .widget(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<crate::TimePicker>()
+            .unwrap()
+            .value(),
+        crate::TimeValue::parse("09:10:57")
+    );
+    frame.actions = vec![crate::UiAction::new(id, UiActionKind::Cleared)];
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["time"], UiValue::Text(String::new()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert!(
+        scene
+            .widget(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<crate::TimePicker>()
+            .unwrap()
+            .value()
+            .is_none()
+    );
+}
+
+#[test]
+fn time_picker_binding_accepts_legacy_current_format_but_always_outputs_canonical() {
+    for format in ["HH.mm.ss", "HH时mm分ss秒"] {
+        let mut output = build(&format!(
+            r#"<TimePicker id="time" bind="time" value="13:30:56" format="{format}"/>"#
+        ));
+        let id = output.id("time").unwrap();
+        let mut scene = scene_from(&mut output);
+        let legacy = if format == "HH.mm.ss" {
+            "18.45.37"
+        } else {
+            "18时45分37秒"
+        };
+        let mut values = BTreeMap::from([("time".into(), UiValue::Text(legacy.into()))]);
+        assert!(output.apply_bindings(&mut scene, &values), "{format}");
+        assert_eq!(
+            scene
+                .widget(id)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<crate::TimePicker>()
+                .unwrap()
+                .canonical_value(),
+            "18:45:37"
+        );
+        values.insert("time".into(), UiValue::Text("07:08:09".into()));
+        assert!(output.apply_bindings(&mut scene, &values));
+        assert_eq!(
+            scene
+                .widget(id)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<crate::TimePicker>()
+                .unwrap()
+                .canonical_value(),
+            "07:08:09",
+            "canonical takes priority regardless of current format"
+        );
+        for invalid in ["18.99.37", "18时99分37秒", "garbage", "13:30:56:99"] {
+            values.insert("time".into(), UiValue::Text(invalid.into()));
+            assert!(
+                !output.apply_bindings(&mut scene, &values),
+                "{format}: {invalid}"
+            );
+            assert_eq!(
+                scene
+                    .widget(id)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<crate::TimePicker>()
+                    .unwrap()
+                    .canonical_value(),
+                "07:08:09"
+            );
+        }
+        let mut frame = UiFrame::default();
+        frame.actions.push(
+            crate::UiAction::new(id, UiActionKind::ValueChanged).with_value(
+                crate::UiActionValue::Time {
+                    hour: 12,
+                    minute: 34,
+                    second: 57,
+                },
+            ),
+        );
+        assert!(output.capture_bindings(&scene, &frame, &mut values));
+        assert_eq!(values["time"], UiValue::Text("12:34:57".into()), "{format}");
+    }
+}
+
+#[test]
+fn time_picker_initial_value_uses_the_same_format_parser_as_authoring() {
+    for (format, value) in [("HH.mm.ss", "13.30.56"), ("HH时mm分ss秒", "13时30分56秒")] {
+        let mut output = build(&format!(
+            r#"<TimePicker id="time" value="{value}" format="{format}"/>"#
+        ));
+        let id = output.id("time").unwrap();
+        let scene = scene_from(&mut output);
+        assert_eq!(
+            scene
+                .widget(id)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<crate::TimePicker>()
+                .unwrap()
+                .canonical_value(),
+            "13:30:56"
+        );
+    }
+}
+
+#[test]
+fn time_picker_author_registry_matches_the_runtime_exact_slot_contract() {
+    let registry = WidgetFactoryRegistry::new();
+    assert_eq!(
+        registry.layout_descriptor("TimePicker").unwrap().capability,
+        WidgetLayoutCapability::Slot
+    );
+    let descriptor = registry.descriptor("TimePicker").unwrap();
+    assert_eq!(descriptor.child_policy, WidgetChildPolicy::None);
+    assert!(
+        descriptor
+            .style_properties
+            .iter()
+            .any(|field| field == "size")
+    );
+    assert!(
+        !descriptor
+            .style_properties
+            .iter()
+            .any(|field| field == "spacing")
+    );
+    let mut picker = crate::TimePicker::new();
+    assert_eq!(picker.layout_support(), crate::layout::LayoutSupport::Slot);
+    assert_eq!(
+        picker.measure_with(crate::layout::MeasureInput::tight(Vec2::new(180., 40.))),
+        Vec2::new(180., 40.),
+        "runtime measurement must honor the parent's definite size"
+    );
+    assert_eq!(
+        picker.measure_with(crate::layout::MeasureInput::loose(Vec2::new(80., 20.))),
+        Vec2::new(80., 20.),
+        "runtime measurement must honor bounded constraints"
+    );
+    let slot = math::Rect::from_min_max(Vec2::new(11., 17.), Vec2::new(191., 57.));
+    picker.arrange_in_slot(slot);
+    assert_eq!(
+        picker.bounds(),
+        slot,
+        "descriptor must describe the actual runtime arrangement"
+    );
+}

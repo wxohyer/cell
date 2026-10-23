@@ -1899,6 +1899,10 @@ mod tests;
 mod fixed_overlay_tests;
 
 #[cfg(test)]
+#[path = "scene/overlay_trigger_tests.rs"]
+mod overlay_trigger_tests;
+
+#[cfg(test)]
 mod overlay_viewport_tests {
     use super::*;
     use crate::widgets::{Panel, ScrollView, Select, SizeBox, VBox};

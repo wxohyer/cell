@@ -26,6 +26,8 @@
 
 ## 架构
 
+- [大文档编辑与存储统一重构方案（待审核）](architecture/large-document-authoring-and-storage-design.md)
+
 - [系统概览](architecture/overview.md)
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
@@ -70,6 +72,8 @@
 - [Cell 语义系统](architecture/semantic-system.md)
 
 ## 开发
+
+- [大文档编辑与存储重构实施计划（待审核）](development/large-document-authoring-implementation-plan.md)
 
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)

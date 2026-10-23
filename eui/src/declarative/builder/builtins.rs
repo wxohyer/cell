@@ -1911,19 +1911,28 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<DatePicker, DeclarativeError> {
         let mut picker = DatePicker::new();
-        if let Some(value) = element.attribute("value") {
-            picker.set_value(Some(DateValue::parse(value).ok_or_else(|| {
-                build_error(element, format!("invalid DatePicker value '{value}'"))
-            })?));
-        }
         if let Some(value) = property(element, style, "format") {
             picker.set_format(value);
+        }
+        if let Some(value) = element.attribute("value") {
+            picker.set_value(Some(
+                picker
+                    .parse_text(value)
+                    .or_else(|| DateValue::parse(value))
+                    .ok_or_else(|| {
+                        build_error(element, format!("invalid DatePicker value '{value}'"))
+                    })?,
+            ));
         }
         if let Some(value) = property(element, style, "placeholder") {
             picker.set_placeholder(value);
         }
         picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
         picker.set_show_today(bool_property(element, style, "show-today")?.unwrap_or(true));
+        picker.set_need_confirm(bool_property(element, style, "need-confirm")?.unwrap_or(false));
+        picker.set_input_read_only(
+            bool_property(element, style, "input-read-only")?.unwrap_or(false),
+        );
         if let Some(value) = property(element, style, "min-date") {
             picker.set_min_date(Some(DateValue::parse(value).ok_or_else(|| {
                 build_error(element, format!("invalid DatePicker min-date '{value}'"))

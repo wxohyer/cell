@@ -689,8 +689,11 @@ pub(super) fn apply_date_picker_style(
     style: &ResolvedStyle,
     target: &mut crate::DatePickerStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(size) = size(element, style)? {
-        target.size = size;
+    if let Some(value) = number(element, style, "width")? {
+        target.size.x = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.size.y = value.max(0.0);
     }
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.background = value;

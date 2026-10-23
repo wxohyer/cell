@@ -615,7 +615,7 @@ impl WidgetFactoryRegistry {
             Activated, Cancelled, Cleared, Closed, Collapsed, Completed, Confirmed,
             ContextRequested, Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted,
             Expanded, Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized,
-            SelectionChanged, Submitted, ValueChanged,
+            SelectionChanged, Submitted, ValueChanged, ViewChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -634,6 +634,20 @@ impl WidgetFactoryRegistry {
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
         let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
         let picker_properties = &["value", "format", "min", "max", "disabled", "bind"];
+        let date_picker_properties = &[
+            "value",
+            "format",
+            "min-date",
+            "max-date",
+            "placeholder",
+            "open",
+            "allow-clear",
+            "show-today",
+            "need-confirm",
+            "input-read-only",
+            "disabled",
+            "bind",
+        ];
         let choice_properties = &[
             "value",
             "options",
@@ -1088,8 +1102,8 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(date_picker_binding()),
             build_date_picker,
-            picker_properties,
-            &[Opened, Closed, ValueChanged],
+            date_picker_properties,
+            &[Opened, Closed, ValueChanged, Cleared, ViewChanged],
             NoChildren
         );
         builtin!(

@@ -85,7 +85,7 @@ pub use color_picker::{
 };
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
-pub use date_picker::{DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
+pub use date_picker::{DatePanelMode, DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{

@@ -339,7 +339,14 @@ pub(super) fn apply_date_picker_binding(
     let Some(widget) = widget.as_any_mut().downcast_mut::<DatePicker>() else {
         return false;
     };
-    let value = DateValue::parse(&value.display_text());
+    let text = value.display_text();
+    let value = if text.trim().is_empty() {
+        None
+    } else if let Some(value) = widget.parse_text(&text) {
+        Some(value)
+    } else {
+        return false;
+    };
     if widget.value() == value {
         return false;
     }

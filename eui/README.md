@@ -8,6 +8,9 @@
 
 ## 当前能力
 
+DatePicker 支持日期输入、年月快速导航、键盘、可选确认与范围限制，见
+[DatePicker 合同](docs/date-picker.md)。
+
 Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
 [Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
 

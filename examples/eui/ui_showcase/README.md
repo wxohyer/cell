@@ -50,6 +50,13 @@ Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁�
 由同一批选项派生；不维护另一套选择状态。Tab 聚焦，Space 松开切换一次，Enter 不切换。
 对应接口和范围见[Checkbox 合同](../../../eui/docs/checkbox.md)。
 
+## DatePicker
+
+`Data Entry` 页首卡片展示单日期输入、显式确认、DD/MM/YYYY 双向绑定、日期范围、只读输入、
+禁用、空值与 24/32/40px 尺寸。示例 ID 为 `date-demo-*`。文本输入 Enter 确认，点击年月快速
+导航，Escape 取消；确认模式的下方读数只在确认后更新。接口与独立验收范围见
+[DatePicker 合同](../../../eui/docs/date-picker.md)。
+
 ## InputNumber
 
 `Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大

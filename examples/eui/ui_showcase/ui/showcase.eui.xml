@@ -245,6 +245,21 @@
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DATA ENTRY · 11 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
             <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">DatePicker · 日期输入与日历</Label>
+              <Label class="value">输入日期后 Enter 确认；点击年月快速导航。方向键按日／周，Page Up／Down 翻月，Escape 取消。</Label>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">单日 · 双向绑定</Label><DatePicker id="date-demo-basic" width="210" value="2026-10-24" bind="demo.date-selected"/><Label class="value" bind="demo.date-selected"/></VBox>
+                <VBox spacing="6"><Label class="value">显式确认 · 草稿不回写</Label><DatePicker id="date-demo-confirm" width="210" value="2026-10-24" need-confirm="true" bind="demo.date-confirmed"/><Label class="value" bind="demo.date-confirmed"/></VBox>
+                <VBox spacing="6"><Label class="value">日／月／年 · DD/MM/YYYY</Label><DatePicker id="date-demo-format" width="210" value="24/10/2026" format="DD/MM/YYYY" bind="demo.date-formatted"/><Label class="value" bind="demo.date-formatted"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">限定 2026-10-10 至 10-28</Label><DatePicker id="date-demo-bounded" width="210" value="2026-10-20" min-date="2026-10-10" max-date="2026-10-28"/></VBox>
+                <VBox spacing="6"><Label class="value">只读输入 · 仍可选日</Label><DatePicker id="date-demo-readonly" width="210" value="2026-10-24" input-read-only="true" allow-clear="false"/></VBox>
+                <VBox spacing="6"><Label class="value">禁用</Label><DatePicker id="date-demo-disabled" width="210" value="2026-10-24" disabled="true"/></VBox>
+              </HBox>
+              <HBox class="demo-row"><DatePicker id="date-demo-empty" width="210" placeholder="请选择日期" show-today="false"/><DatePicker id="date-demo-small" width="180" height="24" value="2026-10-24"/><DatePicker id="date-demo-large" width="230" height="40" value="2026-10-24"/></HBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">Checkbox · 状态、对齐与组合选择</Label>
               <Label class="value">点击方框或标签；Tab 聚焦，Space 松开切换一次，Escape 取消按压。Enter 不切换。</Label>
               <HBox class="demo-row">

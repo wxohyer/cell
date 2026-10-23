@@ -1233,6 +1233,131 @@ fn rejects_reversed_date_picker_range() {
 }
 
 #[test]
+fn date_picker_custom_format_binding_roundtrips_and_invalid_values_preserve_selection() {
+    let mut output =
+        build(r#"<DatePicker id="date" bind="date" format="DD/MM/YYYY" value="29/02/2024"/>"#);
+    let id = output.id("date").unwrap();
+    let mut scene = scene_from(&mut output);
+    let selected = |scene: &UiScene| {
+        scene
+            .widget(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<DatePicker>()
+            .unwrap()
+            .value()
+    };
+    assert_eq!(selected(&scene), DateValue::from_ymd(2024, 2, 29));
+
+    let mut values = BTreeMap::from([("date".into(), UiValue::Text("04/07/2025".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert_eq!(selected(&scene), DateValue::from_ymd(2025, 7, 4));
+    for invalid in ["31/02/2025", "not-a-date", "04/07/2025 trailing"] {
+        values.insert("date".into(), UiValue::Text(invalid.into()));
+        assert!(!output.apply_bindings(&mut scene, &values));
+        assert_eq!(selected(&scene), DateValue::from_ymd(2025, 7, 4));
+    }
+
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::UiAction::new(id, UiActionKind::ValueChanged).with_value(
+            crate::UiActionValue::Date {
+                year: 2025,
+                month: 7,
+                day: 4,
+            },
+        ),
+    );
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["date"], UiValue::Text("04/07/2025".into()));
+    assert!(!output.apply_bindings(&mut scene, &values));
+    assert_eq!(selected(&scene), DateValue::from_ymd(2025, 7, 4));
+
+    frame.actions = vec![crate::UiAction::new(id, UiActionKind::Cleared)];
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["date"], UiValue::Text(String::new()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert_eq!(selected(&scene), None);
+}
+
+#[test]
+fn date_picker_confirmation_and_input_options_are_built_and_described() {
+    let mut output = build(
+        r#"<DatePicker id="date" format="DD/MM/YYYY" value="18/08/2026"
+            placeholder="预约日期" min-date="2026-01-01" max-date="2026-12-31"
+            open="true" allow-clear="false" show-today="false"
+            need-confirm="true" input-read-only="true"/>"#,
+    );
+    let id = output.id("date").unwrap();
+    let scene = scene_from(&mut output);
+    let picker = scene
+        .widget(id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<DatePicker>()
+        .unwrap();
+    assert_eq!(picker.value(), DateValue::from_ymd(2026, 8, 18));
+    assert_eq!(picker.placeholder(), "预约日期");
+    assert!(picker.is_open());
+    assert!(picker.need_confirm());
+    assert!(picker.input_read_only());
+    assert!(!picker.allow_clear());
+    assert!(!picker.show_today());
+    assert_eq!(picker.min_date(), DateValue::from_ymd(2026, 1, 1));
+    assert_eq!(picker.max_date(), DateValue::from_ymd(2026, 12, 31));
+
+    let registry = WidgetFactoryRegistry::new();
+    let descriptor = registry.descriptor("DatePicker").unwrap();
+    assert_eq!(
+        descriptor.properties,
+        [
+            "value",
+            "format",
+            "min-date",
+            "max-date",
+            "placeholder",
+            "open",
+            "allow-clear",
+            "show-today",
+            "need-confirm",
+            "input-read-only",
+            "disabled",
+            "bind",
+        ]
+        .map(str::to_owned)
+    );
+    assert_eq!(
+        descriptor.actions,
+        [
+            UiActionKind::Opened,
+            UiActionKind::Closed,
+            UiActionKind::ValueChanged,
+            UiActionKind::Cleared,
+            UiActionKind::ViewChanged,
+        ]
+    );
+    assert_eq!(descriptor.default_binding, Some(BindingProperty::Text));
+    assert_eq!(descriptor.child_policy, WidgetChildPolicy::None);
+}
+
+#[test]
+fn date_picker_rejects_invalid_confirmation_options_and_custom_format_values() {
+    for source in [
+        r#"<DatePicker need-confirm="sometimes"/>"#,
+        r#"<DatePicker input-read-only="sometimes"/>"#,
+        r#"<DatePicker format="DD/MM/YYYY" value="31/02/2026"/>"#,
+    ] {
+        assert!(
+            UiDocument::parse(source)
+                .unwrap()
+                .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+                .is_err(),
+            "invalid DatePicker configuration accepted: {source}"
+        );
+    }
+}
+
+#[test]
 fn builds_message_host_with_initial_keyed_item() {
     let mut output = build(
         r#"<Message id="messages" content="Compiling" kind="loading" duration="0"
@@ -2106,4 +2231,28 @@ fn post_style_transform_retains_fixed_root_and_rejects_replacing_the_source_iden
             .build_with_theme_and_widget_transform(&styles, &registry, &theme, &mut invalid)
             .is_err()
     );
+}
+
+#[test]
+fn date_picker_partial_size_keeps_the_other_theme_dimension() {
+    let ui = build(r#"<DatePicker width="210" value="2026-10-24"/>"#);
+    let picker = ui
+        .root
+        .as_ref()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<DatePicker>()
+        .unwrap();
+    assert_eq!(picker.preferred_size().x, 210.);
+    assert!(picker.preferred_size().y >= 24.);
+    let ui = build(r#"<DatePicker height="40"/>"#);
+    let picker = ui
+        .root
+        .as_ref()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<DatePicker>()
+        .unwrap();
+    assert!(picker.preferred_size().x >= 180.);
+    assert_eq!(picker.preferred_size().y, 40.);
 }

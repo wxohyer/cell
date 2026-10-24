@@ -51,6 +51,7 @@ pub(super) struct Driver {
     #[cfg(feature = "allocation-diagnostics")]
     stack_drain_started: Option<Instant>,
     completed_endpoint_focus: Option<bool>,
+    first_gpu_frame_wait_started: Option<Instant>,
     waiting_for_focus_status: bool,
     pending_updates_focused: bool,
     pending_updates_observed: u64,
@@ -73,6 +74,7 @@ impl Default for Driver {
             #[cfg(feature = "allocation-diagnostics")]
             stack_drain_started: None,
             completed_endpoint_focus: None,
+            first_gpu_frame_wait_started: None,
             waiting_for_focus_status: false,
             pending_updates_focused: true,
             pending_updates_observed: 0,
@@ -342,6 +344,18 @@ impl Driver {
                 self.stage = Stage::Setup(0);
             }
             Stage::Setup(turn) => {
+                // Preparation only: the Host must supply a real GPU-frame DPR.
+                // The watchdog keeps running even if focus changes during this wait.
+                if self.dpr.is_none()
+                    && self
+                        .first_gpu_frame_wait_started
+                        .is_some_and(|started| started.elapsed().as_secs() >= 30)
+                {
+                    self.failure_context = Some(
+                        json!({"phase":"awaiting_first_gpu_frame","timeout_seconds":30,"actual_gpu_frame_dpr_observed":false,"actual_window_focused":app.declarative.runtime().scene().is_window_focused(),"author_commands_dispatched":0}),
+                    );
+                    return Err("actual first GPU frame was not observed within the 30s diagnostic preparation budget; no DPR default or author edit was supplied".into());
+                }
                 if turn < 2 {
                     self.stage = Stage::Setup(turn + 1);
                     return Ok(());
@@ -368,6 +382,18 @@ impl Driver {
                 if !self.await_foreground_focus(app)? {
                     self.stage = Stage::Setup(turn);
                     return Ok(());
+                }
+                if self.dpr.is_none() {
+                    if self.first_gpu_frame_wait_started.is_none() {
+                        self.first_gpu_frame_wait_started = Some(Instant::now());
+                        self.status("awaiting_first_gpu_frame", None)?;
+                        self.report.as_mut().unwrap().maintenance.push(json!({"kind":"actual_first_gpu_frame_qualification","phase":"awaiting_first_gpu_frame","actual_window_focused":true,"actual_gpu_frame_dpr_observed":false,"timeout_seconds":30,"sampling_window_open":false}));
+                    }
+                    self.stage = Stage::Setup(turn);
+                    return Ok(());
+                }
+                if let Some(started) = self.first_gpu_frame_wait_started.take() {
+                    self.report.as_mut().unwrap().maintenance.push(json!({"kind":"actual_first_gpu_frame_qualification","phase":"first_gpu_frame_observed","actual_window_focused":true,"actual_gpu_frame_dpr_observed":true,"dpr":self.dpr,"wait_wall_ms":started.elapsed().as_secs_f64()*1000.,"sampling_window_open":false}));
                 }
                 let proof = self.visible_proof(app, size)?;
                 self.status("initial_visible_proof", Some(&proof))?;

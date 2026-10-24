@@ -7,6 +7,8 @@
 默认关闭的 `read-scale-benchmark` 提供纯 Command 与正常 Inspector/UI 刷新的规模对照驱动，
 `allocation-observation` 记录 Rust 全局分配边界的实际请求数值。两者只用于受控 QA，口径、
 当前验收状态及 Native/Web 独立证据见[读取侧对照](../../docs/development/read-amplification-acceptance-2026-10-24.md)。
+后续非默认 `allocation-diagnostics` 只增加执行阶段账本和有界真实分配栈，Inspector、层级树与
+预览的来源诊断进展及优化建议见[UI 分配来源](../../docs/development/ui-allocation-hotspots-2026-10-24.md)。
 
 “运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，
 通过统一 Input 配置触发已有 `run.project` 命令。

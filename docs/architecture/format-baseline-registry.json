@@ -6813,8 +6813,8 @@
       "owner": "app/cell_editor/src/read_scale_benchmark.rs",
       "function": "run_command",
       "serde_call": "serde_json::to_string_pretty",
-      "count": 3,
-      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format. Success and two explicit invalid-diagnostic early results serialize the same original Report.",
+      "count": 5,
+      "review": "Feature-gated QA serializes the same completed or invalid original Report outside allocation windows: one success, two original invalid-result exits and two bounded sampler-drain timeout exits retain original frozen/partial diagnostics. Existing Provider/Session remains author authority; no new author format.",
       "families": [
         "cell.qa.read-scale.report"
       ]

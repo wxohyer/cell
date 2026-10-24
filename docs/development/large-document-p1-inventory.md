@@ -154,8 +154,7 @@ Desktop 父目录同步、Memory 与 Web/WebHybrid 事务确认、BorrowedStorag
 标准 Inspector B、正常 UI 完成端点和共享分配诊断。机器记录仍位于上述 P1
 `consumers.json`，没有另建 `docs/development/large-document-p1-inventory.json`。
 新增四个 QA schema 1 信封及 `cell_editor -> cell_perf` 可选组合依赖理由；它们不修改
-P0 历史登记，不改变作者格式或容量。新增源码项保持 `pending-coordinator-final-freeze`，
-由协调者冻结最终实现后刷新实际 SHA-256；旧 r3 指纹不冒充本轮源码或运行验收。
+P0 历史登记，不改变作者格式或容量。新增源码项已按本轮冻结标签刷新实际 SHA-256；旧 r3 指纹不冒充本轮源码或运行验收。
 
 读取实验脚本的真实 `.plan` / `.summary` 版本 1 producer 与精确 AST 检查也纳入
 `read-scale-qa` 闭包；其 config/report 为已有 QA family 的调用，不重复登记虚拟格式。
@@ -166,12 +165,27 @@ P0 历史登记，不改变作者格式或容量。新增源码项保持 `pendin
 读取扩展实现于 `read-scale-source-freeze-20261024-r1` 冻结；P1 consumers/operations
 现有完整 source closure 已刷新实际 SHA-256，原 P0 JSON 保持不变。
 `read-scale-qa` 覆盖最终诊断端点、controller、诊断/分配回归、Native/Web driver、
-Python plan/aggregate、精确格式 checker 与 optional 依赖声明。上述 pending 描述保留
-准备阶段的上下文，以本节冻结状态为准；格式与源码一致不替代独立编译、测试、运行和视觉门。
+Python plan/aggregate、精确格式 checker 与 optional 依赖声明。该节记录读取扩展首次冻结，本轮最终状态以文末热点冻结节为准；格式与源码一致不替代独立编译、测试、运行和视觉门。
 
-### UI 分配热点诊断准备
+### UI 分配热点诊断源码冻结
 
 `read-scale-qa` 另纳入可选 App/perf allocation diagnostics、阶段与采样回归、
 Preview document 和 Hierarchy 同步测点。它们只观测原正式路径；阶段与 stack DTO
-归原 Report，`hotspot_plan` 归原 PLAN。新增来源与现有变更源等待本轮协调者最终冻结，
-不把旧读取对照冻结标签冒充本轮热点数据或源码已验收。
+归原 Report，`hotspot_plan` 归原 PLAN。最终来源冻结于
+`ui-alloc-hotspots-source-freeze-20261024-r1`，对应源码 HEAD
+`d613062158f9dfc97f49e78866dc3b43f55a6a11`，审查列出的八项源 SHA-256 均与实文件一致。
+消费者/操作现有完整闭包均刷新实际指纹，原 P0 不变。静态一致性与源码审查不代表
+运行分配归因、采样资格、Native/Web 或视觉验收已经完成。
+
+本轮最终窄修冻结为 `ui-alloc-hotspots-source-freeze-20261024-r2`：源码基线 HEAD 仍为
+`d613062158f9dfc97f49e78866dc3b43f55a6a11`；其后的工作树修正仅将 UI driver
+改为等待首个真实 GPU frame 的 DPR 观测并有界超时。该文件 SHA-256 为
+`cb2387b22817669c880ca1049e83adac52572c31db07117638c7f4f55e852526`，已通过窄源码审查；
+r1 审查另外七项源指纹未变。完整 P1 闭包已刷新并核对，不将基线提交身份等同于修后文件身份。
+
+后续诊断预算窄修冻结为 `ui-alloc-hotspots-source-freeze-20261024-r3`：基线 HEAD 仍为
+`d613062158f9dfc97f49e78866dc3b43f55a6a11`，保留上述 UI driver 修正，另将
+App allocation diagnostics 的调用栈预算调整为 128 frames / Web 65536 UTF-16 units，
+该模块 SHA-256 为 `4e38f278f4e9e70ee105edc64eef7d8ec825446aada13f42d2d393792c695d2a`。
+两项工作树差异均经窄审，其余六项 r1 源指纹不变。采样规则与作者输入预算不变；
+完整 P1 闭包已刷新，旧轮次失败/截断证据保留，静态通过不代替新预算的运行完整性验收。

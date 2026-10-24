@@ -22,7 +22,7 @@ pub(crate) const RECEIPT_PROJECTION: u16 = 9;
 pub(crate) const OBSERVER_RUST: u16 = 10;
 pub(crate) const HIERARCHY_REFRESH: u16 = 11;
 const STACK_CAPACITY: usize = 1024;
-const FRAME_LIMIT: usize = 64;
+const FRAME_LIMIT: usize = 128;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
 static NEXT_CORRELATION: AtomicU64 = AtomicU64::new(1);
@@ -48,6 +48,7 @@ pub(crate) struct Provenance {
     selected_formal_commands: Vec<usize>,
     stack_capacity_per_window: usize,
     stack_frame_limit: usize,
+    stack_text_limit_utf16_code_units: Option<usize>,
     large_allocation_threshold_bytes: u64,
     phase_names: &'static [(u16, &'static str)],
     attribution_scope: &'static str,
@@ -218,6 +219,11 @@ pub(crate) fn provenance() -> Option<Provenance> {
         selected_formal_commands: s.selected.clone(),
         stack_capacity_per_window: STACK_CAPACITY,
         stack_frame_limit: FRAME_LIMIT,
+        stack_text_limit_utf16_code_units: if cfg!(target_arch = "wasm32") {
+            Some(65536)
+        } else {
+            None
+        },
         large_allocation_threshold_bytes: 4096,
         phase_names: PHASE_NAMES,
         attribution_scope: "synchronous executing-thread phase; all other Command/background/uncovered work remains process-unclassified; no ownership-live attribution",
@@ -479,14 +485,14 @@ export function cellAllocationStacksCapture(lo,hi,slot){
  if(state.busy||state.lo!==(lo>>>0)||state.hi!==(hi>>>0)||slot>=1024)return 0;
  state.busy=true;let saved;let changed=false;
  try{
-  saved=Error.stackTraceLimit;Error.stackTraceLimit=64;changed=true;
+  saved=Error.stackTraceLimit;Error.stackTraceLimit=128;changed=true;
   const raw=String(new Error('cell allocation diagnostic actual wasm stack').stack||'');
   if(!raw.trim()||!raw.includes('\n'))return 0;
-  const truncated=raw.length>16384||raw.split('\n').length>=64;
-  state.slots[slot]=raw.slice(0,16384);return truncated?2:1;
+  const truncated=raw.length>65536||raw.split('\n').length-1>=128;
+  state.slots[slot]=raw.slice(0,65536);return truncated?2:1;
  }catch(_){return 0;}finally{if(changed){try{Error.stackTraceLimit=saved;}catch(_){}}state.busy=false;}
 }
-export function cellAllocationStacksExport(){return JSON.stringify({correlation_lo:state.lo,correlation_hi:state.hi,stacks:state.slots,scope:'actual Error.stack; retained text bounded; transient JS Error allocations are outside Rust GlobalAlloc'});}
+export function cellAllocationStacksExport(){return JSON.stringify({correlation_lo:state.lo,correlation_hi:state.hi,stacks:state.slots,scope:'actual Error.stack; retained text limit65536 UTF-16 code units and128frames; transient JS Error allocations are outside Rust GlobalAlloc'});}
 "#)]
 extern "C" {
     #[wasm_bindgen::prelude::wasm_bindgen(js_name=cellAllocationStacksPrepare)]

@@ -5,8 +5,8 @@
     "date": "2026-10-24",
     "scope": "P1 declared operation inventory candidate; not runtime schema verification",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "read-scale-source-freeze-20261024-r3",
-    "source_head": "2e1443ee6b47c8ec1b474d023319396fb4352ff5"
+    "freeze_label": "ui-alloc-hotspots-source-freeze-20261024-r3",
+    "source_head": "d613062158f9dfc97f49e78866dc3b43f55a6a11"
   },
   "coverage": {
     "registered_adapters": 10,
@@ -1217,7 +1217,7 @@
     },
     {
       "path": "editor/ui/src/owning_working.rs",
-      "sha256": "3512aa79afaf3b0f15fb1d62f318fa1e8b7a3e44c7aed564b5063cff26a1db41"
+      "sha256": "d52b40880015c7cc5b5303962082d0925d9b55eab1a1561ea87d7ae2d0ac87c7"
     },
     {
       "path": "editor/ui/src/project_adapter.rs",
@@ -1225,7 +1225,7 @@
     },
     {
       "path": "editor/ui/src/property_effect.rs",
-      "sha256": "9713a78d6004d4b176242bc6e38db8bf62d14eb6a56f2d70e5f18add2097ce3f"
+      "sha256": "c2f6e2f5e42f826fae5b43a553a2b75e4192009eeea4e3749c9eb014bed8a8a6"
     },
     {
       "path": "project/src/domain.rs",

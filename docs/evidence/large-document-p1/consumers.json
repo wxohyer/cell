@@ -5,17 +5,17 @@
     "branch": "codex/large-document-p1",
     "date": "2026-10-24",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "read-scale-source-freeze-20261024-r3",
-    "source_head": "2e1443ee6b47c8ec1b474d023319396fb4352ff5"
+    "freeze_label": "ui-alloc-hotspots-source-freeze-20261024-r3",
+    "source_head": "d613062158f9dfc97f49e78866dc3b43f55a6a11"
   },
   "coverage": {
     "p0_consumer_count": 32,
-    "p1_consumer_count": 37,
+    "p1_consumer_count": 38,
     "p0_inventory_preserved": true,
     "critical_unknown_entrypoints": [],
     "limitations": [
-      "Source review only; no Cargo/application/browser execution by inventory owner.",
-      "Source hashes match coordinator freeze p1-source-freeze-20261024-r3; they do not establish runtime correctness.",
+      "Inventory owner ran only static checks (check_docs uses read-only Cargo metadata); no build/test/application/browser execution.",
+      "Source hashes match coordinator freeze ui-alloc-hotspots-source-freeze-20261024-r3; they do not establish runtime correctness.",
       "Arena/examples and every transitive caller are not exhaustively enumerated."
     ]
   },
@@ -933,10 +933,14 @@
         {
           "path": "app/cell_editor/src/ui/hierarchy.rs",
           "symbol": "Hierarchy root/key/reconcile stage instrumentation"
+        },
+        {
+          "path": "perf/tests/allocation_collector_abort.rs",
+          "symbol": "collector unwind abort child-process regression"
         }
       ],
-      "review_status": "pending-hotspot-coordinator-final-freeze-runtime-not-claimed",
-      "p1_review": "Existing Provider/Session creates and upgrades isolated fixtures; A accepts formal Commands, B uses standard Inspector submission and normal UI completion. Diagnostic allocation/work captures are not author authority or a capacity extension. Final source fingerprints are recorded under read-scale-source-freeze-20261024-r3; runtime acceptance remains independent."
+      "review_status": "coordinator-frozen-hotspot-source-static-reviewed-runtime-not-claimed",
+      "p1_review": "Existing Provider/Session creates/upgrades isolated fixtures; A accepts formal Commands, B uses standard Inspector and normal UI endpoint. Optional numeric phase/real-stack diagnostics do not own author authority or extend author capacity. Final source freeze ui-alloc-hotspots-source-freeze-20261024-r3 binds source_base_head d613062158f9dfc97f49e78866dc3b43f55a6a11 plus two reviewed working-tree deltas: UI driver cb2387b22817669c880ca1049e83adac52572c31db07117638c7f4f55e852526 and allocation diagnostics 4e38f278f4e9e70ee105edc64eef7d8ec825446aada13f42d2d393792c695d2a; the other six r1-reviewed hashes remain unchanged. r3 raises only diagnostic stack frame/text budgets after retained pilot truncation; sampling rules and author input budgets unchanged. No runtime qualification claim."
     }
   ],
   "source_closure": [
@@ -954,7 +958,7 @@
     },
     {
       "path": "app/cell_editor/src/editor_documents.rs",
-      "sha256": "a0be8b815b67080a2309b8f72dbb86e783e3b43f75c9a02628aaef653cea093c"
+      "sha256": "c2eaaf14fb4bc6ae52559470d8600f38b6a98c956597b6d7d123892063b35a35"
     },
     {
       "path": "app/cell_editor/src/project_controller/audio.rs",
@@ -1034,7 +1038,7 @@
     },
     {
       "path": "docs/architecture/format-baseline-registry.json",
-      "sha256": "26ed94e752d0210501a5a06ff97a76132416b0857b0967849a0c274ef4db2488"
+      "sha256": "8a201d3314e374eb81857b458f56a9ab3e33856735209a872e1b8ebe2b86f7e9"
     },
     {
       "path": "editor/blueprint/src/embedded_incremental_adapter.rs",
@@ -1082,7 +1086,7 @@
     },
     {
       "path": "editor/ui/src/owning_working.rs",
-      "sha256": "3512aa79afaf3b0f15fb1d62f318fa1e8b7a3e44c7aed564b5063cff26a1db41"
+      "sha256": "d52b40880015c7cc5b5303962082d0925d9b55eab1a1561ea87d7ae2d0ac87c7"
     },
     {
       "path": "editor/ui/src/project_adapter.rs",
@@ -1290,7 +1294,7 @@
     },
     {
       "path": "scripts/check_format_baseline.py",
-      "sha256": "2cf4b6859dbf8e4e9de7b896a3eb4812121b950aaa3f30851236573018143ac4"
+      "sha256": "b5b0f5dcdec0d747b78a7a4c16dc4ea4ba18ffcac5c916ae8d86584d7ac67606"
     },
     {
       "path": "storage/src/async_storage.rs",
@@ -1322,11 +1326,11 @@
     },
     {
       "path": "app/cell_editor/src/read_scale_benchmark.rs",
-      "sha256": "820550b863265c0d03bc8a339ab87e311d8cf9bee0401c832ab942ad2848f3c4"
+      "sha256": "9eae49c7a9e0f4c47ae45d94abdcd81e573fef9df38b773f4a542a4cc94e137e"
     },
     {
       "path": "app/cell_editor/src/ui/read_scale_benchmark.rs",
-      "sha256": "99566dc0289033dd2989171673070366cd70784f6069049ed796675c0ed2aec9"
+      "sha256": "cb2387b22817669c880ca1049e83adac52572c31db07117638c7f4f55e852526"
     },
     {
       "path": "app/cell_editor/src/bin/read_scale_benchmark.rs",
@@ -1334,27 +1338,27 @@
     },
     {
       "path": "perf/src/allocation.rs",
-      "sha256": "7a8d78d98479478d60cb5f6cbccc885c796cb75f227f6c98109aad98838b48c1"
+      "sha256": "8727cf362d9a60da112605f5395cbd3464425bd73aba3f602f1776b53ce93f11"
     },
     {
       "path": "app/cell_editor/src/authoring_diagnostics.rs",
-      "sha256": "f1ab8078307e49b87926d131caac92f6d9ddc1c3b91d4fd30385c6db0f511a81"
+      "sha256": "8b976358f9ec38e724a741e1d94388f1eced8ea86efcdae78ba55ede1f662d14"
     },
     {
       "path": "app/cell_editor/src/ui.rs",
-      "sha256": "edab43ab7a3c92915e949dbc272e4f30d1760553af436ac8efdbf134f2d77e01"
+      "sha256": "c8a470c22513e98b3bb7dc6d4c5c873d2370ba9c9f4530c097fb8dddce45abd3"
     },
     {
       "path": "app/cell_editor/Cargo.toml",
-      "sha256": "0f38633e9201c14f44b78d9d4c4b8d4872ec9fb68195453b4328da94f5969b55"
+      "sha256": "5e77f1ccae359e8b83196598368df07281fc0a493492425e4d9d49de85f86cca"
     },
     {
       "path": "perf/Cargo.toml",
-      "sha256": "7554eee2977ca906292eb63abb67447b322e27bb3bd59ad3d67e47dfc69bbfd5"
+      "sha256": "525f2e8ee2f7e84bcc98404ad713f911c609e73596a27a6e45d72839f4efe0c6"
     },
     {
       "path": "app/cell_editor/src/lib.rs",
-      "sha256": "64052a37d3f96304563074886c7b3bc5d61343a2aedd88594826036e670a58df"
+      "sha256": "f332e8f518cc75dcce056a53cdce7756f29651b48ff81955f119897b34319285"
     },
     {
       "path": "perf/src/lib.rs",
@@ -1362,11 +1366,11 @@
     },
     {
       "path": "scripts/workspace-policy.json",
-      "sha256": "839ee40a7181a430680dc8d427aa2a22e173d9980a67b0e9d1f1563d8ef9e263"
+      "sha256": "fe367bc4c4ed3f24223feae738eb8dcda5225daeaeea3270402fd7d7d6faa4a3"
     },
     {
       "path": "scripts/read_scale_benchmark.py",
-      "sha256": "3c733494f6c1cc9bf98d19d8a33d0a754c28f40c02f6f181f68523ed228105c1"
+      "sha256": "e683a73261329d2d6f9725451b9c28ea427e515472febcc19a859d2a06f9e2e4"
     },
     {
       "path": "app/cell_editor/src/authoring_diagnostics_tests.rs",
@@ -1386,23 +1390,27 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "189e94dfc87b7807716a76e6ca0b588a285d8e9bbbd4b59476c27df1e73da6e6"
+      "sha256": "a33761341532d0f57edadf78015d9855cbafd85038b9ea98cab53ea26839becc"
     },
     {
       "path": "app/cell_editor/src/allocation_diagnostics.rs",
-      "status": "pending-hotspot-coordinator-final-freeze"
+      "sha256": "4e38f278f4e9e70ee105edc64eef7d8ec825446aada13f42d2d393792c695d2a"
     },
     {
       "path": "perf/src/allocation/diagnostics.rs",
-      "status": "pending-hotspot-coordinator-final-freeze"
+      "sha256": "11f4a5d88ff318b9a4d01825d44e4b47595e5f48b0f3f1f3e39a7599159e04b8"
     },
     {
       "path": "perf/tests/allocation_diagnostics.rs",
-      "status": "pending-hotspot-coordinator-final-freeze"
+      "sha256": "f0b66799b06539b82423bfc334a2ce96ce254f0137edb1dd7a61b2c8abe6c663"
     },
     {
       "path": "app/cell_editor/src/ui/hierarchy.rs",
-      "status": "pending-hotspot-coordinator-final-freeze"
+      "sha256": "0e2c6fb69117d086e5646c935c28cb2e4d18d9db7a96a1031695dd0bd05e90cf"
+    },
+    {
+      "path": "perf/tests/allocation_collector_abort.rs",
+      "sha256": "c944feeab5f7f307842ec2681eb0d2df592e6686c929694b62dbfd8b96c6bd3f"
     }
   ]
 }

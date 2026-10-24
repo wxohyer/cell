@@ -5,8 +5,8 @@
     "date": "2026-10-24",
     "scope": "P1 declared operation inventory candidate; not runtime schema verification",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "p1-source-freeze-20261024-r3",
-    "source_head": "ee81cc359db4dff2e45909e47424f526a9924f47"
+    "freeze_label": "read-scale-source-freeze-20261024-r3",
+    "source_head": "2e1443ee6b47c8ec1b474d023319396fb4352ff5"
   },
   "coverage": {
     "registered_adapters": 10,

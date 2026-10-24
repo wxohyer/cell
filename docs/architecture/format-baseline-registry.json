@@ -1580,6 +1580,101 @@
         "project/src/format_migration.rs"
       ],
       "decode_policy": "Fixed terminal.json role with closed kind ui_author_delta_migration_terminal and exact command_id/intent_hash/proof_hash/direction; validates immutable attempt intent and proof before accepting terminal result; active publication guard still requires explicit cleanup."
+    },
+    {
+      "schema_id": "cell.qa.read-scale.config",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/read_scale_benchmark.rs",
+        "app/cell_editor/src/ui/read_scale_benchmark.rs"
+      ],
+      "decode_policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Strict typed config rejects unknown fields; validate checks exact identity/version and registered bounded experiment protocol.",
+      "type": "Config"
+    },
+    {
+      "schema_id": "cell.qa.read-scale.fixture",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/read_scale_benchmark.rs",
+        "app/cell_editor/src/ui/read_scale_benchmark.rs"
+      ],
+      "decode_policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission.",
+      "type": "Fixture"
+    },
+    {
+      "schema_id": "cell.qa.read-scale.report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/read_scale_benchmark.rs",
+        "app/cell_editor/src/ui/read_scale_benchmark.rs"
+      ],
+      "decode_policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission.",
+      "related_types": [
+        {
+          "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+          "type": "Report",
+          "identity_type": "&str"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.qa.read-scale.status",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/read_scale_benchmark.rs",
+        "app/cell_editor/src/ui/read_scale_benchmark.rs"
+      ],
+      "decode_policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission."
+    },
+    {
+      "schema_id": "cell.qa.read-scale.plan",
+      "schema_version": 1,
+      "owner": "scripts/read_scale_benchmark.py",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "producer_function": "plan",
+      "producer_variable": "result",
+      "codec_sources": [
+        "scripts/read_scale_benchmark.py"
+      ],
+      "decode_policy": "QA-only actual Python dict keyword producer with exact identity constant and integer version literal; plan lists controlled isolated experiment configs, summary aggregates original reports. No author/session format, publication authority or capacity claim; no new author storage writes."
+    },
+    {
+      "schema_id": "cell.qa.read-scale.summary",
+      "schema_version": 1,
+      "owner": "scripts/read_scale_benchmark.py",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "producer_function": "aggregate",
+      "producer_variable": "summary",
+      "codec_sources": [
+        "scripts/read_scale_benchmark.py"
+      ],
+      "decode_policy": "QA-only actual Python dict keyword producer with exact identity constant and integer version literal; plan lists controlled isolated experiment configs, summary aggregates original reports. No author/session format, publication authority or capacity claim; no new author storage writes."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2246,6 +2341,36 @@
       "owner": "project/src/format_migration.rs",
       "format": "cell.project_ui_author_delta_migration_terminal",
       "policy": "fixed terminal index role, closed migration-terminal kind, exact command/intent/proof/direction validation; no generic Journal v2 permission"
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "format": "cell.qa.read-scale.config",
+      "policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Strict typed config rejects unknown fields; validate checks exact identity/version and registered bounded experiment protocol."
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "format": "cell.qa.read-scale.fixture",
+      "policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission."
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "format": "cell.qa.read-scale.report",
+      "policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission."
+    },
+    {
+      "owner": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+      "format": "cell.qa.read-scale.status",
+      "policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission."
+    },
+    {
+      "owner": "scripts/read_scale_benchmark.py",
+      "format": "cell.qa.read-scale.plan",
+      "policy": "Manual Python JSON producer/consumer audit; exact named local dict keyword constructor checked through AST, not Rust Serde. write_json persists diagnostic plan/summary only."
+    },
+    {
+      "owner": "scripts/read_scale_benchmark.py",
+      "format": "cell.qa.read-scale.summary",
+      "policy": "Manual Python JSON producer/consumer audit; exact named local dict keyword constructor checked through AST, not Rust Serde. write_json persists diagnostic plan/summary only."
     }
   ],
   "serialization_boundary_audit": [
@@ -6018,10 +6143,10 @@
     },
     {
       "owner": "app/cell_editor/src/authoring_diagnostics.rs",
-      "function": "snapshot_authoring_performance_capture",
+      "function": "capture_snapshot_value",
       "serde_call": "serde_json::to_value",
       "count": 6,
-      "review": "derived performance diagnostics and controlled JSONL counters; not author source, not a persistent project envelope",
+      "review": "derived performance diagnostics and controlled JSONL counters; not author source, not a persistent project envelope Shared snapshot helper projects original core, UI observer, host frames and three work captures; Web wrapper and benchmark reuse it outside sample allocation window.",
       "families": [
         "cell.project_performance_snapshot"
       ]
@@ -6659,6 +6784,56 @@
       "count": 1,
       "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "function": "run_command",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 3,
+      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format. Success and two explicit invalid-diagnostic early results serialize the same original Report.",
+      "families": [
+        "cell.qa.read-scale.report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "function": "run_native",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format.",
+      "families": [
+        "cell.qa.read-scale.config"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/read_scale_benchmark.rs",
+      "function": "fetch_config",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format.",
+      "families": [
+        "cell.qa.read-scale.config"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+      "function": "from_environment",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format.",
+      "families": [
+        "cell.qa.read-scale.config"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+      "function": "finish",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format.",
+      "families": [
+        "cell.qa.read-scale.report"
+      ]
     }
   ]
 }

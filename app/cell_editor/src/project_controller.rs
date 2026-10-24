@@ -966,6 +966,15 @@ impl ProjectController {
             ..Default::default()
         }
     }
+    /// QA observation only: every original source worker/receipt is drained before capture export.
+    #[cfg(feature = "read-scale-benchmark")]
+    pub(crate) fn read_scale_capture_quiescent(&self) -> bool {
+        !self.has_pending_operation()
+            && !self.has_pending_author_operation()
+            && !self.has_pending_publication()
+            && !self.session_recovery.has_pending_io()
+    }
+
     pub(crate) fn application_session_generation(&self) -> u64 {
         self.session_binding_generation
     }

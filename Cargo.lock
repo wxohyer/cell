@@ -825,6 +825,7 @@ dependencies = [
  "cell_graphics",
  "cell_icons",
  "cell_id",
+ "cell_perf",
  "cell_permission",
  "cell_player",
  "cell_project",

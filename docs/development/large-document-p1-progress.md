@@ -266,8 +266,11 @@ Wasm 线性内存容量替代；没有实际观测能力时标未测。冷前缀
 Session 权威，也不截断完整语义 Diff。避免为每个 Widget 新增零散 getter，把接口维护成本
 纳入取舍。
 
-**当前状态：这是新增的扩展验收建议，尚未执行不可见规模对照、通用分配统计或该对照的
-响应 P95。** 既有 P1 的 Command/正常 UI endpoint 及全文工作计数证据按原实际范围保留；
+**当前状态：实际完成 Native/Web 各 24 组、各 2,400 样本，完整四轮与严格汇总通过。**
+两平台纯 Command 的请求流量近乎恒定；正常 UI 链从 32→1024 节点的请求流量分别增长约
+55.0% / 61.3%，热窗全文请求与物化均为 0。Native UI P95 约 17 ms，Web 从 11.25 增至
+14.94 ms；本轮未优化，下一步先定位 UI 读取/集合投影与扩容来源。运行合同与独立 Native/Web 数据见
+[读取侧对照验收](read-amplification-acceptance-2026-10-24.md)。既有 P1 的 Command/正常 UI endpoint 及全文工作计数证据按原实际范围保留；
 不能把它们升级为该扩展门已经通过，也不据此声称 5k/10k 容量支持。本次未复制 VS Code
 源码；若未来复用其实现，按原 [MIT 许可](https://github.com/microsoft/vscode/blob/main/LICENSE.txt)
 保留版权与许可声明，并核对实际复用文件。

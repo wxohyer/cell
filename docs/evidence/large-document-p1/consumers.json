@@ -5,8 +5,8 @@
     "branch": "codex/large-document-p1",
     "date": "2026-10-24",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "p1-source-freeze-20261024-r3",
-    "source_head": "ee81cc359db4dff2e45909e47424f526a9924f47"
+    "freeze_label": "read-scale-source-freeze-20261024-r3",
+    "source_head": "2e1443ee6b47c8ec1b474d023319396fb4352ff5"
   },
   "coverage": {
     "p0_consumer_count": 32,
@@ -836,6 +836,87 @@
       ],
       "review_status": "stable-candidate-source-hooks-reviewed-runtime-not-claimed",
       "p1_review": "Saved/live bodies and retained undo/redo, live recovery operations/history entries/seeds are validated after bounded materialization including object payload. Requirements are compared with original before-Head capabilities. Product Session and migration share product_domains including ten formal document Adapters and an explicit raw-source opaque-kind list. Five persisted-delta hooks (Program/Library/UI/Scene/Prefab) delegate strict owning helpers; missing codecs fail closed. Runtime acceptance remains separate QA."
+    },
+    {
+      "id": "read-scale-qa",
+      "category": "opt-in-read-amplification-diagnostics",
+      "platforms": "Native/Web; execution remains independent QA",
+      "evidence": [
+        {
+          "path": "app/cell_editor/src/read_scale_benchmark.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/src/bin/read_scale_benchmark.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "perf/src/allocation.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/src/authoring_diagnostics.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/src/ui.rs",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/Cargo.toml",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "perf/Cargo.toml",
+          "symbol": "read-scale-benchmark QA integration"
+        },
+        {
+          "path": "app/cell_editor/src/lib.rs",
+          "symbol": "read-scale-benchmark feature-gated module and allocator composition"
+        },
+        {
+          "path": "perf/src/lib.rs",
+          "symbol": "allocation module opt-in"
+        },
+        {
+          "path": "scripts/workspace-policy.json",
+          "symbol": "edge_reasons cell_editor -> cell_perf"
+        },
+        {
+          "path": "scripts/read_scale_benchmark.py",
+          "symbol": "plan / aggregate / native_one"
+        },
+        {
+          "path": "scripts/check_format_baseline.py",
+          "symbol": "python_named_wire_producer_matches"
+        },
+        {
+          "path": "app/cell_editor/src/authoring_diagnostics_tests.rs",
+          "symbol": "allocation endpoint identity and invalidation regressions"
+        },
+        {
+          "path": "app/cell_editor/src/project_controller.rs",
+          "symbol": "allocation trace propagation at formal command admission"
+        },
+        {
+          "path": "perf/tests/allocation_observation.rs",
+          "symbol": "cross-thread allocation accounting and epoch regression"
+        },
+        {
+          "path": "Cargo.toml",
+          "symbol": "shared optional perf dependency declaration"
+        },
+        {
+          "path": "Cargo.lock",
+          "symbol": "locked benchmark dependency resolution"
+        }
+      ],
+      "review_status": "coordinator-frozen-source-static-reviewed-runtime-not-claimed",
+      "p1_review": "Existing Provider/Session creates and upgrades isolated fixtures; A accepts formal Commands, B uses standard Inspector submission and normal UI completion. Diagnostic allocation/work captures are not author authority or a capacity extension. Final source fingerprints are recorded under read-scale-source-freeze-20261024-r3; runtime acceptance remains independent."
     }
   ],
   "source_closure": [
@@ -933,7 +1014,7 @@
     },
     {
       "path": "docs/architecture/format-baseline-registry.json",
-      "sha256": "6d769c35e904a3b926fd9337a283d042ac840c47cc1e395523f2bae016d6e908"
+      "sha256": "26ed94e752d0210501a5a06ff97a76132416b0857b0967849a0c274ef4db2488"
     },
     {
       "path": "editor/blueprint/src/embedded_incremental_adapter.rs",
@@ -1189,7 +1270,7 @@
     },
     {
       "path": "scripts/check_format_baseline.py",
-      "sha256": "38a56562e4ae9d23c4df11aa9a426142c5efb2519b1fd926c16718d43382964d"
+      "sha256": "2cf4b6859dbf8e4e9de7b896a3eb4812121b950aaa3f30851236573018143ac4"
     },
     {
       "path": "storage/src/async_storage.rs",
@@ -1218,6 +1299,74 @@
     {
       "path": "storage/tests/web_storage.rs",
       "sha256": "14eb5270e771d26caf9f6950d7be4a606a738f0fc178da7b6fa8860bca881564"
+    },
+    {
+      "path": "app/cell_editor/src/read_scale_benchmark.rs",
+      "sha256": "820550b863265c0d03bc8a339ab87e311d8cf9bee0401c832ab942ad2848f3c4"
+    },
+    {
+      "path": "app/cell_editor/src/ui/read_scale_benchmark.rs",
+      "sha256": "99566dc0289033dd2989171673070366cd70784f6069049ed796675c0ed2aec9"
+    },
+    {
+      "path": "app/cell_editor/src/bin/read_scale_benchmark.rs",
+      "sha256": "55e87aaeeb1bca5a34b3fc79c9a797536d6b1b0fa87e592a8ef6152a9929eb19"
+    },
+    {
+      "path": "perf/src/allocation.rs",
+      "sha256": "7a8d78d98479478d60cb5f6cbccc885c796cb75f227f6c98109aad98838b48c1"
+    },
+    {
+      "path": "app/cell_editor/src/authoring_diagnostics.rs",
+      "sha256": "f1ab8078307e49b87926d131caac92f6d9ddc1c3b91d4fd30385c6db0f511a81"
+    },
+    {
+      "path": "app/cell_editor/src/ui.rs",
+      "sha256": "edab43ab7a3c92915e949dbc272e4f30d1760553af436ac8efdbf134f2d77e01"
+    },
+    {
+      "path": "app/cell_editor/Cargo.toml",
+      "sha256": "0f38633e9201c14f44b78d9d4c4b8d4872ec9fb68195453b4328da94f5969b55"
+    },
+    {
+      "path": "perf/Cargo.toml",
+      "sha256": "7554eee2977ca906292eb63abb67447b322e27bb3bd59ad3d67e47dfc69bbfd5"
+    },
+    {
+      "path": "app/cell_editor/src/lib.rs",
+      "sha256": "64052a37d3f96304563074886c7b3bc5d61343a2aedd88594826036e670a58df"
+    },
+    {
+      "path": "perf/src/lib.rs",
+      "sha256": "a0743dd1e244e65a499eb5c71439db8f4ef420bc4f247e997a97c22c91b22cbf"
+    },
+    {
+      "path": "scripts/workspace-policy.json",
+      "sha256": "839ee40a7181a430680dc8d427aa2a22e173d9980a67b0e9d1f1563d8ef9e263"
+    },
+    {
+      "path": "scripts/read_scale_benchmark.py",
+      "sha256": "3c733494f6c1cc9bf98d19d8a33d0a754c28f40c02f6f181f68523ed228105c1"
+    },
+    {
+      "path": "app/cell_editor/src/authoring_diagnostics_tests.rs",
+      "sha256": "b34c776d840cd89930b3e22681ef082fb90ad733d28ae661ebf1e5f4e35023c7"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller.rs",
+      "sha256": "78487ae4fc947bbed2de409dc453cd848e62d0208b9c3a1ee10a5e68533a13a1"
+    },
+    {
+      "path": "perf/tests/allocation_observation.rs",
+      "sha256": "28d8afb76f61ac677d525840ad685f3c0112ee4e439069b29598c50cf97b3806"
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "dd89278b66297e044947eacb38d6623e50ddc599e36c6b4fe0517661b60869f2"
+    },
+    {
+      "path": "Cargo.lock",
+      "sha256": "189e94dfc87b7807716a76e6ca0b588a285d8e9bbbd4b59476c27df1e73da6e6"
     }
   ]
 }

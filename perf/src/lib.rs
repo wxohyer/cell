@@ -1,5 +1,8 @@
 //! Low-overhead, application-neutral performance measurements for Cell.
 
+#[cfg(feature = "allocation-observation")]
+pub mod allocation;
+
 use std::{
     collections::BTreeMap,
     env,

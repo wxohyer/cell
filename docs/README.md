@@ -81,6 +81,7 @@
 - [大文档编辑与存储重构实施计划（已批准）](development/large-document-authoring-implementation-plan.md)
 - [大文档实施记录与诊断口径](development/large-document-authoring-progress.md)
 - [P1 普通属性端到端增量实施记录](development/large-document-p1-progress.md)
+- [不可见结构增长的读取侧对照验收](development/read-amplification-acceptance-2026-10-24.md)
 - [大文档 P0 操作与消费者清单](development/large-document-p0-inventory.md)
 - [大文档 P0 冻结合同](architecture/large-document-p0-contracts.md)
 

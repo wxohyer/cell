@@ -13,6 +13,174 @@ static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);
 static CAPTURE_EPOCH: AtomicU64 = AtomicU64::new(0);
 static GUI_CAPTURE: Mutex<Option<CaptureBinding>> = Mutex::new(None);
 
+#[cfg(feature = "read-scale-benchmark")]
+struct ArmedAllocationObservation {
+    project: db::ProjectId,
+    asset: db::AssetId,
+    operation: &'static str,
+    target: cell_semantics::SemanticRef,
+    property: &'static str,
+    document_revision: u64,
+    trace: Option<Trace>,
+    started: web_time::Instant,
+    work_before: ReadScaleWorkSnapshot,
+    window: cell_perf::allocation::AllocationWindow,
+}
+#[cfg(feature = "read-scale-benchmark")]
+static ARMED_ALLOCATION: Mutex<Option<ArmedAllocationObservation>> = Mutex::new(None);
+#[cfg(feature = "read-scale-benchmark")]
+static COMPLETED_ALLOCATION: Mutex<Option<CompletedAllocationObservation>> = Mutex::new(None);
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) struct CompletedAllocationObservation {
+    pub trace: Trace,
+    pub allocation: cell_perf::allocation::AllocationSnapshot,
+    pub invalid_reason: Option<&'static str>,
+    pub wall_ms: f64,
+    pub work_before: ReadScaleWorkSnapshot,
+    pub work_after: ReadScaleWorkSnapshot,
+}
+/// Arm one serialized benchmark operation. Normal command identity generation is unchanged.
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) fn arm_next_allocation_observation(
+    project: db::ProjectId,
+    asset: db::AssetId,
+    operation: &'static str,
+    target: cell_semantics::SemanticRef,
+    property: &'static str,
+    document_revision: u64,
+    window: cell_perf::allocation::AllocationWindow,
+) -> Result<(), cell_perf::allocation::AllocationWindow> {
+    let started = web_time::Instant::now();
+    let Some(work_before) = numeric_work_snapshot().filter(|_| current_epoch() != 0) else {
+        return Err(window);
+    };
+    let mut slot = ARMED_ALLOCATION.lock().unwrap_or_else(|p| p.into_inner());
+    if slot.is_some() {
+        return Err(window);
+    }
+    *COMPLETED_ALLOCATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
+    *slot = Some(ArmedAllocationObservation {
+        project,
+        asset,
+        operation,
+        target,
+        property,
+        document_revision,
+        trace: None,
+        started,
+        work_before,
+        window,
+    });
+    Ok(())
+}
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) fn take_allocation_observation() -> Option<CompletedAllocationObservation> {
+    COMPLETED_ALLOCATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take()
+}
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) fn abort_allocation_observation() -> Option<cell_perf::allocation::AllocationSnapshot> {
+    ARMED_ALLOCATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take()?
+        .window
+        .finish()
+}
+#[cfg(feature = "read-scale-benchmark")]
+fn bind_allocation_observation(trace: Trace, command: &cell_project::ProjectCommand) {
+    let mut slot = ARMED_ALLOCATION.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(armed) = slot.as_mut() else { return };
+    let invalid = if armed.trace.is_some() {
+        Some("multiple_command_traces_in_allocation_window")
+    } else if trace.domain != Domain::Ui
+        || trace.project != armed.project
+        || trace.asset != armed.asset
+        || trace.operation != armed.operation
+    {
+        Some("unexpected_command_trace")
+    } else if let cell_project::ProjectCommand::ApplySemanticAction { request, .. } = command {
+        if request.target != armed.target || request.expected_revision != Some(armed.document_revision)
+            || request.dry_run || !request.arguments.iter().any(|(name, value)| {
+                name.as_str() == "ui.property_name"
+                    && matches!(value, cell_semantics::SemanticValue::Text(property) if property == armed.property)
+            }) {
+            Some("unexpected_target_field_or_document_revision")
+        } else { None }
+    } else {
+        Some("unexpected_command_kind")
+    };
+    if let Some(reason) = invalid {
+        if let Some(armed) = slot.take() {
+            if let Some(completed) = complete_allocation_observation(armed, trace, Some(reason)) {
+                *COMPLETED_ALLOCATION
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(completed);
+            }
+        }
+    } else {
+        armed.trace = Some(trace);
+    }
+}
+#[cfg(feature = "read-scale-benchmark")]
+fn finish_allocation_observation(trace: Trace) {
+    let mut slot = ARMED_ALLOCATION.lock().unwrap_or_else(|p| p.into_inner());
+    if slot.as_ref().is_some_and(|armed| {
+        armed
+            .trace
+            .is_some_and(|bound| bound.id == trace.id && bound.capture_epoch == trace.capture_epoch)
+    }) {
+        if let Some(armed) = slot.take() {
+            if let Some(completed) = complete_allocation_observation(armed, trace, None) {
+                *COMPLETED_ALLOCATION
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(completed);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "read-scale-benchmark")]
+fn complete_allocation_observation(
+    armed: ArmedAllocationObservation,
+    trace: Trace,
+    invalid_reason: Option<&'static str>,
+) -> Option<CompletedAllocationObservation> {
+    let wall_ms = armed.started.elapsed().as_secs_f64() * 1000.;
+    let allocation = armed.window.finish()?;
+    let work_after = numeric_work_snapshot(); // Like A, numeric after-read is outside allocation window.
+    Some(CompletedAllocationObservation {
+        trace,
+        allocation,
+        wall_ms,
+        work_before: armed.work_before,
+        work_after: work_after.unwrap_or(armed.work_before),
+        invalid_reason: invalid_reason.or(if work_after.is_none() {
+            Some("numeric_observation_missing")
+        } else {
+            None
+        }),
+    })
+}
+#[cfg(feature = "read-scale-benchmark")]
+fn invalidate_allocation_observation(reason: &'static str) {
+    let mut slot = ARMED_ALLOCATION.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(armed) = slot.take() {
+        if let Some(trace) = armed.trace {
+            if let Some(completed) = complete_allocation_observation(armed, trace, Some(reason)) {
+                *COMPLETED_ALLOCATION
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(completed);
+            }
+        }
+        // An unbound guard drops here and closes its own window, without inventing a Trace.
+    }
+}
+
 #[derive(Clone)]
 struct CaptureBinding {
     epoch: u64,
@@ -24,10 +192,16 @@ struct CaptureBinding {
     blueprint_codec_work: Arc<blueprint_editor::BlueprintCodecWorkCapture>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-struct AuthorWorkSnapshot {
-    definition: blueprint_editor::DefinitionWorkSnapshot,
-    ui: ui_editor::owning_working::UiAuthorWorkSnapshot,
-    blueprint_codec: blueprint_editor::BlueprintCodecWorkSnapshot,
+pub(crate) struct AuthorWorkSnapshot {
+    pub definition: blueprint_editor::DefinitionWorkSnapshot,
+    pub ui: ui_editor::owning_working::UiAuthorWorkSnapshot,
+    pub blueprint_codec: blueprint_editor::BlueprintCodecWorkSnapshot,
+}
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) type ReadScaleWorkSnapshot = AuthorWorkSnapshot;
+#[cfg(feature = "read-scale-benchmark")]
+pub(crate) fn numeric_work_snapshot() -> Option<ReadScaleWorkSnapshot> {
+    capture_binding().map(|binding| binding.work_snapshot())
 }
 impl CaptureBinding {
     fn work_snapshot(&self) -> AuthorWorkSnapshot {
@@ -90,6 +264,8 @@ impl BoundCapture {
 /// Replaces the GUI observation session. Existing author work is never cancelled.
 /// Use `stop_capture` to stop GUI observation as well as the Core recorder.
 pub fn start_capture(capacity: usize) -> Arc<ProjectPerformanceCapture> {
+    #[cfg(feature = "read-scale-benchmark")]
+    invalidate_allocation_observation("diagnostic_capture_replaced");
     let mut slot = GUI_CAPTURE
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -118,6 +294,10 @@ pub fn stop_capture(capture: &Arc<ProjectPerformanceCapture>) {
     }
 }
 fn stop_epoch(epoch: u64) {
+    #[cfg(feature = "read-scale-benchmark")]
+    if current_epoch() == epoch {
+        invalidate_allocation_observation("diagnostic_capture_stopped");
+    }
     if let Ok(slot) = GUI_CAPTURE.lock() {
         if let Some(binding) = slot.as_ref().filter(|binding| binding.epoch == epoch) {
             binding.core.stop();
@@ -149,26 +329,32 @@ pub fn start_authoring_performance_capture(capacity: u32) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn snapshot_authoring_performance_capture() -> Result<String, wasm_bindgen::JsValue> {
-    let binding =
-        capture_binding().ok_or_else(|| wasm_bindgen::JsValue::from_str("capture disabled"))?;
+    let snapshot =
+        capture_snapshot_value().map_err(|error| wasm_bindgen::JsValue::from_str(&error))?;
+    serde_json::to_string(&snapshot)
+        .map_err(|_| wasm_bindgen::JsValue::from_str("capture serialization failed"))
+}
+/// The benchmark calls this only after closing its allocation window. This
+/// creates JSON values and is deliberately separate from raw endpoint freezing.
+#[cfg(any(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+pub(crate) fn capture_snapshot_value() -> Result<serde_json::Value, String> {
+    let binding = capture_binding().ok_or_else(|| "capture disabled".to_owned())?;
     let mut snapshot = serde_json::to_value(binding.core.snapshot())
-        .map_err(|_| wasm_bindgen::JsValue::from_str("capture serialization failed"))?;
+        .map_err(|_| "capture serialization failed".to_owned())?;
     snapshot["capture_epoch"] = serde_json::json!(binding.epoch);
     snapshot["capture_active"] = serde_json::json!(current_epoch() == binding.epoch);
     snapshot["ui_observer"] = serde_json::to_value(observer_snapshot(&binding))
-        .map_err(|_| wasm_bindgen::JsValue::from_str("observer serialization failed"))?;
+        .map_err(|_| "observer serialization failed".to_owned())?;
     snapshot["host_frames"] = serde_json::to_value(binding.frames.snapshot())
-        .map_err(|_| wasm_bindgen::JsValue::from_str("host frame serialization failed"))?;
+        .map_err(|_| "host frame serialization failed".to_owned())?;
     snapshot["definition_work"] = serde_json::to_value(binding.definition_work.snapshot())
-        .map_err(|_| wasm_bindgen::JsValue::from_str("definition work serialization failed"))?;
+        .map_err(|_| "definition work serialization failed".to_owned())?;
     snapshot["ui_author_work"] = serde_json::to_value(binding.ui_author_work.snapshot())
-        .map_err(|_| wasm_bindgen::JsValue::from_str("UI author work serialization failed"))?;
+        .map_err(|_| "UI author work serialization failed".to_owned())?;
     snapshot["blueprint_codec_work"] =
-        serde_json::to_value(binding.blueprint_codec_work.snapshot()).map_err(|_| {
-            wasm_bindgen::JsValue::from_str("Blueprint codec work serialization failed")
-        })?;
-    serde_json::to_string(&snapshot)
-        .map_err(|_| wasm_bindgen::JsValue::from_str("capture serialization failed"))
+        serde_json::to_value(binding.blueprint_codec_work.snapshot())
+            .map_err(|_| "Blueprint codec work serialization failed".to_owned())?;
+    Ok(snapshot)
 }
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -264,6 +450,8 @@ impl Trace {
         ) {
             self.operation = "commit_working_copy";
         }
+        #[cfg(feature = "read-scale-benchmark")]
+        bind_allocation_observation(self, command);
         self
     }
     pub fn prepared(&mut self, command: cell_project::ProjectCommandId) {
@@ -481,6 +669,10 @@ impl UiObservations {
         let changed = !self.installed.is_empty();
         for trace in self.installed.drain(..) {
             drop(trace.point(Stage::UiUpdateComplete));
+            // Freeze raw counters at the exact existing CPU update endpoint;
+            // snapshot serialization and observer publication happen afterwards.
+            #[cfg(feature = "read-scale-benchmark")]
+            finish_allocation_observation(trace);
             if trace.capture_epoch == self.capture_epoch {
                 self.endpoints_observed += 1;
                 if let (Some(start), Some(binding)) =

@@ -74,6 +74,8 @@ mod effects;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
 #[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
+#[cfg(feature = "read-scale-benchmark")]
+mod read_scale_benchmark;
 
 #[path = "ui/function_libraries.rs"]
 mod function_libraries;
@@ -392,6 +394,8 @@ pub struct CellEditor {
     web_project_items: Vec<(ListItemId, db::ProjectId)>,
     // Export after normal app-owned fields retire; diagnostics never delays close.
     authoring_observations: crate::authoring_diagnostics::UiObservations,
+    #[cfg(feature = "read-scale-benchmark")]
+    read_scale_benchmark: read_scale_benchmark::Driver,
 }
 
 impl CellEditor {
@@ -661,6 +665,8 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
+            #[cfg(feature = "read-scale-benchmark")]
+            read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
             ),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -3995,6 +4001,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        #[cfg(feature = "read-scale-benchmark")]
+        if self.read_scale_benchmark.needs_frame() {
+            return true;
+        }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         if self.automation_editor_ui.needs_frame() {
             return true;
@@ -4142,6 +4152,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(feature = "read-scale-benchmark")]
+        self.advance_read_scale_benchmark(size);
         self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
 
         self.application_run_ui.library_advance.begin_frame();
@@ -5388,6 +5400,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        #[cfg(feature = "read-scale-benchmark")]
+        self.read_scale_benchmark
+            .observe_scale_factor(f64::from(frame.scale_factor));
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
         }

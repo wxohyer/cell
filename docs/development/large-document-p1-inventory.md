@@ -147,3 +147,24 @@ Desktop 父目录同步、Memory 与 Web/WebHybrid 事务确认、BorrowedStorag
 `format-policy-r3-final.log`、`docs-check-r3-final.log` 与 `diff-check-r3-final.log`。
 此前 r3 准备版与 r1/r2 日志保留。正式编译、测试、Native/Web 与视觉验收由独立 QA 提供；
 本角色的库存冻结不把这些运行门记为通过。
+
+## 可选读取规模扩展登记
+
+新增 `read-scale-qa` 消费者，登记正式 Provider/Session fixture、无窗口 Command A、
+标准 Inspector B、正常 UI 完成端点和共享分配诊断。机器记录仍位于上述 P1
+`consumers.json`，没有另建 `docs/development/large-document-p1-inventory.json`。
+新增四个 QA schema 1 信封及 `cell_editor -> cell_perf` 可选组合依赖理由；它们不修改
+P0 历史登记，不改变作者格式或容量。新增源码项保持 `pending-coordinator-final-freeze`，
+由协调者冻结最终实现后刷新实际 SHA-256；旧 r3 指纹不冒充本轮源码或运行验收。
+
+读取实验脚本的真实 `.plan` / `.summary` 版本 1 producer 与精确 AST 检查也纳入
+`read-scale-qa` 闭包；其 config/report 为已有 QA family 的调用，不重复登记虚拟格式。
+
+
+### 读取扩展 r1 静态源码冻结
+
+读取扩展实现于 `read-scale-source-freeze-20261024-r1` 冻结；P1 consumers/operations
+现有完整 source closure 已刷新实际 SHA-256，原 P0 JSON 保持不变。
+`read-scale-qa` 覆盖最终诊断端点、controller、诊断/分配回归、Native/Web driver、
+Python plan/aggregate、精确格式 checker 与 optional 依赖声明。上述 pending 描述保留
+准备阶段的上下文，以本节冻结状态为准；格式与源码一致不替代独立编译、测试、运行和视觉门。

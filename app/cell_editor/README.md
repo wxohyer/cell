@@ -4,6 +4,10 @@
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
+默认关闭的 `read-scale-benchmark` 提供纯 Command 与正常 Inspector/UI 刷新的规模对照驱动，
+`allocation-observation` 记录 Rust 全局分配边界的实际请求数值。两者只用于受控 QA，口径、
+当前验收状态及 Native/Web 独立证据见[读取侧对照](../../docs/development/read-amplification-acceptance-2026-10-24.md)。
+
 “运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，
 通过统一 Input 配置触发已有 `run.project` 命令。
 

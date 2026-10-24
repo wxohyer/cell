@@ -210,3 +210,23 @@ C7最终2244包已沿实际安装/Native诊断正负例核对同一登记，现�
 和checker不变。旧a47 OS14与最终新payload update分窗记录，格式/纯测试不冒充GUI或
 跨平台验收。本次发行证据文案是build/runtime_end之后的10MD增量，不改变已构建的
 registry或产品source_inputs_sha256；详见[发行矩阵](../development/cell-editor-cli-c7-acceptance.md)。
+
+## 可选读取规模 QA 信封
+
+`read-scale-benchmark` 显式 feature 使用 `cell.qa.read-scale.config`、`.fixture`、`.report`
+和 `.status` 四个版本 1 信封。前三者的正式 owner 为
+`app/cell_editor/src/read_scale_benchmark.rs`；状态由实际 GUI driver
+`app/cell_editor/src/ui/read_scale_benchmark.rs` 产生。Config 为拒绝未知字段的 typed 输入，
+并校验确切身份、版本和固定实验参数；Fixture、Report 与 status 是隔离实验的诊断输出。
+Report 的 `&'static str` 身份字段按实际只读 header 登记，status 按真实 `json!` producer
+登记，不虚构 decoder。它们不改变作者正文、项目格式、容量或执行授权。
+
+Registry 同时登记 Native/Web 配置解码和结果序列化的具体调用；共享诊断 snapshot helper
+只投影原 Core/UI/work capture。静态登记不证明采样、分配或可见集验收通过；运行证据由
+[读取侧扩展验收](../development/large-document-p1-progress.md#读取侧放大对照建议)另行记录。
+
+实验脚本另产生 `cell.qa.read-scale.plan` 与 `.summary` 版本 1：分别来自
+`scripts/read_scale_benchmark.py` 的 `plan.result` 与 `aggregate.summary`。
+登记保留真实 schema_id wire 字段，AST 精确匹配指定函数的唯一顶层局部变量赋值、
+无位置参数或展开的 `dict(...)` 构造、确切身份字符串常量与整数版本字面量。
+它不把同一函数内生成的 Config 当作 Plan，不扫描发现任意 Python 格式，也不声称数据流证明。

@@ -1,5 +1,218 @@
 use super::*;
 
+/// Root configuration is independent from panel sizes and their retained content.
+pub(super) struct SplitterParameters {
+    orientation: SplitterOrientation,
+    lazy: bool,
+    disabled: bool,
+    collapse_icons: SplitterCollapseIconMode,
+    semantics_label: Option<String>,
+}
+
+impl SplitterParameters {
+    pub(super) fn inherit_undeclared(
+        &mut self,
+        splitter: &Splitter,
+        style: &ResolvedStyle,
+        previous_declared: u8,
+    ) -> u8 {
+        let mut declared = 0;
+        for (index, name) in [
+            "orientation",
+            "lazy",
+            "disabled",
+            "collapse-icons",
+            "semantics-label",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bit = 1 << index;
+            if style.get(name).is_some() {
+                declared |= bit;
+            } else if previous_declared & bit == 0 {
+                match name {
+                    "orientation" => self.orientation = splitter.orientation(),
+                    "lazy" => self.lazy = splitter.is_lazy(),
+                    "disabled" => self.disabled = !splitter.is_enabled(),
+                    "collapse-icons" => self.collapse_icons = splitter.collapse_icon_mode(),
+                    "semantics-label" => {
+                        self.semantics_label = splitter.semantics_label().map(str::to_owned)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        declared
+    }
+
+    pub(super) fn apply(self, splitter: &mut Splitter) {
+        splitter.set_orientation(self.orientation);
+        splitter.set_lazy(self.lazy);
+        splitter.set_enabled(!self.disabled);
+        splitter.set_collapse_icon_mode(self.collapse_icons);
+        splitter.set_semantics_label(self.semantics_label);
+    }
+}
+
+pub(super) fn splitter_parameters(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<SplitterParameters, DeclarativeError> {
+    let orientation = match property(element, style, "orientation")
+        .unwrap_or("horizontal")
+        .trim()
+    {
+        "horizontal" => SplitterOrientation::Horizontal,
+        "vertical" => SplitterOrientation::Vertical,
+        _ => {
+            return Err(build_error(
+                element,
+                "Splitter orientation must be horizontal or vertical",
+            ));
+        }
+    };
+    let collapse_icons = match property(element, style, "collapse-icons")
+        .unwrap_or("auto")
+        .trim()
+    {
+        "auto" => SplitterCollapseIconMode::Auto,
+        "always" => SplitterCollapseIconMode::Always,
+        "hidden" => SplitterCollapseIconMode::Hidden,
+        _ => {
+            return Err(build_error(
+                element,
+                "Splitter collapse-icons must be auto, always, or hidden",
+            ));
+        }
+    };
+    Ok(SplitterParameters {
+        orientation,
+        lazy: splitter_bool(property(element, style, "lazy"), element, "lazy", false)?,
+        disabled: splitter_bool(
+            property(element, style, "disabled"),
+            element,
+            "disabled",
+            false,
+        )?,
+        collapse_icons,
+        semantics_label: property(element, style, "semantics-label")
+            .map(|text| {
+                bounded_segmented_text(text, element, "Splitter semantics-label").map(str::to_owned)
+            })
+            .transpose()?,
+    })
+}
+
+fn splitter_bool(
+    value: Option<&str>,
+    element: &UiElement,
+    name: &str,
+    default: bool,
+) -> Result<bool, DeclarativeError> {
+    match value.map(str::trim) {
+        None => Ok(default),
+        Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        _ => Err(build_error(
+            element,
+            format!("{name} must be true or false"),
+        )),
+    }
+}
+
+fn splitter_panel_configs(
+    element: &UiElement,
+) -> Result<Vec<SplitterPanelConfig>, DeclarativeError> {
+    if element.children.len() > 64 {
+        return Err(build_error(
+            element,
+            "Splitter accepts at most 64 SplitterPanel children",
+        ));
+    }
+    if !element.text.trim().is_empty() {
+        return Err(build_error(
+            element,
+            "Splitter content must use SplitterPanel children",
+        ));
+    }
+    element
+        .children
+        .iter()
+        .map(|panel| {
+            if panel.tag != "SplitterPanel"
+                || panel.children.len() != 1
+                || !panel.text.trim().is_empty()
+            {
+                return Err(build_error(
+                    panel,
+                    "SplitterPanel must contain exactly one Widget child",
+                ));
+            }
+            for field in panel.attributes.keys() {
+                if !matches!(
+                    field.as_str(),
+                    "size" | "default-size" | "min" | "max" | "resizable" | "collapsible"
+                ) {
+                    return Err(build_error(
+                        panel,
+                        format!("unsupported SplitterPanel attribute '{field}'"),
+                    ));
+                }
+            }
+            if panel.attribute("size").is_some() && panel.attribute("default-size").is_some() {
+                return Err(build_error(
+                    panel,
+                    "use only one of size or default-size; both are initial sizes",
+                ));
+            }
+            let size = |name| -> Result<Option<SplitterSize>, DeclarativeError> {
+                panel
+                    .attribute(name)
+                    .map(|value| {
+                        bounded_segmented_text(value, panel, name)?;
+                        SplitterSize::parse(value)
+                            .map_err(|error| build_error(panel, format!("{name}: {error}")))
+                    })
+                    .transpose()
+            };
+            let config = SplitterPanelConfig {
+                default_size: size("default-size")?.or(size("size")?),
+                min: size("min")?.unwrap_or(SplitterSize::Pixels(0.)),
+                max: size("max")?,
+                resizable: splitter_bool(panel.attribute("resizable"), panel, "resizable", true)?,
+                collapsible: splitter_bool(
+                    panel.attribute("collapsible"),
+                    panel,
+                    "collapsible",
+                    false,
+                )?,
+            };
+            config
+                .validate()
+                .map_err(|error| build_error(panel, error.to_string()))?;
+            Ok(config)
+        })
+        .collect()
+}
+
+pub(super) fn validate_splitter_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    for field in element.attributes.keys() {
+        if !matches!(field.as_str(), "id" | "class" | "style")
+            && !field.starts_with("slot-")
+            && !styles::supported_fields("Splitter").contains(&field.as_str())
+        {
+            return Err(build_error(
+                element,
+                format!("unsupported Splitter attribute '{field}'"),
+            ));
+        }
+    }
+    splitter_parameters(element, &ResolvedStyle::default())?;
+    splitter_panel_configs(element)?;
+    Ok(())
+}
+
 /// Non-value configuration shared by construction and in-place theme/style updates.
 /// Selection and Item identities are deliberately not replayed by a style refresh.
 pub(super) struct SegmentedParameters {
@@ -3510,6 +3723,48 @@ impl Builder<'_> {
         }
         menu.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
         Ok(menu)
+    }
+
+    pub(super) fn build_splitter(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Splitter, DeclarativeError> {
+        validate_splitter_properties(element)?;
+        let configs = splitter_panel_configs(element)?;
+        let parameters = splitter_parameters(element, style)?;
+        let mut target = SplitterStyle::from_theme(self.theme);
+        styles::apply_splitter_style(element, style, &mut target)?;
+        // Validate every wrapper/config before building any retained child.
+        for panel in &element.children {
+            let child = self.resolve_layout_attributes(&panel.children[0])?;
+            if child
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                return Err(build_error(
+                    panel,
+                    "SplitterPanel content has an exact panel rectangle and accepts no parent Slot fields",
+                ));
+            }
+        }
+        let mut splitter = Splitter::new();
+        parameters.apply(&mut splitter);
+        if style.sources().is_empty() {
+            // No adapter snapshot exists for an unstyled document. Keep the
+            // normal Widget theme owner while honoring this initial Theme.
+            splitter.apply_theme(self.theme);
+        } else {
+            splitter.set_declarative_style(target);
+        }
+        for (panel, config) in element.children.iter().zip(configs) {
+            let content = self.build_element(&panel.children[0])?;
+            splitter
+                .push_panel(SplitterPanel::with_widget(content).with_config(config))
+                .map_err(|error| build_error(panel, error.to_string()))?;
+        }
+        Ok(splitter)
     }
 
     pub(super) fn build_segmented(

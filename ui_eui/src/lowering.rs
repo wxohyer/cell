@@ -697,6 +697,46 @@ mod time_picker_tests {
 }
 
 #[cfg(test)]
+mod splitter_author_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn splitter_exact_slot_does_not_open_unsupported_panel_region_author_topology() {
+        let registry = crate::author_registry();
+        let descriptor = registry.layout_descriptor("Splitter").unwrap();
+        assert_eq!(descriptor.capability, WidgetLayoutCapability::Slot);
+        assert_eq!(descriptor.child_slot, SlotParentKind::None);
+        assert_eq!(
+            descriptor.child_topology,
+            LayoutChildTopology::SingleContentRegions(&["SplitterPanel"])
+        );
+        assert!(registry.descriptor("SplitterPanel").is_none());
+        for attributes in [
+            BTreeMap::new(),
+            BTreeMap::from([
+                ("orientation".into(), "vertical".into()),
+                ("lazy".into(), "true".into()),
+            ]),
+        ] {
+            let mut node: UiLayoutNode<String> = UiLayoutNode::new("Splitter");
+            node.attributes = attributes;
+            let root = node.id;
+            let nodes = BTreeMap::from([(root, node)]);
+            let rejected = UiTree {
+                root,
+                nodes: &nodes,
+                title: "Splitter boundary",
+                stylesheet: "",
+            }
+            .validate(&registry, LayoutBudget::default())
+            .unwrap_err();
+            assert_eq!(rejected.field, "node.children");
+            assert!(rejected.reason.contains("data/region topology"));
+        }
+    }
+}
+
+#[cfg(test)]
 mod segmented_author_boundary_tests {
     use super::*;
 

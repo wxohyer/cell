@@ -96,6 +96,13 @@ pub enum UiActionValue {
         region: UiDockRegion,
         size: f32,
     },
+    /// Ordered logical-pixel pane sizes. This is retained layout output, not a
+    /// generic UiValue array or an author document write.
+    Splitter {
+        separator: usize,
+        sizes: Vec<f32>,
+        collapsed: Vec<bool>,
+    },
     OpenSource(UiOpenSource),
     Text(String),
     Widget(WidgetId),

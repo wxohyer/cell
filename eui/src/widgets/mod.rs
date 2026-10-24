@@ -56,7 +56,9 @@ pub mod window;
 
 pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
-    DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
+    DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, Splitter, SplitterCollapseIconMode,
+    SplitterError, SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize,
+    SplitterStyle, UniformGridPanel, VBox, WrapBox,
 };
 pub use action::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiDockRegion,

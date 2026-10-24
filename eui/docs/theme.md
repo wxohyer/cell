@@ -55,6 +55,12 @@ Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_
 自定义。Scrollbar 使用 `muted` 的透明度层级和 `accent` 的按压态；Dock splitter 使用同一
 accent，因此基础布局不会再残留独立硬编码的深色配色。
 
+`SplitterStyle::from_theme` 使用 border/accent/muted 表达分隔线、悬停／拖动和 grip，默认
+2px 线、6px 热区、20px grip。内容表面由真实子控件提供。默认构造跟随主题，显式 Rust
+style 保有所有权；声明式适配器保留未声明 Host 配置、实际尺寸与折叠状态，不在换肤时
+重放 Panel 初值。悬停只 Paint；几何改变才 Layout，lazy 中途只画候选线。
+首版折叠即时完成，详见 [Splitter](splitter.md)。
+
 ## 声明式 Token 与运行时主题
 
 CSS 值可使用 `token(...)` 引用语义角色，例如：

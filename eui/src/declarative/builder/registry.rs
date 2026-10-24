@@ -490,6 +490,9 @@ impl WidgetFactoryRegistry {
             if element.tag == "SegmentedControl" {
                 builtins::validate_segmented_properties(element)?;
             }
+            if element.tag == "Splitter" {
+                builtins::validate_splitter_properties(element)?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
@@ -507,7 +510,7 @@ impl WidgetFactoryRegistry {
     ) -> Result<(), DeclarativeError> {
         if matches!(
             element.tag.as_str(),
-            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl"
+            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter"
         ) {
             // Match the builder's XML-over-CSS precedence and token resolution.
             let theme = Theme::default();
@@ -521,7 +524,9 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "SegmentedControl" {
+            if element.tag == "Splitter" {
+                styles::validate_splitter_style(&element, &resolved)?;
+            } else if element.tag == "SegmentedControl" {
                 styles::validate_segmented_style(&element, &resolved)?;
             } else if element.tag == "Switch" {
                 styles::validate_switch_style(&element, &resolved)?;
@@ -764,6 +769,29 @@ impl WidgetFactoryRegistry {
             build_dock,
             flow_properties,
             &[],
+            Multiple
+        );
+        builtin!(
+            "Splitter",
+            None,
+            None,
+            build_splitter,
+            &[
+                "orientation",
+                "lazy",
+                "disabled",
+                "collapse-icons",
+                "semantics-label"
+            ],
+            &[
+                EditStarted,
+                Resized,
+                Completed,
+                EditConfirmed,
+                EditCancelled,
+                Collapsed,
+                Expanded
+            ],
             Multiple
         );
         builtin!(
@@ -1537,6 +1565,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "GridPanel"
         | "UniformGridPanel"
         | "DockPanel"
+        | "Splitter"
         | "WrapBox"
         | "SizeBox"
         | "Frame"
@@ -1575,6 +1604,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         }
         "TabView" => LayoutChildTopology::SingleContentRegions(&["Tab"]),
         "Collapse" => LayoutChildTopology::SingleContentRegions(&["CollapseItem"]),
+        "Splitter" => LayoutChildTopology::SingleContentRegions(&["SplitterPanel"]),
         _ if descriptor.child_policy == WidgetChildPolicy::KeyedMultiple => {
             LayoutChildTopology::Data
         }
@@ -1752,6 +1782,7 @@ fn builtin_descriptor(
                 | "MathFormula"
                 | "Slider"
                 | "ColorPicker"
+                | "Splitter"
         ) {
             styles::supported_fields(tag)
         } else {

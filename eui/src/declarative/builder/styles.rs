@@ -336,6 +336,39 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_radio_button_style(&element("RadioButton"), style, target),
             RadioButton::declarative_style_owned,
         )),
+        "Splitter" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let splitter = widget
+                    .as_any()
+                    .downcast_ref::<Splitter>()
+                    .ok_or_else(|| build_error(&element("Splitter"), "style target mismatch"))?;
+                let previous =
+                    previous.and_then(|value| value.downcast_ref::<(SplitterStyle, bool, u8)>());
+                let owned = previous.is_some_and(|(_, owned, _)| *owned)
+                    || splitter.declarative_style_owned();
+                let element = element("Splitter");
+                let mut parameters = builtins::splitter_parameters(&element, style)?;
+                let declared = parameters.inherit_undeclared(
+                    splitter,
+                    style,
+                    previous.map_or(0, |(_, _, declared)| *declared),
+                );
+                let mut prepared = SplitterStyle::from_theme(theme);
+                apply_splitter_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *splitter.style();
+                }
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    let splitter = widget
+                        .as_any_mut()
+                        .downcast_mut::<Splitter>()
+                        .expect("validated Splitter");
+                    parameters.apply(splitter);
+                    splitter.set_declarative_style(prepared);
+                })
+                .with_state((prepared, owned, declared)))
+            },
+        )),
         "SegmentedControl" => Some(WidgetStyleAdapter::stateful(
             |widget, style, theme, previous| {
                 let control = widget
@@ -1808,6 +1841,62 @@ pub(super) fn apply_radio_button_style(
     Ok(())
 }
 
+pub(super) fn validate_splitter_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    builtins::splitter_parameters(element, style)?;
+    apply_splitter_style(
+        element,
+        style,
+        &mut SplitterStyle::from_theme(&Theme::default()),
+    )
+}
+
+pub(super) fn apply_splitter_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut SplitterStyle,
+) -> Result<(), DeclarativeError> {
+    for (name, target) in [
+        ("width", &mut target.preferred_size.x),
+        ("height", &mut target.preferred_size.y),
+        ("bar-size", &mut target.bar_size),
+        ("trigger-size", &mut target.trigger_size),
+        ("grip-size", &mut target.grip_size),
+        ("keyboard-step", &mut target.keyboard_step),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if !value.is_finite() || value < 0. || (name == "keyboard-step" && value == 0.) {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "{name} must be finite and {}",
+                        if name == "keyboard-step" {
+                            "positive"
+                        } else {
+                            "nonnegative"
+                        }
+                    ),
+                ));
+            }
+            *target = value;
+        }
+    }
+    for (name, target) in [
+        ("bar-color", &mut target.bar_color),
+        ("hover-color", &mut target.hover_color),
+        ("active-color", &mut target.active_color),
+        ("grip-color", &mut target.grip_color),
+        ("focus-color", &mut target.focus_color),
+    ] {
+        if let Some(value) = color(element, style, name)? {
+            *target = value.unwrap_or_else(Color32::transparent);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_segmented_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2899,6 +2988,24 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "padding",
             "spacing",
             "width",
+        ],
+        "Splitter" => &[
+            "orientation",
+            "lazy",
+            "disabled",
+            "collapse-icons",
+            "semantics-label",
+            "width",
+            "height",
+            "bar-size",
+            "trigger-size",
+            "grip-size",
+            "keyboard-step",
+            "bar-color",
+            "hover-color",
+            "active-color",
+            "grip-color",
+            "focus-color",
         ],
         "SegmentedControl" => &[
             "size",

@@ -84,6 +84,27 @@ Tab 进入一组，四方向键循环并跳过禁用项，Space 选择焦点项�
 点击外部或 Escape 后关闭，可再次打开。该 Popup 仍保留正式 BlockAll 策略；默认关闭使首次
 进入 Navigation 时不会被离屏菜单拦截。根菜单按当前场景视口夹紧，不更改共享浮层透传规则。
 
+## Splitter
+
+`Layout & Container` 页首三张卡展示正式声明式 `Splitter`／`SplitterPanel`：横向、纵向、
+像素／比例 min/max、三面板、固定面板、嵌套、禁用、空／单面板，以及 lazy 候选线。
+每个舞台由零内距 SizeBox 给出明确尺寸，基础条宽 520px；分隔条保留组件主题默认值。
+可用 `UI_SHOWCASE_PAGE=layout` 进入，搜索 `Splitter`、`分隔` 或 `分栏` 同样定位 Layout。
+
+`splitter-demo-basic` 内真实 TextInput 与右侧文本共享 `splitter.note`；先输入文字，再拖动、
+折叠、恢复并切换主题，核对相同子控件的内容仍保留。明确的折叠按钮使用 always 模式。
+Tab 进入可调分隔组，方向键步进，Shift 加速，Home/End 到约束边；Escape 取消，
+Enter 折叠前面板，Shift+Enter 折叠后面板。折叠保留子树，不销毁输入对象。
+
+`splitter-demo-controlled` 与 `splitter-demo-mirror` 由真实 typed Splitter Action 协调：
+一个源发出尺寸变化时，只静默更新另一个控件，不回写源的活动拖动草稿或编辑租约。
+下面分别记录 Start／Resize／Complete／Cancel；读取实际尺寸、Host 50/50／重置与主题
+刷新不增加用户计数。“禁用／恢复两组”使用正式 enabled 状态。
+
+lazy 舞台拖动时只更新候选线与候选读数，面板内容在松手后更新；Escape 取消保留原尺寸。
+这些是应用视图状态示例，没有增加正式 UiTree／Player 作者数据或保存协议。
+编译、自动测试、Native 与 Web 实际交互和视觉需要分别验收，示例存在不代表已经通过。
+
 ## DatePicker
 
 `Data Entry` 页首卡片展示单日期输入、显式确认、DD/MM/YYYY 双向绑定、日期范围、只读输入、
@@ -178,8 +199,8 @@ Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合
 切换使用 `DeclarativeUi::set_theme` 原地更新，保留 Widget ID、未提交输入、当前页面与字体
 图集及其 Retina 缩放；不会重新构建组件实验室。
 
-展示计数按左侧六类 EUI 组件汇总：7 + 6 + 11 + 7 + 5 + 13 = 49，加 7 个组合控件，
-合计 56；这是展示清单数量，不是声明式工厂注册的标签数量。
+展示计数按左侧六类 EUI 组件汇总：7 + 6 + 11 + 7 + 5 + 14 = 50，加 7 个组合控件，
+合计 57；这是展示清单数量，不是声明式工厂注册的标签数量。
 
 Navigation 页包含声明式 `Breadcrumb`：单级默认路径、祖先激活、整体禁用、空路径和
 230 px 窄容器中的长路径；长路径还包含重复标签与禁用祖先。点击可用祖先或使用键盘

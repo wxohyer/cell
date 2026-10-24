@@ -71,6 +71,7 @@ struct ShowcaseIds {
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
     segmented_demo: crate::segmented_demo::SegmentedDemo,
+    splitter_demo: crate::splitter_demo::SplitterDemo,
     switch_demo: crate::switch_demo::SwitchDemo,
     text_input_demo: crate::text_input_demo::TextInputDemo,
     time_picker_demo: crate::time_picker_demo::TimePickerDemo,
@@ -199,6 +200,7 @@ impl UiShowcase {
         )
         .expect("failed to build Cell EUI Showcase");
         crate::segmented_demo::SegmentedDemo::configure(&mut declarative);
+        crate::splitter_demo::SplitterDemo::configure(&mut declarative);
         crate::switch_demo::SwitchDemo::configure(&mut declarative);
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
@@ -253,6 +255,7 @@ impl UiShowcase {
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
             segmented_demo: crate::segmented_demo::SegmentedDemo::default(),
+            splitter_demo: crate::splitter_demo::SplitterDemo::default(),
             switch_demo: crate::switch_demo::SwitchDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
@@ -1289,6 +1292,9 @@ impl EuiApplication for UiShowcase {
         let segmented_changed = self
             .segmented_demo
             .sync(&mut self.declarative, &frame.actions);
+        let splitter_changed = self
+            .splitter_demo
+            .sync(&mut self.declarative, &frame.actions);
         let switch_changed = self.switch_demo.sync(&mut self.declarative, &frame.actions);
         let text_input_changed = self
             .text_input_demo
@@ -1301,6 +1307,7 @@ impl EuiApplication for UiShowcase {
             || navigation_changed
             || button_changed
             || segmented_changed
+            || splitter_changed
             || switch_changed
             || checkbox_changed
             || text_input_changed
@@ -1521,6 +1528,9 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
             "Layout & Container",
             &[
                 "layout",
+                "splitter",
+                "分隔",
+                "分栏",
                 "container",
                 "canvas",
                 "dock",
@@ -1653,6 +1663,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
     .chain(crate::segmented_demo::initial_model())
+    .chain(crate::splitter_demo::initial_model())
     .chain(crate::switch_demo::initial_model())
     .chain(crate::text_input_demo::initial_model())
     .chain(crate::time_picker_demo::initial_model())
@@ -2739,3 +2750,7 @@ mod switch_demo_tests;
 #[cfg(test)]
 #[path = "segmented_demo_tests.rs"]
 mod segmented_demo_tests;
+
+#[cfg(test)]
+#[path = "splitter_demo_tests.rs"]
+mod splitter_demo_tests;

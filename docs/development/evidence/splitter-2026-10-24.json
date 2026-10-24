@@ -1,0 +1,1357 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-10-24T04:49:54.852292+00:00",
+  "date_local": "2026-10-24",
+  "timezone": "Asia/Shanghai",
+  "checkout": "/Volumes/App/worktrees/bb2b/Cell",
+  "branch": "codex/splitter",
+  "source_base": "b399f67748970ab364d4f27ead50d6847d51cee2",
+  "parent_commit": "98a4f87a3a7f1a3555b19925a966ad0cc910ec4c",
+  "parent_note": "Separate Segmented Native QA documents only; Splitter implementation is isolated from that QA commit.",
+  "status": "Implementation, automated gates, Native and Chrome Web runtime and visual accepted within recorded scope",
+  "reference": {
+    "url": "https://ant.design/components/splitter-cn/",
+    "version_observed": "6.6.7",
+    "actual": "31 official interactions/poststates and four original JPEGs",
+    "limitations": "Official lazy intermediate is documentation/versioned source only; resize arrows/Escape/blur not observed. Double-click reset is a Host demo callback."
+  },
+  "source_binding": {
+    "freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+    "sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+    "count": 25,
+    "files": {
+      "eui/README.md": "23280a9650db20471ef070c38843e969b1188c97ff86b18d08db37305065da5d",
+      "eui/docs/splitter.md": "00d81efb3fde5867cfb16244d434087b8dec375ef9662e8c63ae8966f49b578b",
+      "eui/docs/theme.md": "69e7cfd2d63312873f521a06fb87428fb43198804f61b65586fc637dcb2bd94c",
+      "eui/src/declarative/builder.rs": "317d3d5fe51acfdb68eff047297fa9e10e4dcfbb0e0d16fa3e71f95389745419",
+      "eui/src/declarative/builder/builtins.rs": "40e67682d4708727aa20a449ee3f6f13e670514e27c275ef892b18f003aed715",
+      "eui/src/declarative/builder/registry.rs": "d74858ad2d749adee5f0918b232a7dcce9267ec2b8ef93a94c4027212b94ae34",
+      "eui/src/declarative/builder/styles.rs": "6fb1e3355982b4011e14a713cf875678efd03e4737875bcc501502ab0ba17000",
+      "eui/src/declarative/builder/tests.rs": "bff4669fff5cffe2e3d11fd096283eacdf244bfb280bc638a7f3f3983db4946c",
+      "eui/src/layout/mod.rs": "01574928118054144ba0114712495a5be0fff1e10ada25b0af7a41daf32bb1cd",
+      "eui/src/layout/splitter/mod.rs": "de630f647ccb095bf34bca374552f89729e4bd0e9ce141a28d0b6acc8aae0978",
+      "eui/src/layout/splitter/panel.rs": "626cf537b448c6d7d86a0221881022afca153739fbbf6c1cc7e4cd9aec1985ac",
+      "eui/src/layout/splitter/solver.rs": "6237edc01bce593d58dac33be9f5280c9cc869d66b45b1fdb565a64a85d8d4d1",
+      "eui/src/layout/splitter/tests.rs": "587174e0665159fbd498044a45ae87ac61ff2b755ebaad7591534447fbeaa701",
+      "eui/src/widget_api.rs": "b8fc7ff6d6c7fb6bf9b325461373589681b2252124e21d61f937fef0c8cc145e",
+      "eui/src/widgets/action.rs": "7168fe6816d98490b0023d69cc1e3602189ce2a6b67684af0937ea5a03d57155",
+      "eui/src/widgets/mod.rs": "6d619a2798745229af04eeec27ea177742b875e2309fc219283d73278e995d91",
+      "eui/tests/splitter_declarative.rs": "a3c2682474866dd4dde27f3e9b14b86c59989572244183a645ea0505130a9c4f",
+      "examples/eui/ui_showcase/README.md": "863a4fef617bfaef7815c8941833c6ef6424eef0b518c932144a3ef55a118bac",
+      "examples/eui/ui_showcase/src/lib.rs": "5965931845553d6c726b605f114695b03658a6489eb0a43f5c915a8690bae616",
+      "examples/eui/ui_showcase/src/splitter_demo.rs": "e54366a22c0c96c0f67843cb8caec8ddb7e7f657e2d9afb21eae16e6c2e7bdec",
+      "examples/eui/ui_showcase/src/splitter_demo_tests.rs": "1a1f7f71a8656590066a6e47f179f1add601ef4486fb0d0d1b6d43799f1c8343",
+      "examples/eui/ui_showcase/src/ui.rs": "8758340d95aaaa51d7ded23d686219c5bdb6a79ce0a70dfabb58f15a303d3bba",
+      "examples/eui/ui_showcase/ui/showcase.eui.css": "01278f417d4815de0a8bcf701c49637914d4a1a713d359bbd925110ad0a781fb",
+      "examples/eui/ui_showcase/ui/showcase.eui.xml": "046c7f9abe49e2b97cae86565e5bc676eabaab90890e18e76644aec3109b9df6",
+      "ui_eui/src/lowering.rs": "6c10341bcd9d04970a7d9127ba256b83246a2177bea35d00a3fc179c91fed249"
+    },
+    "mismatches": [],
+    "excluded_mutable_records": [
+      "docs/development/splitter-implementation.md",
+      "docs/development/evidence/splitter-2026-10-24.json"
+    ],
+    "changes_from_r3_broad_acceptance": [
+      "eui/src/layout/splitter/mod.rs",
+      "eui/src/layout/splitter/tests.rs"
+    ]
+  },
+  "implementation": {
+    "owner": "New eui layout/splitter, existing Dock/Workbench/ViewGrid unchanged",
+    "panels": "At most 64 retained exact-slot single-content regions; horizontal/vertical/nesting; zero-flow-width separators, 2px line, 6px hit, 20px grip",
+    "sizes": "Finite pixel/percent defaults and min/max; adjacent-pair solver; zero-size suspension and proportional restoration; explicit infeasible-limit degradation query",
+    "interaction": "Primary captured pointer; frozen baseline/limits; eager or separate lazy candidate; keyup confirmation; Escape/Cancel/blur/Host retirement; no stale repeat or late-up rearm",
+    "host": "Typed sizes API and UiActionValue::Splitter; Host setters silent, equal projection preserves lease; queued Cancel cannot overwrite later Host value in mirror demo",
+    "collapse": "Contents/IDs preserved; restore last positive size; positive min may require button restore; removing collapsible restores first",
+    "integration": "XML SplitterPanel wrappers, strict budgets/source mapping, existing content binding/commands, stateful theme ownership; empty-style constructor follows normal theme path",
+    "semantics": "Existing Group, virtual Separator/Button roles with ordinary SetValue/Activate; no claim of full system AX/VoiceOver or DOM radio support",
+    "authoring_boundary": "Formal UiTree/Player region topology still rejected; no UiValue array, JSON-text sizes, Range abuse, Blueprint or ProjectSession writer"
+  },
+  "automatic": {
+    "effective_counts": {
+      "cell_ui_eui": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      },
+      "eui": {
+        "passed": 1219,
+        "failed": 0,
+        "ignored": 9
+      },
+      "eui_components": {
+        "passed": 337,
+        "failed": 0,
+        "ignored": 0
+      },
+      "ui_editor_frontend": {
+        "passed": 187,
+        "failed": 3,
+        "ignored": 1
+      },
+      "ui_showcase": {
+        "passed": 79,
+        "failed": 0,
+        "ignored": 1
+      },
+      "widgets": {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "core_splitter_tests": 19,
+    "new_declarative_tests": 6,
+    "new_showcase_tests": 7,
+    "gates": {
+      "eui-lib-r1": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "-p",
+          "eui",
+          "--lib"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/eui-lib-r1.log",
+        "log_sha256": "4e5ef39703788721ec1bb6ec3b359215ac80ab79fb5908fe597a7caa1cde7782",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r1.json",
+          "count": 21,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r1.json",
+          "count": 21,
+          "mismatches": {}
+        }
+      },
+      "six-package-native-r2": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "eui",
+          "-p",
+          "eui_components",
+          "-p",
+          "cell_ui_eui",
+          "-p",
+          "ui_editor_frontend",
+          "-p",
+          "ui_showcase",
+          "-p",
+          "widgets"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 101,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/six-package-native-r2.log",
+        "log_sha256": "20d9185f25d8f62583c87db53a664f05527f2cda9a253aa1e38187da549c9368",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r2.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r2.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "two-package-native-r3": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "eui",
+          "-p",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/two-package-native-r3.log",
+        "log_sha256": "5b9a9afb12d5cf2b4a9c5bad94bd1b84e610f3341e9da9c433c66fa1f7f357c7",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "six-package-wasm-r3": {
+        "command": [
+          "cargo",
+          "check",
+          "--locked",
+          "--offline",
+          "--release",
+          "--target",
+          "wasm32-unknown-unknown",
+          "-p",
+          "eui",
+          "-p",
+          "eui_components",
+          "-p",
+          "cell_ui_eui",
+          "-p",
+          "ui_editor_frontend",
+          "-p",
+          "ui_showcase",
+          "-p",
+          "widgets"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/six-package-wasm-r3.log",
+        "log_sha256": "9905d811a5f254ca649136728638fe7e37aec4586ed7da5e68e143e7e23194b8",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "fmt-r4": {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/fmt-r4.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "native-build-r4": {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "--offline",
+          "--release",
+          "-p",
+          "ui_showcase",
+          "--bin",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/native-build-r4.log",
+        "log_sha256": "539dd1e43ac6b8756994b5f979cccc46532709065702f4de822699dc74df0548",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "trunk-build-r4": {
+        "command": [
+          "trunk",
+          "build",
+          "--release",
+          "--locked",
+          "--offline",
+          "--dist",
+          "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-r4"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell/examples/eui/ui_showcase",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/trunk-build-r4.log",
+        "log_sha256": "8814ed1d1a9e489e54210ceb55fbc00a837c57e8a015aa1ccf306cc1286f1cbc",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      },
+      "splitter-core-r4": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "-p",
+          "eui",
+          "--lib",
+          "layout::splitter::tests"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/splitter-core-r4.log",
+        "log_sha256": "75f5c3df07282e32b8b1917fb3450009fe9eaf2bd9e65380010b5f7632d797dd",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+          "count": 25,
+          "mismatches": {}
+        }
+      }
+    },
+    "original_r2_exit": 101,
+    "repaired_failures": "Empty source skipped both theme paths; default arrange measured preferred400 instead resolved520. R3 preserves empty-source theme ownership and overrides arrange; adds legacy SizeBox/direct-arrange bounds regression. Original external and Showcase assertions unchanged. R4 guards public Option bounds queries before index addition, returning None for usize::MAX; existing budget test covers empty/nonempty extremes.",
+    "known_frontend_failures": [
+      "author_view::tests::layout_icons_are_specific_and_aliases_keep_their_semantics",
+      "inspector_rows::tests::inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme",
+      "runtime_instance::tests::runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events"
+    ],
+    "reuse": "R2 full six packages plus R3 affected eui/Showcase complete rerun; R3 sixpackage wasm. R4 only invalid-index query guard and existing test assertions, valid-index paths equivalent; 19 core tests rerun plus both final builds and GUI differential. R3 broad runtime retained separately. No claim of all-six green."
+  },
+  "validation_configuration": {
+    "from_revision": "r3",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "low",
+    "reason": "Explicit user preference for tests and computer use"
+  },
+  "runtime_acceptance_limits": [
+    "GUI held-pointer lazy intermediate, Escape cancellation and late release not separately exercised; independent UiRuntime automatic regressions passed",
+    "No new adjacent Segmented/Switch GUI smoke in the Splitter candidate",
+    "No VoiceOver, DOM separator accessibility, full IME, sequential typing or full clipboard certification",
+    "CUA timeout unknown outcomes excluded; normal Quit and fresh-process deterministic replay recorded"
+  ],
+  "native": {
+    "package": {
+      "revision": "r4",
+      "app": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app",
+      "bundle_id": "dev.cell.splitter.qa.20261024",
+      "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+      "source_binary_sha256": "fc6b02ddb7a967a3a7f5740c4684931a1572f8cdd5747e5f1a9d53cd77cd75b9",
+      "signed_binary_sha256": "5f1a6eb0881a24d1e4afa8d1bf3a447cc0b3703bf55f439f37a66d53309d98a3",
+      "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+      "source_count": 25,
+      "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+      "commands": [
+        {
+          "command": [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            "dev.cell.splitter.qa.20261024",
+            "--timestamp=none",
+            "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: replacing existing signature\n"
+        },
+        {
+          "command": [
+            "codesign",
+            "--verify",
+            "--strict",
+            "--verbose=2",
+            "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: valid on disk\n/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: satisfies its Designated Requirement\n"
+        },
+        {
+          "command": [
+            "codesign",
+            "-d",
+            "--verbose=2",
+            "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Executable=/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.splitter.qa.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65206 flags=0x2(adhoc) hashes=2031+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+        }
+      ],
+      "created_at_utc": "2026-10-24T04:36:22.606096+00:00"
+    },
+    "runtime": {
+      "revision": "r4",
+      "acceptance_scope": "Accepted R3 broad evidence + R4 guard-core tests, final build and differential runtime only",
+      "source_freeze_sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+      "recorded_at_utc": "2026-10-24T04:47:27.466013+00:00",
+      "limitations": [
+        "R3 broad matrix retained separately; R4 does not repeat it.",
+        "Earlier R4 interrupted input intervals remain unknown and excluded, with no attribution to user, other session or product.",
+        "Atomic public drag cannot inspect held-pointer intermediate or Escape mid-drag; no additional AX/VoiceOver/IME claim."
+      ],
+      "platform": "Native macOS",
+      "package": {
+        "revision": "r4",
+        "app": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app",
+        "bundle_id": "dev.cell.splitter.qa.20261024",
+        "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+        "source_binary_sha256": "fc6b02ddb7a967a3a7f5740c4684931a1572f8cdd5747e5f1a9d53cd77cd75b9",
+        "signed_binary_sha256": "5f1a6eb0881a24d1e4afa8d1bf3a447cc0b3703bf55f439f37a66d53309d98a3",
+        "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+        "source_count": 25,
+        "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+        "commands": [
+          {
+            "command": [
+              "codesign",
+              "--force",
+              "--sign",
+              "-",
+              "--identifier",
+              "dev.cell.splitter.qa.20261024",
+              "--timestamp=none",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: replacing existing signature\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "--verify",
+              "--strict",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: valid on disk\n/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app: satisfies its Designated Requirement\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "-d",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Executable=/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R4.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.splitter.qa.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65206 flags=0x2(adhoc) hashes=2031+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          }
+        ],
+        "created_at_utc": "2026-10-24T04:36:22.606096+00:00"
+      },
+      "processes": [
+        70007
+      ],
+      "normal_quit": true,
+      "exact_processes_remaining": [],
+      "observations": [
+        "Launched exact complete R4.app path; psPID70007 command R4.app/Contents/MacOS/ui_showcase and signed binarySHA matched manifest.",
+        "Initial Dark screenshot complete520 logical width stage, initial controlled208/312 and counters0.",
+        "Earlier intended text/control sequences interrupted by UI state change notifications; no acceptance credit; partial preserved.",
+        "Two readonly probes show identical visible AX and stable viewport. Offscreen controlled/text fields not observable in probe.",
+        "From stable visible lazy baseline208/312, one standalone public drag1014,730 to1054,730 (40physical=20logical) returned normally. Separate AX+JPEG shows separator228 and Complete228/292.",
+        "Standalone Light theme click returned normally; separate AX+JPEG shows Light and unchanged Complete228/292.",
+        "Standalone super+q returned normally; psPID70007 empty and exact R4 executable prefix absent."
+      ],
+      "screenshots": {
+        "native-dark-drag.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "4bc5a68030be812f87480ec45b150b225000ab9f6cab3f5829f4e8a3c9d72bb9",
+          "bytes": 469224
+        },
+        "native-dark-initial.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "fa6ae5059534b6a2bab03cbec0fea8013e7ede865841d0d0adcd8f583e60129a",
+          "bytes": 509732
+        },
+        "native-light-drag-retained.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "18a0795f364f25c257c9ed86b0432d708ad7ed956634ea8a2e240a1ad180bf29",
+          "bytes": 468288
+        },
+        "native-readonly-probe-1.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "05e9c7667b8c3b1769a4c390f79be387bb6614223315f7031acb083ce4ec76b6",
+          "bytes": 468702
+        },
+        "native-readonly-probe-2.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "6a7baa65bc4e5751ef530803bde67b4d7721404fc4672e65a103fde4bdf5864b",
+          "bytes": 468739
+        }
+      }
+    },
+    "broad_runtime_r3": {
+      "revision": "r3",
+      "source_freeze_sha256": "fce06289f5066aa5eb70abfac2dfcdbf268c8840839e180dd4cd7bb600efd1dc",
+      "recorded_at_utc": "2026-10-24T04:26:51.991548+00:00",
+      "limitations": [
+        "Atomic public drag cannot observe held-pointer lazy intermediate or inject Escape mid-drag. GUI Cancel/late-release not verified; automatic UiRuntime tests are separate evidence.",
+        "No OS VoiceOver, browser DOM separator accessibility, IME or full clipboard certification.",
+        "Adjacent Segmented/Switch smoke not completed in this Splitter run."
+      ],
+      "platform": "Native macOS",
+      "package": {
+        "revision": "r3",
+        "app": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app",
+        "bundle_id": "dev.cell.splitter.qa.20261024",
+        "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+        "source_binary_sha256": "e2a11b38ba24196898cf3e80dc335e01d13838c102e29c699ad97c987082fc95",
+        "signed_binary_sha256": "7780a8d5a3be74531fe5aff379ee84545575daa0e20c2fabb46f859da9e38b6b",
+        "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+        "source_count": 25,
+        "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+        "commands": [
+          {
+            "command": [
+              "codesign",
+              "--force",
+              "--sign",
+              "-",
+              "--identifier",
+              "dev.cell.splitter.qa.20261024",
+              "--timestamp=none",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app: replacing existing signature\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "--verify",
+              "--strict",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app: valid on disk\n/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app: satisfies its Designated Requirement\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "-d",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Executable=/Volumes/App/codex/cell-splitter-2026-10-24/verification/Splitter QA R3.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.splitter.qa.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65206 flags=0x2(adhoc) hashes=2031+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          }
+        ],
+        "created_at_utc": "2026-10-24T04:16:16.544620+00:00"
+      },
+      "processes": [
+        66852,
+        67086
+      ],
+      "normal_quit": true,
+      "exact_processes_remaining": [],
+      "observations": [
+        "Initial background screenshot only white shell; public Raise produced full Dark rendering.",
+        "Dark full screenshot stage x598..1638 = 1040 physical pixels matching 520 logical at DPR2; text and pane outlines visually legible.",
+        "Coordinate mapping uses original screenshot physical pixels; first half-scale click navigated Navigation; immediately returned Layout, no component evidence from mistaken action.",
+        "Actual TextInput replaced with Splitter R3 retained; mirror text same. Base drag 234 to 301 retains text.",
+        "Controlled physical bar drag 208 to 301 updates mirror, Start1 Resize2 Complete1 Cancel0.",
+        "Drag clamp left80/right440; reverse left440/right80. After 3 drags Start3 Resize6 Complete3 Cancel0.",
+        "Host50/50 sets260/260; disabling adds no user counts. Real disabled drag unchanged. Restore+Reset returns208/312 unchanged counts.",
+        "Pointer click to focus then Right yields218/302 (10px); Home then End yields440/80; Tab focuses mirror. Final controlled count Start7 Resize9 Complete7 Cancel0.",
+        "Timeout/reconnect unknown interval changed counts7/9/7/0 to9/112/9/0; no attribution to human and no acceptance credit. Sample main thread waiting AppKit nextEvent/mach_msg CPU0.0; one explicit js_reset restored CUA.",
+        "Same package first process after reset: button collapse0/restore301, Return collapse; text retained across Light/Dark.",
+        "First process matrix: vertical90 to136; fixed adjacent bars180/140 unchanged; three first156 to211 and second208 to190; nested outer182 to231 inner100 to140; lazy208 to276 Complete276/244; Dark lazy276 to241 Complete241/279.",
+        "Normal super+q66852 then ps empty. Reopened same signedSHA as PID67086 with fresh208/312 and counters0.",
+        "Fresh actual text R3 fresh retained; base234 to284; Return collapse and button restore284, Light text retained.",
+        "Fresh controlled208 to258, peer258, Start1 Resize1 Complete1 Cancel0. Host50/50 then disable actual drag and restore yields260/260 and same1/1/1/0.",
+        "Fresh matrix vertical90 to126; three156/208 to201/163; nested182/100 to221/130; lazy208 to261 Complete261/259. Dark retained sizes. Normal super+q67086 then ps empty."
+      ],
+      "screenshots": {
+        "native-dark-initial.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 121701,
+          "sha256": "2112ea9e2ceb0f135b8a04f85cf295cb09eb1a7bbc309cb80080a652b95f4f0a"
+        },
+        "native-dark-matrix-after.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 444919,
+          "sha256": "bcf46c1b49d54afd13467290f8c98cd39a2e6c74b67535265362bf8a7aedbb90"
+        },
+        "native-dark-raised.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 507023,
+          "sha256": "956fbf89bdf9e6edf3397911348d63aa32754e4ce167c3c2f1efa8b1940a2411"
+        },
+        "native-fresh-dark-matrix.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 447703,
+          "sha256": "82b98739bf98838652e1173ccb7bfb817f27b171634781f098615f1b83c7ec12"
+        },
+        "native-fresh-light-retained.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 499063,
+          "sha256": "da26ab77856b0f75f663ec5ea8af959c4368f0a1bad16142ec6ad2b96241276c"
+        },
+        "native-light-matrix.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 449177,
+          "sha256": "be4917823c563a6752df125e2cff09853ad216f7d11d4415c48a7ea5223db5a1"
+        },
+        "native-light-retained.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 496240,
+          "sha256": "bda6d56b50796a7f4eb9a8b91b108a37e4adc866ba961d80026fb2847fb6eff7"
+        }
+      }
+    }
+  },
+  "web": {
+    "package": {
+      "revision": "r4",
+      "dist": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-r4",
+      "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+      "source_freeze_sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+      "files": {
+        "index.html": {
+          "bytes": 1553,
+          "sha256": "4f4854b3f5955fac50e01055bb53cb530ccd4ce84e8fbbbb14506e322ddc7bc5"
+        },
+        "ui_showcase-df26c5eef65b0c60.js": {
+          "bytes": 156470,
+          "sha256": "321e0e7a524146a39c93b2331c326e53256c48255f277caa7cc39acc33819a2f"
+        },
+        "ui_showcase-df26c5eef65b0c60_bg.wasm": {
+          "bytes": 28322116,
+          "sha256": "2d540d9e290d5a66195252791df1d8456f614cb08e79fa9387977623ea762fa0"
+        }
+      },
+      "recorded_at_utc": "2026-10-24T04:37:42.033336+00:00"
+    },
+    "runtime": {
+      "revision": "r4",
+      "acceptance_scope": "Accepted R3 broad evidence + R4 guard-core tests, final build and differential runtime only",
+      "source_freeze_sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+      "recorded_at_utc": "2026-10-24T04:47:27.466013+00:00",
+      "limitations": [
+        "R3 broad matrix retained separately; R4 does not repeat it.",
+        "Earlier R4 interrupted input intervals remain unknown and excluded, with no attribution to user, other session or product.",
+        "Atomic public drag cannot inspect held-pointer intermediate or Escape mid-drag; no additional AX/VoiceOver/IME claim."
+      ],
+      "platform": "Chrome Web Canvas",
+      "package": {
+        "revision": "r4",
+        "dist": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-r4",
+        "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+        "source_freeze_sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+        "files": {
+          "index.html": {
+            "bytes": 1553,
+            "sha256": "4f4854b3f5955fac50e01055bb53cb530ccd4ce84e8fbbbb14506e322ddc7bc5"
+          },
+          "ui_showcase-df26c5eef65b0c60.js": {
+            "bytes": 156470,
+            "sha256": "321e0e7a524146a39c93b2331c326e53256c48255f277caa7cc39acc33819a2f"
+          },
+          "ui_showcase-df26c5eef65b0c60_bg.wasm": {
+            "bytes": 28322116,
+            "sha256": "2d540d9e290d5a66195252791df1d8456f614cb08e79fa9387977623ea762fa0"
+          }
+        },
+        "recorded_at_utc": "2026-10-24T04:37:42.033336+00:00"
+      },
+      "url": "http://127.0.0.1:18764/?backend=webgpu",
+      "backend_evidence": "Explicit webgpu query and successful render; no separate adapter console capture",
+      "tab_id": "1849948929",
+      "normal_tab_close": true,
+      "tab_absent_after_close": true,
+      "server_session": 90015,
+      "server_exit_code": 0,
+      "observations": [
+        "Fresh own127.0.0.1:18764 server serves exactweb-r4; GETindex/JS/wasm200. Public EUI Components then Layout navigation. Canvas AX onlyimage.",
+        "Dark screenshot complete520px stage and Chinese/English builtin font; initial controlled208/312 counters0.",
+        "One standalone public controlled bar drag479,560 to499,560; separate screenshot shows228/292 and peer same boundary, Start1 Resize8 Complete1 Cancel0.",
+        "Standalone Host50/50 click; separate screenshot260/260 and peer equal, counters remain1/8/1/0. Existing retained input/mirror text unchanged.",
+        "Standalone Light click; separate screenshot same260/260, counters1/8/1/0 and existing input/mirror text. No new text input attempted.",
+        "Own tab publicly closed and inventory absence saved. Own serverCtrlC exits0."
+      ],
+      "screenshots": {
+        "web-dark-drag.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "2161f47209d4404783f04b4b9e01684bfcfed1e459cbccebc529f8673275ebba",
+          "bytes": 104274
+        },
+        "web-dark-host-silent.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "37e5de6545ded122c2a842fbdc0d2ea0e1dd3793ce6367c1d6525bb1510347c5",
+          "bytes": 104360
+        },
+        "web-dark-initial.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "e9937bf74e87dcf852bfa6261965043440d4e0bf098a268638cba4eacb21bf05",
+          "bytes": 104614
+        },
+        "web-light-retained.jpg": {
+          "mime_type": "image/jpeg",
+          "sha256": "62908b6548baeb5768dbd4081ba641d22e0b04987da64eeee829358d5bb0b1db",
+          "bytes": 111569
+        }
+      }
+    },
+    "broad_runtime_r3": {
+      "revision": "r3",
+      "source_freeze_sha256": "fce06289f5066aa5eb70abfac2dfcdbf268c8840839e180dd4cd7bb600efd1dc",
+      "recorded_at_utc": "2026-10-24T04:26:51.991548+00:00",
+      "limitations": [
+        "Atomic public drag cannot observe held-pointer lazy intermediate or inject Escape mid-drag. GUI Cancel/late-release not verified; automatic UiRuntime tests are separate evidence.",
+        "No OS VoiceOver, browser DOM separator accessibility, IME or full clipboard certification.",
+        "Adjacent Segmented/Switch smoke not completed in this Splitter run."
+      ],
+      "platform": "Chrome Web Canvas",
+      "url": "http://127.0.0.1:18763/?backend=webgpu&page=layout",
+      "backend_evidence": "Explicit webgpu query; successful render. No separate adapter console capture.",
+      "package": {
+        "revision": "r3",
+        "dist": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-r3",
+        "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+        "source_freeze_sha256": "fce06289f5066aa5eb70abfac2dfcdbf268c8840839e180dd4cd7bb600efd1dc",
+        "files": {
+          "index.html": {
+            "bytes": 1553,
+            "sha256": "28bda4ecceac7e77d98c34525ea52e766f6883514a46ec143808e7ae67f2a409"
+          },
+          "ui_showcase-f4076fe0aee00b39.js": {
+            "bytes": 156470,
+            "sha256": "321e0e7a524146a39c93b2331c326e53256c48255f277caa7cc39acc33819a2f"
+          },
+          "ui_showcase-f4076fe0aee00b39_bg.wasm": {
+            "bytes": 28321637,
+            "sha256": "addd8f6b09221821e7a8f2817500b08413b267c92602801d8b474b5952559bd1"
+          }
+        },
+        "recorded_at_utc": "2026-10-24T04:17:46.699962+00:00"
+      },
+      "tab_id": "1849948925",
+      "normal_tab_close": true,
+      "tab_absent_after_close": true,
+      "server_session": 29852,
+      "server_exit_code": 0,
+      "observations": [
+        "First query page=layout was ignored by app route; used visible EUI Components accordion then Layout navigation.",
+        "Canvas AX tree only one image; all component interactions actual screenshot coordinates. Stage x271..790 about520px, no 400px compression; builtin SimSun fallback rendered Chinese and English.",
+        "Input first typeText produced R only; actual paste then visibly R3 Web retained in editable content and mirror. This is editing evidence, not sequential typing certification.",
+        "Base bar234 to289; controlled208 to289 and peer follows, Start1 Resize8 Complete1 Cancel0.",
+        "Controlled actual left clamp80/440 observed, Start2 Resize14 Complete2 Cancel0. Reverse drag then Host50/50+disable gives260/260 Start3 Resize20 Complete3 Cancel0; disabled actual drag unchanged.",
+        "Restore+Reset+bar click+Right/Home/End/Tab ends440/80 with focus outline at peer and Start7 Resize23 Complete7 Cancel0. Individual keyboard intermediate sizes not separately captured.",
+        "Base pointer focus+Return hides input, right mirror R3 Web retained and Widget::Collapsed. Visible restore button then Light recovers text and same bar/controlled sizes.",
+        "Vertical bar visibly y152 to190, fixed neighbors unchanged; three bars427 to480 and635 to670; nested outer453 to500 and inner718 to755, visible bounds agree.",
+        "Lazy actual drag479 to560 yields Complete289/231; disabled sample bar remains531. Light and Dark retain completion/bounds.",
+        "Own tab close confirmed absent in inventory; server CtrlC exits0. GET index/JS/wasm200; favicon404 unrelated."
+      ],
+      "screenshots": {
+        "web-dark-disabled.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 102855,
+          "sha256": "688024eddb910426bf31178af04687f0c9a49f1a40e47099769b00423ecfff73"
+        },
+        "web-dark-drag.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 102542,
+          "sha256": "04bbc0e7b5597ff9ba1f11ca4a03db6e96606d6b59cecbacb7127f2cad087f18"
+        },
+        "web-dark-initial.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 105297,
+          "sha256": "366183bfea1fc21a1feb50c2084924a604f78996cbd340219c24415e40abb91e"
+        },
+        "web-dark-layout-open.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 104614,
+          "sha256": "e9937bf74e87dcf852bfa6261965043440d4e0bf098a268638cba4eacb21bf05"
+        },
+        "web-dark-layout.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 106448,
+          "sha256": "f154401615c2f46935814da549a3b421b88be8ce498bc5ce6b1659b30bc76269"
+        },
+        "web-dark-lazy-after.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 91537,
+          "sha256": "fb516f96fd9ca1d551edcb47a3460bf38151b3cd3bf9ad2b327b997621d8a31f"
+        },
+        "web-light-lazy-after.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 99386,
+          "sha256": "0dcb765cd4f37c85c7a0ae25c15ae432701a9ff84c634e78b9ade088ec9b3ace"
+        },
+        "web-light-matrix-after.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 97485,
+          "sha256": "364edcceddbaa69d118c966cade7d1d58fad27e3fcf809a86b78d4727c5ee2f3"
+        },
+        "web-light-retained.jpg": {
+          "mime_type": "image/jpeg",
+          "bytes": 110788,
+          "sha256": "b1e4444ab2dae82eb8ffa083c77e916342f5485e947f890bf006f668438a9566"
+        }
+      }
+    }
+  },
+  "static_checks": {
+    "revision": "r4",
+    "recorded_at_utc": "2026-10-24T04:48:54.756167+00:00",
+    "source_freeze": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+    "source_freeze_sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f",
+    "before": {
+      "source_count": 25,
+      "mismatches": {},
+      "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb"
+    },
+    "after": {
+      "source_count": 25,
+      "mismatches": {},
+      "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb"
+    },
+    "commands": [
+      {
+        "command": [
+          "python3",
+          "scripts/check_docs.py"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-docs-r4.log",
+        "log_sha256": "ea705740a3682e3556d6743493f2bc811e24f2c906693b6750a699963d73a2b9",
+        "output": "Documentation checks passed (897 Markdown files).\n"
+      },
+      {
+        "command": [
+          "python3",
+          "scripts/workspace_dependencies.py",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-dependencies-r4.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "output": ""
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-diff-r4.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "output": ""
+      }
+    ],
+    "markdown_count": 897
+  },
+  "artifact_directory": "/Volumes/App/codex/cell-splitter-2026-10-24",
+  "artifacts": {
+    "reference/reference-basic.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference-basic.jpg",
+      "sha256": "cfc0ce2da90360db7e452d11ae3a30509078cbf8bbcc7ff69a76a68914d91dd2"
+    },
+    "reference/reference-collapsed-start.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference-collapsed-start.jpg",
+      "sha256": "48a56f166dc883efff7259a3bde5f038f97ed4a85be92d005960b8f7edbed9fa"
+    },
+    "reference/reference-controlled-disabled-reset.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference-controlled-disabled-reset.jpg",
+      "sha256": "09da71da0e13c4bae96f94fb004706b7114b996069056b55570f39389043adbe"
+    },
+    "reference/reference-double-reset.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference-double-reset.jpg",
+      "sha256": "9e65b461ceeb6be1ae34cd956d8e6e0f6d9b2a84c4072629644e2ec6e1e9c21a"
+    },
+    "reference/reference-interactions.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference-interactions.json",
+      "sha256": "ffd78779636d641dafe520188a580226f29a4173f931e3d8daebaed81a50c864"
+    },
+    "reference/reference.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/reference.md",
+      "sha256": "ce2b6e3c8adf98468700065deda9d6076c39e594833003e73bb4019cea783df2"
+    },
+    "reference/source/manifest.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/reference/source/manifest.json",
+      "sha256": "1f6c0ee41125c587d2bc69c597eee1f07aef489b9bffb8369c957a1b0c06a709"
+    },
+    "audit/core-review-r1-binding.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/core-review-r1-binding.json",
+      "sha256": "73246dd671cd71b6da3b94e1421abea6b5c4dc32c286851ebb99f645503bcaa1"
+    },
+    "audit/core-review-r1.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/core-review-r1.md",
+      "sha256": "25064b6b26f9cb9e223e1e917bbbed8b25891740fd1788f73a80dfc717383597"
+    },
+    "audit/pipeline-baseline.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/pipeline-baseline.json",
+      "sha256": "41438925ba843a6dd0d1aea2c4d34a940e61f0a4385182ba90d773d94f76abdf"
+    },
+    "audit/pipeline-baseline.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/pipeline-baseline.md",
+      "sha256": "8b3f0eaea10ce949d0b52f393c7c0fae5142d9cb30dfbd0143b6ff9aaa8cf70a"
+    },
+    "audit/showcase-core-review-r1.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/showcase-core-review-r1.json",
+      "sha256": "d22c5691f940c27d31ddc95266c9b00e03bf70afac99b3d8d885b6058f17e66e"
+    },
+    "audit/showcase-core-review-r1.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/audit/showcase-core-review-r1.md",
+      "sha256": "f751fc6f98209cf2e912eb5f6fa4180964d78990b5936df6ee6960531b1a0ec5"
+    },
+    "core/source-freeze-r1.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r1.json",
+      "sha256": "979b1b16c106b451b0aba6a0ee6c7dced5f0c1c5ef8df7c6badc831cd1f53293"
+    },
+    "core/source-freeze-r2.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r2.json",
+      "sha256": "0a31577eaebaf6a89eeeb11d2ff7af090c87546b269c2b6f7d3b0a801402d794"
+    },
+    "core/source-freeze-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r3.json",
+      "sha256": "fce06289f5066aa5eb70abfac2dfcdbf268c8840839e180dd4cd7bb600efd1dc"
+    },
+    "core/source-freeze-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/core/source-freeze-r4.json",
+      "sha256": "6de9861b5696db8aca664cd56980be164e0492a8da203b0d78a6934522d7a80f"
+    },
+    "integration/freeze-r1.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/freeze-r1.json",
+      "sha256": "aa166c39dc1b53a65c70887e8cbc782204e23a04f605e31a190727ca7fb117f3"
+    },
+    "integration/implementation-r1.diff": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/implementation-r1.diff",
+      "sha256": "fe1d4e6a2eadf6c5e456f30ee0d65b576719a7467291d11cee6dc624b586cfb6"
+    },
+    "integration/implementation-r1.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/implementation-r1.md",
+      "sha256": "78b873334d0462dd1ee599d80f54cf12bcc3e3868bfd386795f9dfa1d2e7bd03"
+    },
+    "integration/theme-empty-fix-r3-before.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/theme-empty-fix-r3-before.json",
+      "sha256": "88ae90eeb14d96b899d6c04803990aacc0c9196499e2c2ac8031097141bd9ac7"
+    },
+    "integration/theme-empty-fix-r3.diff": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/theme-empty-fix-r3.diff",
+      "sha256": "dba28606a056ce55500fab530f097c0d5604ad5fe8581de1efb8ae865a718080"
+    },
+    "integration/theme-empty-fix-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/integration/theme-empty-fix-r3.json",
+      "sha256": "402dde606318d69aacd16ab7453d921f39a0d704c2ad8ff06e580ccd14ef89c2"
+    },
+    "showcase/baseline.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/showcase/baseline.md",
+      "sha256": "2063c72e659d6274be16c02809ee6007b12736805641746a352f3b953837f8db"
+    },
+    "showcase/freeze-r1.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/showcase/freeze-r1.json",
+      "sha256": "d15b45f9990177b6e77ec0a40d9f184b36b1d98af7bbf8886cfae8879a9d4880"
+    },
+    "showcase/freeze-r2.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/showcase/freeze-r2.json",
+      "sha256": "41187d4028f8ee7ff331f34dbdcf02b7fdcfcba96ced871a94bc6cc118f85299"
+    },
+    "showcase/implementation-r1.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/showcase/implementation-r1.md",
+      "sha256": "46a229b3a0e88c3716563adb7e38ba80d08ed585a6203a38b38b49d354e606ae"
+    },
+    "showcase/implementation-r2.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/showcase/implementation-r2.md",
+      "sha256": "21f60bbbf30a26b74eebaca83ecd2fbe221fea0b8ce445e83075e7f0cb23db5c"
+    },
+    "verification/eui-lib-r1-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/eui-lib-r1-receipt.json",
+      "sha256": "c092d091aad2ec732b98a7320c6ac5f824dcc34984820f4c0963d5355e4202bd"
+    },
+    "verification/final-receipt-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/final-receipt-r3.json",
+      "sha256": "766276f873014d9bb0bf5505384dfa6eb4584b33046f3330fd633c9a5d026f92"
+    },
+    "verification/final-receipt-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/final-receipt-r4.json",
+      "sha256": "a63c0de0e63b6b9d807c0a811eead68d2e99bb2501c0b44ced4c0c51924fed19"
+    },
+    "verification/fmt-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/fmt-r3-receipt.json",
+      "sha256": "212f69d88db3b390d72778726d8f269094bf8a5ed42d039e05a42415ba88cb04"
+    },
+    "verification/fmt-r4-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/fmt-r4-receipt.json",
+      "sha256": "c0292b4edcf5116f3f63d26d267f278b0cf6a88a6712d87ee16f46e822f9c82c"
+    },
+    "verification/handoff-r2.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/handoff-r2.json",
+      "sha256": "5fe994d9d854c18a87eb4c09ad1d4ba808aa48563fa4c2a1f616897859e3f20d"
+    },
+    "verification/handoff-r2.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/handoff-r2.md",
+      "sha256": "d56581b1fea9e58c96629e3aff6eb1236e6efe46fbaab627b685d6ba50a5ac7d"
+    },
+    "verification/logs/eui-lib-r1.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/eui-lib-r1.log",
+      "sha256": "4e5ef39703788721ec1bb6ec3b359215ac80ab79fb5908fe597a7caa1cde7782"
+    },
+    "verification/logs/fmt-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/fmt-r3.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/fmt-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/fmt-r4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/native-build-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/native-build-r3.log",
+      "sha256": "c1993408ae9401fb5cfc9cb64f96c5511e855c371ed56fff5497d833a028e593"
+    },
+    "verification/logs/native-build-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/native-build-r4.log",
+      "sha256": "539dd1e43ac6b8756994b5f979cccc46532709065702f4de822699dc74df0548"
+    },
+    "verification/logs/six-package-native-r2.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/six-package-native-r2.log",
+      "sha256": "20d9185f25d8f62583c87db53a664f05527f2cda9a253aa1e38187da549c9368"
+    },
+    "verification/logs/six-package-wasm-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/six-package-wasm-r3.log",
+      "sha256": "9905d811a5f254ca649136728638fe7e37aec4586ed7da5e68e143e7e23194b8"
+    },
+    "verification/logs/splitter-core-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/splitter-core-r4.log",
+      "sha256": "75f5c3df07282e32b8b1917fb3450009fe9eaf2bd9e65380010b5f7632d797dd"
+    },
+    "verification/logs/static-dependencies-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-dependencies-r3.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-dependencies-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-dependencies-r4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-diff-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-diff-r3.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-diff-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-diff-r4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-docs-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-docs-r3.log",
+      "sha256": "ea705740a3682e3556d6743493f2bc811e24f2c906693b6750a699963d73a2b9"
+    },
+    "verification/logs/static-docs-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/static-docs-r4.log",
+      "sha256": "ea705740a3682e3556d6743493f2bc811e24f2c906693b6750a699963d73a2b9"
+    },
+    "verification/logs/trunk-build-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/trunk-build-r3.log",
+      "sha256": "33b671eba06a030c95fb48487e19d1508322e8443019650be1e79d58239329dc"
+    },
+    "verification/logs/trunk-build-r4.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/trunk-build-r4.log",
+      "sha256": "8814ed1d1a9e489e54210ceb55fbc00a837c57e8a015aa1ccf306cc1286f1cbc"
+    },
+    "verification/logs/two-package-native-r3.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/logs/two-package-native-r3.log",
+      "sha256": "5b9a9afb12d5cf2b4a9c5bad94bd1b84e610f3341e9da9c433c66fa1f7f357c7"
+    },
+    "verification/native-build-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-build-r3-receipt.json",
+      "sha256": "24ca8fa541e70ebe403573c7e99a1202f115fb5f87c8a7deda8c93ec6e70771f"
+    },
+    "verification/native-build-r4-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-build-r4-receipt.json",
+      "sha256": "7ef17f191760d6a74936ed5a54093e0a2833dda63eec4dad5f3cc726cd4d94b5"
+    },
+    "verification/native-package-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-package-r3.json",
+      "sha256": "a00084c112a3140395d8f8770b3211a7fe46b69ec2710af7a5564f5a75a21f96"
+    },
+    "verification/native-package-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-package-r4.json",
+      "sha256": "49481d7efb679c4b53e3b538e0eab305daa4c2ce4a132798a65bc50fa5a9b2f1"
+    },
+    "verification/native-r3-timeout/cua-errors.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r3-timeout/cua-errors.txt",
+      "sha256": "4efae5d379ccd28a18e57ab8dfe07440e16a36a07e00093a0314577b183278d0"
+    },
+    "verification/native-r3-timeout/process.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r3-timeout/process.txt",
+      "sha256": "39a35e13d87124451edf63903c3d657130a61d3774bcbb88a38b486918ef8156"
+    },
+    "verification/native-r3-timeout/sample-command.log": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r3-timeout/sample-command.log",
+      "sha256": "79e48063614342002d0172562098063965290ab868e8ede98f6e013b1ab6f67c"
+    },
+    "verification/native-r3-timeout/sample.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r3-timeout/sample.txt",
+      "sha256": "28f4577b766336441078e86aad715062ca8bbb6bcaefad4b96a55123ede722ff"
+    },
+    "verification/native-r4-drag-ax.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r4-drag-ax.txt",
+      "sha256": "a670e13af5b511e91c9d0afed1afbe411cc38b8cc01211aa3681d9d36c467c89"
+    },
+    "verification/native-r4-light-ax.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-r4-light-ax.txt",
+      "sha256": "1194ace9fd9e44fd6d6851a15de64b61223d1cc2309516d838a3cda95cb76064"
+    },
+    "verification/native-readonly-probe-1-ax.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-readonly-probe-1-ax.txt",
+      "sha256": "dc0479b6f3da9393ee2390a919df64030733daa54a56572c3e3c1bfd4ad011bf"
+    },
+    "verification/native-readonly-probe-2-ax.txt": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-readonly-probe-2-ax.txt",
+      "sha256": "dc0479b6f3da9393ee2390a919df64030733daa54a56572c3e3c1bfd4ad011bf"
+    },
+    "verification/native-runtime-r3-partial.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r3-partial.json",
+      "sha256": "4041bc225d3b1f050aff251b0a8c37ccbf8cba9560d4097662946f714e8aa969"
+    },
+    "verification/native-runtime-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r3.json",
+      "sha256": "a7b061a1a5faad32d08c1ebd58ffa63556f8893d574caea571d2521ac4a1b311"
+    },
+    "verification/native-runtime-r3.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r3.md",
+      "sha256": "80e460ffaaafe5aa52b453c867b3a0a7367df862a77b3d2c2c999745c3a96094"
+    },
+    "verification/native-runtime-r4-partial.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r4-partial.json",
+      "sha256": "b45be3d938d463895e2cc0c271078af957780c8c53ed56f4058327b23fcc6e58"
+    },
+    "verification/native-runtime-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r4.json",
+      "sha256": "56a5dba0eefd98d34ff8ad0d0454a7189d50adce4eb73898bea7defdff61ddf9"
+    },
+    "verification/native-runtime-r4.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/native-runtime-r4.md",
+      "sha256": "0015a5f4e80842339a0acb1c2d999aa2b1d096b74573b9c3ca69e928cc9670b1"
+    },
+    "verification/preflight.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/preflight.json",
+      "sha256": "9c160a35d7a9b9c6be2f8bec698801abcd2e842c802ee1ec078e47c25afb3e6f"
+    },
+    "verification/readonly-quiet-probe-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/readonly-quiet-probe-r4.json",
+      "sha256": "4d48b132c2aaedbff2eeebfc8604f23135f0ca314bdedd6a88f93b72b21ba0cd"
+    },
+    "verification/screenshots-r3/native-dark-initial.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-dark-initial.jpg",
+      "sha256": "2112ea9e2ceb0f135b8a04f85cf295cb09eb1a7bbc309cb80080a652b95f4f0a"
+    },
+    "verification/screenshots-r3/native-dark-matrix-after.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-dark-matrix-after.jpg",
+      "sha256": "bcf46c1b49d54afd13467290f8c98cd39a2e6c74b67535265362bf8a7aedbb90"
+    },
+    "verification/screenshots-r3/native-dark-raised.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-dark-raised.jpg",
+      "sha256": "956fbf89bdf9e6edf3397911348d63aa32754e4ce167c3c2f1efa8b1940a2411"
+    },
+    "verification/screenshots-r3/native-fresh-dark-matrix.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-fresh-dark-matrix.jpg",
+      "sha256": "82b98739bf98838652e1173ccb7bfb817f27b171634781f098615f1b83c7ec12"
+    },
+    "verification/screenshots-r3/native-fresh-light-retained.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-fresh-light-retained.jpg",
+      "sha256": "da26ab77856b0f75f663ec5ea8af959c4368f0a1bad16142ec6ad2b96241276c"
+    },
+    "verification/screenshots-r3/native-light-matrix.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-light-matrix.jpg",
+      "sha256": "be4917823c563a6752df125e2cff09853ad216f7d11d4415c48a7ea5223db5a1"
+    },
+    "verification/screenshots-r3/native-light-retained.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/native-light-retained.jpg",
+      "sha256": "bda6d56b50796a7f4eb9a8b91b108a37e4adc866ba961d80026fb2847fb6eff7"
+    },
+    "verification/screenshots-r3/web-dark-disabled.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-disabled.jpg",
+      "sha256": "688024eddb910426bf31178af04687f0c9a49f1a40e47099769b00423ecfff73"
+    },
+    "verification/screenshots-r3/web-dark-drag.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-drag.jpg",
+      "sha256": "04bbc0e7b5597ff9ba1f11ca4a03db6e96606d6b59cecbacb7127f2cad087f18"
+    },
+    "verification/screenshots-r3/web-dark-initial.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-initial.jpg",
+      "sha256": "366183bfea1fc21a1feb50c2084924a604f78996cbd340219c24415e40abb91e"
+    },
+    "verification/screenshots-r3/web-dark-layout-open.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-layout-open.jpg",
+      "sha256": "e9937bf74e87dcf852bfa6261965043440d4e0bf098a268638cba4eacb21bf05"
+    },
+    "verification/screenshots-r3/web-dark-layout.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-layout.jpg",
+      "sha256": "f154401615c2f46935814da549a3b421b88be8ce498bc5ce6b1659b30bc76269"
+    },
+    "verification/screenshots-r3/web-dark-lazy-after.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-dark-lazy-after.jpg",
+      "sha256": "fb516f96fd9ca1d551edcb47a3460bf38151b3cd3bf9ad2b327b997621d8a31f"
+    },
+    "verification/screenshots-r3/web-light-lazy-after.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-light-lazy-after.jpg",
+      "sha256": "0dcb765cd4f37c85c7a0ae25c15ae432701a9ff84c634e78b9ade088ec9b3ace"
+    },
+    "verification/screenshots-r3/web-light-matrix-after.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-light-matrix-after.jpg",
+      "sha256": "364edcceddbaa69d118c966cade7d1d58fad27e3fcf809a86b78d4727c5ee2f3"
+    },
+    "verification/screenshots-r3/web-light-retained.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r3/web-light-retained.jpg",
+      "sha256": "b1e4444ab2dae82eb8ffa083c77e916342f5485e947f890bf006f668438a9566"
+    },
+    "verification/screenshots-r4/native-dark-drag.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/native-dark-drag.jpg",
+      "sha256": "4bc5a68030be812f87480ec45b150b225000ab9f6cab3f5829f4e8a3c9d72bb9"
+    },
+    "verification/screenshots-r4/native-dark-initial.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/native-dark-initial.jpg",
+      "sha256": "fa6ae5059534b6a2bab03cbec0fea8013e7ede865841d0d0adcd8f583e60129a"
+    },
+    "verification/screenshots-r4/native-light-drag-retained.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/native-light-drag-retained.jpg",
+      "sha256": "18a0795f364f25c257c9ed86b0432d708ad7ed956634ea8a2e240a1ad180bf29"
+    },
+    "verification/screenshots-r4/native-readonly-probe-1.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/native-readonly-probe-1.jpg",
+      "sha256": "05e9c7667b8c3b1769a4c390f79be387bb6614223315f7031acb083ce4ec76b6"
+    },
+    "verification/screenshots-r4/native-readonly-probe-2.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/native-readonly-probe-2.jpg",
+      "sha256": "6a7baa65bc4e5751ef530803bde67b4d7721404fc4672e65a103fde4bdf5864b"
+    },
+    "verification/screenshots-r4/web-dark-drag.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/web-dark-drag.jpg",
+      "sha256": "2161f47209d4404783f04b4b9e01684bfcfed1e459cbccebc529f8673275ebba"
+    },
+    "verification/screenshots-r4/web-dark-host-silent.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/web-dark-host-silent.jpg",
+      "sha256": "37e5de6545ded122c2a842fbdc0d2ea0e1dd3793ce6367c1d6525bb1510347c5"
+    },
+    "verification/screenshots-r4/web-dark-initial.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/web-dark-initial.jpg",
+      "sha256": "e9937bf74e87dcf852bfa6261965043440d4e0bf098a268638cba4eacb21bf05"
+    },
+    "verification/screenshots-r4/web-light-retained.jpg": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/screenshots-r4/web-light-retained.jpg",
+      "sha256": "62908b6548baeb5768dbd4081ba641d22e0b04987da64eeee829358d5bb0b1db"
+    },
+    "verification/six-package-native-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/six-package-native-r2-receipt.json",
+      "sha256": "4f9509d470c6bbd0530203e664b05a845aef79c0bca995c2e6505fe2aca2ad79"
+    },
+    "verification/six-package-native-r2-summary.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/six-package-native-r2-summary.json",
+      "sha256": "c7f28d7d8bf7237b03a7f00ebbcbba675b983f1f95b7b0e020431983c36ffa03"
+    },
+    "verification/six-package-wasm-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/six-package-wasm-r3-receipt.json",
+      "sha256": "807488519d057870a64af53faba58f72c4160aed4fe97a7d39875d1c9f4b9eb3"
+    },
+    "verification/splitter-core-r4-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/splitter-core-r4-receipt.json",
+      "sha256": "6ae7ed1a32432ca041f71871e781e93ef9abb7d1a8e148702569cf30b49d7935"
+    },
+    "verification/static-checks-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/static-checks-r3.json",
+      "sha256": "1768e89598b1b30ac4dc60b2e517ec38cf0fff2abe3b1b033c6f07ebfeb4961a"
+    },
+    "verification/static-checks-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/static-checks-r4.json",
+      "sha256": "e8f462c22373e6bc1f40fcad2ff11c34e89579bbc8e8268f962f02cd845ad9ba"
+    },
+    "verification/static-closeout-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/static-closeout-r3.json",
+      "sha256": "aa8e7f2eb31658dbb3d188b2850016589cedc25d931ad12654b31e458b69dde4"
+    },
+    "verification/static-closeout-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/static-closeout-r4.json",
+      "sha256": "85d956b958138bec4ddf788daae333f1e0b5a0ef3f455e2963b4552dd2750682"
+    },
+    "verification/trunk-build-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/trunk-build-r3-receipt.json",
+      "sha256": "54d00240c44663fb3bdc34fad8f5fcda9ec1123e5e58c472fd073aaa4e0f6d6b"
+    },
+    "verification/trunk-build-r4-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/trunk-build-r4-receipt.json",
+      "sha256": "d75cf3cf1a11581f012520e7fa24c72a6588f2be1e71dfd43403a6ab15703754"
+    },
+    "verification/two-package-native-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/two-package-native-r3-receipt.json",
+      "sha256": "2b639ff6ad025e3ce098a5e059c7f51088d3dfad19a38cd53ce945bc9984b164"
+    },
+    "verification/two-package-native-r3-summary.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/two-package-native-r3-summary.json",
+      "sha256": "89cace98b232fc5303b9b03cb17713885075a44d69e54dec1f09aab8827c2479"
+    },
+    "verification/verification-report-r3.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/verification-report-r3.md",
+      "sha256": "b1ff3e5d45aa73e5fa83aba1e54880b8d5aad1a475c5973a3740ff56ed05ff34"
+    },
+    "verification/web-package-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-package-r3.json",
+      "sha256": "06ded3a39738238fb8f55a890e94f22a7c22045b6dcb8364815501c486277f4a"
+    },
+    "verification/web-package-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-package-r4.json",
+      "sha256": "922c1aacbab79708df433d48db7e71fba84b2764f3a227c2239cff2eb7f8cf13"
+    },
+    "verification/web-r4-tab-cleanup.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-r4-tab-cleanup.json",
+      "sha256": "8d2430617772a9740d7095bad56a1eb4c0e9f62c61dfcfeaa032c04510a1c5f9"
+    },
+    "verification/web-runtime-r3.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-runtime-r3.json",
+      "sha256": "c24f3f9f3578c5d70f09fbe56b693ffe118522fd53ce6eaa6742fade0ac3852f"
+    },
+    "verification/web-runtime-r3.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-runtime-r3.md",
+      "sha256": "778e59d15a3f7b4ba7e18015c4b8f0ee33e96822871611622d644b2da9143a93"
+    },
+    "verification/web-runtime-r4.json": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-runtime-r4.json",
+      "sha256": "29f70fdf33fb5efdcabda6e8a3b6e7b4132e0e1416396871bb439c03fa13d5bb"
+    },
+    "verification/web-runtime-r4.md": {
+      "path": "/Volumes/App/codex/cell-splitter-2026-10-24/verification/web-runtime-r4.md",
+      "sha256": "7eb7669e950333e47b95969e6720a318dc77ffc306d1cf174b50101b280d5aeb"
+    }
+  },
+  "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb"
+}

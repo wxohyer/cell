@@ -131,6 +131,8 @@ Label { font-family: system-ui, sans-serif; }
 .layout-content { padding: 14; spacing: 10; background: token(color.elevated); border-color: none; }
 .mini-layout { padding: 8; spacing: 8; background: token(color.field); border-color: token(color.border); }
 .layout-cell { color: token(color.text); background: token(color.elevated); border-color: token(color.border); border-width: 1; font-size: 10; padding: 8 12; min-width: 54; min-height: 30; }
+.splitter-demo-pane { padding: 10; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 4; }
+.splitter-demo-input { height: 32; padding: 6 8; background: token(color.field); color: token(color.text); placeholder-color: token(color.muted); border-color: token(color.border); focus-border-color: token(color.accent); font-size: 12; corner-radius: 5; }
 .mini-grid { padding: 8; spacing: 6 6; }
 .mini-canvas { padding: 8; content-size: 420 120; zoom: 1; }
 .retainer-frame { padding: 12; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; }

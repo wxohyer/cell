@@ -2,7 +2,6 @@
 //! No author writes or Widget setters live here. Preparation/proofs are outside sample windows.
 use super::*;
 use crate::read_scale_benchmark::{self as bench, BATCH, Config, Fixture, Report, Sample};
-use cell_perf::allocation::AllocationWindow;
 use cell_project::{ProjectSessionHandle, ProjectSessionLifecycleStatus};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -47,6 +46,11 @@ pub(super) struct Driver {
     dpr: Option<f64>,
     failure_context: Option<Value>,
     completed_pending: Option<crate::authoring_diagnostics::CompletedAllocationObservation>,
+    #[cfg(feature = "allocation-diagnostics")]
+    completed_stack_details: Option<crate::allocation_diagnostics::StackDetails>,
+    #[cfg(feature = "allocation-diagnostics")]
+    stack_drain_started: Option<Instant>,
+    completed_endpoint_focus: Option<bool>,
     waiting_for_focus_status: bool,
     pending_updates_focused: bool,
     pending_updates_observed: u64,
@@ -64,6 +68,11 @@ impl Default for Driver {
             dpr: None,
             failure_context: None,
             completed_pending: None,
+            #[cfg(feature = "allocation-diagnostics")]
+            completed_stack_details: None,
+            #[cfg(feature = "allocation-diagnostics")]
+            stack_drain_started: None,
+            completed_endpoint_focus: None,
             waiting_for_focus_status: false,
             pending_updates_focused: true,
             pending_updates_observed: 0,
@@ -72,6 +81,11 @@ impl Default for Driver {
 }
 impl Driver {
     pub(super) fn from_environment() -> Self {
+        #[cfg(feature = "allocation-diagnostics")]
+        if let Err(error) = crate::allocation_diagnostics::configure_platform() {
+            eprintln!("allocation diagnostics configuration rejected: {error}");
+            return Self::default();
+        }
         let created: Created = Arc::new(Mutex::new(None));
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -205,6 +219,14 @@ impl Driver {
             report.invalid_samples.push(
                 json!({"error":error,"attempt":self.failure_context,"aborted_allocation":raw,"pending_focus_observation":{"all_observed_pending_updates":self.pending_updates_focused,"observed_pending_updates":self.pending_updates_observed}}),
             );
+        }
+        #[cfg(feature = "allocation-diagnostics")]
+        if let Some(report) = self.report.as_mut() {
+            if let Some(details) = self.completed_stack_details.as_ref() {
+                report
+                    .invalid_samples
+                    .push(json!({"drained_stack_details":details}));
+            }
         }
         let text=json!({"schema_id":bench::REPORT_SCHEMA,"schema_version":1,"complete":false,"error":error,"aborted_allocation":raw,"partial_report":self.report}).to_string();
         #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +460,15 @@ impl Driver {
                 );
                 self.pending_updates_focused = true;
                 self.pending_updates_observed = 0;
-                let window = AllocationWindow::start().map_err(|_| "allocation window busy")?;
+                self.completed_endpoint_focus = None;
+                #[cfg(feature = "allocation-diagnostics")]
+                {
+                    self.completed_stack_details = None;
+                    self.stack_drain_started = None;
+                }
+                let formal_index = (self.sequence >= self.config().warmup && !self.after_save_warm)
+                    .then(|| self.report.as_ref().unwrap().samples.len());
+                let window = bench::start_window(formal_index)?;
                 crate::authoring_diagnostics::arm_next_allocation_observation(
                     self.fixture().project,
                     self.fixture().asset,
@@ -450,6 +480,10 @@ impl Driver {
                 )
                 .map_err(|_| "allocation scope arm busy")?;
                 let started = Instant::now();
+                #[cfg(feature = "allocation-diagnostics")]
+                let _inspector_prepare = crate::allocation_diagnostics::stage(
+                    crate::allocation_diagnostics::INSPECTOR_PREPARE,
+                );
                 if !app.author_views.submit_inspector_field(
                     lease,
                     "widget.text",
@@ -468,9 +502,12 @@ impl Driver {
                 revision,
                 started,
             } => {
-                let endpoint_focus = app.declarative.runtime().scene().is_window_focused();
-                self.pending_updates_focused &= endpoint_focus;
-                self.pending_updates_observed = self.pending_updates_observed.saturating_add(1);
+                let observed_focus = app.declarative.runtime().scene().is_window_focused();
+                let endpoint_focus = self.completed_endpoint_focus.unwrap_or(observed_focus);
+                if self.completed_pending.is_none() {
+                    self.pending_updates_focused &= observed_focus;
+                    self.pending_updates_observed = self.pending_updates_observed.saturating_add(1);
+                }
                 // This one-slot take is allocation-free. All report/counter/JSON work waits
                 // until the exact real UI endpoint has frozen the allocator window.
                 let Some(completed) = self
@@ -491,10 +528,36 @@ impl Driver {
                     };
                     return Ok(());
                 };
+                self.completed_endpoint_focus = Some(endpoint_focus);
+                #[cfg(feature = "allocation-diagnostics")]
+                if crate::allocation_diagnostics::stacks_pending() {
+                    let drain_started = *self.stack_drain_started.get_or_insert_with(Instant::now);
+                    if drain_started.elapsed().as_secs() >= 30 {
+                        self.completed_stack_details =
+                            crate::allocation_diagnostics::details(&completed.allocation);
+                        self.failure_context = Some(
+                            json!({"sequence":self.sequence,"trace":completed.trace,"allocation":completed.allocation,"wall_ms":completed.wall_ms,"work_before":completed.work_before,"work_after":completed.work_after,"stack_drain_watchdog_seconds":30,"callbacks_still_inflight":true,"raw_scope":"partial snapshot after watchdog; incomplete, no new diagnostic windows; original author result stays owned by normal app"}),
+                        );
+                        return Err("stack callback drain watchdog expired; retained frozen Completed plus partial raw, normal app continues original author work".into());
+                    }
+                    self.completed_pending = Some(completed);
+                    self.stage = Stage::Waiting {
+                        before,
+                        revision,
+                        started,
+                    };
+                    return Ok(());
+                }
+                #[cfg(feature = "allocation-diagnostics")]
+                if self.completed_stack_details.is_none() {
+                    self.completed_stack_details =
+                        crate::allocation_diagnostics::details(&completed.allocation);
+                }
                 self.failure_context = Some(
                     json!({"sequence":self.sequence,"before":before,"document_revision":revision,"target":self.fixture().target,"trace":completed.trace,"allocation":completed.allocation,"wall_ms":completed.wall_ms,"work_before":completed.work_before,"work_after":completed.work_after,"invalid_reason":completed.invalid_reason,"foreground_focus":{"at_dispatch":true,"all_observed_pending_updates":self.pending_updates_focused,"at_endpoint_consumption":endpoint_focus,"observed_pending_updates":self.pending_updates_observed}}),
                 );
                 if !completed.allocation.accounting_complete
+                    || !bench::diagnostic_snapshot_complete(&completed.allocation)
                     || !completed.wall_ms.is_finite()
                     || completed.invalid_reason.is_some()
                 {
@@ -595,6 +658,8 @@ impl Driver {
                         history: source.history_state().map_err(|e| e.to_string())?,
                         lifecycle_before: before,
                         lifecycle_after: after,
+                        #[cfg(feature = "allocation-diagnostics")]
+                        stack_details: self.completed_stack_details.take(),
                         foreground_focus: Some(bench::ForegroundFocusEvidence {
                             at_dispatch: true,
                             all_observed_pending_updates: self.pending_updates_focused,

@@ -434,6 +434,27 @@ def python_named_wire_producer_matches(source, producer, variable, identity_fiel
             and type(constants[0].value) is str and constants[0].value == identity)
 
 
+def python_named_wire_producers_match(source, row):
+    """Validate each explicit producer of one family, without discovering other formats."""
+    primary = {'function': row.get('producer_function'), 'variable': row.get('producer_variable')}
+    additional = row.get('additional_python_producers', [])
+    if not isinstance(additional, list):
+        return False
+    producers = [primary, *additional]
+    pairs = []
+    for producer in producers:
+        if not isinstance(producer, dict) or set(producer) != {'function', 'variable'}:
+            return False
+        pair = (producer['function'], producer['variable'])
+        if not all(isinstance(value, str) and value for value in pair) or pair in pairs:
+            return False
+        pairs.append(pair)
+        if not python_named_wire_producer_matches(source, *pair, row.get('identity_field'),
+                                                 row['schema_id'], row['version_field'], row['schema_version']):
+            return False
+    return True
+
+
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
@@ -497,9 +518,7 @@ def check(root=ROOT, registry_path=REGISTRY):
                     require(typ is None and row.get('identity_mode') == 'wire_field'
                             and row.get('identity_field') is not None,
                             f'{key}: named Python producer requires explicit wire identity')
-                    require(python_named_wire_producer_matches(source, row.get('producer_function'),
-                            row.get('producer_variable'), row.get('identity_field'), key,
-                            row['version_field'], version),
+                    require(python_named_wire_producers_match(source, row),
                             f'{key}: actual named Python identity/version producer missing')
                 else:
                     require(typ is None and row.get('identity_mode') == 'fixed_role',
@@ -742,6 +761,21 @@ def python_producer_self_test():
         if actual != expected:
             raise AssertionError(f'Python named wire producer check failed: {label}')
     print(f'Python named wire producer checks passed: {len(named_cases)} exact AST/scope cases; no data-flow claim.')
+
+    row = dict(producer_function='producer', producer_variable='result', identity_field='schema_id',
+               schema_id='cell.qa.test', version_field='schema_version', schema_version=1,
+               additional_python_producers=[dict(function='alternate', variable='result')])
+    multi = good + "def alternate():\n    result = dict(schema_id=SCHEMA, schema_version=1)\n"
+    assert python_named_wire_producers_match(multi, row)
+    for bad in [dict(function='missing', variable='result'),
+                dict(function='producer', variable='result'),
+                dict(function='alternate', variable='result', ignored=True)]:
+        candidate = dict(row, additional_python_producers=[bad])
+        assert not python_named_wire_producers_match(multi, candidate)
+    assert not python_named_wire_producers_match(multi.replace('schema_version=1)', 'schema_version=2)'), row)
+    assert not python_named_wire_producers_match(multi, dict(row, additional_python_producers='alternate'))
+    print('Python multiple named producer checks passed: 6 exact-family/duplicate/shape cases.')
+
 
 
 

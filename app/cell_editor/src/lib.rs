@@ -12,6 +12,8 @@ use blueprint_editor_frontend::blueprint_messages;
 use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
 use blueprint_editor_frontend::blueprint_surface;
+#[cfg(feature = "allocation-diagnostics")]
+mod allocation_diagnostics;
 pub mod application_run;
 mod application_run_authorization_retry;
 mod application_run_control;

@@ -575,6 +575,9 @@ impl UiObservations {
         }
     }
     fn publish(&self) {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _observer_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::OBSERVER_RUST);
         if let Some(binding) = binding_for_epoch(self.capture_epoch) {
             if let Ok(mut snapshot) = binding.observer.lock() {
                 *snapshot = UiObserverSnapshot {
@@ -593,6 +596,9 @@ impl UiObservations {
         }
     }
     pub fn received(&mut self, trace: Option<Trace>) {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _observer_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::OBSERVER_RUST);
         self.sync_epoch();
         if let Some(trace) = trace
             .filter(|trace| trace.capture_epoch == self.capture_epoch && self.capture_epoch != 0)
@@ -622,6 +628,9 @@ impl UiObservations {
         stage: Stage,
         controller: &crate::project_controller::ProjectController,
     ) -> Vec<ProjectPerformanceSpan> {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _observer_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::OBSERVER_RUST);
         self.pending
             .iter()
             .chain(&self.installed)

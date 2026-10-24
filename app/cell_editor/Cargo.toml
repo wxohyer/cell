@@ -7,6 +7,7 @@ default-run = "cell_editor_desktop"
 [features]
 allocation-observation = ["dep:cell_perf", "cell_perf/allocation-observation"]
 read-scale-benchmark = ["allocation-observation", "memory-authoring-test"]
+allocation-diagnostics = ["read-scale-benchmark", "cell_perf/allocation-diagnostics"]
 default = ["memory-first-authoring", "pathtrace"]
 memory-first-authoring = ["memory-authoring-test"]
 pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]

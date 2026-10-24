@@ -15,6 +15,7 @@ import subprocess
 import time
 
 ROOT = Path('/Volumes/App/codex/cell-read-amplification-2026-10-24')
+HOTSPOT_ROOT = Path('/Volumes/App/codex/cell-ui-allocation-hotspots-2026-10-24')
 CONFIG = 'cell.qa.read-scale.config'
 REPORT = 'cell.qa.read-scale.report'
 PLAN = 'cell.qa.read-scale.plan'
@@ -69,6 +70,26 @@ def plan(args):
     print(destination / 'plan.json')
 
 
+def hotspot_plan(args):
+    destination = HOTSPOT_ROOT / args.name
+    if destination.exists():
+        raise ValueError('diagnostic destination already exists; retain old evidence')
+    entries = []
+    for platform in ('native','web'):
+        for round_number in (1,2):
+            scales = (32,1024) if round_number==1 else (1024,32)
+            for nodes in scales:
+                run_id=f'{platform}-{args.mode}-r{round_number}-B-n{nodes}'
+                folder=destination/platform/run_id
+                config_path=folder/'config.json'; output_path=folder/'report.json'
+                config=dict(schema_id=CONFIG,schema_version=1,run_id=run_id,path='B',round=round_number,nodes=nodes,project_name='Read Scale',project_path=str(folder/'ReadScale.cell') if platform=='native' else None,output_path=str(output_path),samples=100,warmup=20,visual_hold_ms=args.visual_hold_ms)
+                write_json(config_path,config)
+                entries.append(dict(platform=platform,config=str(config_path),report=str(output_path),run_id=run_id,screenshot_initial=str(output_path)+'.initial.png',screenshot_final=str(output_path)+'.final.png',diagnostic_mode=args.mode,diagnostic_seed=args.seed+round_number,stack_probability_denominator=args.denominator,selected_commands=[0,49,99],web_query=dict(allocation_mode=args.mode,allocation_stack_seed=str(args.seed+round_number),allocation_stack_denominator=str(args.denominator),allocation_stack_commands='0,49,99')))
+    result=dict(schema_id=PLAN,schema_version=1,entries=entries,path_order='B diagnostics only; Native/Web separately',scale_order='32 then1024,1024 then32',policy='unchanged100/20/25batch actual-focus formal Command and normal autosave/recovery; stacks only indices0,49,99',scope='exact synchronous phase Rust allocation; later Preview geometry remains OtherUi until real stacks justify refinement',screenshot_policy='actual initial/final screenshots outside allocation windows',diagnostic_mode=args.mode)
+    write_json(destination/'plan.json',result)
+    print(destination/'plan.json')
+
+
 def native_one(args):
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text())
@@ -81,6 +102,11 @@ def native_one(args):
     log_path = output.parent / 'process.log'
     with log_path.open('wb') as log:
         env = dict(os.environ)
+        if args.diagnostic_mode:
+            env['CELL_UI_ALLOCATION_MODE']=args.diagnostic_mode
+            env['CELL_UI_ALLOCATION_STACK_DENOMINATOR']=str(args.denominator)
+            env['CELL_UI_ALLOCATION_STACK_SEED']=str(args.seed)
+            env['CELL_UI_ALLOCATION_STACK_COMMANDS']='0,49,99'
         if config['path'] == 'B':
             env['CELL_READ_SCALE_GUI_CONFIG'] = str(config_path)
             argv = [str(binary)]
@@ -147,6 +173,28 @@ def annotate(report):
             focus=sample.get('foreground_focus',{})
             if not all(focus.get(key) is True for key in ('at_dispatch','all_observed_pending_updates','at_endpoint_consumption')) or focus.get('observed_pending_updates',0)<1:
                 raise ValueError('actual foreground focus evidence missing or lost during sample')
+        diagnostics=sample['allocation'].get('diagnostics')
+        if report.get('diagnostic') and not diagnostics:
+            raise ValueError('diagnostic report lacks exact per-sample phase counters')
+        if diagnostics:
+            if diagnostics.get('complete') is not True or (diagnostics.get('stack') or {}).get('detail_complete',True) is not True:
+                raise ValueError('phase/stack detail invalid or inflight at endpoint')
+            phases=diagnostics['phases']
+            for key,total in sample['allocation']['counters'].items():
+                if sum(phase['exclusive'][key] for phase in phases)!=total:
+                    raise ValueError('exclusive phase counters do not close to exact process total')
+        details=sample.get('stack_details')
+        if diagnostics and diagnostics.get('stack'):
+            if not details or not all(details.get(key) is True for key in ('identity_matches','callbacks_drained','retained_count_matches_endpoint')):
+                raise ValueError('real stack details epoch/drain/retained identity does not match sample')
+            if details.get('snapshot_capture_id')!=sample['allocation']['capture_id']:
+                raise ValueError('stack details snapshot capture identity differs')
+            for raw in details.get('raw',[]):
+                ticket=raw['ticket']
+                if ticket['capture_id']!=sample['allocation']['capture_id'] or ticket['correlation']!=details['correlation']:
+                    raise ValueError('late stack ticket belongs to a different capture')
+                if raw.get('js_slot') is None and raw.get('frame_count',0)<=0:
+                    raise ValueError('empty Native real stack was retained')
         command = sample['command_id']
         if command in command_ids:
             raise ValueError('CID was reused')
@@ -177,6 +225,30 @@ def annotate(report):
     return result
 
 
+
+def validate_diagnostic_plan(manifest, entry, report):
+    manifest_mode=manifest.get('diagnostic_mode')
+    entry_mode=entry.get('diagnostic_mode')
+    if manifest_mode is None and entry_mode is None:
+        return  # The original R3 non-diagnostic plan remains valid.
+    if manifest_mode is not None and entry_mode is not None and manifest_mode!=entry_mode:
+        raise ValueError('diagnostic entry mode differs from manifest')
+    expected_mode=entry_mode if entry_mode is not None else manifest_mode
+    if expected_mode not in ('phases','stacks'):
+        raise ValueError('diagnostic plan mode invalid')
+    actual=report.get('diagnostic')
+    if not isinstance(actual,dict):
+        raise ValueError('explicit diagnostic plan requires actual report diagnostic provenance')
+    expected={'mode':expected_mode}
+    for planned,observed in (('diagnostic_seed','seed'),('stack_probability_denominator','probability_denominator'),('selected_commands','selected_formal_commands')):
+        if planned not in entry and planned not in manifest:
+            raise ValueError(f'diagnostic plan lacks explicit {planned}')
+        expected[observed]=entry[planned] if planned in entry else manifest[planned]
+    for field,value in expected.items():
+        if actual.get(field)!=value:
+            raise ValueError(f'actual diagnostic {field} differs from the planned experiment')
+
+
 def aggregate(args):
     manifest = json.loads(Path(args.plan).read_text())
     if manifest.get('schema_id') != PLAN:
@@ -193,6 +265,7 @@ def aggregate(args):
         report = json.loads(path.read_text())
         if report.get('schema_id') != REPORT or report.get('schema_version') != 1:
             raise ValueError(f'report schema differs: {path}')
+        validate_diagnostic_plan(manifest,entry,report)
         annotated = annotate(report)
         config = report['config']
         condition = (entry['platform'], config['path'], config['round'])
@@ -219,17 +292,32 @@ def aggregate(args):
             visual_complete = all(Path(entry[key]).is_file() for key in ('screenshot_initial','screenshot_final'))
         values = [item['raw']['wall_ms'] for item in annotated]
         results.append(dict(run_id=config['run_id'], platform=entry['platform'], path=config['path'], round=config['round'], nodes=config['nodes'],
-                            n=len(values), method='nearest_rank', p50_ms=rank(values,.5), p95_ms=rank(values,.95), maximum_ms=max(values),
+                            n=len(values), method='nearest_rank', p50_ms=rank(values,.5) if report.get('diagnostic',{}).get('mode')!='stacks' else None, p95_ms=rank(values,.95) if report.get('diagnostic',{}).get('mode')!='stacks' else None, maximum_ms=max(values),
                             polluted_samples=sum(item['polluted'] for item in annotated), visual_evidence_present=visual_complete,
-                            fixture=report['fixture'], samples=annotated, raw_report=str(path)))
+                            fixture=report['fixture'], samples=annotated, diagnostic=report.get('diagnostic'), raw_report=str(path)))
+    phase_means=[]
+    for run in results:
+        if not run.get('diagnostic'): continue
+        phase_rows=run['samples'][0]['raw']['allocation']['diagnostics']['phases']
+        means=[]
+        for phase in phase_rows:
+            phase_id=phase['phase']
+            means.append(dict(phase=phase_id,exclusive={key:sum(item['raw']['allocation']['diagnostics']['phases'][phase_id]['exclusive'][key] for item in run['samples'])/len(run['samples']) for key in phase['exclusive']}))
+        phase_means.append(dict(platform=run['platform'],round=run['round'],nodes=run['nodes'],run_id=run['run_id'],means=means))
+    deltas=[]
+    for platform in {run['platform'] for run in phase_means}:
+        for round_number in (1,2):
+            by_n={run['nodes']:run for run in phase_means if run['platform']==platform and run['round']==round_number}
+            if 32 not in by_n or 1024 not in by_n:continue
+            deltas.append(dict(platform=platform,round=round_number,method='exclusive mean delta; additive, no sum of stage medians',phases=[dict(phase=large['phase'],exclusive_mean_delta={key:large['exclusive'][key]-small['exclusive'][key] for key in large['exclusive']}) for small,large in zip(by_n[32]['means'],by_n[1024]['means'])]))
     summary = dict(schema_id=SUMMARY, schema_version=1, plan=str(Path(args.plan).resolve()),
                    complete=not missing and len(results)==len(entries) and all(r['visual_evidence_present'] for r in results),
-                   measurement_complete=not missing and len(results)==len(entries), missing=missing, runs=results,
+                   measurement_complete=not missing and len(results)==len(entries), missing=missing, runs=results, phase_means=phase_means, phase_mean_deltas=deltas,
                    query_counts='not_measured', scope=manifest['scope'],
                    visual_limit='Screenshot file presence requires independent visual review; structural and file checks do not certify pixels',
                    attribution='B includes standard field validation/lowering, normal Inspector/selection/preview and diagnostics. Do not subtract B-A as a pure query cost.')
     output = Path(args.output) if args.output else Path(args.plan).parent / f'summary-{args.platform}.json'
-    if not output.resolve().is_relative_to(ROOT):
+    if not any(output.resolve().is_relative_to(root) for root in (ROOT,HOTSPOT_ROOT)):
         raise ValueError('summary output must remain in task artifact root')
     write_json(output, summary)
     print(output)
@@ -241,10 +329,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command',required=True)
     p = commands.add_parser('plan'); p.add_argument('--name',required=True); p.add_argument('--visual-hold-ms',type=int,default=15000); p.set_defaults(function=plan)
-    p = commands.add_parser('native-one'); p.add_argument('--config',required=True); p.add_argument('--binary',required=True); p.add_argument('--timeout',type=int,default=600); p.set_defaults(function=native_one)
+    p = commands.add_parser('native-one'); p.add_argument('--config',required=True); p.add_argument('--binary',required=True); p.add_argument('--timeout',type=int,default=600); p.add_argument('--diagnostic-mode',choices=['phases','stacks']); p.add_argument('--denominator',type=int,default=2048); p.add_argument('--seed',type=int,default=20261024); p.set_defaults(function=native_one)
+    p = commands.add_parser('hotspot-plan'); p.add_argument('--name',required=True); p.add_argument('--mode',choices=['phases','stacks'],default='phases'); p.add_argument('--visual-hold-ms',type=int,default=15000); p.add_argument('--denominator',type=int,default=2048); p.add_argument('--seed',type=int,default=20261024); p.set_defaults(function=hotspot_plan)
     p = commands.add_parser('aggregate'); p.add_argument('--plan',required=True); p.add_argument('--platform',choices=['native','web','all'],default='all'); p.add_argument('--output'); p.set_defaults(function=aggregate)
     args=parser.parse_args()
-    if args.command=='plan' and (not args.name or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in args.name)):
+    if args.command in ('plan','hotspot-plan') and (not args.name or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in args.name)):
         parser.error('plan name must be a simple task directory label')
     args.function(args)
 

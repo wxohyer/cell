@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = []
 allocation-observation = []
+allocation-diagnostics = ["allocation-observation"]
 
 [dependencies]
 serde = { workspace = true }

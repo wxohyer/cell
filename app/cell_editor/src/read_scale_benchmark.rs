@@ -77,8 +77,12 @@ impl Config {
                     .components()
                     .any(|c| matches!(c, std::path::Component::ParentDir))
                 || !std::path::Path::new(path).is_absolute()
-                || !std::path::Path::new(path)
-                    .starts_with("/Volumes/App/codex/cell-read-amplification-2026-10-24")
+                || ![
+                    "/Volumes/App/codex/cell-read-amplification-2026-10-24",
+                    "/Volumes/App/codex/cell-ui-allocation-hotspots-2026-10-24",
+                ]
+                .iter()
+                .any(|root| std::path::Path::new(path).starts_with(root))
             {
                 return Err("benchmark output must stay in the task artifact directory".into());
             }
@@ -385,6 +389,9 @@ pub(crate) struct Sample {
     pub lifecycle_after: ProjectSessionLifecycleStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub foreground_focus: Option<ForegroundFocusEvidence>,
+    #[cfg(feature = "allocation-diagnostics")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack_details: Option<crate::allocation_diagnostics::StackDetails>,
 }
 #[derive(Serialize)]
 pub(crate) struct Report {
@@ -403,10 +410,15 @@ pub(crate) struct Report {
     pub complete: bool,
     pub limitations: Vec<String>,
     pub invalid_samples: Vec<Value>,
+    #[cfg(feature = "allocation-diagnostics")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<crate::allocation_diagnostics::Provenance>,
 }
 impl Report {
     pub(crate) fn new(config: Config, fixture: Fixture, cold: Value) -> Self {
         Self {
+        #[cfg(feature="allocation-diagnostics")]
+        diagnostic:crate::allocation_diagnostics::provenance(),
         schema_id:REPORT_SCHEMA,schema_version:1,
         platform:if cfg!(target_arch="wasm32"){"web_chrome_rust_allocator"}else{"native_rust_allocator"},
         scope:if config.path=="A"{"constructed_envelope_to_accept_receipt_core_prepare_included_no_window_widget"}else{"submit_inspector_field_including_field_validation_lowering_to_ui_update_complete_existing_diagnostics_included"},
@@ -447,6 +459,8 @@ impl Report {
                     && s.wall_ms.is_finite()
                     && s.wall_ms >= 0.
                     && s.allocation.accounting_complete
+                    && diagnostic_snapshot_complete(&s.allocation)
+                    && sample_stack_details_complete(s)
                     && s.root.is_some()
                     && s.to.session == s.from.session
                     && s.to.seq == s.from.seq + 1
@@ -472,6 +486,10 @@ impl Report {
             let n = times.len();
             json!({"n":n,"method":"nearest_rank","p50_ms":times[(n+1)/2-1],"p95_ms":times[(95*n).div_ceil(100)-1],"max_ms":times[n-1]})
         };
+        #[cfg(feature = "allocation-diagnostics")]
+        if crate::allocation_diagnostics::stack_mode() {
+            self.quantiles = Value::Null;
+        }
         self.complete = valid;
     }
 }
@@ -521,6 +539,8 @@ async fn maintain_a(
 
 /// A: real product provider and adapter in a host with no UI construction.
 pub async fn run_command(config: Config) -> Result<String, String> {
+    #[cfg(feature = "allocation-diagnostics")]
+    crate::allocation_diagnostics::configure_platform()?;
     config.validate()?;
     if config.path != "A" {
         return Err("Command runner requires path A".into());
@@ -591,7 +611,11 @@ pub async fn run_command(config: Config) -> Result<String, String> {
             cell_project::diagnostics::ProjectPerformanceStage::UiCommandDispatch,
             Some(command_id),
         ));
-        let window = AllocationWindow::start().map_err(|_| "allocation window busy")?;
+        let window = start_window(if measured {
+            Some(report.samples.len())
+        } else {
+            None
+        })?;
         let started = Instant::now();
         let accepted = session
             .accept_session_edit_receipt(
@@ -610,10 +634,28 @@ pub async fn run_command(config: Config) -> Result<String, String> {
             cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume,
             Some(command_id),
         ));
+        #[cfg(feature = "allocation-diagnostics")]
+        let stack_drain_timed_out = {
+            let drain_started = Instant::now();
+            while crate::allocation_diagnostics::stacks_pending()
+                && drain_started.elapsed().as_secs() < 30
+            {
+                pause().await;
+            }
+            crate::allocation_diagnostics::stacks_pending()
+        };
+        #[cfg(feature = "allocation-diagnostics")]
+        let mut stack_details = crate::allocation_diagnostics::details(&allocation);
         let accepted = match accepted {
             Ok(receipt) => receipt,
             Err(error) => {
                 report.invalid_samples.push(json!({"sequence":sequence,"command_id":command_id,"before":before,"wall_ms":wall_ms,"allocation":allocation,"work_before":work_before,"work_after":work_after,"error":error.to_string()}));
+                #[cfg(feature = "allocation-diagnostics")]
+                if let Some(details) = stack_details.take() {
+                    report
+                        .invalid_samples
+                        .push(json!({"drained_stack_details":details}));
+                }
                 crate::authoring_diagnostics::stop_capture(&capture);
                 report
                     .batches
@@ -624,6 +666,43 @@ pub async fn run_command(config: Config) -> Result<String, String> {
         };
         // Consume a conclusive Accepted even if a sample is invalid; never replay the write.
         recovery.accepted_receipt(accepted.project, session.clone(), &accepted);
+        #[cfg(feature = "allocation-diagnostics")]
+        if stack_drain_timed_out {
+            report.invalid_samples.push(json!({"sequence":sequence,"receipt":accepted,"allocation":allocation,"wall_ms":wall_ms,"work_before":work_before,"work_after":work_after,"stack_drain_watchdog_seconds":30,"callbacks_still_inflight":true,"partial_stack_details":stack_details.take(),"error":"stack drain timed out; no further diagnostic windows; retain original Session until normal publication/recovery ACK"}));
+            crate::authoring_diagnostics::stop_capture(&capture);
+            report
+                .batches
+                .push(crate::authoring_diagnostics::capture_snapshot_value()?);
+            report.finish();
+            let partial = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = &config.output_path {
+                std::fs::write(path, &partial).map_err(|e| e.to_string())?;
+            }
+            #[cfg(target_arch = "wasm32")]
+            web_publish(&partial);
+            // This is original-source lifecycle ownership, not another stack wait or
+            // a replay of the edit. Publish an invalid diagnostic immediately, while
+            // the ordinary host still retains the accepted author state and ACKs.
+            let mut maintenance_error_recorded = false;
+            loop {
+                if let Err(error) =
+                    maintain_a(&session, &mut recovery, &mut report.maintenance).await
+                {
+                    if !maintenance_error_recorded {
+                        report.maintenance.push(json!({"kind":"post_watchdog_original_session_maintenance_error","error":error}));
+                        maintenance_error_recorded = true;
+                    }
+                }
+                if lifecycle(session.as_ref()).is_ok_and(|state| state.fully_published)
+                    && !recovery.has_pending_io()
+                {
+                    break;
+                }
+                pause().await;
+            }
+            return serde_json::to_string_pretty(&report).map_err(|e| e.to_string());
+        }
         let root = accepted
             .roots
             .iter()
@@ -637,6 +716,12 @@ pub async fn run_command(config: Config) -> Result<String, String> {
             || root.is_none()
         {
             report.invalid_samples.push(json!({"sequence":sequence,"receipt":accepted,"wall_ms":wall_ms,"allocation":allocation,"work_before":work_before,"work_after":work_after,"error":"not an exact complete accepted +1 sample"}));
+            #[cfg(feature = "allocation-diagnostics")]
+            if let Some(details) = stack_details.take() {
+                report
+                    .invalid_samples
+                    .push(json!({"drained_stack_details":details}));
+            }
             crate::authoring_diagnostics::stop_capture(&capture);
             report
                 .batches
@@ -661,6 +746,8 @@ pub async fn run_command(config: Config) -> Result<String, String> {
                 lifecycle_before: before,
                 lifecycle_after: after,
                 foreground_focus: None,
+                #[cfg(feature = "allocation-diagnostics")]
+                stack_details: stack_details.take(),
             });
         } else if sequence == 0 || after_save_warm {
             report.maintenance.push(json!({"kind":if after_save_warm{"first_command_after_save_excluded_from_warm_samples"}else{"cold_first_command_excluded_from_warm_samples"},"sequence":sequence,"command_id":command_id,"from":accepted.from,"to":accepted.to,"wall_ms":wall_ms,"allocation":allocation,"work_before":work_before,"work_after":work_after}));
@@ -811,4 +898,58 @@ pub fn start_web_command_only() -> Result<bool, wasm_bindgen::JsValue> {
         match result{Ok(report)=>web_publish(&report),Err(error)=>web_publish(&json!({"schema_id":REPORT_SCHEMA,"schema_version":1,"complete":false,"error":error}).to_string())}
     });
     Ok(true)
+}
+
+/// Keep the default R3 window and wire unchanged when runtime diagnostics are absent.
+pub(crate) fn start_window(formal_index: Option<usize>) -> Result<AllocationWindow, String> {
+    #[cfg(feature = "allocation-diagnostics")]
+    {
+        return crate::allocation_diagnostics::start_window(formal_index);
+    }
+    #[cfg(not(feature = "allocation-diagnostics"))]
+    {
+        let _ = formal_index;
+        AllocationWindow::start().map_err(|_| "allocation window busy".into())
+    }
+}
+pub(crate) fn diagnostic_snapshot_complete(snapshot: &AllocationSnapshot) -> bool {
+    #[cfg(feature = "allocation-diagnostics")]
+    {
+        snapshot.diagnostics.as_ref().is_none_or(|diagnostics| {
+            diagnostics.complete
+                && diagnostics
+                    .stack
+                    .as_ref()
+                    .is_none_or(|stack| stack.detail_complete)
+        })
+    }
+    #[cfg(not(feature = "allocation-diagnostics"))]
+    {
+        let _ = snapshot;
+        true
+    }
+}
+
+fn sample_stack_details_complete(sample: &Sample) -> bool {
+    #[cfg(feature = "allocation-diagnostics")]
+    {
+        let selected = sample
+            .allocation
+            .diagnostics
+            .as_ref()
+            .is_some_and(|diagnostics| diagnostics.stack.is_some());
+        if selected {
+            sample
+                .stack_details
+                .as_ref()
+                .is_some_and(|details| details.complete())
+        } else {
+            sample.stack_details.is_none()
+        }
+    }
+    #[cfg(not(feature = "allocation-diagnostics"))]
+    {
+        let _ = sample;
+        true
+    }
 }

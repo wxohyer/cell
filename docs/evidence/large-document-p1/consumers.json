@@ -913,9 +913,29 @@
         {
           "path": "Cargo.lock",
           "symbol": "locked benchmark dependency resolution"
+        },
+        {
+          "path": "app/cell_editor/src/allocation_diagnostics.rs",
+          "symbol": "optional synchronous phases and real-stack collector"
+        },
+        {
+          "path": "perf/src/allocation/diagnostics.rs",
+          "symbol": "exclusive stage accounting and bounded stack sampling"
+        },
+        {
+          "path": "perf/tests/allocation_diagnostics.rs",
+          "symbol": "stage accounting and stack sampler regressions"
+        },
+        {
+          "path": "app/cell_editor/src/editor_documents.rs",
+          "symbol": "synchronous preview document instrumentation"
+        },
+        {
+          "path": "app/cell_editor/src/ui/hierarchy.rs",
+          "symbol": "Hierarchy root/key/reconcile stage instrumentation"
         }
       ],
-      "review_status": "coordinator-frozen-source-static-reviewed-runtime-not-claimed",
+      "review_status": "pending-hotspot-coordinator-final-freeze-runtime-not-claimed",
       "p1_review": "Existing Provider/Session creates and upgrades isolated fixtures; A accepts formal Commands, B uses standard Inspector submission and normal UI completion. Diagnostic allocation/work captures are not author authority or a capacity extension. Final source fingerprints are recorded under read-scale-source-freeze-20261024-r3; runtime acceptance remains independent."
     }
   ],
@@ -1367,6 +1387,22 @@
     {
       "path": "Cargo.lock",
       "sha256": "189e94dfc87b7807716a76e6ca0b588a285d8e9bbbd4b59476c27df1e73da6e6"
+    },
+    {
+      "path": "app/cell_editor/src/allocation_diagnostics.rs",
+      "status": "pending-hotspot-coordinator-final-freeze"
+    },
+    {
+      "path": "perf/src/allocation/diagnostics.rs",
+      "status": "pending-hotspot-coordinator-final-freeze"
+    },
+    {
+      "path": "perf/tests/allocation_diagnostics.rs",
+      "status": "pending-hotspot-coordinator-final-freeze"
+    },
+    {
+      "path": "app/cell_editor/src/ui/hierarchy.rs",
+      "status": "pending-hotspot-coordinator-final-freeze"
     }
   ]
 }

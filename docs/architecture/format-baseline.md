@@ -230,3 +230,10 @@ Registry 同时登记 Native/Web 配置解码和结果序列化的具体调用�
 登记保留真实 schema_id wire 字段，AST 精确匹配指定函数的唯一顶层局部变量赋值、
 无位置参数或展开的 `dict(...)` 构造、确切身份字符串常量与整数版本字面量。
 它不把同一函数内生成的 Config 当作 Plan，不扫描发现任意 Python 格式，也不声称数据流证明。
+
+读取热点诊断沿用上述六类 QA 信封：`hotspot_plan.result` 与 `plan.result` 都写同一
+`cell.qa.read-scale.plan` 版本 1，登记逐项验证两个实际 Python producer 的身份和版本，
+拒绝重复、缺失和畸形 producer 声明。`allocation-diagnostics` 的阶段、采样计数、provenance
+和实际调用栈均为 Report 内可选嵌套 DTO，没有独立 schema/version header；不另造格式 family。
+旧 Config wire 不加 mode 字段，显式 mode 来自 Native 环境变量或 Web query。
+诊断大报告的限制独立于作者输入预算，实际输出边界与采样有效性由运行验收核对。

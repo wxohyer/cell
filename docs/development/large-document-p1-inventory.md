@@ -168,3 +168,10 @@ P0 历史登记，不改变作者格式或容量。新增源码项保持 `pendin
 `read-scale-qa` 覆盖最终诊断端点、controller、诊断/分配回归、Native/Web driver、
 Python plan/aggregate、精确格式 checker 与 optional 依赖声明。上述 pending 描述保留
 准备阶段的上下文，以本节冻结状态为准；格式与源码一致不替代独立编译、测试、运行和视觉门。
+
+### UI 分配热点诊断准备
+
+`read-scale-qa` 另纳入可选 App/perf allocation diagnostics、阶段与采样回归、
+Preview document 和 Hierarchy 同步测点。它们只观测原正式路径；阶段与 stack DTO
+归原 Report，`hotspot_plan` 归原 PLAN。新增来源与现有变更源等待本轮协调者最终冻结，
+不把旧读取对照冻结标签冒充本轮热点数据或源码已验收。

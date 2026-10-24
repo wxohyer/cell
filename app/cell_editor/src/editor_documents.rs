@@ -610,6 +610,10 @@ impl EditorDocuments {
                     );
                 }
                 Surface::Ui(document) => {
+                    #[cfg(feature = "allocation-diagnostics")]
+                    let _preview_phase = crate::allocation_diagnostics::stage(
+                        crate::allocation_diagnostics::PREVIEW_DOCUMENT_SYNC,
+                    );
                     let views = document.views.clone();
                     views.set_read_only(!writable || Some(key) != active_key.as_ref());
                     views.set_busy(busy);

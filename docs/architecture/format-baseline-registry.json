@@ -1621,7 +1621,10 @@
       "version_literal": 1,
       "codec_sources": [
         "app/cell_editor/src/read_scale_benchmark.rs",
-        "app/cell_editor/src/ui/read_scale_benchmark.rs"
+        "app/cell_editor/src/ui/read_scale_benchmark.rs",
+        "app/cell_editor/src/allocation_diagnostics.rs",
+        "perf/src/allocation.rs",
+        "perf/src/allocation/diagnostics.rs"
       ],
       "decode_policy": "Opt-in read-scale-benchmark QA only; diagnostic/configuration envelope, no author format, publication authority or capacity extension. Output-only diagnostic projection; not accepted as author content or execution permission.",
       "related_types": [
@@ -1659,7 +1662,13 @@
       "codec_sources": [
         "scripts/read_scale_benchmark.py"
       ],
-      "decode_policy": "QA-only actual Python dict keyword producer with exact identity constant and integer version literal; plan lists controlled isolated experiment configs, summary aggregates original reports. No author/session format, publication authority or capacity claim; no new author storage writes."
+      "decode_policy": "QA-only actual Python dict keyword producer with exact identity constant and integer version literal; plan lists controlled isolated experiment configs, summary aggregates original reports. No author/session format, publication authority or capacity claim; no new author storage writes.",
+      "additional_python_producers": [
+        {
+          "function": "hotspot_plan",
+          "variable": "result"
+        }
+      ]
     },
     {
       "schema_id": "cell.qa.read-scale.summary",
@@ -2365,12 +2374,27 @@
     {
       "owner": "scripts/read_scale_benchmark.py",
       "format": "cell.qa.read-scale.plan",
-      "policy": "Manual Python JSON producer/consumer audit; exact named local dict keyword constructor checked through AST, not Rust Serde. write_json persists diagnostic plan/summary only."
+      "policy": "Manual Python JSON producer/consumer audit; exact named local dict keyword constructor checked through AST, not Rust Serde. write_json persists diagnostic plan/summary only. Exact additional hotspot_plan.result produces the same PLAN family; modes are runner environment/query metadata, not new Config wire fields."
     },
     {
       "owner": "scripts/read_scale_benchmark.py",
       "format": "cell.qa.read-scale.summary",
       "policy": "Manual Python JSON producer/consumer audit; exact named local dict keyword constructor checked through AST, not Rust Serde. write_json persists diagnostic plan/summary only."
+    },
+    {
+      "owner": "app/cell_editor/src/allocation_diagnostics.rs",
+      "format": "cell.qa.read-scale.report",
+      "policy": "Nested opt-in allocation diagnostic Serialize DTOs, no version header or independent format family. Existing Report carries optional provenance, numeric phase snapshots and bounded real-stack details; no mode fields added to Config; Native environment/Web query choose diagnostics. No author authority or query semantics change. No free serde_json entrypoint in this owner."
+    },
+    {
+      "owner": "perf/src/allocation.rs",
+      "format": "cell.qa.read-scale.report",
+      "policy": "Nested opt-in allocation diagnostic Serialize DTOs, no version header or independent format family. Existing Report carries optional provenance, numeric phase snapshots and bounded real-stack details; no mode fields added to Config; Native environment/Web query choose diagnostics. No author authority or query semantics change. No free serde_json entrypoint in this owner."
+    },
+    {
+      "owner": "perf/src/allocation/diagnostics.rs",
+      "format": "cell.qa.read-scale.report",
+      "policy": "Nested opt-in allocation diagnostic Serialize DTOs, no version header or independent format family. Existing Report carries optional provenance, numeric phase snapshots and bounded real-stack details; no mode fields added to Config; Native environment/Web query choose diagnostics. No author authority or query semantics change. No free serde_json entrypoint in this owner."
     }
   ],
   "serialization_boundary_audit": [

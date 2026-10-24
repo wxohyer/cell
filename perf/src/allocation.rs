@@ -6,6 +6,10 @@
 //! requested Layout bytes, not allocator usable size, RSS, or physical heap bytes.
 //! Realloc records the final logical size, not an internal old/new overlap.
 use serde::Serialize;
+#[cfg(feature = "allocation-diagnostics")]
+mod diagnostics;
+#[cfg(feature = "allocation-diagnostics")]
+pub use diagnostics::*;
 use std::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
@@ -48,6 +52,9 @@ pub struct AllocationSnapshot {
     pub requested_live_peak_above_start_bytes: u64,
     /// False on any lifetime accounting underflow/overflow; never silently trusted.
     pub accounting_complete: bool,
+    #[cfg(feature = "allocation-diagnostics")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<AllocationDiagnosticsSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +71,8 @@ struct State {
     active: Option<AllocationSnapshot>,
     live: u64,
     complete: bool,
+    #[cfg(feature = "allocation-diagnostics")]
+    diagnostics: Option<diagnostics::Runtime>,
 }
 struct Shared {
     locked: AtomicBool,
@@ -78,6 +87,8 @@ static SHARED: Shared = Shared {
         active: None,
         live: 0,
         complete: true,
+        #[cfg(feature = "allocation-diagnostics")]
+        diagnostics: None,
     }),
 };
 struct Unlock;
@@ -120,6 +131,10 @@ impl AllocationWindow {
             return Self { id: 0 };
         }
         state.next += 1;
+        #[cfg(feature = "allocation-diagnostics")]
+        {
+            state.diagnostics = None;
+        }
         state.active = Some(AllocationSnapshot {
             capture_id: state.next,
             scope: "process_all_threads",
@@ -131,6 +146,8 @@ impl AllocationWindow {
             requested_live_peak_bytes: state.live,
             requested_live_peak_above_start_bytes: 0,
             accounting_complete: state.complete,
+            #[cfg(feature = "allocation-diagnostics")]
+            diagnostics: None,
         });
         Self { id: state.next }
     }
@@ -147,6 +164,25 @@ impl AllocationWindow {
                 return None;
             }
             let mut result = state.active.take()?;
+            #[cfg(feature = "allocation-diagnostics")]
+            {
+                state.diagnostics = None;
+                if let Some(diagnostics) = result.diagnostics.as_mut() {
+                    if let Some(stack) = diagnostics.stack.as_mut() {
+                        if stack.inflight != 0 {
+                            stack.detail_complete = false;
+                        }
+                    }
+                    if diagnostics
+                        .stack
+                        .as_ref()
+                        .is_some_and(|stack| stack.inflight != 0)
+                    {
+                        diagnostics.complete = false;
+                    }
+                    diagnostics.complete &= state.complete;
+                }
+            }
             result.requested_live_end_bytes = state.live;
             result.accounting_complete = state.complete;
             result.requested_live_peak_above_start_bytes = result
@@ -197,6 +233,8 @@ fn add(value: &mut u64, amount: u64, complete: &mut bool) {
     }
 }
 fn record(event: Event) {
+    #[cfg(feature = "allocation-diagnostics")]
+    let mut pending = None;
     state(|state| {
         let (increase, decrease) = match event {
             Event::Alloc {
@@ -225,53 +263,66 @@ fn record(event: Event) {
         active.requested_live_peak_bytes = active.requested_live_peak_bytes.max(state.live);
         let c = &mut active.counters;
         let valid = &mut state.complete;
-        match event {
-            Event::Alloc {
-                bytes,
-                zeroed,
-                success,
-            } => {
-                if zeroed {
-                    add(&mut c.zeroed_calls, 1, valid);
-                    add(&mut c.zeroed_requested_bytes, bytes, valid);
-                    if success {
-                        add(&mut c.zeroed_successes, 1, valid);
-                        add(&mut c.zeroed_successful_requested_bytes, bytes, valid);
-                    } else {
-                        add(&mut c.zeroed_failures, 1, valid);
-                    }
-                } else {
-                    add(&mut c.alloc_calls, 1, valid);
-                    add(&mut c.alloc_requested_bytes, bytes, valid);
-                    if success {
-                        add(&mut c.alloc_successes, 1, valid);
-                        add(&mut c.alloc_successful_requested_bytes, bytes, valid);
-                    } else {
-                        add(&mut c.alloc_failures, 1, valid);
-                    }
-                }
-            }
-            Event::Realloc { old, new, success } => {
-                add(&mut c.realloc_calls, 1, valid);
-                add(&mut c.realloc_old_requested_bytes, old, valid);
-                add(&mut c.realloc_new_requested_bytes, new, valid);
-                if success {
-                    add(&mut c.realloc_successes, 1, valid);
-                    add(&mut c.realloc_successful_old_requested_bytes, old, valid);
-                    add(&mut c.realloc_successful_new_requested_bytes, new, valid);
-                } else {
-                    add(&mut c.realloc_failures, 1, valid);
-                }
-            }
-            Event::Free { bytes } => {
-                add(&mut c.dealloc_calls, 1, valid);
-                add(&mut c.dealloc_requested_bytes, bytes, valid);
-            }
+        count_event(c, event, valid);
+        #[cfg(feature = "allocation-diagnostics")]
+        {
+            pending = diagnostics::record(state, event);
         }
     });
+    #[cfg(feature = "allocation-diagnostics")]
+    if let Some(pending) = pending {
+        diagnostics::collect(pending);
+    }
 }
-// SAFETY: every pointer/layout is forwarded unchanged to A. Recording neither
-// allocates nor calls user code, and never unwinds. Realloc failure leaves live unchanged.
+fn count_event(c: &mut AllocationCounters, event: Event, valid: &mut bool) {
+    match event {
+        Event::Alloc {
+            bytes,
+            zeroed,
+            success,
+        } => {
+            if zeroed {
+                add(&mut c.zeroed_calls, 1, valid);
+                add(&mut c.zeroed_requested_bytes, bytes, valid);
+                if success {
+                    add(&mut c.zeroed_successes, 1, valid);
+                    add(&mut c.zeroed_successful_requested_bytes, bytes, valid);
+                } else {
+                    add(&mut c.zeroed_failures, 1, valid);
+                }
+            } else {
+                add(&mut c.alloc_calls, 1, valid);
+                add(&mut c.alloc_requested_bytes, bytes, valid);
+                if success {
+                    add(&mut c.alloc_successes, 1, valid);
+                    add(&mut c.alloc_successful_requested_bytes, bytes, valid);
+                } else {
+                    add(&mut c.alloc_failures, 1, valid);
+                }
+            }
+        }
+        Event::Realloc { old, new, success } => {
+            add(&mut c.realloc_calls, 1, valid);
+            add(&mut c.realloc_old_requested_bytes, old, valid);
+            add(&mut c.realloc_new_requested_bytes, new, valid);
+            if success {
+                add(&mut c.realloc_successes, 1, valid);
+                add(&mut c.realloc_successful_old_requested_bytes, old, valid);
+                add(&mut c.realloc_successful_new_requested_bytes, new, valid);
+            } else {
+                add(&mut c.realloc_failures, 1, valid);
+            }
+        }
+        Event::Free { bytes } => {
+            add(&mut c.dealloc_calls, 1, valid);
+            add(&mut c.dealloc_requested_bytes, bytes, valid);
+        }
+    }
+}
+// SAFETY: every pointer/layout is forwarded unchanged to A. Bookkeeping never
+// allocates or unwinds. Optional user collectors run outside the lock behind an
+// abort-on-unwind guard; no collector panic can unwind through GlobalAlloc.
+// Realloc failure leaves requested-live unchanged.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for ObservedAllocator<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { self.inner.alloc(layout) };

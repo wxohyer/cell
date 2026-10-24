@@ -50,6 +50,9 @@ impl CellEditor {
         }
     }
     pub(super) fn sync_hierarchy_trees(&mut self) {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _hierarchy_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::HIERARCHY_REFRESH);
         for (index, kind) in [
             HierarchyKind::Scene,
             HierarchyKind::Ui,
@@ -86,7 +89,13 @@ impl CellEditor {
                             .project_controller
                             .ui_snapshot()
                             .and_then(|s| s.document.as_ref())
-                            .map(ui_editor_frontend::hierarchy::roots);
+                            .map(|document| {
+                                #[cfg(feature = "allocation-diagnostics")]
+                                let _roots_phase = crate::allocation_diagnostics::stage(
+                                    crate::allocation_diagnostics::HIERARCHY_ROOTS,
+                                );
+                                ui_editor_frontend::hierarchy::roots(document)
+                            });
                         selected = self
                             .project_controller
                             .ui_selected_node()
@@ -138,10 +147,20 @@ impl CellEditor {
             let writable = context.is_some()
                 && !self.project_controller.has_pending_operation()
                 && self.project_controller.can_modify_project();
-            let paste_targets = roots
-                .as_ref()
-                .map(|roots| hierarchy_keys(roots))
-                .unwrap_or_default();
+            let paste_targets = {
+                #[cfg(feature = "allocation-diagnostics")]
+                let _keys_phase = crate::allocation_diagnostics::stage(
+                    crate::allocation_diagnostics::HIERARCHY_KEYS,
+                );
+                roots
+                    .as_ref()
+                    .map(|roots| hierarchy_keys(roots))
+                    .unwrap_or_default()
+            };
+            #[cfg(feature = "allocation-diagnostics")]
+            let _reconcile_phase = crate::allocation_diagnostics::stage(
+                crate::allocation_diagnostics::HIERARCHY_RECONCILE,
+            );
             self.hierarchy_views.sync_selection(
                 self.declarative.runtime_mut().scene_mut(),
                 HierarchyFrame {

@@ -1103,6 +1103,9 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _receipt_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::RECEIPT_PROJECTION);
         let _receipt_refresh = outcome.authoring_trace.map(|trace| {
             trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiReceiptRefresh)
         });
@@ -1963,6 +1966,9 @@ impl CellEditor {
             cell_project::diagnostics::ProjectPerformanceStage::UiInspectorRefresh,
             &self.project_controller,
         );
+        #[cfg(feature = "allocation-diagnostics")]
+        let _ui_inspector_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::INSPECTOR_REFRESH);
         let ui_owner = self
             .project_controller
             .current_project_id()
@@ -1975,6 +1981,8 @@ impl CellEditor {
         self.ui_inspector_rows
             .sync(&mut self.declarative, &self.author_views, ui_owner)
             .expect("UI Inspector rows must reconcile");
+        #[cfg(feature = "allocation-diagnostics")]
+        drop(_ui_inspector_phase);
         if let Some(views) = self.editor_documents.active_blueprint_views() {
             let ids: Vec<_> = ["blueprint-hierarchy", "blueprint-inspector"]
                 .into_iter()
@@ -4152,6 +4160,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _allocation_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::UI_UPDATE);
         #[cfg(feature = "read-scale-benchmark")]
         self.advance_read_scale_benchmark(size);
         self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
@@ -4635,6 +4646,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        #[cfg(feature = "allocation-diagnostics")]
+        let _allocation_phase =
+            crate::allocation_diagnostics::stage(crate::allocation_diagnostics::PROCESS_FRAME);
         self.retire_scene_create_if_stale();
         self.retire_scene_parameter_if_stale();
         self.ui_inspector_rows
@@ -5301,6 +5315,10 @@ impl EuiApplication for CellEditor {
         }
         if ui_inspector_changed {
             changed |= self.process_author_actions();
+            #[cfg(feature = "allocation-diagnostics")]
+            let _ui_inspector_phase = crate::allocation_diagnostics::stage(
+                crate::allocation_diagnostics::INSPECTOR_REFRESH,
+            );
             let ui_owner = self
                 .project_controller
                 .current_project_id()
@@ -5313,6 +5331,8 @@ impl EuiApplication for CellEditor {
             self.ui_inspector_rows
                 .sync(&mut self.declarative, &self.author_views, ui_owner)
                 .expect("UI Inspector action rows must reconcile");
+            #[cfg(feature = "allocation-diagnostics")]
+            drop(_ui_inspector_phase);
         }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);

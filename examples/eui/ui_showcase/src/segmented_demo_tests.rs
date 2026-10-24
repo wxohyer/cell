@@ -156,6 +156,12 @@ fn segmented_demo_theme_round_trip_preserves_items_and_layout_configuration() {
             .with_widget(app.ids.density_dropdown, |widget| widget.bounds())
             .unwrap();
         segmented(&app, "theme-selector", |control| {
+            if mode == ThemeMode::Light {
+                assert_eq!(
+                    control.style().background,
+                    eui::style::color_from_srgb(245, 245, 245)
+                );
+            }
             assert_eq!(control.segments().len(), 2);
             assert!(control.is_block());
             let track = control.control_bounds();

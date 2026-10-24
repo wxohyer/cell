@@ -64,7 +64,13 @@ measure 遵守约束，arrange 保留权威 Slot；实际轨道在宽槽内保�
 保留在语义中；图标和文字共同量字，最终文本按实际字形墨迹垂直居中。
 `display_label(id)` 查询的是布局后的显示缓存，原始 label 始终保留在 SegmentItem。
 
-选中面和交互动画复用 MotionTheme，遵守 reduced motion；选值、shape 与纯颜色变化只 Paint。
+Light 默认轨道背景为精确作者 sRGB `#F5F5F5`（245/245/245），选中面使用 Surface。
+选中块从当前可见矩形直接插值到目标矩形，不沿下标绕经中间项；位置与尺寸使用 300ms、
+`cubic-bezier(0.645, 0.045, 0.355, 1)`，对应 Ant Design thumb 的 slow/easeInOut。
+进行中的重新选择从当前画面连续重定向；首次显示、结构与布局几何变化直接对齐新选中项。
+Host 设值后即使立即 render，尚未观察的新目标也会保持唤醒；首次观察不消耗此前 idle 的
+时间差。关闭 motion 或中途开启 reduced motion 都将选中块立即对齐，不影响逻辑值或事件。
+交互动画仍复用 MotionTheme 的启用／减弱策略；选值、shape 与纯颜色变化只 Paint。
 动画结束休眠，同项内稳定移动重用 mesh。自定义 `with_style` / `style_mut` 保有显式样式所有权；
 声明式从主题尺寸预设后应用覆盖，未声明的 Host 配置不会在主题刷新时丢失。
 
@@ -107,6 +113,7 @@ Rust 图标常量应以实际注册包为准；声明式示例使用正式已注
 icon-size/icon-gap、focus ring 和 divider。完整登记以 `WidgetFactoryRegistry` 为准。
 顶栏 88×32 使用紧凑 segment-padding 保住 Dark/Light 完整文字；Inspector 保留 42×26
 自定义项尺寸，在实际 28px 槽内收缩，并使用明确紧凑留白。
+内置顶栏和 Inspector 过滤器不再覆盖基础轨道背景；显式应用 background 仍可自定义。
 
 正式 UiTree 的 Data topology 校验仍拒绝此组件；不能把 Item 当作普通 UiNode 子控件，
 也没有新增 options JSON、作者历史、保存或运行值 writer。需要作者化时应另行决定可信数据项

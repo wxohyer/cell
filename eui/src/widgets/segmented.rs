@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     FontRequest, FontRole, IconRef, TextLayoutOptions,
-    motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
+    motion::{InteractionMotion, MotionTheme, SelectionPositionMotion, TransitionSpec},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -189,6 +189,8 @@ pub struct SegmentedControl {
     enabled: bool,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionPositionMotion,
+    indicator_from: Option<Rect>,
+    indicator_target: Option<Rect>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -230,6 +232,8 @@ impl SegmentedControl {
             enabled: true,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionPositionMotion::default(),
+            indicator_from: None,
+            indicator_target: None,
             theme_managed: true,
             declarative_managed: false,
             dirty: true,
@@ -261,6 +265,9 @@ impl SegmentedControl {
     }
     pub fn segments_mut(&mut self) -> &mut [SegmentItem] {
         self.retire_press();
+        self.indicator_from = None;
+        self.indicator_target = None;
+        self.selection_motion.snap_to(1.);
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.segments
@@ -283,8 +290,9 @@ impl SegmentedControl {
         }
         self.cursor = self.default_cursor();
         self.hovered = None;
-        self.selection_motion
-            .snap_to(self.selected_index().unwrap_or(0) as f32);
+        self.indicator_from = None;
+        self.indicator_target = None;
+        self.selection_motion.snap_to(1.);
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -578,19 +586,24 @@ impl SegmentedControl {
         false
     }
     fn selection_indicator_bounds(&self) -> Option<Rect> {
-        self.selected_index()?;
-        if self.segment_bounds.is_empty() {
-            return None;
-        }
-        let last = self.segment_bounds.len() - 1;
-        let pos = self.selection_motion.value().clamp(0., last as f32);
-        let a = (pos.floor() as usize).min(last);
-        let b = (a + 1).min(last);
-        let t = pos - a as f32;
+        self.target_indicator_bounds()?;
+        let (Some(from), Some(to)) = (self.indicator_from, self.indicator_target) else {
+            return self.target_indicator_bounds();
+        };
+        let t = self.selection_motion.value().clamp(0., 1.);
         Some(Rect::from_min_max(
-            lerp_vec2(self.segment_bounds[a].min, self.segment_bounds[b].min, t),
-            lerp_vec2(self.segment_bounds[a].max, self.segment_bounds[b].max, t),
+            lerp_vec2(from.min, to.min, t),
+            lerp_vec2(from.max, to.max, t),
         ))
+    }
+    fn target_indicator_bounds(&self) -> Option<Rect> {
+        self.segment_bounds.get(self.selected_index()?).copied()
+    }
+    fn snap_indicator(&mut self) {
+        let rect = self.target_indicator_bounds();
+        self.indicator_from = rect;
+        self.indicator_target = rect;
+        self.selection_motion.snap_to(1.);
     }
     fn fit_text(&self, text: &str, width: f32) -> String {
         if width <= 0. {
@@ -624,6 +637,7 @@ impl SegmentedControl {
         format!("{}{suffix}", &text[..boundaries[lo]])
     }
     fn update_geometry(&mut self) {
+        let previous_geometry = self.segment_bounds.clone();
         // The legacy mutable slice cannot enforce ID uniqueness while borrowed.
         // Reconcile before publishing new geometry or virtual item identities.
         unique_item_ids(&mut self.segments);
@@ -650,6 +664,7 @@ impl SegmentedControl {
         self.icon_bounds.clear();
         self.display_labels.clear();
         if self.segments.is_empty() {
+            self.snap_indicator();
             self.layout_dirty = false;
             return;
         }
@@ -729,6 +744,10 @@ impl SegmentedControl {
             ));
             self.display_labels.push(display);
         }
+        if previous_geometry != self.segment_bounds {
+            // Mount/resize/reorder establishes new geometry, not a selection gesture.
+            self.snap_indicator();
+        }
         self.layout_dirty = false;
     }
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
@@ -739,11 +758,34 @@ impl SegmentedControl {
             delta_seconds,
             theme,
         );
-        let selection = self.selection_motion.update(
-            self.selected_index().unwrap_or(0) as f32,
-            delta_seconds,
-            theme,
-        );
+        let before = self.selection_indicator_bounds();
+        let target = self.target_indicator_bounds();
+        if !theme.enabled
+            || theme.reduced_motion
+            || self.indicator_target.is_none()
+            || before == target
+        {
+            self.snap_indicator();
+        } else {
+            let retarget = self.indicator_target != target;
+            if retarget {
+                // Retarget from the painted rectangle, including an interrupted flight.
+                self.indicator_from = before;
+                self.indicator_target = target;
+                self.selection_motion.snap_to(0.);
+            }
+            let timing = MotionTheme {
+                selection: TransitionSpec::new(
+                    0.3,
+                    animation::Easing::Custom(0.645, 0.045, 0.355, 1.),
+                ),
+                ..theme
+            };
+            // The elapsed interval before the new selection must not consume its animation.
+            self.selection_motion
+                .update(1., if retarget { 0. } else { delta_seconds }, timing);
+        }
+        let selection = before != self.selection_indicator_bounds();
         if interaction || selection {
             self.dirty = true;
         }
@@ -1130,6 +1172,8 @@ impl Widget for SegmentedControl {
                 shadow,
             );
         }
+        let sliding = self.selection_motion.is_active()
+            || self.indicator_target != self.target_indicator_bounds();
         for (i, item) in self.segments.iter().enumerate() {
             let Some(rect) = self.segment_bounds.get(i).copied() else {
                 break;
@@ -1164,7 +1208,7 @@ impl Widget for SegmentedControl {
             } else {
                 base
             };
-            if !selected && v.fill.a() > 0 {
+            if !selected && !sliding && v.fill.a() > 0 {
                 renderer.draw_rounded_rect_aa(
                     rect,
                     self.radii(rect, true),
@@ -1269,7 +1313,9 @@ impl Widget for SegmentedControl {
         self.layout_dirty = false;
     }
     fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active() || self.selection_motion.is_active()
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || self.indicator_target != self.target_indicator_bounds()
     }
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
@@ -1440,7 +1486,11 @@ impl SegmentedStyle {
         let disabled = SegmentVisual::new(transparent, multiply_alpha(palette.muted, 0.55), None);
 
         let mut style = Self {
-            background: palette.field,
+            background: if theme.mode == crate::ThemeMode::Light {
+                crate::style::color_from_srgb(245, 245, 245)
+            } else {
+                palette.field
+            },
             border_color: None,
             border_width: 0.0,
             rounding: CornerRadii::same(theme.metrics.corner_radius),

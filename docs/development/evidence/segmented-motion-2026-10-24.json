@@ -1,0 +1,1282 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-10-24T05:43:19.110748+00:00",
+  "branch": "codex/segmented-motion",
+  "base_commit": "f1072b009f22086f86c981a63ea1f598251343e7",
+  "checkout": "/Volumes/App/worktrees/bb2b/Cell",
+  "status": "Implemented; automated intermediate geometry/timing verified; Native/Web selection endpoints and Light pixel colour verified; actual Cell intermediate motion pixels not captured",
+  "source_binding": {
+    "freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+    "sha256": "e9ded31125f3e27a9721dbb29a2200197fa01066e7dedd7d2888f1163960a354",
+    "files": {
+      "eui/docs/segmented-control.md": "a7b675b07831f466b4a99654942154d9e2325328f3a9b49d9d8d74fd7cf244ad",
+      "eui/docs/theme.md": "725f1db10f35351c0a3a3d7d474c247e8c502c027fbba2fb026af8ab3dc951e9",
+      "eui/src/declarative/builder/tests.rs": "e41147b778900392bc5adbbb969ac1e47d8f01ccb3e97ee01f637987fab40353",
+      "eui/src/widgets/inspector_composite.rs": "92d867d2bb0eb2c0967a4277b066e1cd1427198f0969eb56a0846022830e854c",
+      "eui/src/widgets/segmented.rs": "0d51adbffdcc88e54fc8c1d2dba4e17d56c83a851cd611d38e0b1e941dc5a0db",
+      "eui/src/widgets/segmented/tests.rs": "5026d53f5446866ce295a2ee6ef4eb1e5555474e521c2dbcc63f4ae1ab6611c8",
+      "eui/tests/segmented_declarative.rs": "2bd4b2352435b8bdc922b42bbae18d584274608702651fcefc4caad8c7174831",
+      "examples/eui/ui_showcase/src/segmented_demo_tests.rs": "26ddec389872150ef903d5f0b63dc6343cbc1fa18752eda73a00fbfb5c8850a8",
+      "examples/eui/ui_showcase/ui/showcase.eui.css": "d1ca4c7260bf98b770b487182d2f09d981e8677b09c7f2d64f480f33d5b74b94"
+    },
+    "count": 9,
+    "mismatches": [],
+    "changes_from_r2": [
+      "examples/eui/ui_showcase/ui/showcase.eui.css"
+    ],
+    "excluded_mutable_records": [
+      "docs/development/segmented-motion-2026-10-24.md",
+      "docs/development/evidence/segmented-motion-2026-10-24.json"
+    ]
+  },
+  "contract": {
+    "duration_seconds": 0.3,
+    "css_cubic_bezier": [
+      0.645,
+      0.045,
+      0.355,
+      1.0
+    ],
+    "geometry": "Direct current visible rectangle to final rectangle, including width/height; not piecewise via item indices",
+    "light_track_srgb": [
+      245,
+      245,
+      245
+    ],
+    "default_selected_surface": "White in default Light theme; explicit custom colours retained",
+    "lifecycle": "Pending target keeps Host/render awake; first retarget ignores pre-change idle delta; interruption continuous; mid reduced/disabled snap; mount/layout rebases",
+    "value_contract": "Selection remains immediate with unchanged Number/StableId action; motion frames emit no selection actions and request no layout",
+    "internal_callers": "Header, Inspector and old mixed demo inherit default track; external explicit Rust/CSS backgrounds remain owned"
+  },
+  "reference": {
+    "url": "https://ant.design/components/segmented-cn/",
+    "version": "6.6.7",
+    "evidence": "Actual official horizontal/vertical intermediate DOM rectangles, computed transition and sRGB245; versioned6.6.7 style source",
+    "not_claimed": "Ant rapid reversal/resize not observed"
+  },
+  "automatic": {
+    "package_counts": {
+      "eui": {
+        "passed": 1226,
+        "failed": 0,
+        "ignored": 9
+      },
+      "ui_showcase": {
+        "passed": 79,
+        "failed": 0,
+        "ignored": 1
+      },
+      "eui_components": {
+        "passed": 337,
+        "failed": 0,
+        "ignored": 0
+      },
+      "widgets": {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "segmented_core_tests_passed": 27,
+    "new_core_tests": 6,
+    "new_inspector_tests": 1,
+    "gates": {
+      "eui-showcase-r1": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "eui",
+          "-p",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 101,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/eui-showcase-r1.log",
+        "log_sha256": "efc29a6249bc3eafc4d62a9f49c1a3876e4a93acf202f4ba10eda9989470a501",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r1.json",
+          "count": 5,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r1.json",
+          "count": 5,
+          "mismatches": {}
+        }
+      },
+      "eui-showcase-r2": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "eui",
+          "-p",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/eui-showcase-r2.log",
+        "log_sha256": "54379962aa596512dff092f93621697f7fef3bc5bfc8d80a78ef4f9eab940c23",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "callers-r2": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "eui_components",
+          "-p",
+          "widgets"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/callers-r2.log",
+        "log_sha256": "18f7830e60c348387a1e5af932a997b93c405096563562a8c18f31a36a30dcd6",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "wasm-r2": {
+        "command": [
+          "cargo",
+          "check",
+          "--locked",
+          "--offline",
+          "--release",
+          "--target",
+          "wasm32-unknown-unknown",
+          "-p",
+          "eui",
+          "-p",
+          "ui_showcase",
+          "-p",
+          "eui_components",
+          "-p",
+          "widgets"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/wasm-r2.log",
+        "log_sha256": "230d76f3c8ce154fb1c8a21a5da69a000e16b422d12f7a956274f9c2cb3529f7",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "fmt-r2": {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/fmt-r2.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "trunk-build-r2": {
+        "command": [
+          "trunk",
+          "build",
+          "--release",
+          "--locked",
+          "--offline",
+          "--dist",
+          "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r2"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell/examples/eui/ui_showcase",
+        "exit_code": 2,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2.log",
+        "log_sha256": "db3a86165db664e0eed862a259bb4427bf0f710967421eda6efba57c2dd44ff5",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "trunk-build-r2-envretry": {
+        "command": [
+          "trunk",
+          "build",
+          "--release",
+          "--locked",
+          "--offline",
+          "--dist",
+          "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r2"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell/examples/eui/ui_showcase",
+        "exit_code": 1,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2-envretry.log",
+        "log_sha256": "a5b9b34653ccf08a1ea8a54b36b3efec1b281982ab3976e9aa1fde82da642cf8",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "trunk-build-r2-localtools": {
+        "command": [
+          "trunk",
+          "build",
+          "--release",
+          "--locked",
+          "--offline",
+          "--dist",
+          "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r2-localtools"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell/examples/eui/ui_showcase",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2-localtools.log",
+        "log_sha256": "c8d4c8ac2b61ccc0aaf3438a4b72f0b52d287a5a3254ebd0b33dff88a8c267ee",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "showcase-r3": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--release",
+          "--no-fail-fast",
+          "-p",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/showcase-r3.log",
+        "log_sha256": "eaf1282bcd7f713c2e2e40c2a689ecf6dc89e09dd367d5f4d92f1a9a34f54bb0",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "native-build-r3": {
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "--offline",
+          "--release",
+          "-p",
+          "ui_showcase"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/native-build-r3.log",
+        "log_sha256": "69113ea15810139ff2e91932c54c9f8e8ff76d3579285f16cb570105eb953e30",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      },
+      "trunk-build-r3": {
+        "command": [
+          "trunk",
+          "build",
+          "--release",
+          "--locked",
+          "--offline",
+          "--dist",
+          "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r3"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell/examples/eui/ui_showcase",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r3.log",
+        "log_sha256": "7f4d0efcef3278ee9e5a02c5ba53e74edc690d6c9136cd6ee3a153fa3c979a47",
+        "freeze_before": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        },
+        "freeze_after": {
+          "manifest": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+          "count": 9,
+          "mismatches": {}
+        }
+      }
+    },
+    "original_failures": "R1 three old Light palette.field expectations intentionally updated only for requested245 contract. Two original Trunk environment errors retained; local installed exact tools fixed PATH and unset NO_COLOR, no dependency/source changes.",
+    "reuse": "R2 complete EUI/Showcase/callers/wasm/fmt; R3 only legacy demo CSS background removal, Showcase full rerun and both final builds plus colour differential"
+  },
+  "validation_agent": {
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "low",
+    "computer_use": "public CUA; no duration changes or private application state"
+  },
+  "native": {
+    "package": {
+      "revision": "r3",
+      "app": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app",
+      "bundle_id": "dev.cell.segmented.motion.20261024",
+      "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+      "source_binary_sha256": "8f442d0fe1d8350a6379cd1473bf18df5471da7b0918ade161467cb951beec0f",
+      "signed_binary_sha256": "77f90cf5240f2b33f37d5e48b95a6b8475965f034d448b4d109778a504b94d60",
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+      "source_count": 9,
+      "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+      "commands": [
+        {
+          "command": [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            "dev.cell.segmented.motion.20261024",
+            "--timestamp=none",
+            "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: replacing existing signature\n"
+        },
+        {
+          "command": [
+            "codesign",
+            "--verify",
+            "--strict",
+            "--verbose=2",
+            "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: valid on disk\n/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: satisfies its Designated Requirement\n"
+        },
+        {
+          "command": [
+            "codesign",
+            "-d",
+            "--verbose=2",
+            "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Executable=/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.segmented.motion.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65243 flags=0x2(adhoc) hashes=2032+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+        }
+      ],
+      "created_at_utc": "2026-10-24T05:37:53.232140+00:00"
+    },
+    "r2_runtime": {
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+      "recorded_at_utc": "2026-10-24T05:30:30.675881+00:00",
+      "actual_motion_intermediate_captured": false,
+      "motion_visual_limitation": "All captured Cell frames show the endpoint. Do not count terminal images as live intermediate motion. Automatic UiRuntime/mesh geometry tests are a separate evidence track.",
+      "screenshots": {
+        "native-light-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-light-before.jpg",
+          "sha256": "bc2963bc809643b5179f4bed744e65e2dde8613055b69b869c4c560cd7fbaa1e",
+          "mime": "image/jpeg"
+        },
+        "native-motion-1.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-1.jpg",
+          "sha256": "901ce592939269176f00ef6d355ccf1306b4e2f8338fb55090730f11391a541d",
+          "mime": "image/jpeg"
+        },
+        "native-motion-2.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-2.jpg",
+          "sha256": "89a65667fe0a28ee3471f0370bed72b12674136091fd0921f34811a0f2f66648",
+          "mime": "image/jpeg"
+        },
+        "web-navigation-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-navigation-before.jpg",
+          "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43",
+          "mime": "image/jpeg"
+        },
+        "web-vertical.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-vertical.jpg",
+          "sha256": "721b971bcf5eb5e835e5c94ccd11773e5fa8ecb56bfa4edb5cd64b7440643ba8",
+          "mime": "image/jpeg"
+        },
+        "web-motion-1.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-1.jpg",
+          "sha256": "058073761f1d4c229b645e42642781d7761f5e195eefff14bc9df8a686d65d21",
+          "mime": "image/jpeg"
+        },
+        "web-motion-2.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-2.jpg",
+          "sha256": "5e993f525c32f187d6b42ff15ecf2f23359bc8ee6d0e57660aaf6e56c6a32e7f",
+          "mime": "image/jpeg"
+        },
+        "web-host-mirror.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-host-mirror.jpg",
+          "sha256": "7c7e6ab8b2408fb6b0255cf81068671a9cf11f683680f8636ec1ec640c50eeb2",
+          "mime": "image/jpeg"
+        }
+      },
+      "platform": "Native macOS",
+      "package": {
+        "revision": "r2",
+        "app": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app",
+        "bundle_id": "dev.cell.segmented.motion.20261024",
+        "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+        "source_binary_sha256": "3f9a0d8abe60ce5b20004a0f9095d340fceabe75158a087cd3706ea68f3b4b49",
+        "signed_binary_sha256": "acc60425ac4f5992438f0b465a20b948fa9fe95160090dcc1b375d4cbf7b4fac",
+        "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+        "source_count": 9,
+        "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+        "commands": [
+          {
+            "command": [
+              "codesign",
+              "--force",
+              "--sign",
+              "-",
+              "--identifier",
+              "dev.cell.segmented.motion.20261024",
+              "--timestamp=none",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app: replacing existing signature\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "--verify",
+              "--strict",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app: valid on disk\n/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app: satisfies its Designated Requirement\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "-d",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Executable=/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.segmented.motion.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65243 flags=0x2(adhoc) hashes=2032+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          }
+        ],
+        "created_at_utc": "2026-10-24T05:20:34.095545+00:00"
+      },
+      "pid": 84515,
+      "observations": [
+        "Exact signed app launched on Navigation/Dark; changed to Light.",
+        "Medium Daily index0 -> Monthly index2 selected via actual click; final white indicator moved to Monthly."
+      ],
+      "capture_timing": {
+        "nt0": 1792819472587,
+        "nt1": 1792819472630,
+        "nt2": 1792819473481,
+        "nt3": 1792819473613,
+        "delaysAfterClick": [
+          851,
+          983
+        ]
+      },
+      "pixel_samples": {
+        "source": "native-light-before.jpg",
+        "track": [
+          {
+            "xy": [
+              1450,
+              1640
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          },
+          {
+            "xy": [
+              1220,
+              1640
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          },
+          {
+            "xy": [
+              1340,
+              1640
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          }
+        ],
+        "thumb": {
+          "xy": [
+            1130,
+            1630
+          ],
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      },
+      "unknown_interval": {
+        "raw_tool_message": "The user changed '/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R2.app'. Re-query the latest state with `get_app_state` before sending more actions.",
+        "trigger": "One downward scroll",
+        "observed_after": "Small Weekly / Medium Weekly / Large Monthly differed from requested prior Medium Monthly only.",
+        "excluded": true,
+        "attribution": "unknown; not attributed to user, product, or another session",
+        "state_file": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-r2-unknown-state.txt"
+      },
+      "cleanup": {
+        "normal_quit": "super+q",
+        "process_check": {
+          "pid": 84515,
+          "ps_exit": 1,
+          "output": ""
+        }
+      },
+      "unverified": [
+        "Actual intermediate motion pixels",
+        "Native vertical / rapid interruption / Host mirror after unknown interval"
+      ]
+    },
+    "final_colour_differential": {
+      "scope": "R2 functional and automated evidence retained; R3 only removes legacy mixed navigation background override, no Rust changes.",
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+      "actual_motion_intermediate_captured": false,
+      "motion_limitation": "R2 Cell screenshot samples were endpoints after 851/983ms Native and321/629ms Web; R3 does not retry intermediate capture or claim live sliding visual pass.",
+      "screenshots": {
+        "web-mixed-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-before.jpg",
+          "sha256": "93f646e6c4164d8b2c807df8b51e083a172c354e567d41291f38969576ee0bde",
+          "mime": "image/jpeg"
+        },
+        "native-light.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/native-light.jpg",
+          "sha256": "ff26f687ae73ed208efc3948365ba465dc68624bc9f7da0437a30f04d1a61cb8",
+          "mime": "image/jpeg"
+        },
+        "web-mixed-after.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-after.jpg",
+          "sha256": "93c28f3d2d8d86d6387647e1d1f50c32549e3e16cf6b1114a5767840219f8112",
+          "mime": "image/jpeg"
+        },
+        "web-main-light.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-main-light.jpg",
+          "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43",
+          "mime": "image/jpeg"
+        }
+      },
+      "package": {
+        "revision": "r3",
+        "app": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app",
+        "bundle_id": "dev.cell.segmented.motion.20261024",
+        "source_binary": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/target/release/ui_showcase",
+        "source_binary_sha256": "8f442d0fe1d8350a6379cd1473bf18df5471da7b0918ade161467cb951beec0f",
+        "signed_binary_sha256": "77f90cf5240f2b33f37d5e48b95a6b8475965f034d448b4d109778a504b94d60",
+        "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+        "source_count": 9,
+        "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+        "commands": [
+          {
+            "command": [
+              "codesign",
+              "--force",
+              "--sign",
+              "-",
+              "--identifier",
+              "dev.cell.segmented.motion.20261024",
+              "--timestamp=none",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: replacing existing signature\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "--verify",
+              "--strict",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: valid on disk\n/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app: satisfies its Designated Requirement\n"
+          },
+          {
+            "command": [
+              "codesign",
+              "-d",
+              "--verbose=2",
+              "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "Executable=/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/Segmented Motion QA R3.app/Contents/MacOS/ui_showcase\nIdentifier=dev.cell.segmented.motion.20261024\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=65243 flags=0x2(adhoc) hashes=2032+3 location=embedded\nSignature=adhoc\nInfo.plist entries=12\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=0\nInternal requirements count=0 size=12\nTotal signatures=1\nChosen signature=1\n"
+          }
+        ],
+        "created_at_utc": "2026-10-24T05:37:53.232140+00:00"
+      },
+      "pid": 86207,
+      "observations": [
+        "Exact R3 app launched; Navigation Dark initial -> Light successfully.",
+        "Main default track RGB245,245,245 at1220,1640; white selected face RGB255,255,255 at1130,1630 in native-light.jpg."
+      ],
+      "cleanup": {
+        "pid": 86207,
+        "ps_exit": 1,
+        "output": ""
+      },
+      "unverified": [
+        "Native mixed demo scroll not repeated after R2 unknown interval.",
+        "No live animation intermediate claim."
+      ]
+    }
+  },
+  "web": {
+    "package": {
+      "dist": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r3",
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+      "build_receipt": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r3-receipt.json",
+      "NO_COLOR": "unset",
+      "PATH": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/tools/wasm-bindgen-0.2.128-aarch64-apple-darwin:/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/tools/binaryen-version_123/bin:/Users/wcr/.cargo/bin:/usr/bin:/bin",
+      "files": {
+        "index.html": "852f0a48d244134a7ccb5bda5dd26a4303dc318e3b0219efd3664c531854480d",
+        "ui_showcase-4f98ce57564ace99.js": "bb8f54de1041a6366fb3355eeb98e7ed666da4cbcc2a61f87a10b0505398b508",
+        "ui_showcase-4f98ce57564ace99_bg.wasm": "0626f9d3b48c7bf5e04df8c80713c7ad63b988ae36d6602b631c856264698288"
+      }
+    },
+    "r2_runtime": {
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+      "recorded_at_utc": "2026-10-24T05:30:30.675881+00:00",
+      "actual_motion_intermediate_captured": false,
+      "motion_visual_limitation": "All captured Cell frames show the endpoint. Do not count terminal images as live intermediate motion. Automatic UiRuntime/mesh geometry tests are a separate evidence track.",
+      "screenshots": {
+        "native-light-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-light-before.jpg",
+          "sha256": "bc2963bc809643b5179f4bed744e65e2dde8613055b69b869c4c560cd7fbaa1e",
+          "mime": "image/jpeg"
+        },
+        "native-motion-1.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-1.jpg",
+          "sha256": "901ce592939269176f00ef6d355ccf1306b4e2f8338fb55090730f11391a541d",
+          "mime": "image/jpeg"
+        },
+        "native-motion-2.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-2.jpg",
+          "sha256": "89a65667fe0a28ee3471f0370bed72b12674136091fd0921f34811a0f2f66648",
+          "mime": "image/jpeg"
+        },
+        "web-navigation-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-navigation-before.jpg",
+          "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43",
+          "mime": "image/jpeg"
+        },
+        "web-vertical.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-vertical.jpg",
+          "sha256": "721b971bcf5eb5e835e5c94ccd11773e5fa8ecb56bfa4edb5cd64b7440643ba8",
+          "mime": "image/jpeg"
+        },
+        "web-motion-1.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-1.jpg",
+          "sha256": "058073761f1d4c229b645e42642781d7761f5e195eefff14bc9df8a686d65d21",
+          "mime": "image/jpeg"
+        },
+        "web-motion-2.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-2.jpg",
+          "sha256": "5e993f525c32f187d6b42ff15ecf2f23359bc8ee6d0e57660aaf6e56c6a32e7f",
+          "mime": "image/jpeg"
+        },
+        "web-host-mirror.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-host-mirror.jpg",
+          "sha256": "7c7e6ab8b2408fb6b0255cf81068671a9cf11f683680f8636ec1ec640c50eeb2",
+          "mime": "image/jpeg"
+        }
+      },
+      "platform": "Chrome WebGPU",
+      "url": "http://127.0.0.1:18776/?backend=webgpu",
+      "package": {
+        "dist": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r2-localtools",
+        "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+        "build_receipt": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r2-localtools-receipt.json",
+        "NO_COLOR": "unset",
+        "PATH": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/tools/wasm-bindgen-0.2.128-aarch64-apple-darwin:/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/tools/binaryen-version_123/bin:/Users/wcr/.cargo/bin:/usr/bin:/bin",
+        "files": {
+          "index.html": "5b9c6fb909d73cf6a68a4b265169ecf28011f3dd4d5113ec6a414fe41a4aa21f",
+          "ui_showcase-1b3754a150ededb.js": "bb8f54de1041a6366fb3355eeb98e7ed666da4cbcc2a61f87a10b0505398b508",
+          "ui_showcase-1b3754a150ededb_bg.wasm": "efb42492e43d27feba6f546fdf1cc41d7505b23c778a2af88b3eed76d8cd0cd0"
+        }
+      },
+      "observations": [
+        "Loaded exact JS/wasm package via independent local server and explicit backend=webgpu.",
+        "Light theme and Navigation route actually opened.",
+        "Medium Daily0 -> Monthly2 white indicator terminal state reached.",
+        "Host select third changed both controls to Monthly / 月; numeric display2, user Change0.",
+        "Vertical Daily0 -> Monthly2 selected across disabled Weekly."
+      ],
+      "capture_timing": {
+        "wt0": 1792819713852,
+        "wt1": 1792819713883,
+        "wt2": 1792819714204,
+        "wt3": 1792819714512,
+        "delaysAfterClick": [
+          321,
+          629
+        ]
+      },
+      "pixel_samples": {
+        "source": "web-navigation-before.jpg",
+        "track": [
+          {
+            "xy": [
+              710,
+              787
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          },
+          {
+            "xy": [
+              620,
+              787
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          },
+          {
+            "xy": [
+              600,
+              787
+            ],
+            "rgb": [
+              245,
+              245,
+              245
+            ]
+          }
+        ],
+        "thumb": {
+          "xy": [
+            540,
+            785
+          ],
+          "rgb": [
+            254,
+            254,
+            254
+          ],
+          "note": "JPEG pixel variation; source/automatic exact white verified separately."
+        }
+      },
+      "cleanup": {
+        "tab_id": "1849948937",
+        "tab_closed": true,
+        "server_session": 86938,
+        "server_ctrl_c_exit": 0
+      },
+      "unverified": [
+        "Actual intermediate motion pixels",
+        "Actual rapid reversal/midflight redirect and resize motion; covered by focused automatic geometry regressions where applicable."
+      ],
+      "accessibility": "Browser exposes one canvas image, no component DOM accessibility claim."
+    },
+    "final_colour_differential": {
+      "scope": "R2 functional and automated evidence retained; R3 only removes legacy mixed navigation background override, no Rust changes.",
+      "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+      "actual_motion_intermediate_captured": false,
+      "motion_limitation": "R2 Cell screenshot samples were endpoints after 851/983ms Native and321/629ms Web; R3 does not retry intermediate capture or claim live sliding visual pass.",
+      "screenshots": {
+        "web-mixed-before.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-before.jpg",
+          "sha256": "93f646e6c4164d8b2c807df8b51e083a172c354e567d41291f38969576ee0bde",
+          "mime": "image/jpeg"
+        },
+        "native-light.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/native-light.jpg",
+          "sha256": "ff26f687ae73ed208efc3948365ba465dc68624bc9f7da0437a30f04d1a61cb8",
+          "mime": "image/jpeg"
+        },
+        "web-mixed-after.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-after.jpg",
+          "sha256": "93c28f3d2d8d86d6387647e1d1f50c32549e3e16cf6b1114a5767840219f8112",
+          "mime": "image/jpeg"
+        },
+        "web-main-light.jpg": {
+          "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-main-light.jpg",
+          "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43",
+          "mime": "image/jpeg"
+        }
+      },
+      "package": {
+        "dist": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r3",
+        "source_freeze": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+        "build_receipt": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r3-receipt.json",
+        "NO_COLOR": "unset",
+        "PATH": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/tools/wasm-bindgen-0.2.128-aarch64-apple-darwin:/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/tools/binaryen-version_123/bin:/Users/wcr/.cargo/bin:/usr/bin:/bin",
+        "files": {
+          "index.html": "852f0a48d244134a7ccb5bda5dd26a4303dc318e3b0219efd3664c531854480d",
+          "ui_showcase-4f98ce57564ace99.js": "bb8f54de1041a6366fb3355eeb98e7ed666da4cbcc2a61f87a10b0505398b508",
+          "ui_showcase-4f98ce57564ace99_bg.wasm": "0626f9d3b48c7bf5e04df8c80713c7ad63b988ae36d6602b631c856264698288"
+        }
+      },
+      "url": "http://127.0.0.1:18777/?backend=webgpu",
+      "observations": [
+        "Exact R3 WebGPU package loaded; Light Navigation actual route opened.",
+        "Main track pixel620,787 RGB245 in web-main-light.jpg.",
+        "Mixed demo before track pixels700,750 /650,760 /640,745 allRGB245 in web-mixed-before.jpg.",
+        "Actual legacy segmented click Code -> Events; selected face moves to Events, custom blue preserved.",
+        "Mixed demo after track pixel700,750 remainsRGB245; selected blue sample595,757 RGB80,102,125, JPEG decoded."
+      ],
+      "cleanup": {
+        "tab_id": "1849948941",
+        "tab_closed": true,
+        "server_session": 49337,
+        "server_ctrl_c_exit": 0
+      },
+      "unverified": [
+        "No live intermediate or rapid reversal/resize GUI claim."
+      ]
+    }
+  },
+  "runtime_limitations": [
+    "Native R2 snapshots after851/983ms and Web after321/629ms are endpoints only, never counted as motion intermediate",
+    "Actual rapid reversal/midflight redirect/resize not live repeated; focused automatic regressions separate",
+    "Native later unknown scroll interval excluded; no attribution to human/product",
+    "No new VoiceOver/DOM radio/fullIME/author/Blueprint/ProjectSession acceptance"
+  ],
+  "static_checks": {
+    "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+    "started_at_utc": "2026-10-24T05:42:34.406661+00:00",
+    "source_before": {
+      "count": 9,
+      "mismatches": {}
+    },
+    "lock_before": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+    "commands": [
+      {
+        "command": [
+          "python3",
+          "scripts/check_docs.py"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-docs-r3.log",
+        "log_sha256": "61c46b7041a9a2cc45be6298cc287176e58197f65bbdec62625b9036c0d6426d",
+        "output": "Documentation checks passed (898 Markdown files).\n"
+      },
+      {
+        "command": [
+          "python3",
+          "scripts/workspace_dependencies.py",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-dependencies-r3.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "output": ""
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "cwd": "/Volumes/App/worktrees/bb2b/Cell",
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-diff-r3.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "output": ""
+      }
+    ],
+    "source_after": {
+      "count": 9,
+      "mismatches": {}
+    },
+    "lock_after": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb",
+    "finished_at_utc": "2026-10-24T05:42:35.431146+00:00",
+    "markdown_count": 898
+  },
+  "artifacts": {
+    "reference/ant-motion-live.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/reference/ant-motion-live.json",
+      "sha256": "5498f4a70462d92f9545ef47fd410d1b2839e7c2d98600e67431655274c73fec"
+    },
+    "audit/baseline-binding.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/audit/baseline-binding.json",
+      "sha256": "80f479a3cc56f4387380787670d2da770da54de55ae768d4c7e6ea0bd5170c1b"
+    },
+    "audit/baseline.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/audit/baseline.md",
+      "sha256": "0b29d1fbad37cdd07b09f17bbc6f206da68932337033fbd1a84ece19c3d7e842"
+    },
+    "audit/review-r1-binding.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/audit/review-r1-binding.json",
+      "sha256": "3f71419e30769841060c3edd570e1a68d4559621b7671dfa9809d9f74485c00a"
+    },
+    "audit/review-r1.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/audit/review-r1.md",
+      "sha256": "c01ec20aa8fda3416c0cf3c0a45f67acecf8fe6e8fccf94222c61c95e7028c60"
+    },
+    "core/source-freeze-r1.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r1.json",
+      "sha256": "9e4cac810497673404da9e4534e34883de394208b5856cdefe14536ee26fa2e2"
+    },
+    "core/source-freeze-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r2.json",
+      "sha256": "4c1697e0c0984a8f0db124abf2ac5d887f271b3a02890c297c0f6f03c84edf24"
+    },
+    "core/source-freeze-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/core/source-freeze-r3.json",
+      "sha256": "e9ded31125f3e27a9721dbb29a2200197fa01066e7dedd7d2888f1163960a354"
+    },
+    "verification/callers-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/callers-r2-receipt.json",
+      "sha256": "672f8e43175b9e1689a321e7ed3a3ba0b16d7dfb8e0225587fb2ece6165d7b18"
+    },
+    "verification/callers-r2-summary.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/callers-r2-summary.json",
+      "sha256": "a99fc63bf10f94e0ada7a76f44730146485394eed49742d231e83b203a987372"
+    },
+    "verification/eui-showcase-r1-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/eui-showcase-r1-receipt.json",
+      "sha256": "91d7f5d9aba719cbe600f0625121e995c0a47fca7524c1f4f3b24dbdefce30c2"
+    },
+    "verification/eui-showcase-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/eui-showcase-r2-receipt.json",
+      "sha256": "3164813a5e6376a561ec2b14117b74484fbdac9a8283b9413e96a83bd50db03e"
+    },
+    "verification/eui-showcase-r2-summary.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/eui-showcase-r2-summary.json",
+      "sha256": "525f209179598b14577a93c23d98843a295a7c9ca634cf36254c8fec74e0c044"
+    },
+    "verification/final-receipt-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/final-receipt-r2.json",
+      "sha256": "22fb3b6e93b85368e67cf6cf17b39f1e342e321f7dd67122631bc6c3b20a962a"
+    },
+    "verification/final-receipt-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/final-receipt-r3.json",
+      "sha256": "271a85b2b5cadc2a8e4752126b0e1ac1bff9166947c6681ab977ad6a4e21d64c"
+    },
+    "verification/fmt-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/fmt-r2-receipt.json",
+      "sha256": "d69f5bed9d9e2eb09bc5e9f779b9f8d7381878801ce71700e3f3aec4e83ad922"
+    },
+    "verification/logs/callers-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/callers-r2.log",
+      "sha256": "18f7830e60c348387a1e5af932a997b93c405096563562a8c18f31a36a30dcd6"
+    },
+    "verification/logs/eui-showcase-r1.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/eui-showcase-r1.log",
+      "sha256": "efc29a6249bc3eafc4d62a9f49c1a3876e4a93acf202f4ba10eda9989470a501"
+    },
+    "verification/logs/eui-showcase-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/eui-showcase-r2.log",
+      "sha256": "54379962aa596512dff092f93621697f7fef3bc5bfc8d80a78ef4f9eab940c23"
+    },
+    "verification/logs/fmt-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/fmt-r2.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/native-build-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/native-build-r2.log",
+      "sha256": "9360c3b4537347e3e88bd78867cd53dd01efc011a9064dd38dd2531d1493e2fb"
+    },
+    "verification/logs/native-build-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/native-build-r3.log",
+      "sha256": "69113ea15810139ff2e91932c54c9f8e8ff76d3579285f16cb570105eb953e30"
+    },
+    "verification/logs/showcase-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/showcase-r3.log",
+      "sha256": "eaf1282bcd7f713c2e2e40c2a689ecf6dc89e09dd367d5f4d92f1a9a34f54bb0"
+    },
+    "verification/logs/static-dependencies-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-dependencies-r3.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-diff-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-diff-r3.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verification/logs/static-docs-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/static-docs-r3.log",
+      "sha256": "61c46b7041a9a2cc45be6298cc287176e58197f65bbdec62625b9036c0d6426d"
+    },
+    "verification/logs/trunk-build-r2-envretry.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2-envretry.log",
+      "sha256": "a5b9b34653ccf08a1ea8a54b36b3efec1b281982ab3976e9aa1fde82da642cf8"
+    },
+    "verification/logs/trunk-build-r2-localtools.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2-localtools.log",
+      "sha256": "c8d4c8ac2b61ccc0aaf3438a4b72f0b52d287a5a3254ebd0b33dff88a8c267ee"
+    },
+    "verification/logs/trunk-build-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r2.log",
+      "sha256": "db3a86165db664e0eed862a259bb4427bf0f710967421eda6efba57c2dd44ff5"
+    },
+    "verification/logs/trunk-build-r3.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/trunk-build-r3.log",
+      "sha256": "7f4d0efcef3278ee9e5a02c5ba53e74edc690d6c9136cd6ee3a153fa3c979a47"
+    },
+    "verification/logs/wasm-r2.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/logs/wasm-r2.log",
+      "sha256": "230d76f3c8ce154fb1c8a21a5da69a000e16b422d12f7a956274f9c2cb3529f7"
+    },
+    "verification/native-build-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-build-r2-receipt.json",
+      "sha256": "2f83f01ff71b392552987cd4158ceb4e518d1a2bcd4b67879d40473817cb620a"
+    },
+    "verification/native-build-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-build-r3-receipt.json",
+      "sha256": "6ca665811aa6238d2e4fc53985fdd9ebb6d70681b14bd7c1571d77c3c39ec59c"
+    },
+    "verification/native-package-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-package-r2.json",
+      "sha256": "2ca3e86eba4b080016703c3e5f9b85cb8c3477f92935f8a0b864f21fd3b754de"
+    },
+    "verification/native-package-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-package-r3.json",
+      "sha256": "3013fc433b63a9d2481572e59b30d6a2c08e54c357d22451bc68084b8fc831dd"
+    },
+    "verification/native-quit-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-quit-r2.json",
+      "sha256": "6cdb358a1a36f5a42a584d17dd5aecc430af4857bcedadc24b324681d258e413"
+    },
+    "verification/native-quit-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-quit-r3.json",
+      "sha256": "b4036e0e10fbf3f04c22fda6393fcbeff522e24caf63240c08a05747eb52e026"
+    },
+    "verification/native-r2-times.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-r2-times.json",
+      "sha256": "af3fc3d0901c21ff1295fe1e84fbec91325a66c1f6dc81ea09bc8ead79ede247"
+    },
+    "verification/native-r2-unknown-state.txt": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-r2-unknown-state.txt",
+      "sha256": "564881cf589eb8dcd92b25d19315e4e9a9c0539c5b433455273ea71171abc095"
+    },
+    "verification/native-runtime-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-runtime-r2.json",
+      "sha256": "a7cd68dc2f4c95cc0e45e4c299f5f5127a68d1df7fd744c6329363c5b44dcaa4"
+    },
+    "verification/native-runtime-r2.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-runtime-r2.md",
+      "sha256": "1c171e6bf5e7b8570305b57ac6405143d7172f1cbdefd6e451481d36b6dc8660"
+    },
+    "verification/native-runtime-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-runtime-r3.json",
+      "sha256": "c45e48a90a10d5787ffcf57ce77d24f8656d82fcd1d18fe0b0d14cb33e2bbf92"
+    },
+    "verification/native-runtime-r3.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/native-runtime-r3.md",
+      "sha256": "c5c517aefa1fd9bab94f2e78c8ff664e849c47a1fb77bb724ae5d0f1d7219539"
+    },
+    "verification/preflight.log": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/preflight.log",
+      "sha256": "67b1b5b090908f95a30f4faf707085e7430571629877ebc9d6b0c56889743e8d"
+    },
+    "verification/screenshots-r2/native-light-before.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-light-before.jpg",
+      "sha256": "bc2963bc809643b5179f4bed744e65e2dde8613055b69b869c4c560cd7fbaa1e"
+    },
+    "verification/screenshots-r2/native-motion-1.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-1.jpg",
+      "sha256": "901ce592939269176f00ef6d355ccf1306b4e2f8338fb55090730f11391a541d"
+    },
+    "verification/screenshots-r2/native-motion-2.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/native-motion-2.jpg",
+      "sha256": "89a65667fe0a28ee3471f0370bed72b12674136091fd0921f34811a0f2f66648"
+    },
+    "verification/screenshots-r2/web-host-mirror.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-host-mirror.jpg",
+      "sha256": "7c7e6ab8b2408fb6b0255cf81068671a9cf11f683680f8636ec1ec640c50eeb2"
+    },
+    "verification/screenshots-r2/web-motion-1.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-1.jpg",
+      "sha256": "058073761f1d4c229b645e42642781d7761f5e195eefff14bc9df8a686d65d21"
+    },
+    "verification/screenshots-r2/web-motion-2.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-motion-2.jpg",
+      "sha256": "5e993f525c32f187d6b42ff15ecf2f23359bc8ee6d0e57660aaf6e56c6a32e7f"
+    },
+    "verification/screenshots-r2/web-navigation-before.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-navigation-before.jpg",
+      "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43"
+    },
+    "verification/screenshots-r2/web-vertical.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r2/web-vertical.jpg",
+      "sha256": "721b971bcf5eb5e835e5c94ccd11773e5fa8ecb56bfa4edb5cd64b7440643ba8"
+    },
+    "verification/screenshots-r3/native-light.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/native-light.jpg",
+      "sha256": "ff26f687ae73ed208efc3948365ba465dc68624bc9f7da0437a30f04d1a61cb8"
+    },
+    "verification/screenshots-r3/web-main-light.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-main-light.jpg",
+      "sha256": "4d63134143e05a8852d10960101781c76fcdf293afc4e3f206eaca8837acab43"
+    },
+    "verification/screenshots-r3/web-mixed-after.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-after.jpg",
+      "sha256": "93c28f3d2d8d86d6387647e1d1f50c32549e3e16cf6b1114a5767840219f8112"
+    },
+    "verification/screenshots-r3/web-mixed-before.jpg": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/screenshots-r3/web-mixed-before.jpg",
+      "sha256": "93f646e6c4164d8b2c807df8b51e083a172c354e567d41291f38969576ee0bde"
+    },
+    "verification/showcase-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/showcase-r3-receipt.json",
+      "sha256": "07aaf5ffdb6c5a4f2050071fc02073026da3a8202e6e9aa35c73e0946d5630e8"
+    },
+    "verification/static-checks-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/static-checks-r3.json",
+      "sha256": "5f26ef1a2b16f93cbc9792c1235bbd9b7118fbc2b71f1c89fcb93cd0830efeba"
+    },
+    "verification/static-closeout-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/static-closeout-r3.json",
+      "sha256": "2ebdf9de1c7646fc84c3e728ed8931ef9fb322887b7786f74247b6161513db62"
+    },
+    "verification/trunk-build-r2-envretry-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r2-envretry-receipt.json",
+      "sha256": "29f502ba02876ca5a44b61327827af8d52bb00076a32229680e980a2855d24b3"
+    },
+    "verification/trunk-build-r2-localtools-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r2-localtools-receipt.json",
+      "sha256": "6deb35f768c448c5194fb3948033f2972c4242b7f6fab654bd09e061deddcdc9"
+    },
+    "verification/trunk-build-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r2-receipt.json",
+      "sha256": "c3bf0765d69784fb1574e76cf988324012c598f92b6b6a4ab9545346014e98e0"
+    },
+    "verification/trunk-build-r3-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/trunk-build-r3-receipt.json",
+      "sha256": "e46aa1327265d4f449924399883c9a1346fcfa6e39bf8afd17958d53a2f6b955"
+    },
+    "verification/verification-report-r2.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/verification-report-r2.md",
+      "sha256": "749ee03af04b0c6807ecf3057c7abb6fa22d1bd3ff528813c0fcfe3d2b1ac5b2"
+    },
+    "verification/verification-report-r3.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/verification-report-r3.md",
+      "sha256": "e39e1e11a0e7fc1855959b5528d38192302808cea559830cab18636c22eb046f"
+    },
+    "verification/wasm-r2-receipt.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/wasm-r2-receipt.json",
+      "sha256": "b680790b84655e6f5c60f6155671b207f0f0bc2ae96ede2bf53daf0e3d37493b"
+    },
+    "verification/web-package-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-package-r2.json",
+      "sha256": "0cc0d0438825651f367e80ff961a7136d8a4a669f8b989808b5debae672aa043"
+    },
+    "verification/web-package-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-package-r3.json",
+      "sha256": "1a967e905ed692b41f8be7e42f688c59e837df90ca1a52a9793a5d6a140a919e"
+    },
+    "verification/web-r2-times.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-r2-times.json",
+      "sha256": "2996cc82056e8cd11a78c2ff99dd787664b3032660ddd06768426399ffdc02e8"
+    },
+    "verification/web-runtime-r2.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-runtime-r2.json",
+      "sha256": "41a7d36e9a6144e53a7e871aaf474904fe2909a74b2d3412ea9568c09e904c3e"
+    },
+    "verification/web-runtime-r2.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-runtime-r2.md",
+      "sha256": "fbc6d942864e232abf00c4462ab5866d454259d93a3851b9652f1eb3a5788abc"
+    },
+    "verification/web-runtime-r3.json": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-runtime-r3.json",
+      "sha256": "bc2223c16e9c6ad1f74959ffea14d0b59332e5589de8f867b65295a751cf10f6"
+    },
+    "verification/web-runtime-r3.md": {
+      "path": "/Volumes/App/codex/cell-segmented-motion-2026-10-24/verification/web-runtime-r3.md",
+      "sha256": "75a002726ad854c42c468b18900ada16b65e4a680122dfe84a35441a5686426f"
+    }
+  },
+  "artifact_directory": "/Volumes/App/codex/cell-segmented-motion-2026-10-24",
+  "lock_sha256": "573c877b264a88ab33bd5aebd2085e41ddde392a64b39165079134a433666bbb"
+}

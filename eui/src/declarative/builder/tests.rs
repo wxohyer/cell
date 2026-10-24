@@ -780,7 +780,7 @@ fn unstyled_declarative_widgets_remain_theme_managed() {
             .unwrap()
             .style()
             .background,
-        Theme::light().palette.field
+        crate::style::color_from_srgb(245, 245, 245)
     );
 
     let mut tabs_output =

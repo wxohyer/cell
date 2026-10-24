@@ -283,7 +283,14 @@ fn segmented_style_refresh_retains_host_configuration_identity_and_custom_geomet
             assert_eq!(control.shape(), SegmentedShape::Round);
             assert!(control.is_block());
             assert_eq!(control.semantics_label(), Some("Host label"));
-            assert_eq!(control.style().background, theme.palette.field);
+            assert_eq!(
+                control.style().background,
+                if theme.mode == ThemeMode::Light {
+                    eui::style::color_from_srgb(245, 245, 245)
+                } else {
+                    theme.palette.field
+                }
+            );
             assert_eq!(control.selected(), Some(ids[2]));
             assert_eq!(
                 control.segments().iter().map(|s| s.id).collect::<Vec<_>>(),

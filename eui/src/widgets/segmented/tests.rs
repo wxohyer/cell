@@ -89,6 +89,7 @@ fn segmented_theme_uses_shared_track_and_animated_indicator() {
     control.mark_clean();
     let target = control.segments[1].id;
     control.set_selected(target);
+    control.advance_motion(0.0, MotionTheme::default());
     control.advance_motion(0.08, MotionTheme::default());
     assert!(control.selection_motion.value() > 0.0);
     assert!(control.selection_motion.value() < 1.0);
@@ -135,7 +136,10 @@ fn segmented_focus_is_visible_only_for_keyboard_modality() {
 fn managed_segmented_control_follows_runtime_theme() {
     let mut managed = SegmentedControl::new(["A", "B"]);
     managed.apply_theme(&Theme::light());
-    assert_eq!(managed.style().background, Theme::light().palette.field);
+    assert_eq!(
+        managed.style().background,
+        crate::style::color_from_srgb(245, 245, 245)
+    );
 
     let custom = SegmentedStyle {
         background: Color32::from_rgb(1, 2, 3),
@@ -577,6 +581,175 @@ fn stable_move_inside_one_item_reuses_mesh_after_motion_settles() {
     let moved = r.update(SIZE);
     assert_eq!(moved.timings.layout_passes, 0);
     assert!(std::sync::Arc::ptr_eq(&settled.mesh, &moved.mesh));
+}
+
+fn rect_close(a: Rect, b: Rect) {
+    assert!((a.min - b.min).length() < 0.001, "{a:?} != {b:?}");
+    assert!((a.max - b.max).length() < 0.001, "{a:?} != {b:?}");
+}
+
+#[test]
+fn indicator_moves_directly_between_endpoint_rectangles_with_antd_timing() {
+    for orientation in [
+        SegmentedOrientation::Horizontal,
+        SegmentedOrientation::Vertical,
+    ] {
+        let mut w = SegmentedControl::new(["A", "A much much wider middle item", "B"]);
+        w.set_orientation(orientation);
+        w.layout(Vec2::ZERO, Vec2::new(700., 200.));
+        let from = w.segment_bounds[0];
+        let to = w.segment_bounds[2];
+        w.set_selected_index(2);
+        w.advance_motion(9., MotionTheme::default());
+        rect_close(w.selection_indicator_bounds().unwrap(), from);
+        assert!(
+            w.needs_frame(),
+            "pre-selection idle cannot finish a new flight"
+        );
+        w.advance_motion(0.15, MotionTheme::default());
+        let t = animation::Easing::Custom(0.645, 0.045, 0.355, 1.).sample(0.5);
+        rect_close(
+            w.selection_indicator_bounds().unwrap(),
+            Rect::from_min_max(
+                lerp_vec2(from.min, to.min, t),
+                lerp_vec2(from.max, to.max, t),
+            ),
+        );
+        assert_eq!(
+            w.selected_index(),
+            Some(2),
+            "value is immediate, geometry alone animates"
+        );
+        w.advance_motion(0.15, MotionTheme::default());
+        rect_close(w.selection_indicator_bounds().unwrap(), to);
+        assert!(!w.needs_frame());
+    }
+}
+
+#[test]
+fn indicator_retargets_from_the_current_visible_rectangle_without_a_jump() {
+    let mut w = SegmentedControl::new(["A", "Much wider middle", "B"]);
+    w.layout(Vec2::ZERO, Vec2::new(700., 80.));
+    w.set_selected_index(2);
+    w.advance_motion(0., MotionTheme::default());
+    w.advance_motion(0.1, MotionTheme::default());
+    let visible = w.selection_indicator_bounds().unwrap();
+    w.set_selected_index(1);
+    w.advance_motion(0.2, MotionTheme::default());
+    rect_close(w.selection_indicator_bounds().unwrap(), visible);
+    w.advance_motion(0.15, MotionTheme::default());
+    let t = animation::Easing::Custom(0.645, 0.045, 0.355, 1.).sample(0.5);
+    let to = w.segment_bounds[1];
+    rect_close(
+        w.selection_indicator_bounds().unwrap(),
+        Rect::from_min_max(
+            lerp_vec2(visible.min, to.min, t),
+            lerp_vec2(visible.max, to.max, t),
+        ),
+    );
+    w.advance_motion(0.15, MotionTheme::default());
+    rect_close(w.selection_indicator_bounds().unwrap(), to);
+}
+
+#[test]
+fn initial_nonzero_value_and_changed_layout_snap_but_same_layout_keeps_flight() {
+    let mut w = SegmentedControl::new(["First", "Much wider middle", "Last"]);
+    w.set_selected_index(2);
+    w.layout(Vec2::ZERO, Vec2::new(700., 80.));
+    rect_close(w.selection_indicator_bounds().unwrap(), w.segment_bounds[2]);
+    assert!(!w.needs_frame());
+    w.set_selected_index(0);
+    w.advance_motion(0., MotionTheme::default());
+    w.advance_motion(0.1, MotionTheme::default());
+    let visible = w.selection_indicator_bounds().unwrap();
+    w.arrange_in_slot(w.bounds());
+    rect_close(w.selection_indicator_bounds().unwrap(), visible);
+    assert!(w.needs_frame());
+    w.arrange_in_slot(Rect::from_min_max(
+        Vec2::new(25., 10.),
+        Vec2::new(400., 90.),
+    ));
+    rect_close(w.selection_indicator_bounds().unwrap(), w.segment_bounds[0]);
+    assert!(!w.needs_frame());
+}
+
+#[test]
+fn reduced_or_disabled_motion_snaps_an_already_active_transition() {
+    for mode in [
+        MotionTheme::disabled(),
+        MotionTheme::default().with_reduced_motion(true),
+    ] {
+        let mut w = SegmentedControl::new(["A", "B"]);
+        w.layout(Vec2::ZERO, Vec2::new(300., 80.));
+        w.set_selected_index(1);
+        w.advance_motion(0., MotionTheme::default());
+        w.advance_motion(0.1, MotionTheme::default());
+        assert!(w.needs_frame());
+        w.advance_motion(0., mode);
+        rect_close(w.selection_indicator_bounds().unwrap(), w.segment_bounds[1]);
+        assert!(!w.needs_frame());
+    }
+}
+
+#[test]
+fn host_set_then_immediate_render_still_wakes_and_advances_without_layout_or_actions() {
+    let (mut r, id, _) = setup();
+    let initial = read(&r, id, |w| w.segment_bounds[0]);
+    edit(&mut r, id, |w| {
+        w.set_selected_index(2);
+    });
+    r.render(SIZE);
+    assert!(
+        r.needs_frame(),
+        "render must retain an unobserved target change"
+    );
+    r.advance_time(5.);
+    let first = r.update(SIZE);
+    assert!(events(&first, id).is_empty());
+    rect_close(
+        read(&r, id, |w| w.selection_indicator_bounds().unwrap()),
+        initial,
+    );
+    r.advance_time(0.075);
+    let middle = r.update(SIZE);
+    assert_eq!(middle.timings.layout_passes, 0);
+    assert!(events(&middle, id).is_empty());
+    let rect = read(&r, id, |w| w.selection_indicator_bounds().unwrap());
+    assert!(rect.min.x > initial.min.x);
+    assert!(rect.min.x < read(&r, id, |w| w.segment_bounds[2].min.x));
+    assert!(!std::sync::Arc::ptr_eq(&first.mesh, &middle.mesh));
+    r.advance_time(0.225);
+    let end = r.update(SIZE);
+    assert!(events(&end, id).is_empty());
+    rect_close(
+        read(&r, id, |w| w.selection_indicator_bounds().unwrap()),
+        read(&r, id, |w| w.segment_bounds[2]),
+    );
+    r.render(SIZE);
+    assert!(!r.needs_frame());
+}
+
+#[test]
+fn light_track_is_exact_srgb_f5_and_custom_styles_still_own_their_background() {
+    for size in [
+        SegmentedSize::Small,
+        SegmentedSize::Medium,
+        SegmentedSize::Large,
+    ] {
+        let style = SegmentedStyle::from_theme_size(&Theme::light(), size);
+        assert_eq!(
+            style.background,
+            crate::style::color_from_srgb(245, 245, 245)
+        );
+        assert_eq!(style.visuals.selected.fill, Theme::light().palette.surface);
+    }
+    let custom = SegmentedStyle {
+        background: Color32::from_rgb(10, 20, 30),
+        ..SegmentedStyle::default()
+    };
+    let mut w = SegmentedControl::new(["A", "B"]).with_style(custom);
+    w.apply_theme(&Theme::light());
+    assert_eq!(w.style().background, custom.background);
 }
 
 #[test]

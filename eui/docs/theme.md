@@ -160,8 +160,11 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 
 `SegmentedControl` 使用无间隙共享轨道；当前项在深色主题使用 Elevated、浅色主题使用 Surface，
 带轻阴影，三档行高为 24 / 32 / 40 px。横纵方向、block 均分和胶囊形状保持同一主题来源。
-切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的项焦点环复用
-共享 motion，持续动画只触发 Paint。同项内的稳定指针移动不要求重建 mesh。
+Light 默认轨道为作者 sRGB #F5F5F5，显式 Rust/CSS background 可覆盖。切换时选中矩形的位置
+与尺寸使用 AntD 的 300ms / cubic-bezier(0.645,0.045,0.355,1)，跨项直接到达终点；初次
+几何不做入场滑动。共享 motion 的 enabled/reduced-motion 控制该过渡；hover、press 和仅
+键盘可见的项焦点环保留既有共享时序。持续动画只触发 Paint，Host/render 后的目标变化
+仍唤醒控件；同项内的稳定指针移动不要求重建 mesh。
 
 `TextInput` 提供 24 / 32 / 40 px、Outlined / Filled / Borderless / Underlined，基线从主题
 计算后应用明确的宽高、字号、内边距和颜色。disabled / read-only、error / warning、hover

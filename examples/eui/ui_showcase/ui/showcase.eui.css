@@ -9,7 +9,7 @@ Label { font-family: system-ui, sans-serif; }
 .brand-title { color: token(color.text); font-size: 15; padding: 5 2; min-width: 90; }
 .showcase-chip { color: token(color.accent); background: token(color.elevated); border-color: none; font-size: 9; padding: 6 12; min-width: 70; }
 .global-search { width: 370; height: 32; padding: 6 12; background: token(color.field); color: token(color.text); placeholder-color: token(color.muted); border-color: token(color.border); focus-border-color: token(color.accent); font-size: 12; corner-radius: 7; }
-.theme-segment { width: 88; height: 32; block: true; segment-padding: 2 0; background: token(color.elevated); border-color: token(color.border); color: token(color.muted); selected-background: token(color.accent); selected-color: token(color.on-accent); }
+.theme-segment { width: 88; height: 32; block: true; segment-padding: 2 0; border-color: token(color.border); color: token(color.muted); selected-background: token(color.accent); selected-color: token(color.on-accent); }
 .toolbar-dropdown { width: 110; height: 32; padding: 6 10; color: token(color.text); background: token(color.elevated); hover-background: token(color.elevated); open-background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 7; popup-background: token(color.elevated); popup-border-color: #455365; popup-color: token(color.text); popup-hover-background: token(color.elevated); popup-hover-color: token(color.text); popup-item-height: 28; popup-corner-radius: 7; popup-font-size: 12; }
 .toolbar-dropdown.narrow { width: 82; }
 .status-frame { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; }
@@ -113,7 +113,7 @@ Label { font-family: system-ui, sans-serif; }
 .large-icon { size: 34; color: token(color.success); background: #203d35; border-color: #315c4e; border-width: 1; corner-radius: 7; }
 
 .horizontal-menu { background: token(color.elevated); border-color: #303c4e; border-width: 1; corner-radius: 8; padding: 4 8; item-padding: 6 12; item-height: 28; item-spacing: 2; font-size: 12; color: token(color.text); hover-background: token(color.elevated); hover-color: #ffffff; divider-color: #33415a; }
-.demo-segment { width: 280; height: 32; background: token(color.elevated); border-color: #3a4b63; color: token(color.muted); selected-background: #385b77; selected-color: #ffffff; }
+.demo-segment { width: 280; height: 32; border-color: #3a4b63; color: token(color.muted); selected-background: #385b77; selected-color: #ffffff; }
 .nested-tabs { outer-padding: 0; content-padding: 12; tab-padding: 6 12; tab-spacing: 2; tab-min-width: 90; tab-bar-height: 32; bar-content-gap: 0; bar-background: token(color.elevated); active-tab-color: token(color.elevated); inactive-tab-color: #202832; hover-tab-color: #2b3a55; active-text-color: token(color.text); inactive-text-color: token(color.muted); background: token(color.surface); border-color: #303c4e; border-width: 1; }
 .wide-input { width: 260; height: 34; padding: 6 10; background: token(color.field); color: token(color.text); placeholder-color: token(color.muted); border-color: token(color.border); focus-border-color: token(color.accent); font-size: 12; corner-radius: 6; }
 .number-input { width: 130; height: 34; padding: 6 10; background: token(color.field); color: token(color.text); border-color: token(color.border); focus-border-color: token(color.accent); font-size: 12; corner-radius: 6; }

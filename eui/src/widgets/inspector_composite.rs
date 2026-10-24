@@ -1265,7 +1265,8 @@ fn filter_style(style: InspectorStyle, theme: &Theme) -> SegmentedStyle {
     // readable when SegmentedControl respects that constraint.
     target.segment_padding = Vec2::new(2.0, 0.0);
     target.font_size = style.subtitle_font_size;
-    target.background = style.empty_background;
+    // The filter uses Segmented's track token; empty_background belongs to the
+    // Inspector's other fields and empty surfaces.
     target.border_color = Some(style.border_color);
     target.focus_ring_color = style.accent_color;
     target
@@ -1359,5 +1360,15 @@ mod segmented_filter_compatibility_tests {
         }
         assert_eq!(header.filter(), InspectorFilter::Modified);
         assert_eq!(header.filter.selected(), Some(header.filter_ids[1]));
+    }
+
+    #[test]
+    fn light_filter_uses_segmented_track_background() {
+        let theme = Theme::light();
+        let style = InspectorStyle::from_theme(&theme);
+        assert_eq!(
+            filter_style(style, &theme).background,
+            crate::style::color_from_srgb(245, 245, 245)
+        );
     }
 }

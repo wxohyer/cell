@@ -18,7 +18,10 @@ use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
 use input::{InputConfig, InputFrame};
 use math::Vec2;
 
-use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, register_factories};
+use crate::native::{
+    FeedbackOverlayStage, FloatingWindowStage, NavigationContextPreview, dynamic_chip,
+    register_factories,
+};
 
 const SHOWCASE_XML: &str = include_str!("../ui/showcase.eui.xml");
 const SHOWCASE_CSS: &str = include_str!("../ui/showcase.eui.css");
@@ -51,6 +54,7 @@ struct ShowcaseIds {
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
     theme_selector: WidgetId,
+    navigation_native: WidgetId,
     density_dropdown: WidgetId,
     platform_dropdown: WidgetId,
     sidebar_navigation: WidgetId,
@@ -66,6 +70,8 @@ struct ShowcaseIds {
 
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
+    segmented_demo: crate::segmented_demo::SegmentedDemo,
+    splitter_demo: crate::splitter_demo::SplitterDemo,
     switch_demo: crate::switch_demo::SwitchDemo,
     text_input_demo: crate::text_input_demo::TextInputDemo,
     time_picker_demo: crate::time_picker_demo::TimePickerDemo,
@@ -193,6 +199,8 @@ impl UiShowcase {
             resources,
         )
         .expect("failed to build Cell EUI Showcase");
+        crate::segmented_demo::SegmentedDemo::configure(&mut declarative);
+        crate::splitter_demo::SplitterDemo::configure(&mut declarative);
         crate::switch_demo::SwitchDemo::configure(&mut declarative);
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
@@ -246,6 +254,8 @@ impl UiShowcase {
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
+            segmented_demo: crate::segmented_demo::SegmentedDemo::default(),
+            splitter_demo: crate::splitter_demo::SplitterDemo::default(),
             switch_demo: crate::switch_demo::SwitchDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
@@ -1253,7 +1263,38 @@ impl EuiApplication for UiShowcase {
             }
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
+        let navigation_action = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.navigation_native, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<NavigationContextPreview>()
+                    .expect("NavigationNative context preview")
+                    .handles_actions(&frame.actions)
+            })
+            .unwrap_or(false);
+        let navigation_changed = navigation_action
+            && self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.ids.navigation_native, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<NavigationContextPreview>()
+                        .expect("NavigationNative context preview")
+                        .handle_actions(&frame.actions)
+                })
+                .unwrap_or(false);
         let button_changed = self.button_demo.sync(&mut self.declarative, &frame.actions);
+        let segmented_changed = self
+            .segmented_demo
+            .sync(&mut self.declarative, &frame.actions);
+        let splitter_changed = self
+            .splitter_demo
+            .sync(&mut self.declarative, &frame.actions);
         let switch_changed = self.switch_demo.sync(&mut self.declarative, &frame.actions);
         let text_input_changed = self
             .text_input_demo
@@ -1263,7 +1304,10 @@ impl EuiApplication for UiShowcase {
             .sync(&mut self.declarative, &frame.actions);
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
         let mut changed = bindings_changed
+            || navigation_changed
             || button_changed
+            || segmented_changed
+            || splitter_changed
             || switch_changed
             || checkbox_changed
             || text_input_changed
@@ -1484,6 +1528,9 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
             "Layout & Container",
             &[
                 "layout",
+                "splitter",
+                "分隔",
+                "分栏",
                 "container",
                 "canvas",
                 "dock",
@@ -1615,6 +1662,8 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
+    .chain(crate::segmented_demo::initial_model())
+    .chain(crate::splitter_demo::initial_model())
     .chain(crate::switch_demo::initial_model())
     .chain(crate::text_input_demo::initial_model())
     .chain(crate::time_picker_demo::initial_model())
@@ -1634,6 +1683,7 @@ impl ShowcaseIds {
             vector_lab: id("vector-lab")?,
             root: id("showcase-root")?,
             theme_selector: id("theme-selector")?,
+            navigation_native: id("navigation-native")?,
             density_dropdown: id("density-dropdown")?,
             platform_dropdown: id("platform-dropdown")?,
             sidebar_navigation: id("sidebar-navigation")?,
@@ -2696,3 +2746,11 @@ mod time_picker_demo_tests;
 #[cfg(test)]
 #[path = "switch_demo_tests.rs"]
 mod switch_demo_tests;
+
+#[cfg(test)]
+#[path = "segmented_demo_tests.rs"]
+mod segmented_demo_tests;
+
+#[cfg(test)]
+#[path = "splitter_demo_tests.rs"]
+mod splitter_demo_tests;

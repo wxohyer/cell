@@ -15,6 +15,7 @@ pub mod panel;
 pub mod positioned;
 pub mod size_box;
 pub mod slot;
+pub mod splitter;
 pub mod uniform_grid;
 pub mod vbox;
 pub mod visibility;
@@ -32,6 +33,10 @@ pub use size_box::SizeBox;
 pub use slot::{
     Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength, LayoutSize,
     LayoutSupport, MeasureInput, OverlaySlot, SizeLimits,
+};
+pub use splitter::{
+    Splitter, SplitterCollapseIconMode, SplitterError, SplitterOrientation, SplitterPanel,
+    SplitterPanelConfig, SplitterSize, SplitterStyle,
 };
 pub use uniform_grid::{UniformGridChildren, UniformGridChildrenMut, UniformGridPanel};
 pub use vbox::VBox;

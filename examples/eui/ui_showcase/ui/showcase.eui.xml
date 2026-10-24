@@ -12,9 +12,11 @@
           <SizeBox width="140" height="1"/>
           <TextInput id="global-search" class="global-search" bind="filters.query" placeholder="搜索组件、属性或事件"/>
           <SizeBox width="24" height="1"/>
-          <SegmentedControl id="theme-selector" class="theme-segment" selected="0">
-            <Item text="Dark"/><Item text="Light"/>
-          </SegmentedControl>
+          <SizeBox width="88" height="32" padding="0">
+            <SegmentedControl id="theme-selector" class="theme-segment" selected="0">
+              <Item text="Dark"/><Item text="Light"/>
+            </SegmentedControl>
+          </SizeBox>
           <Dropdown id="density-dropdown" class="toolbar-dropdown" label="Compact" trigger="click">
             <MenuItem key="compact" label="Compact"/><MenuItem key="comfortable" label="Comfortable"/>
           </Dropdown>
@@ -49,7 +51,7 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 56" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 57" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
@@ -60,7 +62,7 @@
                 <Button class="nav-button" text="Data Entry · 11" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
                 <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
-                <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
+                <Button class="nav-button" text="Layout &amp; Container · 14" on-click="nav-layout"/>
                 <Button class="nav-button" text="Slot · 自适应布局" on-click="nav-slot-layout"/>
               </VBox>
             </CollapseItem>
@@ -86,9 +88,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">49 + 7</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="56" value="56"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 49</Label><Label class="tiny">Composites 7</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">50 + 7</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="57" value="57"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 50</Label><Label class="tiny">Composites 7</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -108,9 +110,9 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">API CAPABILITY</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="chip-row"><Label class="value-accent">ALL 56</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-accent">ALL 57</Label><Label class="value-chip">XML / CSS</Label></HBox>
             <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
-            <Label class="tiny">ALL 计数为本库展示的 49 EUI + 7 组合控件。</Label>
+            <Label class="tiny">ALL 计数为本库展示的 50 EUI + 7 组合控件。</Label>
           </VBox></Frame>
           <Label class="rail-section group-gap">CURRENT RUN</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
@@ -143,7 +145,7 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">56 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">57 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
@@ -152,7 +154,7 @@
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">11 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover · Drawer</Label><Label class="danger-pill">5 OVERLAYS</Label></VBox></Frame>
-              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">13 LAYOUTS</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">14 LAYOUTS</Label></VBox></Frame>
               <Frame class="category-card composite-card"><VBox class="category-content"><Label class="card-title">eui_components</Label><Label class="muted">应用级组合控件，保持 eui → components → app</Label><HBox class="chip-row"><Label class="value-chip">≡ LogView</Label><Label class="value-chip">⌁ StatOverlay</Label><Label class="value-chip">▦ WorkspaceShell</Label></HBox></VBox></Frame>
             </UniformGridPanel>
             <Label class="page-title">关键状态预览</Label>
@@ -238,8 +240,41 @@
               <Label class="muted">Long path · 230 px 窄容器，禁用祖先与重复标签</Label>
               <SizeBox width="230"><Breadcrumb id="breadcrumb-long"><BreadcrumbItem key="workspace" label="工作区"/><BreadcrumbItem key="assets" label="资源"/><BreadcrumbItem key="shared" label="共享" enabled="false"/><BreadcrumbItem key="components" label="组件"/><BreadcrumbItem key="components-nested" label="组件"/><BreadcrumbItem key="long-leaf" label="具有很长名称的最终界面组件" enabled="false"/></Breadcrumb></SizeBox>
             </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">SegmentedControl · 互斥选项与稳定身份</Label>
+              <Label class="value">Tab 进入一组；← / ↑ 前移，→ / ↓ 后移，跳过禁用项并循环。Space 选择焦点项；Enter、Home、End 不改变选中值。</Label>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Small · 24 px</Label><SegmentedControl id="segmented-demo-small" size="small" semantics-label="小号周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Medium · 32 px</Label><SegmentedControl id="segmented-demo-medium" semantics-label="标准周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Large · 40 px</Label><SegmentedControl id="segmented-demo-large" size="large" semantics-label="大号周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Block · 320 px 等分</Label><SizeBox width="320"><SegmentedControl id="segmented-demo-block" block="true" semantics-label="等宽选项"><Item text="短"/><Item text="Long English label"/><Item text="中等长度"/></SegmentedControl></SizeBox></VBox>
+                <VBox spacing="6"><Label class="value">Block · 180 px 窄容器</Label><SizeBox width="180"><SegmentedControl id="segmented-demo-narrow" block="true" semantics-label="受约束的长选项"><Item text="Long text with a bounded slot"/><Item text="更长的中文选项"/><Item text="短"/></SegmentedControl></SizeBox></VBox>
+                <VBox spacing="6"><Label class="value">Round · 胶囊</Label><SegmentedControl id="segmented-demo-round" shape="round" semantics-label="圆角视图"><Item text="列表"/><Item text="网格"/><Item text="详情"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Vertical · 垂直方向</Label><SegmentedControl id="segmented-demo-vertical" orientation="vertical" semantics-label="垂直周期"><Item text="Daily 日"/><Item text="Weekly 周" disabled="true"/><Item text="Monthly 月"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">正式图标 + 文字</Label><SegmentedControl id="segmented-demo-icons" semantics-label="图文视图"><Item text="网格 Grid" icon-ref="cell/navigation/layout-grid"/><Item text="侧栏 Sidebar" icon-ref="cell/navigation/sidebar-left"/><Item text="画布 Canvas" icon-ref="cell/widgets/canvas"/></SegmentedControl><Label class="value">纯图标 · 每项有独立语义名称</Label><SegmentedControl id="segmented-demo-icon-only" shape="round" semantics-label="纯图标视图"><Item icon-ref="cell/navigation/layout-grid" semantics-label="网格"/><Item icon-ref="cell/navigation/sidebar-left" semantics-label="侧栏"/><Item icon-ref="cell/widgets/canvas" semantics-label="画布"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Disabled · 整组保留选中面</Label><SegmentedControl id="segmented-demo-disabled" disabled="true" selected="1" semantics-label="禁用周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">单项禁用</Label><SegmentedControl id="segmented-demo-item-disabled" semantics-label="含禁用项的周期"><Item text="Daily"/><Item text="Weekly" disabled="true"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Empty · 无可选项</Label><SegmentedControl id="segmented-demo-empty" semantics-label="空选项"/></VBox>
+                <VBox spacing="6"><Label class="value">全部条目禁用</Label><SegmentedControl id="segmented-demo-all-disabled" semantics-label="全部条目禁用"><Item text="One" disabled="true"/><Item text="Two" disabled="true"/></SegmentedControl></VBox>
+              </WrapBox>
+              <Label class="value">受控数字下标 · 两组共享 Number 绑定；Week 单项禁用，宿主赋值与状态恢复不伪造用户 Change。</Label>
+              <WrapBox class="segmented-demo-row"><SegmentedControl id="segmented-demo-controlled" bind="segmented.value" semantics-label="受控周期"><Item key="daily" text="Daily"/><Item key="weekly" text="Weekly" disabled="true"/><Item key="monthly" text="Monthly"/></SegmentedControl><SegmentedControl id="segmented-demo-mirror" size="small" bind="segmented.value" semantics-label="同步周期镜像"><Item key="daily" text="日"/><Item key="weekly" text="周" disabled="true"/><Item key="monthly" text="月"/></SegmentedControl><Label id="segmented-demo-state" class="value" bind="segmented.state"/></WrapBox>
+              <WrapBox class="segmented-demo-row"><Button id="segmented-demo-host-third" class="demo-button" text="宿主选第 3 项"/><Button id="segmented-demo-reset" class="demo-button" text="重置第 1 项"/><Button id="segmented-demo-disable" class="demo-button" text="禁用受控两组"/><Button id="segmented-demo-enable" class="demo-button" text="恢复受控两组"/></WrapBox>
+              <Label id="segmented-demo-events" class="value" bind="segmented.events"/>
+              <Label class="value">动态条目 · 增删保留幸存项 ID；移除当前项沿原 EUI 策略静默选择邻近项，只有用户选择增加计数。</Label>
+              <SegmentedControl id="segmented-demo-dynamic" semantics-label="动态周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl>
+              <WrapBox class="segmented-demo-row"><Button id="segmented-demo-add" class="demo-button" text="加入一个选项"/><Button id="segmented-demo-remove" class="demo-button" text="删除末项"/><Button id="segmented-demo-last" class="demo-button" text="宿主选择末项"/><Button id="segmented-demo-restore" class="demo-button" text="恢复原三项"/></WrapBox>
+              <Label id="segmented-demo-dynamic-state" class="value" bind="segmented.dynamic-state"/>
+              <Label class="muted">此页使用基础 Widget 与声明式数据项。正式 UiTree 作者 / Player 数据项接入仍保持独立边界。</Label>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Menu / Dropdown / TabView / SegmentedControl</Label><Menu class="horizontal-menu" mode="horizontal" selectable="false"><MenuItem key="components" label="组件"/><MenuItem key="patterns" label="模式"/><SubMenu key="more" label="更多"><MenuItem key="accessibility" label="可访问性"/><MenuItem key="performance" label="性能"/></SubMenu></Menu><HBox class="demo-row"><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><SegmentedControl class="demo-segment" selected="0"><Item text="代码"/><Item text="预览"/><Item text="事件"/></SegmentedControl></HBox><TabView class="nested-tabs" selected="0"><Tab title="Usage"><Label class="value">导航组件保持稳定选中路径。</Label></Tab><Tab title="API"><Label class="value">事件通过 UiFrame 交给应用。</Label></Tab></TabView></VBox></Frame>
-            <NavigationNative/>
+            <NavigationNative id="navigation-native"/>
           </VBox></Panel></Tab>
 
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
@@ -460,7 +495,71 @@
           </VBox></Panel></Tab>
 
           <Tab title="Layout"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">LAYOUT &amp; CONTAINER · 13 COMPONENTS</Label><Label class="hero-title small-title">布局与容器</Label><Label class="hero-subtitle">布局类型展示约束、间距和裁剪，不虚构业务外观。</Label>
+            <Label class="eyebrow">LAYOUT &amp; CONTAINER · 14 COMPONENTS</Label><Label class="hero-title small-title">布局与容器</Label><Label class="hero-subtitle">布局类型展示约束、间距和裁剪，不虚构业务外观。</Label>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Splitter · 分隔面板与保留内容</Label>
+              <Label class="value">拖动分隔线调整相邻面板；方向键步进，Shift 加速，Home/End 到约束边。Escape 取消；Enter 折叠前面板，Shift+Enter 折叠后面板。</Label>
+              <Label class="value">Horizontal · 520 × 152 · 80 px 最小值 · 明确折叠按钮</Label>
+              <SizeBox width="520" height="152" padding="0"><Splitter id="splitter-demo-basic" collapse-icons="always" semantics-label="基础分隔面板">
+                <SplitterPanel default-size="45%" min="80" max="80%" collapsible="true"><Frame class="splitter-demo-pane"><VBox padding="0" spacing="8"><Label class="value">输入后拖动、折叠、恢复</Label><TextInput id="splitter-demo-note" class="splitter-demo-input" slot-width="100%" bind="splitter.note"/></VBox></Frame></SplitterPanel>
+                <SplitterPanel min="80" collapsible="true"><Frame class="splitter-demo-pane"><VBox padding="0" spacing="8"><Label class="value">真实内容镜像</Label><Label id="splitter-demo-note-mirror" class="value" bind="splitter.note"/></VBox></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <Label class="value">受控镜像 · 相同 520 × 100 槽 · 只统计真实用户动作</Label>
+              <SizeBox width="520" height="100" padding="0"><Splitter id="splitter-demo-controlled" semantics-label="受控分隔面板">
+                <SplitterPanel default-size="40%" min="80"><Frame class="splitter-demo-pane"><Label class="value">First · 拖动此条</Label></Frame></SplitterPanel>
+                <SplitterPanel min="80"><Frame class="splitter-demo-pane"><Label class="value">Second</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <SizeBox width="520" height="100" padding="0"><Splitter id="splitter-demo-mirror" semantics-label="受控分隔镜像">
+                <SplitterPanel default-size="40%" min="80"><Frame class="splitter-demo-pane"><Label class="value">First · 也可从镜像拖动</Label></Frame></SplitterPanel>
+                <SplitterPanel min="80"><Frame class="splitter-demo-pane"><Label class="value">Second</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <WrapBox spacing="8 8"><Button id="splitter-demo-host-half" class="demo-button" text="宿主 50 / 50"/><Button id="splitter-demo-reset" class="demo-button" text="重置初始尺寸"/><Button id="splitter-demo-disable" class="demo-button" text="禁用两组"/><Button id="splitter-demo-enable" class="demo-button" text="恢复两组"/></WrapBox>
+              <Label class="value" bind="splitter.state"/><Label class="value" bind="splitter.events"/>
+              <Label class="value">拖动与取消来自同一个 Splitter；宿主预设和主题切换不增加用户计数。</Label>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Splitter · 方向、约束与组合</Label>
+              <Label class="value">Vertical · 520 × 200 · 40 px / 75% 约束</Label>
+              <SizeBox width="520" height="200" padding="0"><Splitter id="splitter-demo-vertical" orientation="vertical" semantics-label="纵向分隔面板">
+                <SplitterPanel default-size="45%" min="40" max="75%"><Frame class="splitter-demo-pane"><Label class="value">Top</Label></Frame></SplitterPanel>
+                <SplitterPanel min="40"><Frame class="splitter-demo-pane"><Label class="value">Bottom</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <Label class="value">Min / max · 第一项 120–260 px；中间项固定，邻接条不可拖动</Label>
+              <SizeBox width="520" height="100" padding="0"><Splitter id="splitter-demo-fixed" semantics-label="固定面板">
+                <SplitterPanel default-size="180" min="120" max="260"><Frame class="splitter-demo-pane"><Label class="value">120–260 px</Label></Frame></SplitterPanel>
+                <SplitterPanel default-size="140" resizable="false"><Frame class="splitter-demo-pane"><Label class="value">固定项</Label></Frame></SplitterPanel>
+                <SplitterPanel><Frame class="splitter-demo-pane"><Label class="value">其余空间</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <Label class="value">Three panels · 每项 60 px 最小值</Label>
+              <SizeBox width="520" height="120" padding="0"><Splitter id="splitter-demo-three" semantics-label="三个分隔面板">
+                <SplitterPanel default-size="30%" min="60"><Frame class="splitter-demo-pane"><Label class="value">Panel 1</Label></Frame></SplitterPanel>
+                <SplitterPanel default-size="40%" min="60"><Frame class="splitter-demo-pane"><Label class="value">Panel 2</Label></Frame></SplitterPanel>
+                <SplitterPanel min="60"><Frame class="splitter-demo-pane"><Label class="value">Panel 3</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <Label class="value">Nested · 外层左右 / 内层上下，分别持有自己的拖动</Label>
+              <SizeBox width="520" height="200" padding="0"><Splitter id="splitter-demo-nested" semantics-label="嵌套外层分隔面板">
+                <SplitterPanel default-size="35%" min="80"><Frame class="splitter-demo-pane"><Label class="value">Left</Label></Frame></SplitterPanel>
+                <SplitterPanel min="100"><Splitter id="splitter-demo-inner" orientation="vertical" semantics-label="嵌套内层分隔面板">
+                  <SplitterPanel min="40"><Frame class="splitter-demo-pane"><Label class="value">Top</Label></Frame></SplitterPanel>
+                  <SplitterPanel min="40"><Frame class="splitter-demo-pane"><Label class="value">Bottom</Label></Frame></SplitterPanel>
+                </Splitter></SplitterPanel>
+              </Splitter></SizeBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Splitter · 延迟预览与边界</Label>
+              <Label class="value">Lazy · 拖动期间保留内容布局，只显示候选线</Label>
+              <SizeBox width="520" height="132" padding="0"><Splitter id="splitter-demo-lazy" lazy="true" semantics-label="延迟更新分隔面板">
+                <SplitterPanel default-size="40%" min="80"><Frame class="splitter-demo-pane"><Label id="splitter-demo-lazy-first" class="value">松手前不移动内容</Label></Frame></SplitterPanel>
+                <SplitterPanel min="80"><Frame class="splitter-demo-pane"><Label class="value">Escape 取消候选</Label></Frame></SplitterPanel>
+              </Splitter></SizeBox>
+              <Label class="value" bind="splitter.lazy-state"/>
+              <Label class="value">Disabled · 保留原尺寸但不可拖动</Label>
+              <SizeBox width="520" height="80" padding="0"><Splitter id="splitter-demo-disabled" disabled="true" semantics-label="禁用分隔面板"><SplitterPanel><Frame class="splitter-demo-pane"><Label class="value">Disabled first</Label></Frame></SplitterPanel><SplitterPanel><Frame class="splitter-demo-pane"><Label class="value">Disabled second</Label></Frame></SplitterPanel></Splitter></SizeBox>
+              <Label class="value">Empty / single · 没有分隔条，不进入无效焦点站</Label>
+              <SizeBox width="520" height="32" padding="0"><Splitter id="splitter-demo-empty" semantics-label="空分隔面板"/></SizeBox>
+              <SizeBox width="520" height="64" padding="0"><Splitter id="splitter-demo-single" semantics-label="单分隔面板"><SplitterPanel><Frame class="splitter-demo-pane"><Label class="value">Only panel · 占满可用区域</Label></Frame></SplitterPanel></Splitter></SizeBox>
+              <Label class="muted">本页展示基础布局和声明式入口；正式 UiTree / Player 作者数据接入仍保持明确边界。</Label>
+            </VBox></Frame>
             <GridPanel class="layout-grid"><Frame class="layout-card" row="0" column="0"><VBox class="layout-content"><Label class="card-title">HBox / VBox</Label><HBox class="mini-layout"><Label class="layout-cell">A</Label><Label class="layout-cell">B</Label><Label class="layout-cell">C</Label></HBox></VBox></Frame><Frame class="layout-card" row="0" column="1"><VBox class="layout-content"><Label class="card-title">UniformGridPanel</Label><UniformGridPanel class="mini-grid" columns="3"><Label class="layout-cell">1</Label><Label class="layout-cell">2</Label><Label class="layout-cell">3</Label><Label class="layout-cell">4</Label><Label class="layout-cell">5</Label><Label class="layout-cell">6</Label></UniformGridPanel></VBox></Frame><Frame class="layout-card" row="1" column="0"><VBox class="layout-content"><Label class="card-title">Canvas</Label><Canvas class="mini-canvas" content-size="420 120" zoom="1"><Label class="layout-cell">可平移 / 缩放内容</Label></Canvas></VBox></Frame><Frame class="layout-card" row="1" column="1"><VBox class="layout-content"><Label class="card-title">RetainerPanel / FrameContainer</Label><RetainerPanel><Frame class="retainer-frame"><Label class="value">缓存与裁剪验证</Label></Frame></RetainerPanel></VBox></Frame></GridPanel>
             <Frame class="nine-slice-frame" background-image="frame-skin" nine-slice="4"><HBox class="demo-row"><Label class="card-title">NineSlice Frame Brush</Label><Label class="success-caption">16 shared vertices · one range</Label></HBox></Frame>
             <Frame class="nine-slice-frame" background-image="sdf-frame" nine-slice="8"
@@ -494,7 +593,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 49 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 50 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><Label class="muted">实时数据仅更新 PassThrough StatOverlay，避免周期性重建基础场景。</Label><Label class="value">Dirty 模式显示 redraw cadence，不等同显示器刷新率。</Label></VBox></Frame>
           </VBox></Panel></Tab>
           <Tab title="图标资源"><Panel class="page-scroll"><VBox class="page">

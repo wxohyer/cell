@@ -972,6 +972,22 @@ impl Widget for Inspector {
         }
     }
 
+    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        // Virtual radio activation reaches the retained filter without an input
+        // Bubble. Keep this existing owner/model in sync before the next input.
+        if source != self.header.filter_widget_id() || self.filter == self.header.filter() {
+            return WidgetUpdate::default();
+        }
+        self.sync_header_state(HeaderUpdate {
+            filter_changed: true,
+            ..Default::default()
+        });
+        WidgetUpdate {
+            layout_requested: true,
+            ..Default::default()
+        }
+    }
+
     fn needs_frame(&self) -> bool {
         self.collapse().is_some_and(Widget::needs_frame)
     }
@@ -1278,6 +1294,73 @@ mod tests {
                     .with_advanced(true),
                 ),
         ]
+    }
+
+    #[test]
+    fn segmented_filter_keyboard_and_virtual_activation_sync_owner_and_real_rows() {
+        use crate::{SemanticsAction, SemanticsActionRequest, UiRuntime};
+        use input::{UiInputCollector, UiInputKey};
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        let id = inspector.id();
+        let filter = inspector.header.filter_widget_id();
+        let size = Vec2::new(320., 560.);
+        let mut runtime = UiRuntime::new(UiScene::new(inspector));
+        runtime.update(size);
+        runtime.focus_widget(filter);
+        runtime.update(size);
+        let mut input = UiInputCollector::default();
+        input.key_input(UiInputKey::ArrowRight, true, false);
+        let frame = runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|a| a.source == filter && a.kind == UiActionKind::SelectionChanged)
+                .count(),
+            1
+        );
+        let state = |runtime: &UiRuntime| {
+            runtime
+                .scene()
+                .with_widget(id, |w| {
+                    let inspector = w.as_any().downcast_ref::<Inspector>().unwrap();
+                    let mut rows = Vec::new();
+                    inspector.for_each_row(|row| rows.push(row.key().to_owned()));
+                    (inspector.filter(), rows)
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            state(&runtime),
+            (InspectorFilter::Modified, vec!["node.title".into()])
+        );
+        let tree = runtime.scene().semantics_tree().unwrap();
+        let favorite = tree
+            .find(filter)
+            .unwrap()
+            .children
+            .iter()
+            .find(|n| n.semantics.label.as_deref() == Some("收藏"))
+            .unwrap()
+            .id;
+        runtime.perform_semantics_action(SemanticsActionRequest {
+            target: favorite,
+            action: SemanticsAction::Activate,
+        });
+        let frame = runtime.update(size);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|a| a.source == filter && a.kind == UiActionKind::SelectionChanged)
+                .count(),
+            1
+        );
+        assert_eq!(
+            state(&runtime),
+            (InspectorFilter::Favorites, vec!["node.enabled".into()])
+        );
     }
 
     #[test]

@@ -16,8 +16,9 @@ use crate::{
     FontFamilyList, Frame, FrameBrush, FrameRole, IconRef, IconSize, ImageHandle, Margin,
     NineSlice, NineSliceBrush, SdfBrush, SdfGlow, Shadow, Theme,
     layout::{
-        Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
-        VBox, WrapBox,
+        Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, Splitter,
+        SplitterCollapseIconMode, SplitterOrientation, SplitterPanel, SplitterPanelConfig,
+        SplitterSize, SplitterStyle, UniformGridPanel, VBox, WrapBox,
     },
     widgets::{
         ApplicationLayerHost, AutoComplete, AutoCompleteOption, Badge, BadgeRibbon,
@@ -75,7 +76,9 @@ fn override_widget_attribute(
     value: &str,
     theme: &Theme,
 ) -> Result<(), DeclarativeError> {
-    if tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label") {
+    if (tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label"))
+        || (matches!(tag, "SegmentedControl" | "Splitter") && name == "semantics-label")
+    {
         style.override_literal_attribute(name, value);
         Ok(())
     } else {

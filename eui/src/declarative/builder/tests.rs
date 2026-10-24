@@ -211,7 +211,12 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 57);
+    assert_eq!(descriptors.len(), 58);
+    let splitter = registry.descriptor("Splitter").unwrap();
+    assert_eq!(splitter.default_binding, None);
+    assert!(splitter.binding_properties.is_empty());
+    assert_eq!(splitter.child_policy, WidgetChildPolicy::Multiple);
+    assert!(splitter.actions.contains(&UiActionKind::Resized));
     assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
     assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
     assert!(
@@ -775,7 +780,7 @@ fn unstyled_declarative_widgets_remain_theme_managed() {
             .unwrap()
             .style()
             .background,
-        Theme::light().palette.field
+        crate::style::color_from_srgb(245, 245, 245)
     );
 
     let mut tabs_output =

@@ -1,332 +1,156 @@
-//! 分段选择控件，用于在少量互斥选项之间切换。
-
-use math::{Color32, CornerRadii, Rect, Vec2};
-use uuid::Uuid;
+//! Immediate single selection with stable item identity and constrained layout.
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
-        WidgetUpdate, estimate_text_size,
+        CheckedState, EventContext, EventState, LayoutConstraints, PointerEventKind, SemanticsRole,
+        UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
 };
 use crate::{
-    motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
+    FontRequest, FontRole, IconRef, TextLayoutOptions,
+    motion::{InteractionMotion, MotionTheme, SelectionPositionMotion, TransitionSpec},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
+use math::{Color32, CornerRadii, Rect, Vec2};
+use unicode_segmentation::UnicodeSegmentation;
+use uuid::Uuid;
 
-/// 每个分段的唯一标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentId(Uuid);
-
 impl Default for SegmentId {
     fn default() -> Self {
         Self::new()
     }
 }
-
 impl SegmentId {
     pub fn new() -> Self {
-        SegmentId(Uuid::new_v4())
+        Self(Uuid::new_v4())
     }
-
     pub fn as_uuid(self) -> Uuid {
         self.0
     }
-
     pub fn from_uuid(value: Uuid) -> Self {
         Self(value)
     }
 }
 
-/// 单个分段的配置。
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SegmentedSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+impl SegmentedSize {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "small" => Some(Self::Small),
+            "medium" | "default" => Some(Self::Medium),
+            "large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+    fn apply(self, style: &mut SegmentedStyle) {
+        let (height, font, padding) = match self {
+            Self::Small => (24., 14., 8.),
+            Self::Medium => (32., 14., 12.),
+            Self::Large => (40., 16., 12.),
+        };
+        style.min_size = Vec2::new(0., height);
+        style.min_segment_size = Vec2::new(0., height - 4.);
+        style.control_padding = Vec2::splat(2.);
+        style.segment_padding = Vec2::new(padding, 0.);
+        style.font_size = font;
+        style.icon_size = font;
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SegmentedOrientation {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+impl SegmentedOrientation {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "horizontal" => Some(Self::Horizontal),
+            "vertical" => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SegmentedShape {
+    #[default]
+    Default,
+    Round,
+}
+impl SegmentedShape {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "default" => Some(Self::Default),
+            "round" => Some(Self::Round),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Round => "round",
+        }
+    }
+}
+
+/// IDs are caller-owned identity, not translated labels or current positions.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SegmentItem {
     pub id: SegmentId,
     pub label: String,
     pub enabled: bool,
+    pub icon: Option<IconRef>,
+    pub semantics_label: Option<String>,
 }
-
 impl SegmentItem {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             id: SegmentId::new(),
             label: label.into(),
             enabled: true,
+            icon: None,
+            semantics_label: None,
         }
     }
-}
-
-/// 分段选择控件，允许在多个选项之间切换。
-#[derive(Clone, Debug)]
-pub struct SegmentedControl {
-    id: WidgetId,
-    segments: Vec<SegmentItem>,
-    style: SegmentedStyle,
-    bounds: Rect,
-    segment_bounds: Vec<Rect>,
-    text_origins: Vec<Vec2>,
-    selected: Option<usize>,
-    hovered: Option<usize>,
-    pressed: Option<usize>,
-    focused: bool,
-    focus_visible: bool,
-    enabled: bool,
-    interaction_motion: InteractionMotion,
-    selection_motion: SelectionPositionMotion,
-    theme_managed: bool,
-    declarative_managed: bool,
-    dirty: bool,
-    layout_dirty: bool,
-}
-
-impl SegmentedControl {
-    pub fn new(labels: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        let segments: Vec<SegmentItem> = labels
-            .into_iter()
-            .map(|label| SegmentItem::new(label))
-            .collect();
-        let selected = if segments.is_empty() { None } else { Some(0) };
-        Self::themed(
-            segments,
-            selected,
-            SegmentedStyle::from_theme(&Theme::default()),
-            true,
-        )
-    }
-
-    fn themed(
-        segments: Vec<SegmentItem>,
-        selected: Option<usize>,
-        style: SegmentedStyle,
-        theme_managed: bool,
-    ) -> Self {
-        let mut selection_motion = SelectionPositionMotion::default();
-        selection_motion.snap_to(selected.unwrap_or_default() as f32);
-        Self {
-            id: Uuid::new_v4(),
-            segments,
-            style,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            segment_bounds: Vec::new(),
-            text_origins: Vec::new(),
-            selected,
-            hovered: None,
-            pressed: None,
-            focused: false,
-            focus_visible: false,
-            enabled: true,
-            interaction_motion: InteractionMotion::default(),
-            selection_motion,
-            theme_managed,
-            declarative_managed: false,
-            dirty: true,
-            layout_dirty: true,
-        }
-    }
-
-    pub fn with_style(mut self, style: SegmentedStyle) -> Self {
-        self.style = style;
-        self.theme_managed = false;
-        self.declarative_managed = false;
-        self.dirty = true;
-        self.layout_dirty = true;
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.icon = Some(icon);
         self
     }
-
-    pub fn set_style(&mut self, style: SegmentedStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = false;
-        if self.style != style {
-            self.style = style;
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
+    pub fn with_semantics_label(mut self, label: impl Into<String>) -> Self {
+        self.semantics_label = Some(label.into());
+        self
     }
-
-    pub fn style(&self) -> &SegmentedStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut SegmentedStyle {
-        self.theme_managed = false;
-        self.declarative_managed = false;
-        self.dirty = true;
-        self.layout_dirty = true;
-        &mut self.style
-    }
-
-    pub fn segments(&self) -> &[SegmentItem] {
-        &self.segments
-    }
-
-    pub fn segments_mut(&mut self) -> &mut [SegmentItem] {
-        self.dirty = true;
-        self.layout_dirty = true;
-        &mut self.segments
-    }
-
-    pub fn push_segment(&mut self, segment: SegmentItem) {
-        self.segments.push(segment);
-        if self.selected.is_none() {
-            self.selected = Some(0);
-        }
-        self.dirty = true;
-        self.layout_dirty = true;
-    }
-
-    pub fn remove_segment(&mut self, id: SegmentId) {
-        if let Some(index) = self.segments.iter().position(|s| s.id == id) {
-            self.segments.remove(index);
-            if let Some(selected) = self.selected {
-                if selected == index {
-                    if self.segments.is_empty() {
-                        self.selected = None;
-                    } else if index >= self.segments.len() {
-                        self.selected = Some(self.segments.len() - 1);
-                    }
-                } else if selected > index {
-                    self.selected = Some(selected - 1);
-                }
-            }
-            if let Some(hovered) = self.hovered {
-                if hovered == index {
-                    self.hovered = None;
-                } else if hovered > index {
-                    self.hovered = Some(hovered - 1);
-                }
-            }
-            if let Some(pressed) = self.pressed {
-                if pressed == index {
-                    self.pressed = None;
-                } else if pressed > index {
-                    self.pressed = Some(pressed - 1);
-                }
-            }
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-    }
-
-    pub fn selected(&self) -> Option<SegmentId> {
-        self.selected.map(|index| self.segments[index].id)
-    }
-
-    pub fn set_selected(&mut self, id: SegmentId) {
-        if let Some(index) = self.segments.iter().position(|s| s.id == id)
-            && self.selected != Some(index)
-        {
-            self.selected = Some(index);
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled != enabled {
-            self.enabled = enabled;
-            if !enabled {
-                self.hovered = None;
-                self.pressed = None;
-                self.focused = false;
-                self.focus_visible = false;
-                self.interaction_motion.snap_to(false, false, false);
-            }
-            self.dirty = true;
-        }
-    }
-
-    fn segment_size(&self, label: &str) -> Vec2 {
-        let text = estimate_text_size(label, self.style.font_size);
-        let width =
-            (text.x + self.style.segment_padding.x * 2.0).max(self.style.min_segment_size.x);
-        let height =
-            (text.y + self.style.segment_padding.y * 2.0).max(self.style.min_segment_size.y);
-        Vec2::new(width, height)
-    }
-
-    fn compute_preferred(&self) -> Vec2 {
-        if self.segments.is_empty() {
-            return Vec2::new(
-                self.style
-                    .min_size
-                    .x
-                    .max(self.style.control_padding.x * 2.0),
-                self.style
-                    .min_size
-                    .y
-                    .max(self.style.control_padding.y * 2.0 + self.style.min_segment_size.y),
-            );
-        }
-
-        let mut width = self.style.control_padding.x * 2.0;
-        let mut height = self.style.min_segment_size.y;
-        for (index, segment) in self.segments.iter().enumerate() {
-            let size = self.segment_size(&segment.label);
-            width += size.x;
-            if index + 1 < self.segments.len() {
-                width += self.style.segment_spacing;
-            }
-            height = height.max(size.y);
-        }
-        height += self.style.control_padding.y * 2.0;
-        Vec2::new(
-            width.max(self.style.min_size.x),
-            height.max(self.style.min_size.y),
-        )
-    }
-
-    fn update_hovered(&mut self, pointer: Vec2) {
-        let hovered = self
-            .segment_bounds
-            .iter()
-            .enumerate()
-            .find_map(|(index, rect)| rect_contains(*rect, pointer).then_some(index));
-        if self.hovered != hovered {
-            self.hovered = hovered;
-            self.dirty = true;
-        }
-    }
-
-    fn selection_indicator_bounds(&self) -> Option<Rect> {
-        if self.selected.is_none() || self.segment_bounds.is_empty() {
-            return None;
-        }
-
-        let last = self.segment_bounds.len() - 1;
-        let position = self.selection_motion.value().clamp(0.0, last as f32);
-        let lower = (position.floor() as usize).min(last);
-        let upper = (lower + 1).min(last);
-        let amount = position - lower as f32;
-        let from = self.segment_bounds[lower];
-        let to = self.segment_bounds[upper];
-        Some(Rect::from_min_max(
-            lerp_vec2(from.min, to.min, amount),
-            lerp_vec2(from.max, to.max, amount),
-        ))
-    }
-
-    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
-        let interaction_changed = self.interaction_motion.update(
-            self.enabled && self.hovered.is_some(),
-            self.enabled && self.pressed.is_some(),
-            self.enabled && self.focus_visible,
-            delta_seconds,
-            theme,
-        );
-        let selection_changed = self.selection_motion.update(
-            self.selected.unwrap_or_default() as f32,
-            delta_seconds,
-            theme,
-        );
-        if interaction_changed || selection_changed {
-            self.dirty = true;
-        }
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 }
 
-/// 控件状态变化产生的事件。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum SegmentedEvent {
     #[default]
@@ -337,43 +161,313 @@ pub enum SegmentedEvent {
     },
 }
 
-impl Widget for SegmentedControl {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
+#[derive(Clone, Debug)]
+pub struct SegmentedControl {
+    id: WidgetId,
+    segments: Vec<SegmentItem>,
+    style: SegmentedStyle,
+    size: SegmentedSize,
+    orientation: SegmentedOrientation,
+    shape: SegmentedShape,
+    block: bool,
+    semantics_label: Option<String>,
+    bounds: Rect,
+    control_bounds: Rect,
+    segment_bounds: Vec<Rect>,
+    display_labels: Vec<String>,
+    text_origins: Vec<Vec2>,
+    icon_bounds: Vec<Rect>,
+    selected: Option<SegmentId>,
+    hovered: Option<SegmentId>,
+    pressed: Option<SegmentId>,
+    cursor: Option<SegmentId>,
+    space_pressed: Option<SegmentId>,
+    key_repeat: bool,
+    legacy_pointer_down: bool,
+    focused: bool,
+    focus_visible: bool,
+    enabled: bool,
+    interaction_motion: InteractionMotion,
+    selection_motion: SelectionPositionMotion,
+    indicator_from: Option<Rect>,
+    indicator_target: Option<Rect>,
+    theme_managed: bool,
+    declarative_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
 
-    fn is_focusable(&self) -> bool {
-        self.enabled && !self.segments.is_empty()
+impl SegmentedControl {
+    pub fn new(labels: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::from_items(labels.into_iter().map(SegmentItem::new))
     }
-
-    fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
-            role: SemanticsRole::TabList,
-            value: self
-                .selected
-                .and_then(|index| self.segments.get(index))
-                .map(|segment| segment.label.clone()),
-            ..WidgetSemantics::default()
+    pub fn from_items(items: impl IntoIterator<Item = SegmentItem>) -> Self {
+        let mut segments: Vec<_> = items.into_iter().collect();
+        unique_item_ids(&mut segments);
+        let selected = segments.first().map(|s| s.id);
+        Self {
+            id: Uuid::new_v4(),
+            segments,
+            style: SegmentedStyle::from_theme(&Theme::default()),
+            size: SegmentedSize::Medium,
+            orientation: SegmentedOrientation::Horizontal,
+            shape: SegmentedShape::Default,
+            block: false,
+            semantics_label: None,
+            bounds: zero_rect(),
+            control_bounds: zero_rect(),
+            segment_bounds: Vec::new(),
+            display_labels: Vec::new(),
+            text_origins: Vec::new(),
+            icon_bounds: Vec::new(),
+            selected,
+            hovered: None,
+            pressed: None,
+            cursor: None,
+            space_pressed: None,
+            key_repeat: false,
+            legacy_pointer_down: false,
+            focused: false,
+            focus_visible: false,
+            enabled: true,
+            interaction_motion: InteractionMotion::default(),
+            selection_motion: SelectionPositionMotion::default(),
+            indicator_from: None,
+            indicator_target: None,
+            theme_managed: true,
+            declarative_managed: false,
+            dirty: true,
+            layout_dirty: true,
         }
     }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
-        WidgetUpdate::default()
+    pub fn with_style(mut self, style: SegmentedStyle) -> Self {
+        self.set_style(style);
+        self
     }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = SegmentedControl::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
+    pub fn set_style(&mut self, style: SegmentedStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = false;
+        self.apply_resolved_style(style);
+    }
+    pub fn style(&self) -> &SegmentedStyle {
+        &self.style
+    }
+    pub fn style_mut(&mut self) -> &mut SegmentedStyle {
+        self.retire_press();
+        self.theme_managed = false;
+        self.declarative_managed = false;
+        self.dirty = true;
+        self.layout_dirty = true;
+        &mut self.style
+    }
+    pub fn segments(&self) -> &[SegmentItem] {
+        &self.segments
+    }
+    pub fn segments_mut(&mut self) -> &mut [SegmentItem] {
+        self.retire_press();
+        self.indicator_from = None;
+        self.indicator_target = None;
+        self.selection_motion.snap_to(1.);
+        self.dirty = true;
+        self.layout_dirty = true;
+        &mut self.segments
+    }
+    /// Reconcile by stable ID. Missing selection follows the existing neighboring-index fallback.
+    /// This is Host configuration and never emits a user SelectionChanged.
+    pub fn set_segments(&mut self, mut segments: Vec<SegmentItem>) {
+        unique_item_ids(&mut segments);
+        if self.segments == segments {
+            return;
+        }
+        let old_index = self.selected_index().unwrap_or(0);
+        self.retire_press();
+        self.segments = segments;
+        if !self.selected.is_some_and(|id| self.index_of(id).is_some()) {
+            self.selected = self
+                .segments
+                .get(old_index.min(self.segments.len().saturating_sub(1)))
+                .map(|s| s.id);
+        }
+        self.cursor = self.default_cursor();
+        self.hovered = None;
+        self.indicator_from = None;
+        self.indicator_target = None;
+        self.selection_motion.snap_to(1.);
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+    pub fn push_segment(&mut self, mut segment: SegmentItem) {
+        while self.index_of(segment.id).is_some() {
+            segment.id = SegmentId::new();
+        }
+        self.retire_press();
+        self.segments.push(segment);
+        if self.selected.is_none() {
+            self.selected = self.segments.first().map(|s| s.id);
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+    pub fn remove_segment(&mut self, id: SegmentId) {
+        if let Some(index) = self.index_of(id) {
+            let mut items = self.segments.clone();
+            items.remove(index);
+            self.set_segments(items);
+        }
+    }
+    pub fn selected(&self) -> Option<SegmentId> {
+        self.selected.filter(|id| self.index_of(*id).is_some())
+    }
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected.and_then(|id| self.index_of(id))
+    }
+    pub fn set_selected(&mut self, id: SegmentId) {
+        if self.index_of(id).is_some() && self.selected != Some(id) {
+            self.retire_press();
+            self.selected = Some(id);
+            self.cursor = self.default_cursor();
+            self.dirty = true;
+        }
+    }
+    pub fn set_selected_index(&mut self, index: usize) -> bool {
+        let Some(id) = self.segments.get(index).map(|s| s.id) else {
+            return false;
+        };
+        let changed = self.selected() != Some(id);
+        self.set_selected(id);
+        changed
+    }
+    pub fn set_segment_enabled(&mut self, id: SegmentId, enabled: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.segments[index].enabled == enabled {
+            return false;
+        }
+        self.retire_press();
+        self.segments[index].enabled = enabled;
+        self.cursor = self.default_cursor();
+        self.dirty = true;
+        true
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.dirty = true;
+        }
+        if !enabled {
+            self.retire_press();
+            self.hovered = None;
+            self.focused = false;
+            self.focus_visible = false;
+            self.interaction_motion.snap_to(false, false, false);
+        }
+    }
+    pub fn size(&self) -> SegmentedSize {
+        self.size
+    }
+    pub fn set_size(&mut self, size: SegmentedSize) {
+        if self.size != size {
+            self.retire_press();
+            self.size = size;
+            size.apply(&mut self.style);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    pub fn orientation(&self) -> SegmentedOrientation {
+        self.orientation
+    }
+    pub fn set_orientation(&mut self, value: SegmentedOrientation) {
+        if self.orientation != value {
+            self.retire_press();
+            self.orientation = value;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    pub fn shape(&self) -> SegmentedShape {
+        self.shape
+    }
+    pub fn set_shape(&mut self, value: SegmentedShape) {
+        if self.shape != value {
+            self.shape = value;
+            self.dirty = true;
+        }
+    }
+    pub fn is_block(&self) -> bool {
+        self.block
+    }
+    pub fn set_block(&mut self, value: bool) {
+        if self.block != value {
+            self.retire_press();
+            self.block = value;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    pub fn semantics_label(&self) -> Option<&str> {
+        self.semantics_label.as_deref()
+    }
+    pub fn set_semantics_label(&mut self, label: Option<String>) {
+        if self.semantics_label != label {
+            self.semantics_label = label;
+            self.dirty = true;
+        }
+    }
+    pub fn control_bounds(&self) -> Rect {
+        self.control_bounds
+    }
+    pub fn segment_bounds(&self, id: SegmentId) -> Option<Rect> {
+        self.index_of(id)
+            .and_then(|i| self.segment_bounds.get(i).copied())
+    }
+    /// Derived visible text after constrained layout; the original label remains on SegmentItem.
+    pub fn display_label(&self, id: SegmentId) -> Option<&str> {
+        self.index_of(id)
+            .and_then(|i| self.display_labels.get(i).map(String::as_str))
+    }
+    fn index_of(&self, id: SegmentId) -> Option<usize> {
+        self.segments.iter().position(|s| s.id == id)
+    }
+    fn item_enabled(&self, id: SegmentId) -> bool {
+        self.enabled && self.index_of(id).is_some_and(|i| self.segments[i].enabled)
+    }
+    fn default_cursor(&self) -> Option<SegmentId> {
+        self.selected
+            .filter(|id| self.item_enabled(*id))
+            .or_else(|| {
+                self.segments
+                    .iter()
+                    .find(|s| self.enabled && s.enabled)
+                    .map(|s| s.id)
+            })
+    }
+    fn retire_press(&mut self) {
+        if self.pressed.is_some() || self.space_pressed.is_some() {
+            self.dirty = true;
+        }
+        self.pressed = None;
+        self.space_pressed = None;
+        // Keep the legacy physical-down latch until a matching release. A Host
+        // mutation cannot turn an already-held pointer into a new Down.
+    }
+    fn user_select(&mut self, id: SegmentId) -> SegmentedEvent {
+        let Some(index) = self.index_of(id).filter(|_| self.item_enabled(id)) else {
+            return SegmentedEvent::None;
+        };
+        self.cursor = Some(id);
+        if self.selected == Some(id) {
+            return SegmentedEvent::None;
+        }
+        self.selected = Some(id);
+        self.dirty = true;
+        SegmentedEvent::SelectionChanged { id, index }
+    }
+    fn event_update(&self, event: SegmentedEvent) -> WidgetUpdate {
         match event {
             SegmentedEvent::None => WidgetUpdate::default(),
             SegmentedEvent::SelectionChanged { id, index } => WidgetUpdate::default().with_action(
@@ -386,170 +480,825 @@ impl Widget for SegmentedControl {
             ),
         }
     }
-
-    fn preferred_size(&self) -> Vec2 {
-        self.compute_preferred()
+    fn emit_select(&mut self, ctx: &mut EventContext<'_>, id: SegmentId) {
+        let event = self.user_select(id);
+        ctx.apply_widget_update(self.event_update(event));
+        ctx.request_paint();
     }
-
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let preferred = self.compute_preferred();
-        let width = preferred.x.min(max_size.x.max(preferred.x));
-        let height = preferred.y.min(max_size.y.max(preferred.y));
-        let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
+    fn move_cursor(&mut self, forward: bool) -> Option<SegmentId> {
+        let count = self.segments.len();
+        if count == 0 {
+            return None;
         }
-
+        let current = self
+            .cursor
+            .filter(|id| self.item_enabled(*id))
+            .or_else(|| self.default_cursor());
+        let index = current.and_then(|id| self.index_of(id)).unwrap_or(0);
+        for step in 1..=count {
+            let i = if forward {
+                (index + step) % count
+            } else {
+                (index + count - (step % count)) % count
+            };
+            if self.segments[i].enabled {
+                return Some(self.segments[i].id);
+            }
+        }
+        None
+    }
+    fn text_size(&self, text: &str) -> Vec2 {
+        estimate_text_size_with_options(
+            text,
+            positive(self.style.font_size),
+            &FontRequest::role(FontRole::Ui),
+            TextLayoutOptions::default(),
+        )
+    }
+    fn content_size(&self, item: &SegmentItem) -> Vec2 {
+        let text = self.text_size(&item.label);
+        let icon = if item.icon.is_some() {
+            positive(self.style.icon_size)
+        } else {
+            0.
+        };
+        let gap = if item.icon.is_some() && !item.label.is_empty() {
+            positive(self.style.icon_gap)
+        } else {
+            0.
+        };
+        Vec2::new(text.x + icon + gap, text.y.max(icon))
+    }
+    fn segment_size(&self, item: &SegmentItem) -> Vec2 {
+        let text = self.content_size(item);
+        Vec2::new(
+            (text.x + positive(self.style.segment_padding.x) * 2.)
+                .max(positive(self.style.min_segment_size.x)),
+            (text.y + positive(self.style.segment_padding.y) * 2.)
+                .max(positive(self.style.min_segment_size.y)),
+        )
+    }
+    fn compute_preferred(&self) -> Vec2 {
+        let vertical = self.orientation == SegmentedOrientation::Vertical;
+        let mut size = Vec2::ZERO;
+        for s in &self.segments {
+            let item = self.segment_size(s);
+            if vertical {
+                size.x = size.x.max(item.x);
+                size.y += item.y;
+            } else {
+                size.x += item.x;
+                size.y = size.y.max(item.y);
+            }
+        }
+        let gaps =
+            positive(self.style.segment_spacing) * self.segments.len().saturating_sub(1) as f32;
+        if vertical {
+            size.y += gaps;
+        } else {
+            size.x += gaps;
+        }
+        size += Vec2::new(
+            positive(self.style.control_padding.x) * 2.,
+            positive(self.style.control_padding.y) * 2.,
+        );
+        Vec2::new(
+            size.x.max(positive(self.style.min_size.x)),
+            size.y.max(positive(self.style.min_size.y)),
+        )
+    }
+    fn item_at(&self, p: Vec2) -> Option<SegmentId> {
+        if !contains(self.control_bounds, p) {
+            return None;
+        }
+        self.segment_bounds
+            .iter()
+            .zip(&self.segments)
+            .find_map(|(b, s)| contains(*b, p).then_some(s.id))
+    }
+    fn update_hovered(&mut self, p: Vec2) -> bool {
+        let value = self.item_at(p).filter(|id| self.item_enabled(*id));
+        if self.hovered != value {
+            self.hovered = value;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+    fn selection_indicator_bounds(&self) -> Option<Rect> {
+        self.target_indicator_bounds()?;
+        let (Some(from), Some(to)) = (self.indicator_from, self.indicator_target) else {
+            return self.target_indicator_bounds();
+        };
+        let t = self.selection_motion.value().clamp(0., 1.);
+        Some(Rect::from_min_max(
+            lerp_vec2(from.min, to.min, t),
+            lerp_vec2(from.max, to.max, t),
+        ))
+    }
+    fn target_indicator_bounds(&self) -> Option<Rect> {
+        self.segment_bounds.get(self.selected_index()?).copied()
+    }
+    fn snap_indicator(&mut self) {
+        let rect = self.target_indicator_bounds();
+        self.indicator_from = rect;
+        self.indicator_target = rect;
+        self.selection_motion.snap_to(1.);
+    }
+    fn fit_text(&self, text: &str, width: f32) -> String {
+        if width <= 0. {
+            return String::new();
+        }
+        if self.text_size(text).x <= width + 0.01 {
+            return text.to_owned();
+        }
+        let suffix = "…";
+        if self.text_size(suffix).x > width {
+            return String::new();
+        }
+        let boundaries: Vec<_> = text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .chain(std::iter::once(text.len()))
+            .collect();
+        let (mut lo, mut hi) = (0, boundaries.len().saturating_sub(1));
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if self
+                .text_size(&format!("{}{suffix}", &text[..boundaries[mid]]))
+                .x
+                <= width
+            {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        format!("{}{suffix}", &text[..boundaries[lo]])
+    }
+    fn update_geometry(&mut self) {
+        let previous_geometry = self.segment_bounds.clone();
+        // The legacy mutable slice cannot enforce ID uniqueness while borrowed.
+        // Reconcile before publishing new geometry or virtual item identities.
+        unique_item_ids(&mut self.segments);
+        if self.selected.is_some() && self.selected_index().is_none() {
+            self.selected = self.segments.first().map(|s| s.id);
+        }
+        let natural = self.compute_preferred();
+        let size = Vec2::new(
+            if self.block {
+                self.bounds.width().max(0.)
+            } else {
+                natural.x.min(self.bounds.width().max(0.))
+            },
+            natural.y.min(self.bounds.height().max(0.)),
+        );
+        let origin = self.bounds.min + Vec2::new(0., (self.bounds.height() - size.y).max(0.) * 0.5);
+        let new = Rect::from_min_max(origin, origin + size);
+        if self.control_bounds != new {
+            self.retire_press();
+            self.control_bounds = new;
+        }
         self.segment_bounds.clear();
         self.text_origins.clear();
-
+        self.icon_bounds.clear();
+        self.display_labels.clear();
         if self.segments.is_empty() {
+            self.snap_indicator();
             self.layout_dirty = false;
             return;
         }
-
-        let track_height = (self.bounds.height() - self.style.control_padding.y * 2.0)
-            .max(self.style.min_segment_size.y);
-        let mut cursor = Vec2::new(
-            self.bounds.min.x + self.style.control_padding.x,
-            self.bounds.min.y + self.style.control_padding.y,
+        let padding = Vec2::new(
+            positive(self.style.control_padding.x).min(size.x * 0.5),
+            positive(self.style.control_padding.y).min(size.y * 0.5),
         );
-
-        for segment in &self.segments {
-            let desired = self.segment_size(&segment.label);
-            let size = Vec2::new(desired.x, track_height);
-            let rect = Rect::from_min_max(cursor, Vec2::new(cursor.x + size.x, cursor.y + size.y));
+        let inner = Rect::from_min_max(origin + padding, origin + size - padding);
+        let vertical = self.orientation == SegmentedOrientation::Vertical;
+        let main = if vertical {
+            inner.height()
+        } else {
+            inner.width()
+        };
+        let count = self.segments.len();
+        let gap = if count > 1 {
+            positive(self.style.segment_spacing).min(main / (count - 1) as f32)
+        } else {
+            0.
+        };
+        let available = (main - gap * count.saturating_sub(1) as f32).max(0.);
+        let desired: Vec<_> = self.segments.iter().map(|s| self.segment_size(s)).collect();
+        let sum: f32 = desired
+            .iter()
+            .map(|s| if vertical { s.y } else { s.x })
+            .sum();
+        let shrink = if sum > available && sum > 0. {
+            available / sum
+        } else {
+            1.
+        };
+        let mut cursor = if vertical { inner.min.y } else { inner.min.x };
+        for (index, wanted) in desired.into_iter().enumerate() {
+            cursor = cursor.min(if vertical { inner.max.y } else { inner.max.x });
+            let extent = if !vertical && self.block {
+                available / count as f32
+            } else {
+                (if vertical { wanted.y } else { wanted.x }) * shrink
+            };
+            let rect = if vertical {
+                Rect::from_min_max(
+                    Vec2::new(inner.min.x, cursor),
+                    Vec2::new(inner.max.x, (cursor + extent).min(inner.max.y)),
+                )
+            } else {
+                Rect::from_min_max(
+                    Vec2::new(cursor, inner.min.y),
+                    Vec2::new((cursor + extent).min(inner.max.x), inner.max.y),
+                )
+            };
             self.segment_bounds.push(rect);
-            let text_size = estimate_text_size(&segment.label, self.style.font_size);
-            let text_origin = Vec2::new(
-                rect.min.x + (rect.width() - text_size.x) * 0.5,
-                rect.min.y + (rect.height() - text_size.y) * 0.5,
-            );
-            self.text_origins.push(text_origin);
-            cursor.x += size.x + self.style.segment_spacing;
+            cursor += extent + gap;
+            let item = &self.segments[index];
+            let icon = if item.icon.is_some() {
+                positive(self.style.icon_size).min(rect.height())
+            } else {
+                0.
+            };
+            let gap = if icon > 0. && !item.label.is_empty() {
+                positive(self.style.icon_gap)
+            } else {
+                0.
+            };
+            let available =
+                (rect.width() - positive(self.style.segment_padding.x) * 2. - icon - gap).max(0.);
+            let display = self.fit_text(&item.label, available);
+            let text = self.text_size(&display);
+            let content_width = icon + gap + text.x;
+            let x = rect.min.x + (rect.width() - content_width) * 0.5;
+            self.icon_bounds.push(Rect::from_min_max(
+                Vec2::new(x, rect.min.y + (rect.height() - icon) * 0.5),
+                Vec2::new(x + icon, rect.min.y + (rect.height() + icon) * 0.5),
+            ));
+            self.text_origins.push(Vec2::new(
+                x + icon + gap,
+                rect.min.y + (rect.height() - text.y) * 0.5,
+            ));
+            self.display_labels.push(display);
+        }
+        if previous_geometry != self.segment_bounds {
+            // Mount/resize/reorder establishes new geometry, not a selection gesture.
+            self.snap_indicator();
         }
         self.layout_dirty = false;
     }
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        let interaction = self.interaction_motion.update(
+            self.enabled && self.hovered.is_some(),
+            self.enabled && (self.pressed.is_some() || self.space_pressed.is_some()),
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        );
+        let before = self.selection_indicator_bounds();
+        let target = self.target_indicator_bounds();
+        if !theme.enabled
+            || theme.reduced_motion
+            || self.indicator_target.is_none()
+            || before == target
+        {
+            self.snap_indicator();
+        } else {
+            let retarget = self.indicator_target != target;
+            if retarget {
+                // Retarget from the painted rectangle, including an interrupted flight.
+                self.indicator_from = before;
+                self.indicator_target = target;
+                self.selection_motion.snap_to(0.);
+            }
+            let timing = MotionTheme {
+                selection: TransitionSpec::new(
+                    0.3,
+                    animation::Easing::Custom(0.645, 0.045, 0.355, 1.),
+                ),
+                ..theme
+            };
+            // The elapsed interval before the new selection must not consume its animation.
+            self.selection_motion
+                .update(1., if retarget { 0. } else { delta_seconds }, timing);
+        }
+        let selection = before != self.selection_indicator_bounds();
+        if interaction || selection {
+            self.dirty = true;
+        }
+    }
+    fn item_semantics_id(&self, id: SegmentId) -> WidgetId {
+        Uuid::new_v5(&self.id, id.as_uuid().as_bytes())
+    }
+    fn item_accessible_label<'a>(&'a self, item: &'a SegmentItem) -> &'a str {
+        item.semantics_label.as_deref().unwrap_or(&item.label)
+    }
+    fn radii(&self, rect: Rect, selected: bool) -> CornerRadii {
+        if self.shape == SegmentedShape::Round {
+            let diameter = if selected {
+                rect.height().min(rect.width())
+            } else {
+                let row = self
+                    .segment_bounds
+                    .iter()
+                    .map(|r| r.height())
+                    .fold(0., f32::max)
+                    + positive(self.style.control_padding.y) * 2.;
+                row.min(rect.height()).min(rect.width())
+            };
+            CornerRadii::same(diameter * 0.5)
+        } else if selected {
+            self.style.selection_rounding
+        } else {
+            self.style.rounding
+        }
+    }
+}
 
+impl Widget for SegmentedControl {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn is_focusable(&self) -> bool {
+        self.enabled && self.segments.iter().any(|s| s.enabled)
+    }
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            label: self
+                .semantics_label
+                .as_deref()
+                .map(|s| budget.copy_text(s))
+                .transpose()?,
+            value: self
+                .selected_index()
+                .map(|i| budget.copy_text(self.item_accessible_label(&self.segments[i])))
+                .transpose()?,
+            ..Default::default()
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
+    }
+    fn bounded_select_options(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
+        crate::SemanticsBudget::reserve(
+            &mut budget.options,
+            self.segments.len(),
+            budget.limits.options,
+        )?;
+        let mut options = Vec::with_capacity(self.segments.len());
+        for item in &self.segments {
+            options.push(crate::SemanticsSelectOption {
+                owner: self.id,
+                target: self
+                    .segment_bounds(item.id)
+                    .map(|_| self.item_semantics_id(item.id)),
+                key: budget.copy_text(&item.id.as_uuid().to_string())?,
+                label: budget.copy_text(self.item_accessible_label(item))?,
+                enabled: self.item_enabled(item.id),
+                selected: self.selected() == Some(item.id),
+            });
+        }
+        Ok(options)
+    }
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.segments
+            .iter()
+            .zip(&self.segment_bounds)
+            .map(|(s, b)| crate::SemanticsNode {
+                id: self.item_semantics_id(s.id),
+                owner: self.id,
+                clips_children: false,
+                bounds: *b,
+                enabled: self.item_enabled(s.id),
+                focused: self.focused && self.cursor == Some(s.id),
+                semantics: WidgetSemantics {
+                    role: SemanticsRole::RadioButton,
+                    label: Some(self.item_accessible_label(s).to_owned()),
+                    checked: Some(if self.selected() == Some(s.id) {
+                        CheckedState::True
+                    } else {
+                        CheckedState::False
+                    }),
+                    actions: if self.item_enabled(s.id) {
+                        vec![
+                            crate::SemanticsActionKind::Focus,
+                            crate::SemanticsActionKind::Activate,
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                },
+                children: Vec::new(),
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let id = self
+            .segments
+            .iter()
+            .find(|s| self.item_semantics_id(s.id) == target)
+            .map(|s| s.id)?;
+        if !self.item_enabled(id) {
+            return Some(WidgetUpdate::default());
+        }
+        self.retire_press();
+        self.cursor = Some(id);
+        self.dirty = true;
+        match action {
+            crate::SemanticsAction::Activate => {
+                let event = self.user_select(id);
+                Some(self.event_update(event))
+            }
+            crate::SemanticsAction::Focus => Some(WidgetUpdate::default()),
+            _ => None,
+        }
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: true,
+            repeat,
+            ..
+        } = &event.kind
+        {
+            self.key_repeat = *repeat;
+            return;
+        }
+        let repeat = if matches!(event.kind, UiEventKind::Key(_)) {
+            std::mem::take(&mut self.key_repeat)
+        } else {
+            false
+        };
+        if let UiEventKind::Focus(focus) = &event.kind {
+            self.focused = focus.kind == UiFocusEventKind::In;
+            self.focus_visible = self.focused && focus.origin == super::FocusOrigin::Keyboard;
+            if self.focused {
+                self.cursor = self.pressed.or_else(|| self.default_cursor());
+            } else {
+                self.retire_press();
+                self.cursor = None;
+                ctx.release_pointer();
+            }
+            self.dirty = true;
+            return;
+        }
+        if let UiEventKind::Pointer(p) = &event.kind {
+            if p.button != super::PointerButton::Primary {
+                return;
+            }
+            let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
+            ctx.set_cursor_icon(
+                if self.enabled
+                    && target.is_some()
+                    && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
+                {
+                    crate::CursorIcon::Pointer
+                } else {
+                    crate::CursorIcon::Default
+                },
+            );
+            if !self.enabled {
+                self.retire_press();
+                ctx.release_pointer();
+                return;
+            }
+            match p.kind {
+                PointerEventKind::Down => {
+                    self.retire_press();
+                    self.update_hovered(p.position);
+                    if let Some(id) = target {
+                        self.pressed = Some(id);
+                        self.cursor = Some(id);
+                        self.dirty = true;
+                        ctx.capture_pointer();
+                        ctx.request_focus();
+                        ctx.request_paint();
+                    }
+                }
+                PointerEventKind::Move | PointerEventKind::Enter => {
+                    if self.update_hovered(p.position) {
+                        ctx.request_paint();
+                    }
+                }
+                PointerEventKind::Leave => {
+                    self.hovered = None;
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                PointerEventKind::Up => {
+                    let pressed = self.pressed.take();
+                    self.update_hovered(p.position);
+                    ctx.release_pointer();
+                    if let Some(id) = pressed.filter(|id| Some(*id) == target) {
+                        self.emit_select(ctx, id);
+                    }
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                PointerEventKind::Cancel => {
+                    self.retire_press();
+                    self.hovered = None;
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                }
+            }
+            return;
+        }
+        if !self.enabled {
+            self.retire_press();
+            return;
+        }
+        let focused = self.focused || ctx.is_focused();
+        match &event.kind {
+            UiEventKind::Key(key) if key.key == UiKey::Escape => {
+                if self.pressed.is_some() || self.space_pressed.is_some() {
+                    self.retire_press();
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            UiEventKind::Key(key)
+                if focused
+                    && matches!(
+                        key.key,
+                        UiKey::ArrowLeft | UiKey::ArrowUp | UiKey::ArrowRight | UiKey::ArrowDown
+                    ) =>
+            {
+                self.retire_press();
+                ctx.release_pointer();
+                if let Some(id) =
+                    self.move_cursor(matches!(key.key, UiKey::ArrowRight | UiKey::ArrowDown))
+                {
+                    self.emit_select(ctx, id);
+                }
+                // Composite owners synchronize retained child state on Bubble.
+                // Selection is already interpreted here; ancestors do not repeat it.
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Space && focused => {
+                if ctx.is_semantic_activation() {
+                    if let Some(id) = self.cursor.or_else(|| self.default_cursor()) {
+                        self.emit_select(ctx, id);
+                    }
+                } else if !repeat && self.space_pressed.is_none() {
+                    self.space_pressed = self.cursor.or_else(|| self.default_cursor());
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Space,
+                pressed: false,
+                ..
+            } => {
+                if let Some(id) = self.space_pressed.take() {
+                    if focused {
+                        self.emit_select(ctx, id);
+                    }
+                    ctx.request_paint();
+                    self.dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        let dt = if delta_seconds.is_finite() {
+            delta_seconds.max(0.)
+        } else {
+            0.
+        };
+        self.advance_motion(dt, motion_theme);
+        WidgetUpdate::default()
+    }
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        dt: f32,
+        theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = self.update_interaction(interaction);
+        self.advance_motion(dt, theme);
+        self.event_update(event)
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.compute_preferred()
+    }
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        let mut desired = self.compute_preferred();
+        if self.block && constraints.max.x.is_finite() {
+            desired.x = constraints.max.x;
+        }
+        constraints.constrain(desired)
+    }
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.update_geometry();
+    }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = self.measure(LayoutConstraints::loose(max_size));
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    }
     fn bounds(&self) -> Rect {
         self.bounds
     }
-
-    fn render(&self, renderer: &mut Renderer) {
-        if self.interaction_motion.focus() > 0.0 {
-            let focus_extent = self.style.focus_ring_gap + self.style.focus_ring_width;
-            renderer.draw_rounded_rect_aa(
-                expand_rect(self.bounds, focus_extent),
-                expand_radii(self.style.rounding, focus_extent),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.interaction_motion.focus()),
-                    self.style.focus_ring_width,
-                )),
-            );
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        for (i, item) in self.segments.iter().enumerate() {
+            if let (Some(icon), Some(rect)) = (&item.icon, self.icon_bounds.get(i)) {
+                collector.request(icon, *rect);
+            }
         }
-
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        if self.control_bounds.width() <= 0. || self.control_bounds.height() <= 0. {
+            return;
+        }
+        renderer.push_clip(self.bounds);
         renderer.draw_rounded_rect_aa(
-            self.bounds,
-            self.style.rounding,
+            self.control_bounds,
+            self.radii(self.control_bounds, false),
             Some(self.style.background),
             self.style
                 .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+                .map(|c| StrokeStyle::new(c, self.style.border_width)),
         );
-
-        if self.enabled
-            && let Some(selected_rect) = self.selection_indicator_bounds()
-        {
-            let selected = self.style.visuals.selected;
-            renderer.draw_rounded_rect_aa(
-                selected_rect,
-                self.style.selection_rounding,
-                Some(selected.fill),
-                selected
-                    .border
-                    .map(|color| StrokeStyle::new(color, self.style.segment_border_width)),
+        if let Some(rect) = self.selection_indicator_bounds() {
+            let enabled = self.selected().is_some_and(|id| self.item_enabled(id));
+            let a = if enabled { 1. } else { 0.55 };
+            let v = self.style.visuals.selected;
+            let shadow = self.style.selected_shadow.map(|s| crate::frame::Shadow {
+                color: multiply_alpha(s.color, a),
+                ..s
+            });
+            renderer.draw_rounded_rect_with_shadow(
+                rect,
+                self.radii(rect, true),
+                Some(multiply_alpha(v.fill, a)),
+                v.border.map(|c| {
+                    StrokeStyle::new(multiply_alpha(c, a), self.style.segment_border_width)
+                }),
+                shadow,
             );
         }
-
-        for (index, segment) in self.segments.iter().enumerate() {
-            if index >= self.segment_bounds.len() {
+        let sliding = self.selection_motion.is_active()
+            || self.indicator_target != self.target_indicator_bounds();
+        for (i, item) in self.segments.iter().enumerate() {
+            let Some(rect) = self.segment_bounds.get(i).copied() else {
                 break;
-            }
-
-            let rect = self.segment_bounds[index];
-            let text_origin = self.text_origins[index];
-            let segment_enabled = self.enabled && segment.enabled;
-            let base = if !segment_enabled {
-                self.style.visuals.disabled
-            } else if self.selected == Some(index) {
+            };
+            let enabled = self.item_enabled(item.id);
+            let selected = self.selected() == Some(item.id);
+            let base = if selected {
                 self.style.visuals.selected
-            } else {
+            } else if enabled {
                 self.style.visuals.normal
-            };
-            let hover = if self.hovered == Some(index) {
-                self.interaction_motion.hover()
             } else {
-                0.0
+                self.style.visuals.disabled
             };
-            let press = if self.pressed == Some(index) {
-                self.interaction_motion.press()
-            } else {
-                0.0
-            };
-            let visual = if segment_enabled && self.selected == Some(index) {
-                base
-            } else if segment_enabled {
+            let v = if enabled && !selected {
                 SegmentVisual::lerp(
-                    SegmentVisual::lerp(base, self.style.visuals.hovered, hover),
+                    SegmentVisual::lerp(
+                        base,
+                        self.style.visuals.hovered,
+                        if self.hovered == Some(item.id) {
+                            self.interaction_motion.hover()
+                        } else {
+                            0.
+                        },
+                    ),
                     self.style.visuals.pressed,
-                    press,
+                    if self.pressed == Some(item.id) || self.space_pressed == Some(item.id) {
+                        self.interaction_motion.press()
+                    } else {
+                        0.
+                    },
                 )
             } else {
                 base
             };
-
-            if self.selected != Some(index) && visual.fill.a() > 0 {
+            if !selected && !sliding && v.fill.a() > 0 {
                 renderer.draw_rounded_rect_aa(
                     rect,
-                    self.style.selection_rounding,
-                    Some(visual.fill),
-                    visual
-                        .border
-                        .map(|color| StrokeStyle::new(color, self.style.segment_border_width)),
+                    self.radii(rect, true),
+                    Some(v.fill),
+                    v.border
+                        .map(|c| StrokeStyle::new(c, self.style.segment_border_width)),
                 );
             }
-
-            if index + 1 < self.segment_bounds.len() && self.style.divider_width > 0.0 {
-                let divider_x = rect.max.x + self.style.segment_spacing * 0.5;
-                let divider = Rect::from_min_max(
-                    Vec2::new(
-                        divider_x - self.style.divider_width * 0.5,
-                        rect.min.y + self.style.divider_inset,
-                    ),
-                    Vec2::new(
-                        divider_x + self.style.divider_width * 0.5,
-                        rect.max.y - self.style.divider_inset,
-                    ),
-                );
+            if i + 1 < self.segment_bounds.len() && self.style.divider_width > 0. {
+                let half = positive(self.style.divider_width) * 0.5;
+                let inset =
+                    positive(self.style.divider_inset).min(rect.height().min(rect.width()) * 0.5);
+                let divider = if self.orientation == SegmentedOrientation::Horizontal {
+                    let x = rect.max.x + positive(self.style.segment_spacing) * 0.5;
+                    Rect::from_min_max(
+                        Vec2::new(x - half, rect.min.y + inset),
+                        Vec2::new(x + half, rect.max.y - inset),
+                    )
+                } else {
+                    let y = rect.max.y + positive(self.style.segment_spacing) * 0.5;
+                    Rect::from_min_max(
+                        Vec2::new(rect.min.x + inset, y - half),
+                        Vec2::new(rect.max.x - inset, y + half),
+                    )
+                };
                 renderer.draw_rect(divider, Some(self.style.divider_color), None);
             }
-
-            renderer.draw_text(
-                text_origin,
-                &segment.label,
-                visual.text,
-                self.style.font_size,
-                None,
-            );
+            let color = if selected && !enabled {
+                multiply_alpha(v.text, 0.55)
+            } else {
+                v.text
+            };
+            renderer.push_clip(rect);
+            if let (Some(icon), Some(bounds)) = (&item.icon, self.icon_bounds.get(i)) {
+                renderer.draw_icon(icon, *bounds, color);
+            }
+            if let (Some(text), Some(origin)) =
+                (self.display_labels.get(i), self.text_origins.get(i))
+            {
+                if !text.is_empty() {
+                    let mut layout = renderer.layout_text_with_request(
+                        text,
+                        self.style.font_size,
+                        *origin,
+                        None,
+                        &FontRequest::role(FontRole::Ui),
+                    );
+                    if let Some(first) = layout.glyphs.first() {
+                        let (mut lo, mut hi) = (first.rect.min.y, first.rect.max.y);
+                        for g in &layout.glyphs {
+                            lo = lo.min(g.rect.min.y);
+                            hi = hi.max(g.rect.max.y);
+                        }
+                        let dy = (rect.min.y + rect.max.y - lo - hi) * 0.5;
+                        for g in &mut layout.glyphs {
+                            g.rect.min.y += dy;
+                            g.rect.max.y += dy;
+                        }
+                        layout.origin.y += dy;
+                        layout.bounds.min.y += dy;
+                        layout.bounds.max.y += dy;
+                    }
+                    let _ = renderer.draw_text_layout(&layout, color);
+                }
+            }
+            renderer.pop_clip();
+        }
+        renderer.pop_clip();
+        if self.enabled && self.focus_visible && self.interaction_motion.focus() > 0. {
+            if let Some(rect) = self.cursor.and_then(|id| self.segment_bounds(id)) {
+                let amount = positive(self.style.focus_ring_gap)
+                    + positive(self.style.focus_ring_width) * 0.5;
+                renderer.draw_rounded_rect_aa(
+                    expand_rect(rect, amount),
+                    expand_radii(self.radii(rect, true), amount),
+                    None,
+                    Some(StrokeStyle::new(
+                        multiply_alpha(
+                            self.style.focus_ring_color,
+                            self.interaction_motion.focus(),
+                        ),
+                        self.style.focus_ring_width,
+                    )),
+                );
+            }
         }
     }
-
     fn is_dirty(&self) -> bool {
         self.dirty
     }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -559,100 +1308,91 @@ impl Widget for SegmentedControl {
             WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
     }
-
     fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active() || self.selection_motion.is_active()
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || self.indicator_target != self.target_indicator_bounds()
     }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(SegmentedStyle::from_theme(theme));
+            self.apply_resolved_style(SegmentedStyle::from_theme_size(theme, self.size));
         }
     }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
-
 impl SegmentedControl {
+    /// Aggregate compatibility path retained for InspectorHeader. A press is
+    /// anchored on its first edge and cannot migrate across items while held.
     pub fn update_interaction(&mut self, interaction: EventState) -> SegmentedEvent {
         if !self.enabled {
-            if self.hovered.is_some()
-                || self.pressed.is_some()
-                || self.focused
-                || self.focus_visible
-            {
-                self.hovered = None;
-                self.pressed = None;
-                self.focused = false;
-                self.focus_visible = false;
-                self.dirty = true;
-            }
+            self.retire_press();
+            self.hovered = None;
+            self.focused = false;
+            self.focus_visible = false;
             return SegmentedEvent::None;
         }
-
-        if self.focused != interaction.focus {
+        if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
-            self.dirty = true;
-        }
-        if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
-
         if let Some(pointer) = interaction.pointer {
             self.update_hovered(pointer.position);
-            if pointer.pressed
-                && let Some(index) = self.hovered
-                && self.segments.get(index).map(|s| s.enabled).unwrap_or(false)
-                && self.pressed != Some(index)
-            {
-                self.pressed = Some(index);
+            if pointer.pressed && !self.legacy_pointer_down {
+                self.pressed = self
+                    .item_at(pointer.position)
+                    .filter(|id| self.item_enabled(*id));
                 self.dirty = true;
             }
-
+            self.legacy_pointer_down = pointer.pressed && !pointer.released;
             if pointer.released {
-                let mut event = SegmentedEvent::None;
-                if let Some(index) = self.pressed.take() {
-                    self.dirty = true;
-                    if self.segments.get(index).map(|s| s.enabled).unwrap_or(false)
-                        && self.hovered == Some(index)
-                        && self.selected != Some(index)
-                    {
-                        self.selected = Some(index);
-                        event = SegmentedEvent::SelectionChanged {
-                            id: self.segments[index].id,
-                            index,
-                        };
-                    }
-                }
-                if event != SegmentedEvent::None {
-                    return event;
+                let id = self.pressed.take();
+                self.dirty = true;
+                if let Some(id) = id.filter(|id| self.item_at(pointer.position) == Some(*id)) {
+                    return self.user_select(id);
                 }
             }
         } else {
-            if self.hovered.is_some() {
-                self.hovered = None;
-                self.dirty = true;
-            }
-            if self.pressed.is_some() {
-                self.pressed = None;
-                self.dirty = true;
-            }
+            self.hovered = None;
+            self.retire_press();
+            self.legacy_pointer_down = false;
         }
-
         SegmentedEvent::None
     }
+}
+fn positive(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.) } else { 0. }
+}
+fn unique_item_ids(items: &mut [SegmentItem]) {
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    for item in items {
+        while !seen.insert(item.id) {
+            item.id = SegmentId::new();
+        }
+    }
+}
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+fn contains(rect: Rect, p: Vec2) -> bool {
+    rect.width() > 0.
+        && rect.height() > 0.
+        && p.x >= rect.min.x
+        && p.x <= rect.max.x
+        && p.y >= rect.min.y
+        && p.y <= rect.max.y
+}
+fn lerp_vec2(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    a + (b - a) * t
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -715,6 +1455,9 @@ pub struct SegmentedStyle {
     pub min_segment_size: Vec2,
     pub min_size: Vec2,
     pub font_size: f32,
+    pub icon_size: f32,
+    pub icon_gap: f32,
+    pub selected_shadow: Option<crate::frame::Shadow>,
     pub focus_ring_color: Color32,
     pub focus_ring_width: f32,
     pub focus_ring_gap: f32,
@@ -723,22 +1466,33 @@ pub struct SegmentedStyle {
 
 impl SegmentedStyle {
     pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_theme_size(theme, SegmentedSize::Medium)
+    }
+    pub fn from_theme_size(theme: &Theme, size: SegmentedSize) -> Self {
         let palette = theme.palette;
         let transparent = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
         let normal = SegmentVisual::new(transparent, palette.muted, None);
         let hovered = SegmentVisual::new(multiply_alpha(palette.text, 0.08), palette.text, None);
         let pressed = SegmentVisual::new(multiply_alpha(palette.accent, 0.16), palette.text, None);
         let selected = SegmentVisual::new(
-            palette.elevated,
+            if theme.mode == crate::ThemeMode::Light {
+                palette.surface
+            } else {
+                palette.elevated
+            },
             palette.text,
-            Some(multiply_alpha(palette.text, 0.10)),
+            None,
         );
         let disabled = SegmentVisual::new(transparent, multiply_alpha(palette.muted, 0.55), None);
 
-        Self {
-            background: palette.field,
-            border_color: Some(palette.border),
-            border_width: 1.0,
+        let mut style = Self {
+            background: if theme.mode == crate::ThemeMode::Light {
+                crate::style::color_from_srgb(245, 245, 245)
+            } else {
+                palette.field
+            },
+            border_color: None,
+            border_width: 0.0,
             rounding: CornerRadii::same(theme.metrics.corner_radius),
             selection_rounding: CornerRadii::same((theme.metrics.corner_radius - 2.0).max(0.0)),
             control_padding: Vec2::splat(2.0),
@@ -751,6 +1505,14 @@ impl SegmentedStyle {
             min_segment_size: Vec2::new(56.0, theme.metrics.control_height_compact),
             min_size: Vec2::new(160.0, theme.metrics.control_height),
             font_size: 14.0,
+            icon_size: 14.0,
+            icon_gap: 6.0,
+            selected_shadow: Some(crate::frame::Shadow {
+                offset: Vec2::new(0., 1.),
+                spread: 0.,
+                blur: 3.,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
+            }),
             focus_ring_color: palette.accent,
             focus_ring_width: theme.metrics.focus_ring_width,
             focus_ring_gap: theme.metrics.focus_ring_gap,
@@ -761,7 +1523,9 @@ impl SegmentedStyle {
                 selected,
                 disabled,
             },
-        }
+        };
+        size.apply(&mut style);
+        style
     }
 }
 
@@ -769,17 +1533,6 @@ impl Default for SegmentedStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-fn lerp_vec2(from: Vec2, to: Vec2, amount: f32) -> Vec2 {
-    Vec2::new(
-        from.x + (to.x - from.x) * amount,
-        from.y + (to.y - from.y) * amount,
-    )
 }
 
 impl SegmentedControl {
@@ -812,6 +1565,8 @@ impl SegmentedStyle {
             && self.min_segment_size == other.min_segment_size
             && self.min_size == other.min_size
             && self.font_size == other.font_size
+            && self.icon_size == other.icon_size
+            && self.icon_gap == other.icon_gap
             && self.focus_ring_width == other.focus_ring_width
             && self.focus_ring_gap == other.focus_ring_gap
     }
@@ -819,157 +1574,9 @@ impl SegmentedStyle {
 
 impl SegmentedControl {
     pub(crate) fn declarative_style_owned(&self) -> bool {
-        !self.declarative_managed
+        !self.theme_managed && !self.declarative_managed
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{font::FontAtlas, widgets::widget::PointerState};
-
-    #[test]
-    fn selected_foreground_remains_paired_with_its_surface_during_hover() {
-        let theme = Theme::light();
-        let mut style = SegmentedStyle::from_theme(&theme);
-        style.visuals.selected.fill = theme.palette.accent;
-        style.visuals.selected.text = theme.palette.on_accent;
-        let mut control = SegmentedControl::new(["A", "B"]).with_style(style);
-        control.layout(Vec2::ZERO, Vec2::new(300.0, 40.0));
-        let bounds = control.segment_bounds[0];
-        control.update_interaction(EventState {
-            pointer: Some(PointerState {
-                position: (bounds.min + bounds.max) * 0.5,
-                pressed: false,
-                released: false,
-            }),
-            ..Default::default()
-        });
-        control.advance_motion(1.0, MotionTheme::default());
-        let mut font = FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font, None);
-        control.render(&mut renderer);
-        assert_eq!(
-            renderer.into_mesh().glyphs[0].color,
-            theme.palette.on_accent
-        );
-    }
-
-    #[test]
-    fn segmented_control_basic_flow() {
-        let mut control = SegmentedControl::new(["A", "B", "C"]);
-        let pref = control.preferred_size();
-        assert!(pref.x >= control.style.min_size.x);
-
-        control.layout(Vec2::new(0.0, 0.0), Vec2::new(400.0, 100.0));
-        assert_eq!(control.segment_bounds.len(), 3);
-
-        // Simulate pointer selecting the second segment.
-        let bounds = control.segment_bounds[1];
-        let pointer = EventState {
-            pointer: Some(PointerState {
-                position: Vec2::new(
-                    (bounds.min.x + bounds.max.x) * 0.5,
-                    (bounds.min.y + bounds.max.y) * 0.5,
-                ),
-                pressed: true,
-                released: false,
-            }),
-            focus: false,
-            focus_visible: false,
-            activate: false,
-            text_edit: None,
-        };
-        let _ = control.update_interaction(pointer);
-        let released = EventState {
-            pointer: Some(PointerState {
-                position: Vec2::new(
-                    (bounds.min.x + bounds.max.x) * 0.5,
-                    (bounds.min.y + bounds.max.y) * 0.5,
-                ),
-                pressed: false,
-                released: true,
-            }),
-            focus: false,
-            focus_visible: false,
-            activate: false,
-            text_edit: None,
-        };
-        let event = control.update_interaction(released);
-        match event {
-            SegmentedEvent::SelectionChanged { index, .. } => assert_eq!(index, 1),
-            other => panic!("unexpected event: {:?}", other),
-        }
-    }
-
-    #[test]
-    fn segmented_theme_uses_shared_track_and_animated_indicator() {
-        let mut control = SegmentedControl::new(["Short", "Much longer", "Last"]);
-        assert_eq!(control.style().segment_spacing, 0.0);
-        assert_eq!(control.style().background, Theme::dark().palette.field);
-        assert_eq!(
-            control.style().visuals.selected.fill,
-            Theme::dark().palette.elevated
-        );
-
-        control.layout(Vec2::ZERO, Vec2::new(500.0, 100.0));
-        control.mark_clean();
-        let target = control.segments[1].id;
-        control.set_selected(target);
-        control.advance_motion(0.08, MotionTheme::default());
-        assert!(control.selection_motion.value() > 0.0);
-        assert!(control.selection_motion.value() < 1.0);
-        assert!(control.needs_frame());
-        assert_eq!(control.invalidation(), WidgetInvalidation::Paint);
-
-        let indicator = control.selection_indicator_bounds().unwrap();
-        assert!(indicator.min.x > control.segment_bounds[0].min.x);
-        assert!(indicator.min.x < control.segment_bounds[1].min.x);
-
-        let mut font = FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font, None);
-        control.render(&mut renderer);
-        let mesh = renderer.into_mesh();
-        assert!(
-            mesh.vertices
-                .iter()
-                .any(|vertex| vertex.color.a() == 0 || vertex.mode < 0.0)
-        );
-    }
-
-    #[test]
-    fn segmented_focus_is_visible_only_for_keyboard_modality() {
-        let mut control = SegmentedControl::new(["A", "B"]);
-        control.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
-        control.update_interaction(EventState {
-            focus: true,
-            focus_visible: false,
-            ..EventState::default()
-        });
-        control.advance_motion(1.0, MotionTheme::default());
-        assert_eq!(control.interaction_motion.focus(), 0.0);
-
-        control.update_interaction(EventState {
-            focus: true,
-            focus_visible: true,
-            ..EventState::default()
-        });
-        control.advance_motion(0.06, MotionTheme::default());
-        assert!(control.interaction_motion.focus() > 0.0);
-    }
-
-    #[test]
-    fn managed_segmented_control_follows_runtime_theme() {
-        let mut managed = SegmentedControl::new(["A", "B"]);
-        managed.apply_theme(&Theme::light());
-        assert_eq!(managed.style().background, Theme::light().palette.field);
-
-        let custom = SegmentedStyle {
-            background: Color32::from_rgb(1, 2, 3),
-            ..SegmentedStyle::default()
-        };
-        let mut explicit = SegmentedControl::new(["A", "B"]).with_style(custom);
-        explicit.apply_theme(&Theme::light());
-        assert_eq!(explicit.style().background, custom.background);
-    }
-}
+mod tests;

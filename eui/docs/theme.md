@@ -55,6 +55,12 @@ Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_
 自定义。Scrollbar 使用 `muted` 的透明度层级和 `accent` 的按压态；Dock splitter 使用同一
 accent，因此基础布局不会再残留独立硬编码的深色配色。
 
+`SplitterStyle::from_theme` 使用 border/accent/muted 表达分隔线、悬停／拖动和 grip，默认
+2px 线、6px 热区、20px grip。内容表面由真实子控件提供。默认构造跟随主题，显式 Rust
+style 保有所有权；声明式适配器保留未声明 Host 配置、实际尺寸与折叠状态，不在换肤时
+重放 Panel 初值。悬停只 Paint；几何改变才 Layout，lazy 中途只画候选线。
+首版折叠即时完成，详见 [Splitter](splitter.md)。
+
 ## 声明式 Token 与运行时主题
 
 CSS 值可使用 `token(...)` 引用语义角色，例如：
@@ -152,9 +158,13 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 覆盖率抗锯齿网格；hover、drag 和 focus 颜色由共享 interaction motion 插值，数值拖拽
 仍保持即时响应。
 
-`SegmentedControl` 使用无间隙共享轨道，当前项是 Elevated 选中面而不是一组独立按钮。
-切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的 focus 环也复用
-共享 motion，并且持续帧只触发 Paint。
+`SegmentedControl` 使用无间隙共享轨道；当前项在深色主题使用 Elevated、浅色主题使用 Surface，
+带轻阴影，三档行高为 24 / 32 / 40 px。横纵方向、block 均分和胶囊形状保持同一主题来源。
+Light 默认轨道为作者 sRGB #F5F5F5，显式 Rust/CSS background 可覆盖。切换时选中矩形的位置
+与尺寸使用 AntD 的 300ms / cubic-bezier(0.645,0.045,0.355,1)，跨项直接到达终点；初次
+几何不做入场滑动。共享 motion 的 enabled/reduced-motion 控制该过渡；hover、press 和仅
+键盘可见的项焦点环保留既有共享时序。持续动画只触发 Paint，Host/render 后的目标变化
+仍唤醒控件；同项内的稳定指针移动不要求重建 mesh。
 
 `TextInput` 提供 24 / 32 / 40 px、Outlined / Filled / Borderless / Underlined，基线从主题
 计算后应用明确的宽高、字号、内边距和颜色。disabled / read-only、error / warning、hover

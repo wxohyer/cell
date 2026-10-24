@@ -20,6 +20,25 @@ REGISTRY = ROOT / 'docs/architecture/format-baseline-registry.json'
 STRUCT = re.compile(r'\bstruct\s+(\w+)[^{;]*\{([^}]+)', re.S)
 VERSION_FIELD = re.compile(r'\b(?:schema_version|schema|format_version|version|protocol)\s*:\s*u(?:8|16|32|64)\b')
 
+P1_ENVELOPES = {"cell-project", "cell.project_head"}
+P1_CAPABILITY = "cell.project.ui-author-delta.v1"
+
+
+def registry_version_policy(row):
+    """Keep creation default v1; only two project envelopes accept both versions."""
+    version = row.get('schema_version')
+    expected = 2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal'} else 1
+    if type(version) is not int or version != expected:
+        return False
+    if row['schema_id'] in P1_ENVELOPES:
+        return (row.get('supported_versions') == [1, 2]
+                and all(type(v) is int for v in row.get('supported_versions', []))
+                and row.get('capability_sets') == {'1': None, '2': [P1_CAPABILITY]}
+                and type(row.get('default_write_version')) is int
+                and row.get('default_write_version') == 1)
+    return not any(key in row for key in ('supported_versions', 'capability_sets', 'default_write_version'))
+
+
 def _rust_tokens(text):
     """Small lexical scanner; comments/literals cannot change item delimiters."""
     raw_string = re.compile(r'(?:br|cr|r)(#{0,255})"')
@@ -382,6 +401,39 @@ def python_producer_version_matches(source, producer, field, version):
             and type(values[0].value) is int and values[0].value == version)
 
 
+def python_named_wire_producer_matches(source, producer, variable, identity_field, identity, version_field, version):
+    """Check one exact direct local dict assignment; not a data-flow or later-mutation proof."""
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    functions = [n for n in module.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == producer]
+    if len(functions) != 1 or not isinstance(variable, str) or not variable:
+        return False
+    assignments = [n for n in functions[0].body if isinstance(n, ast.Assign)
+                   and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == variable]
+    if len(assignments) != 1:
+        return False
+    value = assignments[0].value
+    if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+            and value.func.id == 'dict' and not value.args
+            and all(k.arg is not None for k in value.keywords)):
+        return False
+    fields = {k.arg: k.value for k in value.keywords}
+    if len(fields) != len(value.keywords):
+        return False
+    v = fields.get(version_field)
+    i = fields.get(identity_field)
+    if not (isinstance(v, ast.Constant) and type(v.value) is int and v.value == version):
+        return False
+    if not isinstance(i, ast.Name):
+        return False
+    constants = [n.value for n in module.body if isinstance(n, ast.Assign) and len(n.targets) == 1
+                 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == i.id]
+    return (len(constants) == 1 and isinstance(constants[0], ast.Constant)
+            and type(constants[0].value) is str and constants[0].value == identity)
+
+
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
@@ -398,6 +450,10 @@ def check(root=ROOT, registry_path=REGISTRY):
     formats = registry['formats']
     ids = [row['schema_id'] for row in formats]
     require(len(ids) == len(set(ids)), 'duplicate format family ID')
+    envelope_source = (root / 'db/src/project_layout.rs').read_text()
+    require(constant_version_matches(envelope_source, 'PROJECT_CAPABILITY_FORMAT_VERSION', 2), 'P1 envelope capability version drift')
+    require('pub const UI_AUTHOR_DELTA_CAPABILITY: &str = "'+P1_CAPABILITY+'"' in envelope_source, 'P1 required capability spelling drift')
+    require('validate_envelope_capabilities' in envelope_source and 'values.len() == 1' in envelope_source, 'P1 closed capability validator missing')
     covered = set()
     for row in formats:
         key = row['schema_id']
@@ -406,7 +462,7 @@ def check(root=ROOT, registry_path=REGISTRY):
         if not path.is_file(): continue
         source = path.read_text()
         version = row['schema_version']
-        require(type(version) is int and version == 1, f'{key}: invalid registry version; current schemas are version 1')
+        require(registry_version_policy(row), f'{key}: invalid strict registry version/capability policy')
         typ = row.get('type')
         if typ:
             body = headers(path).get(typ)
@@ -418,7 +474,10 @@ def check(root=ROOT, registry_path=REGISTRY):
                 if identity: require(explicit_wire_field(body, identity, 'String'), f'{key}: identity wire field must be explicit String without a Serde default')
         if row.get('identity_field'):
             identity_source = (root / row.get('identity_source', row['owner'])).read_text()
-            require('"'+key+'"' in identity_source, f'{key}: actual identity spelling absent from owner/codec')
+            # Named Python wire producers prove the exact identity with AST below;
+            # Python single/double quote spelling is not a Rust string-literal check.
+            if not (path.suffix == '.py' and row.get('producer_variable') is not None):
+                require('"'+key+'"' in identity_source, f'{key}: actual identity spelling absent from owner/codec')
         else:
             require(row.get('identity_mode') == 'fixed_role', f'{key}: no wire identity must have an explicit fixed role')
         const = row.get('version_constant')
@@ -434,13 +493,24 @@ def check(root=ROOT, registry_path=REGISTRY):
         else:
             require(row.get('version_literal') == version, f'{key}: missing version source')
             if path.suffix == '.py':
-                require(typ is None and row.get('identity_mode') == 'fixed_role',
-                        f'{key}: Python literal check only supports an explicit fixed-role file')
-                require(python_producer_version_matches(source, row.get('producer_function'),
-                                                       row['version_field'], version),
-                        f'{key}: actual Python producer integer version literal missing')
+                if row.get('producer_variable') is not None:
+                    require(typ is None and row.get('identity_mode') == 'wire_field'
+                            and row.get('identity_field') is not None,
+                            f'{key}: named Python producer requires explicit wire identity')
+                    require(python_named_wire_producer_matches(source, row.get('producer_function'),
+                            row.get('producer_variable'), row.get('identity_field'), key,
+                            row['version_field'], version),
+                            f'{key}: actual named Python identity/version producer missing')
+                else:
+                    require(typ is None and row.get('identity_mode') == 'fixed_role',
+                            f'{key}: Python literal check only supports an explicit fixed-role file')
+                    require(python_producer_version_matches(source, row.get('producer_function'),
+                                                           row['version_field'], version),
+                            f'{key}: actual Python producer integer version literal missing')
             else:
-                require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
+                literal_guard = re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source)
+                json_assignment = re.search(r'\["'+re.escape(row['version_field'])+r'"\]\s*=\s*serde_json::json!\('+re.escape(str(version))+r'\)', source)
+                require(literal_guard is not None or (key == 'cell.project.format_migration_result' and json_assignment is not None), f'{key}: actual literal version assignment/guard missing')
         for related in row.get('related_types', []):
             body = headers(root / related['owner']).get(related['type'])
             require(body is not None, f'{key}: missing related codec header {related}')
@@ -467,6 +537,7 @@ def check(root=ROOT, registry_path=REGISTRY):
         parts = Path(rel).parts
         return (path.is_file() and 'tests' not in parts and 'tests' not in path.name
                 and 'examples' not in parts and not rel.startswith('examples/')
+                and not rel.startswith('vendor/')
                 and (not rel.startswith('arena/') or rel in registered_codecs))
     # Cover every production version-bearing Rust header, including read-only projections of
     # an existing format and separately reviewed internal DTOs. No marker field controls coverage.
@@ -510,6 +581,12 @@ def negative_checks():
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
            ('non-current author version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.blueprint_program').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.blueprint_program') + 1)),
            ('Prefab version mismatch',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.prefab') + 1)),
+           ('unknown envelope version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(supported_versions=[1,2,3])),
+           ('unknown required capability',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project_head').update(capability_sets={'1':None,'2':['cell.future']})),
+           ('silent v2 creation default',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(default_write_version=2)),
+           ('foreign schema dual-version opt-in',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(supported_versions=[1,2])),
+           ('runtime UI downgrade',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=1)),
+           ('runtime UI future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=3)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
            ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
            ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
@@ -642,6 +719,30 @@ def python_producer_self_test():
         if python_producer_version_matches(source, 'publish_install', 'schema_version', 1) != expected:
             raise AssertionError(f'Python fixed-role producer literal check failed: {label}')
     print(f'Python fixed-role producer checks passed: {len(cases)} literal/scope/malformed cases; no data-flow claim.')
+
+    good = "SCHEMA = 'cell.qa.test'\ndef producer():\n    other = dict(schema_version=9)\n    result = dict(schema_id=SCHEMA, schema_version=1)\n"
+    named_cases = [
+        ('exact named producer', good, True),
+        ('wrong identity', good.replace("'cell.qa.test'", "'cell.qa.other'"), False),
+        ('boolean version', good.replace('schema_version=1', 'schema_version=True'), False),
+        ('wrong version', good.replace('schema_version=1', 'schema_version=2'), False),
+        ('named version', good.replace('schema_version=1', 'schema_version=VERSION'), False),
+        ('dict alias', good.replace('result = dict(', 'result = factory('), False),
+        ('dict spread', good.replace('schema_version=1)', 'schema_version=1, **extra)'), False),
+        ('duplicate assignment', good + '    result = dict(schema_id=SCHEMA, schema_version=1)\n', False),
+        ('duplicate constant', good + "SCHEMA = 'cell.qa.test'\n", False),
+        ('nested only', good.replace('    result =', '    def nested():\n        result ='), False),
+        ('wrong producer', good.replace('def producer', 'def other'), False),
+        ('duplicate producer', good + 'def producer():\n    pass\n', False),
+        ('missing variable', good.replace('    result =', '    absent ='), False),
+    ]
+    for label, source, expected in named_cases:
+        actual = python_named_wire_producer_matches(source, 'producer', 'result', 'schema_id',
+                                                    'cell.qa.test', 'schema_version', 1)
+        if actual != expected:
+            raise AssertionError(f'Python named wire producer check failed: {label}')
+    print(f'Python named wire producer checks passed: {len(named_cases)} exact AST/scope cases; no data-flow claim.')
+
 
 
 def main():

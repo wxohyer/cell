@@ -74,6 +74,8 @@ mod effects;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
 #[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
+#[cfg(feature = "read-scale-benchmark")]
+mod read_scale_benchmark;
 
 #[path = "ui/function_libraries.rs"]
 mod function_libraries;
@@ -236,6 +238,11 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
+    format_migration_modal: WidgetId,
+    format_migration_cancel: WidgetId,
+    format_migration_confirm: WidgetId,
+    format_migration_rollback: WidgetId,
+    format_migration_rollback_visible: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
@@ -385,6 +392,10 @@ pub struct CellEditor {
     project_dialog: Option<ProjectSelectionPurpose>,
     #[cfg(target_arch = "wasm32")]
     web_project_items: Vec<(ListItemId, db::ProjectId)>,
+    // Export after normal app-owned fields retire; diagnostics never delays close.
+    authoring_observations: crate::authoring_diagnostics::UiObservations,
+    #[cfg(feature = "read-scale-benchmark")]
+    read_scale_benchmark: read_scale_benchmark::Driver,
 }
 
 impl CellEditor {
@@ -530,6 +541,15 @@ impl CellEditor {
             &factories,
             BTreeMap::from([
                 (
+                    "format-migration.title".into(),
+                    UiValue::Text("项目作者格式".into()),
+                ),
+                ("format-migration.body".into(), UiValue::Text(String::new())),
+                (
+                    "format-migration.confirm".into(),
+                    UiValue::Text("确认升级并打开".into()),
+                ),
+                (
                     "editor.workspace-caption".into(),
                     UiValue::Text("Cell Editor · Unified Workbench".into()),
                 ),
@@ -645,6 +665,10 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
+            #[cfg(feature = "read-scale-benchmark")]
+            read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
+            authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
+            ),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation: None,
             #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -1079,6 +1103,11 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        let _receipt_refresh = outcome.authoring_trace.map(|trace| {
+            trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiReceiptRefresh)
+        });
+        self.authoring_observations
+            .received(outcome.authoring_trace);
         // Retire disposable package projections at the lifecycle completion,
         // before a following close/open request can reuse the same project path.
         self.retire_function_library_scope();
@@ -1214,10 +1243,59 @@ impl CellEditor {
         if let Some((content, kind)) = import_feedback {
             self.show_scene_import_message(content, kind, true);
         }
+        self.sync_format_migration_review();
         if outcome.restore_browser_state {
             self.restore_scene_tool_state();
             self.persist_browser_state();
         }
+    }
+
+    fn sync_format_migration_review(&mut self) {
+        let review = self.project_controller.format_migration_review();
+        if let Some((title, body, recovery)) = &review {
+            let model = self.declarative.view_model_mut();
+            model.insert(
+                "format-migration.title".into(),
+                UiValue::Text(title.clone()),
+            );
+            model.insert("format-migration.body".into(), UiValue::Text(body.clone()));
+            model.insert(
+                "format-migration.confirm".into(),
+                UiValue::Text(
+                    if *recovery {
+                        "完成升级"
+                    } else {
+                        "确认升级并打开"
+                    }
+                    .into(),
+                ),
+            );
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.format_migration_rollback_visible,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(if *recovery {
+                            eui::WidgetVisibility::Visible
+                        } else {
+                            eui::WidgetVisibility::Collapsed
+                        });
+                },
+            );
+            self.declarative.apply_bindings();
+        }
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.format_migration_modal,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Modal>()
+                    .unwrap()
+                    .set_visible(review.is_some());
+            },
+        );
     }
 
     fn sync_primary_structure(&mut self) {
@@ -1854,11 +1932,17 @@ impl CellEditor {
                 }
             }
         }
-        self.editor_documents.sync(
+        let scene_observation = self.authoring_observations.spans(
+            cell_project::diagnostics::ProjectPerformanceStage::UiSceneBuild,
+            &self.project_controller,
+        );
+        self.editor_documents.sync_observed(
             &mut self.declarative,
             &mut self.project_controller,
             self.preview_error.is_some(),
+            self.authoring_observations.pending(),
         );
+        drop(scene_observation);
         self.sync_project_browser_thumbnails();
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
@@ -1875,6 +1959,10 @@ impl CellEditor {
             views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
             self.author_views = views;
         }
+        let inspector_observation = self.authoring_observations.spans(
+            cell_project::diagnostics::ProjectPerformanceStage::UiInspectorRefresh,
+            &self.project_controller,
+        );
         let ui_owner = self
             .project_controller
             .current_project_id()
@@ -1913,6 +2001,9 @@ impl CellEditor {
         self.blueprint_inspector_rows
             .sync(&mut self.declarative, &self.blueprint_views)
             .expect("Blueprint Inspector rows must reconcile");
+        drop(inspector_observation);
+        self.authoring_observations
+            .after_refresh(&self.project_controller, &self.editor_documents);
 
         let document = self
             .project_controller
@@ -2739,6 +2830,8 @@ impl CellEditor {
                 CellEditorCommand::OpenProject
                     | CellEditorCommand::NewProject
                     | CellEditorCommand::ImportProject
+                    | CellEditorCommand::UpgradeProjectFormat
+                    | CellEditorCommand::RecoverProjectFormat
             )
         ) {
             self.pending_recent_project = None;
@@ -2808,7 +2901,10 @@ impl CellEditor {
         }
         if matches!(
             command,
-            CellEditorCommand::OpenProject | CellEditorCommand::NewProject
+            CellEditorCommand::OpenProject
+                | CellEditorCommand::NewProject
+                | CellEditorCommand::UpgradeProjectFormat
+                | CellEditorCommand::RecoverProjectFormat
         ) && !self.project_navigation_ready()
         {
             self.pending_recent_project = None;
@@ -2825,7 +2921,10 @@ impl CellEditor {
             }
         } else if matches!(
             command,
-            CellEditorCommand::NewProject | CellEditorCommand::ImportProject
+            CellEditorCommand::NewProject
+                | CellEditorCommand::ImportProject
+                | CellEditorCommand::UpgradeProjectFormat
+                | CellEditorCommand::RecoverProjectFormat
         ) {
             self.pending_recent_project = None;
         }
@@ -2942,7 +3041,11 @@ impl CellEditor {
                     context = self.command_context();
                     match purpose {
                         ProjectSelectionPurpose::Create => context.new_project = Some(selection),
-                        ProjectSelectionPurpose::Open => context.open_project = Some(selection),
+                        ProjectSelectionPurpose::Open
+                        | ProjectSelectionPurpose::UpgradeFormat
+                        | ProjectSelectionPurpose::RecoverFormat => {
+                            context.open_project = Some(selection)
+                        }
                     }
                     execution =
                         self.commands
@@ -2953,6 +3056,8 @@ impl CellEditor {
                         status: match purpose {
                             ProjectSelectionPurpose::Create => "已取消创建项目",
                             ProjectSelectionPurpose::Open => "已取消打开项目",
+                            ProjectSelectionPurpose::UpgradeFormat
+                            | ProjectSelectionPurpose::RecoverFormat => "已取消项目格式操作",
                         }
                         .into(),
                         ..ProjectControllerOutcome::default()
@@ -3233,6 +3338,18 @@ impl CellEditor {
                 "Untitled",
                 true,
             ),
+            ProjectSelectionPurpose::UpgradeFormat => (
+                "升级项目作者格式",
+                "请选择已关闭的项目。只读检查后将展示升级确认；当前打开项目不在此列表。",
+                "",
+                false,
+            ),
+            ProjectSelectionPurpose::RecoverFormat => (
+                "恢复项目格式升级",
+                "请选择已关闭的原项目。只读校验原请求后，可明确完成或回退。",
+                "",
+                false,
+            ),
             ProjectSelectionPurpose::Open => {
                 ("打开 Web 项目", "选择此浏览器中已有的逻辑项目。", "", false)
             }
@@ -3283,6 +3400,16 @@ impl CellEditor {
                     .expect("project-list must reference ListView");
                 list.clear_items();
                 for project in projects {
+                    if matches!(
+                        self.project_dialog,
+                        Some(
+                            ProjectSelectionPurpose::UpgradeFormat
+                                | ProjectSelectionPurpose::RecoverFormat
+                        )
+                    ) && self.project_controller.current_project_id() == Some(project.project_id)
+                    {
+                        continue;
+                    }
                     let id = list.add_item(
                         ListItem::new(project.name)
                             .with_key(project.project_id.to_string())
@@ -3340,7 +3467,9 @@ impl CellEditor {
                 }
                 ProjectSelection::WebProjectName(name)
             }
-            ProjectSelectionPurpose::Open => {
+            ProjectSelectionPurpose::Open
+            | ProjectSelectionPurpose::UpgradeFormat
+            | ProjectSelectionPurpose::RecoverFormat => {
                 let selected = self
                     .declarative
                     .runtime()
@@ -3373,11 +3502,15 @@ impl CellEditor {
         let command = match purpose {
             ProjectSelectionPurpose::Create => CellEditorCommand::NewProject,
             ProjectSelectionPurpose::Open => CellEditorCommand::OpenProject,
+            ProjectSelectionPurpose::UpgradeFormat => CellEditorCommand::UpgradeProjectFormat,
+            ProjectSelectionPurpose::RecoverFormat => CellEditorCommand::RecoverProjectFormat,
         };
         let mut context = self.command_context();
         match purpose {
             ProjectSelectionPurpose::Create => context.new_project = Some(selection),
-            ProjectSelectionPurpose::Open => context.open_project = Some(selection),
+            ProjectSelectionPurpose::Open
+            | ProjectSelectionPurpose::UpgradeFormat
+            | ProjectSelectionPurpose::RecoverFormat => context.open_project = Some(selection),
         }
         if let CellEditorCommandExecution::Completed(outcome) =
             self.commands
@@ -3868,6 +4001,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        #[cfg(feature = "read-scale-benchmark")]
+        if self.read_scale_benchmark.needs_frame() {
+            return true;
+        }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         if self.automation_editor_ui.needs_frame() {
             return true;
@@ -4015,6 +4152,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(feature = "read-scale-benchmark")]
+        self.advance_read_scale_benchmark(size);
         self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
 
         self.application_run_ui.library_advance.begin_frame();
@@ -4487,7 +4626,12 @@ impl EuiApplication for CellEditor {
         self.basic_edits.merge_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+        self.authoring_observations.update_complete();
         frame
+    }
+
+    fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
+        self.authoring_observations.observe_host_frame(stats);
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
@@ -5051,6 +5195,30 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if action.source == self.ids.format_migration_cancel
+                && action.kind == UiActionKind::Activated
+                || action.source == self.ids.format_migration_modal
+                    && action.kind == UiActionKind::Dismissed
+            {
+                self.project_controller.cancel_format_migration_review();
+                self.sync_format_migration_review();
+                changed = true;
+                continue;
+            }
+            if (action.source == self.ids.format_migration_confirm
+                || action.source == self.ids.format_migration_rollback)
+                && action.kind == UiActionKind::Activated
+            {
+                if !self.project_navigation_ready() {
+                    changed = true;
+                    continue;
+                }
+                let rollback = action.source == self.ids.format_migration_rollback;
+                let outcome = self.project_controller.confirm_format_migration(rollback);
+                self.apply_project_outcome(outcome);
+                changed = true;
+                continue;
+            }
             #[cfg(target_arch = "wasm32")]
             if action.source == self.ids.project_dialog_cancel
                 && action.kind == UiActionKind::Activated
@@ -5179,6 +5347,10 @@ impl EuiApplication for CellEditor {
         let mut mesh_changed = changed || frame.mesh_changed;
         let mut mesh = if changed {
             self.declarative.apply_bindings();
+            let _render_observation = self.authoring_observations.spans(
+                cell_project::diagnostics::ProjectPerformanceStage::UiRenderFrame,
+                &self.project_controller,
+            );
             self.declarative.runtime_mut().render(size)
         } else {
             frame.mesh.clone()
@@ -5228,6 +5400,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        #[cfg(feature = "read-scale-benchmark")]
+        self.read_scale_benchmark
+            .observe_scale_factor(f64::from(frame.scale_factor));
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
         }
@@ -5397,6 +5572,11 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
+            format_migration_modal: id("format-migration-modal")?,
+            format_migration_cancel: id("format-migration-cancel")?,
+            format_migration_confirm: id("format-migration-confirm")?,
+            format_migration_rollback: id("format-migration-rollback")?,
+            format_migration_rollback_visible: id("format-migration-rollback-visible")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,

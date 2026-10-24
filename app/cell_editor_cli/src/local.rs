@@ -1,5 +1,6 @@
-//! Independent read-only product Host. Opening is lazy so rejected requests never
-//! touch a project. The Provider remains the only session/storage authority.
+//! Independent read-only product Host and explicit closed-project lifecycle adapter.
+//! Opening is lazy so rejected requests never touch a project. The Provider remains
+//! the only session/storage authority; format writes use its lifecycle Commands.
 use crate::args::ProjectSource;
 use crate::backend::{ReadRequest, Transport};
 use cell_editor::automation::protocol::{
@@ -34,10 +35,13 @@ struct Binding {
 
 impl LocalTransport {
     pub fn new(path: impl Into<PathBuf>, source: ProjectSource) -> Self {
+        let provider = DesktopProjectStoreProvider::new();
+        cell_editor::session_api::configure_product_migration_provider(&provider)
+            .expect("fresh native provider accepts the formal product domain assembly");
         Self {
             path: path.into(),
             source,
-            provider: DesktopProjectStoreProvider::new(),
+            provider,
             binding: None,
             instance: Instance {
                 schema_id: INSTANCE_SCHEMA_ID.into(),
@@ -229,6 +233,26 @@ impl Transport for LocalTransport {
             &selection,
             Some(output),
         )?;
+        encode_bounded(&value, MAX_RESULT_BYTES)?;
+        Ok(value)
+    }
+
+    fn local_format(
+        &mut self,
+        input: cell_editor::project_lifecycle_service::FormatMigrationInput,
+    ) -> Reply {
+        if self.binding.is_some() {
+            return Err(BridgeError::new(
+                "conflict",
+                "format migration requires a closed project binding",
+            ));
+        }
+        let value = pollster::block_on(cell_editor::project_lifecycle_service::format_closed(
+            &self.provider,
+            cell_project::ProjectLocator::DesktopPath(self.path.clone()),
+            input,
+        ))
+        .map_err(store_error)?;
         encode_bounded(&value, MAX_RESULT_BYTES)?;
         Ok(value)
     }

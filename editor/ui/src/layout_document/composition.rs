@@ -105,6 +105,24 @@ enum NodeContent {
     },
 }
 
+/// Frozen pre-P1 owning serializer, only for independent byte compatibility
+/// tests. Production encoding must use the borrowed author codec.
+#[cfg(test)]
+pub(crate) fn legacy_encode_oracle(document: &LayoutDocument) -> Vec<u8> {
+    serde_json::to_vec_pretty(&ResourceDocument {
+        plot_curves: document.plot_curves.clone(),
+        schema_id: UI_SCHEMA_ID.into(),
+        schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+        title: document.title.clone(),
+        root: document.root,
+        nodes: document.nodes.values().map(ResourceNode::from).collect(),
+        stylesheet: document.stylesheet.clone(),
+        attachment: document.attachment.clone(),
+        public_slots: document.public_slots.clone(),
+    })
+    .expect("legacy UI serialization oracle")
+}
+
 impl LayoutDocument {
     /// Each builtin part is lowered once with one topology validation and one
     /// source-key allocation. Caller forests partition the validated author tree.
@@ -187,46 +205,9 @@ impl LayoutDocument {
         &self,
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
-        let stored = ResourceDocument {
-            plot_curves: self.plot_curves.clone(),
-            schema_id: UI_SCHEMA_ID.into(),
-            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
-            title: self.title.clone(),
-            root: self.root,
-            stylesheet: self.stylesheet.clone(),
-            attachment: self.attachment.clone(),
-            public_slots: self.public_slots.clone(),
-            nodes: self
-                .nodes
-                .values()
-                .map(|n| ResourceNode {
-                    id: n.id,
-                    name: n.name.clone(),
-                    visible: n.visible,
-                    children: n.children.clone(),
-                    content: if let Some(r) = &n.resource_instance {
-                        NodeContent::ResourceInstance {
-                            instance: r.instance,
-                            resource: r.resource.clone(),
-                            properties: r.properties.clone(),
-                        }
-                    } else {
-                        NodeContent::Builtin {
-                            tag: n.tag.clone(),
-                            text: n.text.clone(),
-                            attributes: n.attributes.clone(),
-                        }
-                    },
-                })
-                .collect(),
-        };
-        let bytes =
-            serde_json::to_vec_pretty(&stored).map_err(|e| error("codec", e.to_string()))?;
-        if bytes.len() > budget.max_bytes {
-            return Err(error("codec", "encoded byte budget exceeded"));
-        }
-        Ok(bytes)
+        crate::author_codec::encode_document(self, budget.max_bytes)
     }
+
     pub(super) fn decode_resource_document(
         bytes: &[u8],
         registry: &WidgetFactoryRegistry,

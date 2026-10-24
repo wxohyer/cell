@@ -12,6 +12,7 @@ use db::ProjectId;
 use web_time::Instant;
 
 struct RecoveryEvent {
+    observation: Option<crate::authoring_diagnostics::BoundCapture>,
     through: u64,
     result: Result<u64, ProjectSessionPortError>,
 }
@@ -149,16 +150,16 @@ impl RecoveryProject {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn accepted(&mut self, result: &ProjectSessionEditResult) {
+    fn accepted_cursor(&mut self, to: ProjectEditCursor) {
         self.retirement_retry = true;
         let now = self.now_ms();
-        if result.from.session != self.edit_session || result.to.session != self.edit_session {
+        if to.session != self.edit_session {
             self.last_error = Some("恢复调度收到其它编辑会话的回执".into());
             return;
         }
         // Covered/duplicate receipts still trigger original-source retirement
         // proof, but cannot rewind a newer saved or recovery-synced prefix.
-        self.scheduler.observed_edit_seq = self.scheduler.observed_edit_seq.max(result.to.seq);
+        self.scheduler.observed_edit_seq = self.scheduler.observed_edit_seq.max(to.seq);
         self.advance_observed(now);
     }
 
@@ -189,6 +190,20 @@ impl RecoveryProject {
     fn tick(&mut self, now_ms: u64) -> Option<String> {
         let mut warning = None;
         if let Some(receipt) = self.tasks.poll() {
+            if let Ok(event) = &receipt {
+                let mut observation = event.observation.as_ref().map(|capture| {
+                    capture.point(
+                        cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume,
+                        None,
+                    )
+                });
+                if let (Some(observation), Ok(synced)) = (&mut observation, &event.result) {
+                    observation.set_recovery_cursor(ProjectEditCursor {
+                        session: self.edit_session,
+                        seq: *synced,
+                    });
+                }
+            }
             self.retirement_retry = true;
             let pending = self.pending_through.take();
             match receipt {
@@ -197,11 +212,14 @@ impl RecoveryProject {
                 Ok(RecoveryEvent {
                     through,
                     result: Ok(synced),
+                    ..
                 }) if synced >= through => {
                     self.scheduler.recovery_synced(through, now_ms);
                     self.last_error = None;
                 }
-                Ok(RecoveryEvent { through, result }) => {
+                Ok(RecoveryEvent {
+                    through, result, ..
+                }) => {
                     self.scheduler.recovery_failed(through, now_ms);
                     warning = Some(result.err().map_or_else(
                         || "恢复日志确认序号小于冻结点".to_owned(),
@@ -231,10 +249,27 @@ impl RecoveryProject {
         }
         let through = self.scheduler.take_recovery_due(now_ms)?;
         let session = self.session.clone();
+        let epoch = self.edit_session;
+        let observation = crate::authoring_diagnostics::bind_capture();
         match self.tasks.dispatch(move || async move {
+            let mut flush_observation = observation.as_ref().map(|capture| {
+                capture.span(
+                    cell_project::diagnostics::ProjectPerformanceStage::UiRecoveryFlush,
+                    None,
+                )
+            });
+            let result = session.flush_session_recovery().await;
+            if let (Some(observation), Ok(synced)) = (&mut flush_observation, &result) {
+                // Use the actual returned prefix, which may exceed the scheduled ticket.
+                observation.set_recovery_cursor(ProjectEditCursor {
+                    session: epoch,
+                    seq: *synced,
+                });
+            }
             RecoveryEvent {
                 through,
-                result: session.flush_session_recovery().await,
+                result,
+                observation,
             }
         }) {
             Ok(ProjectTaskDispatch::Pending) => {
@@ -699,23 +734,41 @@ impl SessionRecoveryHost {
         session: ProjectSessionHandle,
         result: &ProjectSessionEditResult,
     ) {
+        self.accepted_edge(project, session, result.status, result.from, result.to);
+    }
+
+    pub(crate) fn accepted_receipt(
+        &mut self,
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        result: &cell_project::ProjectSessionEditReceipt,
+    ) {
+        self.accepted_edge(project, session, result.status, result.from, result.to);
+    }
+
+    fn accepted_edge(
+        &mut self,
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        status: cell_project::ProjectSessionEditStatus,
+        from: ProjectEditCursor,
+        to: ProjectEditCursor,
+    ) {
         if session.manifest().project_id != project
-            || result.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
-            || result.from.session != result.to.session
-            || result.from.seq > result.to.seq
+            || status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+            || from.session != to.session
+            || from.seq > to.seq
         {
             return;
         }
         if self.bindings.iter().any(|binding| {
             ProjectSessionHandle::ptr_eq(&binding.session, &session)
-                && binding
-                    .epoch
-                    .is_some_and(|epoch| epoch != result.to.session)
+                && binding.epoch.is_some_and(|epoch| epoch != to.session)
         }) || self.projects.iter().any(|state| {
             !state.discarded
                 && !state.retired
                 && ProjectSessionHandle::ptr_eq(&state.session, &session)
-                && state.edit_session != result.to.session
+                && state.edit_session != to.session
         }) {
             // Trusted activation/confirmed lifecycle selected this epoch; a Busy
             // current cursor must not let an old late receipt recreate its clock.
@@ -723,7 +776,7 @@ impl SessionRecoveryHost {
         }
         if session
             .edit_cursor()
-            .is_ok_and(|cursor| cursor.session != result.to.session)
+            .is_ok_and(|cursor| cursor.session != to.session)
         {
             // Core has already installed another formal epoch. A late accepted
             // receipt is consumed, never reconstructed as current recovery work.
@@ -731,10 +784,10 @@ impl SessionRecoveryHost {
         }
         if let Some(project_state) = self.projects.iter_mut().find(|state| {
             state.project == project
-                && state.edit_session == result.to.session
+                && state.edit_session == to.session
                 && ProjectSessionHandle::ptr_eq(&state.session, &session)
         }) {
-            project_state.accepted(result);
+            project_state.accepted_cursor(to);
             self.bindings.retain(|binding| {
                 binding.project != project
                     || !ProjectSessionHandle::ptr_eq(&binding.session, &session)
@@ -750,7 +803,7 @@ impl SessionRecoveryHost {
         let original_source = session.clone();
         let mut state = RecoveryProject {
             project,
-            edit_session: result.to.session,
+            edit_session: to.session,
             session,
             // An accepted receipt proves its cursor, not that earlier edits
             // were saved/synced. Only restore/publication/flush may confirm them.
@@ -763,7 +816,7 @@ impl SessionRecoveryHost {
             retirement_retry: retired,
             discarded: false,
         };
-        state.accepted(result);
+        state.accepted_cursor(to);
         self.projects.push(state);
         self.bindings.retain(|binding| {
             binding.project != project

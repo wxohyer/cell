@@ -497,10 +497,15 @@ fn busy_status_repaint_does_not_rebuild_static_geometry() {
         view(&f).render(&mut r);
     }
     let before = view(&f).pan_cache.borrow().rebuilds;
-    let c = f.views.state.borrow().context;
-    f.views.set_edit_context(c, false, true);
+    let c = f.views.state.borrow().context.unwrap();
+    let display = f.views.state.borrow().document.clone().unwrap();
+    f.views.set_edit_context(Some(c), false, true);
     f.views
-        .sync(Some(f.graph.clone()), Some(f.from), "waiting on IO".into());
+        .sync_author_snapshot(f.graph.clone(), c, Some(f.from), "waiting on IO".into());
+    assert!(Arc::ptr_eq(
+        f.views.state.borrow().document.as_ref().unwrap(),
+        &display
+    ));
     let mut r = Renderer::new(&mut font, None);
     view(&f).render(&mut r);
     assert_eq!(view(&f).pan_cache.borrow().rebuilds, before);

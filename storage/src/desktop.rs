@@ -333,7 +333,10 @@ impl Storage for DesktopFsStorage {
             }
             fs::rename(&temporary, &destination)
                 .map_err(|error| StorageError::io("atomic replace", error))?;
-            sync_directory(parent)
+            // Every ancestor entry must be durable too: create_dir_all may
+            // have introduced several levels, or a prior sync may have failed
+            // after making a directory visible. Reconfirm this path on retry.
+            sync_directory_ancestors(parent, &self.mount(path)?.root, sync_directory)
                 .map_err(|error| StorageError::io("flush parent directory", error))?;
             Ok(())
         })();
@@ -412,7 +415,7 @@ impl Storage for DesktopFsStorage {
         if native.is_dir() {
             return Err(StorageError::IsDirectory(path.clone()));
         }
-        fs::remove_file(native).map_err(|error| StorageError::io("remove", error))
+        remove_file_with_parent_sync(&native, sync_directory)
     }
 
     fn flush(&self, scheme: StorageScheme) -> Result<(), StorageError> {
@@ -422,6 +425,56 @@ impl Storage for DesktopFsStorage {
             .ok_or_else(|| StorageError::Unmounted(scheme.to_string()))?;
         sync_directory(&mount.root).map_err(|error| StorageError::io("flush mount", error))
     }
+
+    fn flush_parent(&self, path: &VirtualPath) -> Result<(), StorageError> {
+        let mount = self.mount(path)?;
+        if path.is_root() {
+            return Err(StorageError::IsDirectory(path.clone()));
+        }
+        let native = join_virtual(&mount.root, path);
+        // The entry itself may be absent. Every parent must already exist and
+        // remain within the original no-symlink mount boundary.
+        reject_symlink_components(&mount.root, &native, path, false)?;
+        let parent = native
+            .parent()
+            .ok_or_else(|| StorageError::PathEscape(path.clone()))?;
+        reject_symlink_components(&mount.root, parent, path, true)?;
+        sync_directory_ancestors(parent, &mount.root, sync_directory)
+            .map_err(|error| StorageError::io("flush path parent", error))
+    }
+}
+
+fn sync_directory_ancestors(
+    directory: &Path,
+    mount_root: &Path,
+    mut sync: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if !directory.starts_with(mount_root) {
+        return Err(std::io::Error::other(
+            "directory is outside its storage mount",
+        ));
+    }
+    let mut current = directory;
+    loop {
+        sync(current)?;
+        if current == mount_root {
+            return Ok(());
+        }
+        current = current
+            .parent()
+            .ok_or_else(|| std::io::Error::other("storage mount ancestor missing"))?;
+    }
+}
+
+fn remove_file_with_parent_sync(
+    native: &Path,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), StorageError> {
+    fs::remove_file(native).map_err(|error| StorageError::io("remove", error))?;
+    if let Some(parent) = native.parent() {
+        sync_parent(parent).map_err(|error| StorageError::io("sync removed file parent", error))?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -499,6 +552,105 @@ mod tests {
 
     fn path(value: &str) -> VirtualPath {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn write_directory_chain_sync_reconfirms_every_ancestor_after_an_uncertain_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("migration/attempts/command");
+        fs::create_dir_all(&parent).unwrap();
+        let expected = vec![
+            parent.clone(),
+            directory.path().join("migration/attempts"),
+            directory.path().join("migration"),
+            directory.path().to_path_buf(),
+        ];
+        let mut visited = Vec::new();
+        assert!(
+            sync_directory_ancestors(&parent, directory.path(), |actual| {
+                visited.push(actual.to_path_buf());
+                if visited.len() == 2 {
+                    Err(std::io::Error::other("injected ancestor sync failure"))
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(visited, expected[..2]);
+        visited.clear();
+        sync_directory_ancestors(&parent, directory.path(), |actual| {
+            visited.push(actual.to_path_buf());
+            sync_directory(actual)
+        })
+        .unwrap();
+        assert_eq!(
+            visited, expected,
+            "already visible directories cannot skip retry confirmation"
+        );
+        assert!(
+            sync_directory_ancestors(directory.path(), &parent, |_| {
+                panic!("an unrelated mount must be rejected before sync")
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn nested_remove_syncs_its_actual_parent_and_reports_uncertain_sync_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("nested/journal");
+        fs::create_dir_all(&parent).unwrap();
+        let file = parent.join("receipt.json");
+        fs::write(&file, b"receipt").unwrap();
+        let error = remove_file_with_parent_sync(&file, |actual| {
+            assert_eq!(actual, parent);
+            assert!(
+                !file.exists(),
+                "unlink precedes its directory durability boundary"
+            );
+            Err(std::io::Error::other("injected parent sync failure"))
+        })
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            StorageError::Io {
+                operation: "sync removed file parent",
+                ..
+            }
+        ));
+        assert!(
+            !file.exists(),
+            "an uncertain remove must never recreate the file"
+        );
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let absent = path("project://nested/journal/receipt.json");
+        storage.flush_parent(&absent).unwrap();
+        assert!(!file.exists(), "parent confirmation must preserve absence");
+        assert!(
+            storage
+                .list(&path("project://nested/journal"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            storage.flush_parent(&path("project://")),
+            Err(StorageError::IsDirectory(_))
+        ));
+        assert!(matches!(
+            storage.flush_parent(&path("project://missing/receipt.json")),
+            Err(StorageError::NotFound(_))
+        ));
+        fs::write(&file, b"receipt").unwrap();
+        remove_file_with_parent_sync(&file, |actual| {
+            assert_eq!(actual, parent);
+            sync_directory(actual)
+        })
+        .unwrap();
+        assert!(!file.exists());
     }
 
     #[test]

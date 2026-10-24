@@ -311,6 +311,16 @@ pub(crate) struct PreparedRecoveryBatch {
 #[cfg(feature = "memory-first-authoring")]
 impl RecoveryBatchSnapshot {
     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+        let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryPrepare,
+            None,
+        );
+        if let Some(frame) = self.pending.last() {
+            span.set_recovery_cursor(crate::ProjectEditCursor {
+                session: self.log.header.session,
+                seq: frame.seq(),
+            });
+        }
         let pending_count = self.pending.len();
         let mut log = self.log;
         let mut object_payloads = std::collections::BTreeMap::new();
@@ -324,6 +334,11 @@ impl RecoveryBatchSnapshot {
         let (through_seq, path, bytes) = log
             .segment_after(self.synced_seq)?
             .ok_or(RecoveryLogError::Sequence)?;
+        span.set_work(crate::diagnostics::ProjectPerformanceWork {
+            items: pending_count as u64,
+            logical_bytes: bytes.len() as u64,
+            physical_bytes: 0,
+        });
         Ok(PreparedRecoveryBatch {
             log,
             path,
@@ -342,6 +357,14 @@ impl PreparedRecoveryBatch {
         &self,
         storage: &S,
     ) -> Result<(), RecoveryLogError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryPersist,
+            None,
+        )
+        .with_recovery_cursor(crate::ProjectEditCursor {
+            session: self.log.header.session,
+            seq: self.through_seq,
+        });
         let publisher =
             crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
         for (hash, bytes) in &self.object_payloads {
@@ -362,6 +385,21 @@ impl PreparedRecoveryBatch {
         storage
             .write_atomic_async(&self.path, &self.bytes, &OperationContext::default())
             .await?;
+        {
+            let mut written = crate::diagnostics::ProjectPerformanceSpan::point(
+                crate::diagnostics::ProjectPerformanceStage::PhysicalWrite,
+                None,
+            )
+            .with_recovery_cursor(crate::ProjectEditCursor {
+                session: self.log.header.session,
+                seq: self.through_seq,
+            });
+            written.set_work(crate::diagnostics::ProjectPerformanceWork {
+                items: 1,
+                logical_bytes: 0,
+                physical_bytes: self.bytes.len() as u64,
+            });
+        }
         storage.flush_async(self.path.scheme()).await?;
         Ok(())
     }
@@ -503,10 +541,16 @@ impl PendingRecoveryFrame {
                 .collect::<Result<_, _>>()?,
             operations: self.operations.clone(),
             history: self.history.clone(),
-            history_seed: self
-                .history_seed
-                .as_ref()
-                .map(|(undo, redo)| RecoveryHistorySeed {
+            history_seed: self.history_seed.as_ref().map(|(undo, redo)| {
+                let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+                    crate::diagnostics::ProjectPerformanceStage::HistorySeedEncode,
+                    Some(self.command_id),
+                );
+                span.set_work(crate::diagnostics::ProjectPerformanceWork {
+                    items: (undo.len() + redo.len()) as u64,
+                    ..Default::default()
+                });
+                RecoveryHistorySeed {
                     undo: undo
                         .iter()
                         .map(crate::ProjectChangeSet::recovery_record)
@@ -515,14 +559,24 @@ impl PendingRecoveryFrame {
                         .iter()
                         .map(crate::ProjectChangeSet::recovery_record)
                         .collect(),
-                }),
+                }
+            }),
             object_payload: None,
         })
     }
 
     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+        let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryFrameEncode,
+            Some(self.command_id),
+        );
         let frame = self.to_frame_bounded(MAX_RECOVERY_OBJECT_BYTES)?;
         let bytes = serde_json::to_vec(&frame).map_err(|_| RecoveryLogError::Corrupt)?;
+        span.set_work(crate::diagnostics::ProjectPerformanceWork {
+            items: 1,
+            logical_bytes: bytes.len() as u64,
+            physical_bytes: 0,
+        });
         if bytes.len() > MAX_RECOVERY_OBJECT_BYTES {
             return Err(RecoveryLogError::Budget);
         }

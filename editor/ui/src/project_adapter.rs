@@ -46,6 +46,12 @@ impl UiProjectAdapter {
         bound_ui_query_projections(&mut snapshot)?;
         Ok(snapshot)
     }
+    pub(crate) fn owning_snapshot(
+        asset: AssetId,
+        document: &crate::layout_document::LayoutDocument,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        layout_adapter::snapshot(asset, 0, document)
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -55,6 +61,14 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn validate_persisted_delta(
+        &self,
+        asset: AssetId,
+        schema: &str,
+        delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str], ProjectCommandError> {
+        crate::owning_working::validate_persisted_ui_delta(asset, schema, delta)
+    }
     fn supports_byte_noop_action(&self, request: &SemanticActionRequest) -> bool {
         matches!(
             request.operation.as_str(),
@@ -63,14 +77,35 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str() == "blueprint.library_error_mode"
+        matches!(
+            request.operation.as_str(),
+            "ui.property_set" | "ui.properties_set"
+        ) || request.operation.as_str() == "blueprint.property_set"
+            || request.operation.as_str() == "blueprint.library_error_mode"
             || blueprint_editor::function_library::is_context_request(request)
     }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
     }
     fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str().starts_with("behavior.")
+        if request.operation.as_str().starts_with("ui.")
+            && !matches!(
+                request.operation.as_str(),
+                "ui.property_set" | "ui.properties_set"
+            )
+        {
+            crate::owning_working::record_work(|s| {
+                if request.operation.as_str() == "ui.binding_set" {
+                    s.fallback_host_sensitive += 1;
+                } else {
+                    s.fallback_structural += 1;
+                }
+            });
+        }
+        matches!(
+            request.operation.as_str(),
+            "ui.property_set" | "ui.properties_set"
+        ) || request.operation.as_str().starts_with("behavior.")
             || request.target.kind.as_str().starts_with("blueprint.")
     }
     fn open_working_state(
@@ -83,7 +118,21 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     > {
         let document = self.decode_layout(bytes)?;
         let references = resource_relations::references(&document);
-        crate::blueprint_incremental::open(asset, bytes, document, references)
+        crate::owning_working::UiOwningWorking::open(asset, bytes, document, references).map(Some)
+    }
+    fn required_capabilities_for_delta(
+        &self,
+        delta: &serde_json::Value,
+    ) -> &'static [&'static str] {
+        if delta.get("schema_id").and_then(serde_json::Value::as_str)
+            == Some(crate::property_effect::UI_PROPERTY_EFFECT_SCHEMA)
+            || delta.get("schema_id").and_then(serde_json::Value::as_str)
+                == Some(crate::owning_working::PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
+        {
+            &[crate::property_effect::UI_AUTHOR_CAPABILITY]
+        } else {
+            &[]
+        }
     }
     fn action_source_requirements(
         &self,

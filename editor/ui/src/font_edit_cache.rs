@@ -80,27 +80,16 @@ impl Page {
 }
 
 struct Root {
-    plot_curves: Arc<Vec<cell_ui::plot::PlotCurveBinding>>,
-    schema_version: u32,
-    attachment: Option<
-        Arc<
-            blueprint_definition::BehaviorAttachment<
-                crate::behavior::UiBehaviorResource,
-                crate::behavior::UiBehaviorTarget,
-            >,
-        >,
-    >,
-    public_slots: Arc<BTreeMap<crate::UiPublicSlotId, crate::resource_instance::UiPublicSlot>>,
-    title: Arc<String>,
-    root: NodeId,
-    stylesheet: Arc<String>,
+    // Metadata only: nodes move into immutable pages below. Keeping this header
+    // lets the fallback share the canonical writer without a second wire model.
+    header: Arc<LayoutDocument>,
     styles: Arc<eui::StyleSheet>,
     indices: Arc<BTreeMap<NodeId, usize>>,
     page: Arc<Page>,
     text_bytes: usize,
 }
 impl Root {
-    fn from_document(document: LayoutDocument) -> Result<Self, ProjectCommandError> {
+    fn from_document(mut document: LayoutDocument) -> Result<Self, ProjectCommandError> {
         let styles = Arc::new(eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?);
         let text_bytes = document.title.len()
             + document.stylesheet.len()
@@ -125,15 +114,12 @@ impl Root {
                 .map(|(i, id)| (*id, i))
                 .collect(),
         );
-        let nodes: Vec<_> = document.nodes.into_values().map(Arc::new).collect();
+        let nodes: Vec<_> = std::mem::take(&mut document.nodes)
+            .into_values()
+            .map(Arc::new)
+            .collect();
         Ok(Self {
-            plot_curves: Arc::new(document.plot_curves),
-            schema_version: document.schema_version,
-            attachment: document.attachment.map(Arc::new),
-            public_slots: Arc::new(document.public_slots),
-            title: Arc::new(document.title),
-            root: document.root,
-            stylesheet: Arc::new(document.stylesheet),
+            header: Arc::new(document),
             styles,
             indices,
             page: Page::build(&nodes),
@@ -141,44 +127,15 @@ impl Root {
         })
     }
     fn encode(&self) -> Result<Vec<u8>, ProjectCommandError> {
-        #[derive(Serialize)]
-        struct Image<'a> {
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            plot_curves: &'a Vec<cell_ui::plot::PlotCurveBinding>,
-            schema_id: &'a str,
-            schema_version: u32,
-            title: &'a str,
-            root: NodeId,
-            nodes: Vec<crate::layout_document::composition::ResourceNode>,
-            stylesheet: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            attachment: Option<
-                &'a blueprint_definition::BehaviorAttachment<
-                    crate::behavior::UiBehaviorResource,
-                    crate::behavior::UiBehaviorTarget,
-                >,
-            >,
-            public_slots:
-                &'a BTreeMap<crate::UiPublicSlotId, crate::resource_instance::UiPublicSlot>,
-        }
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
-        let bytes = serde_json::to_vec_pretty(&Image {
-            plot_curves: &self.plot_curves,
-            schema_id: crate::layout_document::UI_SCHEMA_ID,
-            schema_version: self.schema_version,
-            attachment: self.attachment.as_deref(),
-            public_slots: &self.public_slots,
-            title: &self.title,
-            root: self.root,
-            nodes: nodes.into_iter().map(Into::into).collect(),
-            stylesheet: &self.stylesheet,
-        })
-        .map_err(adapter_error)?;
-        if bytes.len() > LayoutBudget::default().max_bytes {
-            return Err(invalid("encoded UI byte budget exceeded"));
-        }
-        Ok(bytes)
+        crate::author_codec::encode_nodes(
+            &self.header,
+            nodes.into_iter(),
+            self.header.attachment.as_ref(),
+            LayoutBudget::default().max_bytes,
+        )
+        .map_err(adapter_error)
     }
 }
 
@@ -354,13 +311,7 @@ impl UiProjectAdapter {
             }]
         };
         let next = Arc::new(Root {
-            plot_curves: root.plot_curves.clone(),
-            schema_version: root.schema_version,
-            attachment: root.attachment.clone(),
-            public_slots: root.public_slots.clone(),
-            title: root.title.clone(),
-            root: root.root,
-            stylesheet: root.stylesheet.clone(),
+            header: root.header.clone(),
             styles: root.styles.clone(),
             indices: root.indices.clone(),
             page: root.page.replace(index, Arc::new(node)),

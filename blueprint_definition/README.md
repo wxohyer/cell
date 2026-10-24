@@ -209,3 +209,16 @@ profile 仍拒绝 errors。`library_call_can_capture_business_errors(spec, refer
 错误 field 统一 None；每项 code+description 总计最多4096 UTF-8字节，超限明确拒绝。
 完整约束与待中心运行的门见
 [同步 Number 错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。
+
+## 完整 Definition 工作观测
+
+`DefinitionWorkCapture::start`（或 `start_definition_work_capture`）显式开启进程范围的数值
+观测，统计 `BlueprintDefinition::clone` 与完整 `validate` 的入口尝试，包含失败校验。
+默认关闭；关闭路径只读原子开关，不分配、取锁、遍历正文或计时，也不引入 Project 依赖。
+它不统计局部图/节点拷贝，不把字符数或 UI 指标推算成完整 Definition 次数。
+
+每次 start 新建 capture ID 与零计数，旧 handle 的 totals 不重置、不迁移。
+`handle.stop()` 只关闭匹配自身 ID 的当前 capture，旧 handle 不会关闭替代 capture。
+`snapshot()` 按该 handle 读取单调累计值；原生 worker 与 wasm 调用使用同一进程计数。
+计数无 command 归属，窗口内其它并发工作也计入；验收应隔离窗口并等待 worker 结束后读取。
+观测本身不是编译、测试或实际应用验收结果。

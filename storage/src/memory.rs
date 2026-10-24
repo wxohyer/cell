@@ -291,11 +291,48 @@ impl Storage for MemoryStorage {
     fn flush(&self, _scheme: StorageScheme) -> Result<(), StorageError> {
         Ok(())
     }
+
+    fn flush_parent(&self, path: &VirtualPath) -> Result<(), StorageError> {
+        if path.is_root() {
+            return Err(StorageError::IsDirectory(path.clone()));
+        }
+        // Virtual directories have no separate entries. The same mutex is the
+        // authoritative completion boundary for insertion, deletion and reads.
+        let _files = self.files()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absent_entry_parent_confirmation_uses_memory_authority_without_recreating_it() {
+        let storage = MemoryStorage::default();
+        let path: VirtualPath = "project://nested/receipt.json".parse().unwrap();
+        storage
+            .write_atomic(&path, b"receipt", &OperationContext::default())
+            .unwrap();
+        storage.remove(&path).unwrap();
+        storage.flush_parent(&path).unwrap();
+        assert!(matches!(
+            storage.metadata(&path),
+            Err(StorageError::NotFound(_))
+        ));
+        assert!(matches!(
+            storage.flush_parent(&VirtualPath::root(StorageScheme::Project)),
+            Err(StorageError::IsDirectory(_))
+        ));
+        let unknown = crate::PackageStorage::from_entries([]).unwrap();
+        assert!(
+            matches!(
+                unknown.flush_parent(&path),
+                Err(StorageError::Unsupported(_))
+            ),
+            "default backends cannot substitute a scheme-root flush"
+        );
+    }
 
     fn path(value: &str) -> VirtualPath {
         value.parse().unwrap()

@@ -6,6 +6,7 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 pub fn decode_library(bytes: &[u8]) -> Result<LibraryDocument, ProjectCommandError> {
+    crate::codec_work_observation::record(0);
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::BudgetExceeded,
@@ -20,6 +21,7 @@ pub fn decode_library(bytes: &[u8]) -> Result<LibraryDocument, ProjectCommandErr
     Ok(document)
 }
 pub fn encode_library(document: &LibraryDocument) -> Result<Vec<u8>, ProjectCommandError> {
+    crate::codec_work_observation::record(1);
     document
         .validate(Default::default())
         .map_err(|e| invalid(e.to_string()))?;

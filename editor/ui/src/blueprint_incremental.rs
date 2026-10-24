@@ -1,5 +1,7 @@
 //! Session-owned immutable host shell for bounded embedded Blueprint edits.
-use blueprint_definition::{AuthorValue, BlueprintDefinition, DefinitionId, NodeProperty, PinType};
+use blueprint_definition::{AuthorValue, BlueprintDefinition, NodeProperty, PinType};
+/// Read-only author DTOs shared by the owning host and its frontend projection.
+pub use blueprint_definition::{BehaviorSource, DefinitionId, GraphId, NodeData};
 use blueprint_editor::{EmbeddedBlueprintHost, GraphTarget, open_embedded_blueprint_working_state};
 use cell_project::{
     ProjectCommandError, ProjectDomainAssetReference, ProjectDomainWorkingState, ProjectErrorCode,
@@ -26,6 +28,7 @@ struct Guard {
     variables: BTreeMap<SemanticRef, (PinType, bool)>,
     interfaces: BTreeSet<SemanticRef>,
     public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
+    numeric_literals: BTreeMap<SemanticRef, blueprint_definition::NodeTemplate>,
 }
 impl Guard {
     fn new(asset: AssetId, definition: &BlueprintDefinition) -> Self {
@@ -38,6 +41,7 @@ impl Guard {
             variables: BTreeMap::new(),
             interfaces: BTreeSet::new(),
             public_ui_imports: BTreeSet::new(),
+            numeric_literals: BTreeMap::new(),
         };
         for graph in &definition.graphs {
             let target = GraphTarget::Definition {
@@ -54,6 +58,21 @@ impl Guard {
                     target,
                     node.id,
                 ));
+                if matches!(
+                    (node.template, &node.property),
+                    (
+                        blueprint_definition::NodeTemplate::Float,
+                        NodeProperty::Float(_)
+                    ) | (
+                        blueprint_definition::NodeTemplate::Integer,
+                        NodeProperty::Integer(_)
+                    )
+                ) {
+                    guard.numeric_literals.insert(
+                        blueprint_editor::node_semantic_ref(asset.into_raw(), target, node.id),
+                        node.template,
+                    );
+                }
             }
         }
         for variable in &definition.variables {
@@ -136,6 +155,86 @@ impl Guard {
             )?)?;
         }
         Ok(())
+    }
+    /// P1-only: titles are presentation metadata; fixed numeric literal
+    /// templates retain their exact pins/type/purity and all Plot ABI inputs.
+    fn supports_plot_scalar(&self, request: &SemanticActionRequest) -> bool {
+        if request.operation.as_str() != "blueprint.property_set"
+            || !self.nodes.contains(&request.target)
+        {
+            return false;
+        }
+        match request
+            .arguments
+            .get(&"blueprint.property_name".parse().unwrap())
+        {
+            Some(cell_semantics::SemanticValue::Text(property))
+                if property == "blueprint.title" =>
+            {
+                true
+            }
+            Some(cell_semantics::SemanticValue::Text(property))
+                if property == "blueprint.value" =>
+            {
+                self.numeric_literals.contains_key(&request.target)
+            }
+            _ => false,
+        }
+    }
+    fn plot_scalar_delta(&self, delta: &Value) -> Result<(), ProjectCommandError> {
+        let target: SemanticRef = serde_json::from_value(
+            delta
+                .get("target")
+                .cloned()
+                .ok_or_else(|| invalid("Plot scalar target missing"))?,
+        )
+        .map_err(invalid)?;
+        let edit = delta
+            .get("edit")
+            .ok_or_else(|| invalid("Plot scalar edit missing"))?;
+        match edit.get("field").and_then(Value::as_str) {
+            Some("Title")
+                if edit.get("before").is_some_and(Value::is_string)
+                    && edit.get("after").is_some_and(Value::is_string) =>
+            {
+                Ok(())
+            }
+            Some("Property") => {
+                let before: NodeProperty = serde_json::from_value(
+                    edit.get("before")
+                        .cloned()
+                        .ok_or_else(|| invalid("Plot scalar before missing"))?,
+                )
+                .map_err(invalid)?;
+                let after: NodeProperty = serde_json::from_value(
+                    edit.get("after")
+                        .cloned()
+                        .ok_or_else(|| invalid("Plot scalar after missing"))?,
+                )
+                .map_err(invalid)?;
+                if matches!(
+                    (self.numeric_literals.get(&target), before, after),
+                    (
+                        Some(blueprint_definition::NodeTemplate::Float),
+                        NodeProperty::Float(_),
+                        NodeProperty::Float(_)
+                    ) | (
+                        Some(blueprint_definition::NodeTemplate::Integer),
+                        NodeProperty::Integer(_),
+                        NodeProperty::Integer(_)
+                    )
+                ) {
+                    Ok(())
+                } else {
+                    Err(invalid(
+                        "Plot scalar must retain its frozen Float/Integer template and type",
+                    ))
+                }
+            }
+            _ => Err(invalid(
+                "Plot scalar cannot change enabled state, declarations, libraries, references or structure",
+            )),
+        }
     }
     fn delta(&self, definition: DefinitionId, delta: &Value) -> Result<(), ProjectCommandError> {
         let owner: AssetId = serde_json::from_value(
@@ -324,8 +423,8 @@ fn count_encode() {
 pub const UI_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.ui.embedded-blueprint-working.v2";
 struct UiShell {
     _validated_host: Arc<crate::layout_document::LayoutDocument>,
-    wire: Value,
     guard: Guard,
+    plot_safe_scalars: bool,
 }
 impl EmbeddedBlueprintHost for UiShell {
     fn schema(&self) -> &'static str {
@@ -341,13 +440,14 @@ impl EmbeddedBlueprintHost for UiShell {
         self.guard.location(definitions)
     }
     fn supports_action(&self, request: &SemanticActionRequest) -> bool {
-        // Plot's numeric signatures/defaults remain guarded by the full owning
-        // reducer. Geometry-only changes cannot alter that binding contract.
+        // Legacy shells remain geometry-only. Only the P1 owning root opts in;
+        // it always adds the capability-gated wrapper before persistence.
         self._validated_host.plot_curves.is_empty()
             || matches!(
                 request.operation.as_str(),
                 "blueprint.node_move" | "blueprint.nodes_move" | "blueprint.organize"
             )
+            || (self.plot_safe_scalars && self.guard.supports_plot_scalar(request))
     }
     fn validate_action(
         &self,
@@ -362,9 +462,12 @@ impl EmbeddedBlueprintHost for UiShell {
         delta: &Value,
     ) -> Result<(), ProjectCommandError> {
         if !self._validated_host.plot_curves.is_empty() && delta.get("moves").is_none() {
-            return Err(invalid(
-                "Plot-bound embedded author history requires a geometry-only delta",
-            ));
+            if !self.plot_safe_scalars {
+                return Err(invalid(
+                    "legacy Plot-bound embedded history requires a geometry-only delta",
+                ));
+            }
+            self.guard.plot_scalar_delta(delta)?;
         }
         self.guard.delta(definition, delta)
     }
@@ -373,12 +476,14 @@ impl EmbeddedBlueprintHost for UiShell {
         self.guard
             .location(definitions)
             .expect("frozen inline UI location");
-        let mut wire = self.wire.clone();
-        *wire
-            .pointer_mut("/attachment/source/definition")
-            .expect("cold-validated inline UI path") =
-            serde_json::to_value(&definitions[0]).expect("validated embedded definition");
-        serde_json::to_vec_pretty(&wire).expect("validated immutable UI shell")
+        crate::author_codec::encode_nodes_with_definition(
+            &self._validated_host,
+            self._validated_host.nodes.values(),
+            self._validated_host.attachment.as_ref(),
+            Some(&definitions[0]),
+            self.max_document_bytes(),
+        )
+        .expect("validated immutable UI shell")
     }
 }
 /// The owning adapter supplied a fully decoded/built host and complete reference
@@ -388,6 +493,26 @@ pub(crate) fn open(
     bytes: &[u8],
     document: crate::layout_document::LayoutDocument,
     references: Vec<ProjectDomainAssetReference>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    open_mode(asset, bytes, Arc::new(document), references, false)
+}
+/// P1 owning-root-only initializer. Its scalar support is private: the outer
+/// root must capability-gate the strict Plot wrapper and reject every legacy
+/// unwrapped Plot non-geometry delta. `open` remains the strict P0 oracle.
+pub(crate) fn open_shared(
+    asset: AssetId,
+    bytes: &[u8],
+    document: Arc<crate::layout_document::LayoutDocument>,
+    references: Vec<ProjectDomainAssetReference>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    open_mode(asset, bytes, document, references, true)
+}
+fn open_mode(
+    asset: AssetId,
+    bytes: &[u8],
+    document: Arc<crate::layout_document::LayoutDocument>,
+    references: Vec<ProjectDomainAssetReference>,
+    plot_safe_scalars: bool,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_cold();
     // A Plot-bound UI may still accept geometry-only deltas. Its frozen shell
@@ -415,9 +540,9 @@ pub(crate) fn open(
     let mut guard = Guard::new(asset, &definition);
     guard.public_ui_imports = crate::behavior::library_binding_context(&document).public_ui_imports;
     let shell = Arc::new(UiShell {
-        _validated_host: Arc::new(document),
-        wire,
+        _validated_host: document,
         guard,
+        plot_safe_scalars,
     });
     open_embedded_blueprint_working_state(asset, bytes, vec![definition], references, shell)
 }

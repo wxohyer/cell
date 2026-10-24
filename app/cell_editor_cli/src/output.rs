@@ -32,7 +32,8 @@ pub fn agent_intent(
         Command::Request
         | Command::RecoveryReconcile
         | Command::ProjectCreate
-        | Command::ProjectOpen => AgentIntent::Unknown,
+        | Command::ProjectOpen
+        | Command::ProjectFormat => AgentIntent::Unknown,
         Command::Run { .. }
         | Command::RuntimeUi
         | Command::RuntimeDebug
@@ -52,14 +53,141 @@ pub fn write_agent(
     intent: cell_editor::automation::agent_protocol::AgentIntent,
     writer: &mut impl Write,
 ) -> io::Result<()> {
-    let reply = cell_editor::automation::agent_protocol::AgentReply::from_original(
+    let mut reply = cell_editor::automation::agent_protocol::AgentReply::from_original(
         outcome.value.clone(),
         outcome.exit_code,
         intent,
     );
+    apply_format_agent_evidence(&mut reply);
     serde_json::to_writer(&mut *writer, &reply)?;
     writer.write_all(b"\n")?;
     writer.flush()
+}
+
+/// Interpret only this product lifecycle result, retaining the original body and
+/// exit code. A well-formed typed proof is required before claiming publication.
+fn apply_format_agent_evidence(reply: &mut cell_editor::automation::agent_protocol::AgentReply) {
+    use cell_editor::automation::agent_protocol::{
+        AgentCompletion, AgentDelivery, AgentEffect, AgentIntent, AgentNextAction,
+    };
+    use cell_editor::project_lifecycle_service::{
+        FORMAT_MIGRATION_RESULT_SCHEMA, FormatMigrationAction,
+    };
+    use cell_project::{
+        ProjectCommandId, ProjectFormatMigrationDirection, ProjectFormatMigrationPlan,
+        ProjectFormatMigrationProof, ProjectFormatMigrationState,
+    };
+    let value = &reply.result;
+    if value["schema_id"] != FORMAT_MIGRATION_RESULT_SCHEMA || value["schema_version"] != 1 {
+        return;
+    }
+    let Ok(action) = serde_json::from_value::<FormatMigrationAction>(value["action"].clone())
+    else {
+        return;
+    };
+    let status = value["status"].as_str();
+    let command = serde_json::from_value::<ProjectCommandId>(value["command_id"].clone()).ok();
+    let proof = match action {
+        FormatMigrationAction::Apply | FormatMigrationAction::Recover
+            if status == Some("migrated") =>
+        {
+            serde_json::from_value::<ProjectFormatMigrationProof>(value["proof"].clone()).ok()
+        }
+        FormatMigrationAction::Query if status == Some("queried") && command.is_some() => {
+            match serde_json::from_value::<ProjectFormatMigrationState>(value["migration"].clone())
+            {
+                Ok(ProjectFormatMigrationState::Settled(proof)) => Some(proof),
+                Ok(ProjectFormatMigrationState::NotStarted) => {
+                    reply.intent = AgentIntent::Observe;
+                    reply.effect = AgentEffect::None;
+                    reply.next_actions.clear();
+                    return;
+                }
+                Ok(ProjectFormatMigrationState::Pending) => {
+                    reply.intent = AgentIntent::Observe;
+                    reply.completion = AgentCompletion::Pending;
+                    reply.effect = AgentEffect::Unknown;
+                    reply.delivery = AgentDelivery::Full;
+                    reply.next_actions = vec![AgentNextAction::ObserveOriginal];
+                    return;
+                }
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    if let Some(proof) = proof
+        && proof.schema_version == 1
+        && command == Some(proof.command_id)
+        && (action != FormatMigrationAction::Apply
+            || proof.direction == ProjectFormatMigrationDirection::Complete)
+        && reply.exit_code == 0
+    {
+        reply.intent = if action == FormatMigrationAction::Query {
+            AgentIntent::Observe
+        } else {
+            AgentIntent::Control
+        };
+        reply.completion = AgentCompletion::Succeeded;
+        reply.effect = AgentEffect::Published;
+        reply.delivery = AgentDelivery::Full;
+        reply.durability["format_migration"] = json!({"terminal_confirmed":true,"command_id":proof.command_id,"project":proof.project_id,"direction":proof.direction,"manifest_hash":proof.manifest_hash,"head_hash":proof.head_hash});
+        reply.next_actions.clear();
+        return;
+    }
+    if matches!(
+        action,
+        FormatMigrationAction::Plan | FormatMigrationAction::Inspect
+    ) {
+        let valid = if status == Some("planned") {
+            serde_json::from_value::<ProjectFormatMigrationPlan>(value["plan"].clone())
+                .is_ok_and(|plan| Some(plan.command_id()) == command)
+        } else if status == Some("inspected") {
+            value["command_id"].is_null() || command.is_some()
+        } else {
+            status == Some("rejected")
+        };
+        if valid {
+            reply.intent = AgentIntent::Read;
+            reply.effect = AgentEffect::NotApplicable;
+            reply.delivery = AgentDelivery::Full;
+            reply.completion = if reply.exit_code == 0 {
+                AgentCompletion::Succeeded
+            } else {
+                AgentCompletion::Failed
+            };
+            reply.next_actions.clear();
+            return;
+        }
+    }
+    reply.intent = if action == FormatMigrationAction::Query {
+        AgentIntent::Observe
+    } else {
+        AgentIntent::Control
+    };
+    let rejected_with_unconfirmed_original = matches!(
+        value["error"]["code"].as_str(),
+        Some("lease_busy" | "conflict" | "storage_unavailable" | "transport" | "offline")
+    );
+    if status == Some("rejected")
+        && action != FormatMigrationAction::Query
+        && !rejected_with_unconfirmed_original
+    {
+        reply.effect = AgentEffect::None;
+        reply.next_actions = if reply.exit_code == 4 || action == FormatMigrationAction::Recover {
+            vec![AgentNextAction::ObserveOriginal]
+        } else {
+            Vec::new()
+        };
+    } else {
+        // An uncertain query cannot prove the original migration was not applied.
+        // Malformed/mismatched proof likewise remains unknown, never published.
+        reply.effect = AgentEffect::Unknown;
+        reply.next_actions = vec![AgentNextAction::ObserveOriginal];
+        if matches!(status, Some("unknown" | "migrated" | "queried")) {
+            reply.completion = AgentCompletion::Unknown;
+        }
+    }
 }
 
 pub const SUCCESS: u8 = 0;
@@ -132,6 +260,49 @@ fn code_exit_code(code: &str) -> u8 {
 /// Inspect only the protocol's result/receipt fields, never arbitrary nested
 /// author properties named `status` or `error` inside a query snapshot.
 pub fn classify(value: &Value) -> u8 {
+    if value["schema_id"] == cell_editor::project_lifecycle_service::FORMAT_MIGRATION_RESULT_SCHEMA
+        && value["schema_version"] == 1
+    {
+        use cell_editor::project_lifecycle_service::FormatMigrationAction;
+        use cell_project::{
+            ProjectCommandId, ProjectFormatMigrationDirection, ProjectFormatMigrationProof,
+            ProjectFormatMigrationState,
+        };
+        let action = serde_json::from_value::<FormatMigrationAction>(value["action"].clone()).ok();
+        let command = serde_json::from_value::<ProjectCommandId>(value["command_id"].clone()).ok();
+        let confirms = |proof: &ProjectFormatMigrationProof| {
+            proof.schema_version == 1
+                && command == Some(proof.command_id)
+                && (action != Some(FormatMigrationAction::Apply)
+                    || proof.direction == ProjectFormatMigrationDirection::Complete)
+        };
+        if value["status"] == "migrated" {
+            return if matches!(
+                action,
+                Some(FormatMigrationAction::Apply | FormatMigrationAction::Recover)
+            ) && serde_json::from_value::<ProjectFormatMigrationProof>(
+                value["proof"].clone(),
+            )
+            .is_ok_and(|proof| confirms(&proof))
+            {
+                SUCCESS
+            } else {
+                UNDETERMINED
+            };
+        }
+        if value["status"] == "queried" {
+            if action != Some(FormatMigrationAction::Query) || command.is_none() {
+                return UNDETERMINED;
+            }
+            return match serde_json::from_value::<ProjectFormatMigrationState>(
+                value["migration"].clone(),
+            ) {
+                Ok(ProjectFormatMigrationState::NotStarted) => SUCCESS,
+                Ok(ProjectFormatMigrationState::Settled(proof)) if confirms(&proof) => SUCCESS,
+                _ => UNDETERMINED,
+            };
+        }
+    }
     if let Some(error) = value.get("error") {
         return serde_json::from_value::<BridgeError>(error.clone())
             .map(|error| error_exit_code(&error))
@@ -301,3 +472,7 @@ mod batch_presentation_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "p1_format_output_qa_tests.rs"]
+mod p1_independent_qa;

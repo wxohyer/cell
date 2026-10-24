@@ -178,6 +178,7 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
     for changed_owner in [false, true] {
         let (views, mut runtime, graph, node, context) = fixture();
         let g = views.canvas_geometry().unwrap();
+        let original = graph.node(node).unwrap().position;
         let start = g.origin + (graph.node(node).unwrap().position + Vec2::new(60., 14.)) * g.scale;
         let mut next = next_context(context);
         if changed_owner {
@@ -192,13 +193,35 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
                 "new owner".into(),
             );
         }
+        assert!(view(&runtime).capture_gesture_geometry(next).is_none());
+        assert!(views.take_edit_actions().is_empty());
+        if changed_owner {
+            assert!(views.state.borrow().painted_canvas.is_none());
+        }
         let mut input = UiInputCollector::default();
         input.pointer_moved(start);
         input.primary_pressed();
         input.pointer_moved(start + Vec2::new(64., 32.));
         input.primary_released();
         frame(&mut runtime, &mut input);
-        assert!(views.take_edit_actions().is_empty());
+        let edits = views.take_edit_actions();
+        if changed_owner {
+            // UiRuntime prepares the dirty CPU paint before dispatching content
+            // input. The new owner is now painted and may admit exactly one drag.
+            assert_eq!(
+                views.state.borrow().painted_canvas.unwrap().context,
+                Some(next)
+            );
+            assert!(matches!(edits.as_slice(), [BlueprintEditAction {
+                context: c,
+                kind: BlueprintEditKind::Move { node: id, position },
+            }] if *c == next && *id == node
+                && (*position - original - Vec2::new(64., 32.) / g.scale).length() < 0.001));
+            assert_eq!(graph.node(node).unwrap().position, original);
+        } else {
+            // Painting cannot substitute for an undelivered author revision.
+            assert!(edits.is_empty());
+        }
         assert!(view(&runtime).gesture.is_none());
     }
 }

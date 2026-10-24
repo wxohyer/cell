@@ -260,6 +260,10 @@ impl AsyncStorage for WebHybridStorage {
     fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
         self.indexed_db.flush_async(scheme)
     }
+
+    fn flush_parent_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        self.indexed_db.flush_parent_async(path)
+    }
 }
 
 struct OpfsContentMirror {

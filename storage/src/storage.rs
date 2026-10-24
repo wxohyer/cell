@@ -161,4 +161,14 @@ pub trait Storage: Send + Sync {
     ) -> Result<(), StorageError>;
     fn remove(&self, path: &VirtualPath) -> Result<(), StorageError>;
     fn flush(&self, scheme: StorageScheme) -> Result<(), StorageError>;
+    /// Confirm the directory entry containing `path`, including an absent
+    /// entry, through this backend's durability boundary. Does not create,
+    /// remove or replace the entry. A scheme-root flush is not a substitute.
+    /// Native backends also confirm the parent's ancestry within the mount;
+    /// transactional backends wait for their authoritative transaction barrier.
+    fn flush_parent(&self, _path: &VirtualPath) -> Result<(), StorageError> {
+        Err(StorageError::Unsupported(
+            "path parent durability confirmation",
+        ))
+    }
 }

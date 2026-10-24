@@ -581,6 +581,10 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
     fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
         self.0.flush_async(scheme)
     }
+
+    fn flush_parent_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        self.0.flush_parent_async(path)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

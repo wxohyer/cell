@@ -202,13 +202,26 @@ pub struct CompiledBlueprint {
 
 pub use blueprint_compiler::node_lowering::CompileError;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BlueprintEditor {
     pub presentation: crate::GraphPresentation,
     pub view: CanvasView,
     pub nodes: Vec<BlueprintNode>,
     pub connections: Vec<BlueprintConnection>,
     pub selected_node: Option<NodeId>,
+}
+
+impl Clone for BlueprintEditor {
+    fn clone(&self) -> Self {
+        crate::codec_work_observation::record_graph_clone(self);
+        Self {
+            presentation: self.presentation.clone(),
+            view: self.view,
+            nodes: self.nodes.clone(),
+            connections: self.connections.clone(),
+            selected_node: self.selected_node,
+        }
+    }
 }
 
 impl Default for BlueprintEditor {

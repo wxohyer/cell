@@ -188,6 +188,194 @@ pub fn validate_embedded_blueprint_delta(
     Ok(())
 }
 
+/// Strict closed-project codec admission, independent of a current working
+/// root. This validates the existing variant/owner/scope/local payload shape;
+/// exact old values and source/host relations still belong to actual replay.
+/// No Definition materialization, history replay, or new codec is introduced.
+pub fn validate_persisted_blueprint_delta(
+    asset: AssetId,
+    delta: &serde_json::Value,
+) -> Result<(), ProjectCommandError> {
+    if delta.get("schema_id").is_some() {
+        return Err(invalid("unknown persistent Blueprint delta variant"));
+    }
+    let reference: SemanticRef = serde_json::from_value(
+        delta
+            .get("target")
+            .or_else(|| delta.get("graph"))
+            .cloned()
+            .ok_or_else(|| invalid("persistent Blueprint target missing"))?,
+    )
+    .map_err(|error| invalid(error.to_string()))?;
+    let definition = if let Some((owner, GraphTarget::Definition { definition, .. })) =
+        parse_graph_target(&reference)
+            .or_else(|| parse_node_target(&reference).map(|(owner, graph, _)| (owner, graph)))
+    {
+        if owner != asset.into_raw() {
+            return Err(invalid("persistent Blueprint target owner differs"));
+        }
+        definition
+    } else if let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+        &reference.identity
+    {
+        if *document != asset.into_raw() {
+            return Err(invalid("persistent Blueprint member owner differs"));
+        }
+        path.as_str()
+            .strip_prefix("behavior/")
+            .and_then(|path| path.split('/').next())
+            .and_then(|id| id.parse::<DefinitionId>().ok())
+            .ok_or_else(|| invalid("complete persistent Blueprint member scope required"))?
+    } else {
+        return Err(invalid("complete persistent Blueprint scope required"));
+    };
+    validate_embedded_blueprint_delta(asset, definition, delta)?;
+    let presentation = |value: &NodePresentation| -> Result<(), ProjectCommandError> {
+        if value
+            .position
+            .iter()
+            .chain(&value.size)
+            .any(|v| !v.is_finite() || v.abs() > 10_000_000.)
+            || value.size.iter().any(|v| *v <= 0.)
+        {
+            return Err(invalid("invalid persistent node presentation"));
+        }
+        Ok(())
+    };
+    if delta.get("moves").is_some() {
+        let batch: MoveBatch =
+            serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+        let mut moved = std::collections::BTreeSet::new();
+        for movement in &batch.moves {
+            if let Some(before) = &movement.before {
+                presentation(before)?;
+                if before.size != movement.after.size {
+                    return Err(invalid("persistent move changes node size"));
+                }
+            }
+            presentation(&movement.after)?;
+            moved.insert(
+                parse_node_target(&movement.target)
+                    .ok_or_else(|| invalid("persistent move target invalid"))?
+                    .2,
+            );
+        }
+        let mut groups = std::collections::BTreeSet::new();
+        if batch.groups.len() > DefinitionLimits::default().nodes {
+            return Err(invalid("persistent group move budget exceeded"));
+        }
+        for movement in &batch.groups {
+            let mut unchanged = movement.before.clone();
+            unchanged.position = movement.after.position;
+            if !groups.insert(movement.id)
+                || movement.before.id != movement.id
+                || movement.after.id != movement.id
+                || unchanged != movement.after
+                || movement.before.members.is_empty()
+                || movement.before.members.iter().any(|id| !moved.contains(id))
+                || movement
+                    .before
+                    .members
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != movement.before.members.len()
+            {
+                return Err(invalid("persistent group move shape differs"));
+            }
+            for group in [&movement.before, &movement.after] {
+                presentation(&NodePresentation {
+                    position: group.position,
+                    size: group.size,
+                })?;
+            }
+        }
+        return Ok(());
+    }
+    if delta.get("member").is_some() {
+        let member: MemberDelta =
+            serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+        for fields in [&member.before, &member.after] {
+            let member_name = match fields {
+                MemberFields::Interface { name } => name,
+                MemberFields::Variable {
+                    name,
+                    data_type,
+                    default,
+                } => {
+                    if let Some(value) = default {
+                        value
+                            .validate_type(*data_type)
+                            .map_err(|e| invalid(e.to_string()))?;
+                    }
+                    name
+                }
+            };
+            if member_name.trim().is_empty() || member_name.len() > 1024 {
+                return Err(invalid("invalid persistent Blueprint member name"));
+            }
+        }
+        return Ok(());
+    }
+    let node: NodeDelta =
+        serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+    match node.edit {
+        FieldDelta::Title { .. } | FieldDelta::Enabled { .. } => {}
+        FieldDelta::Presentation { before, after } => {
+            if let Some(before) = &before {
+                presentation(before)?;
+            }
+            let after = after
+                .as_ref()
+                .ok_or_else(|| invalid("persistent node move after missing"))?;
+            presentation(after)?;
+            if before
+                .as_ref()
+                .is_some_and(|before| before.size != after.size)
+            {
+                return Err(invalid("persistent node move size differs"));
+            }
+        }
+        FieldDelta::Property { before, after } => {
+            for property in [&before, &after] {
+                let valid = match property {
+                    NodeProperty::Float(v) => v.is_finite(),
+                    NodeProperty::Duration(v) => std::time::Duration::try_from_secs_f64(*v).is_ok(),
+                    NodeProperty::Color(values) => values.iter().all(|v| v.is_finite()),
+                    NodeProperty::Vector(values) => values.iter().all(|v| v.is_finite()),
+                    _ => true,
+                };
+                if !valid {
+                    return Err(invalid("invalid persistent Blueprint scalar"));
+                }
+            }
+        }
+        FieldDelta::LibraryErrorMode {
+            before,
+            after,
+            before_presentation,
+            after_presentation,
+        } => {
+            let id = parse_node_target(&node.target)
+                .ok_or_else(|| invalid("persistent library-mode target invalid"))?
+                .2;
+            for image in [before, after] {
+                if image.id != id || image.template != NodeTemplate::LibraryCall {
+                    return Err(invalid("persistent library-mode node identity differs"));
+                }
+                image.validate().map_err(|e| invalid(e.to_string()))?;
+            }
+            if let Some(value) = before_presentation {
+                presentation(&value)?;
+            }
+            if let Some(value) = after_presentation {
+                presentation(&value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(super) struct EmbeddedWorking {
     asset: AssetId,
@@ -279,6 +467,11 @@ impl ProjectDomainWorkingState for EmbeddedWorking {
     }
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
+    }
+    /// Read-only component access is borrowed from this exact immutable root.
+    /// Lease authorization, root identity and budgets remain at the Project port.
+    fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        (schema == self.schema()).then_some(self)
     }
     fn encoded_size_upper_bound(&self) -> usize {
         self.upper_bound

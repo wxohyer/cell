@@ -1,4 +1,7 @@
 //! EUI runtime metadata and scene materialization over neutral, prepared UI values.
+#[cfg(test)]
+#[path = "p1_author_visibility_qa.rs"]
+mod p1_independent_qa;
 use cell_ui::{LayoutBudget, StoredSlot, UiLayoutNode, UiNodeId, UiPublicSlot, UiPublicSlotId};
 use cell_ui_eui::lowering::{LoweredUiDocument, UiTree};
 use eui::declarative::SourceElementKey;
@@ -253,10 +256,35 @@ impl PreparedUiScene {
         runtime: bool,
         placeholder: Option<&dyn Fn(&PreparedUiNode, &R) -> eui::WidgetRef>,
     ) -> Result<Self, LayoutError> {
+        Self::build_with_author_visibility(
+            prepared,
+            registry,
+            font,
+            images,
+            theme,
+            runtime,
+            false,
+            placeholder,
+        )
+    }
+
+    /// Retained author previews may opt into the same post-style visibility
+    /// wrappers as runtime. This preserves CSS source context, inner Widget IDs,
+    /// incoming Slots and author placeholders while allowing a local visible edit.
+    pub fn build_with_author_visibility<R>(
+        prepared: &PreparedUiDocument<R>,
+        registry: &WidgetFactoryRegistry,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+        theme: Theme,
+        runtime: bool,
+        author_visibility: bool,
+        placeholder: Option<&dyn Fn(&PreparedUiNode, &R) -> eui::WidgetRef>,
+    ) -> Result<Self, LayoutError> {
         let stylesheet = StyleSheet::parse(&prepared.stylesheet)
             .map_err(|error| LayoutError::new("stylesheet", error.to_string()))?;
         let mut ir = prepared.ir.clone();
-        if runtime {
+        if runtime || author_visibility {
             // Strip only the lowering-generated author visibility wrappers. The
             // runtime wrapper is installed after CSS and real source registration.
             fn remove_generated(
@@ -275,7 +303,9 @@ impl PreparedUiScene {
                     let incoming = element
                         .attributes
                         .iter()
-                        .filter(|(key, _)| key.starts_with("slot-"))
+                        .filter(|(key, _)| {
+                            key.starts_with("slot-") || matches!(key.as_str(), "row" | "column")
+                        })
                         .map(|(key, value)| (key.clone(), value.clone()))
                         .collect::<BTreeMap<_, _>>();
                     *element = element.children.remove(0);
@@ -331,7 +361,7 @@ impl PreparedUiScene {
                         message: error.to_string(),
                     })?;
             }
-            if !runtime {
+            if !runtime && !author_visibility {
                 return Ok(widget);
             }
             let mut wrapper = eui::Visibility::new(if prepared.nodes[node].visible {
@@ -406,6 +436,88 @@ impl PreparedUiScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_visibility_preserves_hidden_grid_cell_and_source_identity() {
+        use cell_ui::{ChildLink, StoredAlign, StoredItemLayout, StoredLength};
+        for tag in ["GridPanel", "UniformGridPanel"] {
+            let mut root: UiLayoutNode<()> = UiLayoutNode::new(tag);
+            root.attributes.insert("cell-size".into(), "200 100".into());
+            let root_id = root.id;
+            let mut child: UiLayoutNode<()> = UiLayoutNode::new("Label");
+            child.visible = false;
+            let child_id = child.id;
+            root.children.push(ChildLink {
+                child: child_id,
+                slot: StoredSlot::Grid {
+                    row: 1,
+                    column: 2,
+                    item: StoredItemLayout {
+                        width: StoredLength::Percent(0.5),
+                        height: StoredLength::Percent(0.5),
+                        ..Default::default()
+                    },
+                    horizontal: StoredAlign::Start,
+                    vertical: StoredAlign::Start,
+                },
+                public_slot: None,
+            });
+            let data = cell_ui::runtime::UiRuntimeData {
+                plot_curves: vec![],
+                root: root_id,
+                nodes: BTreeMap::from([(root_id, root), (child_id, child)]),
+                stylesheet: String::new(),
+                public_slots: BTreeMap::new(),
+            };
+            let registry = WidgetFactoryRegistry::default();
+            let prepared = PreparedUiDocument::from_runtime_data(
+                &data,
+                0,
+                None,
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+            for (runtime, author_visibility) in [(false, false), (false, true), (true, false)] {
+                let mut built = PreparedUiScene::build_with_author_visibility(
+                    &prepared,
+                    &registry,
+                    eui::FontAtlas::default_shared(),
+                    eui::UiTextureAtlas::default_shared(),
+                    Theme::default(),
+                    runtime,
+                    author_visibility,
+                    None,
+                )
+                .unwrap();
+                built
+                    .scene
+                    .update(math::Vec2::new(900., 600.), Default::default());
+                let cell = built
+                    .scene
+                    .with_widget(built.widgets[&root_id], |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::GridPanel>()
+                            .and_then(|grid| grid.cell_rect(1, 2))
+                            .or_else(|| {
+                                widget
+                                    .as_any()
+                                    .downcast_ref::<eui::UniformGridPanel>()
+                                    .and_then(|grid| grid.cell_rect(1, 2))
+                            })
+                    })
+                    .flatten()
+                    .expect("hidden child retains its explicit owning grid cell");
+                assert_eq!(cell.size(), math::Vec2::new(200., 100.));
+                let bounds = built
+                    .scene
+                    .with_widget(built.widgets[&child_id], eui::Widget::bounds)
+                    .unwrap();
+                assert_eq!(bounds.min, cell.min);
+                assert_eq!(bounds.size(), math::Vec2::new(100., 50.));
+            }
+        }
+    }
     #[test]
     fn repacked_runtime_ui_refuses_style_and_binding_errors_before_ready() {
         let mut node: UiLayoutNode<()> = UiLayoutNode::new("Label");

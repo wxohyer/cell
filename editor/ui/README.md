@@ -3,7 +3,7 @@
 `ui_editor` 是平台无关的 UI 作者文档与 Project Adapter。当前唯一正文采用完整资源组合结构：
 必填 `schema_id = "cell.ui"`、`schema_version = 1`，不写入格式代际标记。
 正常 codec 拒绝缺失标识、错误领域、旧版本及未知字段，不进行隐式转换。
-旧项目不受支持，不提供显式格式迁移；格式契约见
+旧作者文档代际不受支持；Project 的显式能力升级不改变本文作者正文 schema，归 cell_project 管理。格式契约见
 [当前格式基线](../../docs/architecture/format-baseline.md)。
 
 `UiProjectAdapter::new/default` 新建当前格式，`encode_layout/decode_layout` 使用同一严格编码。
@@ -32,7 +32,8 @@ Plot通过共享可信注册表进入Palette和Inspector，默认范围、平移
 `ui.plot_curve_set/remove`原子更新绑定，语义快照包含完整列表，删除Plot随同退休其绑定。
 Inline曲线源表单仅保留本地Draft，选择所有系数后“连接函数到Plot”才发送一次正式命令。
 完整资源复制重映射UI、系列及实际来源命名空间中的行为身份；携带行为的局部剪贴板仍明确拒绝。
-带曲线绑定的文档暂走完整Blueprint reducer，避免增量快路径绕过跨域签名约束；字号快路径保留完整绑定。
+带曲线绑定的文档保留严格跨域签名约束；几何与经过 P1 capability gate 的安全 Title/固定
+Float/Integer literal 使用同一 typed reducer，其它声明或关系修改走完整 owning 校验。
 
 `author_commands::UiAuthorCommandPlan` 纯构造完整引用与语义参数；GUI、Agent、CLI 经
 同一 `ProjectCommand::ApplySemanticAction` 执行。ProjectSession 管理工作副本、修订、权限、
@@ -83,15 +84,17 @@ Shared 图/变量编辑进入真实 Library，Slot 编辑写宿主；`behavior.e
 替代宿主 feature。ProjectSession 接受未保存编辑、Undo/Redo 和恢复；保存是独立的正式发布。
 UI 和 GUI 不建立另一份作者正文或历史。
 
-[UiProjectAdapter](src/project_adapter.rs) 的 `open_working_state` 将 Inline 根附件接入
+[UiProjectAdapter](src/project_adapter.rs) 的 `open_working_state` 为合法 UI 建立
+[owning_working](src/owning_working.rs)，并将存在的 Inline 根附件接入
 [blueprint_incremental](src/blueprint_incremental.rs)，复用
 [EmbeddedBlueprintHost](../blueprint/src/embedded_incremental_adapter.rs)。typed shell 是冻结的宿主
-结构和 wire image；定义的 accepted overlays 由 ProjectSession working state 唯一持有。
+结构；UI 字段与定义的 accepted overlays 由同一个 ProjectSession working state 唯一持有。
 附件路径、slot 身份、bindings 与完整资源引用冻结，冷打开校验宿主及引用，引用授权仍由 Project 负责。
 
 受支持的 Blueprint scalar、move、member delta 校验完整 owner/definition/graph/node scope、
 声明类型及引用不变性；warm 编辑和 Undo/Redo 不做整宿主 codec/snapshot。
-Shared、无 Inline 附件及其他宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
+Shared 与无 Inline 附件的普通 UI 字段同样由 owning root 管理；它们的 Blueprint 修改及其它
+未登记宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
 Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的实际合同与签名 reducer；
 宿主先核验冻结附件与完整 NodeRef，再委派模式切换或严格同模式证明。
 同模式受理保持作者正文、Revision、历史与游标，不能用空语义 Diff 跳过授权或来源验证。
@@ -101,6 +104,50 @@ Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的实际合
 当前 generic cold opener 仍有一次 `encode_with_definitions`，用于 canonical 字节预算上界；
 这是明确的冷路径成本，不属于 warm 零 codec 承诺。不得将当前实现描述成任何情况下都只在保存时编码。
 会话边界见 [Memory-first 作者状态决策](../../docs/adr/0030-memory-first-editor-authoring.md)。
+
+## P1 普通属性 owning root
+
+`owning_working::UiOwningWorking` 将冷校验的 UI 基线、稀疏不可变节点覆盖和既有
+embedded Blueprint 子根组合成同一个 Project 工作正文。节点覆盖与唯一名称索引采用
+持久 AVL 路径复制；普通字段不会克隆完整 LayoutDocument 或 Definition。冷开后的
+`ui.property_set` / 有界 `ui.properties_set` 支持 text、name、visible 和确定普通属性；
+MathFormula 使用正式公式语法/预算校验，Plot 的普通显示/数值字段复用正式工厂的原子关系校验。
+父容器字段同时验证其真实 outgoing Slot 依赖闭包，保留 Grid 百分比 basis 等约束。
+结构、Slot、binding、来源字段与曲线/声明关系修改继续走完整 owning Adapter，不能借普通字段
+绕过其关系校验。
+
+属性与 CSS 的局部校验复用正式控件类型规则：TextInput、TimePicker、Switch 的 `size`
+按控件枚举解析，其他控件的 `size` 与外部几何字段仍由父 Slot 管理。持久 effect 的形状
+校验不推断控件类型，实际应用与恢复必须对真实目标节点再次执行同一规则。
+
+UI effect 使用严格 `cell.ui.property-effect.v1`，携带完整 owning WidgetRef 与精确 before/after；
+反向回放复用同一个 effect。累计文本与 canonical JSON 字节按当前字段的精确差量维护，
+Unicode、转义、属性增删与反复 Undo 不累计预算漂移。name/visible 保持完整语义 NodeUpdated，
+其它字段保持完整 PropertyChanged；密码属性同步其真实事件能力投影。
+
+Project 接受新 effect 前要求显式项目能力 `cell.project.ui-author-delta.v1`；旧 embedded
+Blueprint working schema/历史 delta 保持原约束。UI 属性与 Blueprint move 交替后仍组合当前
+两份子根，物化只由同一个 canonical writer 完成。effect 上限仍为 64 KiB；
+单项 `ui.property_set` 完整双向 Diff 上限为 128 KiB，
+原子批次 `ui.properties_set` 的独立完整双向 Diff 上限为 1 MiB。两者的正文仍为 8 MiB，
+不改变节点与文本预算，不删除 NodeUpdated 的 affordance 等元数据。超出各自额度，
+以及带 Inline attachment 的 owning-root name/visible 修改（完整 NodeUpdated 含全文附件），明确登记完整
+fallback，保留现行文档容量。`author_work_stats` 在显式 `reset_author_work_stats` 后提供同线程 QA 数值观察并单列
+这些 fallback。默认关闭的 `UiAuthorWorkCapture` 覆盖原生 worker/wasm 的同一进程窗口；
+start 创建新 capture ID，stop 只停止自身 epoch，snapshot 不重置旧 handle 的 totals。
+完整 Layout clone 与 codec 在真实入口计数，冷 canonical sink 测量单列
+`full_encode_measurements`；它们不替代真实 Native/Web/CLI 验收。
+
+关闭项目历史的 `validate_persisted_delta` 只接受本包正式 working schema：严格解码旧
+Blueprint delta 后返回空 capabilities；严格解码新 PropertyBatch 或 Plot-safe wrapper、核对
+版本/owner/完整 Ref/内外配对/字段与局部预算后，才返回 `cell.project.ui-author-delta.v1`。
+未知 variant、未知字段与错误 scope 拒绝，不能只看 schema marker 就授予能力。Project 使用
+原信封能力检查 retained/recovery 等材料，不能靠显式升级洗白原先非法的新 delta。
+该 codec 门不替代实际 transition 对 exact-old、宿主形状、模板与关系的验证，也不重放历史。
+
+`UiWorkingLayout` 是只读共享投影；`node`/`nodes` 不编码正文。显式 `materialize`、保存、
+完整导出与结构 fallback 是 O(body) 边界。Blueprint 只读 helper 通过 outer component 借到
+当前 embedded 子根，不从冻结宿主的旧 wire 覆盖已接受 UI 属性。
 
 ## 复制、身份与验收
 
@@ -174,6 +221,15 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 
 含 `plot_curves` 的 UI 也可对蓝图节点位置使用会话 typed delta；不涉及折叠组的自动排版、
 对齐、等距分布复用同一 `nodes_move` 历史表示，避免每次移动重复记录课件附件全文。
-Plot 的数值签名、变量默认值与其他非几何修改仍走完整 owning Adapter 校验，
-不会因几何编辑优化而放宽绑定合同。保存、重开和恢复沿用 ProjectSession 同一权威；
+Plot 的数值签名、变量默认值、Enabled、Library/context 与其它未证明字段仍走完整 owning
+Adapter 校验，不会因几何或 literal 编辑优化而放宽绑定合同。P1 仅放行 Title 与冷索引确认
+模板及端口固定的 Float/Integer literal 值；它们使用严格
+`cell.ui.plot-safe-blueprint-effect.v1` owning wrapper，并要求项目已有
+`cell.project.ui-author-delta.v1` 能力。旧 Plot unwrapped 历史仍只能回放 moves。
+该分类检查整个 owning UI 的 `plot_curves` 是否为空；并不按单个图、节点或调用依赖闭包
+给予豁免。因此同一 UI 的普通事件图 Enabled 也会完整回退；同项目的独立 `.bp` 不受此
+UI 宿主门限制。不能把回退分类调用次数当作作者 Command 接受次数，接受以原 CID/cursor 为准。
+wrapper 完整配对 owner/target、严格字段、精确旧值和原 scalar 预算，由既有 Blueprint reducer
+执行；没有复制另一套图规则。literal 改变当前函数正文和求值结果，必须更新来源及运行缓存；
+只有声明/绑定 ABI 投影可复用，不能按 geometry-only 保留 evaluator。保存、重开和恢复沿用 ProjectSession 同一权威；
 冷开后的历史 delta 也必须满足该几何限制。

@@ -19,6 +19,10 @@ pub use author_view::{
 };
 mod font_receipt;
 pub use font_receipt::UiFontReceipt;
+mod property_receipt;
+pub use property_receipt::{UiPropertyNodePatch, UiPropertyReceipt};
+mod embedded_receipt;
+pub use embedded_receipt::{UiEmbeddedContentNodePatch, UiEmbeddedContentReceipt};
 
 /// Declarative UI Inspector shell and retained keyed field-row templates.
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");

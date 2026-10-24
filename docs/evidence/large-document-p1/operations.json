@@ -1,0 +1,3398 @@
+{
+  "schema_version": 1,
+  "baseline": {
+    "head": "ee81cc35",
+    "date": "2026-10-24",
+    "scope": "P1 declared operation inventory candidate; not runtime schema verification",
+    "snapshot": "coordinator-frozen-working-tree",
+    "freeze_label": "read-scale-source-freeze-20261024-r3",
+    "source_head": "2e1443ee6b47c8ec1b474d023319396fb4352ff5"
+  },
+  "coverage": {
+    "registered_adapters": 10,
+    "schema_set_status": "source-declared-runtime-not-rerun",
+    "operation_semantics": "declared schema capabilities; per-target affordance/host/ACL can reject; unique union, duplicates collapsed",
+    "critical_unknown_entrypoints": [],
+    "limitations": [
+      "P0 runtime evidence is historical and does not establish current P1 exact-set equality.",
+      "P1 runtime schema and UI property registry comparison are pending independent QA.",
+      "Source closure hashes match coordinator freeze p1-source-freeze-20261024-r3; runtime schema exact-set comparison remains independent QA."
+    ]
+  },
+  "failure_contracts": {
+    "command-failure": "Project verifies bound Principal/capability, full target identity, expected ProjectRevision and author cursor/document revision before candidate/apply; rejection leaves prior accepted state/history intact. No-op requires owning proof. Unknown write/import/save retains original receipt/staging and reconciles without blind retry. Late Accepted/Applied is consumed for original project. Native/Web use same Core; unsupported provider stays Unsupported."
+  },
+  "project_commands": [
+    "UpdateProjectSettings",
+    "RefreshProjectSettings",
+    "CreateFolder",
+    "CreateAsset",
+    "RenameEntry",
+    "MoveEntries",
+    "DuplicateAssets",
+    "DeleteEntries",
+    "RestoreEntries",
+    "ImportResourceGraph",
+    "ImportFiles",
+    "ReplaceAssetContent",
+    "SetEntrypoint",
+    "ApplySemanticAction",
+    "ExtractDomainArtifact",
+    "CommitWorkingCopy",
+    "Undo",
+    "Redo",
+    "CreateCheckpoint",
+    "RestoreCheckpoint",
+    "SaveAll",
+    "SaveSettings",
+    "DiscardAllSessionEdits",
+    "ReloadExternalChanges",
+    "CloseProject"
+  ],
+  "project_command_groups": [
+    {
+      "id": "project-metadata",
+      "variants": [
+        "UpdateProjectSettings",
+        "RefreshProjectSettings",
+        "SetEntrypoint"
+      ],
+      "owner_effect_validation_next": "Project Core settings/entrypoint candidate; expected manifest/main source; all dependents plus Manifest/Catalog; P1 effect/P3 save/P4 format",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    },
+    {
+      "id": "catalog-structure",
+      "variants": [
+        "CreateFolder",
+        "CreateAsset",
+        "RenameEntry",
+        "MoveEntries",
+        "DuplicateAssets",
+        "DeleteEntries",
+        "RestoreEntries"
+      ],
+      "owner_effect_validation_next": "Project resource planner + owning Adapter creation/duplicate/remap; full dependency/retired identity/tombstone closure; P2 Catalog indexes/P4 paged Catalog",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    },
+    {
+      "id": "import-replace",
+      "variants": [
+        "ImportResourceGraph",
+        "ImportFiles",
+        "ReplaceAssetContent"
+      ],
+      "owner_effect_validation_next": "sealed import graph or owning Adapter; asset kind, full candidate graph, allocated identity, staged Blob closure, ACL/digest/budgets; P2 graph candidate/P4 format",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    },
+    {
+      "id": "domain",
+      "variants": [
+        "ApplySemanticAction",
+        "ExtractDomainArtifact"
+      ],
+      "owner_effect_validation_next": "owning Adapter mapping in operation_groups; exact PR/document revision and source context; P1/P2",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    },
+    {
+      "id": "history-save",
+      "variants": [
+        "CommitWorkingCopy",
+        "Undo",
+        "Redo",
+        "CreateCheckpoint",
+        "RestoreCheckpoint",
+        "SaveAll",
+        "SaveSettings",
+        "DiscardAllSessionEdits"
+      ],
+      "owner_effect_validation_next": "Project Core OperationHistory/FrozenSessionSave; complete state/history/retained root and receipt closure; P3 immutable history/P4 publication/P5 retention",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    },
+    {
+      "id": "external-close",
+      "variants": [
+        "ReloadExternalChanges",
+        "CloseProject"
+      ],
+      "owner_effect_validation_next": "Project session/lease/external plan; exact physical Head and dirty/recovery/save outcome; P3 lifecycle/P4 external format",
+      "evidence": [
+        {
+          "path": "project/src/command.rs",
+          "symbol": "ProjectCommand"
+        },
+        {
+          "path": "project/src/transaction.rs",
+          "symbol": "ProjectCommand"
+        }
+      ]
+    }
+  ],
+  "lifecycle_commands": [
+    "Create",
+    "Import",
+    "MigrateFormat",
+    "RecoverFormat"
+  ],
+  "lifecycle_evidence": [
+    {
+      "path": "project/src/lifecycle.rs",
+      "symbol": "ProjectLifecycleCommand"
+    }
+  ],
+  "internal_resource_operations": [
+    "SetCheckpoint",
+    "SetProjectMetadata",
+    "SetFolder",
+    "SetAsset",
+    "SetRetiredAsset",
+    "SetDependencies",
+    "SetTombstone",
+    "SetEntrypoint",
+    "SetCatalogUpdatedAt",
+    "SetWorkingCopy",
+    "ApplyDomainDelta",
+    "SetRevisionRecord",
+    "InjectedFailure"
+  ],
+  "internal_resource_operation_evidence": {
+    "path": "project/src/resource_operation.rs",
+    "symbol": "ProjectResourceOperation"
+  },
+  "adapter_operations": {
+    "BlueprintProjectAdapter": [
+      "behavior.binding_create",
+      "behavior.binding_remove",
+      "behavior.ensure",
+      "behavior.event_create",
+      "behavior.event_delete",
+      "behavior.event_handler_bind",
+      "behavior.event_handler_ensure",
+      "behavior.event_set",
+      "behavior.extract_shared",
+      "behavior.function_create",
+      "behavior.function_extract",
+      "behavior.graph_create",
+      "behavior.graph_delete",
+      "behavior.graph_rename",
+      "behavior.handler_remove",
+      "behavior.host_node_create",
+      "behavior.import_create",
+      "behavior.import_refresh",
+      "behavior.import_remove",
+      "behavior.interface_create",
+      "behavior.interface_delete",
+      "behavior.interface_set",
+      "behavior.local_bind",
+      "behavior.local_create",
+      "behavior.local_delete",
+      "behavior.local_reference_create",
+      "behavior.local_set",
+      "behavior.resource_bind",
+      "behavior.slot_initial_remove",
+      "behavior.slot_initial_set",
+      "behavior.source_set",
+      "behavior.task_create",
+      "behavior.type_create",
+      "behavior.type_delete",
+      "behavior.type_set",
+      "behavior.variable_create",
+      "behavior.variable_delete",
+      "behavior.variable_set",
+      "blueprint.fragment_paste",
+      "blueprint.library_call_create",
+      "blueprint.library_call_rebind",
+      "blueprint.library_error_mode",
+      "blueprint.node_clone",
+      "blueprint.node_create",
+      "blueprint.node_delete",
+      "blueprint.node_move",
+      "blueprint.nodes_delete",
+      "blueprint.nodes_duplicate",
+      "blueprint.nodes_move",
+      "blueprint.organize",
+      "blueprint.pin_connect",
+      "blueprint.pin_disconnect",
+      "blueprint.property_set"
+    ],
+    "BlueprintLibraryProjectAdapter": [
+      "behavior.ensure",
+      "behavior.event_create",
+      "behavior.event_delete",
+      "behavior.event_handler_bind",
+      "behavior.event_handler_ensure",
+      "behavior.event_set",
+      "behavior.function_create",
+      "behavior.function_extract",
+      "behavior.graph_create",
+      "behavior.graph_delete",
+      "behavior.graph_rename",
+      "behavior.handler_remove",
+      "behavior.host_node_create",
+      "behavior.import_create",
+      "behavior.import_refresh",
+      "behavior.import_remove",
+      "behavior.interface_create",
+      "behavior.interface_delete",
+      "behavior.interface_set",
+      "behavior.library_host_set",
+      "behavior.library_requirement_create",
+      "behavior.library_requirement_remove",
+      "behavior.local_create",
+      "behavior.local_delete",
+      "behavior.local_set",
+      "behavior.task_create",
+      "behavior.type_create",
+      "behavior.type_delete",
+      "behavior.type_set",
+      "behavior.variable_create",
+      "behavior.variable_delete",
+      "behavior.variable_set",
+      "blueprint.fragment_paste",
+      "blueprint.library_call_create",
+      "blueprint.library_call_rebind",
+      "blueprint.library_error_mode",
+      "blueprint.node_clone",
+      "blueprint.node_create",
+      "blueprint.node_delete",
+      "blueprint.node_move",
+      "blueprint.nodes_delete",
+      "blueprint.nodes_duplicate",
+      "blueprint.nodes_move",
+      "blueprint.organize",
+      "blueprint.pin_connect",
+      "blueprint.pin_disconnect",
+      "blueprint.property_set"
+    ],
+    "FunctionPackageProjectAdapter": [],
+    "UiProjectAdapter": [
+      "behavior.binding_create",
+      "behavior.binding_remove",
+      "behavior.ensure",
+      "behavior.event_create",
+      "behavior.event_delete",
+      "behavior.event_handler_bind",
+      "behavior.event_handler_ensure",
+      "behavior.event_set",
+      "behavior.extract_shared",
+      "behavior.function_create",
+      "behavior.function_extract",
+      "behavior.graph_create",
+      "behavior.graph_delete",
+      "behavior.graph_rename",
+      "behavior.handler_remove",
+      "behavior.host_node_create",
+      "behavior.import_create",
+      "behavior.import_refresh",
+      "behavior.import_remove",
+      "behavior.interface_create",
+      "behavior.interface_delete",
+      "behavior.interface_set",
+      "behavior.local_bind",
+      "behavior.local_create",
+      "behavior.local_delete",
+      "behavior.local_reference_create",
+      "behavior.local_set",
+      "behavior.remove",
+      "behavior.resource_bind",
+      "behavior.slot_initial_remove",
+      "behavior.slot_initial_set",
+      "behavior.source_set",
+      "behavior.task_create",
+      "behavior.type_create",
+      "behavior.type_delete",
+      "behavior.type_set",
+      "behavior.variable_create",
+      "behavior.variable_delete",
+      "behavior.variable_set",
+      "blueprint.fragment_paste",
+      "blueprint.library_call_create",
+      "blueprint.library_call_rebind",
+      "blueprint.library_error_mode",
+      "blueprint.node_clone",
+      "blueprint.node_create",
+      "blueprint.node_delete",
+      "blueprint.node_move",
+      "blueprint.nodes_delete",
+      "blueprint.nodes_duplicate",
+      "blueprint.nodes_move",
+      "blueprint.organize",
+      "blueprint.pin_connect",
+      "blueprint.pin_disconnect",
+      "blueprint.property_set",
+      "ui.binding_set",
+      "ui.constructor_property_set",
+      "ui.layout_set",
+      "ui.plot_curve_remove",
+      "ui.plot_curve_set",
+      "ui.properties_set",
+      "ui.property_set",
+      "ui.public_slot_declare",
+      "ui.public_slot_remove",
+      "ui.resource_instance_create",
+      "ui.resource_instance_rebind",
+      "ui.slot_content_attach",
+      "ui.slot_content_detach",
+      "ui.widget_clone",
+      "ui.widget_create",
+      "ui.widget_delete",
+      "ui.widget_duplicate",
+      "ui.widget_paste",
+      "ui.widget_reorder",
+      "ui.widget_reparent",
+      "ui.widget_replace_content"
+    ],
+    "SceneProjectAdapter": [
+      "behavior.binding_create",
+      "behavior.binding_remove",
+      "behavior.ensure",
+      "behavior.event_create",
+      "behavior.event_delete",
+      "behavior.event_handler_bind",
+      "behavior.event_handler_ensure",
+      "behavior.event_set",
+      "behavior.extract_shared",
+      "behavior.function_create",
+      "behavior.function_extract",
+      "behavior.graph_create",
+      "behavior.graph_delete",
+      "behavior.graph_rename",
+      "behavior.handler_remove",
+      "behavior.host_node_create",
+      "behavior.import_create",
+      "behavior.import_refresh",
+      "behavior.import_remove",
+      "behavior.interface_create",
+      "behavior.interface_delete",
+      "behavior.interface_set",
+      "behavior.local_bind",
+      "behavior.local_create",
+      "behavior.local_delete",
+      "behavior.local_reference_create",
+      "behavior.local_set",
+      "behavior.remove",
+      "behavior.resource_bind",
+      "behavior.slot_initial_remove",
+      "behavior.slot_initial_set",
+      "behavior.source_set",
+      "behavior.task_create",
+      "behavior.type_create",
+      "behavior.type_delete",
+      "behavior.type_set",
+      "behavior.variable_create",
+      "behavior.variable_delete",
+      "behavior.variable_set",
+      "blueprint.fragment_paste",
+      "blueprint.library_call_create",
+      "blueprint.library_call_rebind",
+      "blueprint.library_error_mode",
+      "blueprint.node_clone",
+      "blueprint.node_create",
+      "blueprint.node_delete",
+      "blueprint.node_move",
+      "blueprint.nodes_delete",
+      "blueprint.nodes_duplicate",
+      "blueprint.nodes_move",
+      "blueprint.organize",
+      "blueprint.pin_connect",
+      "blueprint.pin_disconnect",
+      "blueprint.property_set",
+      "scene.area_light_create",
+      "scene.area_light_set",
+      "scene.asset_reference_set",
+      "scene.audio_listener_add",
+      "scene.audio_listener_main_set",
+      "scene.audio_listener_set",
+      "scene.audio_source_add",
+      "scene.audio_source_create",
+      "scene.audio_source_set",
+      "scene.camera_add",
+      "scene.camera_controller_add",
+      "scene.camera_controller_remove",
+      "scene.camera_controller_replace",
+      "scene.camera_controller_set",
+      "scene.camera_create",
+      "scene.camera_main_set",
+      "scene.camera_set",
+      "scene.component_add",
+      "scene.component_property_set",
+      "scene.component_remove",
+      "scene.controlled_camera_create",
+      "scene.curve_closed_set",
+      "scene.curve_create",
+      "scene.curve_make_editable",
+      "scene.curve_set",
+      "scene.effect_add",
+      "scene.effect_instantiate",
+      "scene.effect_set",
+      "scene.entities_clone",
+      "scene.entities_delete",
+      "scene.entity_active_set",
+      "scene.entity_clone",
+      "scene.entity_create",
+      "scene.entity_delete",
+      "scene.entity_rename",
+      "scene.entity_reorder",
+      "scene.entity_reparent",
+      "scene.fragment_paste",
+      "scene.gaussian_instantiate",
+      "scene.light_create",
+      "scene.light_set",
+      "scene.material_binding_set",
+      "scene.parametric_mesh_create",
+      "scene.parametric_mesh_set",
+      "scene.prefab_instantiate",
+      "scene.section_plane_set",
+      "scene.transform_set"
+    ],
+    "PrefabProjectAdapter": [
+      "behavior.binding_create",
+      "behavior.binding_remove",
+      "behavior.ensure",
+      "behavior.event_create",
+      "behavior.event_delete",
+      "behavior.event_handler_bind",
+      "behavior.event_handler_ensure",
+      "behavior.event_set",
+      "behavior.extract_shared",
+      "behavior.function_create",
+      "behavior.function_extract",
+      "behavior.graph_create",
+      "behavior.graph_delete",
+      "behavior.graph_rename",
+      "behavior.handler_remove",
+      "behavior.host_node_create",
+      "behavior.import_create",
+      "behavior.import_refresh",
+      "behavior.import_remove",
+      "behavior.interface_create",
+      "behavior.interface_delete",
+      "behavior.interface_set",
+      "behavior.local_bind",
+      "behavior.local_create",
+      "behavior.local_delete",
+      "behavior.local_reference_create",
+      "behavior.local_set",
+      "behavior.remove",
+      "behavior.resource_bind",
+      "behavior.slot_initial_remove",
+      "behavior.slot_initial_set",
+      "behavior.source_set",
+      "behavior.task_create",
+      "behavior.type_create",
+      "behavior.type_delete",
+      "behavior.type_set",
+      "behavior.variable_create",
+      "behavior.variable_delete",
+      "behavior.variable_set",
+      "blueprint.fragment_paste",
+      "blueprint.library_call_create",
+      "blueprint.library_call_rebind",
+      "blueprint.library_error_mode",
+      "blueprint.node_clone",
+      "blueprint.node_create",
+      "blueprint.node_delete",
+      "blueprint.node_move",
+      "blueprint.nodes_delete",
+      "blueprint.nodes_duplicate",
+      "blueprint.nodes_move",
+      "blueprint.organize",
+      "blueprint.pin_connect",
+      "blueprint.pin_disconnect",
+      "blueprint.property_set",
+      "prefab.area_light_create",
+      "prefab.area_light_set",
+      "prefab.asset_reference_set",
+      "prefab.audio_listener_add",
+      "prefab.audio_listener_set",
+      "prefab.audio_source_add",
+      "prefab.audio_source_create",
+      "prefab.audio_source_set",
+      "prefab.camera_add",
+      "prefab.camera_controller_add",
+      "prefab.camera_controller_remove",
+      "prefab.camera_controller_replace",
+      "prefab.camera_controller_set",
+      "prefab.camera_create",
+      "prefab.camera_set",
+      "prefab.component_add",
+      "prefab.component_property_set",
+      "prefab.component_remove",
+      "prefab.controlled_camera_create",
+      "prefab.curve_closed_set",
+      "prefab.curve_create",
+      "prefab.curve_make_editable",
+      "prefab.curve_set",
+      "prefab.effect_add",
+      "prefab.effect_instantiate",
+      "prefab.effect_set",
+      "prefab.entities_clone",
+      "prefab.entities_delete",
+      "prefab.entity_active_set",
+      "prefab.entity_clone",
+      "prefab.entity_create",
+      "prefab.entity_delete",
+      "prefab.entity_rename",
+      "prefab.entity_reorder",
+      "prefab.entity_reparent",
+      "prefab.fragment_paste",
+      "prefab.gaussian_instantiate",
+      "prefab.light_create",
+      "prefab.light_set",
+      "prefab.material_binding_set",
+      "prefab.parametric_mesh_create",
+      "prefab.parametric_mesh_set",
+      "prefab.section_plane_set",
+      "prefab.transform_set"
+    ],
+    "ThreeDResourceAdapter": [
+      "material.definition_set",
+      "material.pbr_anisotropy_set",
+      "material.pbr_extensions_set",
+      "material.pbr_parameters_set",
+      "material.texture_binding_add",
+      "material.texture_binding_remove",
+      "material.texture_binding_set"
+    ],
+    "ImportRecordAdapter": [],
+    "RenderRecipeProjectAdapter": [
+      "render_recipe.camera_set",
+      "render_recipe.definition_set",
+      "render_recipe.environment_set",
+      "render_recipe.settings_set",
+      "render_recipe.source_set"
+    ],
+    "EffectAdapter": [
+      "effect.replace_document"
+    ]
+  },
+  "operation_groups": [
+    {
+      "id": "bp-position",
+      "operations": [
+        "blueprint.node_move",
+        "blueprint.nodes_move",
+        "blueprint.organize"
+      ],
+      "category": "geometry",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "conditional-typed",
+      "effect_scope": "node presentation, bounded batch and exact before/after; organization only position-only subset",
+      "validation_closure": "exact Project/Owner/Definition/Graph/Node identities, finite positions, delta+Diff budgets; preserve source references",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 projection/effect; P2 persistent presentation/index",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_moves"
+        }
+      ],
+      "conditions": "nodes_move <=4096; organize AutoArrange/Align/Distribute only when reducer proves position-only and no collapsed groups; other organization falls back; Inline host with Plot permits this subset; organization preparation still clones/scans the current graph before producing move delta, so typed mode does not prove O(touched nodes)"
+    },
+    {
+      "id": "bp-property",
+      "operations": [
+        "blueprint.property_set"
+      ],
+      "category": "high-frequency-field",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "conditional-typed",
+      "effect_scope": "title, enabled, supported scalar property and validated LibraryCall input/parameter/context override of one node; dynamic pin/signature properties fallback",
+      "validation_closure": "node template/type, exact old value, complete scope, unchanged dependencies, bounded delta; FunctionEntry/Return have owning declaration guards",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 scalar effect/projection; P2 node persistent root",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_action"
+        }
+      ],
+      "conditions": "title/enabled, ordinary Float/Integer/Text/Object/Boolean/Color/Vector/Duration values and library_input/library_parameter/library_context retained node overrides; same-value override/context can carry verified-noop. Shared, Plot-bound nonmove, FormatText args, PrintString settings and signature changes fallback"
+    },
+    {
+      "id": "bp-structure",
+      "operations": [
+        "behavior.function_extract",
+        "blueprint.fragment_paste",
+        "blueprint.library_call_create",
+        "blueprint.library_call_rebind",
+        "blueprint.node_clone",
+        "blueprint.node_create",
+        "blueprint.node_delete",
+        "blueprint.nodes_delete",
+        "blueprint.nodes_duplicate",
+        "blueprint.pin_connect",
+        "blueprint.pin_disconnect"
+      ],
+      "category": "graph-structure-and-call-binding",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "graph nodes/pins/connections, fragments and LibraryCall identity/rebind/error mode/extraction candidates",
+      "validation_closure": "full reducer + owning definition/attachment codec, pin signatures, function entry/Return invariants, exact source contracts and references",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 structural persistent graph; P1 error/context verified-noop and projection",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/project_adapter.rs",
+          "symbol": "apply_semantic_request_for_graph"
+        }
+      ],
+      "conditions": "general LibraryCall create/rebind stays fallback; behavior.function_extract is a same-owner graph extraction operation rather than ExtractDomainArtifact"
+    },
+    {
+      "id": "bp-library-error-mode",
+      "operations": [
+        "blueprint.library_error_mode"
+      ],
+      "category": "bounded-node-pin-mode",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "conditional-typed",
+      "effect_scope": "one complete LibraryCall node+presentation image and exact retained/added error/flow Pin identities",
+      "validation_closure": "owning definition validates compute Task or exact sync Number Function declared-error contract, no illegal surviving wires, <=64KiB delta/128KiB Diff; same-value has verified-noop",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 effect/receipt; P2 persistent node/pin table",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_error_mode"
+        }
+      ],
+      "conditions": "large node/Diff or unsupported host falls back; this fast path already exists in source even though incremental-authoring guide scope list omits it"
+    },
+    {
+      "id": "behavior-members",
+      "operations": [
+        "behavior.interface_set",
+        "behavior.variable_set"
+      ],
+      "category": "high-frequency-member",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "conditional-typed",
+      "effect_scope": "member name or same-type scalar variable default",
+      "validation_closure": "exact member identity, declaration kind/purity/visibility/ports and references unchanged, delta/Diff budgets",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 member effects/projection; P2 stable declaration indexes",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_member"
+        }
+      ],
+      "conditions": "signature/type/ports changes fallback; declaration Vec still COW; Plot/Shared host restrictions apply"
+    },
+    {
+      "id": "behavior-bindings",
+      "operations": [
+        "behavior.binding_create",
+        "behavior.binding_remove",
+        "behavior.event_handler_bind",
+        "behavior.event_handler_ensure",
+        "behavior.handler_remove",
+        "behavior.import_create",
+        "behavior.import_refresh",
+        "behavior.import_remove",
+        "behavior.local_bind",
+        "behavior.local_reference_create",
+        "behavior.resource_bind",
+        "behavior.slot_initial_remove",
+        "behavior.slot_initial_set",
+        "behavior.source_set"
+      ],
+      "category": "binding-and-cross-source",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "owner slot/binding/import/handler tables and affected graphs",
+      "validation_closure": "host capabilities, binding target complete SemanticRef, exact declaration-source/pin/type signatures, source asset ACL and reciprocal owner references",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 owning root/relationship indexes; P4 exact source roots",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/attachment_authoring.rs",
+          "symbol": "apply_attachment_request_with_sources"
+        }
+      ],
+      "conditions": "Animator type guards remain Scene owning validation; Prefab unsupported context remains rejected"
+    },
+    {
+      "id": "behavior-structure",
+      "operations": [
+        "behavior.ensure",
+        "behavior.event_create",
+        "behavior.event_delete",
+        "behavior.event_set",
+        "behavior.function_create",
+        "behavior.graph_create",
+        "behavior.graph_delete",
+        "behavior.graph_rename",
+        "behavior.host_node_create",
+        "behavior.interface_create",
+        "behavior.interface_delete",
+        "behavior.library_host_set",
+        "behavior.library_requirement_create",
+        "behavior.library_requirement_remove",
+        "behavior.local_create",
+        "behavior.local_delete",
+        "behavior.local_set",
+        "behavior.remove",
+        "behavior.task_create",
+        "behavior.type_create",
+        "behavior.type_delete",
+        "behavior.type_set",
+        "behavior.variable_create",
+        "behavior.variable_delete"
+      ],
+      "category": "definition-structure",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "owner definition graphs/declarations/locals/type table/library requirements and handler-reachable pins",
+      "validation_closure": "complete definition validation, named type DAG/budgets, lexical graph scope, host categories, all affected ports/calls/references",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 persistent declarations/type/graph closure",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/behavior.rs",
+          "symbol": "apply_behavior_request"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "extract",
+      "operations": [
+        "behavior.extract_shared"
+      ],
+      "category": "atomic-cross-resource-extraction",
+      "command_entry": "ProjectCommand::ExtractDomainArtifact",
+      "representation": "full-byte-fallback",
+      "effect_scope": "new Library plus original owner source/slot; identity migration mapping",
+      "validation_closure": "owning Adapter prepare_extraction validates both candidate bodies and retained saved/author images; exact source and destination permissions; one transaction",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 cross-root effects; P4 root references",
+      "evidence": [
+        {
+          "path": "project/src/domain_extraction.rs",
+          "symbol": "ProjectDomainExtractionInput"
+        }
+      ],
+      "conditions": "ordinary ApplySemanticAction rejected; no implicit rewriting of other consumers"
+    },
+    {
+      "id": "ui-fields",
+      "operations": [
+        "ui.properties_set",
+        "ui.property_set"
+      ],
+      "category": "high-frequency-field",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "name/text/visible and registered attributes; batch <=256",
+      "validation_closure": "registry allowed property types/ranges; unique names, complete widget refs; full LayoutDocument/attachment and resource relation validation",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 owning UI typed field/effect/projection; P2 persistent UI nodes",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_property"
+        }
+      ],
+      "conditions": "byte verified-noop only after complete candidate byte equality and empty forward/reverse Diff; this does not remove full decode/validation cost"
+    },
+    {
+      "id": "ui-layout",
+      "operations": [
+        "ui.layout_set"
+      ],
+      "category": "geometry",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "incoming StoredSlot or explicit atomic widget/slot batch",
+      "validation_closure": "parent/slot kind, finite lengths, container/cardinality and full document invariants; LayoutIndex relation checks",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 explicit geometry effects; P2 persistent ordered edges/layout index",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_with_sources"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "ui-binding",
+      "operations": [
+        "ui.binding_set",
+        "ui.constructor_property_set",
+        "ui.plot_curve_remove",
+        "ui.plot_curve_set",
+        "ui.public_slot_declare",
+        "ui.public_slot_remove",
+        "ui.resource_instance_create",
+        "ui.resource_instance_rebind",
+        "ui.slot_content_attach",
+        "ui.slot_content_detach"
+      ],
+      "category": "binding-and-cross-source",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "Plot curve, function/series, resource instance/constructor/public-slot/caller ChildLink",
+      "validation_closure": "exact function/ports/types and Plot dependencies; trusted source signatures, recursive UI cycle/cardinality/binding checks; caller/owner identity",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 incremental dependency closure/indexes; P4 lazy source roots",
+      "evidence": [
+        {
+          "path": "editor/ui/src/resource_actions.rs",
+          "symbol": "apply_resource_request"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "ui-structure",
+      "operations": [
+        "ui.widget_clone",
+        "ui.widget_create",
+        "ui.widget_delete",
+        "ui.widget_duplicate",
+        "ui.widget_paste",
+        "ui.widget_reorder",
+        "ui.widget_reparent",
+        "ui.widget_replace_content"
+      ],
+      "category": "tree-structure",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "widget subtree/ordered children, replacement/clone/paste/reparent/reorder; fresh identities on duplicate",
+      "validation_closure": "full tree, no cycles/orphans, root protection, registry/slot/CSS closure, fragment budget and behavior references",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 persistent UI ordered tree and indexes",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_with_sources"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "scene-geometry",
+      "operations": [
+        "prefab.curve_closed_set",
+        "prefab.curve_create",
+        "prefab.curve_make_editable",
+        "prefab.curve_set",
+        "prefab.parametric_mesh_create",
+        "prefab.parametric_mesh_set",
+        "prefab.transform_set",
+        "scene.curve_closed_set",
+        "scene.curve_create",
+        "scene.curve_make_editable",
+        "scene.curve_set",
+        "scene.parametric_mesh_create",
+        "scene.parametric_mesh_set",
+        "scene.transform_set"
+      ],
+      "category": "geometry",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "entity TRS, parametric mesh/curve/control point author fields; output mesh/cache is derived",
+      "validation_closure": "finite local meters/quaternion/scale, component identity/type, point identity, per-shape tessellation and combination budgets",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 geometry effects; P2 component persistent root",
+      "evidence": [
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "apply_request"
+        }
+      ],
+      "conditions": "Scene and Prefab only embedded Inline Blueprint subset has typed support; Scene component edits themselves use full byte reducer. Prefab translates through owning Adapter and excludes instantiate/main-camera/main-listener schema entries."
+    },
+    {
+      "id": "scene-bindings",
+      "operations": [
+        "prefab.effect_add",
+        "prefab.effect_instantiate",
+        "prefab.effect_set",
+        "prefab.gaussian_instantiate",
+        "prefab.material_binding_set",
+        "scene.effect_add",
+        "scene.effect_instantiate",
+        "scene.effect_set",
+        "scene.gaussian_instantiate",
+        "scene.material_binding_set",
+        "scene.prefab_instantiate"
+      ],
+      "category": "binding-and-cross-source",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "renderer/Prefab/effect/Gaussian/Animator/resource binding",
+      "validation_closure": "exact asset/pinned revision ownership, source shape, overridden components/anchors/materials/clips and surviving local references",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 cross-resource closure; P4 lazy roots",
+      "evidence": [
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "apply_request"
+        }
+      ],
+      "conditions": "Scene and Prefab only embedded Inline Blueprint subset has typed support; Scene component edits themselves use full byte reducer. Prefab translates through owning Adapter and excludes instantiate/main-camera/main-listener schema entries."
+    },
+    {
+      "id": "scene-fields",
+      "operations": [
+        "prefab.area_light_set",
+        "prefab.asset_reference_set",
+        "prefab.audio_listener_add",
+        "prefab.audio_listener_set",
+        "prefab.audio_source_add",
+        "prefab.audio_source_create",
+        "prefab.audio_source_set",
+        "prefab.camera_controller_add",
+        "prefab.camera_controller_remove",
+        "prefab.camera_controller_replace",
+        "prefab.camera_controller_set",
+        "prefab.camera_set",
+        "prefab.component_property_set",
+        "prefab.entity_active_set",
+        "prefab.light_set",
+        "prefab.section_plane_set",
+        "scene.area_light_set",
+        "scene.asset_reference_set",
+        "scene.audio_listener_add",
+        "scene.audio_listener_main_set",
+        "scene.audio_listener_set",
+        "scene.audio_source_add",
+        "scene.audio_source_create",
+        "scene.audio_source_set",
+        "scene.camera_controller_add",
+        "scene.camera_controller_remove",
+        "scene.camera_controller_replace",
+        "scene.camera_controller_set",
+        "scene.camera_main_set",
+        "scene.camera_set",
+        "scene.component_property_set",
+        "scene.entity_active_set",
+        "scene.light_set",
+        "scene.section_plane_set"
+      ],
+      "category": "high-frequency-component",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "camera/light/audio/controller/settings complete component parameters",
+      "validation_closure": "same component owner/type, declared main camera/listener/controller relationships, physical ranges and full scene checks",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 component effect/projection; P2 component table",
+      "evidence": [
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "apply_request"
+        }
+      ],
+      "conditions": "Scene and Prefab only embedded Inline Blueprint subset has typed support; Scene component edits themselves use full byte reducer. Prefab translates through owning Adapter and excludes instantiate/main-camera/main-listener schema entries."
+    },
+    {
+      "id": "scene-structure",
+      "operations": [
+        "prefab.area_light_create",
+        "prefab.camera_add",
+        "prefab.camera_create",
+        "prefab.component_add",
+        "prefab.component_remove",
+        "prefab.controlled_camera_create",
+        "prefab.entities_clone",
+        "prefab.entities_delete",
+        "prefab.entity_clone",
+        "prefab.entity_create",
+        "prefab.entity_delete",
+        "prefab.entity_rename",
+        "prefab.entity_reorder",
+        "prefab.entity_reparent",
+        "prefab.fragment_paste",
+        "prefab.light_create",
+        "scene.area_light_create",
+        "scene.camera_add",
+        "scene.camera_create",
+        "scene.component_add",
+        "scene.component_remove",
+        "scene.controlled_camera_create",
+        "scene.entities_clone",
+        "scene.entities_delete",
+        "scene.entity_clone",
+        "scene.entity_create",
+        "scene.entity_delete",
+        "scene.entity_rename",
+        "scene.entity_reorder",
+        "scene.entity_reparent",
+        "scene.fragment_paste",
+        "scene.light_create"
+      ],
+      "category": "tree-structure",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "entities/components and ordered hierarchy/fragment identity remapping",
+      "validation_closure": "single rooted Prefab, no cycle/orphan, root and attached behavior constraints; complete reducer relation closure",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 persistent entity/component tree",
+      "evidence": [
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "apply_request"
+        }
+      ],
+      "conditions": "Scene and Prefab only embedded Inline Blueprint subset has typed support; Scene component edits themselves use full byte reducer. Prefab translates through owning Adapter and excludes instantiate/main-camera/main-listener schema entries."
+    },
+    {
+      "id": "material",
+      "operations": [
+        "material.definition_set",
+        "material.pbr_anisotropy_set",
+        "material.pbr_extensions_set",
+        "material.pbr_parameters_set",
+        "material.texture_binding_add",
+        "material.texture_binding_remove",
+        "material.texture_binding_set"
+      ],
+      "category": "material-field-and-texture-binding",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "complete PBR scalar sets/definition/ordered texture binding identity",
+      "validation_closure": "finite physical ranges, retained LocalId/usage/order, <=7 bindings, exact texture refs/ACL; complete Material validation",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 material effect; P2 resource record root; P4 payload refs",
+      "evidence": [
+        {
+          "path": "editor/scene/src/material_actions.rs",
+          "symbol": "schema"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "recipe",
+      "operations": [
+        "render_recipe.camera_set",
+        "render_recipe.definition_set",
+        "render_recipe.environment_set",
+        "render_recipe.settings_set",
+        "render_recipe.source_set"
+      ],
+      "category": "render-recipe-field-and-binding",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "source/environment/camera/settings or complete definition",
+      "validation_closure": "strict bounded typed DTO, source Model/HDR exact kind/pin, all five settings groups, geometry/camera resource references",
+      "failure_contract": "command-failure",
+      "next_stage": "P1 effect contracts; P2 record root; P4 exact source refs",
+      "evidence": [
+        {
+          "path": "editor/scene/src/render_recipe_actions.rs",
+          "symbol": "schema"
+        }
+      ],
+      "conditions": ""
+    },
+    {
+      "id": "effect",
+      "operations": [
+        "effect.replace_document"
+      ],
+      "category": "whole-document-replacement",
+      "command_entry": "ProjectCommand::ApplySemanticAction",
+      "representation": "full-byte-fallback",
+      "effect_scope": "complete Effect descriptor and resource bindings",
+      "validation_closure": "strict descriptor codec and owning relation/asset ACL closure",
+      "failure_contract": "command-failure",
+      "next_stage": "P2 record root; P4 import/export materialization",
+      "evidence": [
+        {
+          "path": "editor/scene/src/effect_adapter.rs",
+          "symbol": "operation_schema"
+        }
+      ],
+      "conditions": ""
+    }
+  ],
+  "session_protocols": [
+    {
+      "id": "accept",
+      "entry": "accept_session_edit / accept_prepared_session_edit",
+      "scope": "cursor-bound author acceptance; one history transaction; no save; P1/P2",
+      "evidence": {
+        "path": "project/src/session_port.rs",
+        "symbol": "accept_session_edit"
+      }
+    },
+    {
+      "id": "save",
+      "entry": "save_all_session_edits_with_history / save_document_session_edits / save_settings_session_edits",
+      "scope": "freeze PR+cursor+scope; Preserve autosave versus Checkpoint manual UndoSave; Unknown gate; full byte materialization/validation/publication remains P3/P4",
+      "evidence": {
+        "path": "project/src/session_port.rs",
+        "symbol": "save_all_session_edits_with_history"
+      }
+    },
+    {
+      "id": "recovery",
+      "entry": "flush_session_recovery / restore_recovery_segments",
+      "scope": "CRC/epoch/Head/continuity+history seed, full candidate validate before installation; P3 immutable seed/entries",
+      "evidence": {
+        "path": "project/src/session_restore.rs",
+        "symbol": "restore_recovery_segments"
+      }
+    },
+    {
+      "id": "external",
+      "entry": "prepare_external_change_plan / apply_external_change_plan",
+      "scope": "hash-bound external Content image; AcceptExternal/KeepLocal/SaveLocalCopy; full owning validation and single Project transaction; P4 format",
+      "evidence": {
+        "path": "project/src/external_plan.rs",
+        "symbol": "ExternalChangeResolution"
+      }
+    },
+    {
+      "id": "import",
+      "entry": "prepare_import_graph / prepare_resource_package_import / export_resource_package / export_saved_resource_package",
+      "scope": "sealed graph and exact Blob roots; Author versus Saved export remains explicit; P4 format compatibility",
+      "evidence": {
+        "path": "project/src/resource_package.rs",
+        "symbol": "export_saved_resource_package"
+      }
+    }
+  ],
+  "source_closure": [
+    {
+      "path": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "sha256": "05a0c546352d01e4fa2c41207684aa6497578724420f6fabdf6ee50dceea0a39"
+    },
+    {
+      "path": "app/cell_editor/src/session_api.rs",
+      "sha256": "bfe597b8f6f0ff476d2923ba2ee461e4388c03cbe25c4d5066d2e9f02d844773"
+    },
+    {
+      "path": "editor/ui/src/discovery.rs",
+      "sha256": "0674fcd8135bcfa107fb17959922c2da71961734ed7f6cecc30c668efbba73c1"
+    },
+    {
+      "path": "editor/ui/src/owning_working.rs",
+      "sha256": "3512aa79afaf3b0f15fb1d62f318fa1e8b7a3e44c7aed564b5063cff26a1db41"
+    },
+    {
+      "path": "editor/ui/src/project_adapter.rs",
+      "sha256": "21e9197b2b9c8ac3d09056351186d4dddf758647074a6e9a425a82cb44425b05"
+    },
+    {
+      "path": "editor/ui/src/property_effect.rs",
+      "sha256": "9713a78d6004d4b176242bc6e38db8bf62d14eb6a56f2d70e5f18add2097ce3f"
+    },
+    {
+      "path": "project/src/domain.rs",
+      "sha256": "d2396297b1a3d9ae498a59e615ef93f01d268cb3cc6c3a235349cbf697f8e0f7"
+    },
+    {
+      "path": "project/src/format_migration.rs",
+      "sha256": "19fb7c6ba19cc307e465a14273d216b6344ba069830db025325f2af1aedc4132"
+    },
+    {
+      "path": "project/src/lifecycle.rs",
+      "sha256": "42ecabb2048243675e1ea197e490369d761e5cbedb0ceedb51d6dc3a9491309f"
+    },
+    {
+      "path": "project/src/migration_domain_validation.rs",
+      "sha256": "c03b18d4091a0c8fec0a779330d7cfafb279131d7dca49a20ab35b852d3c3a12"
+    },
+    {
+      "path": "project/src/publication.rs",
+      "sha256": "31f1360882dee408fd2ba7c555560351238956ae447c9391f7e1be66c71cd54e"
+    },
+    {
+      "path": "project/src/staging.rs",
+      "sha256": "3f5b8a4345f5a33cdb09298b3c1f3954e3089e203630eb734cd966da7642da53"
+    },
+    {
+      "path": "storage/src/async_storage.rs",
+      "sha256": "c6766594966d6bbfcf63a9fd8b329cd8593306c02d4427d4c959a6cf3e871cfd"
+    },
+    {
+      "path": "storage/src/desktop.rs",
+      "sha256": "8c98058b4605a9695d3bc741271cba1ff61b7f2df27983489414510471de1e0c"
+    },
+    {
+      "path": "storage/src/memory.rs",
+      "sha256": "bceb5111abae9fdc47800009587802a8503a3cb61699b5d5a19ab6c0f46bd1a1"
+    },
+    {
+      "path": "storage/src/storage.rs",
+      "sha256": "a15374c82a93f777c4d0b4866cc551894f050adce3d0c2b40abc77c4101e53e7"
+    },
+    {
+      "path": "storage/src/web.rs",
+      "sha256": "590fe475cb9936de22b034a00cc9b61cf03e972b538e1f3e986b615512dc9489"
+    },
+    {
+      "path": "storage/src/web_hybrid.rs",
+      "sha256": "46b377c1ad7669a77bbb8ff14cbae21593a392809c5d31a40d4255e5b0cc3b52"
+    },
+    {
+      "path": "storage/tests/web_storage.rs",
+      "sha256": "14eb5270e771d26caf9f6950d7be4a606a738f0fc178da7b6fa8860bca881564"
+    }
+  ],
+  "parameter_domains": [
+    {
+      "id": "blueprint.property_set",
+      "allowed_property_names": [
+        "blueprint.title",
+        "blueprint.enabled",
+        "blueprint.value",
+        "blueprint.text",
+        "blueprint.print_to_screen",
+        "blueprint.print_to_log",
+        "blueprint.duration",
+        "blueprint.text_color",
+        "blueprint.key",
+        "blueprint.arguments",
+        "blueprint.symbol",
+        "blueprint.host_signature",
+        "blueprint.conversion_type",
+        "blueprint.comparison",
+        "blueprint.receiver_event",
+        "blueprint.collection_type",
+        "blueprint.collection_field",
+        "blueprint.collection_variant",
+        "blueprint.collection_body",
+        "blueprint.collection_count",
+        "blueprint.library_input",
+        "blueprint.library_parameter",
+        "blueprint.library_context"
+      ],
+      "evidence": {
+        "path": "editor/blueprint/src/semantics.rs",
+        "symbol": "project_operation_schema"
+      },
+      "coverage": "complete explicit allowed list; node template and owning host narrow actual applicability"
+    },
+    {
+      "id": "ui.property_set/ui.properties_set",
+      "builtin_keys": [
+        "name",
+        "text",
+        "visible"
+      ],
+      "attribute_namespace": "attribute.<key> generated for each registered widget from descriptor.properties + supported_style_fields, excluding bypass/bind/on- fields",
+      "wire_types": "name/text Text; visible Bool; attribute Text or Null reset; parsed finite/enum/color/range constraints from owning registry",
+      "resource_instance_keys": [
+        "name",
+        "visible"
+      ],
+      "evidence": {
+        "path": "editor/ui/src/property_discovery.rs",
+        "symbol": "allowed_properties"
+      },
+      "coverage": "complete formal generator contract, not a fabricated global attribute list; runtime per-tag property expansion remains P1 QA input"
+    },
+    {
+      "id": "scene.component_property_set/prefab.component_property_set",
+      "by_component": {
+        "Animator": [
+          "autoplay",
+          "speed"
+        ],
+        "Camera": [
+          "field_of_view",
+          "near",
+          "far"
+        ],
+        "Custom": "bounded SemanticValue converted via scene_value with caller key; all other component kinds use typed Scene operations"
+      },
+      "evidence": {
+        "path": "editor/scene/src/project_adapter.rs",
+        "symbol": "set_component_property"
+      },
+      "coverage": "complete reducer match"
+    },
+    {
+      "id": "blueprint.organize",
+      "variants": [
+        "AutoArrange",
+        "TranslateComment",
+        "Align",
+        "Distribute",
+        "PutComment",
+        "RemoveComment",
+        "Collapse",
+        "Expand",
+        "SetGroupPin",
+        "PutRoute",
+        "RemoveRoute"
+      ],
+      "typed_subset": [
+        "AutoArrange",
+        "Align",
+        "Distribute"
+      ],
+      "evidence": {
+        "path": "editor/blueprint/src/organization.rs",
+        "symbol": "OrganizationOperation"
+      },
+      "coverage": "complete enum; prepare_organization additionally rejects groups/non-position changes and currently clones/scans current graph before delta"
+    },
+    {
+      "id": "scene.transform_set/prefab.transform_set",
+      "required_components": [
+        "translation_x",
+        "translation_y",
+        "translation_z",
+        "rotation_x",
+        "rotation_y",
+        "rotation_z",
+        "rotation_w",
+        "scale_x",
+        "scale_y",
+        "scale_z"
+      ],
+      "evidence": {
+        "path": "editor/scene/src/discovery.rs",
+        "symbol": "schema"
+      },
+      "coverage": "complete explicit transform parameter list; quaternion normalization/nonzero scale validation; document byte fallback"
+    }
+  ],
+  "property_families": [
+    {
+      "id": "ui-name",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "name"
+      ],
+      "owning_validator": "LayoutPropertyDelta::prepare + LayoutDocument validation",
+      "impact_closure_class": "one node + document name uniqueness/index + affected binding/path consumers",
+      "current_representation": "full byte candidate; verified byte noop after full validation",
+      "p1_required": "owning typed overlay, exact old value/inverse and unique-name validation; small effect/projection; attribute→move→attribute stays warm",
+      "p2_followup": "persistent name index/tree under P1 contract",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_property"
+        },
+        {
+          "path": "editor/ui/src/layout_delta.rs",
+          "symbol": "LayoutPropertyDelta"
+        }
+      ]
+    },
+    {
+      "id": "ui-text",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "text"
+      ],
+      "owning_validator": "LayoutPropertyDelta + owning registered widget build; MathFormula shared bounded parser",
+      "impact_closure_class": "one node author text; text/font/measure/layout and subtree presentation dependencies; no graph declaration change",
+      "current_representation": "full byte candidate",
+      "p1_required": "typed field/effect and same canonical codec; invalid formula rejects whole candidate; deferred measure cannot delay Command receipt",
+      "p2_followup": "persistent measure dependencies/visible projection",
+      "evidence": [
+        {
+          "path": "editor/ui/src/property_discovery.rs",
+          "symbol": "allowed_properties"
+        },
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_property"
+        }
+      ]
+    },
+    {
+      "id": "ui-visible-enabled",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "visible",
+        "attribute.enabled",
+        "attribute.disabled"
+      ],
+      "owning_validator": "LayoutPropertyDelta + author_registry supported per-tag properties; Bool only for visible, attribute values Text/Null",
+      "impact_closure_class": "node visibility/enabled state, descendant render/hit/focus/layout impact; binding value must not be confused with author value",
+      "current_representation": "full byte candidate",
+      "p1_required": "classify actual per-tag fields, typed field overlay and complete effects/inverse for supported ordinary fields",
+      "p2_followup": "indexed ancestor/subtree impact and persistent UI state",
+      "evidence": [
+        {
+          "path": "editor/ui/src/property_discovery.rs",
+          "symbol": "contract"
+        },
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_property"
+        }
+      ]
+    },
+    {
+      "id": "ui-geometry",
+      "operations": [
+        "ui.layout_set"
+      ],
+      "field_selectors": [
+        "ui.slot",
+        "ui.edits[*].ui.slot"
+      ],
+      "owning_validator": "StoredSlot typed incoming layout + LayoutIndex parent/layout constraints",
+      "impact_closure_class": "placement/size/alignment/margin/parent layout dependencies; coordinate system belongs to Slot, no arbitrary attribute.width bypass",
+      "current_representation": "full byte candidate",
+      "p1_required": "owning UI geometry overlay/effect, atomic batch/noop/old-value checks; remain same parent and layout kind for safe subset",
+      "p2_followup": "reparent/reorder/tree replacement and layout-kind changes; persistent ordered edges/spatial indexes",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "argument_slot"
+        },
+        {
+          "path": "editor/ui/src/layout_document.rs",
+          "symbol": "LayoutIndex"
+        }
+      ]
+    },
+    {
+      "id": "ui-style",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "attribute.<registered style field>"
+      ],
+      "owning_validator": "property_discovery from same registry supported_style_fields + LayoutDocument/EUI build",
+      "impact_closure_class": "one style override + text measure/font/color/layout/paint dependencies as field specifies; tokens require actual source registry",
+      "current_representation": "full byte candidate; arbitrary attribute.style/stylesheet unsupported",
+      "p1_required": "per-tag registered scalar styles classified via registry; typed overlay and local effect must preserve parsed range/token/MathFormula guards; no silent full fallback for listed P1 ordinary changes",
+      "p2_followup": "persistent style/measure dependencies; structural/container changes with full closure",
+      "evidence": [
+        {
+          "path": "editor/ui/src/property_discovery.rs",
+          "symbol": "allowed_properties"
+        },
+        {
+          "path": "eui/src/declarative/builder/registry.rs",
+          "symbol": "supported_style_fields"
+        }
+      ]
+    },
+    {
+      "id": "ui-widget-value",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "attribute.<registered widget property>"
+      ],
+      "owning_validator": "property_discovery + actual widget property/parser allowlist",
+      "impact_closure_class": "node property and direct dependent controls/measure; author value distinct from runtime event state",
+      "current_representation": "full byte candidate",
+      "p1_required": "freeze precise registry-supported scalar subset rather than guessing global key names; any excluded field has explicit fallback reason",
+      "p2_followup": "complex collection/shape value roots and persistent index",
+      "evidence": [
+        {
+          "path": "editor/ui/src/property_discovery.rs",
+          "symbol": "contract"
+        },
+        {
+          "path": "eui/src/declarative/builder/registry.rs",
+          "symbol": "descriptor"
+        }
+      ]
+    },
+    {
+      "id": "plot-numeric-window",
+      "operations": [
+        "ui.property_set",
+        "ui.properties_set"
+      ],
+      "field_selectors": [
+        "attribute.x-min",
+        "attribute.x-max",
+        "attribute.y-min",
+        "attribute.y-max",
+        "attribute.pan-axes",
+        "attribute.zoom-axes",
+        "attribute.tick-placement",
+        "attribute.equal-units"
+      ],
+      "owning_validator": "Plot registered descriptor + ordered endpoints/finite/span typed guards",
+      "impact_closure_class": "target Plot axes/presentation; simultaneous endpoint changes validated atomically; callable signature/binding not rewritten",
+      "current_representation": "full byte candidate",
+      "p1_required": "Plot safe numeric/geometry subset in owning UI typed root; preserve full validation proof and source signature dependencies",
+      "p2_followup": "persistent Plot/resource dependency indexes and visible series geometry",
+      "evidence": [
+        {
+          "path": "editor/ui/src/property_discovery.rs",
+          "symbol": "contract"
+        },
+        {
+          "path": "editor/ui/src/blueprint_incremental.rs",
+          "symbol": "supports_action"
+        }
+      ]
+    },
+    {
+      "id": "plot-function-binding",
+      "operations": [
+        "ui.plot_curve_set",
+        "ui.plot_curve_remove"
+      ],
+      "field_selectors": [
+        "ui.curve",
+        "ui.series"
+      ],
+      "owning_validator": "LayoutDocument + Plot curve exact stable series/function/parameter mapping validation",
+      "impact_closure_class": "Plot→owning behavior function/export/ports/types/argument/default/resource closure; actual usages must be known",
+      "current_representation": "full byte candidate",
+      "p1_required": "owning root retains binding/index and proves unrelated ordinary UI/BP edits cannot alter it; Plot presence alone cannot force safe scalar fallback",
+      "p2_followup": "binding edit delta/signature-consumer closure and persistent inverse index",
+      "evidence": [
+        {
+          "path": "editor/ui/src/layout_adapter.rs",
+          "symbol": "apply_with_sources"
+        },
+        {
+          "path": "editor/ui/src/blueprint_incremental.rs",
+          "symbol": "supports_action"
+        }
+      ]
+    },
+    {
+      "id": "blueprint-title-enabled-value",
+      "operations": [
+        "blueprint.property_set"
+      ],
+      "field_selectors": [
+        "blueprint.title",
+        "blueprint.enabled",
+        "blueprint.value"
+      ],
+      "owning_validator": "Working::prepare_action + owner EmbeddedBlueprintHost checks",
+      "impact_closure_class": "one node/pin-family and bounded actual field effect; scalar template/type and frozen host relations",
+      "current_representation": "conditional typed; Shared/Plot and oversized payload can fallback",
+      "p1_required": "preserve typed warm editing and remove whole-definition receipt/Inspector revalidation; explicit fallback reason; safe Plot bindings retained",
+      "p2_followup": "persistent graph/node/port table and other property variants",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_action"
+        }
+      ]
+    },
+    {
+      "id": "blueprint-call-overrides",
+      "operations": [
+        "blueprint.property_set",
+        "blueprint.library_error_mode"
+      ],
+      "field_selectors": [
+        "blueprint.library_input",
+        "blueprint.library_parameter",
+        "blueprint.library_context",
+        "blueprint.error_mode"
+      ],
+      "owning_validator": "function_library apply_override/apply_context + library_error_authoring + owning host context checks",
+      "impact_closure_class": "complete one LibraryCall property/field/context; error mode owns exact added/retained Pin identities and connections",
+      "current_representation": "conditional typed delta and strict verified noop; large node/Diff/unsupported host fallback",
+      "p1_required": "keep existing exact typed/noop semantics and bounded effect; full owner context identity (Scene Animator guards included)",
+      "p2_followup": "persistent import/callsite/signature indexes and create/rebind structural delta",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_error_mode"
+        },
+        {
+          "path": "editor/blueprint/src/function_library.rs",
+          "symbol": "apply_context"
+        }
+      ]
+    },
+    {
+      "id": "blueprint-members-signatures",
+      "operations": [
+        "behavior.variable_set",
+        "behavior.interface_set",
+        "behavior.import_refresh",
+        "behavior.event_set",
+        "behavior.type_set"
+      ],
+      "field_selectors": [
+        "name",
+        "same-type scalar default",
+        "ports/kind/purity/visibility",
+        "imports/types/signatures"
+      ],
+      "owning_validator": "prepare_member for unchanged contract; full owning behavior reducer for signature edits",
+      "impact_closure_class": "name/default field versus true declaration/entry/Return/callsite/Plot consumer closure; Function interface with graph currently always fallback",
+      "current_representation": "conditional member delta only; all true signature changes full byte candidate",
+      "p1_required": "retain name/default fast path and exact immutable declaration lease; no full revalidate on unrelated move; explicit function-backed interface fallback remains visible",
+      "p2_followup": "persistent declaration/type/usage indexes; true signature edits validate every actual consumer or reject budget",
+      "evidence": [
+        {
+          "path": "editor/blueprint/src/incremental_adapter.rs",
+          "symbol": "prepare_member"
+        },
+        {
+          "path": "editor/blueprint/src/behavior.rs",
+          "symbol": "apply_behavior_request_with_sources"
+        }
+      ]
+    },
+    {
+      "id": "scene-component-scalars",
+      "operations": [
+        "scene.transform_set",
+        "scene.entity_rename",
+        "scene.entity_active_set",
+        "scene.component_property_set",
+        "scene.camera_set",
+        "scene.light_set",
+        "scene.audio_source_set",
+        "scene.audio_listener_set",
+        "scene.camera_controller_set",
+        "prefab.transform_set",
+        "prefab.entity_rename",
+        "prefab.entity_active_set",
+        "prefab.component_property_set",
+        "prefab.camera_set",
+        "prefab.light_set",
+        "prefab.audio_source_set",
+        "prefab.audio_listener_set",
+        "prefab.camera_controller_set"
+      ],
+      "field_selectors": [
+        "TRS; entity name/active; Animator autoplay/speed; Camera field_of_view/near/far; typed complete camera/light/audio/controller objects"
+      ],
+      "owning_validator": "Scene/Prefab owning apply_request plus typed component validators and full document/resource relation validation",
+      "impact_closure_class": "one entity/component + descendant world transforms/renderer/physics/audio/camera/main component relationships as appropriate",
+      "current_representation": "full byte candidate; embedded Blueprint typed shell does not optimize Scene component fields",
+      "p1_required": "shared effect/root/materialization contract and clear registered fallback; P1 plan targets UI/BP/Plot, does not silently add all Scene typed implementations",
+      "p2_followup": "component/entity persistent collections; local scalar and actual relationship closure per approved later package",
+      "evidence": [
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "set_component_property"
+        },
+        {
+          "path": "editor/scene/src/project_adapter.rs",
+          "symbol": "apply_request"
+        }
+      ]
+    }
+  ],
+  "schema_unsupported_adapters": [
+    "ImportRecordAdapter"
+  ],
+  "schema_empty_adapters": [
+    "FunctionPackageProjectAdapter"
+  ],
+  "ui_registry_snapshot": {
+    "coverage": "complete field-name expansion of all descriptors from formal cell_ui_eui::author_registry at this source snapshot; not a claim of Palette/instance applicability",
+    "generator": {
+      "path": "editor/ui/src/property_discovery.rs",
+      "symbol": "allowed_properties"
+    },
+    "registry": {
+      "path": "ui_eui/src/lib.rs",
+      "symbol": "author_registry"
+    },
+    "tag_count": 77,
+    "field_count": 1088,
+    "canonical_contract_sha256": "d46f7948eb17aaa915450b01b76abd938ea794c612096f8a02cd15d4f7635d50",
+    "runtime_artifact": "/Volumes/App/codex/cell-large-document-p0/formal-ui-property-fields.json",
+    "by_tag": {
+      "ActivityBar": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.icon-size",
+          "attribute.item-height",
+          "attribute.selected-key",
+          "attribute.sidebar-visible"
+        ]
+      },
+      "AlignmentStrip": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.axis",
+          "attribute.disabled",
+          "attribute.selected"
+        ]
+      },
+      "AnchorPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.padding"
+        ]
+      },
+      "AnchorPresetPicker": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.disabled",
+          "attribute.value"
+        ]
+      },
+      "ApplicationLayerHost": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "AutoComplete": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.caret-color",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.loading",
+          "attribute.max-visible-options",
+          "attribute.open",
+          "attribute.option-height",
+          "attribute.padding",
+          "attribute.placeholder",
+          "attribute.placeholder-color",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.select-on-enter",
+          "attribute.selection-color"
+        ]
+      },
+      "AxisTripleField": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.labels"
+        ]
+      },
+      "Badge": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.count",
+          "attribute.default-color",
+          "attribute.dot-size",
+          "attribute.error-color",
+          "attribute.font-size",
+          "attribute.horizontal-padding",
+          "attribute.indicator-height",
+          "attribute.padding",
+          "attribute.processing-color",
+          "attribute.processing-ring-width",
+          "attribute.small-font-size",
+          "attribute.small-indicator-height",
+          "attribute.status",
+          "attribute.status-font-size",
+          "attribute.status-size",
+          "attribute.status-text-color",
+          "attribute.status-text-gap",
+          "attribute.success-color",
+          "attribute.text-color",
+          "attribute.warning-color"
+        ]
+      },
+      "BadgeRibbon": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.corner-radius",
+          "attribute.count",
+          "attribute.fold-darkening",
+          "attribute.fold-size",
+          "attribute.font-size",
+          "attribute.horizontal-padding",
+          "attribute.inset",
+          "attribute.overhang",
+          "attribute.padding",
+          "attribute.status",
+          "attribute.text-color"
+        ]
+      },
+      "Breadcrumb": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.corner-radius",
+          "attribute.enabled",
+          "attribute.focus-color",
+          "attribute.font-size",
+          "attribute.hover-color",
+          "attribute.max-item-width",
+          "attribute.min-item-width",
+          "attribute.muted-color",
+          "attribute.padding",
+          "attribute.pressed-color",
+          "attribute.spacing",
+          "attribute.text-color"
+        ]
+      },
+      "Button": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.block",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.danger",
+          "attribute.disabled",
+          "attribute.enabled",
+          "attribute.focus-background",
+          "attribute.font-size",
+          "attribute.font-weight",
+          "attribute.ghost",
+          "attribute.hover-background",
+          "attribute.hover-color",
+          "attribute.icon-placement",
+          "attribute.icon-ref",
+          "attribute.loading",
+          "attribute.padding",
+          "attribute.pressed-background",
+          "attribute.semantics-label",
+          "attribute.shape",
+          "attribute.type"
+        ]
+      },
+      "Canvas": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.count",
+          "attribute.padding",
+          "attribute.status"
+        ]
+      },
+      "Checkbox": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.box-size",
+          "attribute.check-color",
+          "attribute.check-stroke-width",
+          "attribute.checked",
+          "attribute.checked-background",
+          "attribute.checked-hover-background",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.disabled-background",
+          "attribute.disabled-border-color",
+          "attribute.disabled-color",
+          "attribute.focus-ring-color",
+          "attribute.focus-ring-offset",
+          "attribute.focus-ring-width",
+          "attribute.font-size",
+          "attribute.indeterminate",
+          "attribute.indeterminate-color",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "Collapse": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accordion",
+          "attribute.arrow-color",
+          "attribute.arrow-gap",
+          "attribute.arrow-size",
+          "attribute.arrow-stroke-width",
+          "attribute.background",
+          "attribute.body-background",
+          "attribute.body-padding",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled-color",
+          "attribute.extra-color",
+          "attribute.extra-font-size",
+          "attribute.focus-color",
+          "attribute.font-size",
+          "attribute.header-background",
+          "attribute.header-height",
+          "attribute.header-hover-background",
+          "attribute.header-padding",
+          "attribute.icon-color",
+          "attribute.icon-gap",
+          "attribute.icon-position",
+          "attribute.icon-size",
+          "attribute.trigger"
+        ]
+      },
+      "ColorPicker": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accent-color",
+          "attribute.allow-clear",
+          "attribute.arrow",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.disabled-alpha",
+          "attribute.disabled-background",
+          "attribute.disabled-color",
+          "attribute.disabled-format",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.format",
+          "attribute.inline-palette",
+          "attribute.mode",
+          "attribute.open",
+          "attribute.palette-height",
+          "attribute.placement",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.popup-width",
+          "attribute.preset-groups",
+          "attribute.presets",
+          "attribute.show-text",
+          "attribute.trigger",
+          "attribute.value"
+        ]
+      },
+      "CommandInput": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.placeholder"
+        ]
+      },
+      "ConsoleDrawer": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.open"
+        ]
+      },
+      "ContextMenu": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.disabled-color",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.item-height",
+          "attribute.open",
+          "attribute.padding"
+        ]
+      },
+      "DatePicker": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accent-color",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.cell-height",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.disabled-background",
+          "attribute.disabled-color",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.format",
+          "attribute.hover-background",
+          "attribute.max",
+          "attribute.min",
+          "attribute.muted-color",
+          "attribute.padding",
+          "attribute.placeholder-color",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.popup-width",
+          "attribute.selected-background",
+          "attribute.value"
+        ]
+      },
+      "DetailsPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.empty-message",
+          "attribute.filter",
+          "attribute.locked",
+          "attribute.search",
+          "attribute.show-advanced",
+          "attribute.subtitle",
+          "attribute.title"
+        ]
+      },
+      "Divider": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.color",
+          "attribute.orientation"
+        ]
+      },
+      "DockPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.corner-radius",
+          "attribute.padding",
+          "attribute.spacing",
+          "attribute.splitter-active-color",
+          "attribute.splitter-color",
+          "attribute.splitter-highlight-size",
+          "attribute.splitter-hit-extend",
+          "attribute.splitter-hover-color",
+          "attribute.splitter-size"
+        ]
+      },
+      "Drawer": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.closable",
+          "attribute.close-color",
+          "attribute.close-hover-background",
+          "attribute.color",
+          "attribute.content-padding",
+          "attribute.corner-radius",
+          "attribute.default",
+          "attribute.font-size",
+          "attribute.header-height",
+          "attribute.keyboard",
+          "attribute.large",
+          "attribute.mask",
+          "attribute.mask-closable",
+          "attribute.mask-color",
+          "attribute.open",
+          "attribute.padding",
+          "attribute.placement",
+          "attribute.title"
+        ]
+      },
+      "Dropdown": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.arrow-size",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.chevron-size",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled-background",
+          "attribute.disabled-color",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.open",
+          "attribute.open-background",
+          "attribute.padding",
+          "attribute.placement",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.popup-color",
+          "attribute.popup-corner-radius",
+          "attribute.popup-danger-color",
+          "attribute.popup-font-size",
+          "attribute.popup-hover-background",
+          "attribute.popup-hover-color",
+          "attribute.popup-item-corner-radius",
+          "attribute.popup-item-height",
+          "attribute.popup-item-padding",
+          "attribute.popup-min-width",
+          "attribute.popup-offset",
+          "attribute.popup-padding",
+          "attribute.trigger"
+        ]
+      },
+      "EditToolbar": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "EditToolbarButton": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.icon-ref"
+        ]
+      },
+      "EditorWorkspaceShell": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "FloatingToolPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "Frame": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.corner-radius",
+          "attribute.count",
+          "attribute.image-tint",
+          "attribute.outer-margin",
+          "attribute.padding",
+          "attribute.sdf-fill",
+          "attribute.sdf-glow-color",
+          "attribute.sdf-glow-width",
+          "attribute.sdf-stroke-color",
+          "attribute.sdf-stroke-width",
+          "attribute.shadow-blur",
+          "attribute.shadow-color",
+          "attribute.shadow-offset",
+          "attribute.shadow-spread",
+          "attribute.status"
+        ]
+      },
+      "FrameContainer": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.count",
+          "attribute.padding",
+          "attribute.status"
+        ]
+      },
+      "GridPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.cell-size",
+          "attribute.gap",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "HBox": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "Icon": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.font-size",
+          "attribute.icon-ref",
+          "attribute.icon-size",
+          "attribute.svg-mode",
+          "attribute.svg-path",
+          "attribute.symbol",
+          "attribute.view-box"
+        ]
+      },
+      "Image": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.color",
+          "attribute.source"
+        ]
+      },
+      "ImageViewport": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.alt"
+        ]
+      },
+      "InputNumber": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.background-disabled",
+          "attribute.background-focus",
+          "attribute.background-hover",
+          "attribute.background-read-only",
+          "attribute.border-color",
+          "attribute.border-disabled",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.error",
+          "attribute.error-border",
+          "attribute.focus-border-color",
+          "attribute.focus-ring-color",
+          "attribute.focus-ring-width",
+          "attribute.font-size",
+          "attribute.format",
+          "attribute.max",
+          "attribute.min",
+          "attribute.padding",
+          "attribute.prefix",
+          "attribute.read-only",
+          "attribute.spinner-width",
+          "attribute.step",
+          "attribute.suffix",
+          "attribute.text-disabled",
+          "attribute.text-read-only",
+          "attribute.value"
+        ]
+      },
+      "Inspector": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accent-color",
+          "attribute.action-button-size",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.category-background",
+          "attribute.category-height",
+          "attribute.description-height",
+          "attribute.empty-message",
+          "attribute.filter",
+          "attribute.header-background",
+          "attribute.header-height",
+          "attribute.label-color",
+          "attribute.label-width",
+          "attribute.locked",
+          "attribute.muted-color",
+          "attribute.padding",
+          "attribute.row-background",
+          "attribute.row-height",
+          "attribute.row-spacing",
+          "attribute.search",
+          "attribute.show-advanced",
+          "attribute.subtitle",
+          "attribute.title",
+          "attribute.title-color",
+          "attribute.value-color"
+        ]
+      },
+      "Label": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.font-family",
+          "attribute.font-size",
+          "attribute.font-weight",
+          "attribute.padding",
+          "attribute.text-align"
+        ]
+      },
+      "ListView": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.items",
+          "attribute.mode",
+          "attribute.padding",
+          "attribute.pressed-background",
+          "attribute.row-height",
+          "attribute.row-spacing",
+          "attribute.secondary-color",
+          "attribute.secondary-font-size",
+          "attribute.selected",
+          "attribute.selected-background",
+          "attribute.selection-indicator-color"
+        ]
+      },
+      "LogView": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.follow-tail",
+          "attribute.kind-font-size",
+          "attribute.message-font-size",
+          "attribute.message-offset",
+          "attribute.row-height",
+          "attribute.sequence-font-size"
+        ]
+      },
+      "MathFormula": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.color",
+          "attribute.font-family",
+          "attribute.font-size",
+          "attribute.formula-align",
+          "attribute.math-style",
+          "attribute.semantics-label"
+        ]
+      },
+      "Menu": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.active-bar-color",
+          "attribute.active-bar-size",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.danger-color",
+          "attribute.danger-hover-color",
+          "attribute.disabled",
+          "attribute.disabled-color",
+          "attribute.divider-color",
+          "attribute.font-size",
+          "attribute.group-color",
+          "attribute.hover-background",
+          "attribute.hover-color",
+          "attribute.inline-indent",
+          "attribute.item-corner-radius",
+          "attribute.item-height",
+          "attribute.item-padding",
+          "attribute.item-spacing",
+          "attribute.items",
+          "attribute.mode",
+          "attribute.padding",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.popup-border-width",
+          "attribute.selected",
+          "attribute.selected-background",
+          "attribute.selected-color"
+        ]
+      },
+      "Message": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.closable",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.duration",
+          "attribute.error-color",
+          "attribute.font-size",
+          "attribute.gap",
+          "attribute.info-color",
+          "attribute.kind",
+          "attribute.max-count",
+          "attribute.padding",
+          "attribute.success-color",
+          "attribute.warning-color"
+        ]
+      },
+      "Modal": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.dismiss-on-background",
+          "attribute.dismiss-on-escape",
+          "attribute.mask-color",
+          "attribute.open",
+          "attribute.padding"
+        ]
+      },
+      "OverlayPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.padding"
+        ]
+      },
+      "Panel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.corner-radius",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "Plot": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.equal-units",
+          "attribute.pan-axes",
+          "attribute.tick-placement",
+          "attribute.x-max",
+          "attribute.x-min",
+          "attribute.y-max",
+          "attribute.y-min",
+          "attribute.zoom-axes"
+        ]
+      },
+      "Popconfirm": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.cancel-text",
+          "attribute.color",
+          "attribute.confirm-text",
+          "attribute.corner-radius",
+          "attribute.font-size",
+          "attribute.open",
+          "attribute.padding"
+        ]
+      },
+      "Popover": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.font-size",
+          "attribute.open",
+          "attribute.padding"
+        ]
+      },
+      "ProgressBar": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.max",
+          "attribute.min",
+          "attribute.value"
+        ]
+      },
+      "ProjectBrowser": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.asset-view-visible",
+          "attribute.header-height",
+          "attribute.maximized",
+          "attribute.message",
+          "attribute.source-tree-visible",
+          "attribute.source-width",
+          "attribute.state",
+          "attribute.tile-width",
+          "attribute.title",
+          "attribute.view-mode"
+        ]
+      },
+      "ProjectExplorer": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.header-height",
+          "attribute.message",
+          "attribute.preferred-width",
+          "attribute.state",
+          "attribute.title"
+        ]
+      },
+      "RadioButton": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.checked",
+          "attribute.color",
+          "attribute.disabled",
+          "attribute.font-size",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "Retainer": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.count",
+          "attribute.padding",
+          "attribute.status"
+        ]
+      },
+      "RetainerPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.count",
+          "attribute.padding",
+          "attribute.status"
+        ]
+      },
+      "ScrollView": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.horizontal-scroll",
+          "attribute.padding",
+          "attribute.vertical-scroll"
+        ]
+      },
+      "SegmentedControl": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.disabled",
+          "attribute.items",
+          "attribute.mode",
+          "attribute.segment-size",
+          "attribute.selected",
+          "attribute.selected-background",
+          "attribute.selected-color"
+        ]
+      },
+      "Select": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accent-color",
+          "attribute.allow-clear",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.disabled-background",
+          "attribute.disabled-color",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.option-height",
+          "attribute.options",
+          "attribute.padding",
+          "attribute.placeholder",
+          "attribute.placeholder-color",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.popup-width",
+          "attribute.searchable",
+          "attribute.selected-background",
+          "attribute.value"
+        ]
+      },
+      "SideBarHost": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.preferred-width",
+          "attribute.selected-key",
+          "attribute.title-background",
+          "attribute.title-height"
+        ]
+      },
+      "SizeBox": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.count",
+          "attribute.padding",
+          "attribute.status"
+        ]
+      },
+      "Slider": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.disabled",
+          "attribute.disabled-fill-color",
+          "attribute.disabled-handle-border-color",
+          "attribute.disabled-track-color",
+          "attribute.dot-size",
+          "attribute.dots",
+          "attribute.draggable-track",
+          "attribute.fill-color",
+          "attribute.fill-hover-color",
+          "attribute.focus-ring-color",
+          "attribute.focus-ring-gap",
+          "attribute.focus-ring-width",
+          "attribute.handle-active-border-color",
+          "attribute.handle-border-color",
+          "attribute.handle-border-width",
+          "attribute.handle-color",
+          "attribute.handle-drag-color",
+          "attribute.handle-hit-size",
+          "attribute.handle-hover-border-width",
+          "attribute.handle-hover-color",
+          "attribute.handle-hover-scale",
+          "attribute.handle-radius",
+          "attribute.included",
+          "attribute.mark-active-color",
+          "attribute.mark-color",
+          "attribute.mark-font-size",
+          "attribute.marks",
+          "attribute.max",
+          "attribute.min",
+          "attribute.orientation",
+          "attribute.padding",
+          "attribute.rail-hover-color",
+          "attribute.range",
+          "attribute.range-end",
+          "attribute.range-start",
+          "attribute.reverse",
+          "attribute.step",
+          "attribute.tooltip",
+          "attribute.tooltip-background",
+          "attribute.tooltip-color",
+          "attribute.tooltip-font-size",
+          "attribute.tooltip-format",
+          "attribute.track-color",
+          "attribute.track-height",
+          "attribute.value",
+          "attribute.vertical"
+        ]
+      },
+      "StatOverlay": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.drawcalls",
+          "attribute.fps"
+        ]
+      },
+      "Switch": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.checked",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.knob-color",
+          "attribute.knob-margin",
+          "attribute.knob-on-color",
+          "attribute.knob-size",
+          "attribute.off-color"
+        ]
+      },
+      "TabView": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.active-tab-color",
+          "attribute.active-text-color",
+          "attribute.background",
+          "attribute.bar-background",
+          "attribute.bar-content-gap",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.content-padding",
+          "attribute.disabled",
+          "attribute.font-size",
+          "attribute.hover-tab-color",
+          "attribute.hover-text-color",
+          "attribute.inactive-tab-color",
+          "attribute.inactive-text-color",
+          "attribute.items",
+          "attribute.mode",
+          "attribute.outer-padding",
+          "attribute.selected",
+          "attribute.tab-bar-height",
+          "attribute.tab-min-width",
+          "attribute.tab-padding",
+          "attribute.tab-spacing",
+          "attribute.tab-vertical-inset"
+        ]
+      },
+      "Text": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.color",
+          "attribute.font-family",
+          "attribute.font-size",
+          "attribute.line-height"
+        ]
+      },
+      "TextInput": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.background-disabled",
+          "attribute.background-focus",
+          "attribute.background-hover",
+          "attribute.background-read-only",
+          "attribute.border-color",
+          "attribute.border-disabled",
+          "attribute.border-width",
+          "attribute.caret-color",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.error",
+          "attribute.error-color",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.font-weight",
+          "attribute.multiline",
+          "attribute.padding",
+          "attribute.password",
+          "attribute.placeholder",
+          "attribute.placeholder-color",
+          "attribute.read-only",
+          "attribute.selection-color",
+          "attribute.submit-on-blur",
+          "attribute.text-disabled",
+          "attribute.text-read-only"
+        ]
+      },
+      "TimePicker": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.accent-color",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.color",
+          "attribute.column-width",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.disabled-background",
+          "attribute.focus-border-color",
+          "attribute.font-size",
+          "attribute.format",
+          "attribute.hover-background",
+          "attribute.max",
+          "attribute.min",
+          "attribute.muted-color",
+          "attribute.padding",
+          "attribute.placeholder-color",
+          "attribute.popup-background",
+          "attribute.popup-border-color",
+          "attribute.row-height",
+          "attribute.selected-background",
+          "attribute.value",
+          "attribute.visible-rows"
+        ]
+      },
+      "TreeView": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.background",
+          "attribute.badge-background",
+          "attribute.badge-color",
+          "attribute.badge-font-size",
+          "attribute.badge-padding",
+          "attribute.border-color",
+          "attribute.border-width",
+          "attribute.color",
+          "attribute.corner-radius",
+          "attribute.disabled",
+          "attribute.font-size",
+          "attribute.hover-background",
+          "attribute.icon-gap",
+          "attribute.icon-size",
+          "attribute.indent",
+          "attribute.indent-guide-color",
+          "attribute.indent-guide-width",
+          "attribute.items",
+          "attribute.mode",
+          "attribute.padding",
+          "attribute.pressed-background",
+          "attribute.row-height",
+          "attribute.row-spacing",
+          "attribute.secondary-color",
+          "attribute.secondary-font-size",
+          "attribute.selected",
+          "attribute.selected-background",
+          "attribute.toggle-color",
+          "attribute.toggle-size",
+          "attribute.toggle-stroke-width",
+          "attribute.trailing-gap"
+        ]
+      },
+      "Typography": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.code",
+          "attribute.code-background",
+          "attribute.code-border-color",
+          "attribute.collapse-symbol",
+          "attribute.collapsible",
+          "attribute.color",
+          "attribute.copy-text",
+          "attribute.copyable",
+          "attribute.corner-radius",
+          "attribute.delete",
+          "attribute.disabled",
+          "attribute.edit-max-length",
+          "attribute.editable",
+          "attribute.editing",
+          "attribute.ellipsis",
+          "attribute.ellipsis-rows",
+          "attribute.expand-symbol",
+          "attribute.expandable",
+          "attribute.expanded",
+          "attribute.font-family",
+          "attribute.font-size",
+          "attribute.italic",
+          "attribute.keyboard",
+          "attribute.level",
+          "attribute.line-height",
+          "attribute.margin-bottom",
+          "attribute.margin-top",
+          "attribute.mark",
+          "attribute.mark-background",
+          "attribute.padding",
+          "attribute.strong",
+          "attribute.suffix",
+          "attribute.type",
+          "attribute.underline",
+          "attribute.variant"
+        ]
+      },
+      "UniformGridPanel": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.cell-size",
+          "attribute.columns",
+          "attribute.gap",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "VBox": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      },
+      "ViewportTools": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "Visibility": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.state"
+        ]
+      },
+      "Window": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.closable",
+          "attribute.collapsible",
+          "attribute.horizontal-scroll",
+          "attribute.open",
+          "attribute.title",
+          "attribute.vertical-scroll"
+        ]
+      },
+      "Workbench": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.activity-background",
+          "attribute.activity-bar-visible",
+          "attribute.activity-bar-width",
+          "attribute.background",
+          "attribute.border-color",
+          "attribute.centered-editor-width",
+          "attribute.centered-layout",
+          "attribute.color",
+          "attribute.command-center-background",
+          "attribute.editor-background",
+          "attribute.editor-min-height",
+          "attribute.editor-min-width",
+          "attribute.layout-control-corner-radius",
+          "attribute.layout-control-gap",
+          "attribute.layout-control-hover-background",
+          "attribute.layout-control-icon-color",
+          "attribute.layout-control-inset",
+          "attribute.layout-control-width",
+          "attribute.layout-controls-visible",
+          "attribute.muted-color",
+          "attribute.panel-background",
+          "attribute.panel-max-size",
+          "attribute.panel-maximized",
+          "attribute.panel-min-size",
+          "attribute.panel-position",
+          "attribute.panel-size",
+          "attribute.panel-visible",
+          "attribute.primary-max-size",
+          "attribute.primary-min-size",
+          "attribute.primary-side",
+          "attribute.primary-size",
+          "attribute.primary-visible",
+          "attribute.region-border-width",
+          "attribute.region-corner-radius",
+          "attribute.secondary-max-size",
+          "attribute.secondary-min-size",
+          "attribute.secondary-size",
+          "attribute.secondary-visible",
+          "attribute.side-bar-background",
+          "attribute.splitter-active-color",
+          "attribute.splitter-collapse-threshold",
+          "attribute.splitter-hit-extend",
+          "attribute.splitter-hover-color",
+          "attribute.splitter-size",
+          "attribute.status-background",
+          "attribute.status-bar-height",
+          "attribute.status-bar-visible",
+          "attribute.title-background",
+          "attribute.title-bar-height",
+          "attribute.title-bar-leading-inset",
+          "attribute.title-bar-visible"
+        ]
+      },
+      "WorkbenchViewGrid": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": []
+      },
+      "WrapBox": {
+        "author_fields": [
+          "name",
+          "text",
+          "visible"
+        ],
+        "attribute_fields": [
+          "attribute.gap",
+          "attribute.padding",
+          "attribute.spacing"
+        ]
+      }
+    }
+  },
+  "p1_delta": {
+    "new_adapter_operation_ids": [],
+    "existing_operation_semantics_changed": [
+      "ui.property_set",
+      "ui.properties_set"
+    ],
+    "new_lifecycle_capabilities": [
+      "project.lifecycle.migrate_format",
+      "project.lifecycle.recover_format_migration"
+    ],
+    "required_project_capability": "cell.project.ui-author-delta.v1",
+    "project_envelope_versions": [
+      1,
+      2
+    ],
+    "unchanged_formats": [
+      "Content author JSON schema 1",
+      "Catalog schema 1",
+      "Recovery header/frame schema 1",
+      "existing runtime release schemas (UI runtime strictly 2 already in HEAD)"
+    ],
+    "notes": [
+      "ui.properties_set already existed in P0 declared set; P1 changes execution representation and capability precondition, not operation-name count.",
+      "New UI effect must be admitted only after v2 capability activation; existing compatible fallback is not incremental acceptance."
+    ],
+    "persisted_delta_admission": {
+      "status": "stable-candidate-source-hooks-reviewed-runtime-not-verified",
+      "entry": "ProjectDomainAdapter::validate_persisted_delta",
+      "owner": "project/src/migration_domain_validation.rs",
+      "registry_factory": "app/cell_editor/src/session_api.rs::product_domains",
+      "original_capabilities_only": true,
+      "sources": [
+        "saved/live documents",
+        "retained undo/redo",
+        "live recovery operations",
+        "history Execute/Checkpoint entries",
+        "history_seed undo/redo",
+        "materialized recovery object payload"
+      ],
+      "new_nested_delta_discriminators": [
+        "cell.ui.property-effect.v1",
+        "cell.ui.plot-safe-blueprint-effect.v1"
+      ],
+      "rules": [
+        "unknown codec rejects by default",
+        "known variants validated by owning adapter",
+        "strict inner/outer owner and target identity",
+        "new requirements compared with before envelope; migration cannot bless previously illegal variant",
+        "Other Custom kinds are never inferred opaque; registered document codec takes precedence."
+      ],
+      "formal_hook_owners": [
+        "BlueprintProjectAdapter",
+        "BlueprintLibraryProjectAdapter",
+        "UiProjectAdapter",
+        "SceneProjectAdapter",
+        "PrefabProjectAdapter"
+      ],
+      "strict_helpers": [
+        "blueprint_editor::validate_persisted_blueprint_delta",
+        "ui_editor::owning_working::validate_persisted_ui_delta"
+      ],
+      "explicit_opaque_kinds": [
+        "Image",
+        "Audio",
+        "Font",
+        "Binary",
+        "Custom(gaussian-splat)"
+      ]
+    },
+    "pending_projection_retry": {
+      "status": "r2-source-reviewed-runtime-separate-QA",
+      "entry": "app/cell_editor/src/project_controller/blueprint_author.rs::poll_blueprint_local_projection",
+      "scope": "already accepted result; exact session/binding/view/cursor identity; projection read and installation only",
+      "persistent_schema_added": false,
+      "command_replay": false
+    },
+    "migration_guard": {
+      "status": "r3-source-frozen-runtime-separate-QA",
+      "active_role": ".cell/publication/journal/<CID>.json",
+      "attempt_role": ".cell/migration/ui-author-delta/attempts/<CID>/intent.json",
+      "journal_type": "MigrationJournalV2",
+      "schema_version": 2,
+      "kind": "ui_author_delta_migration",
+      "terminal_type": "TerminalIndex",
+      "terminal_schema_version": 1,
+      "terminal_kind": "ui_author_delta_migration_terminal",
+      "ordinary_publication_journal_version": 1,
+      "explicit_recovery_admission": "verified exact command_id and raw-byte digest only",
+      "legacy_private_intent": "fail-closed",
+      "new_operation_ids": [],
+      "parent_confirmation_port": "Storage::flush_parent / AsyncStorage::flush_parent_async; unsupported backend rejected before first guard; Native parent sync and Web transaction barrier; BorrowedStorage forwards; no author operation"
+    }
+  },
+  "p0_inherited_metadata_notice": "Failure/parameter/property/group descriptions are retained P0 baseline context, not a claim of P1 incremental execution or rerun validation."
+}

@@ -19,6 +19,7 @@ pub struct UiDocument {
     pub views: UiAuthorViews,
     template: TemplateInstance,
     author_revision: Option<u64>,
+    author_cursor: Option<cell_project::ProjectEditCursor>,
 }
 
 impl UiDocument {
@@ -48,6 +49,7 @@ impl UiDocument {
                 views,
                 template,
                 author_revision: None,
+                author_cursor: None,
             },
         )
     }
@@ -73,6 +75,59 @@ impl UiDocument {
                 .set_document(document.cloned().map(Arc::new), revision);
         }
         self.author_revision = Some(revision);
+    }
+
+    pub fn sync_author_with_cursor(
+        &mut self,
+        document: Option<&LayoutDocument>,
+        revision: u64,
+        font_receipt: Option<&UiFontReceipt>,
+        cursor: Option<cell_project::ProjectEditCursor>,
+    ) {
+        if self.author_cursor == cursor {
+            self.sync_author(document, revision, font_receipt);
+        } else {
+            // A recurrent author revision is not a root identity. Without an
+            // exact receipt edge, install the independently authorized source.
+            self.views
+                .set_document(document.cloned().map(Arc::new), revision);
+            self.author_revision = Some(revision);
+        }
+        self.author_cursor = cursor;
+        self.views.bind_author_cursor(cursor);
+    }
+
+    /// Install small slices only after the Host has consumed acceptance and
+    /// obtained them from the exact new author root. A failed projection never
+    /// causes another author command.
+    pub fn sync_property_receipt(&mut self, receipt: &crate::UiPropertyReceipt) -> bool {
+        if self.author_cursor == Some(receipt.after_cursor)
+            && self.author_revision == Some(receipt.after_revision)
+        {
+            return self.views.apply_property_receipt(receipt);
+        }
+        if self.author_revision != Some(receipt.before_revision)
+            || self
+                .author_cursor
+                .is_some_and(|cursor| cursor != receipt.before_cursor)
+            || !self.views.apply_property_receipt(receipt)
+        {
+            return false;
+        }
+        self.author_revision = Some(receipt.after_revision);
+        self.author_cursor = Some(receipt.after_cursor);
+        true
+    }
+    pub fn sync_embedded_content_receipt(
+        &mut self,
+        receipt: &crate::UiEmbeddedContentReceipt,
+    ) -> bool {
+        if !self.views.apply_embedded_content_receipt(receipt) {
+            return false;
+        }
+        self.author_revision = Some(receipt.after_revision);
+        self.author_cursor = Some(receipt.after_cursor);
+        true
     }
 
     pub fn template_output_mut(&mut self) -> &mut eui::BuildOutput {

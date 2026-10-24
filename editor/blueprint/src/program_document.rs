@@ -58,6 +58,7 @@ impl BlueprintProgramDocument {
     }
 }
 pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectCommandError> {
+    crate::codec_work_observation::record(0);
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::BudgetExceeded,
@@ -70,6 +71,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectC
     Ok(document)
 }
 pub fn encode_program(document: &BlueprintProgramDocument) -> Result<Vec<u8>, ProjectCommandError> {
+    crate::codec_work_observation::record(1);
     document.validate()?;
     let bytes = serde_json::to_vec_pretty(document).map_err(|e| invalid(e.to_string()))?;
     if bytes.len() > 32 * 1024 * 1024 {

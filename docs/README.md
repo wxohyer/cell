@@ -26,7 +26,7 @@
 
 ## 架构
 
-- [大文档编辑与存储统一重构方案（待审核）](architecture/large-document-authoring-and-storage-design.md)
+- [大文档编辑与存储统一重构方案（已批准）](architecture/large-document-authoring-and-storage-design.md)
 
 - [系统概览](architecture/overview.md)
 - [模块边界](architecture/module-boundaries.md)
@@ -74,11 +74,17 @@
 
 ## 开发
 
+- [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)
 - [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
 - [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)
 - [字体内存重构当前验收结论](development/font-memory-refactor-acceptance.md)
 - [字体迁移中发现的后续事项](development/font-memory-refactor-followups.md)
-- [大文档编辑与存储重构实施计划（待审核）](development/large-document-authoring-implementation-plan.md)
+- [大文档编辑与存储重构实施计划（已批准）](development/large-document-authoring-implementation-plan.md)
+- [大文档实施记录与诊断口径](development/large-document-authoring-progress.md)
+- [P1 普通属性端到端增量实施记录](development/large-document-p1-progress.md)
+- [不可见结构增长的读取侧对照验收](development/read-amplification-acceptance-2026-10-24.md)
+- [大文档 P0 操作与消费者清单](development/large-document-p0-inventory.md)
+- [大文档 P0 冻结合同](architecture/large-document-p0-contracts.md)
 
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)

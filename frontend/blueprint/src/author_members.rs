@@ -455,6 +455,10 @@ impl BlueprintAuthorForm {
         {
             return Err("声明表单所属资源、图或作者租约已失效".into());
         }
+        if Arc::ptr_eq(&self.definition, &definition) {
+            self.context = context;
+            return Ok(true);
+        }
         fn locals(
             definition: &BlueprintDefinition,
             graph: Option<GraphId>,
@@ -468,7 +472,6 @@ impl BlueprintAuthorForm {
         let before = &self.definition;
         let purity_sensitive = self.dirty
             && self.category == MemberCategory::Function
-            && self.draft.target.is_some()
             && (self.draft.pure
                 || self
                     .choices
@@ -643,6 +646,10 @@ impl BlueprintAuthorForm {
         }
         if self.dirty && self.context != context {
             return Err("作者版本已变化；请取消旧草稿后重新编辑".into());
+        }
+        if Arc::ptr_eq(&self.definition, &definition) {
+            self.context = context;
+            return Ok(false);
         }
         let locals = |definition: &BlueprintDefinition| {
             definition

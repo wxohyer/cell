@@ -74,14 +74,16 @@ where
                 #[derive(serde::Deserialize)]
                 struct Head {
                     schema_version: u32,
+                    #[serde(default)]
+                    required_capabilities: Option<Vec<String>>,
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if head.schema_version != 1 {
-                    return Err(ResourceError::InconsistentCatalog(
-                        "unsupported managed project Head".into(),
-                    ));
-                }
+                crate::project_layout::validate_envelope_capabilities(
+                    head.schema_version,
+                    head.required_capabilities.as_deref(),
+                )
+                .map_err(ResourceError::InconsistentCatalog)?;
                 let bytes = storage
                     .read_async(
                         &VirtualPath::new(

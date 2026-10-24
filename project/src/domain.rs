@@ -20,6 +20,11 @@ pub trait ProjectDomainWorkingState: Send + Sync {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
+    /// Borrow an immutable component from this owning root without encoding.
+    /// Schema selects a domain-defined read contract; it never grants write authority.
+    fn component(&self, _schema: &str) -> Option<&dyn std::any::Any> {
+        None
+    }
     /// Conservative serialized byte bound, maintained by local deltas. This
     /// must never encode the body; session author leases use it for read budgets.
     fn encoded_size_upper_bound(&self) -> usize;
@@ -200,6 +205,31 @@ pub trait ProjectImportBlobValidator: Send {
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Strict, domain-owned decoder for a persistent delta from a closed project.
+    /// Returns the capabilities required by the decoded variant only after its
+    /// schema, owner and payload have been validated. Migration compares these
+    /// with the original envelope; unknown codecs fail closed by default.
+    fn validate_persisted_delta(
+        &self,
+        _asset: AssetId,
+        _schema: &str,
+        _delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str], ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain has no registered persistent delta validator",
+        ))
+    }
+
+    /// Required project envelope capabilities for this exact persistent delta.
+    /// Existing deltas require none; a new variant must declare its writer gate.
+    fn required_capabilities_for_delta(
+        &self,
+        _delta: &serde_json::Value,
+    ) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Stable codec key. Changing adapter configuration may disable/reinitialize typed work.
     fn working_state_schema(&self) -> Option<&str> {
         None
@@ -594,4 +624,53 @@ mod action_context_tests {
             .unwrap();
         assert_eq!(result.bytes, b"authorized source");
     }
+}
+
+/// Open byte-backed bodies before replaying typed recovery operations. Shared by
+/// formal recovery and read-only migration candidate validation; the operation's
+/// exact old-value reducer remains ProjectResourceOperation/WorkingState.
+pub(crate) fn initialize_recovery_working_states(
+    state: &mut crate::ProjectResourceState,
+    adapters: &[std::sync::Arc<dyn ProjectDomainAdapter>],
+    operations: &[crate::ProjectResourceOperation],
+) -> Result<(), crate::session_recovery::RecoveryLogError> {
+    use crate::session_recovery::RecoveryLogError as Error;
+    for operation in operations {
+        if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. } = operation {
+            let kind = &state
+                .catalog
+                .assets
+                .get(asset)
+                .ok_or(Error::Precondition)?
+                .kind;
+            let adapter = adapters
+                .iter()
+                .find(|adapter| adapter.supports(kind))
+                .ok_or(Error::Validation)?;
+            if adapter.working_state_schema() != Some(schema.as_str()) {
+                return Err(Error::Validation);
+            }
+            let copy = state
+                .working_copies
+                .get_mut(asset)
+                .ok_or(Error::Precondition)?;
+            if copy
+                .bytes
+                .working_state()
+                .is_none_or(|body| body.schema() != schema)
+            {
+                let bytes = copy
+                    .bytes
+                    .materialize(64 * 1024 * 1024)
+                    .map_err(|_| Error::Budget)?
+                    .to_vec();
+                let body = adapter
+                    .open_working_state(*asset, &bytes)
+                    .map_err(|_| Error::Validation)?
+                    .ok_or(Error::Validation)?;
+                copy.bytes = crate::ProjectDocumentBytes::with_baseline(body, bytes);
+            }
+        }
+    }
+    Ok(())
 }

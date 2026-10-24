@@ -6,7 +6,14 @@
 ## 当前格式
 
 Cell 自有工程由明确格式身份或固定角色、当前版本及完整正文共同校验。
-Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1，不写入格式代际标记。
+新建项目的 Manifest/Head 为 1；显式 P1 生命周期迁移后，两者均为 2，并携带完全一致的
+`required_capabilities: ["cell.project.ui-author-delta.v1"]`。Catalog、Session、Content 正文及
+现行历史 codec 保持 1。v2 缺字段、未知能力、重复能力与未知版本均拒绝；迁移编排、
+双信封 intent/recovery 和 writer fencing 由 `cell_project` 拥有，不由 db 自动升级。
+迁移的唯一 active intent 使用 publication journal 目录内的独立 schema 2 固定迁移角色，
+与普通 publication journal v1 分派；保护完整材料后一次原子写入，同时使旧 P0 reader 在
+writer/recovery 前拒绝。迁移 proof 与当前 terminal 索引耐久后才删除该门。db 的 Manifest、
+Head 能力校验保持上述规则，不承担迁移清理或另建 intent 权威。
 错误身份、缺失必填字段和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
 资源修订、Blob ID、Checkpoint 和事务 generation 继续使用各自语义。
 
@@ -27,7 +34,7 @@ Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1，�
 新建 `.cell` 工作区在隐藏暂存目录完成 Manifest、当前 Catalog、Session 与 Head 直接发布，
 再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。
 `ResourceRepository` 未受管模式服务于受控初始资源暂存；受管写入统一由 ProjectSession 发布。
-受管读取验证当前 Head 的版本和 Catalog 摘要，不按历史 schema 选择 decoder。
+受管读取验证当前 Head 的受支持版本、必需能力和 Catalog 摘要；P1 的 v1 祖先仅由 Project 有界验证。
 受管 Catalog 的 publication 私有 CAS 可为原始字节或 `CELLOBZ1` 有界 zlib 封装；
 `publication_object_codec` 只处理物理字节，不改变 Blob ID 或逻辑长度。
 ResourceRepository 打开受管目录先解封装再校验逻辑摘要（Catalog 限额 64 MiB）。

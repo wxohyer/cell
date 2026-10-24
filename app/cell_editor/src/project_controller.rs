@@ -2,6 +2,7 @@ mod automation_port;
 mod browser_port;
 mod entrypoints;
 mod file_manager;
+mod format_migration;
 mod lifecycle_guard;
 mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
@@ -149,6 +150,7 @@ pub struct ProjectController {
     author_interaction_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
+    format_migration: format_migration::FormatMigrationControllerState,
     provider: Option<ProjectStoreProviderHandle>,
     recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
@@ -319,6 +321,8 @@ pub enum PreviewPixelsChange {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
+    /// P0 observer identity only; never participates in author state or input policy.
+    pub(crate) authoring_trace: Option<crate::authoring_diagnostics::Trace>,
     pub status: String,
     /// Resource-only progress does not invalidate the editor input or toolbar.
     pub scene_residency_only: bool,
@@ -371,6 +375,21 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    FormatMigrationReviewed(format_migration::FormatMigrationReview),
+    FormatMigrationExecuted {
+        generation: u64,
+        locator: ProjectLocator,
+        result: cell_project::ProjectLifecycleResult,
+    },
+    FormatMigrationReopened {
+        generation: u64,
+        event: Box<ProjectTaskEvent>,
+    },
+    Observed {
+        trace: crate::authoring_diagnostics::Trace,
+        busy: cell_project::diagnostics::ProjectPerformanceSpan,
+        event: Box<ProjectTaskEvent>,
+    },
     #[cfg(not(target_arch = "wasm32"))]
     FileManagerRevealed {
         host_generation: u64,
@@ -594,6 +613,23 @@ enum ProjectTaskFailure {
     Internal(String),
 }
 
+impl ProjectTaskEvent {
+    fn observed(
+        self,
+        trace: Option<crate::authoring_diagnostics::Trace>,
+        busy: Option<cell_project::diagnostics::ProjectPerformanceSpan>,
+    ) -> Self {
+        match (trace, busy) {
+            (Some(trace), Some(busy)) => Self::Observed {
+                trace,
+                busy,
+                event: Box::new(self),
+            },
+            _ => self,
+        }
+    }
+}
+
 impl ProjectController {
     /// Current editable Scene source for the formal frozen ApplicationRun preparation.
     /// This only reads the authoritative projection; it owns no second runtime read scheduler.
@@ -618,6 +654,8 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
+            crate::session_api::configure_product_migration_provider(provider.as_ref())
+                .expect("fresh native provider accepts the formal product domain assembly");
             let mut controller = Self {
                 package_export: None,
                 package_import_cleanup: None,
@@ -640,6 +678,7 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 lifecycle: Default::default(),
+                format_migration: Default::default(),
                 provider: Some(provider),
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -710,6 +749,7 @@ impl ProjectController {
                 external_command_pending: false,
                 recovery_pending: false,
                 author_interaction_active: false,
+                format_migration: Default::default(),
                 provider: None,
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -926,6 +966,15 @@ impl ProjectController {
             ..Default::default()
         }
     }
+    /// QA observation only: every original source worker/receipt is drained before capture export.
+    #[cfg(feature = "read-scale-benchmark")]
+    pub(crate) fn read_scale_capture_quiescent(&self) -> bool {
+        !self.has_pending_operation()
+            && !self.has_pending_author_operation()
+            && !self.has_pending_publication()
+            && !self.session_recovery.has_pending_io()
+    }
+
     pub(crate) fn application_session_generation(&self) -> u64 {
         self.session_binding_generation
     }
@@ -3989,6 +4038,14 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::Observed { trace, busy, event } => {
+                drop(busy);
+                let _consume = trace
+                    .span(cell_project::diagnostics::ProjectPerformanceStage::UiReceiptConsume);
+                let mut outcome = self.apply_task_event(*event);
+                outcome.authoring_trace = Some(trace);
+                outcome
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::FileManagerRevealed {
                 host_generation,
@@ -4086,6 +4143,29 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_material_author_apply(*request, session, result),
+            ProjectTaskEvent::FormatMigrationReviewed(review) => {
+                self.finish_format_migration_review(review)
+            }
+            ProjectTaskEvent::FormatMigrationExecuted {
+                generation,
+                locator,
+                result,
+            } => self.finish_format_migration(generation, locator, result),
+            ProjectTaskEvent::FormatMigrationReopened { generation, event } => {
+                if generation != self.session_binding_generation {
+                    return outcome(
+                        "格式迁移结果已确定；当前会话已变化，未替换当前项目。请正常打开原项目。",
+                    );
+                }
+                #[cfg(feature = "memory-authoring-test")]
+                {
+                    self.apply_authoring_task_event(*event)
+                }
+                #[cfg(not(feature = "memory-authoring-test"))]
+                {
+                    self.apply_task_event(*event)
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
@@ -4916,11 +4996,21 @@ impl ProjectController {
                 .document_revision
                 .unwrap_or(cell_project::ProjectRevision::INITIAL);
             let source = session.clone();
+            let command_id = cell_id::SystemIdGenerator.generate();
+            let observation = crate::authoring_diagnostics::bind_capture();
             return Some(self.dispatch_session_save(
                 move || async move {
+                    let _autosave_observation = observation.map(|capture| {
+                        capture
+                            .span(
+                                cell_project::diagnostics::ProjectPerformanceStage::UiAutosave,
+                                Some(command_id),
+                            )
+                            .with_recovery_cursor(cursor)
+                    });
                     let result = source
                         .save_all_session_edits_with_history(
-                            cell_id::SystemIdGenerator.generate(),
+                            command_id,
                             "自动保存项目".into(),
                             revision,
                             cursor,
@@ -5131,6 +5221,11 @@ impl ProjectController {
             let event = match WebProjectStoreProvider::open().await {
                 Ok(provider) => {
                     let provider = web_provider_handle(provider);
+                    if let Err(error) =
+                        crate::session_api::configure_product_migration_provider(provider.as_ref())
+                    {
+                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error));
+                    }
                     match provider.list_projects().await {
                         Ok(projects) => ProjectTaskEvent::ProviderReady { provider, projects },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
@@ -5568,3 +5663,7 @@ mod cli_author_admission_tests {
         assert!(controller.external_command_pending);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "project_controller/authoring_observation_tests.rs"]
+mod authoring_observation_tests;

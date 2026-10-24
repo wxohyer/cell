@@ -325,6 +325,28 @@ impl ProjectSessionQueryPort for ReadPort {
         self.inner.query_entrypoint(query)
     }
 
+    fn session_edit_result_byte_page(
+        &self,
+        reference: &ProjectChangeSetRef,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<ProjectSessionResultBytePage, ProjectSessionPortError> {
+        self.paged_reads.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .session_edit_result_byte_page(reference, offset, limit, max_bytes)
+    }
+    fn session_edit_change_page(
+        &self,
+        reference: &ProjectChangeSetRef,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<ProjectSessionChangePage, ProjectSessionPortError> {
+        self.paged_reads.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .session_edit_change_page(reference, offset, limit, max_bytes)
+    }
     fn query_domain(
         &self,
         request: cell_project::ProjectDomainQuery,
@@ -393,6 +415,8 @@ impl ProjectSessionCommandPort for ReadPort {
         fn prepare_command(&self,command:ProjectCommand,label:String,revision:ProjectRevision)->ProjectSessionFuture<'_,ProjectPreparedCommand>;
         fn apply_prepared(&self,plan:ProjectPreparedCommand)->ProjectSessionFuture<'_,ProjectCommandResult>;
         fn accept_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
+        fn accept_session_edit_receipt(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionEditReceipt>;
+        fn apply_prepared_session_edit_receipt(&self,plan:ProjectPreparedSessionEdit)->ProjectSessionFuture<'_,ProjectSessionEditReceipt>;
         fn prepare_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionEdit>;
         fn apply_prepared_session_edit(&self,plan:ProjectPreparedSessionEdit)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
         fn accept_prepared_session_edit(&self,plan:ProjectPreparedCommand,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionEditResult>;

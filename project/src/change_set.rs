@@ -15,7 +15,13 @@ pub struct ProjectDependencyImpact {
 }
 
 #[derive(Clone, Debug)]
-pub struct ProjectChangeSet {
+pub struct ProjectChangeSet(Arc<ProjectChangeSetData>);
+
+/// Immutable per-entry payload, shared by Session history snapshots. Only a
+/// single explicitly mutated entry takes a copy; freezing a recovery seed never
+/// clones operations, semantic Diffs or document payloads.
+#[derive(Clone, Debug)]
+pub struct ProjectChangeSetData {
     pub id: ChangeSetId,
     pub label: String,
     pub merge_key: Option<String>,
@@ -33,6 +39,18 @@ pub struct ProjectChangeSet {
     pub(crate) relation_evidence: crate::domain_relations::ProjectRelationEvidence,
     semantic_mapping: Vec<(cell_semantics::SemanticRef, cell_semantics::SemanticRef)>,
     verified_domain_noop: bool,
+}
+
+impl std::ops::Deref for ProjectChangeSet {
+    type Target = ProjectChangeSetData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for ProjectChangeSet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 impl ProjectChangeSet {
@@ -153,9 +171,10 @@ impl ProjectChangeSet {
             operations.push(operation);
         }
         next.operations = operations;
+        let next_data = Arc::make_mut(&mut next.0);
         for (changes, flags) in [
-            (&mut next.forward_changes, &dirty_after),
-            (&mut next.reverse_changes, &dirty_before),
+            (&mut next_data.forward_changes, &dirty_after),
+            (&mut next_data.reverse_changes, &dirty_before),
         ] {
             for change in changes {
                 match change {
@@ -249,7 +268,7 @@ impl ProjectChangeSet {
             objects: record.objects.clone(),
             ..Default::default()
         };
-        Self {
+        Self(Arc::new(ProjectChangeSetData {
             id: record.id,
             label: record.label,
             merge_key: record.merge_key,
@@ -270,7 +289,7 @@ impl ProjectChangeSet {
             relation_evidence,
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }
+        }))
     }
     pub(crate) fn from_domain_delta(
         id: ChangeSetId,
@@ -304,7 +323,7 @@ impl ProjectChangeSet {
         let mut operations = ChangeSet::new(id, label);
         operations.push(operation);
         let capability = "project.domain.edit";
-        Self {
+        Self(Arc::new(ProjectChangeSetData {
             id,
             label: label.into(),
             merge_key: None,
@@ -335,7 +354,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }
+        }))
     }
 
     /// Internal review material for an authorized, domain-proven no-op. It has
@@ -348,7 +367,7 @@ impl ProjectChangeSet {
     ) -> Self {
         let required =
             crate::AuthorizationRequirement::asset(catalog, "project.domain.edit", asset);
-        Self {
+        Self(Arc::new(ProjectChangeSetData {
             id,
             label: label.into(),
             merge_key: None,
@@ -369,7 +388,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: true,
-        }
+        }))
     }
 
     pub(crate) fn is_verified_domain_noop(&self) -> bool {
@@ -441,7 +460,7 @@ impl ProjectChangeSet {
         let reverse_requirements =
             crate::authorization::requirements(catalog, operations.operations(), &capability, true);
         let affected_assets = dependency_impact.affected_assets.clone();
-        Self {
+        Self(Arc::new(ProjectChangeSetData {
             id,
             label,
             merge_key,
@@ -459,7 +478,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -663,7 +682,7 @@ impl ProjectChangeSet {
             true,
         );
         let affected_assets = dependency_impact.affected_assets.clone();
-        Self {
+        Self(Arc::new(ProjectChangeSetData {
             id,
             label,
             merge_key,
@@ -681,7 +700,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }
+        }))
     }
 
     pub fn authorization_requirements(&self, reverse: bool) -> &[crate::AuthorizationRequirement] {
@@ -846,20 +865,12 @@ impl ProjectChangeSet {
                 dirty: false,
             },
         );
-        self.forward_requirements
-            .extend(crate::authorization::requirements(
-                catalog,
-                self.operations(),
-                &self.capability,
-                false,
-            ));
-        self.reverse_requirements
-            .extend(crate::authorization::requirements(
-                catalog,
-                self.operations(),
-                &self.capability,
-                true,
-            ));
+        let forward =
+            crate::authorization::requirements(catalog, self.operations(), &self.capability, false);
+        let reverse =
+            crate::authorization::requirements(catalog, self.operations(), &self.capability, true);
+        self.forward_requirements.extend(forward);
+        self.reverse_requirements.extend(reverse);
         self.forward_requirements.sort();
         self.forward_requirements.dedup();
         self.reverse_requirements.sort();

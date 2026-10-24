@@ -15,7 +15,8 @@ pub(crate) struct PanCache {
     wire_mesh: Arc<UiMesh>,
     pub node_rebuilds: u64,
     pub wire_rebuilds: u64,
-    document: Option<Arc<BlueprintEditor>>,
+    document: Option<std::sync::Weak<BlueprintEditor>>,
+    geometry: Option<crate::geometry_snapshot::GeometrySnapshot>,
     epoch: u64,
     wire_preview: Option<WirePreview>,
     selected: Vec<NodeId>,
@@ -42,6 +43,7 @@ impl Default for PanCache {
             node_rebuilds: 0,
             wire_rebuilds: 0,
             document: None,
+            geometry: None,
             epoch: 0,
             wire_preview: None,
             selected: Vec::new(),
@@ -122,7 +124,7 @@ impl PanCache {
         let valid = self
             .document
             .as_ref()
-            .is_some_and(|old| Arc::ptr_eq(old, document))
+            .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(document)))
             && self.epoch == epoch
             && self.wire_preview == wire_preview
             && self.selected == selected
@@ -142,9 +144,9 @@ impl PanCache {
                 && self.wire_preview == wire_preview
                 && atlas_same
                 && self
-                    .document
+                    .geometry
                     .as_ref()
-                    .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+                    .is_some_and(|old| old.matches(document))
                 && r.mesh_is_reusable(&self.wire_mesh);
             if !wire_same {
                 self.wire_mesh = Arc::new(r.capture_unclipped(|r| {
@@ -233,12 +235,16 @@ impl PanCache {
             if replay_error {
                 self.node_meshes.clear();
                 self.document = None;
+                self.geometry = None;
                 return false;
             }
             let bytes = mesh.vertices.len() * std::mem::size_of::<cell_graphics::Vertex>()
                 + mesh.indices.len() * 4
                 + mesh.glyphs.len() * std::mem::size_of::<cell_graphics::GlyphQuad>();
-            self.document = Some(document.clone());
+            self.document = Some(Arc::downgrade(document));
+            if !wire_same {
+                self.geometry = crate::geometry_snapshot::GeometrySnapshot::capture(document);
+            }
             self.epoch = epoch;
             self.wire_preview = wire_preview;
             self.selected = selected.to_vec();
@@ -264,3 +270,53 @@ impl PanCache {
 #[cfg(test)]
 #[path = "blueprint_pan_cache_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod expired_geometry_source_tests {
+    use super::*;
+    #[test]
+    fn expired_display_scalar_replacement_reuses_wires_but_geometry_change_rebuilds() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let target = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(400., 50.),
+        );
+        graph.connect(source, 0, target, 1).unwrap();
+        let original = Arc::new(graph);
+        let weak = Arc::downgrade(&original);
+        let mut font = eui::FontAtlas::default();
+        let mut cache = PanCache::default();
+        assert!(cache.prepare(&mut Renderer::new(&mut font, None), &original, 0, None, 1.));
+        let nodes = cache.node_rebuilds;
+        let wires = cache.wire_rebuilds;
+        let mut replacement = (*original).clone();
+        replacement.node_mut(source).unwrap().property = blueprint_editor::NodeProperty::Float(9.);
+        drop(original);
+        assert!(
+            weak.upgrade().is_none(),
+            "cache must not keep a graph alive"
+        );
+        let replacement = Arc::new(replacement);
+        assert!(cache.prepare(
+            &mut Renderer::new(&mut font, None),
+            &replacement,
+            1,
+            None,
+            1.
+        ));
+        assert_eq!(cache.node_rebuilds, nodes + 1);
+        assert_eq!(cache.wire_rebuilds, wires);
+        let mut moved = (*replacement).clone();
+        moved.node_mut(source).unwrap().position.x += 20.;
+        drop(replacement);
+        assert!(cache.prepare(
+            &mut Renderer::new(&mut font, None),
+            &Arc::new(moved),
+            2,
+            None,
+            1.
+        ));
+        assert_eq!(cache.wire_rebuilds, wires + 1);
+    }
+}

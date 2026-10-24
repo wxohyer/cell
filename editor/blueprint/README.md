@@ -279,3 +279,27 @@ M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普�
 历史完整记录实际节点坐标和 presentation 的前后值，不再重复内嵌整张图或附件正文。
 包含折叠组、注释、路由或其他 presentation 字段修改的操作继续走完整回退，
 不会为节省历史而省略实际作品变化。Undo/Redo 和恢复仍由 ProjectSession 统一维护。
+
+## 关闭项目 delta 准入与精确字段比较
+
+`BlueprintProjectAdapter` 与 `BlueprintLibraryProjectAdapter` 实现正式
+`validate_persisted_delta`，分别只接受 `cell.blueprint.program-working.v2` 与
+`cell.blueprint.library-working.v2`。公开的 `validate_persisted_blueprint_delta` 复用
+现有严格 `NodeDelta / MoveBatch / MemberDelta` codec，检查版本、完整 owner/scope、
+未知字段、局部载荷与原预算。合法旧 Blueprint delta 返回空 required capabilities；
+未知 variant、错误 schema/owner 或畸形载荷拒绝。UI、Scene、Prefab 的正式 Adapter 复用
+同一 decoder；UI 新 wrapper 的能力要求由 UI Adapter 另行严格判别。
+
+该 hook 只做关闭历史的 codec 准入，不重放历史、不读取完整 Definition，也不声称证明
+exact-old、当前模板、来源或宿主关系。实际 transition 继续负责这些不变量；Project 迁移按
+**原信封**能力检查返回值，不能用迁移后的能力把先前非法的新 delta 洗成合法材料。
+
+普通 Float 与 canonical JSON 保留 `-0.0 / +0.0` 的持久字节区别。typed overlay、精确旧值
+与 `behavior.node_property` 等正文记录对触及的单 node/field 比较局部 JSON 字节，不能仅以
+浮点 `PartialEq` 判定正文不变；Undo 恢复原符号，错误旧符号拒绝。Library override 原有
+正零归一规则保持独立，不套用到普通 Float。局部比较不编码整份文档或克隆完整图/Definition。
+
+typed prepare 的单节点投影已经自有，通过 consuming candidate 入口复用同一 scope validator
+与 reducer，失败直接丢弃候选；公开可变 Editor API 仍保留原 clone/rollback 原子性。
+Function graph Entry/Return 必须 enabled 的关系在冷基线形成完整 Ref 索引，所有正反
+transition 共用局部守卫，不靠 Frontend 避开非法修改。

@@ -135,6 +135,7 @@ impl IdGenerator for ReservedIds {
 }
 
 struct FrozenAuthor {
+    required_capabilities: Vec<String>,
     history_policy: crate::ProjectSessionSaveHistory,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     state: ProjectResourceState,
@@ -202,6 +203,10 @@ impl FrozenSessionSave {
             let flight = self.flight.lock().expect("save flight lock");
             (flight.request.clone(), flight.cursor)
         };
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveWorker,
+            Some(request.command_id),
+        );
         if self.reviewed_ready {
             let prepared = self
                 .flight
@@ -210,7 +215,7 @@ impl FrozenSessionSave {
                 .prepared
                 .clone()
                 .expect("reviewed save candidate");
-            self.publish_candidate(storage, cursor.session, &prepared)
+            self.publish_candidate(storage, cursor.session, request.command_id, &prepared)
                 .await;
         } else if let Some(author) = self.author.take() {
             let snapshot = ProjectResourceSession {
@@ -219,6 +224,8 @@ impl FrozenSessionSave {
                 state: author.state,
                 revision: author.revision,
                 state_epoch: author.epoch,
+                required_capabilities: author.required_capabilities,
+                author_lease_lifecycle: Arc::new(()),
                 review_allocation_epoch: 0,
                 entrypoint_policy_generation: author.policy_generation,
                 entrypoint_policies: author.policies,
@@ -228,6 +235,7 @@ impl FrozenSessionSave {
                 published_state: Some(author.published),
                 edit_receipts: Default::default(),
                 edit_receipt_order: Default::default(),
+                edit_delivery_refs: Default::default(),
                 accepted_edit_ids: Default::default(),
                 recovery_log: None,
                 recovery_pending: Vec::new(),
@@ -255,7 +263,7 @@ impl FrozenSessionSave {
                         flight.prepared = Some(prepared.clone());
                         flight.phase = SavePhase::Publishing;
                     }
-                    self.publish_candidate(storage, cursor.session, &prepared)
+                    self.publish_candidate(storage, cursor.session, request.command_id, &prepared)
                         .await;
                 }
             }
@@ -272,8 +280,13 @@ impl FrozenSessionSave {
         &self,
         storage: &S,
         session: ProjectEditSessionId,
+        command_id: crate::ProjectCommandId,
         prepared: &PreparedSessionSave,
     ) {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SavePublish,
+            Some(command_id),
+        );
         if let Some(discard) = &prepared.discard {
             let result = lifecycle::publish_discard(storage, discard).await;
             match result {
@@ -716,6 +729,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         expected: ProjectEditCursor,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<Option<FrozenSessionSave>, Box<ProjectSessionSaveResult>> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveFreeze,
+            Some(request.command_id),
+        );
         let fail = |session: &Self, error| Box::new(session.save_failure(request, error));
         if history_policy == crate::ProjectSessionSaveHistory::Preserve
             && !matches!(request.command, ProjectCommand::SaveAll)
@@ -904,6 +921,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             published: self.published_state.as_ref().unwrap_or(&self.state).clone(),
             revision: self.revision,
             epoch: self.state_epoch,
+            required_capabilities: self.required_capabilities.clone(),
             policies: self.entrypoint_policies.clone(),
             policy_generation: self.entrypoint_policy_generation,
             history: self.history.clone(),
@@ -1112,8 +1130,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         completed: CompletedSessionSave,
     ) -> ProjectSessionSaveResult {
-        let (request, cursor, prepared, outcome, uncertain, diagnostics, tail) = {
+        let (request, cursor, prepared, outcome, uncertain, diagnostics, tail, _performance) = {
             let flight = completed.flight.lock().expect("save flight lock");
+            let performance = crate::diagnostics::ProjectPerformanceSpan::start(
+                crate::diagnostics::ProjectPerformanceStage::SaveComplete,
+                Some(flight.request.command_id),
+            );
             (
                 flight.request.clone(),
                 flight.cursor,
@@ -1122,6 +1144,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 flight.phase == SavePhase::Uncertain,
                 flight.diagnostics.clone(),
                 flight.tail.clone(),
+                performance,
             )
         };
         let release = || {
@@ -1203,6 +1226,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.history.clear();
             self.published_state = None;
             self.edit_session = discard.next_cursor.session;
+            self.author_lease_lifecycle = std::sync::Arc::new(());
             self.edit_seq = 0;
             self.saved_through_seq = 0;
             self.recovery_synced_seq = 0;
@@ -1211,6 +1235,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.recovery_disabled = false;
             self.recovery_restore_source = None;
             self.edit_receipts.clear();
+            self.edit_delivery_refs.clear();
             self.edit_receipt_order.clear();
             self.accepted_edit_ids.clear();
             self.recovery_required = false;
@@ -1338,6 +1363,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SavePrepare,
+            Some(request.command_id),
+        );
         if matches!(request.command, ProjectCommand::DiscardAllSessionEdits) {
             return self.prepare_discard_candidate(request).await;
         }

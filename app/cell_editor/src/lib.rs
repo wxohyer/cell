@@ -1,5 +1,10 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
+#[cfg(feature = "allocation-observation")]
+#[global_allocator]
+static OBSERVED_ALLOCATOR: cell_perf::allocation::ObservedAllocator<std::alloc::System> =
+    cell_perf::allocation::ObservedAllocator::new(std::alloc::System);
+
 use asset_preview::asset_thumbnail;
 use blueprint_editor_frontend::blueprint_actions;
 use blueprint_editor_frontend::blueprint_messages;
@@ -17,6 +22,7 @@ mod application_runtime_rollback_tests;
 mod audio_device;
 mod audio_preview;
 pub mod author_run_service;
+pub mod authoring_diagnostics;
 pub mod automation;
 mod blueprint_navigation_view;
 mod builtin_function_libraries;
@@ -47,6 +53,8 @@ mod player_input;
 pub mod project_lifecycle_service;
 pub mod publication_delivery;
 pub mod publication_service;
+#[cfg(feature = "read-scale-benchmark")]
+pub mod read_scale_benchmark;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
 pub mod recipe_render_cli;
 #[cfg(feature = "pathtrace")]
@@ -151,6 +159,10 @@ pub fn run_with_runtime_options(options: runtime_options::RuntimeOptions) -> any
 #[cfg_attr(not(test), wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
+    #[cfg(feature = "read-scale-benchmark")]
+    if read_scale_benchmark::start_web_command_only()? {
+        return Ok(());
+    }
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 

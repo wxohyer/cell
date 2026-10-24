@@ -22,6 +22,7 @@ pub const PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
 pub(super) struct PreparedIncrementalEdit {
     pub change: ProjectChangeSet,
     pub no_op: bool,
+    pub baseline: Option<(db::AssetId, crate::ProjectDocumentBytes)>,
 }
 
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
@@ -72,6 +73,78 @@ pub struct ProjectSessionAuthorImage {
     pub published_revision: ProjectRevision,
     pub cursor: ProjectEditCursor,
     pub document: ProjectWorkingCopy,
+}
+
+/// An opaque read credential created by the owning Session. Its body keeps the
+/// exact old root alive, while the weak lifecycle cannot keep a closed Session alive.
+#[derive(Clone, Debug)]
+pub struct ProjectAuthorRootLease {
+    image: ProjectSessionAuthorImage,
+    principal: cell_permission::PrincipalContext,
+    lifecycle: std::sync::Weak<()>,
+}
+impl ProjectAuthorRootLease {
+    pub fn project(&self) -> db::ProjectId {
+        self.image.project
+    }
+    pub fn asset(&self) -> db::AssetId {
+        self.image.asset
+    }
+    pub fn published_revision(&self) -> ProjectRevision {
+        self.image.published_revision
+    }
+    pub fn cursor(&self) -> ProjectEditCursor {
+        self.image.cursor
+    }
+    pub fn author_revision(&self) -> u64 {
+        self.image.document.revision
+    }
+    pub fn dirty(&self) -> bool {
+        self.image.document.dirty
+    }
+    pub fn domain(&self) -> &str {
+        &self.image.document.domain
+    }
+    pub fn working_schema(&self) -> Option<&str> {
+        self.image
+            .document
+            .bytes
+            .working_state()
+            .map(|body| body.schema())
+    }
+    pub fn root_identity(&self) -> crate::ProjectDocumentRootId {
+        self.image.document.bytes.root_identity()
+    }
+    /// Reauthorize the held root on every typed read. A stale root remains an
+    /// observation, never a credential for preparing or writing current state.
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn read_component<'a>(
+        &'a self,
+        port: &dyn crate::ProjectSessionQueryPort,
+        schema: &str,
+    ) -> Result<Option<&'a dyn std::any::Any>, crate::ProjectSessionPortError> {
+        port.validate_author_root_lease(self)?;
+        Ok(self.image.document.bytes.component(schema))
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn materialize<'a>(
+        &'a self,
+        port: &dyn crate::ProjectSessionQueryPort,
+        max_bytes: usize,
+    ) -> Result<&'a [u8], crate::ProjectSessionPortError> {
+        port.validate_author_root_lease(self)?;
+        self.image
+            .document
+            .bytes
+            .materialize(max_bytes)
+            .map_err(|error| {
+                crate::ProjectSessionPortError::from_command(
+                    "materialize author root",
+                    error.code,
+                    error.message,
+                )
+            })
+    }
 }
 
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
@@ -197,6 +270,91 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    pub fn session_author_root_lease(
+        &self,
+        principal: &cell_permission::PrincipalContext,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: ProjectRevision,
+        expected_cursor: ProjectEditCursor,
+        max_retained_bytes: u64,
+    ) -> Result<ProjectAuthorRootLease, crate::ProjectSessionPortError> {
+        crate::external_plan::authorize(&self.state, principal, "project.view", None).map_err(
+            |error| {
+                crate::ProjectSessionPortError::from_command(
+                    "session author root lease",
+                    error.code,
+                    error.message,
+                )
+            },
+        )?;
+        let image = if expected_cursor == self.edit_cursor() && expected_published == self.revision
+        {
+            self.session_author_image(
+                principal,
+                project,
+                asset,
+                expected_published,
+                expected_cursor,
+                max_retained_bytes,
+            )?
+        } else {
+            self.retained_result_author_image(
+                principal,
+                project,
+                asset,
+                expected_published,
+                expected_cursor,
+                max_retained_bytes,
+            )?
+        };
+        Ok(ProjectAuthorRootLease {
+            image,
+            principal: principal.clone(),
+            lifecycle: std::sync::Arc::downgrade(&self.author_lease_lifecycle),
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn validate_author_root_lease(
+        &self,
+        principal: &cell_permission::PrincipalContext,
+        lease: &ProjectAuthorRootLease,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        if lease.principal != *principal
+            || lease.project() != self.state.catalog.project_id
+            || lease.lifecycle.upgrade().is_none()
+            || !std::sync::Weak::ptr_eq(
+                &lease.lifecycle,
+                &std::sync::Arc::downgrade(&self.author_lease_lifecycle),
+            )
+        {
+            return Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::RevisionConflict,
+                "read author root lease",
+                "author lease belongs to a different Session lifecycle or principal",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "project.view", None).map_err(
+            |error| {
+                crate::ProjectSessionPortError::from_command(
+                    "read author root lease",
+                    error.code,
+                    error.message,
+                )
+            },
+        )?;
+        crate::external_plan::authorize(&self.state, principal, "asset.view", Some(lease.asset()))
+            .map_err(|error| {
+                crate::ProjectSessionPortError::from_command(
+                    "read author root lease",
+                    error.code,
+                    error.message,
+                )
+            })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     pub fn recovery_synced_seq(&self) -> u64 {
         self.recovery_synced_seq
     }
@@ -253,6 +411,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         verified_noop: bool,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::Accept,
+            Some(command.command_id),
+        );
         if let Some((previous, receipt, _)) = self.edit_receipts.get(&command.command_id) {
             return if previous == request {
                 receipt.clone()
@@ -434,7 +596,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         {
             match self.prepare_incremental_edit(command).await {
                 Ok(Some(edit)) if edit.no_op => return self.accept_noop(request),
-                Ok(edit) => edit.map(|edit| edit.change),
+                Ok(edit) => edit,
                 Err(error) => return self.edit_failure(command, error),
             }
         } else {
@@ -470,7 +632,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         let recovery_seed =
             (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
+                let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
+                    crate::diagnostics::ProjectPerformanceStage::HistorySeedCapture,
+                    Some(command.command_id),
+                );
                 let (undo, redo) = self.history.entries_for_backup();
+                span.set_work(crate::diagnostics::ProjectPerformanceWork {
+                    items: (undo.len() + redo.len()) as u64,
+                    ..Default::default()
+                });
                 (undo.to_vec(), redo.to_vec())
             });
         let mut nonundo_change = None;
@@ -489,18 +659,36 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             );
                         }
                     };
-                    let changes = change.forward_changes().to_vec();
+                    let changes = change.change.forward_changes().to_vec();
                     let recovery_frame = PendingRecoveryFrame::from_domain_delta(
                         next_seq,
                         command.command_id,
-                        change.operations(),
+                        change.change.operations(),
                         false,
                     )
-                    .map(|frame| frame.with_history_execute(&change));
+                    .map(|frame| frame.with_history_execute(&change.change));
                     let published = self.published_state.is_none().then(|| self.state.clone());
-                    let prepared = match self.history.prepare_execute(&mut self.state, change) {
-                        Ok(prepared) => prepared,
-                        Err(error) => return self.edit_failure(command, history_error(error)),
+                    let prepared = if let Some((asset, baseline)) = change.baseline {
+                        let mut candidate = self.state.clone();
+                        candidate
+                            .working_copies
+                            .get_mut(&asset)
+                            .expect("same cold asset")
+                            .bytes = baseline;
+                        let prepared = match self
+                            .history
+                            .prepare_execute(&mut candidate, change.change)
+                        {
+                            Ok(prepared) => prepared,
+                            Err(error) => return self.edit_failure(command, history_error(error)),
+                        };
+                        self.state = candidate;
+                        prepared
+                    } else {
+                        match self.history.prepare_execute(&mut self.state, change.change) {
+                            Ok(prepared) => prepared,
+                            Err(error) => return self.edit_failure(command, history_error(error)),
+                        }
                     };
                     if let Some(published) = published {
                         self.published_state = Some(published);
@@ -709,8 +897,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     }
                     (changes, frame)
                 } else if step.is_domain_delta() {
-                    let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
-                        step.operations()
+                    let [
+                        crate::ProjectResourceOperation::ApplyDomainDelta {
+                            asset,
+                            schema,
+                            delta,
+                            ..
+                        },
+                    ] = step.operations()
                     else {
                         unreachable!("domain history contains one delta")
                     };
@@ -718,7 +912,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     // SetWorkingCopy history and deserialized bodies are byte-backed.
                     // Reopen that same author image before replaying a typed delta.
                     let body = match self
-                        .prepare_history_body(&command.principal, asset, schema)
+                        .prepare_history_body(&command.principal, asset, schema, delta)
                         .await
                     {
                         Ok(body) => body,
@@ -1050,6 +1244,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         receipt: &ProjectSessionEditResult,
     ) {
         let command_id = request.command.command_id;
+        self.freeze_session_delivery_reference(receipt);
         self.edit_receipts
             .insert(command_id, (request.clone(), receipt.clone(), None));
         self.accepted_edit_ids.insert(command_id);
@@ -1057,8 +1252,34 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         while self.edit_receipt_order.len() > MAX_EDIT_RECEIPTS {
             if let Some(oldest) = self.edit_receipt_order.pop_front() {
                 self.edit_receipts.remove(&oldest);
+                self.edit_delivery_refs.remove(&oldest);
             }
         }
+        self.prune_retained_result_documents();
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    pub(super) fn require_delta_capabilities(
+        &self,
+        adapter: &dyn ProjectDomainAdapter,
+        delta: &serde_json::Value,
+    ) -> Result<(), ProjectCommandError> {
+        if adapter
+            .required_capabilities_for_delta(delta)
+            .iter()
+            .any(|required| {
+                !self
+                    .required_capabilities
+                    .iter()
+                    .any(|actual| actual == required)
+            })
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "persistent domain delta requires explicit project capability migration",
+            ));
+        }
+        Ok(())
     }
 
     #[cfg(feature = "memory-first-authoring")]
@@ -1067,8 +1288,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         principal: &cell_permission::PrincipalContext,
         asset: db::AssetId,
         schema: &str,
+        delta: &serde_json::Value,
     ) -> Result<crate::ProjectDocumentBytes, ProjectCommandError> {
         let adapter = self.adapter_for(asset)?;
+        self.require_delta_capabilities(adapter.as_ref(), delta)?;
         let copy = self.state.working_copies.get(&asset).ok_or_else(|| {
             ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -1157,6 +1380,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         command: &ProjectCommandRequest,
     ) -> Result<Option<PreparedIncrementalEdit>, ProjectCommandError> {
+        use crate::diagnostics::{
+            ProjectPerformanceSpan, ProjectPerformanceStage, ProjectTypedAdmission,
+        };
+        let mut span = ProjectPerformanceSpan::start(
+            ProjectPerformanceStage::TypedAdmission,
+            Some(command.command_id),
+        );
         let ProjectCommand::ApplySemanticAction { asset, request } = &command.command else {
             return Ok(None);
         };
@@ -1170,17 +1400,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )?;
         let adapter = self.adapter_for(*asset)?;
         if !adapter.supports_incremental_action(request) {
+            span.set_typed_admission(ProjectTypedAdmission::UnsupportedAction);
             return Ok(None);
         }
         let Some(schema) = adapter.working_state_schema() else {
+            span.set_typed_admission(ProjectTypedAdmission::MissingSchema);
             return Ok(None);
         };
         let Some(copy) = self.state.working_copies.get(asset) else {
+            span.set_typed_admission(ProjectTypedAdmission::MissingWorkingCopy);
             return Ok(None);
         };
         if copy.domain != adapter.domain().as_str() {
+            span.set_typed_admission(ProjectTypedAdmission::DomainMismatch);
             return Ok(None);
         }
+        let mut cold_baseline = None;
         if copy
             .bytes
             .working_state()
@@ -1188,8 +1423,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         {
             // Cold initialization validates the existing body and its complete sources once.
             // The byte adapter remains the explicit fallback for unsupported document shapes.
+            let _cold = ProjectPerformanceSpan::start(
+                ProjectPerformanceStage::TypedColdOpen,
+                Some(command.command_id),
+            );
             let bytes = copy.bytes.as_ref().clone();
             let Some(state) = adapter.open_working_state(*asset, &bytes)? else {
+                span.set_typed_admission(ProjectTypedAdmission::UnsupportedDocument);
                 return Ok(None);
             };
             let descriptors = crate::domain_relations::resolve_action_sources(
@@ -1209,22 +1449,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             if adapter.validate_relations(*asset, &bytes, &descriptors)?
                 != crate::ProjectDomainRelationCheck::Complete
             {
+                span.set_typed_admission(ProjectTypedAdmission::IncompleteRelations);
                 return Ok(None);
             }
-            self.state
-                .working_copies
-                .get_mut(asset)
-                .expect("same session asset")
-                .bytes = crate::ProjectDocumentBytes::with_baseline(state, bytes);
+            cold_baseline = Some(crate::ProjectDocumentBytes::with_baseline(state, bytes));
         }
         let copy = &self.state.working_copies[asset];
-        let body = copy.bytes.working_state().expect("initialized typed body");
+        let root = cold_baseline.as_ref().unwrap_or(&copy.bytes);
+        let body = root.working_state().expect("initialized typed body");
         crate::transaction::validate_domain_reference_list(
             &self.state,
             &command.principal,
             body.referenced_assets(),
         )?;
         let Some(applied) = body.prepare_action(*asset, copy.revision, request)? else {
+            span.set_typed_admission(ProjectTypedAdmission::UnsupportedTransition);
             return Ok(None);
         };
         if crate::domain::verified_noop_action(
@@ -1247,11 +1486,29 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .map(|reference| reference.asset),
             );
             self.authorize_change_set(&command.principal, &change, false)?;
+            span.set_typed_admission(ProjectTypedAdmission::VerifiedNoop);
             return Ok(Some(PreparedIncrementalEdit {
                 change,
                 no_op: true,
+                baseline: None,
             }));
         }
+        if adapter
+            .required_capabilities_for_delta(&applied.delta)
+            .iter()
+            .any(|required| {
+                !self
+                    .required_capabilities
+                    .iter()
+                    .any(|actual| actual == required)
+            })
+        {
+            // An unchanged v1 project remains on its registered byte adapter path.
+            // Never install or persist the new delta before explicit migration.
+            span.set_typed_admission(ProjectTypedAdmission::UnsupportedTransition);
+            return Ok(None);
+        }
+        span.set_typed_admission(ProjectTypedAdmission::Typed);
         let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
         let after = crate::session_recovery::RecoveryCopyMeta {
             domain: copy.domain.clone(),
@@ -1289,6 +1546,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(Some(PreparedIncrementalEdit {
             change,
             no_op: false,
+            baseline: cold_baseline.map(|body| (*asset, body)),
         }))
     }
 
@@ -1373,6 +1631,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(crate) fn freeze_recovery_batch(
         &self,
     ) -> Result<Option<RecoveryBatchSnapshot>, RecoveryLogError> {
+        let mut performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryFreeze,
+            None,
+        );
+        if let Some(frame) = self.recovery_pending.last() {
+            performance.set_recovery_cursor(ProjectEditCursor {
+                session: self.edit_session,
+                seq: frame.seq(),
+            });
+        }
         if self.recovery_disabled {
             return Err(RecoveryLogError::Unsupported);
         }
@@ -1396,6 +1664,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         prepared: PreparedRecoveryBatch,
     ) -> Result<u64, RecoveryLogError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::RecoveryAck,
+            None,
+        )
+        .with_recovery_cursor(ProjectEditCursor {
+            session: prepared.log.header.session,
+            seq: prepared.through_seq,
+        });
         if self.recovery_disabled
             || !self.has_unpublished_edits()
             || self.recovery_synced_seq != prepared.from_synced_seq

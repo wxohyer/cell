@@ -65,6 +65,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
     ) -> Result<ProjectPreparedSessionSave<G>, ProjectCommandError> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveReview,
+            Some(request.command_id),
+        );
         if !matches!(
             request.command,
             ProjectCommand::SaveAll
@@ -307,6 +311,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         plan: ProjectPreparedSessionSave<G>,
     ) -> Result<FrozenSessionSave, Box<ProjectSessionSaveResult>> {
+        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::SaveFreeze,
+            Some(plan.request.command_id),
+        );
         let fail = |s: &Self, error| Box::new(s.save_failure(&plan.request, error));
         if plan.project != self.state.catalog.project_id
             || plan.expected.session != self.edit_session

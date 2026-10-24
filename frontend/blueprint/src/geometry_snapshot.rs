@@ -1,0 +1,279 @@
+//! Disposable bounded geometry proof, independent of author/display Arc lifetime.
+//! Fields intentionally match organization_view::same_geometry. No author values,
+//! history, declaration body or strong graph ownership is retained.
+use blueprint_editor::{
+    BlueprintConnection, BlueprintEditor, BlueprintNode, ConnectionData, GroupPin, NodeId,
+    NodeTemplate, PinDefinition, PresentationId,
+};
+use math::Vec2;
+use std::collections::BTreeMap;
+
+pub(crate) struct GeometrySnapshot {
+    nodes: Vec<NodeGeometry>,
+    connections: Vec<BlueprintConnection>,
+    group_pins: BTreeMap<PresentationId, Vec<GroupPin>>,
+    groups: BTreeMap<PresentationId, GroupGeometry>,
+    routes: BTreeMap<PresentationId, RouteGeometry>,
+}
+struct NodeGeometry {
+    id: NodeId,
+    template: NodeTemplate,
+    position: Vec2,
+    size: Vec2,
+    format_text_arguments: usize,
+    dynamic_pins: Vec<PinDefinition>,
+}
+struct GroupGeometry {
+    members: Vec<NodeId>,
+    parent: Option<PresentationId>,
+    position: [f32; 2],
+    size: [f32; 2],
+}
+struct RouteGeometry {
+    connection: ConnectionData,
+    points: Vec<[f32; 2]>,
+    named: bool,
+}
+impl GeometrySnapshot {
+    pub(crate) fn capture(document: &BlueprintEditor) -> Option<Self> {
+        // The broadest consumer is the existing hit cache. Bound owned geometry
+        // before cloning variable fields; overflow refuses memoization safely.
+        if document.nodes.len() > 4096 || document.connections.len() > 16384 {
+            return None;
+        }
+        const MAX_BYTES: usize = 16 * 1024 * 1024;
+        let mut bytes = 0usize;
+        let mut add = |count: usize, width: usize| -> Option<()> {
+            bytes = bytes.checked_add(count.checked_mul(width)?)?;
+            (bytes <= MAX_BYTES).then_some(())
+        };
+        add(document.nodes.len(), std::mem::size_of::<NodeGeometry>())?;
+        add(
+            document.connections.len(),
+            std::mem::size_of::<BlueprintConnection>(),
+        )?;
+        for node in &document.nodes {
+            add(
+                node.dynamic_pins.len(),
+                std::mem::size_of::<PinDefinition>(),
+            )?;
+            for pin in &node.dynamic_pins {
+                add(pin.id.len(), 1)?;
+                add(pin.label.len(), 1)?;
+            }
+        }
+        // Include conservative BTree entry overhead as well as variable payloads.
+        add(
+            document.presentation.groups.len(),
+            std::mem::size_of::<GroupGeometry>() + 128,
+        )?;
+        add(document.presentation.group_pins.len(), 160)?;
+        add(
+            document.presentation.routes.len(),
+            std::mem::size_of::<RouteGeometry>() + 128,
+        )?;
+        for group in document.presentation.groups.values() {
+            add(group.members.len(), std::mem::size_of::<NodeId>())?;
+        }
+        for pins in document.presentation.group_pins.values() {
+            add(pins.len(), std::mem::size_of::<GroupPin>())?;
+        }
+        for route in document.presentation.routes.values() {
+            add(route.points.len(), std::mem::size_of::<[f32; 2]>())?;
+        }
+        Some(Self {
+            nodes: document
+                .nodes
+                .iter()
+                .map(|node| NodeGeometry {
+                    id: node.id,
+                    template: node.template,
+                    position: node.position,
+                    size: node.size,
+                    format_text_arguments: node.format_text_arguments,
+                    dynamic_pins: node.dynamic_pins.clone(),
+                })
+                .collect(),
+            connections: document.connections.clone(),
+            group_pins: document.presentation.group_pins.clone(),
+            groups: document
+                .presentation
+                .groups
+                .iter()
+                .map(|(id, group)| {
+                    (
+                        *id,
+                        GroupGeometry {
+                            members: group.members.clone(),
+                            parent: group.parent,
+                            position: group.position,
+                            size: group.size,
+                        },
+                    )
+                })
+                .collect(),
+            routes: document
+                .presentation
+                .routes
+                .iter()
+                .map(|(id, route)| {
+                    (
+                        *id,
+                        RouteGeometry {
+                            connection: route.connection.clone(),
+                            points: route.points.clone(),
+                            named: route.name.is_some(),
+                        },
+                    )
+                })
+                .collect(),
+        })
+    }
+    pub(crate) fn matches(&self, document: &BlueprintEditor) -> bool {
+        self.nodes.len() == document.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&document.nodes)
+                .all(|(a, b)| a.matches(b))
+            && self.connections == document.connections
+            && self.group_pins == document.presentation.group_pins
+            && self.groups.len() == document.presentation.groups.len()
+            && self.groups.iter().all(|(id, a)| {
+                document.presentation.groups.get(id).is_some_and(|b| {
+                    a.members == b.members
+                        && a.parent == b.parent
+                        && a.position == b.position
+                        && a.size == b.size
+                })
+            })
+            && self.routes.len() == document.presentation.routes.len()
+            && self.routes.iter().all(|(id, a)| {
+                document.presentation.routes.get(id).is_some_and(|b| {
+                    a.connection == b.connection
+                        && a.points == b.points
+                        && a.named == b.name.is_some()
+                })
+            })
+    }
+}
+impl NodeGeometry {
+    fn matches(&self, other: &BlueprintNode) -> bool {
+        self.id == other.id
+            && self.template == other.template
+            && self.position == other.position
+            && self.size == other.size
+            && self.format_text_arguments == other.format_text_arguments
+            && self.dynamic_pins == other.dynamic_pins
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blueprint_editor::{CollapsedGroup, GroupPin, NodeProperty, WireRoute};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn exact_geometry_proof_matches_original_predicate_for_nodes_groups_routes_and_pins() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let b = graph.add_node(NodeTemplate::PrintString, Vec2::new(400., 50.));
+        graph.connect(a, 0, b, 1).unwrap();
+        let mut ids = SequenceIdGenerator::new(994_500_000);
+        let group = ids.generate();
+        graph.presentation.groups.insert(
+            group,
+            CollapsedGroup {
+                id: group,
+                title: "group".into(),
+                members: vec![a],
+                parent: None,
+                position: [10., 20.],
+                size: [300., 200.],
+            },
+        );
+        graph.presentation.group_pins.insert(
+            group,
+            vec![GroupPin {
+                node: a,
+                pin: graph.node(a).unwrap().pin_id(0).unwrap(),
+            }],
+        );
+        let route = ids.generate();
+        graph.presentation.routes.insert(
+            route,
+            WireRoute {
+                id: route,
+                connection: graph.to_graph_data().unwrap().connections[0].clone(),
+                points: vec![[200., 80.]],
+                name: Some("wire".into()),
+            },
+        );
+        let snapshot = GeometrySnapshot::capture(&graph).unwrap();
+        for mode in 0..13 {
+            let mut next = graph.clone();
+            match mode {
+                0 => {
+                    next.nodes[0].property = NodeProperty::Float(42.);
+                    next.nodes[0].title = "scalar".into();
+                    next.nodes[0].enabled = false;
+                }
+                1 => next.nodes[0].position.x += 1.,
+                2 => next.nodes[0].size.x += 1.,
+                3 => next.nodes[0].format_text_arguments += 1,
+                4 => {
+                    next.nodes[0].dynamic_pins = vec![PinDefinition::new(
+                        "out",
+                        "changed",
+                        blueprint_editor::PinType::Number,
+                        blueprint_editor::PinDirection::Output,
+                    )]
+                }
+                5 => next.connections.clear(),
+                6 => next.presentation.groups.get_mut(&group).unwrap().position[0] += 1.,
+                7 => next
+                    .presentation
+                    .groups
+                    .get_mut(&group)
+                    .unwrap()
+                    .members
+                    .push(b),
+                8 => {
+                    next.presentation.group_pins.clear();
+                }
+                9 => next
+                    .presentation
+                    .routes
+                    .get_mut(&route)
+                    .unwrap()
+                    .points
+                    .push([2., 3.]),
+                10 => next.presentation.routes.get_mut(&route).unwrap().name = None,
+                11 => {
+                    next.presentation.routes.get_mut(&route).unwrap().name =
+                        Some("rename has identical geometry".into())
+                }
+                _ => next.presentation.groups.get_mut(&group).unwrap().title = "renamed".into(),
+            }
+            assert_eq!(
+                snapshot.matches(&next),
+                crate::organization_view::same_geometry(&graph, &next),
+                "mode={mode}"
+            );
+        }
+    }
+    #[test]
+    fn geometry_proof_refuses_oversized_variable_payload_before_copying() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let mut pin = PinDefinition::new(
+            "out",
+            "x",
+            blueprint_editor::PinType::Number,
+            blueprint_editor::PinDirection::Output,
+        );
+        pin.label = std::borrow::Cow::Owned("x".repeat(16 * 1024 * 1024));
+        graph.node_mut(node).unwrap().dynamic_pins.push(pin);
+        assert!(GeometrySnapshot::capture(&graph).is_none());
+    }
+}

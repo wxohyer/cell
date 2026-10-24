@@ -446,3 +446,6 @@ fn cold_history_body_preserves_validation_and_failed_delta_state() {
 
 #[path = "session_noop_tests.rs"]
 mod noop_tests;
+
+#[path = "session_history_body_diagnostics_tests.rs"]
+mod diagnostics_tests;

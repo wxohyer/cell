@@ -5,6 +5,8 @@ edition = "2024"
 default-run = "cell_editor_desktop"
 
 [features]
+allocation-observation = ["dep:cell_perf", "cell_perf/allocation-observation"]
+read-scale-benchmark = ["allocation-observation", "memory-authoring-test"]
 default = ["memory-first-authoring", "pathtrace"]
 memory-first-authoring = ["memory-authoring-test"]
 pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
@@ -23,6 +25,11 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "cell_editor_desktop"
 path = "src/main.rs"
+
+[[bin]]
+name = "cell_read_scale_benchmark"
+path = "src/bin/read_scale_benchmark.rs"
+required-features = ["read-scale-benchmark"]
 
 [[bin]]
 name = "cell_editor_bridge"
@@ -49,6 +56,7 @@ path = "src/bin/cell_audio_demo.rs"
 required-features = ["audio-demo"]
 
 [dependencies]
+cell_perf = { workspace = true, optional = true }
 cell_audio = { workspace = true }
 log = { workspace = true }
 blueprint = { path = "../../blueprint" }

@@ -270,3 +270,15 @@ Project 适配器继续执行原 Session 授权及 generation 检查，缓存命
 交互、独立分发以及性能/体积门分别记录在
 [实施记录](../../docs/development/cell-player-implementation-progress.md)，不能由编译或
 纯快照测试推导 P4 已完成。
+
+## 关闭项目 typed delta 准入
+
+Scene 与 Prefab 的正式 `validate_persisted_delta` 分别只接受
+`cell.scene.embedded-blueprint-working.v2` 与
+`cell.prefab.embedded-blueprint-working.v2`，复用 Blueprint 的现有严格
+`NodeDelta / MoveBatch / MemberDelta` codec。合法旧 payload 返回空 required capabilities；
+错误 schema/owner、未知 variant/字段和畸形局部载荷拒绝，不借迁移引入 UI wrapper 语义。
+
+该门仅检查关闭历史的格式、完整 scope 与局部预算；不重放整段历史，不 materialize 宿主，
+也不替代 transition 对精确旧值、冻结 attachment/slot、Animator context 或资源来源的验证。
+Project 按原项目信封能力判定迁移材料，不能升级后再解释先前不合法的 payload。

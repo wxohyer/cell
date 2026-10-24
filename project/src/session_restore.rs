@@ -187,6 +187,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.install_state(prepared.state, self.revision);
         self.published_state = Some(published);
         self.edit_session = proof.expected_cursor.session;
+        self.author_lease_lifecycle = std::sync::Arc::new(());
         self.edit_seq = report.restored_through_seq;
         self.saved_through_seq = report.saved_through_seq;
         self.recovery_synced_seq = report.recovery_synced_seq;
@@ -195,6 +196,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.recovery_disabled = false;
         self.accepted_edit_ids = prepared.command_ids;
         self.edit_receipts.clear();
+        self.edit_delivery_refs.clear();
         self.edit_receipt_order.clear();
         self.history = prepared.history;
         self.recovery_restore_source = Some(super::session_reconcile::RecoveryRestoreSource {
@@ -442,6 +444,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         schema,
                         before,
                         after,
+                        delta,
                         ..
                     } => {
                         if !frame.copies.is_empty()
@@ -468,27 +471,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             .iter()
                             .find(|adapter| adapter.supports(kind))
                             .ok_or(RecoveryLogError::Validation)?;
+                        self.require_delta_capabilities(adapter.as_ref(), delta)
+                            .map_err(|_| RecoveryLogError::Validation)?;
                         if adapter.working_state_schema() != Some(schema.as_str())
                             || adapter.domain().as_str() != before.domain
                         {
                             return Err(RecoveryLogError::Validation);
                         }
-                        let copy = candidate
-                            .working_copies
-                            .get_mut(asset)
-                            .ok_or(RecoveryLogError::Precondition)?;
-                        if copy
-                            .bytes
-                            .working_state()
-                            .is_none_or(|state| state.schema() != schema)
-                        {
-                            let bytes = copy.bytes.as_ref().clone();
-                            let state = adapter
-                                .open_working_state(*asset, &bytes)
-                                .map_err(|_| RecoveryLogError::Validation)?
-                                .ok_or(RecoveryLogError::Validation)?;
-                            copy.bytes = crate::ProjectDocumentBytes::with_baseline(state, bytes);
-                        }
+                        crate::domain::initialize_recovery_working_states(
+                            &mut candidate,
+                            &self.domain_adapters,
+                            std::slice::from_ref(operation),
+                        )?;
                         let state = candidate.working_copies[asset]
                             .bytes
                             .working_state()
@@ -772,7 +766,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         operations: &[crate::ProjectResourceOperation],
     ) -> Result<(), RecoveryLogError> {
         for operation in operations {
-            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. } =
+            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, delta, .. } =
                 operation
             {
                 let kind = &state
@@ -786,28 +780,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .iter()
                     .find(|adapter| adapter.supports(kind))
                     .ok_or(RecoveryLogError::Validation)?;
-                if adapter.working_state_schema() != Some(schema.as_str()) {
-                    return Err(RecoveryLogError::Validation);
-                }
-                let copy = state
-                    .working_copies
-                    .get_mut(asset)
-                    .ok_or(RecoveryLogError::Precondition)?;
-                if copy
-                    .bytes
-                    .working_state()
-                    .is_none_or(|body| body.schema() != schema)
-                {
-                    let bytes = copy.bytes.as_ref().clone();
-                    let body = adapter
-                        .open_working_state(*asset, &bytes)
-                        .map_err(|_| RecoveryLogError::Validation)?
-                        .ok_or(RecoveryLogError::Validation)?;
-                    copy.bytes = crate::ProjectDocumentBytes::with_baseline(body, bytes);
-                }
+                self.require_delta_capabilities(adapter.as_ref(), delta)
+                    .map_err(|_| RecoveryLogError::Validation)?;
             }
         }
-        Ok(())
+        crate::domain::initialize_recovery_working_states(state, &self.domain_adapters, operations)
     }
 
     fn check_recovery_history_record(

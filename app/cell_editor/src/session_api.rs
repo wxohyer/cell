@@ -24,6 +24,61 @@ pub fn main_entrypoint_policy() -> ProjectEntrypointPolicy {
     }
 }
 
+struct ProductDomainAssembly {
+    adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
+    opaque_kinds: Vec<AssetKind>,
+}
+
+/// The single formal product domain assembly. Session configuration and closed
+/// migration validation consume the same complete Adapter list, including codecs
+/// without a working-state schema. Only explicitly supported raw sources may
+/// preserve bytes without a matching document Adapter.
+fn product_domains() -> ProductDomainAssembly {
+    ProductDomainAssembly {
+        adapters: vec![
+            Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
+            Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
+            Arc::new(blueprint_editor::FunctionPackageProjectAdapter),
+            Arc::new(ui_editor::UiProjectAdapter::new()),
+            Arc::new(scene_editor::SceneProjectAdapter::new()),
+            Arc::new(scene_editor::PrefabProjectAdapter::new()),
+            Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+            Arc::new(scene_editor::ImportRecordAdapter::new()),
+            Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
+            Arc::new(scene_editor::EffectAdapter::new()),
+        ],
+        // Match the formal raw-source contract in project/resource_package.rs
+        // (is_opaque_package_kind), transaction.rs (imported_kind), and
+        // publish/build.rs (publish_raw_source). Authored Texture/Model/etc.
+        // remain under their Adapter; unregistered Custom kinds are not opaque.
+        opaque_kinds: vec![
+            AssetKind::Image,
+            AssetKind::Audio,
+            AssetKind::Font,
+            AssetKind::Binary,
+            AssetKind::Custom("gaussian-splat".into()),
+        ],
+    }
+}
+
+/// Configure a trusted Provider for closed-project migration from the same
+/// product domain assembly used by Session registration. No project is opened.
+pub fn configure_product_migration_provider(
+    provider: &dyn cell_project::ProjectStoreProvider,
+) -> Result<(), cell_project::ProjectStoreError> {
+    let domains = product_domains();
+    let registry = cell_project::ProjectMigrationDomainRegistry::new(domains.adapters)
+        .and_then(|registry| registry.with_opaque_kinds(domains.opaque_kinds))
+        .map_err(|error| {
+            cell_project::ProjectStoreError::provider_with_code(
+                cell_project::ProjectStoreErrorCode::InvalidRequest,
+                "assemble product migration domains",
+                error,
+            )
+        })?;
+    provider.configure_migration_domain_registry(registry)
+}
+
 /// Install the editor product's one domain/policy table without a Browser or Tab.
 /// Reused local sessions receive the same formal configuration update as GUI.
 /// Unsupported registration is tolerated only for an explicitly read-only
@@ -49,19 +104,7 @@ pub fn configure_product_session(
         }
         Err(error) => return Err(error),
     };
-    let adapters: Vec<Arc<dyn ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
-        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
-        Arc::new(blueprint_editor::FunctionPackageProjectAdapter),
-        Arc::new(ui_editor::UiProjectAdapter::new()),
-        Arc::new(scene_editor::SceneProjectAdapter::new()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new()),
-        Arc::new(scene_editor::ThreeDResourceAdapter::new()),
-        Arc::new(scene_editor::ImportRecordAdapter::new()),
-        Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
-        Arc::new(scene_editor::EffectAdapter::new()),
-    ];
-    for adapter in adapters {
+    for adapter in product_domains().adapters {
         if registered
             .iter()
             .any(|name| name == adapter.domain().as_str())

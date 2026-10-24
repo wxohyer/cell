@@ -116,6 +116,71 @@ impl ProjectStoreError {
 }
 
 pub trait ProjectStoreProvider {
+    /// Trusted Host codec registration for closed-project format migration.
+    /// This capability is never supplied through a serialized author request.
+    fn configure_migration_domain_registry(
+        &self,
+        _registry: crate::ProjectMigrationDomainRegistry,
+    ) -> Result<(), ProjectStoreError> {
+        Err(ProjectStoreError::Unsupported {
+            operation: "configure migration domain registry",
+        })
+    }
+
+    fn inspect_project_format_migration(
+        &self,
+        _locator: ProjectLocator,
+    ) -> ProjectStoreFuture<'_, Option<crate::ProjectCommandId>> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "inspect project format migration",
+            })
+        })
+    }
+
+    fn plan_project_format_migration(
+        &self,
+        _locator: ProjectLocator,
+        _command_id: crate::ProjectCommandId,
+    ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationPlan> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "plan project format migration",
+            })
+        })
+    }
+    fn query_project_format_migration(
+        &self,
+        _locator: ProjectLocator,
+        _command_id: crate::ProjectCommandId,
+    ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationState> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "query project format migration",
+            })
+        })
+    }
+    fn migrate_project_format(
+        &self,
+        _request: crate::ProjectFormatMigrationRequest,
+    ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "migrate project format",
+            })
+        })
+    }
+    fn recover_project_format(
+        &self,
+        _request: crate::ProjectFormatMigrationRecoveryRequest,
+    ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "recover project format migration",
+            })
+        })
+    }
+
     fn capabilities(&self) -> ProjectStoreCapabilities;
 
     fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>>;
@@ -367,6 +432,7 @@ mod desktop {
         user_state_root: Option<PathBuf>,
         user_state_storage: OnceLock<Arc<DesktopFsStorage>>,
         read_admission: Option<crate::ProjectReadAdmissionHandle>,
+        migration_domains: std::sync::RwLock<crate::ProjectMigrationDomainRegistry>,
     }
 
     impl DesktopProjectStoreProvider {
@@ -384,6 +450,7 @@ mod desktop {
                 user_state_root: platform_data_root(),
                 user_state_storage: OnceLock::new(),
                 read_admission,
+                migration_domains: Default::default(),
             }
         }
         /// Known inline provider/registry plus conservative caller Arc controls.
@@ -410,6 +477,7 @@ mod desktop {
                 user_state_root: Some(root.into()),
                 user_state_storage: OnceLock::new(),
                 read_admission: None,
+                migration_domains: Default::default(),
             }
         }
 
@@ -604,6 +672,126 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn configure_migration_domain_registry(
+            &self,
+            registry: crate::ProjectMigrationDomainRegistry,
+        ) -> Result<(), ProjectStoreError> {
+            *self.migration_domains.write().map_err(|_| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::Internal,
+                    "configure migration domain registry",
+                    "migration domain registry lock poisoned",
+                )
+            })? = registry;
+            Ok(())
+        }
+
+        fn inspect_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+        ) -> ProjectStoreFuture<'_, Option<crate::ProjectCommandId>> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                crate::format_migration::inspect_desktop_format_migration(&root).await
+            })
+        }
+
+        fn plan_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+            command_id: crate::ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationPlan> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let domains = self
+                    .migration_domains
+                    .read()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Internal,
+                            "plan project format migration",
+                            "migration domain registry lock poisoned",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::plan_desktop_format_migration_with_domains(
+                    &root, command_id, &domains,
+                )
+                .await
+            })
+        }
+        fn query_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+            command_id: crate::ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationState> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                crate::query_desktop_format_migration(&root, command_id).await
+            })
+        }
+        fn migrate_project_format(
+            &self,
+            request: crate::ProjectFormatMigrationRequest,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = request.locator else {
+                    return Err(ProjectStoreError::InvalidLocator(request.locator));
+                };
+                let domains = self
+                    .migration_domains
+                    .read()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Internal,
+                            "migrate project format",
+                            "migration domain registry lock poisoned",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::execute_desktop_format_migration_with_domains(
+                    &root,
+                    &request.plan,
+                    &domains,
+                )
+                .await
+            })
+        }
+        fn recover_project_format(
+            &self,
+            request: crate::ProjectFormatMigrationRecoveryRequest,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = request.locator else {
+                    return Err(ProjectStoreError::InvalidLocator(request.locator));
+                };
+                let domains = self
+                    .migration_domains
+                    .read()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Internal,
+                            "recover project format migration",
+                            "migration domain registry lock poisoned",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::recover_desktop_format_migration_with_domains(
+                    &root,
+                    request.command_id,
+                    request.direction,
+                    &domains,
+                )
+                .await
+            })
+        }
+
         fn open_project_readonly_recovery(
             &self,
             locator: ProjectLocator,
@@ -1485,6 +1673,7 @@ mod web {
 
     pub struct WebProjectStoreProvider {
         registry: WebProjectSessionRegistry,
+        migration_domains: std::cell::RefCell<crate::ProjectMigrationDomainRegistry>,
     }
 
     impl WebProjectStoreProvider {
@@ -1493,11 +1682,160 @@ mod web {
                 registry: WebProjectSessionRegistry::open()
                     .await
                     .map_err(|error| web_store_error("open browser project index", error))?,
+                migration_domains: Default::default(),
             })
         }
     }
 
     impl ProjectStoreProvider for WebProjectStoreProvider {
+        fn configure_migration_domain_registry(
+            &self,
+            registry: crate::ProjectMigrationDomainRegistry,
+        ) -> Result<(), ProjectStoreError> {
+            *self.migration_domains.try_borrow_mut().map_err(|_| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::Conflict,
+                    "configure migration domain registry",
+                    "migration domain registry is busy",
+                )
+            })? = registry;
+            Ok(())
+        }
+
+        fn inspect_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+        ) -> ProjectStoreFuture<'_, Option<crate::ProjectCommandId>> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let database = self
+                    .registry
+                    .migration_database(project)
+                    .await
+                    .map_err(|error| web_store_error("inspect project format migration", error))?;
+                crate::format_migration::inspect_web_format_migration(&database, project).await
+            })
+        }
+
+        fn plan_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+            command_id: crate::ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationPlan> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let database = self
+                    .registry
+                    .migration_database(project)
+                    .await
+                    .map_err(|error| web_store_error("plan project format migration", error))?;
+                let domains = self
+                    .migration_domains
+                    .try_borrow()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Conflict,
+                            "plan project format migration",
+                            "migration domain registry is busy",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::plan_web_format_migration_with_domains(
+                    &database, project, command_id, &domains,
+                )
+                .await
+            })
+        }
+        fn query_project_format_migration(
+            &self,
+            locator: ProjectLocator,
+            command_id: crate::ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationState> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let database = self
+                    .registry
+                    .migration_database(project)
+                    .await
+                    .map_err(|error| web_store_error("query project format migration", error))?;
+                crate::format_migration::query_web_format_migration(&database, project, command_id)
+                    .await
+            })
+        }
+        fn migrate_project_format(
+            &self,
+            request: crate::ProjectFormatMigrationRequest,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = request.locator else {
+                    return Err(ProjectStoreError::InvalidLocator(request.locator));
+                };
+                let database = self
+                    .registry
+                    .migration_database(project)
+                    .await
+                    .map_err(|error| web_store_error("migrate project format", error))?;
+                let domains = self
+                    .migration_domains
+                    .try_borrow()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Conflict,
+                            "migrate project format",
+                            "migration domain registry is busy",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::execute_web_format_migration_with_domains(
+                    &database,
+                    project,
+                    &request.plan,
+                    &domains,
+                )
+                .await
+            })
+        }
+        fn recover_project_format(
+            &self,
+            request: crate::ProjectFormatMigrationRecoveryRequest,
+        ) -> ProjectStoreFuture<'_, crate::ProjectFormatMigrationProof> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = request.locator else {
+                    return Err(ProjectStoreError::InvalidLocator(request.locator));
+                };
+                let database = self
+                    .registry
+                    .migration_database(project)
+                    .await
+                    .map_err(|error| web_store_error("recover project format migration", error))?;
+                let domains = self
+                    .migration_domains
+                    .try_borrow()
+                    .map_err(|_| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Conflict,
+                            "recover project format migration",
+                            "migration domain registry is busy",
+                        )
+                    })?
+                    .clone();
+                crate::format_migration::recover_web_format_migration_with_domains(
+                    &database,
+                    project,
+                    request.command_id,
+                    request.direction,
+                    &domains,
+                )
+                .await
+            })
+        }
+
         fn capabilities(&self) -> ProjectStoreCapabilities {
             ProjectStoreCapabilities {
                 create: true,

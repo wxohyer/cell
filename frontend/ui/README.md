@@ -296,3 +296,25 @@ UI 工具箱提供“数学公式”（`MathFormula`）。Inspector 的“公式
 
 源码使用节点 text，数学样式/字号/颜色沿现有属性发现与样式规则。
 支持范围和验收见 [MathFormula](../../eui/docs/math-formula-implementation.md)。
+
+## P1 小回执与属性投影
+
+App 先消费 ProjectSession 的小接受回执，再通过原主体与确切作者 root lease 读取节点切片。
+`UiPropertyReceipt` 只包含该来源下的前后节点与作者版本；它不准备 Command，也不成为作品正文。
+`UiDocument::sync_property_receipt` 在独占展示缓存中更新已接受字段，避免复制整个
+LayoutDocument 及其 Inline Blueprint。外部仍持有旧展示快照时，该热补丁拒绝修改共享缓存。
+Blueprint 几何操作只重新绑定 UI 的作者来源与版本，使用空节点补丁保留 UI 预览和 Plot 声明投影。
+
+保留预览沿 EUI 的原样式 adapter 更新已登记样式，直接更新 Label、Button、TextInput 和
+MathFormula 的相应文字；Plot 参数复用注册工厂的纯配置解析。可见性使用共享 Player
+物化器的 post-style Visibility 包装，保留内层 Widget ID、CSS 来源、父 Slot 和资源占位器。
+不支持的展示字段走明确的完整预览重建；样式或布局投影失败会退休部分更新的预览，接受状态
+仍由 ProjectSession 保留，前端不补发作者命令。实际 Native/Web 验收由
+[P1 阶段记录](../../docs/development/large-document-p1-progress.md)单列。
+
+嵌入 Blueprint 的受限节点内容修改通过 `UiEmbeddedContentReceipt` 更新独占展示缓存中的
+受影响 NodeData，并携带真实 cursor 和 definition／graph 身份。它不重建整个 LayoutDocument。
+原缓存不匹配或被旧快照强持时拒绝局部安装，Host 重新投影，不能用几何空补丁把旧正文标成新来源。
+作者 Plot 预览只持 Widget 配置、曲线展示与声明来源选择目录，不缓存或求值 Blueprint 函数正文；
+字面量修改可以复用这个声明目录。实际运行通过共享 author-input freezer 从当前 Project 来源
+重新准备和编译，不读取这里的 attachment 展示缓存；已经冻结的运行保持其原运行来源。

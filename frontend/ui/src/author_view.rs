@@ -252,6 +252,7 @@ pub(super) struct State {
     plot_catalog_error: Option<String>,
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
+    author_cursor: Option<cell_project::ProjectEditCursor>,
     author_target_generation: u64,
     selected: Option<UiNodeId>,
     selected_nodes: Vec<UiNodeId>,
@@ -417,6 +418,7 @@ impl UiAuthorViews {
                 plot_catalog: None,
                 plot_catalog_error: None,
                 document: None,
+                author_cursor: None,
                 revision: 0,
                 author_target_generation: 0,
                 selected: None,
@@ -1198,6 +1200,183 @@ impl UiAuthorViews {
         }
         Ok(())
     }
+    pub fn apply_property_receipt(&self, receipt: &crate::UiPropertyReceipt) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.author_cursor == Some(receipt.after_cursor)
+            && state.revision == receipt.after_revision
+        {
+            return state.document.as_ref().is_some_and(|document| {
+                receipt
+                    .nodes
+                    .iter()
+                    .all(|patch| document.nodes.get(&patch.after.id) == Some(&patch.after))
+            });
+        }
+        if state.revision != receipt.before_revision
+            || state
+                .author_cursor
+                .is_some_and(|cursor| cursor != receipt.before_cursor)
+        {
+            return false;
+        }
+        let Some(mut document) = state.document.take() else {
+            return false;
+        };
+        // This is a single-owner presentation cache. Never copy a complete
+        // LayoutDocument (and its inline Blueprint) to patch one small field.
+        if !receipt.nodes.is_empty() && Arc::get_mut(&mut document).is_none()
+            || receipt.nodes.iter().any(|patch| {
+                patch.before.id != patch.after.id
+                    || document.nodes.get(&patch.before.id) != Some(&patch.before)
+                    || patch.before.tag != patch.after.tag
+                    || patch.before.children != patch.after.children
+                    || patch.before.resource_instance != patch.after.resource_instance
+            })
+        {
+            state.document = Some(document);
+            return false;
+        }
+        let State {
+            preview, registry, ..
+        } = &mut *state;
+        let projected = preview
+            .as_mut()
+            .is_some_and(|preview| preview.apply_property_receipt(receipt, registry).is_ok());
+        if !projected {
+            state.document = Some(document);
+            // A style adapter or layout pass can fail after earlier setters.
+            // Retire that incomplete presentation; the accepted author root is
+            // unaffected and the Host may rebuild from its exact source.
+            state.preview = None;
+            state.error = Some("已接受，预览等待重新投影".into());
+            return false;
+        }
+        for patch in &receipt.nodes {
+            Arc::get_mut(&mut document)
+                .expect("exclusive presentation cache")
+                .nodes
+                .insert(patch.after.id, patch.after.clone());
+        }
+        state.document = Some(document);
+        state.revision = receipt.after_revision;
+        state.author_cursor = Some(receipt.after_cursor);
+        // Ordinary UI fields do not change the Plot declaration contract.
+        if let Some((revision, _)) = state.plot_catalog.as_mut() {
+            *revision = receipt.after_revision;
+        }
+        state.author_target_generation = state.author_target_generation.wrapping_add(1);
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+    pub(crate) fn bind_author_cursor(&self, cursor: Option<cell_project::ProjectEditCursor>) {
+        self.state.borrow_mut().author_cursor = cursor;
+    }
+    pub fn apply_embedded_content_receipt(
+        &self,
+        receipt: &crate::UiEmbeddedContentReceipt,
+    ) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        if !receipt
+            .nodes
+            .iter()
+            .all(|patch| patch.before.id == patch.after.id && ids.insert(patch.before.id))
+        {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        let after = state.author_cursor == Some(receipt.after_cursor)
+            && state.revision == receipt.after_revision;
+        if !after
+            && (state.author_cursor != Some(receipt.before_cursor)
+                || state.revision != receipt.before_revision)
+        {
+            return false;
+        }
+        let Some(mut document) = state.document.take() else {
+            return false;
+        };
+        let graph = document
+            .attachment
+            .as_ref()
+            .and_then(|attachment| attachment.inline_definition())
+            .filter(|definition| definition.id == receipt.definition)
+            .and_then(|definition| {
+                definition
+                    .graphs
+                    .iter()
+                    .find(|graph| graph.id == receipt.graph)
+            });
+        let valid = graph.is_some_and(|graph| {
+            receipt.nodes.iter().all(|patch| {
+                graph
+                    .data
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == patch.before.id)
+                    == Some(if after { &patch.after } else { &patch.before })
+            })
+        });
+        if !valid || (!after && Arc::get_mut(&mut document).is_none()) {
+            state.document = Some(document);
+            return false;
+        }
+        if !after {
+            let document = Arc::get_mut(&mut document).expect("exclusive display");
+            let ui_editor::blueprint_incremental::BehaviorSource::Inline { definition } =
+                &mut document
+                    .attachment
+                    .as_mut()
+                    .expect("checked attachment")
+                    .source
+            else {
+                unreachable!()
+            };
+            let graph = definition
+                .graphs
+                .iter_mut()
+                .find(|graph| graph.id == receipt.graph)
+                .expect("checked graph");
+            for patch in &receipt.nodes {
+                *graph
+                    .data
+                    .nodes
+                    .iter_mut()
+                    .find(|node| node.id == patch.after.id)
+                    .expect("checked node") = patch.after.clone();
+            }
+            let empty = crate::UiPropertyReceipt {
+                project: receipt.project,
+                asset: receipt.asset,
+                project_revision: receipt.project_revision,
+                before_revision: receipt.before_revision,
+                after_revision: receipt.after_revision,
+                before_cursor: receipt.before_cursor,
+                after_cursor: receipt.after_cursor,
+                nodes: Vec::new(),
+            };
+            // Author preview contains only the Plot source picker/widget. It
+            // does not compile/evaluate Blueprint functions. Runtime preparation
+            // independently reads the current Project source.
+            let State {
+                preview, registry, ..
+            } = &mut *state;
+            if preview
+                .as_mut()
+                .is_some_and(|preview| preview.apply_property_receipt(&empty, registry).is_err())
+            {
+                state.preview = None;
+            }
+            state.revision = receipt.after_revision;
+            state.author_cursor = Some(receipt.after_cursor);
+            if let Some((revision, _)) = state.plot_catalog.as_mut() {
+                *revision = receipt.after_revision;
+            }
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+        state.document = Some(document);
+        true
+    }
+
     pub fn apply_font_receipt(&self, receipt: &crate::UiFontReceipt) -> bool {
         let mut s = self.state.borrow_mut();
         if s.revision == receipt.after_revision
@@ -1259,6 +1438,7 @@ impl UiAuthorViews {
             return;
         }
         s.author_target_generation = s.author_target_generation.wrapping_add(1);
+        s.author_cursor = None;
         s.plot_draft = None;
         s.plot_catalog = None;
         s.plot_catalog_error = None;

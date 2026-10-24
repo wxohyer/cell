@@ -17,7 +17,8 @@ struct HitWire {
 }
 #[derive(Default)]
 pub(super) struct WireHitCache {
-    document: Option<Arc<BlueprintEditor>>,
+    document: Option<std::sync::Weak<BlueprintEditor>>,
+    geometry: Option<crate::geometry_snapshot::GeometrySnapshot>,
     scale: f32,
     scope: Option<blueprint_editor::PresentationId>,
     moving: Vec<(NodeId, Vec2)>,
@@ -75,7 +76,7 @@ impl WireHitCache {
         if self
             .document
             .as_ref()
-            .is_some_and(|d| Arc::ptr_eq(d, document))
+            .is_some_and(|d| std::sync::Weak::ptr_eq(d, &Arc::downgrade(document)))
             && self.scale == scale
             && self.scope == scope
             && self.moving == moving
@@ -86,11 +87,11 @@ impl WireHitCache {
             && self.scope == scope
             && self.moving == moving
             && self
-                .document
+                .geometry
                 .as_ref()
-                .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+                .is_some_and(|old| old.matches(document))
         {
-            self.document = Some(document.clone());
+            self.document = Some(Arc::downgrade(document));
             return true;
         }
         let position = |n: &BlueprintNode| {
@@ -220,7 +221,8 @@ impl WireHitCache {
                 });
             }
         }
-        self.document = Some(document.clone());
+        self.document = Some(Arc::downgrade(document));
+        self.geometry = crate::geometry_snapshot::GeometrySnapshot::capture(document);
         self.scale = scale;
         self.scope = scope;
         self.moving = moving.to_vec();
@@ -277,5 +279,47 @@ impl WireHitCache {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, node, pin)| (node, pin))
+    }
+}
+
+#[cfg(test)]
+mod expired_geometry_source_tests {
+    use super::*;
+    #[test]
+    fn expired_display_scalar_replacement_preserves_hit_geometry_until_a_real_move() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let target = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(400., 50.),
+        );
+        graph.connect(source, 0, target, 1).unwrap();
+        let original = Arc::new(graph);
+        let weak = Arc::downgrade(&original);
+        let mut cache = WireHitCache::default();
+        assert!(cache.prepare(&original, 1., None));
+        let builds = cache.builds;
+        let curves = cache.curves_rebuilt;
+        let mut replacement = (*original).clone();
+        replacement.node_mut(source).unwrap().property = blueprint_editor::NodeProperty::Float(9.);
+        drop(original);
+        assert!(
+            weak.upgrade().is_none(),
+            "hit cache must not retain the source graph"
+        );
+        let replacement = Arc::new(replacement);
+        assert!(cache.prepare(&replacement, 1., None));
+        assert_eq!(cache.builds, builds);
+        assert_eq!(cache.curves_rebuilt, curves);
+        for _ in 0..8 {
+            assert!(cache.prepare(&replacement, 1., None));
+        }
+        assert_eq!(cache.builds, builds);
+        let mut moved = (*replacement).clone();
+        moved.node_mut(source).unwrap().position.x += 20.;
+        drop(replacement);
+        assert!(cache.prepare(&Arc::new(moved), 1., None));
+        assert_eq!(cache.builds, builds + 1);
+        assert_eq!(cache.curves_rebuilt, curves + 1);
     }
 }

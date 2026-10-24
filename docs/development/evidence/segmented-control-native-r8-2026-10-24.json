@@ -1,0 +1,600 @@
+{
+  "schema_version": 1,
+  "source_commit": "b399f67748970ab364d4f27ead50d6847d51cee2",
+  "source_binding": {
+    "freeze": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/core/source-freeze-r8.json",
+    "files": {
+      "eui/README.md": "f19fe853a155af39a0b6204003561cc30c51ce4fd2092a448bbc04a88b236b94",
+      "eui/docs/segmented-control.md": "11b12e77a952676d72cb283a6e59de5c670c551fd712210dd7c87b365f3c3a6f",
+      "eui/docs/theme.md": "c4f8c437d518b83637fdff4dd74a3c2571e6f5722f26d2b35fc72b06d4236801",
+      "eui/src/declarative/builder.rs": "0f4d5a75496adc91a013a1b09054fc259c387a6e8c0d9c76aaee685db05e2b05",
+      "eui/src/declarative/builder/bindings.rs": "fafe8d64351ce16c6e34d32a733cde1392827021d7aa385420f8dcf638e0c5c4",
+      "eui/src/declarative/builder/builtins.rs": "1a1bdae88cc07d74af8251bd6e028621eae2967959b56d451154e4c2c07f9725",
+      "eui/src/declarative/builder/registry.rs": "78fd1682da2354c55ab917ee19a87a8e9724ed6cf5bf008c6ae16245bdb36751",
+      "eui/src/declarative/builder/styles.rs": "e4954525532d47a20bf48fd38987472185f627157ad98effdfe6d966c8f78ec4",
+      "eui/src/widget_api.rs": "cbc48f36cc51d36f6272134865ff03519e0a149777539e4e8cdc25cf8e6252d8",
+      "eui/src/widgets/inspector.rs": "7dff43cdbed2a3d45b49fa2d351ab8f386d94877abc0f9353b7aa8f792a4c3bb",
+      "eui/src/widgets/inspector_composite.rs": "bf25e245e526eeaaea02d07f9500d9167aae849ea990cd7dca16ec75a0f91620",
+      "eui/src/widgets/mod.rs": "f8fcbe44ac450ff1f0443bb5e74676995192da859bcdbfe334b794ac2d6ba2aa",
+      "eui/src/widgets/segmented.rs": "ae405783a8cf0b1227ade5f2704fa050df0772d4077266c81f10a80b9a5f7307",
+      "eui/src/widgets/segmented/tests.rs": "d0984bb8edf1f66871aa9dd0a9417ef6495d5a60b9c9a48d83e13d70e60fee01",
+      "eui/tests/segmented_declarative.rs": "5b951e13181a01570c0e808f1161cf0c2811f789f79eea33ba4dddf082d58227",
+      "examples/eui/ui_showcase/README.md": "4b2d3685f8f5531b1b126c087943967065d212ad112047ed753f869b7b2de241",
+      "examples/eui/ui_showcase/src/lib.rs": "6bff02e52faecc65a7fbaad5b469bdc30a6640e2c55dee41147ab7974ac86d59",
+      "examples/eui/ui_showcase/src/native.rs": "39406372293b3d8d161f5dec1944498204d60510e4ef3cf9be3cd1c381569793",
+      "examples/eui/ui_showcase/src/segmented_demo.rs": "96019dfff2bbcf94f587875c680a3707386e7ce7d3d4651b0487eb5e3cadf2a4",
+      "examples/eui/ui_showcase/src/segmented_demo_tests.rs": "8334d75e5417ff733f46c1a591cceca3e74da2de6547331383b9869843b79419",
+      "examples/eui/ui_showcase/src/ui.rs": "2ce4e98522ac33fa6dfd326f97fbf6c2c22985a71c66256fa97981033d2ad73e",
+      "examples/eui/ui_showcase/ui/showcase.eui.css": "c149e06a7e42c0bcd60c830605cd103134835b22b6da6224ca78d31a01bbe15b",
+      "examples/eui/ui_showcase/ui/showcase.eui.xml": "f6ae19ee08051d0768529de2506d698a09cdf2d3953d5bcbecabca6662ed304c",
+      "ui_eui/src/lowering.rs": "b27f69aa552e4d0ac34fbdd55c584379b2dde6ada4de8341a5975da23dca9da4"
+    },
+    "checked_against_committed_blobs": true,
+    "mismatches": []
+  },
+  "supplements": "docs/development/evidence/segmented-control-refactor-2026-10-24.json",
+  "original_pending_receipt_preserved": true,
+  "runtime_receipt": {
+    "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/native-runtime-r8.json",
+    "sha256": "f014a2e8a69422fd4e7bc3bff3a4c99a4da338f9e7014a51b23b22c4cb4351a9"
+  },
+  "report": {
+    "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/native-runtime-r8.md",
+    "sha256": "e5f6ac7f59f8148a97ff6f0b050525ff63c1677592d812bed1ba42ad2ea97b38"
+  },
+  "native": {
+    "completed_at_utc": "2026-10-24T03:45:53.640627+00:00",
+    "status": "Native R8 runtime and visual matrix passed; prior lockscreen gate completed after explicit user unlock",
+    "package": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/Segmented QA R8.app",
+    "bundle_id": "dev.cell.segmented.qa.20261024",
+    "signed_binary_sha256": "d766bbf6256b3f6c43cc60716c97209b45de823700f40f497dba6d0589d3fb30",
+    "signature_verify_before_exit": 0,
+    "signature_verify_after_exit": 0,
+    "environment": {
+      "target": "Desktop Native",
+      "reported_viewport": [
+        1600,
+        1000
+      ],
+      "reported_font": "PingFang SC",
+      "reported_font_source": "System",
+      "screenshot_dimensions": [
+        3200,
+        2064
+      ],
+      "screenshot_mime": "image/jpeg",
+      "scope": "App window including titlebar; not whole desktop"
+    },
+    "observed_cases": [
+      {
+        "case": "launch and first Navigation activation",
+        "result": "passed",
+        "observation": "Exact final R8 app opened normally. Standard Monthly first indexed CUA activation changed Daily→Monthly without menu dismissal."
+      },
+      {
+        "case": "three sizes/block/round",
+        "result": "passed",
+        "observation": "Small Weekly, Medium Monthly, Large Monthly, block320 third CJK, block180 long CJK second, round网格 selected. Real original screenshots show three track heights, equal bounded cells, ellipsis within the narrow slots and no glyph spill."
+      },
+      {
+        "case": "icons and vertical",
+        "result": "passed",
+        "observation": "图文侧栏 and pure画布 selected; native AX exposes unique radio names for all icons. Vertical Monthly→Right Daily→Down Monthly→Left Daily→Up Monthly; disabled Weekly skipped with wrap."
+      },
+      {
+        "case": "disabled/empty",
+        "result": "passed",
+        "observation": "Whole disabled retainsWeekly, single disabledWeekly remainsDaily until Monthly selected, all-disabledTwo retainsOne; Tab from active single-disabled group skips empty/all-disabled into controlledDaily."
+      },
+      {
+        "case": "controlled disabled/repeat",
+        "result": "passed",
+        "observation": "Initial0/Change0; disabledWeekly inert; Monthly2/Change1 mirrored to月; sameMonthly remains1."
+      },
+      {
+        "case": "drag cross cancellation and Space",
+        "result": "passed",
+        "observation": "Actual coordinate drag Daily→Monthly keptMonthly2/Change1 but moved keyboard focus toDaily off; Space selectedDaily0/Change2. Actual Monthly→outside drag kept0/2 and left focusedMonthly off."
+      },
+      {
+        "case": "four arrows wrap skip",
+        "result": "passed",
+        "observation": "FreshDaily thenRight→2/3,Right→0/4,Down→2/5,Up→0/6,Left→2/7. DisabledWeekly skipped on each transition."
+      },
+      {
+        "case": "Enter Home End and Tab",
+        "result": "passed",
+        "observation": "Return/Home/End unchanged2/7. Tab entered mirror月 once; Left synchronizedDaily0/Change8; nextTab moved toHost thirdButton, demonstrating one stop per group."
+      },
+      {
+        "case": "Host silent",
+        "result": "passed",
+        "observation": "Space on focusedHost thirdButton changed both groups toMonthly2 whileChange8 remained; resetDaily0 remainedChange8."
+      },
+      {
+        "case": "disable restore",
+        "result": "passed",
+        "observation": "HostDisable+indexedMonthly+Right retainedDaily0/Change8; restore enabledBoth, Monthly user activation produced2/Change9."
+      },
+      {
+        "case": "dynamic add/remove",
+        "result": "passed",
+        "observation": "Add produced4items Daily0/UserChange0; HostLast selected3/新增1 User0; removeSelectedLast selected2/Monthly User0; repeatedremove reachedempty/— User0."
+      },
+      {
+        "case": "dynamic reset/user",
+        "result": "passed",
+        "observation": "Restore produced3items Daily0/User0. Fresh restoredWeekly activation produced1/Weekly UserChange1; controlledChange9 unaffected. Stable IDs are previous automatic evidence, not inferred from labels."
+      },
+      {
+        "case": "theme pointer/keyboard and state",
+        "result": "passed",
+        "observation": "Light/Dark indexed activations and Right/Left/Down/Up changed themes toLight/Dark/Light/Dark, retainingcontrolledMonthly2/Change9 anddynamicWeekly1/User1. Final real coordinateLight→Dark retainedMonthly2/Change11 anddynamicWeekly1/User1. Header equal spacing and Compact/100%/Desktop remained visible."
+      },
+      {
+        "case": "ContextMenu lifecycle",
+        "result": "passed",
+        "observation": "Defaultclosed. Indexed trigger opened three-row popup; disabledthird inert; Escapeclosed; reopen+firstselectionclosed throughHost. Real coordinatetrigger andfirstselection also closed correctly."
+      },
+      {
+        "case": "ContextMenu real pointer outside boundary",
+        "result": "passed",
+        "observation": "Earlier indexedAX outside action bypassedpointerBlockAll and changedDaily0/Change10 withmenustillopen; explicitly not used as pointer proof. Actual coordinateMonthly outsideclick then onlydismissed and retainedDaily0/Change10; secondcoordinateMonthlyclick selected2/Change11. Original before/after AX+screenshots retained."
+      },
+      {
+        "case": "Switch neighbor smoke",
+        "result": "passed",
+        "observation": "Controlledswitch true/Change0→indexedclickfalse/1→Space true/2, mirror andcountermatched."
+      },
+      {
+        "case": "TextInput neighbor smoke",
+        "result": "passed",
+        "observation": "Five ordinary keys smoke afterselectall synchronized bothfields; Return producedChange5/Enter1/Clear0; clear producedemptyboth/Change6/Enter1/Clear1."
+      },
+      {
+        "case": "Quit/package integrity",
+        "result": "passed",
+        "observation": "public App.pressKey super+q; CUA inventoryisRunning:false. Exact executablePID60266 beforeQuit, no exactprocessafter. Signedbinarybefore/afteridentical andcodesignstrictverifyexit0. All100priorartifactSHAand4selectedoldreceipts unchanged."
+      }
+    ],
+    "product_failures": [],
+    "tool_limitations": [
+      "One stale AX id click rejected, fresh AX id used; input-recovery.txt retained",
+      "Indexed AX activation bypasses pointer BlockAll; physical coordinate outside/menu proof performed separately",
+      "No stdout/stderr capture; no fullIME or VoiceOver acceptance"
+    ],
+    "cleanup": {
+      "quit": "public App.pressKey super+q",
+      "inventory_isRunning": false,
+      "exact_pid_before": 60266,
+      "exact_process_after": [],
+      "forced_kill": false,
+      "browser_or_server_created": false
+    },
+    "old_evidence_integrity": {
+      "prior_artifact_count": 100,
+      "mismatches": [],
+      "selected_receipt_mismatches": []
+    },
+    "source_boundary": "Immutable final R8 package only. No Cargo/rebuild or source edits. Current Splitter source is unrelated and was not verified here.",
+    "artifacts": [
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/adjacent-data-entry.ax.txt",
+        "size": 3420,
+        "sha256": "0ebdbdde2ba99c532474f9c1231e1f19f805e281421b9b0f302b80d554dc39d9"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/adjacent-lower.ax.txt",
+        "size": 3263,
+        "sha256": "c1b18d4f1307f538486b02c19841cb53f1e427878cd7c993b69d64c691c36cc5"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-cross-drag.ax.txt",
+        "size": 453,
+        "sha256": "0f199c67efaf8bfb92862907396c39b5cf93fb0ab1553402edd7ee8d4465c839"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-disabled.ax.txt",
+        "size": 196,
+        "sha256": "326adf2dc836755d03ace6f6fce7911407c75248f795859cc52fd8ca83cb4fb7"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-down-41720.ax.txt",
+        "size": 776,
+        "sha256": "e2dc7acc9b2d840e1a3945128a6b9c59b2212d81cc9b5d864cb6ca576bbdf311"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-end-76b37.ax.txt",
+        "size": 198,
+        "sha256": "399ffb6d6436cd611600b4f38ef4b253f3949a552fc54091cad67bdee30afdf8"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-home-2b721.ax.txt",
+        "size": 198,
+        "sha256": "399ffb6d6436cd611600b4f38ef4b253f3949a552fc54091cad67bdee30afdf8"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-left-2658f.ax.txt",
+        "size": 776,
+        "sha256": "c95407b8278593ce5c468511338e2f68a8a4cfbe5273b5007e4a8380b7c188d6"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-left-5975f.ax.txt",
+        "size": 762,
+        "sha256": "df95d073e2a49f18768830beb1d098381c4c448854fa541cbef3c6ecd41c9824"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-return-5a6f4.ax.txt",
+        "size": 198,
+        "sha256": "399ffb6d6436cd611600b4f38ef4b253f3949a552fc54091cad67bdee30afdf8"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-right-1738a.ax.txt",
+        "size": 770,
+        "sha256": "1b1b7fba858d3176a7835fea7e517366d5e9d3344c489cf9db7229204d7f3ec3"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-right-aa792.ax.txt",
+        "size": 716,
+        "sha256": "aa8d1ab6ca18633b629c8786ecd8ddaba68b30d5980abdda09df5ba1843e4c87"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-tab-55008.ax.txt",
+        "size": 340,
+        "sha256": "fdad3b76ff5ce51d6eedd7dda9e9587e20550c80be8c6b1c22ad09d5de03b33f"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-tab-6b913.ax.txt",
+        "size": 447,
+        "sha256": "25bafb20d3e86ca51e3260f64132f85a23ad901ac389b26cd3bf8cf9efe13051"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-key-up-074a9.ax.txt",
+        "size": 770,
+        "sha256": "fc16090333f738b40ad701a5042d1b5d96b9d336501c66c639ab41a6a6b8b0d2"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-monthly.ax.txt",
+        "size": 776,
+        "sha256": "33e421623b9911d952d78857a063eb5722fe2daa1d4f471181e0ea7d8046d47b"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-outside-drag.ax.txt",
+        "size": 455,
+        "sha256": "e7082d3b1d630ce86174bb533568761306f4cd61cbf5572036385c8987f1afad"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-repeat.ax.txt",
+        "size": 198,
+        "sha256": "399ffb6d6436cd611600b4f38ef4b253f3949a552fc54091cad67bdee30afdf8"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/controlled-space-after-cross.ax.txt",
+        "size": 708,
+        "sha256": "62285a8b8eeed2788115cd38386d2ae19390b70582fe868a83d01bfb3eb9aea2"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/cua-quit-inventory.json",
+        "size": 260,
+        "sha256": "0e53d5c9bf55904c2dda62541ce7f1683f4a5946c7b1e8e36868f907cb7b5063"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dark-state.ax.txt",
+        "size": 562,
+        "sha256": "773a2f6baace0d3c609201c4a1f8473d5ae8d5a438ddbb4a8fa3a9f75b90959f"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/disabled-inert.ax.txt",
+        "size": 353,
+        "sha256": "077c1f9e20a3602ca032da4ca9d9a6a4608974428c53b6a7c30f13432433cc70"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-add.ax.txt",
+        "size": 459,
+        "sha256": "3b8649c1af221f77d8d7a0447651101fb51d6f9e3252a49827c40899b6e2aeb5"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-empty.ax.txt",
+        "size": 450,
+        "sha256": "3c6c904f77d6f8b16221fb056954ede52a1d17f406ffba04f6e2607287fd869b"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-host-last.ax.txt",
+        "size": 458,
+        "sha256": "d67a0db571ada422409b0f27424e3298913dc70cde28838d34d1927f2d88d075"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-remove-selected.ax.txt",
+        "size": 481,
+        "sha256": "159a3ee1a8d72ad40ade3b7519f1b433b271857208fd557ac903667a1ba6cb34"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-restored.ax.txt",
+        "size": 635,
+        "sha256": "2269afd004814cd16745717614b54fecbca1227771f823436493c3c438b0817a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/dynamic-user-weekly.ax.txt",
+        "size": 678,
+        "sha256": "08f4f2a2faaa216283c303e91709a8ec611c4849f22c75f169063de300963ba7"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/first-monthly.ax.txt",
+        "size": 375,
+        "sha256": "5ecf45bb4a6d33f75c299d33128ebce53e2f59dbc8d930c0136a6ec683e2d883"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/header-key-down.ax.txt",
+        "size": 566,
+        "sha256": "8acbe9c88ebf814359a725abf9bdf579693003aa30126e7f2a459a9e62ed7ba9"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/header-key-left.ax.txt",
+        "size": 562,
+        "sha256": "773a2f6baace0d3c609201c4a1f8473d5ae8d5a438ddbb4a8fa3a9f75b90959f"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/header-key-right.ax.txt",
+        "size": 566,
+        "sha256": "8acbe9c88ebf814359a725abf9bdf579693003aa30126e7f2a459a9e62ed7ba9"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/header-key-up.ax.txt",
+        "size": 562,
+        "sha256": "773a2f6baace0d3c609201c4a1f8473d5ae8d5a438ddbb4a8fa3a9f75b90959f"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/host-disable-inert.ax.txt",
+        "size": 504,
+        "sha256": "4d3b3c404ed29fc49cdf062723411a3d4cb7409ac4af030d2ac129cadfab22cb"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/host-reset-silent.ax.txt",
+        "size": 440,
+        "sha256": "edb8b7b00ecd9f9a7b165e77e9a741a59b3145b0663ee3553eda30ffd41dfe76"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/host-space-silent.ax.txt",
+        "size": 444,
+        "sha256": "d7314dd4b50d0ff4459b8e19ad1cfe1e94746224c255b7413c6ccfc4ed8d3d5a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/input-recovery.txt",
+        "size": 312,
+        "sha256": "e90a96da4d43b2dd50db9ec1869bb40c8bf56616d7845d9e2a7be90e526b68e3"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/light-state.ax.txt",
+        "size": 571,
+        "sha256": "904ed77582838690478abbb3fdde0251cfd0d80c5e9f86b306d5b4c9c1d6175c"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/matrix-scroll.ax.txt",
+        "size": 3694,
+        "sha256": "710ad0a95dd3d916b6d58cc8ce15f6bdc1aac400dc583b893743784c9f5b9e53"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-area.ax.txt",
+        "size": 1208,
+        "sha256": "4a0c4f867bcb1f8d5b924bfbec6c1b6260622f1d94e11f1b497ff88a19da8a5a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-disabled.ax.txt",
+        "size": 422,
+        "sha256": "e43e783827168de258158b80426fe6dff274d521240ecfb47758d3618dac819b"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-escape.ax.txt",
+        "size": 318,
+        "sha256": "ac882406697bed4c153ba186f5a43b659c3da13d65712a5b771b90a9e6a4de69"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-open.ax.txt",
+        "size": 456,
+        "sha256": "59def000b4282fcd1e2fae59b2b319b4801471e919de4ab9de901b2c6b2e31d9"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-outside-dismiss.ax.txt",
+        "size": 824,
+        "sha256": "df6816098d4e08c144041ff2681b9bbb19328ce23f3186f41bb37aca32ffc0d0"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-real-pointer-outside.ax.txt",
+        "size": 318,
+        "sha256": "631b5a089cc24d05bc9961fb97ec3b79a9c69ce5974503966641cf949c2bcfd6"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-real-pointer-reopen.ax.txt",
+        "size": 462,
+        "sha256": "d94f338101cd608539891a9d6550d1fe154dc6e3e206d5a918e610d1bd81a62e"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-real-pointer-second.ax.txt",
+        "size": 717,
+        "sha256": "daa0be06f6164801046bc21e3feda7d1872dc1af7ef7edec8648c57279e30525"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-real-pointer-selection.ax.txt",
+        "size": 346,
+        "sha256": "5faaec70bb7f5e2033840b261aba9689baf2947a592b93003544ea0569467640"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-reopen.ax.txt",
+        "size": 400,
+        "sha256": "c97e5b1de445f28504594733dac3abfae70dc8c5f0d7a5f52504c2c0bbf80cf6"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-second-click-select.ax.txt",
+        "size": 196,
+        "sha256": "326adf2dc836755d03ace6f6fce7911407c75248f795859cc52fd8ca83cb4fb7"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/menu-selection-close.ax.txt",
+        "size": 346,
+        "sha256": "97e66a192172a21f3ecd55d57136c5f013f8c2f3dc7aad2e8750e0357080be76"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/native-runtime-r8.md",
+        "size": 7080,
+        "sha256": "e5f6ac7f59f8148a97ff6f0b050525ff63c1677592d812bed1ba42ad2ea97b38"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/navigation-return-menu.ax.txt",
+        "size": 4370,
+        "sha256": "106f197d145fcbd5d5a794cb81f3ece067d8e9feeaab49371f956b44eb6ee35a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/package-and-cleanup-after.json",
+        "size": 4593,
+        "sha256": "d1c8b2805e95678bdb3022c212bc342b99b45ea6ff9b6ba4824890f8e1014eb1"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/package-before.json",
+        "size": 1301,
+        "sha256": "0aad7fa6c53c723a6b1ddf3e4566dcc3a5a00240360d720db52a13bd845946ae"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/process-before-quit.json",
+        "size": 345,
+        "sha256": "69610f7574aad7d9f198fe70b85710cf0094a9ae89db26efb7e6fddbe593469a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/real-pointer-disabled-repeat.ax.txt",
+        "size": 393,
+        "sha256": "c5a675f95000980db9be6b377d57a197522884d2e1ac481595e08d4a1b1a067e"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/real-pointer-theme-dark.ax.txt",
+        "size": 562,
+        "sha256": "773a2f6baace0d3c609201c4a1f8473d5ae8d5a438ddbb4a8fa3a9f75b90959f"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/real-pointer-theme-light.ax.txt",
+        "size": 572,
+        "sha256": "c17c24b1d31032d3252e6678793b1a8b04b367bcab7fd250f70a4e4e116cf14e"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/restore-user-monthly.ax.txt",
+        "size": 892,
+        "sha256": "c329bc111e6744a73d0a9521afc07b2945db25ace985dfd36b929a3c86f55c5a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-controlled-drag-cancel.jpg",
+        "size": 576766,
+        "sha256": "87caaea4429ae9fae6e597b779941d6f5732ccf915ebf1d98798eafe1510cc0d"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-dark-matrix.jpg",
+        "size": 572712,
+        "sha256": "5df7a247073145342f20be0d7a0fa8526c234758a572f343845669c7dc0ea9a3"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-data-entry-initial.jpg",
+        "size": 575920,
+        "sha256": "5a17ef58a46e564fca3a1f3367afdc1abee907555a9cdc39bf4b450c55d07c5c"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-final-state.jpg",
+        "size": 568651,
+        "sha256": "bbaeb712a7f0a327d3f507611211eb28f4feb7a23dfdaf5b909b0dd82d835df6"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-initial.jpg",
+        "size": 488275,
+        "sha256": "b159e22ff55ad4592e2ba23c81a78c292bdf90a80006e6f7f91544bc87836962"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-light-matrix.jpg",
+        "size": 559137,
+        "sha256": "e788de5662e4ea60cf9b66fedf4403ecf3e86506a6735e4d496a545112d4b2cf"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-menu-closed.jpg",
+        "size": 573686,
+        "sha256": "8e851cece72273c2f518d03eb9af900893da987c858a48ea05a33336ad4f28c6"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-menu-open.jpg",
+        "size": 574500,
+        "sha256": "ae0fdf13e3dc2ad68dd7da635dc796a8ddc5821bdd64af1f4247c6c41c73e28e"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-menu-real-outside.jpg",
+        "size": 573322,
+        "sha256": "8b90537deeb789ae3e06bf93cadb2b41c64956120c3eb8d3f95ab36e97cb3a80"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-navigation-return.jpg",
+        "size": 575565,
+        "sha256": "975fd16a1ec3829b5596a51664c9ef1afda5cf03e5c65a68d82f7bb35b4b1082"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots/native-sizes-block-round.jpg",
+        "size": 573637,
+        "sha256": "6e32fd7b14a5bf0f1746e81876185c1b6bd4341dafdedc5572044f18f3abcc33"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/screenshots.json",
+        "size": 2806,
+        "sha256": "d72d115075d641ffbe6ec50810e17d5a4e18cbc6672b462e3a365e4eb7d844b1"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/switch-pointer.ax.txt",
+        "size": 558,
+        "sha256": "e11f3bca820f374cfbcb2567995a2b86658acb7df8527c9a6ef91a35fa3d7c29"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/switch-space.ax.txt",
+        "size": 553,
+        "sha256": "06c3d764c18ad2871e4b571cf7207325eb202f07cce0077699424c2bbd998e6e"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/tab-skips-disabled-empty.ax.txt",
+        "size": 547,
+        "sha256": "b20770a7ec7898e1cc41a4c73114a0ec605bfcfa1006e305a04d1763233c2dd0"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/textinput-area.ax.txt",
+        "size": 1792,
+        "sha256": "defc238e33ca27e673a72c3e4039d7e35bfc3472f0458d1da053750deb99fdae"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/textinput-clear.ax.txt",
+        "size": 437,
+        "sha256": "1aa72694ab624cf04c37ec4c5e15dbaaca7cdd5b0f54a70c3e039ca8c9af8c99"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/textinput-smoke-enter.ax.txt",
+        "size": 430,
+        "sha256": "351c84e4d2d7def2f130983e26fbbbbac1348d7a7945a58f520962c468ac744c"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/vertical-down.ax.txt",
+        "size": 618,
+        "sha256": "395749db4f18c5386aee23d997d36f1fdc4f9a6b8671a413f2a34755759a7c04"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/vertical-left.ax.txt",
+        "size": 614,
+        "sha256": "2317c892114a67eff2fc6421a96c93d41f48fe6afd557f286234008c3b55590a"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/vertical-monthly.ax.txt",
+        "size": 504,
+        "sha256": "5918a1c7e1b6acb6ea3c528320978dfd5306a5e4b71bc0980b7a999c57476d49"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/vertical-right.ax.txt",
+        "size": 548,
+        "sha256": "455a46aa123d1d63d16f07289f795723a73ec495fd69187e756b10028a4d3c87"
+      },
+      {
+        "path": "/Volumes/App/codex/cell-segmented-refactor-2026-10-24/verification/native-unlocked-r8/vertical-up.ax.txt",
+        "size": 618,
+        "sha256": "395749db4f18c5386aee23d997d36f1fdc4f9a6b8671a413f2a34755759a7c04"
+      }
+    ],
+    "self_hash_excluded": true,
+    "writes_finished": true
+  }
+}

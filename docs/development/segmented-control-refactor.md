@@ -1,5 +1,8 @@
 # SegmentedControl 参考重构与验收
 
+后续状态：用户手动解锁后，最终 R8 的 Native 交互／视觉／正常退出已补齐，见
+[Native 补充验收](segmented-control-native-r8-acceptance.md)。以下保留实现提交当时的阶段与限制。
+
 用户要求参考 [Ant Design Segmented](https://ant.design/components/segmented-cn/) 重构。
 起点 `0cbe265e79ea09d773e1df6e26c6d795c7cf9da4`，工作区 bb2b/Cell，
 分支 `codex/segmented-control-refactor`，开始时干净。Rust 1.99.0 与 Cargo.lock 保持。

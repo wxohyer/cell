@@ -582,12 +582,20 @@ pub(super) fn apply_segmented_binding(
     if property != BindingProperty::Selected {
         return false;
     }
-    let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
+    let Some(value) = value.as_number() else {
         return false;
     };
     let Some(widget) = widget.as_any_mut().downcast_mut::<SegmentedControl>() else {
         return false;
     };
+    if !value.is_finite()
+        || value < 0.0
+        || value.fract() != 0.0
+        || value >= widget.segments().len() as f64
+    {
+        return false;
+    }
+    let index = value as usize;
     let Some(segment) = widget.segments().get(index) else {
         return false;
     };

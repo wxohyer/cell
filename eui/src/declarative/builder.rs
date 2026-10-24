@@ -75,7 +75,9 @@ fn override_widget_attribute(
     value: &str,
     theme: &Theme,
 ) -> Result<(), DeclarativeError> {
-    if tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label") {
+    if (tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label"))
+        || (tag == "SegmentedControl" && name == "semantics-label")
+    {
         style.override_literal_attribute(name, value);
         Ok(())
     } else {

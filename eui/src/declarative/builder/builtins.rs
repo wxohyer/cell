@@ -1,5 +1,231 @@
 use super::*;
 
+/// Non-value configuration shared by construction and in-place theme/style updates.
+/// Selection and Item identities are deliberately not replayed by a style refresh.
+pub(super) struct SegmentedParameters {
+    pub size: crate::SegmentedSize,
+    orientation: crate::SegmentedOrientation,
+    shape: crate::SegmentedShape,
+    block: bool,
+    disabled: bool,
+    semantics_label: Option<String>,
+}
+
+impl SegmentedParameters {
+    pub(super) fn inherit_undeclared(
+        &mut self,
+        control: &SegmentedControl,
+        style: &ResolvedStyle,
+        previous_declared: u8,
+    ) -> u8 {
+        let mut declared = 0;
+        for (index, name) in [
+            "size",
+            "orientation",
+            "shape",
+            "block",
+            "disabled",
+            "semantics-label",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bit = 1 << index;
+            if style.get(name).is_some() {
+                declared |= bit;
+            } else if previous_declared & bit == 0 {
+                match name {
+                    "size" => self.size = control.size(),
+                    "orientation" => self.orientation = control.orientation(),
+                    "shape" => self.shape = control.shape(),
+                    "block" => self.block = control.is_block(),
+                    "disabled" => self.disabled = !control.is_enabled(),
+                    "semantics-label" => {
+                        self.semantics_label = control.semantics_label().map(str::to_owned)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        declared
+    }
+
+    pub(super) fn apply(self, control: &mut SegmentedControl) {
+        control.set_size(self.size);
+        control.set_orientation(self.orientation);
+        control.set_shape(self.shape);
+        control.set_block(self.block);
+        control.set_enabled(!self.disabled);
+        control.set_semantics_label(self.semantics_label);
+    }
+}
+
+pub(super) fn segmented_parameters(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<SegmentedParameters, DeclarativeError> {
+    let size =
+        crate::SegmentedSize::parse(property(element, style, "size").unwrap_or("medium").trim())
+            .ok_or_else(|| {
+                build_error(
+                    element,
+                    "SegmentedControl size must be small, medium, default, or large",
+                )
+            })?;
+    let orientation = match property(element, style, "orientation")
+        .unwrap_or("horizontal")
+        .trim()
+    {
+        "horizontal" => crate::SegmentedOrientation::Horizontal,
+        "vertical" => crate::SegmentedOrientation::Vertical,
+        _ => {
+            return Err(build_error(
+                element,
+                "SegmentedControl orientation must be horizontal or vertical",
+            ));
+        }
+    };
+    let shape = match property(element, style, "shape")
+        .unwrap_or("default")
+        .trim()
+    {
+        "default" => crate::SegmentedShape::Default,
+        "round" => crate::SegmentedShape::Round,
+        _ => {
+            return Err(build_error(
+                element,
+                "SegmentedControl shape must be default or round",
+            ));
+        }
+    };
+    let boolean = |name| strict_segmented_bool(property(element, style, name), element, name);
+    let semantics_label = property(element, style, "semantics-label")
+        .map(|text| bounded_segmented_text(text, element, "semantics-label").map(str::to_owned))
+        .transpose()?;
+    Ok(SegmentedParameters {
+        size,
+        orientation,
+        shape,
+        block: boolean("block")?,
+        disabled: boolean("disabled")?,
+        semantics_label,
+    })
+}
+
+fn strict_segmented_bool(
+    value: Option<&str>,
+    element: &UiElement,
+    name: &str,
+) -> Result<bool, DeclarativeError> {
+    match value.map(str::trim) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        _ => Err(build_error(
+            element,
+            format!("{name} must be true or false"),
+        )),
+    }
+}
+
+fn bounded_segmented_text<'a>(
+    text: &'a str,
+    element: &UiElement,
+    name: &str,
+) -> Result<&'a str, DeclarativeError> {
+    if text.len() > 1024 {
+        return Err(build_error(
+            element,
+            format!("{name} exceeds 1024 UTF-8 bytes"),
+        ));
+    }
+    Ok(text)
+}
+
+struct SegmentedItemParameters {
+    label: String,
+    enabled: bool,
+    icon: Option<IconRef>,
+    semantics_label: Option<String>,
+    key: Option<String>,
+}
+
+fn segmented_items(element: &UiElement) -> Result<Vec<SegmentedItemParameters>, DeclarativeError> {
+    if element.children.len() > 256 {
+        return Err(build_error(
+            element,
+            "SegmentedControl accepts at most 256 Item children",
+        ));
+    }
+    let mut keys = HashSet::new();
+    element
+        .children
+        .iter()
+        .map(|item| {
+            if item.tag != "Item" || !item.children.is_empty() {
+                return Err(build_error(
+                    element,
+                    "SegmentedControl only accepts leaf Item children",
+                ));
+            }
+            reject_item_binding(item)?;
+            let label = bounded_segmented_text(&element_text(item), item, "Item text")?.to_owned();
+            let key = item
+                .attribute("key")
+                .map(|key| {
+                    bounded_segmented_text(key, item, "Item key")?;
+                    if key.is_empty() || !keys.insert(key) {
+                        return Err(build_error(
+                            item,
+                            "Item key must be nonempty and unique within its SegmentedControl",
+                        ));
+                    }
+                    Ok(key.to_owned())
+                })
+                .transpose()?;
+            let icon = match item.attribute("icon-ref") {
+                None | Some("" | "none") => None,
+                Some(value) => parse_icon_reference(value, item, "icon-ref")?,
+            };
+            let semantics_label = item
+                .attribute("semantics-label")
+                .map(|text| {
+                    bounded_segmented_text(text, item, "Item semantics-label").map(str::to_owned)
+                })
+                .transpose()?;
+            let enabled =
+                !strict_segmented_bool(item.attribute("disabled"), item, "Item disabled")?;
+            Ok(SegmentedItemParameters {
+                label,
+                enabled,
+                icon,
+                semantics_label,
+                key,
+            })
+        })
+        .collect()
+}
+
+fn segmented_selected(
+    element: &UiElement,
+    item_count: usize,
+) -> Result<Option<usize>, DeclarativeError> {
+    let selected = usize_attribute(element, "selected")?;
+    if selected.is_some_and(|index| index >= item_count) {
+        return Err(build_error(
+            element,
+            "SegmentedControl selected index is out of range",
+        ));
+    }
+    Ok(selected)
+}
+
+pub(super) fn validate_segmented_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    segmented_parameters(element, &ResolvedStyle::default())?;
+    let items = segmented_items(element)?;
+    segmented_selected(element, items.len())?;
+    Ok(())
+}
+
 /// Parsed once for both real construction and font-free author validation.
 pub(super) struct SwitchParameters {
     pub size: crate::SwitchSize,
@@ -3291,41 +3517,34 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<SegmentedControl, DeclarativeError> {
-        let labels = element
-            .children
-            .iter()
+        let items = segmented_items(element)?;
+        let selected = segmented_selected(element, items.len())?;
+        let mut control = SegmentedControl::new(std::iter::empty::<String>());
+        let owner = control.id();
+        let items = items
+            .into_iter()
             .map(|item| {
-                if item.tag != "Item" {
-                    Err(build_error(
-                        element,
-                        "SegmentedControl only accepts Item children",
-                    ))
-                } else {
-                    Ok(element_text(item))
+                let mut segment = crate::SegmentItem::new(item.label);
+                if let Some(key) = item.key {
+                    segment.id =
+                        crate::SegmentId::from_uuid(uuid::Uuid::new_v5(&owner, key.as_bytes()));
                 }
+                segment.enabled = item.enabled;
+                segment.icon = item.icon;
+                segment.semantics_label = item.semantics_label;
+                segment
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut control = SegmentedControl::new(labels);
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "segment-size",
-                "background",
-                "border-color",
-                "color",
-                "selected-background",
-                "selected-color",
-            ],
-        ) {
-            styles::apply_segmented_style(element, style, control.style_mut())?;
+            .collect();
+        control.set_segments(items);
+        segmented_parameters(element, style)?.apply(&mut control);
+        if let Some(selected) = selected {
+            control.set_selected_index(selected);
         }
-        if let Some(selected) = usize_attribute(element, "selected")?
-            && let Some(segment) = control.segments().get(selected)
-        {
-            control.set_selected(segment.id);
+        if has_any_property(element, style, styles::supported_fields("SegmentedControl")) {
+            let mut target =
+                crate::SegmentedStyle::from_theme_size(&Theme::default(), control.size());
+            styles::apply_segmented_style(element, style, &mut target)?;
+            control.set_declarative_style(target);
         }
         Ok(control)
     }

@@ -1,10 +1,11 @@
 use eui::widgets::ScrollView;
 use eui::{
-    ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider, DividerOrientation,
-    HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty, InspectorValue,
-    Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover, PopoverStyle,
-    ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text, TextStyle, VBox,
-    Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef, Window, WrapBox,
+    Button, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
+    DividerOrientation, HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty,
+    InspectorValue, Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover,
+    PopoverStyle, ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text,
+    TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
+    Window, WrapBox,
 };
 use eui_components::{
     ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
@@ -90,32 +91,216 @@ fn build_general_native() -> WidgetRef {
 }
 
 fn build_navigation_native() -> WidgetRef {
-    let mut root = row();
-    let mut menu_card = card("ContextMenu · Rust API");
-    let mut menu = ContextMenu::new(ContextMenuStyle {
-        min_width: 220.0,
-        font_size: 13.0,
-        background: Color32::from_rgb(34, 42, 52),
-        border_color: Some(BORDER),
-        text_color: TEXT,
-        highlight_color: Color32::from_rgb(38, 58, 74),
-        ..ContextMenuStyle::default()
-    });
-    menu.add_item(MenuItem::new("新建组件示例"));
-    menu.add_item(MenuItem::new("复制 Rust API"));
-    let mut disabled = MenuItem::new("未实现的平台操作");
-    disabled.enabled = false;
-    menu.add_item(disabled);
-    menu.set_visible(true);
-    menu_card.push(menu);
-    root.push(menu_card);
+    Box::new(NavigationContextPreview::new())
+}
 
-    let mut note = card("Navigation coverage");
-    note.push(caption("Menu / Dropdown / TabView / SegmentedControl"));
-    note.push(caption("在本页上方使用声明式 XML 构建。"));
-    note.push(caption("ContextMenu 保持 Rust API 边界。"));
-    root.push(note);
-    Box::new(root)
+/// An explicit trigger keeps the real BlockAll menu inactive until a user opens it.
+/// The popup is a retained child, but does not contribute to the preview's flow size.
+pub(crate) struct NavigationContextPreview {
+    id: WidgetId,
+    content: HBox,
+    trigger: WidgetId,
+    menu: ContextMenu,
+    bounds: Rect,
+    viewport: Option<Rect>,
+    dirty: bool,
+}
+
+impl NavigationContextPreview {
+    fn new() -> Self {
+        let mut content = row();
+        let mut menu_card = card("ContextMenu · Rust API");
+        let trigger = Button::new("打开上下文菜单");
+        let trigger_id = trigger.id();
+        menu_card.push(trigger);
+        menu_card.push(caption("选择条目／外部点击／Escape 关闭"));
+        content.push(menu_card);
+        let mut note = card("Navigation coverage");
+        note.push(caption("Menu / Dropdown / TabView / SegmentedControl"));
+        note.push(caption("在本页上方使用声明式 XML 构建。"));
+        note.push(caption("ContextMenu 保持 Rust API 边界。"));
+        content.push(note);
+        let mut menu = ContextMenu::new(ContextMenuStyle {
+            min_width: 220.0,
+            font_size: 13.0,
+            background: Color32::from_rgb(34, 42, 52),
+            border_color: Some(BORDER),
+            text_color: TEXT,
+            highlight_color: Color32::from_rgb(38, 58, 74),
+            ..ContextMenuStyle::default()
+        });
+        menu.add_item(MenuItem::new("新建组件示例"));
+        menu.add_item(MenuItem::new("复制 Rust API"));
+        let mut disabled = MenuItem::new("未实现的平台操作");
+        disabled.enabled = false;
+        menu.add_item(disabled);
+        menu.set_visible(false);
+        Self {
+            id: Panel::new().id(),
+            content,
+            trigger: trigger_id,
+            menu,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            viewport: None,
+            dirty: true,
+        }
+    }
+
+    pub(crate) fn handles_actions(&self, actions: &[eui::UiAction]) -> bool {
+        actions.iter().any(|action| {
+            (action.source == self.trigger && action.kind == eui::UiActionKind::Activated)
+                || (action.source == self.menu.id()
+                    && matches!(
+                        action.kind,
+                        eui::UiActionKind::SelectionChanged | eui::UiActionKind::Dismissed
+                    ))
+        })
+    }
+
+    pub(crate) fn handle_actions(&mut self, actions: &[eui::UiAction]) -> bool {
+        for action in actions {
+            if action.source == self.trigger && action.kind == eui::UiActionKind::Activated {
+                self.menu.set_visible(true);
+                self.place_menu();
+                self.dirty = true;
+            } else if action.source == self.menu.id()
+                && action.kind == eui::UiActionKind::SelectionChanged
+            {
+                // The menu reports the real choice; this preview Host owns
+                // the selection-close lifecycle, in the same action order.
+                self.menu.set_visible(false);
+                self.dirty = true;
+            }
+        }
+        self.handles_actions(actions)
+    }
+
+    fn trigger_bounds(&self) -> Option<Rect> {
+        fn find(widget: &dyn Widget, id: WidgetId) -> Option<Rect> {
+            if widget.id() == id {
+                return Some(widget.bounds());
+            }
+            let mut result = None;
+            widget.visit_children(&mut |child| {
+                if result.is_none() {
+                    result = find(child, id);
+                }
+            });
+            result
+        }
+        find(&self.content, self.trigger)
+    }
+
+    fn place_menu(&mut self) {
+        let Some(trigger) = self.trigger_bounds() else {
+            return;
+        };
+        let preferred = self.menu.preferred_size();
+        let mut origin = Vec2::new(trigger.min.x, trigger.max.y + 4.);
+        let mut size = preferred;
+        if let Some(viewport) = self.viewport {
+            size.x = size.x.min(viewport.width().max(0.));
+            size.y = size.y.min(viewport.height().max(0.));
+            if origin.y + size.y > viewport.max.y {
+                origin.y = trigger.min.y - size.y - 4.;
+            }
+            origin.x = origin.x.clamp(
+                viewport.min.x,
+                (viewport.max.x - size.x).max(viewport.min.x),
+            );
+            origin.y = origin.y.clamp(
+                viewport.min.y,
+                (viewport.max.y - size.y).max(viewport.min.y),
+            );
+        }
+        let rect = Rect::from_min_max(origin, origin + size);
+        if self.menu.bounds() != rect {
+            self.menu.layout(origin, size);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_id(&self) -> WidgetId {
+        self.trigger
+    }
+    #[cfg(test)]
+    pub(crate) fn menu_id(&self) -> WidgetId {
+        self.menu.id()
+    }
+    #[cfg(test)]
+    pub(crate) fn menu_visible(&self) -> bool {
+        self.menu.is_visible()
+    }
+    #[cfg(test)]
+    pub(crate) fn menu_item_bounds(&self, index: usize) -> Option<Rect> {
+        self.menu.item_bounds(index)
+    }
+    #[cfg(test)]
+    pub(crate) fn menu_bounds(&self) -> Rect {
+        self.menu.bounds()
+    }
+}
+
+impl Widget for NavigationContextPreview {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.content.preferred_size()
+    }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.content.layout(origin, max_size);
+        self.bounds = self.content.bounds();
+        self.place_menu();
+        self.dirty = true;
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.render_widget(&self.content);
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = Some(viewport);
+        self.place_menu();
+    }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.content.is_dirty() || self.menu.is_dirty()
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.content.invalidation() == WidgetInvalidation::Layout {
+            WidgetInvalidation::Layout
+        } else if self.is_dirty() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.content.mark_clean();
+        self.menu.mark_clean();
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.content);
+        visitor(&self.menu);
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.content);
+        visitor(&mut self.menu);
+    }
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics::with_role(eui::SemanticsRole::Group).with_label("ContextMenu 示例")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 fn build_data_entry_native() -> WidgetRef {

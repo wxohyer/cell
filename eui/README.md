@@ -20,6 +20,9 @@ TimePicker 组合真实 TextInput，默认确认草稿；三尺寸、四形态�
 Switch 提供 medium/small、两态文字与图标、加载及只读门禁、幂等方向键和正式布尔绑定；
 输入、声明式配置与作者校验见 [Switch 合同](docs/switch.md)。
 
+SegmentedControl 提供三尺寸、横纵排列、block、胶囊形状、图标和稳定身份单选，
+数字绑定、键盘、受约束布局与数据项作者边界见 [分段选择合同](docs/segmented-control.md)。
+
 Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
 [Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
 

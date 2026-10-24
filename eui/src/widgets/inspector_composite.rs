@@ -120,6 +120,9 @@ impl InspectorHeader {
             _ => InspectorFilter::All,
         }
     }
+    pub(super) fn filter_widget_id(&self) -> WidgetId {
+        self.filter.id()
+    }
 
     pub fn set_filter(&mut self, filter: InspectorFilter) {
         self.filter.set_selected(
@@ -1258,6 +1261,9 @@ fn filter_style(style: InspectorStyle, theme: &Theme) -> SegmentedStyle {
     let mut target = SegmentedStyle::from_theme(theme);
     target.min_segment_size = Vec2::new(42.0, 26.0);
     target.min_size = Vec2::new(126.0, 28.0);
+    // The real Slot is 126×28; compact padding keeps the three Chinese labels
+    // readable when SegmentedControl respects that constraint.
+    target.segment_padding = Vec2::new(2.0, 0.0);
     target.font_size = style.subtitle_font_size;
     target.background = style.empty_background;
     target.border_color = Some(style.border_color);
@@ -1320,4 +1326,38 @@ fn zero_rect() -> Rect {
 
 fn contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod segmented_filter_compatibility_tests {
+    use super::*;
+    #[test]
+    fn compact_filter_keeps_all_chinese_labels_in_real_header_and_legacy_selection() {
+        let mut header = InspectorHeader::new("Details", "Node", InspectorStyle::default());
+        header.layout(Vec2::ZERO, Vec2::new(248., 200.));
+        assert_eq!(header.filter.style().min_segment_size, Vec2::new(42., 26.));
+        assert!(header.filter.bounds().height() <= 28.);
+        for (id, label) in header
+            .filter_ids
+            .into_iter()
+            .zip(["全部", "已修改", "收藏"])
+        {
+            assert_eq!(header.filter.display_label(id), Some(label));
+        }
+        let rect = header.filter.segment_bounds(header.filter_ids[1]).unwrap();
+        let p = (rect.min + rect.max) * 0.5;
+        for released in [false, true] {
+            let update = header.manual_update(EventState {
+                pointer: Some(super::super::PointerState {
+                    position: p,
+                    pressed: !released,
+                    released,
+                }),
+                ..Default::default()
+            });
+            assert_eq!(update.filter_changed, released);
+        }
+        assert_eq!(header.filter(), InspectorFilter::Modified);
+        assert_eq!(header.filter.selected(), Some(header.filter_ids[1]));
+    }
 }

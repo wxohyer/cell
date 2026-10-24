@@ -132,7 +132,7 @@ pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
 pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
-    SegmentedStyle,
+    SegmentedOrientation, SegmentedShape, SegmentedSize, SegmentedStyle,
 };
 pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
 pub use slider::{

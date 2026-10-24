@@ -12,9 +12,11 @@
           <SizeBox width="140" height="1"/>
           <TextInput id="global-search" class="global-search" bind="filters.query" placeholder="搜索组件、属性或事件"/>
           <SizeBox width="24" height="1"/>
-          <SegmentedControl id="theme-selector" class="theme-segment" selected="0">
-            <Item text="Dark"/><Item text="Light"/>
-          </SegmentedControl>
+          <SizeBox width="88" height="32" padding="0">
+            <SegmentedControl id="theme-selector" class="theme-segment" selected="0">
+              <Item text="Dark"/><Item text="Light"/>
+            </SegmentedControl>
+          </SizeBox>
           <Dropdown id="density-dropdown" class="toolbar-dropdown" label="Compact" trigger="click">
             <MenuItem key="compact" label="Compact"/><MenuItem key="comfortable" label="Comfortable"/>
           </Dropdown>
@@ -238,8 +240,41 @@
               <Label class="muted">Long path · 230 px 窄容器，禁用祖先与重复标签</Label>
               <SizeBox width="230"><Breadcrumb id="breadcrumb-long"><BreadcrumbItem key="workspace" label="工作区"/><BreadcrumbItem key="assets" label="资源"/><BreadcrumbItem key="shared" label="共享" enabled="false"/><BreadcrumbItem key="components" label="组件"/><BreadcrumbItem key="components-nested" label="组件"/><BreadcrumbItem key="long-leaf" label="具有很长名称的最终界面组件" enabled="false"/></Breadcrumb></SizeBox>
             </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">SegmentedControl · 互斥选项与稳定身份</Label>
+              <Label class="value">Tab 进入一组；← / ↑ 前移，→ / ↓ 后移，跳过禁用项并循环。Space 选择焦点项；Enter、Home、End 不改变选中值。</Label>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Small · 24 px</Label><SegmentedControl id="segmented-demo-small" size="small" semantics-label="小号周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Medium · 32 px</Label><SegmentedControl id="segmented-demo-medium" semantics-label="标准周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Large · 40 px</Label><SegmentedControl id="segmented-demo-large" size="large" semantics-label="大号周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Block · 320 px 等分</Label><SizeBox width="320"><SegmentedControl id="segmented-demo-block" block="true" semantics-label="等宽选项"><Item text="短"/><Item text="Long English label"/><Item text="中等长度"/></SegmentedControl></SizeBox></VBox>
+                <VBox spacing="6"><Label class="value">Block · 180 px 窄容器</Label><SizeBox width="180"><SegmentedControl id="segmented-demo-narrow" block="true" semantics-label="受约束的长选项"><Item text="Long text with a bounded slot"/><Item text="更长的中文选项"/><Item text="短"/></SegmentedControl></SizeBox></VBox>
+                <VBox spacing="6"><Label class="value">Round · 胶囊</Label><SegmentedControl id="segmented-demo-round" shape="round" semantics-label="圆角视图"><Item text="列表"/><Item text="网格"/><Item text="详情"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Vertical · 垂直方向</Label><SegmentedControl id="segmented-demo-vertical" orientation="vertical" semantics-label="垂直周期"><Item text="Daily 日"/><Item text="Weekly 周" disabled="true"/><Item text="Monthly 月"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">正式图标 + 文字</Label><SegmentedControl id="segmented-demo-icons" semantics-label="图文视图"><Item text="网格 Grid" icon-ref="cell/navigation/layout-grid"/><Item text="侧栏 Sidebar" icon-ref="cell/navigation/sidebar-left"/><Item text="画布 Canvas" icon-ref="cell/widgets/canvas"/></SegmentedControl><Label class="value">纯图标 · 每项有独立语义名称</Label><SegmentedControl id="segmented-demo-icon-only" shape="round" semantics-label="纯图标视图"><Item icon-ref="cell/navigation/layout-grid" semantics-label="网格"/><Item icon-ref="cell/navigation/sidebar-left" semantics-label="侧栏"/><Item icon-ref="cell/widgets/canvas" semantics-label="画布"/></SegmentedControl></VBox>
+              </WrapBox>
+              <WrapBox class="segmented-demo-row">
+                <VBox spacing="6"><Label class="value">Disabled · 整组保留选中面</Label><SegmentedControl id="segmented-demo-disabled" disabled="true" selected="1" semantics-label="禁用周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">单项禁用</Label><SegmentedControl id="segmented-demo-item-disabled" semantics-label="含禁用项的周期"><Item text="Daily"/><Item text="Weekly" disabled="true"/><Item text="Monthly"/></SegmentedControl></VBox>
+                <VBox spacing="6"><Label class="value">Empty · 无可选项</Label><SegmentedControl id="segmented-demo-empty" semantics-label="空选项"/></VBox>
+                <VBox spacing="6"><Label class="value">全部条目禁用</Label><SegmentedControl id="segmented-demo-all-disabled" semantics-label="全部条目禁用"><Item text="One" disabled="true"/><Item text="Two" disabled="true"/></SegmentedControl></VBox>
+              </WrapBox>
+              <Label class="value">受控数字下标 · 两组共享 Number 绑定；Week 单项禁用，宿主赋值与状态恢复不伪造用户 Change。</Label>
+              <WrapBox class="segmented-demo-row"><SegmentedControl id="segmented-demo-controlled" bind="segmented.value" semantics-label="受控周期"><Item key="daily" text="Daily"/><Item key="weekly" text="Weekly" disabled="true"/><Item key="monthly" text="Monthly"/></SegmentedControl><SegmentedControl id="segmented-demo-mirror" size="small" bind="segmented.value" semantics-label="同步周期镜像"><Item key="daily" text="日"/><Item key="weekly" text="周" disabled="true"/><Item key="monthly" text="月"/></SegmentedControl><Label id="segmented-demo-state" class="value" bind="segmented.state"/></WrapBox>
+              <WrapBox class="segmented-demo-row"><Button id="segmented-demo-host-third" class="demo-button" text="宿主选第 3 项"/><Button id="segmented-demo-reset" class="demo-button" text="重置第 1 项"/><Button id="segmented-demo-disable" class="demo-button" text="禁用受控两组"/><Button id="segmented-demo-enable" class="demo-button" text="恢复受控两组"/></WrapBox>
+              <Label id="segmented-demo-events" class="value" bind="segmented.events"/>
+              <Label class="value">动态条目 · 增删保留幸存项 ID；移除当前项沿原 EUI 策略静默选择邻近项，只有用户选择增加计数。</Label>
+              <SegmentedControl id="segmented-demo-dynamic" semantics-label="动态周期"><Item text="Daily"/><Item text="Weekly"/><Item text="Monthly"/></SegmentedControl>
+              <WrapBox class="segmented-demo-row"><Button id="segmented-demo-add" class="demo-button" text="加入一个选项"/><Button id="segmented-demo-remove" class="demo-button" text="删除末项"/><Button id="segmented-demo-last" class="demo-button" text="宿主选择末项"/><Button id="segmented-demo-restore" class="demo-button" text="恢复原三项"/></WrapBox>
+              <Label id="segmented-demo-dynamic-state" class="value" bind="segmented.dynamic-state"/>
+              <Label class="muted">此页使用基础 Widget 与声明式数据项。正式 UiTree 作者 / Player 数据项接入仍保持独立边界。</Label>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Menu / Dropdown / TabView / SegmentedControl</Label><Menu class="horizontal-menu" mode="horizontal" selectable="false"><MenuItem key="components" label="组件"/><MenuItem key="patterns" label="模式"/><SubMenu key="more" label="更多"><MenuItem key="accessibility" label="可访问性"/><MenuItem key="performance" label="性能"/></SubMenu></Menu><HBox class="demo-row"><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><SegmentedControl class="demo-segment" selected="0"><Item text="代码"/><Item text="预览"/><Item text="事件"/></SegmentedControl></HBox><TabView class="nested-tabs" selected="0"><Tab title="Usage"><Label class="value">导航组件保持稳定选中路径。</Label></Tab><Tab title="API"><Label class="value">事件通过 UiFrame 交给应用。</Label></Tab></TabView></VBox></Frame>
-            <NavigationNative/>
+            <NavigationNative id="navigation-native"/>
           </VBox></Panel></Tab>
 
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">

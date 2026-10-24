@@ -487,6 +487,9 @@ impl WidgetFactoryRegistry {
             if element.tag == "Switch" {
                 builtins::validate_switch_properties(element)?;
             }
+            if element.tag == "SegmentedControl" {
+                builtins::validate_segmented_properties(element)?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
@@ -502,7 +505,10 @@ impl WidgetFactoryRegistry {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<(), DeclarativeError> {
-        if matches!(element.tag.as_str(), "TextInput" | "TimePicker" | "Switch") {
+        if matches!(
+            element.tag.as_str(),
+            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl"
+        ) {
             // Match the builder's XML-over-CSS precedence and token resolution.
             let theme = Theme::default();
             let mut resolved = style.clone();
@@ -515,7 +521,9 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "Switch" {
+            if element.tag == "SegmentedControl" {
+                styles::validate_segmented_style(&element, &resolved)?;
+            } else if element.tag == "Switch" {
                 styles::validate_switch_style(&element, &resolved)?;
             } else if element.tag == "TimePicker" {
                 styles::validate_time_picker_style(&element, &resolved)?;
@@ -1445,8 +1453,17 @@ impl WidgetFactoryRegistry {
             Some(Selected),
             Some(segmented_binding()),
             build_segmented,
-            keyed_properties,
-            keyed_actions,
+            &[
+                "selected",
+                "bind",
+                "size",
+                "orientation",
+                "shape",
+                "block",
+                "disabled",
+                "semantics-label"
+            ],
+            &[SelectionChanged],
             KeyedMultiple
         );
         builtin!(
@@ -1537,6 +1554,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "InputNumber"
         | "ColorPicker"
         | "Checkbox"
+        | "SegmentedControl"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };

@@ -152,9 +152,10 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 覆盖率抗锯齿网格；hover、drag 和 focus 颜色由共享 interaction motion 插值，数值拖拽
 仍保持即时响应。
 
-`SegmentedControl` 使用无间隙共享轨道，当前项是 Elevated 选中面而不是一组独立按钮。
-切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的 focus 环也复用
-共享 motion，并且持续帧只触发 Paint。
+`SegmentedControl` 使用无间隙共享轨道；当前项在深色主题使用 Elevated、浅色主题使用 Surface，
+带轻阴影，三档行高为 24 / 32 / 40 px。横纵方向、block 均分和胶囊形状保持同一主题来源。
+切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的项焦点环复用
+共享 motion，持续动画只触发 Paint。同项内的稳定指针移动不要求重建 mesh。
 
 `TextInput` 提供 24 / 32 / 40 px、Outlined / Filled / Borderless / Underlined，基线从主题
 计算后应用明确的宽高、字号、内边距和颜色。disabled / read-only、error / warning、hover

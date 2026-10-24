@@ -336,12 +336,40 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_radio_button_style(&element("RadioButton"), style, target),
             RadioButton::declarative_style_owned,
         )),
-        "SegmentedControl" => Some(WidgetStyleAdapter::typed_with_setter(
-            SegmentedControl::style,
-            SegmentedControl::set_declarative_style,
-            |_, theme| crate::SegmentedStyle::from_theme(theme),
-            |style, target| apply_segmented_style(&element("SegmentedControl"), style, target),
-            SegmentedControl::declarative_style_owned,
+        "SegmentedControl" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let control = widget
+                    .as_any()
+                    .downcast_ref::<SegmentedControl>()
+                    .ok_or_else(|| {
+                        build_error(&element("SegmentedControl"), "style target mismatch")
+                    })?;
+                let previous = previous
+                    .and_then(|value| value.downcast_ref::<(crate::SegmentedStyle, bool, u8)>());
+                let owned = previous.is_some_and(|(_, owned, _)| *owned)
+                    || control.declarative_style_owned();
+                let element = element("SegmentedControl");
+                let mut parameters = builtins::segmented_parameters(&element, style)?;
+                let declared = parameters.inherit_undeclared(
+                    control,
+                    style,
+                    previous.map_or(0, |(_, _, declared)| *declared),
+                );
+                let mut prepared = crate::SegmentedStyle::from_theme_size(theme, parameters.size);
+                apply_segmented_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *control.style();
+                }
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    let control = widget
+                        .as_any_mut()
+                        .downcast_mut::<SegmentedControl>()
+                        .expect("validated SegmentedControl");
+                    parameters.apply(control);
+                    control.set_declarative_style(prepared);
+                })
+                .with_state((prepared, owned, declared)))
+            },
         )),
         "Slider" => Some(WidgetStyleAdapter::typed_with_setter(
             Slider::style,
@@ -1780,31 +1808,99 @@ pub(super) fn apply_radio_button_style(
     Ok(())
 }
 
+pub(super) fn validate_segmented_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    let parameters = builtins::segmented_parameters(element, style)?;
+    let mut target = crate::SegmentedStyle::from_theme_size(&Theme::default(), parameters.size);
+    apply_segmented_style(element, style, &mut target)
+}
+
 pub(super) fn apply_segmented_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut crate::SegmentedStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(value) = size(element, style)? {
-        target.min_size = value;
+    for (name, target) in [
+        ("width", &mut target.min_size.x),
+        ("height", &mut target.min_size.y),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if value < 0. {
+                return Err(build_error(element, format!("{name} must not be negative")));
+            }
+            *target = value;
+        }
     }
-    if let Some(value) = vector(element, style, "segment-size")? {
-        target.min_segment_size = value;
+    for (name, target) in [
+        ("segment-size", &mut target.min_segment_size),
+        ("control-padding", &mut target.control_padding),
+        ("segment-padding", &mut target.segment_padding),
+    ] {
+        if let Some(value) = vector(element, style, name)? {
+            if value.x < 0. || value.y < 0. {
+                return Err(build_error(element, format!("{name} must not be negative")));
+            }
+            *target = value;
+        }
     }
-    if let Some(value) = color(element, style, "background")?.flatten() {
-        target.background = value;
+    for (name, target) in [
+        ("border-width", &mut target.border_width),
+        ("segment-spacing", &mut target.segment_spacing),
+        ("segment-border-width", &mut target.segment_border_width),
+        ("icon-size", &mut target.icon_size),
+        ("icon-gap", &mut target.icon_gap),
+        ("focus-ring-width", &mut target.focus_ring_width),
+        ("focus-ring-gap", &mut target.focus_ring_gap),
+        ("divider-width", &mut target.divider_width),
+        ("divider-inset", &mut target.divider_inset),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if value < 0. {
+                return Err(build_error(element, format!("{name} must not be negative")));
+            }
+            *target = value;
+        }
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.rounding = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "selection-radius")? {
+        if value < 0. {
+            return Err(build_error(
+                element,
+                "selection-radius must not be negative",
+            ));
+        }
+        target.selection_rounding = CornerRadii::same(value);
+    }
+    for (name, target) in [
+        ("background", &mut target.background),
+        ("color", &mut target.visuals.normal.text),
+        ("selected-background", &mut target.visuals.selected.fill),
+        ("selected-color", &mut target.visuals.selected.text),
+        ("hover-background", &mut target.visuals.hovered.fill),
+        ("hover-color", &mut target.visuals.hovered.text),
+        ("pressed-background", &mut target.visuals.pressed.fill),
+        ("pressed-color", &mut target.visuals.pressed.text),
+        ("disabled-background", &mut target.visuals.disabled.fill),
+        ("disabled-color", &mut target.visuals.disabled.text),
+        ("focus-ring-color", &mut target.focus_ring_color),
+        ("divider-color", &mut target.divider_color),
+    ] {
+        if let Some(value) = color(element, style, name)?.flatten() {
+            *target = value;
+        }
     }
     if let Some(value) = color(element, style, "border-color")? {
         target.border_color = value;
     }
-    if let Some(value) = color(element, style, "color")?.flatten() {
-        target.visuals.normal.text = value;
-    }
-    if let Some(value) = color(element, style, "selected-background")?.flatten() {
-        target.visuals.selected.fill = value;
-    }
-    if let Some(value) = color(element, style, "selected-color")?.flatten() {
-        target.visuals.selected.text = value;
+    if let Some(value) = color(element, style, "selected-border-color")? {
+        target.visuals.selected.border = value;
     }
     Ok(())
 }
@@ -2805,14 +2901,43 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "SegmentedControl" => &[
+            "size",
+            "orientation",
+            "shape",
+            "block",
+            "disabled",
+            "semantics-label",
             "background",
             "border-color",
+            "border-width",
+            "corner-radius",
+            "selection-radius",
             "color",
+            "font-size",
             "height",
+            "width",
             "segment-size",
+            "control-padding",
+            "segment-padding",
+            "segment-spacing",
+            "segment-border-width",
             "selected-background",
             "selected-color",
-            "width",
+            "selected-border-color",
+            "hover-background",
+            "hover-color",
+            "pressed-background",
+            "pressed-color",
+            "disabled-background",
+            "disabled-color",
+            "icon-size",
+            "icon-gap",
+            "focus-ring-color",
+            "focus-ring-width",
+            "focus-ring-gap",
+            "divider-color",
+            "divider-width",
+            "divider-inset",
         ],
         "Slider" => &[
             "width",

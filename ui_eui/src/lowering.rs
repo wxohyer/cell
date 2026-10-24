@@ -695,3 +695,39 @@ mod time_picker_tests {
         assert!(result.is_ok(), "{result:?}");
     }
 }
+
+#[cfg(test)]
+mod segmented_author_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn segmented_exact_slot_does_not_open_unsupported_author_data_topology() {
+        let registry = crate::author_registry();
+        let descriptor = registry.layout_descriptor("SegmentedControl").unwrap();
+        assert_eq!(descriptor.capability, WidgetLayoutCapability::Slot);
+        assert_eq!(descriptor.child_topology, LayoutChildTopology::Data);
+        assert!(bypass_attribute_for("SegmentedControl", "size"));
+        for attributes in [
+            BTreeMap::new(),
+            BTreeMap::from([
+                ("block".into(), "true".into()),
+                ("orientation".into(), "vertical".into()),
+            ]),
+        ] {
+            let mut node: UiLayoutNode<String> = UiLayoutNode::new("SegmentedControl");
+            node.attributes = attributes;
+            let root = node.id;
+            let nodes = BTreeMap::from([(root, node)]);
+            let rejected = UiTree {
+                root,
+                nodes: &nodes,
+                title: "Segmented boundary",
+                stylesheet: "",
+            }
+            .validate(&registry, LayoutBudget::default())
+            .unwrap_err();
+            assert_eq!(rejected.field, "node.children");
+            assert!(rejected.reason.contains("data/region topology"));
+        }
+    }
+}

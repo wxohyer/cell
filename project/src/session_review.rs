@@ -60,6 +60,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             state: self.state.clone(),
             revision: self.revision,
             state_epoch: self.state_epoch,
+            required_capabilities: self.required_capabilities.clone(),
+            author_lease_lifecycle: self.author_lease_lifecycle.clone(),
             review_allocation_epoch: self.review_allocation_epoch,
             entrypoint_policy_generation: self.entrypoint_policy_generation,
             entrypoint_policies: self.entrypoint_policies.clone(),
@@ -69,6 +71,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             published_state: self.published_state.clone(),
             edit_receipts: Default::default(),
             edit_receipt_order: Default::default(),
+            edit_delivery_refs: Default::default(),
             accepted_edit_ids: Default::default(),
             recovery_log: None,
             recovery_pending: Vec::new(),
@@ -177,6 +180,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             state: self.state.clone(),
             revision: self.revision,
             state_epoch: self.state_epoch,
+            required_capabilities: self.required_capabilities.clone(),
+            author_lease_lifecycle: self.author_lease_lifecycle.clone(),
             review_allocation_epoch: self.review_allocation_epoch,
             entrypoint_policy_generation: self.entrypoint_policy_generation,
             entrypoint_policies: self.entrypoint_policies.clone(),
@@ -186,6 +191,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             published_state: self.published_state.clone(),
             edit_receipts: Default::default(),
             edit_receipt_order: Default::default(),
+            edit_delivery_refs: Default::default(),
             accepted_edit_ids: Default::default(),
             recovery_log: None,
             recovery_pending: Vec::new(),
@@ -227,11 +233,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )
             })?;
             snapshot.authorize_history_change_set(&command.principal, &step, undo)?;
-            if let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
-                step.operations()
+            if let [
+                crate::ProjectResourceOperation::ApplyDomainDelta {
+                    asset,
+                    schema,
+                    delta,
+                    ..
+                },
+            ] = step.operations()
             {
                 let body = snapshot
-                    .prepare_history_body(&command.principal, *asset, schema)
+                    .prepare_history_body(&command.principal, *asset, schema, delta)
                     .await?;
                 snapshot
                     .state
@@ -243,7 +255,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             step
         } else {
             match incremental {
-                Some(edit) => edit.change,
+                Some(edit) => {
+                    if !edit.no_op
+                        && let Some((asset, baseline)) = edit.baseline
+                    {
+                        snapshot
+                            .state
+                            .working_copies
+                            .get_mut(&asset)
+                            .expect("review cold copy")
+                            .bytes = baseline;
+                    }
+                    edit.change
+                }
                 None => snapshot.prepare_change_set(command, &mut ids).await?,
             }
         };

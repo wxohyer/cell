@@ -29,7 +29,18 @@
       "identity_constant": "PROJECT_FORMAT",
       "codec_sources": [
         "db/src/project_layout.rs"
-      ]
+      ],
+      "supported_versions": [
+        1,
+        2
+      ],
+      "default_write_version": 1,
+      "capability_sets": {
+        "1": null,
+        "2": [
+          "cell.project.ui-author-delta.v1"
+        ]
+      }
     },
     {
       "schema_id": "cell.resource_catalog",
@@ -69,7 +80,18 @@
           "owner": "db/src/resource_repository.rs",
           "type": "Head"
         }
-      ]
+      ],
+      "supported_versions": [
+        1,
+        2
+      ],
+      "default_write_version": 1,
+      "capability_sets": {
+        "1": null,
+        "2": [
+          "cell.project.ui-author-delta.v1"
+        ]
+      }
     },
     {
       "schema_id": "cell.publication_journal",
@@ -464,7 +486,8 @@
       "constant_source": "editor/ui/src/layout_document.rs",
       "codec_sources": [
         "editor/ui/src/layout_document.rs",
-        "editor/ui/src/layout_document/composition.rs"
+        "editor/ui/src/layout_document/composition.rs",
+        "editor/ui/src/author_codec.rs"
       ],
       "related_types": [
         {
@@ -472,8 +495,8 @@
           "type": "ResourceDocument"
         },
         {
-          "owner": "editor/ui/src/font_edit_cache.rs",
-          "type": "Image",
+          "owner": "editor/ui/src/author_codec.rs",
+          "type": "DocumentView",
           "identity_type": "&str"
         }
       ],
@@ -1377,7 +1400,7 @@
     },
     {
       "schema_id": "cell.ui_runtime",
-      "schema_version": 1,
+      "schema_version": 2,
       "owner": "ui/src/runtime_codec.rs",
       "type": "RuntimeWire",
       "version_field": "schema_version",
@@ -1482,6 +1505,81 @@
         "app/cell_editor/src/automation/debug_protocol.rs"
       ],
       "decode_policy": "derived_original_runtime_message_window_only; required explicit String schema_id and u32 schema_version reject foreign family/unknown version through field deserializers; closed Snapshot/Record/Call and typed DebugScope/DebugSource; validate canonical nonzero UUID epoch, exact Run/owner/instance/invocation identity, increasing allocated sequence range, first retained/tail, explicit dropped/saturated counters and complete encoded record byte count;256records/256KiB retained and64KiB per record; eviction/oversize preserve holes; no dedup, writer, persistent log, receipt, recovery, execution grant or latest source lookup"
+    },
+    {
+      "schema_id": "cell.project_ui_author_delta_migration_journal",
+      "schema_version": 2,
+      "owner": "project/src/format_migration.rs",
+      "type": "MigrationJournalV2",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "codec_sources": [
+        "project/src/format_migration.rs"
+      ],
+      "decode_policy": "Exact closed kind ui_author_delta_migration with sealed plan and complete before/after protected images; schema2 only at publication journal/<CID>.json plus immutable attempt intent; header dispatch refuses unknown schemas; ordinary Journal remains1. Ordinary open rejects active guard; only explicit recovery with verified exact CID and digest admits candidate reads. Legacy private unguarded intent path fails closed.",
+      "version_constant": "MIGRATION_JOURNAL_SCHEMA_VERSION",
+      "related_types": [
+        {
+          "owner": "project/src/format_migration.rs",
+          "type": "Header"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.project_format_migration_proof",
+      "schema_version": 1,
+      "owner": "project/src/format_migration.rs",
+      "type": "ProjectFormatMigrationProof",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/format_migration.rs"
+      ],
+      "decode_policy": "bounded exact sealed plan and protected images; explicit migration/recovery only; proof validated against original intent and terminal envelope"
+    },
+    {
+      "schema_id": "cell.project_performance_snapshot",
+      "schema_version": 1,
+      "owner": "project/src/diagnostics.rs",
+      "type": "ProjectPerformanceSnapshot",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "PROJECT_PERFORMANCE_SCHEMA_VERSION",
+      "codec_sources": [
+        "project/src/diagnostics.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.project.format_migration_result",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/project_lifecycle_service.rs",
+        "app/cell_editor_cli/src/output.rs"
+      ],
+      "decode_policy": "manual JSON result schema with explicit literal 1; CLI validates action/status/command identity and typed proof before success classification"
+    },
+    {
+      "schema_id": "cell.project_ui_author_delta_migration_terminal",
+      "schema_version": 1,
+      "owner": "project/src/format_migration.rs",
+      "type": "TerminalIndex",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/format_migration.rs"
+      ],
+      "decode_policy": "Fixed terminal.json role with closed kind ui_author_delta_migration_terminal and exact command_id/intent_hash/proof_hash/direction; validates immutable attempt intent and proof before accepting terminal result; active publication guard still requires explicit cleanup."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1500,11 +1598,6 @@
       "owner": "blueprint_definition/src/types.rs",
       "type": "HostCallProperty",
       "reason": "Host call operation version, nested author property"
-    },
-    {
-      "owner": "editor/ui/src/font_edit_cache.rs",
-      "type": "Root",
-      "reason": "Derived parse cache projection; current cell.ui Image owns the byte header validation"
     },
     {
       "owner": "eui_components/src/floating_tool_panel.rs",
@@ -1575,6 +1668,21 @@
       "owner": "release/src/manifest.rs",
       "type": "ContractRequirement",
       "reason": "Nested exact Host ABI contract identity/version/digest requirement in cell.runtime_package Manifest, not an independent stored envelope"
+    },
+    {
+      "owner": "editor/ui/src/property_effect.rs",
+      "type": "PropertyBatch",
+      "reason": "Nested typed domain delta carried inside ApplyDomainDelta under exact cell.ui.property-effect.v1 discriminator; no independent schema_version field. Project v2 required capability gates persistence; owning transition strictly dispatches and validates payload."
+    },
+    {
+      "owner": "ui/src/plot.rs",
+      "type": "PlotCurveBinding",
+      "reason": "Versioned nested author/runtime Plot function binding carried inside owning UI envelope; validate_values enforces PLOT_BINDING_VERSION and complete signature/resource closure. It is not a standalone document envelope."
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "type": "PlotSafeBlueprintEffect",
+      "reason": "Nested strict discriminator cell.ui.plot-safe-blueprint-effect.v1 wraps a scalar embedded Blueprint delta, carries exact asset/target pair, and is persisted only under cell.project.ui-author-delta.v1. No independent schema_version field or standalone document; owning decoder rejects unknown fields and mismatched inner owner/target."
     }
   ],
   "codec_entrypoint_audit": [
@@ -2113,6 +2221,31 @@
       "owner": "app/cell_editor_cli/src/agent_runtime.rs",
       "format": "cell.run_output_window",
       "policy": "original_Run_read_consumer; project parses the original receipt result output_window as RunOutputWindowSnapshot then calls validate before exact requested Run/source/cursor checks and bounded paging. Cursor binds original Host startup, logical Session, frozen project/fingerprint, Run and window epoch; no fallback to latest, ACK or replay. Observation/check result and original operation_evidence remain nested in existing automation CLI reply/Agent profile; no new persistent report/cursor format. Final observation/check sequencing bounds every later read and original-operation wait by its cooperative deadline; zero time permits one initial snapshot, and minimum duration uses first Run receipt to latest Run request rather than slow RPC/UI elapsed time. Public values are evaluated only after a later same-Run health/source read. GUI diagnostic matching prefers shared typed_kind while preserving the legacy raw kind field."
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "format": "cell.project_ui_author_delta_migration_journal",
+      "policy": "fixed role path and bounded decode; validate schema, exact intent/plan hashes and before/after identity before write; ordinary open refuses pending migration"
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "format": "cell.project_format_migration_proof",
+      "policy": "fixed role path and bounded decode; validate schema, exact intent/plan hashes and before/after identity before write; ordinary open refuses pending migration"
+    },
+    {
+      "owner": "project/src/diagnostics.rs",
+      "format": "cell.project_performance_snapshot",
+      "policy": "derived diagnostic snapshot only; counters do not authorize project writes or establish full lifecycle performance"
+    },
+    {
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "format": "cell.project.format_migration_result",
+      "policy": "shared GUI/CLI lifecycle response; stable schema/action and original command ID; Unknown remains non-retry-safe"
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "format": "cell.project_ui_author_delta_migration_terminal",
+      "policy": "fixed terminal index role, closed migration-terminal kind, exact command/intent/proof/direction validation; no generic Journal v2 permission"
     }
   ],
   "serialization_boundary_audit": [
@@ -2565,86 +2698,6 @@
       "families": [
         "cell.scene-tool-state"
       ]
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "attachment_receipt_matches",
-      "serde_call": "serde_json::to_string",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "graph_attachment_receipt",
-      "serde_call": "serde_json::from_str",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "graph_attachment_receipt",
-      "serde_call": "serde_json::from_value",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "graph_attachment_receipt",
-      "serde_call": "serde_json::to_string",
-      "count": 6,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "graph_attachment_receipt",
-      "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "library_binding_graph_diff_proof",
-      "serde_call": "serde_json::from_str",
-      "count": 2,
-      "review": "nested_dto_or_third_party; decodes before/after LibraryCall NodeProperty from a confirmed bounded semantic receipt after exact owner/graph/node checks; only unchanged import/function retains the same owning Scene/Prefab binding projection, otherwise full author read",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "literal_value_alias_proof",
-      "serde_call": "serde_json::from_str",
-      "count": 2,
-      "review": "nested_dto_or_third_party; decodes before/after NodeProperty from the Core Accepted complete SemanticDiff after unique full target and baseline property checks; canonical literal alias mirror reuses BlueprintSemanticAdapter::property_semantic_value with fixed pin and attachment ABI checks; no persistent body write or new envelope",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "project_moved_blueprint",
-      "serde_call": "serde_json::from_str",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "project_moved_blueprint",
-      "serde_call": "serde_json::to_string",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
-      "function": "project_scalar_receipt",
-      "serde_call": "serde_json::from_str",
-      "count": 16,
-      "review": "nested_dto_or_third_party; reads before/after group presentation, variable name/default, interface name and node title/enabled/property/presentation DTOs from confirmed semantic receipts; exact owner/graph/member and before-image checks guard view projection, with full-read fallback",
-      "families": []
     },
     {
       "owner": "publish/src/compile.rs",
@@ -3664,52 +3717,6 @@
       "families": []
     },
     {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "delta",
-      "serde_call": "serde_json::from_value",
-      "count": 7,
-      "review": "nested_dto_or_third_party; parses AssetId, target/graph Ref, move-node Ref, property before/after, PinType and AuthorValue inside bounded embedded deltas; frozen UI attachment scope and scalar/default-type constraints forbid reference or nominal-signature changes",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "encode_with_definitions",
-      "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; replaces only the frozen validated inline attachment path with a validated nested BlueprintDefinition; complete host shell retains format authority",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "encode_with_definitions",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; materializes the immutable current host wire shell after exact definition/location validation, preserving host envelope and all non-Blueprint fields",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "open",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; captures the wire shell of the owning adapter-decoded host only after behavior/location/reference validation; parsing Value does not admit arbitrary author bytes",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/font_edit_cache.rs",
-      "function": "encode",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
       "owner": "editor/ui/src/font_edit_cache.rs",
       "function": "try_font_edit",
       "serde_call": "serde_json::to_value",
@@ -3721,7 +3728,7 @@
       "owner": "editor/ui/src/layout_adapter.rs",
       "function": "apply_with_sources",
       "serde_call": "serde_json::from_value",
-      "count": 1,
+      "count": 2,
       "review": "nested_dto_or_third_party; decodes namespaced ui.edits Slot DTOs with complete widget references for the existing bounded batch layout command; the document operation validates Slot/layout policy",
       "families": []
     },
@@ -3761,7 +3768,7 @@
       "owner": "editor/ui/src/layout_adapter.rs",
       "function": "snapshot",
       "serde_call": "serde_json::to_value",
-      "count": 6,
+      "count": 7,
       "review": "nested_dto_or_third_party; projects attributes, ordered child links, resource instance, public slots, attachment and slot declaration DTOs into complete semantic snapshots; does not publish or replace author authority",
       "families": []
     },
@@ -3769,16 +3776,6 @@
       "owner": "editor/ui/src/layout_document/composition.rs",
       "function": "decode_resource_document",
       "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/layout_document/composition.rs",
-      "function": "encode_resource_document",
-      "serde_call": "serde_json::to_vec_pretty",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
       "families": [
@@ -4186,7 +4183,7 @@
     },
     {
       "owner": "project/src/publication.rs",
-      "function": "journals",
+      "function": "journals_with_migration_admission",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -4197,7 +4194,7 @@
     },
     {
       "owner": "project/src/publication.rs",
-      "function": "preflight",
+      "function": "preflight_with_migration_admission",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -5508,7 +5505,7 @@
       "owner": "app/cell_editor_cli/src/output.rs",
       "function": "classify",
       "serde_call": "serde_json::from_value",
-      "count": 2,
+      "count": 6,
       "review": "nested_dto; reads existing Host BridgeError only at reply and operation receipt error positions to derive process status; author payloads are preserved",
       "families": [
         "cell.automation_reply"
@@ -5945,6 +5942,722 @@
       "serde_call": "serde_json::from_value",
       "count": 1,
       "review": "nested_validated_projection_roundtrip; converts only project-produced validated delta.output into typed RunOutputRecord accumulation for bounded exact assertion evaluation; original read outcomes stay retained separately and no new execution or persistent log authority is created.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "encode_nodes_with_definition",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "borrowed owning cell.ui canonical full document writer and bounded encoded-length sink; exact same field order for overlays and base",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "measured_len_nodes",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "borrowed owning cell.ui canonical full document writer and bounded encoded-length sink; exact same field order for overlays and base",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/property_effect.rs",
+      "function": "json_len",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested property value/size accounting only; strict PropertyBatch discriminator and bounded reversible changes, no standalone author envelope",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/property_effect.rs",
+      "function": "property_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested property value/size accounting only; strict PropertyBatch discriminator and bounded reversible changes, no standalone author envelope",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "project/src/session_receipt.rs",
+      "function": "with_complete_result_bytes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested complete Project result/change/root metadata encoding and bounded paginated result delivery; immutable accepted result identity checked, no new persistent envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/session_receipt.rs",
+      "function": "with_complete_changes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested complete Project result/change/root metadata encoding and bounded paginated result delivery; immutable accepted result identity checked, no new persistent envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/session_receipt.rs",
+      "function": "freeze_session_delivery_reference",
+      "serde_call": "serde_json::to_vec",
+      "count": 3,
+      "review": "nested complete Project result/change/root metadata encoding and bounded paginated result delivery; immutable accepted result identity checked, no new persistent envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/session_receipt.rs",
+      "function": "session_edit_result_byte_page",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested complete Project result/change/root metadata encoding and bounded paginated result delivery; immutable accepted result identity checked, no new persistent envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/authoring_diagnostics.rs",
+      "function": "snapshot_authoring_performance_capture",
+      "serde_call": "serde_json::to_value",
+      "count": 6,
+      "review": "derived performance diagnostics and controlled JSONL counters; not author source, not a persistent project envelope",
+      "families": [
+        "cell.project_performance_snapshot"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/authoring_diagnostics.rs",
+      "function": "snapshot_authoring_performance_capture",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "derived performance diagnostics and controlled JSONL counters; not author source, not a persistent project envelope",
+      "families": [
+        "cell.project_performance_snapshot"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/authoring_diagnostics.rs",
+      "function": "drop",
+      "serde_call": "serde_json::to_writer",
+      "count": 5,
+      "review": "derived performance diagnostics and controlled JSONL counters; not author source, not a persistent project envelope",
+      "families": [
+        "cell.project_performance_snapshot"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "typed format lifecycle evidence nested in existing CLI response; preserve original command identity and unknown result",
+      "families": [
+        "cell.project.format_migration_result"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "apply_format_agent_evidence",
+      "serde_call": "serde_json::from_value",
+      "count": 5,
+      "review": "strict format lifecycle response and proof interpretation before result classification; unrelated preexisting nested result decoding remains",
+      "families": [
+        "cell.project.format_migration_result",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "prepare_organization",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested node positions/organization fields inside existing typed domain delta; no new envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/managed.rs",
+      "function": "validate_envelope_pair",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "shared Manifest/Head envelope and project identity pair validation before ordinary author open",
+      "families": [
+        "cell-project",
+        "cell.project_head"
+      ]
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "function": "migrate_envelope_session",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "explicit migration rewrite of existing session record and retained author envelope; validates old generation and adjusts only required manifest-bound identities",
+      "families": []
+    },
+    {
+      "owner": "publish/src/input.rs",
+      "function": "flush",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "derived opt-in publication performance JSONL output; no author source or project envelope serializer",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/plot_author.rs",
+      "function": "accept_plot_catalog",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "existing HEAD nested Plot catalog semantic response, size and typed fields validated before completing draft; original Project command remains authority",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/plot_author.rs",
+      "function": "accept_plot_catalog",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "existing HEAD nested Plot catalog semantic response, size and typed fields validated before completing draft; original Project command remains authority",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "plot_curve_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "existing HEAD nested Plot binding projection/action; validate owning document and signature after decode; no standalone project or UI envelope",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/plot_authoring.rs",
+      "function": "enrich_catalog",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "existing HEAD derived Plot function catalog semantic value, bounded before Inspector delivery; no persistent envelope",
+      "families": []
+    },
+    {
+      "owner": "eui/src/declarative/builder/builtins.rs",
+      "function": "parse_color_picker_preset_groups",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "existing HEAD third-party-style declarative color picker preset groups field parsed as nested UI attribute, not Cell file envelope",
+      "families": []
+    },
+    {
+      "owner": "eui/src/font/candidate_probe.rs",
+      "function": "candidate_cold_scenario_probe",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "existing HEAD external test helper of candidate_tests.rs; ignored cold-process diagnostic config/output, no production author protocol",
+      "families": []
+    },
+    {
+      "owner": "eui/src/font/candidate_probe.rs",
+      "function": "candidate_cold_scenario_probe",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 2,
+      "review": "existing HEAD external test helper of candidate_tests.rs; ignored cold-process diagnostic config/output, no production author protocol",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "plot_effect",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "plot_effect",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "prepare_action",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "prepare_action",
+      "serde_call": "serde_json::to_vec",
+      "count": 4,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "is_noop_action",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "transition",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "transition",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "lookup_intent",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_active_terminal_envelopes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "plan_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "query",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "execute_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "execute_with_domains",
+      "serde_call": "serde_json::to_vec",
+      "count": 3,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_recovery_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 6,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_recovery_with_domains",
+      "serde_call": "serde_json::to_vec",
+      "count": 3,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_session_rewrite",
+      "serde_call": "serde_json::from_slice",
+      "count": 4,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_session_rewrite",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "validate_session_rewrite",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "recover_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "recover_desktop_format_migration_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "recover_web_format_migration_with_domains",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "families": []
+    },
+    {
+      "owner": "project/src/migration_domain_validation.rs",
+      "function": "from_head",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "canonical before Head digest binds executable recovery source; domain-owned delta validation after bounded materialization and original capability admission; no parallel author writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "fixture_on",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "native_migration_kill_child",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "native_sigkill_on_both_envelope_writes_and_flushes_keeps_original_or_explicitly_recovers",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "active_terminal_direction_rejects_opposite_supported_envelopes_without_writes_but_old_query_stays_exact",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "active_terminal_direction_rejects_opposite_supported_envelopes_without_writes_but_old_query_stays_exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "rollback_allows_normal_v1_edit_save_then_new_migration_preserves_old_terminal_proof",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_session_blueprint_fields",
+      "serde_call": "serde_json::from_str",
+      "count": 4,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_session_blueprint_content",
+      "serde_call": "serde_json::from_str",
+      "count": 6,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_scalar_receipt",
+      "serde_call": "serde_json::from_str",
+      "count": 16,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "library_binding_graph_diff_proof",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "literal_value_alias_proof",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::to_string",
+      "count": 6,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "attachment_receipt_matches",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_moved_blueprint",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_moved_blueprint",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested semantic Inspector fields/content parsed after exact author lease binding; no project envelope decoder",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/blueprint_incremental.rs",
+      "function": "plot_scalar_delta",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/blueprint_incremental.rs",
+      "function": "delta",
+      "serde_call": "serde_json::from_value",
+      "count": 7,
+      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/blueprint_incremental.rs",
+      "function": "open_mode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/embedded_incremental_adapter.rs",
+      "function": "validate_persisted_blueprint_delta",
+      "serde_call": "serde_json::from_value",
+      "count": 4,
+      "review": "closed-project nested legacy Blueprint delta validator; reject unknown schema discriminator, exact Asset/Definition target and typed scalar/move/member payload shape, finite presentation and resource budgets; no standalone envelope or write authority",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "validate_persisted_ui_delta",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "closed-history nested UI property/Plot scalar encoded-size admission; 64 KiB budget before strict variant decode and before-envelope capability comparison",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "validate_persisted_ui_delta",
+      "serde_call": "serde_json::from_value",
+      "count": 6,
+      "review": "closed-history strict PropertyBatch/PlotSafeBlueprintEffect and inner typed property decode; exact working schema, asset/target, unique fields and finite/type rules; required capability returned only after validation",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "exact_json_eq",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested touched-field/node canonical wire equality supplements PartialEq to distinguish signed zero; no full document export, independent envelope or writer",
+      "families": []
+    },
+    {
+      "owner": "frontend/blueprint/src/content_receipt.rs",
+      "function": "property_image_matches",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "derived Blueprint content receipt compares exact nested NodeProperty wire images before/after applying a source-bound projection; handles signed zero, no author write or independent envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "terminal_result",
+      "serde_call": "serde_json::from_slice",
+      "count": 3,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "decode_migration_journal",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration.rs",
+      "function": "confirm_result",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "families": [
+        "cell-project",
+        "cell.project_head",
+        "cell.project_ui_author_delta_migration_journal",
+        "cell.project_ui_author_delta_migration_terminal",
+        "cell.project_format_migration_proof"
+      ]
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "every_migration_write_and_flush_before_after_failure_is_recoverable_or_keeps_old_envelopes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "unshipped_unguarded_intent_and_unknown_migration_roles_fail_closed_without_writes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
+      "families": []
+    },
+    {
+      "owner": "project/src/format_migration_qa.rs",
+      "function": "unshipped_unguarded_intent_and_unknown_migration_roles_fail_closed_without_writes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
       "families": []
     }
   ]

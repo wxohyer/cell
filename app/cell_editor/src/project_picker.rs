@@ -37,6 +37,12 @@ impl ProjectPicker for PlatformProjectPicker {
                 .set_file_name("Untitled.cell")
                 .save_file()
                 .map(ensure_cell_extension),
+            ProjectSelectionPurpose::UpgradeFormat => rfd::FileDialog::new()
+                .set_title("升级项目作者格式 · 请选择已关闭的项目目录")
+                .pick_folder(),
+            ProjectSelectionPurpose::RecoverFormat => rfd::FileDialog::new()
+                .set_title("恢复项目格式升级 · 请选择已关闭的原项目目录")
+                .pick_folder(),
             ProjectSelectionPurpose::Open => rfd::FileDialog::new()
                 .set_title("打开 Cell 项目目录")
                 .pick_folder(),

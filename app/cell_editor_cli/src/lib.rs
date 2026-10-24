@@ -109,6 +109,21 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             "timeout must be in 0..=30000 milliseconds",
         ));
     }
+    if args.command == Command::ProjectFormat {
+        if args.project.is_none() {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "project format requires a closed --project PATH",
+            ));
+        }
+        let input = serde_json::from_value(read_input(&args.input, stdin)?).map_err(|error| {
+            BridgeError::new(
+                "invalid_request",
+                format!("invalid format lifecycle request: {error}"),
+            )
+        })?;
+        return transport.local_format(input);
+    }
     if args.command == Command::ProjectCreate && args.project.is_some() {
         require_empty_input(stdin)?;
         let name = args.name.clone().ok_or_else(|| {

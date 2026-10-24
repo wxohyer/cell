@@ -113,6 +113,46 @@ Undo/Redo 和有效恢复材料 → 在唯一 writer lease 下耐久安装 v2 �
 Source review 不代替旧二进制实测；能力门验收前只允许纯 effect/codec/fixture 前置工作。
 本节是 P0 合同的风险收口，不在 P0 实施升级，也不授权切换原项目。
 
+### 2.5 P1 实施定标（2026-10-24）
+
+本节记录 P1 实施中已明确的预算与展示成本边界，不改写 P0 的诊断结果，也不表示 P1
+构建、运行或性能验收已经完成；当期证据见 [P1 实施记录](../development/large-document-p1-progress.md)。
+
+| 操作或交付 | P1 硬上限与行为 |
+| --- | --- |
+| `ui.property_set` | 持久 effect 不超过 64 KiB；完整正反 SemanticDiff 的组合编码不超过 128 KiB |
+| `ui.properties_set` | 原 1–256 项、参数 64 KiB 与持久 effect 64 KiB 限制保持；完整正反 SemanticDiff 的组合编码独立限制为 1 MiB |
+| 常规接受回执 | 整个 inline 回执不超过 16 KiB；超过后返回精确结果引用，完整 Diff、诊断与结果来源通过受预算读取交付，不截断 |
+| UI 正文与容量 | 8 MiB 正文、4 MiB 累计文本、10,000 节点、depth 128 和每节点 128 attributes 保持；本次不开放 P4 容量 |
+
+正反 Diff 组合按紧凑 JSON 实际编码字节计量。单字段与批量使用不同门槛的依据是：两个普通
+Label 交换名称时，保留原 `NodeUpdated` 完整语义的正反 Diff 已实测为 191305 B；不能为
+压低回执删掉其属性、affordances 或其它真实元数据。已有 Blueprint move batch 也采用独立
+delta/Diff 预算。1 MiB 只定标 UI 原子批次的完整 Diff，不扩大 effect、正文、文本或节点预算；
+超过相应 Diff 门槛的操作走已登记的完整 Adapter 回退并记录原因，不计入增量通过范围。
+
+普通 Blueprint move 及其 Undo/Redo 在 P1 热路径中也不得复制整个 selected graph。
+前端使用独占、可丢弃的图展示 cache，以已消费接受结果和精确 root lease 提供的局部 geometry
+patch 更新；Project 仍拥有唯一作者正文、Revision 与历史。已发出的旧 immutable snapshot 和
+旧 root 读取必须保持自洽，不得原地修改共享快照，也不得用 `Arc::make_mut` 的整图复制掩盖
+热路径成本。冷打开、切图时构建整图投影另列成本；P2 的空间索引、可见集合与 LOD 不提前。
+
+独立验收须观察完整正文请求、codec、Definition/Layout/history payload clone、全定义验证以及
+selected graph clone；普通 property → move → property 与对应 Undo/Redo 的这些热计数均须为零。
+局部 patch 的实际节点、group 与字节工作量单列；没有相应索引或运行测量时，不由零 clone
+计数推导所有查询、绘制或依赖闭包均为 O(变化量)。共享快照、来源冲突或投影失败必须明确
+退休/重读投影，保留已接受事实且不重发 Command；普通受支持 move 不能以常态完整回退代替
+graph clone 零门。
+
+Diff oracle 分别遵循其已发布合同：新 UI 属性的正反 Diff 与完整 owning Adapter 严格一致；
+Blueprint move 保留 P0 已有的局部位置/presentation Diff，不重新携带全文 attachment 镜像。
+其验证须同时满足 fresh-cold 既有 typed reducer 的正反 Diff 等价、完整 canonical 正文等价，
+以及完整持久变化覆盖：按确切 before/after presentation 和完整身份重放后，其余正文、关系、
+声明与绑定不变。完整 Adapter 的额外 `ui.attachment`、`behavior.attachment_record` 或
+`behavior.graph_record` 只能在证明其内容正好由相同局部变化推导后视为重复投影，未知差异
+仍须失败。查询裁剪/摘要函数不能参与权威 Diff oracle；所属 root/revision/lease 和实际
+geometry/presentation 投影仍须失效或重绑定，不能把未重建的完整镜像宣称为当前正文。
+
 ## 3. 小回执、来源租约与投影
 
 最小接受回执包含 command ID、Project/Session、from/to EditCursor、PublishedRevision、
@@ -236,6 +276,8 @@ descriptor 解为旧 JSON。`AssetId` 不由 Content 路径决定。
 staging、校验所有当前正文及拟保留历史、写新根/闭包、核语义/身份、一次切换可见根。
 失败保留可打开旧状态；未知结果查询/恢复。迁移保留可验证备份或旧只读根，并先验收当前作品、
 Undo、指定版本、精确 pins 与运行/导出；清理是后续独立 Retention Command。
+
+P1 的封闭信封迁移已执行的领域准入、当前正文与有效恢复前缀检查，以及尚未覆盖的完整历史分支语义，见[迁移前的领域材料验证](../../project/README.md#迁移前的领域材料验证)；该阶段范围不替代上述长期迁移合同。
 
 旧程序必须在写租约/恢复/作者写入前拒绝新格式；不能让它打开 descriptor 后覆盖。旧完整
 schema 1 JSON 继续通过显式导入/导出支持，不恢复已经退役的 RON、旧代际 v1 或任意历史 decoder。

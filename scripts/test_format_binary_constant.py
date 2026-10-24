@@ -10,7 +10,7 @@ class BinaryConstantTests(unittest.TestCase):
         self.assertFalse(checker.constant_version_matches(source, "VERSION", 1))
         self.assertFalse(checker.constant_version_matches(source, "VERSION", 2, "u16"))
         self.assertFalse(checker.constant_version_matches(source, "VERSION", 1, "u8"))
-        existing = (checker.ROOT / "app/cell_editor/src/run_release.rs").read_text()
+        existing = (checker.ROOT / "publish/src/legacy_release.rs").read_text()
         self.assertTrue(checker.constant_version_matches(existing, "RELEASE_REPORT_VERSION", 1))
         self.assertFalse(checker.constant_version_matches(existing, "RELEASE_REPORT_VERSION", 1, "u16"))
 

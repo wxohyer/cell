@@ -452,3 +452,44 @@ use the corresponding B-family function icons. Instance declarations use `instan
 locals retain `variable`. The retained member-tree comparison includes icon references so a
 purity-only change refreshes its icon without changing author semantics. Delay/WaitEvent keep
 their delay icon; HostTask/CallTask use the async-function icon.
+
+## P1 声明与几何来源
+
+几何投影由 App 从确切 Project root lease 读取当前节点/组。`BlueprintEditor` 持有当前图的
+展示数据；Inspector 的 Definition Arc 是声明投影，几何变化可以复用同一份不可变声明。
+切图读取新目标图的 typed slice，不从声明投影复制旧图的坐标，也不从 Widget 反推作品。
+签名、成员或结构变化继续按其真实依赖失效；几何和普通 UI 字段不会把声明缓存冒充新作品正文。
+
+`set_author_metadata_source` 把原来已验证的相同 Arc 绑定到新授权上下文。
+验证备忘只弱持该 Arc，并比较项目、资产、图成员、Host 操作目录和库绑定来源；它不授予写权，
+也不保活已关闭的作者 root。重新激活同一来源不再完整验证 Definition；不同来源仍完整校验。
+声明表单对相同共享来源只续当前上下文，保留原控件及本地 Draft。确认仍走一次正式 Command，
+取消不产生作者提交。实际构建、独立回归与真实 GUI/Web 结果见
+[P1 阶段记录](../../docs/development/large-document-p1-progress.md)。
+
+P1 的普通移动与 Undo/Redo 通过 `BlueprintGeometryReceipt` 更新 App 和画布各自独占的
+可丢弃展示缓存，仅传坐标、尺寸、可选 presentation 的存在性和受影响组。
+冷安装／切图单列一次完整图展示复制；普通几何补丁不会为取得可变引用而复制整个图。
+App 先校验确切 lease 与完整 Diff；前端再核旧展示值以及真实新来源中的局部后像。
+若外部仍强持旧展示快照，热补丁明确拒绝并重新投影，旧快照保持不变。
+确切几何接受的 before／after、cursor 与 root 连续边会保留到该次完整投影；只有新来源与局部后像
+实际匹配后才发布，让等待中的 pointer Draft 继续按原 exact-old 规则确认。接受尚未投影时不发布，
+非本地跳变与内容变化不凭这条几何证据续租，也不会重发已接受的 Command。
+Pan／Wire 派生缓存只弱持图来源；弱引用脱离后重建其派生几何，不保活作者或旧展示根。
+实际 clone 次数及所复制节点／边数来自 `BlueprintEditor::clone` 的显式 opt-in 计数。
+仍存在的线性节点查找与绘制遍历不属于零 clone 承诺，也不表示已实现 P2 分页／空间索引。
+结构编辑仍可退回原完整 Adapter；其结果是字节工作根时，下一条受支持操作首次建立 typed 工作根
+属于一次冷开启成本，需与该次结构修改单列。完成正式预热后的连续普通属性／移动／历史补丁
+必须保持完整 Definition／Layout／图 clone 与全文 codec 为零，不能以反复冷开解释普通路径成本。
+
+`BlueprintContentReceipt` 将同一来源协议用于 Title、受限 Enabled 与固定签名字面量：
+Float、Integer、Boolean、String／Text／Name、Color、Vector；浮点与向量分量必须有限，
+FunctionEntry／Return 的 Enabled 不进入此展示快路。Object、Duration、FormatText、
+PrintString、LibraryCall、声明、引用、签名和结构编辑沿原完整语义路径。
+App 以闭合 Diff、节点完整静态形状和确切新 root 证明补丁，画布以 before-source Weak、
+实际 cursor 边及 after root 绑定旧展示来源；节点属性比较保留浮点零的符号。
+内容更新脱离 Weak 来源并失效布局／连线／平移／命中派生缓存，不把旧 allocation 身份当成新正文。
+
+内容编辑可复用已证明不变的声明集合，但原 Definition Arc 的函数正文资格会失效。
+Functions 与 BehaviorReuse 保留 Dirty Draft，暂停刷新续租和确认；取消后显式重开，
+从确切 Project 来源完整读取才恢复资格。几何及普通 UI 字段不触发这项语义资格失效。

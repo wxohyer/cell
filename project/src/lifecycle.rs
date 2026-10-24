@@ -14,20 +14,37 @@ use serde::{Deserialize, Serialize};
 
 const CREATE: &str = "project.lifecycle.create";
 const IMPORT: &str = "project.lifecycle.import";
+const MIGRATE: &str = "project.lifecycle.migrate_format";
+const RECOVER_MIGRATION: &str = "project.lifecycle.recover_format_migration";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
     Create(ProjectCreateRequest),
     Import(crate::ProjectImportRequest),
+    MigrateFormat(crate::ProjectFormatMigrationRequest),
+    RecoverFormat(crate::ProjectFormatMigrationRecoveryRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectLifecycleRequest {
-    /// Correlation only; this does not promise persistent idempotency.
+    /// Create/Import use correlation only. Migration binds this ID to its exact
+    /// durable plan and returns the original immutable result on duplicate input.
     pub command_id: ProjectCommandId,
     pub command: ProjectLifecycleCommand,
 }
 impl ProjectLifecycleRequest {
+    pub fn migrate_format(request: crate::ProjectFormatMigrationRequest) -> Self {
+        Self {
+            command_id: request.plan.command_id(),
+            command: ProjectLifecycleCommand::MigrateFormat(request),
+        }
+    }
+    pub fn recover_format(request: crate::ProjectFormatMigrationRecoveryRequest) -> Self {
+        Self {
+            command_id: request.command_id,
+            command: ProjectLifecycleCommand::RecoverFormat(request),
+        }
+    }
     pub fn import(request: crate::ProjectImportRequest) -> Self {
         Self {
             command_id: SystemIdGenerator.generate(),
@@ -43,6 +60,7 @@ impl ProjectLifecycleRequest {
 }
 
 pub enum ProjectLifecycleOutcome {
+    Migrated(crate::ProjectFormatMigrationProof),
     Created(ProjectSessionHandle),
     CreatedNeedsOpen {
         record: ProjectStoreRecord,
@@ -60,6 +78,9 @@ impl ProjectLifecycleResult {
     /// Convenience for existing Host tasks. Published/unknown results retain their explicit type.
     pub fn into_session(self) -> Result<ProjectSessionHandle, ProjectStoreError> {
         match self.outcome {
+            ProjectLifecycleOutcome::Migrated(_) => Err(ProjectStoreError::Unsupported {
+                operation: "migration result conversion to session; explicitly reopen the migrated project",
+            }),
             ProjectLifecycleOutcome::Created(session) => Ok(session),
             ProjectLifecycleOutcome::CreatedNeedsOpen { record, error } => {
                 Err(ProjectStoreError::PublishedNeedsOpen {
@@ -106,7 +127,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let principal = PrincipalContext::new(ids.generate());
         let scope: ScopePath = "project-store/local".parse().expect("static scope");
         let mut policies = PolicySet::new();
-        for operation in [CREATE, IMPORT] {
+        for operation in [CREATE, IMPORT, MIGRATE, RECOVER_MIGRATION] {
             policies
                 .insert(PolicyRule::new(
                     ids.generate(),
@@ -131,6 +152,8 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let capability = match &request.command {
             ProjectLifecycleCommand::Create(_) => CREATE,
             ProjectLifecycleCommand::Import(_) => IMPORT,
+            ProjectLifecycleCommand::MigrateFormat(_) => MIGRATE,
+            ProjectLifecycleCommand::RecoverFormat(_) => RECOVER_MIGRATION,
         }
         .parse()
         .expect("static capability");
@@ -147,7 +170,11 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 ProjectStoreErrorCode::PermissionDenied,
                 "project lifecycle operation is not authorized",
             )
-        } else if !self.provider.capabilities().create {
+        } else if matches!(
+            &request.command,
+            ProjectLifecycleCommand::Create(_) | ProjectLifecycleCommand::Import(_)
+        ) && !self.provider.capabilities().create
+        {
             reject(
                 ProjectStoreErrorCode::Unsupported,
                 "provider cannot create projects",
@@ -161,6 +188,17 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 ProjectStoreErrorCode::InvalidRequest,
                 "project name is empty, invalid or too long",
             )
+        } else if matches!(&request.command, ProjectLifecycleCommand::MigrateFormat(migrate) if migrate.plan.command_id() != request.command_id)
+            || matches!(&request.command, ProjectLifecycleCommand::RecoverFormat(recover) if recover.command_id != request.command_id)
+        {
+            reject(
+                ProjectStoreErrorCode::InvalidRequest,
+                "migration command identity differs from its original plan",
+            )
+        } else if let ProjectLifecycleCommand::MigrateFormat(migrate) = request.command {
+            migration_outcome(self.provider.migrate_project_format(migrate).await)
+        } else if let ProjectLifecycleCommand::RecoverFormat(recover) = request.command {
+            migration_outcome(self.provider.recover_project_format(recover).await)
         } else {
             let result = match request.command {
                 ProjectLifecycleCommand::Create(create) => {
@@ -168,6 +206,10 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 }
                 ProjectLifecycleCommand::Import(import) => {
                     self.provider.import_project(import).await
+                }
+                ProjectLifecycleCommand::MigrateFormat(_)
+                | ProjectLifecycleCommand::RecoverFormat(_) => {
+                    unreachable!("migration dispatched above")
                 }
             };
             match result {
@@ -195,6 +237,16 @@ impl<'a> ProjectLifecycleCommands<'a> {
             command_id: request.command_id,
             outcome,
         }
+    }
+}
+
+fn migration_outcome(
+    result: Result<crate::ProjectFormatMigrationProof, ProjectStoreError>,
+) -> ProjectLifecycleOutcome {
+    match result {
+        Ok(proof) => ProjectLifecycleOutcome::Migrated(proof),
+        Err(ProjectStoreError::OutcomeUnknown(error)) => ProjectLifecycleOutcome::Unknown(*error),
+        Err(error) => ProjectLifecycleOutcome::Rejected(error),
     }
 }
 
@@ -250,6 +302,29 @@ mod tests {
             unreachable!()
         }
     }
+    #[test]
+    fn trusted_local_authority_dispatches_migration_recovery_without_parser_panic() {
+        let provider = Probe(Cell::new(0));
+        let allowed = ProjectLifecycleCommands::trusted_local(&provider);
+        let command_id = SystemIdGenerator.generate();
+        let result = pollster::block_on(allowed.execute(ProjectLifecycleRequest::recover_format(
+            crate::ProjectFormatMigrationRecoveryRequest {
+                locator: ProjectLocator::DesktopPath("Unused.cell".into()),
+                command_id,
+                direction: crate::ProjectFormatMigrationDirection::Complete,
+            },
+        )));
+        assert_eq!(result.command_id, command_id);
+        // The default provider deliberately does not implement migration. Getting
+        // Unsupported proves authority construction and the permission gate ran;
+        // no project path is opened by this regression.
+        assert!(
+            matches!(result.outcome, ProjectLifecycleOutcome::Rejected(error)
+            if error.code() == ProjectStoreErrorCode::Unsupported)
+        );
+        assert_eq!(provider.0.get(), 0);
+    }
+
     #[test]
     fn authority_is_bound_before_request_and_unknown_results_are_not_retried() {
         let provider = Probe(Cell::new(0));

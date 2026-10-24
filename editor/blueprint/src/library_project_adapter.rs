@@ -253,6 +253,22 @@ impl Default for BlueprintLibraryProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
+    fn validate_persisted_delta(
+        &self,
+        asset: AssetId,
+        schema: &str,
+        delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str], ProjectCommandError> {
+        if schema != crate::program_adapter::incremental::LIBRARY_SCHEMA {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "persistent working schema differs",
+            ));
+        }
+        crate::validate_persisted_blueprint_delta(asset, delta)?;
+        Ok(&[])
+    }
+
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)

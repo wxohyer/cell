@@ -126,7 +126,7 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-当前登记的 Cell 自有文件与协议统一使用版本 1；格式身份与完整字段由所属 codec 校验，不再写入格式代际标记。旧项目和旧作者文件不受支持，不提供转换或迁移入口。 已批准的大文档自 P1 起分阶段格式演进与显式迁移由[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)限定；当前 P0 尚未启用这些新格式或迁移能力。项目级文档位于 `docs/`。
+各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。项目默认创建格式 1；P1 的显式作者能力升级采用 Manifest/Head 格式 2，旧版 writer 在写入前拒绝。原作者正文与各领域独立格式不随项目升级一并改版，也不恢复任意旧 decoder。升级范围、恢复与保留约束见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)，实施与验收状态见[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
 
 ## 文档导航
 

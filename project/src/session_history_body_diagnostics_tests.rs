@@ -1,9 +1,29 @@
 use super::*;
 use crate::diagnostics::{ProjectPerformanceCapture, ProjectPerformanceStage};
 
-// Execute with a single test filter: this intentionally owns the global recorder.
+// The parent never enables the process-global recorder. Its exact-filter child
+// owns the strict window, keeping ordinary parallel cargo test deterministic.
 #[test]
 fn opt_in_diagnostics_preserve_author_metadata_history_and_materialization() {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("CELL_P1_ISOLATED_DIAGNOSTICS_TEST").is_none() {
+        let name = "history::session_edit::session_history_body_tests::diagnostics_tests::opt_in_diagnostics_preserve_author_metadata_history_and_materialization";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("CELL_P1_ISOLATED_DIAGNOSTICS_TEST", "1")
+            .output()
+            .expect("start isolated diagnostics test process");
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stderr)
+                    .contains("CELL_P1_DIAGNOSTICS_CHILD_COMPLETED"),
+            "isolated strict diagnostics window failed: {}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     fn scenario(enabled: bool) -> (Vec<u8>, crate::ProjectHistoryState, usize, usize) {
         let mut f = Fixture::new();
         let metadata = serde_json::to_value(&f.session.state.catalog).unwrap();
@@ -53,4 +73,5 @@ fn opt_in_diagnostics_preserve_author_metadata_history_and_materialization() {
         (body, f.session.history_state(), encodes, opens)
     }
     assert_eq!(scenario(false), scenario(true));
+    eprintln!("CELL_P1_DIAGNOSTICS_CHILD_COMPLETED");
 }

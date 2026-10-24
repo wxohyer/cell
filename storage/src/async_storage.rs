@@ -52,6 +52,14 @@ pub trait AsyncStorage {
     ) -> StorageFuture<'a, ()>;
     fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()>;
     fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()>;
+    /// Async form of `Storage::flush_parent`; unknown backends fail closed.
+    fn flush_parent_async<'a>(&'a self, _path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async {
+            Err(StorageError::Unsupported(
+                "path parent durability confirmation",
+            ))
+        })
+    }
 }
 
 impl<T: Storage> AsyncStorage for T {
@@ -128,5 +136,9 @@ impl<T: Storage> AsyncStorage for T {
 
     fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
         Box::pin(async move { self.flush(scheme) })
+    }
+
+    fn flush_parent_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.flush_parent(path) })
     }
 }

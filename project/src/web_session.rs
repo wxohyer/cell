@@ -314,6 +314,82 @@ impl ProjectSessionQueryPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn session_edit_change_page(
+        &self,
+        reference: &crate::ProjectChangeSetRef,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<crate::ProjectSessionChangePage, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "read session change page",
+                "resource session is busy",
+            )
+        })?;
+        resource.session_edit_change_page(&self.principal, reference, offset, limit, max_bytes)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_edit_result_byte_page(
+        &self,
+        reference: &crate::ProjectChangeSetRef,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<crate::ProjectSessionResultBytePage, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "read session change page",
+                "resource session is busy",
+            )
+        })?;
+        resource.session_edit_result_byte_page(&self.principal, reference, offset, limit, max_bytes)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_author_root_lease(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: crate::ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+        max_retained_bytes: u64,
+    ) -> Result<crate::ProjectAuthorRootLease, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "author root lease",
+                "resource session is busy",
+            )
+        })?;
+        resource.session_author_root_lease(
+            &self.principal,
+            project,
+            asset,
+            expected_published,
+            expected_cursor,
+            max_retained_bytes,
+        )
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn validate_author_root_lease(
+        &self,
+        lease: &crate::ProjectAuthorRootLease,
+    ) -> Result<(), ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "author root lease",
+                "resource session is busy",
+            )
+        })?;
+        resource.validate_author_root_lease(&self.principal, lease)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         project: db::ProjectId,
@@ -976,6 +1052,42 @@ impl ProjectSessionCommandPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn accept_session_edit_receipt(
+        &self,
+        command_id: crate::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("accept session edit", error))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "accept session edit",
+                    "external project generation changed",
+                ));
+            }
+            let request = crate::ProjectSessionEditRequest {
+                command: ProjectCommandRequest {
+                    command_id,
+                    expected_revision: expected_published_revision,
+                    principal: self.principal.clone(),
+                    label,
+                    merge_key: None,
+                    dry_run: false,
+                    command,
+                },
+                expected: expected_edit,
+            };
+            Ok(resource.accept_in_session_receipt(&request).await)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn accept_prepared_session_edit(
         &self,
         plan: crate::ProjectPreparedCommand,
@@ -1048,6 +1160,25 @@ impl ProjectSessionCommandPort for WebProjectSession {
             }
             let mut resource = self.import_resource("apply prepared session edit", true)?;
             Ok(resource.apply_prepared_session_edit(plan).await)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_edit_receipt(
+        &self,
+        plan: crate::ProjectPreparedSessionEdit,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
+        Box::pin(async move {
+            if plan.principal() != &self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply prepared session edit",
+                    "review principal differs from this provider",
+                ));
+            }
+            let mut resource = self.import_resource("apply prepared session edit", true)?;
+            let result = resource.apply_prepared_session_edit(plan).await;
+            Ok(resource.compact_session_edit_result(result))
         })
     }
 
@@ -2100,6 +2231,14 @@ impl WebProjectSession {
                 stored: manifest.project_id,
             });
         }
+        // This lease was acquired by open/import before entering this method.
+        // Confirm the visible terminal proof before ResourceSession can run any
+        // ordinary recovery writes, and before moving storage into that Session.
+        if access_mode == ProjectAccessMode::Writable {
+            crate::format_migration::confirm_ordinary_open(&storage, &mut || Ok(()))
+                .await
+                .map_err(ProjectResourceSessionError::from)?;
+        }
         let principal = local_principal(project, "web");
         let mut resource =
             ProjectResourceSession::open_with_system_ids(storage, access_mode).await?;
@@ -2323,6 +2462,28 @@ impl WebProjectSessionRegistry {
             index: WebProjectIndex::open().await?,
             sessions: RefCell::new(BTreeMap::new()),
         })
+    }
+
+    /// Resolve the registered physical database without opening an author
+    /// Session. Migration must retire every old local Session before leasing.
+    pub(crate) async fn migration_database(
+        &self,
+        project: ProjectId,
+    ) -> Result<String, WebProjectError> {
+        if self.current(project).is_some() {
+            return Err(WebProjectError::SessionBusy);
+        }
+        if !self.index.contains(project).await? {
+            return Err(WebProjectError::ProjectNotIndexed(project));
+        }
+        Ok(self
+            .index
+            .read()
+            .await?
+            .databases
+            .get(&project)
+            .cloned()
+            .unwrap_or_else(|| project_database_name(project)))
     }
 
     pub async fn projects(&self) -> Result<Vec<WebProjectRecord>, WebProjectError> {

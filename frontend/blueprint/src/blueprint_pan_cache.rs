@@ -15,7 +15,7 @@ pub(crate) struct PanCache {
     wire_mesh: Arc<UiMesh>,
     pub node_rebuilds: u64,
     pub wire_rebuilds: u64,
-    document: Option<Arc<BlueprintEditor>>,
+    document: Option<std::sync::Weak<BlueprintEditor>>,
     epoch: u64,
     wire_preview: Option<WirePreview>,
     selected: Vec<NodeId>,
@@ -122,7 +122,7 @@ impl PanCache {
         let valid = self
             .document
             .as_ref()
-            .is_some_and(|old| Arc::ptr_eq(old, document))
+            .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(document)))
             && self.epoch == epoch
             && self.wire_preview == wire_preview
             && self.selected == selected
@@ -144,7 +144,8 @@ impl PanCache {
                 && self
                     .document
                     .as_ref()
-                    .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+                    .and_then(std::sync::Weak::upgrade)
+                    .is_some_and(|old| crate::organization_view::same_geometry(&old, document))
                 && r.mesh_is_reusable(&self.wire_mesh);
             if !wire_same {
                 self.wire_mesh = Arc::new(r.capture_unclipped(|r| {
@@ -238,7 +239,7 @@ impl PanCache {
             let bytes = mesh.vertices.len() * std::mem::size_of::<cell_graphics::Vertex>()
                 + mesh.indices.len() * 4
                 + mesh.glyphs.len() * std::mem::size_of::<cell_graphics::GlyphQuad>();
-            self.document = Some(document.clone());
+            self.document = Some(Arc::downgrade(document));
             self.epoch = epoch;
             self.wire_preview = wire_preview;
             self.selected = selected.to_vec();

@@ -1,4 +1,7 @@
 //! EUI runtime metadata and scene materialization over neutral, prepared UI values.
+#[cfg(test)]
+#[path = "p1_author_visibility_qa.rs"]
+mod p1_independent_qa;
 use cell_ui::{LayoutBudget, StoredSlot, UiLayoutNode, UiNodeId, UiPublicSlot, UiPublicSlotId};
 use cell_ui_eui::lowering::{LoweredUiDocument, UiTree};
 use eui::declarative::SourceElementKey;
@@ -253,10 +256,35 @@ impl PreparedUiScene {
         runtime: bool,
         placeholder: Option<&dyn Fn(&PreparedUiNode, &R) -> eui::WidgetRef>,
     ) -> Result<Self, LayoutError> {
+        Self::build_with_author_visibility(
+            prepared,
+            registry,
+            font,
+            images,
+            theme,
+            runtime,
+            false,
+            placeholder,
+        )
+    }
+
+    /// Retained author previews may opt into the same post-style visibility
+    /// wrappers as runtime. This preserves CSS source context, inner Widget IDs,
+    /// incoming Slots and author placeholders while allowing a local visible edit.
+    pub fn build_with_author_visibility<R>(
+        prepared: &PreparedUiDocument<R>,
+        registry: &WidgetFactoryRegistry,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+        theme: Theme,
+        runtime: bool,
+        author_visibility: bool,
+        placeholder: Option<&dyn Fn(&PreparedUiNode, &R) -> eui::WidgetRef>,
+    ) -> Result<Self, LayoutError> {
         let stylesheet = StyleSheet::parse(&prepared.stylesheet)
             .map_err(|error| LayoutError::new("stylesheet", error.to_string()))?;
         let mut ir = prepared.ir.clone();
-        if runtime {
+        if runtime || author_visibility {
             // Strip only the lowering-generated author visibility wrappers. The
             // runtime wrapper is installed after CSS and real source registration.
             fn remove_generated(
@@ -331,7 +359,7 @@ impl PreparedUiScene {
                         message: error.to_string(),
                     })?;
             }
-            if !runtime {
+            if !runtime && !author_visibility {
                 return Ok(widget);
             }
             let mut wrapper = eui::Visibility::new(if prepared.nodes[node].visible {

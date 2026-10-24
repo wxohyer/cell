@@ -250,6 +250,63 @@ pub trait ProjectSessionQueryPort {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn session_edit_result_byte_page(
+        &self,
+        _reference: &crate::ProjectChangeSetRef,
+        _offset: usize,
+        _limit: usize,
+        _max_bytes: usize,
+    ) -> Result<crate::ProjectSessionResultBytePage, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "read session result byte page",
+            "provider has no retained result byte delivery",
+        ))
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_edit_change_page(
+        &self,
+        _reference: &crate::ProjectChangeSetRef,
+        _offset: usize,
+        _limit: usize,
+        _max_bytes: usize,
+    ) -> Result<crate::ProjectSessionChangePage, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "read session change page",
+            "provider has no retained change delivery",
+        ))
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_author_root_lease(
+        &self,
+        _project: db::ProjectId,
+        _asset: db::AssetId,
+        _expected_published: crate::ProjectRevision,
+        _expected_cursor: crate::ProjectEditCursor,
+        _max_retained_bytes: u64,
+    ) -> Result<crate::ProjectAuthorRootLease, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "session author root lease",
+            "provider has no local author root lease",
+        ))
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn validate_author_root_lease(
+        &self,
+        _lease: &crate::ProjectAuthorRootLease,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "read author root lease",
+            "provider cannot reauthorize an author root lease",
+        ))
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         _project: db::ProjectId,
@@ -695,6 +752,37 @@ pub trait ProjectSessionCommandPort {
                 ProjectSessionErrorCode::Unsupported,
                 "accept session edit",
                 "provider has no memory-first author session",
+            ))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_session_edit_receipt(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _command: ProjectCommand,
+        _label: String,
+        _expected_published_revision: crate::ProjectRevision,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "accept session edit receipt",
+                "provider has no bounded acceptance delivery",
+            ))
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_edit_receipt(
+        &self,
+        _plan: crate::ProjectPreparedSessionEdit,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "apply prepared session edit receipt",
+                "provider has no bounded acceptance delivery",
             ))
         })
     }

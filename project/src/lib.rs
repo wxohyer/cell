@@ -11,7 +11,7 @@ pub mod diagnostics;
 mod diff;
 mod domain;
 mod working_document;
-pub use working_document::{ProjectDocumentBytes, WeakProjectDocumentBytes};
+pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
@@ -41,13 +41,41 @@ pub enum ProjectSessionSaveHistory {
     Checkpoint,
     Preserve,
 }
+mod format_migration;
 mod host;
 mod identity;
 mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
 mod lifecycle;
+pub use format_migration::{
+    ProjectFormatMigrationDirection, ProjectFormatMigrationPlan, ProjectFormatMigrationProof,
+    ProjectFormatMigrationRecoveryRequest, ProjectFormatMigrationRequest,
+    ProjectFormatMigrationState,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use format_migration::{
+    execute_desktop_format_migration, plan_desktop_format_migration,
+    query_desktop_format_migration, recover_desktop_format_migration,
+};
+#[cfg(target_arch = "wasm32")]
+pub use format_migration::{
+    execute_web_format_migration, plan_web_format_migration, query_web_format_migration,
+    recover_web_format_migration,
+};
 mod managed;
+mod migration_domain_validation;
+#[cfg(not(target_arch = "wasm32"))]
+pub use format_migration::{
+    execute_desktop_format_migration_with_domains, plan_desktop_format_migration_with_domains,
+    recover_desktop_format_migration_with_domains,
+};
+#[cfg(target_arch = "wasm32")]
+pub use format_migration::{
+    execute_web_format_migration_with_domains, plan_web_format_migration_with_domains,
+    recover_web_format_migration_with_domains,
+};
+pub use migration_domain_validation::ProjectMigrationDomainRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
 mod prepared;
@@ -74,6 +102,12 @@ mod resource_read;
 #[cfg(feature = "memory-first-authoring")]
 pub mod session_autosave;
 pub mod session_recovery;
+pub use history::{
+    PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
+    PROJECT_SESSION_RESULT_ROOT_CACHE_BYTES, ProjectAcceptedAuthorRoot, ProjectChangeSetRef,
+    ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
+    ProjectSessionResultBytePage,
+};
 pub use history::{
     ResourcePackageSourceEvidence, ResourcePackageSourceHead, ResourcePackageSourcePolicy,
 };
@@ -147,8 +181,8 @@ pub use history::ProjectSessionSaveResult;
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
-    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
-    ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectAuthorRootLease, ProjectEditCursor,
+    ProjectEditSessionId, ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
     ProjectPreparedOutcomeUnknownReason, ProjectResourceSession, ProjectResourceSessionError,
     ProjectSessionAuthorImage, ProjectSessionEditRequest, ProjectSessionEditResult,
     ProjectSessionEditStatus, ProjectSettingsQuery, ProjectSettingsView,

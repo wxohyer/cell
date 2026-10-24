@@ -19,11 +19,11 @@ eui_winit = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 log = { workspace = true }
+serde_json = { workspace = true }
 web-time = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 cell_id = { workspace = true, features = ["system-generator"] }
 input = { path = "../../input" }
 pollster = { workspace = true }

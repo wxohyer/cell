@@ -19,6 +19,31 @@ struct CaptureBinding {
     core: Arc<ProjectPerformanceCapture>,
     observer: Arc<Mutex<UiObserverSnapshot>>,
     frames: Arc<host_frames::HostFrameCapture>,
+    definition_work: Arc<blueprint_editor::DefinitionWorkCapture>,
+    ui_author_work: Arc<ui_editor::owning_working::UiAuthorWorkCapture>,
+    blueprint_codec_work: Arc<blueprint_editor::BlueprintCodecWorkCapture>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+struct AuthorWorkSnapshot {
+    definition: blueprint_editor::DefinitionWorkSnapshot,
+    ui: ui_editor::owning_working::UiAuthorWorkSnapshot,
+    blueprint_codec: blueprint_editor::BlueprintCodecWorkSnapshot,
+}
+impl CaptureBinding {
+    fn work_snapshot(&self) -> AuthorWorkSnapshot {
+        AuthorWorkSnapshot {
+            definition: self.definition_work.snapshot(),
+            ui: self.ui_author_work.snapshot(),
+            blueprint_codec: self.blueprint_codec_work.snapshot(),
+        }
+    }
+}
+#[derive(Clone, Copy, serde::Serialize)]
+struct AuthorWorkEndpoint {
+    trace_id: u64,
+    start: AuthorWorkSnapshot,
+    end: AuthorWorkSnapshot,
+    scope: &'static str,
 }
 fn current_epoch() -> u64 {
     if ENABLED.load(Ordering::Relaxed) {
@@ -75,6 +100,9 @@ pub fn start_capture(capacity: usize) -> Arc<ProjectPerformanceCapture> {
         core: core.clone(),
         observer: Arc::new(Mutex::new(UiObserverSnapshot::empty(epoch))),
         frames: host_frames::reset(),
+        definition_work: blueprint_editor::DefinitionWorkCapture::start(),
+        ui_author_work: ui_editor::owning_working::UiAuthorWorkCapture::start(),
+        blueprint_codec_work: blueprint_editor::BlueprintCodecWorkCapture::start(),
     };
     *slot = Some(binding);
     CAPTURE_EPOCH.store(epoch, Ordering::Relaxed);
@@ -93,6 +121,9 @@ fn stop_epoch(epoch: u64) {
     if let Ok(slot) = GUI_CAPTURE.lock() {
         if let Some(binding) = slot.as_ref().filter(|binding| binding.epoch == epoch) {
             binding.core.stop();
+            binding.definition_work.stop();
+            binding.ui_author_work.stop();
+            binding.blueprint_codec_work.stop();
             ENABLED.store(false, Ordering::Relaxed);
         }
     }
@@ -128,6 +159,14 @@ pub fn snapshot_authoring_performance_capture() -> Result<String, wasm_bindgen::
         .map_err(|_| wasm_bindgen::JsValue::from_str("observer serialization failed"))?;
     snapshot["host_frames"] = serde_json::to_value(binding.frames.snapshot())
         .map_err(|_| wasm_bindgen::JsValue::from_str("host frame serialization failed"))?;
+    snapshot["definition_work"] = serde_json::to_value(binding.definition_work.snapshot())
+        .map_err(|_| wasm_bindgen::JsValue::from_str("definition work serialization failed"))?;
+    snapshot["ui_author_work"] = serde_json::to_value(binding.ui_author_work.snapshot())
+        .map_err(|_| wasm_bindgen::JsValue::from_str("UI author work serialization failed"))?;
+    snapshot["blueprint_codec_work"] =
+        serde_json::to_value(binding.blueprint_codec_work.snapshot()).map_err(|_| {
+            wasm_bindgen::JsValue::from_str("Blueprint codec work serialization failed")
+        })?;
     serde_json::to_string(&snapshot)
         .map_err(|_| wasm_bindgen::JsValue::from_str("capture serialization failed"))
 }
@@ -159,6 +198,7 @@ pub(crate) struct Trace {
     pub operation: &'static str,
     pub request: Option<cell_semantics::SemanticRequestId>,
     pub revision: Option<cell_project::ProjectRevision>,
+    work_start: Option<AuthorWorkSnapshot>,
     #[cfg(feature = "memory-authoring-test")]
     pub cursor: Option<cell_project::ProjectEditCursor>,
 }
@@ -182,6 +222,7 @@ impl Trace {
             operation: "other",
             request: None,
             revision: None,
+            work_start: capture_binding().map(|binding| binding.work_snapshot()),
             #[cfg(feature = "memory-authoring-test")]
             cursor: None,
         })
@@ -285,6 +326,7 @@ struct UiObserverSnapshot {
     detail_complete: bool,
     endpoint: &'static str,
     present_observed: bool,
+    work_endpoints: Vec<AuthorWorkEndpoint>,
 }
 impl UiObserverSnapshot {
     fn empty(capture_epoch: u64) -> Self {
@@ -298,6 +340,7 @@ impl UiObserverSnapshot {
             detail_complete: true,
             endpoint: "ui_update_complete",
             present_observed: false,
+            work_endpoints: Vec::new(),
         }
     }
 }
@@ -310,6 +353,7 @@ pub(crate) struct UiObservations {
     links: Vec<Trace>,
     observer_dropped: u64,
     endpoints_observed: u64,
+    work_endpoints: Vec<AuthorWorkEndpoint>,
     #[cfg(not(target_arch = "wasm32"))]
     export: Option<(CaptureBinding, std::path::PathBuf)>,
 }
@@ -339,6 +383,7 @@ impl UiObservations {
             self.links.clear();
             self.observer_dropped = 0;
             self.endpoints_observed = 0;
+            self.work_endpoints.clear();
         }
     }
     fn publish(&self) {
@@ -354,6 +399,7 @@ impl UiObservations {
                     detail_complete: self.observer_dropped == 0,
                     endpoint: "ui_update_complete",
                     present_observed: false,
+                    work_endpoints: self.work_endpoints.clone(),
                 };
             }
         }
@@ -437,6 +483,18 @@ impl UiObservations {
             drop(trace.point(Stage::UiUpdateComplete));
             if trace.capture_epoch == self.capture_epoch {
                 self.endpoints_observed += 1;
+                if let (Some(start), Some(binding)) =
+                    (trace.work_start, binding_for_epoch(trace.capture_epoch))
+                {
+                    if self.work_endpoints.len() == 64 {
+                        self.work_endpoints.remove(0);
+                        self.observer_dropped += 1;
+                    }
+                    self.work_endpoints.push(AuthorWorkEndpoint {
+                        trace_id: trace.id, start, end: binding.work_snapshot(),
+                        scope: "process_work_between_input_dispatch_and_ui_update_complete_includes_unrelated_work",
+                    });
+                }
             }
         }
         if changed {
@@ -480,7 +538,7 @@ impl Drop for UiObservations {
                 writer.write_all(b"\n")?;
                 serde_json::to_writer(
                     &mut writer,
-                    &serde_json::json!({"observation":"capture_summary", "schema_version":snapshot.schema_version,"capture_epoch":binding.epoch,"ui_observer":observer,"dropped":snapshot.dropped,"observer_dropped":observer.observer_dropped,"detail_complete":snapshot.dropped == 0 && observer.observer_dropped == 0,"capacity":snapshot.capacity,"totals":snapshot.totals,"endpoint":"ui_update_complete","endpoints_observed":observer.endpoints_observed,"projection_pending":observer.projection_pending,"update_pending":observer.update_pending,"present_observed":false,"busy_interval":"dispatch_to_receipt_consumer_start","render_scope":"process_frame_explicit_runtime_render_only","duration_kind":"wall_attempt_including_await","thread_ids":"process_local_execution_metadata"}),
+                    &serde_json::json!({"observation":"capture_summary", "schema_version":snapshot.schema_version,"capture_epoch":binding.epoch,"ui_observer":observer,"dropped":snapshot.dropped,"observer_dropped":observer.observer_dropped,"detail_complete":snapshot.dropped == 0 && observer.observer_dropped == 0,"capacity":snapshot.capacity,"totals":snapshot.totals,"endpoint":"ui_update_complete","endpoints_observed":observer.endpoints_observed,"projection_pending":observer.projection_pending,"update_pending":observer.update_pending,"present_observed":false,"busy_interval":"dispatch_to_receipt_consumer_start","render_scope":"process_frame_explicit_runtime_render_only","duration_kind":"wall_attempt_including_await","thread_ids":"process_local_execution_metadata","definition_work":binding.definition_work.snapshot(),"ui_author_work":binding.ui_author_work.snapshot(),"blueprint_codec_work":binding.blueprint_codec_work.snapshot(),"work_observation_scope":"process_wide_capture_window_includes_unrelated_work"}),
                 )?;
                 writer.write_all(b"\n")?;
                 writer.flush()

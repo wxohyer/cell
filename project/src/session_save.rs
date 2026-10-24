@@ -135,6 +135,7 @@ impl IdGenerator for ReservedIds {
 }
 
 struct FrozenAuthor {
+    required_capabilities: Vec<String>,
     history_policy: crate::ProjectSessionSaveHistory,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     state: ProjectResourceState,
@@ -223,6 +224,8 @@ impl FrozenSessionSave {
                 state: author.state,
                 revision: author.revision,
                 state_epoch: author.epoch,
+                required_capabilities: author.required_capabilities,
+                author_lease_lifecycle: Arc::new(()),
                 review_allocation_epoch: 0,
                 entrypoint_policy_generation: author.policy_generation,
                 entrypoint_policies: author.policies,
@@ -232,6 +235,7 @@ impl FrozenSessionSave {
                 published_state: Some(author.published),
                 edit_receipts: Default::default(),
                 edit_receipt_order: Default::default(),
+                edit_delivery_refs: Default::default(),
                 accepted_edit_ids: Default::default(),
                 recovery_log: None,
                 recovery_pending: Vec::new(),
@@ -917,6 +921,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             published: self.published_state.as_ref().unwrap_or(&self.state).clone(),
             revision: self.revision,
             epoch: self.state_epoch,
+            required_capabilities: self.required_capabilities.clone(),
             policies: self.entrypoint_policies.clone(),
             policy_generation: self.entrypoint_policy_generation,
             history: self.history.clone(),
@@ -1221,6 +1226,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.history.clear();
             self.published_state = None;
             self.edit_session = discard.next_cursor.session;
+            self.author_lease_lifecycle = std::sync::Arc::new(());
             self.edit_seq = 0;
             self.saved_through_seq = 0;
             self.recovery_synced_seq = 0;
@@ -1229,6 +1235,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.recovery_disabled = false;
             self.recovery_restore_source = None;
             self.edit_receipts.clear();
+            self.edit_delivery_refs.clear();
             self.edit_receipt_order.clear();
             self.accepted_edit_ids.clear();
             self.recovery_required = false;

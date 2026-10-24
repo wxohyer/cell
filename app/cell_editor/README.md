@@ -1,5 +1,7 @@
 # Cell Editor
 
+项目作者格式的显式升级与中断恢复入口见[项目格式升级](docs/project-format-upgrade.md)。Native 与 Web 选择已关闭项目，经只读计划和确认后使用统一生命周期命令；普通编辑不会隐式升级。
+
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
 “运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，

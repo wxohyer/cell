@@ -935,3 +935,46 @@ C3 独立只读实现与验收状态见 [C3 记录](../../docs/development/cell-
 `.cellapp` 发布与作者运行复用已有 Publish/Player；已发布包仍使用
 [`cell`](../cell/README.md) 的检查和运行入口。配方渲染仍遵守
 [专用 CLI](../cell_editor/docs/render-recipe-cli.md)的 GPU、预算和输出合同。
+
+
+## 显式项目格式升级（P1）
+
+`project format` 是已关闭项目的生命周期入口。`--project` 指定确切目录，JSON `action`
+只能是 `plan`、`inspect`、`query`、`apply` 或 `recover`；未知字段拒绝。此命令不接受
+`--instance`、`--session`、`--source`、`--write` 或等待参数。GUI 与 CLI/Agent 都通过
+同一 Provider 和 `ProjectLifecycleCommand::MigrateFormat` / `RecoverFormat` 执行。
+GUI 的审阅与恢复方式见[项目格式升级](../cell_editor/docs/project-format-upgrade.md)。
+
+以下路径仅为隔离 QA 副本示例。所有请求、回复和日志保存在本机生成物目录：
+
+```bash
+cell_editor_cli --json --project /Volumes/App/codex/cell-large-document-p1/qa/Copy.cell project format --file /Volumes/App/codex/cell-large-document-p1/migration-ui/plan-request.json
+```
+
+先提交 `{"action":"plan"}`，也可显式提供 `command_id`。计划只读，返回 `.value.plan`、
+原请求 ID、项目身份、格式 1 → 2、保护文件数/字节、备份和旧版拒绝信息。审阅目标及
+保留/空间影响后，将原 `.value.plan` 原样放入新的 `{"action":"apply","plan":...}` 请求。
+计划中基线发生变化就拒绝，CLI 不替换为最新基线。
+
+`{"action":"inspect"}` 只读取得有效升级记录的原 `command_id`；
+`{"action":"query","command_id":"原请求 ID"}` 核实原状态，终态证明必要时由 Core
+取得租约并执行 flush/readback。`migration.state` 为 `pending` 时，用户明确选择后发送：
+
+```json
+{"action":"recover","command_id":"原请求 ID","direction":"complete"}
+```
+
+`direction` 也可为 `roll_back`，恢复原格式。没有有效 intent/闭包、错误原请求 ID、
+目标仍有写者、未知能力或预算错误均拒绝；不猜测、补造或清空历史。成功返回 `migrated`
+与 Core proof，迁移内核已验证正式重开；此 CLI 调用结束后没有存活的作者 Session，
+需要编辑时另行正常打开。`unknown` 保留原请求并给出非安全重试标记，退出码 7；
+先查询/恢复原请求，不再次生成 apply。Query 返回原 Pending 也使用退出码 7。原 Parabola 与 r11 原件不属于示例命令的授权目标。
+
+CLI 4 MiB 输入和既有结果预算继续生效；大到无法交付完整计划时拒绝交付，不据此执行。
+`--agent` 仍输出既有 `cell.agent_reply`，原格式结果和退出码完整保留。Plan/Inspect
+映射为只读；Query 根据 typed 状态区分未开始、Pending 和已确认终态；Complete/Rollback
+只有 CID 匹配的正式耐久 proof 才映射 `effect: published`，并在 `durability.format_migration`
+保存原方向及信封摘要，不推导项目作者 `fully_published`。Unknown、损坏或不匹配 proof
+保持未知并指向原请求查询；不会因 query 完成或 proof 可解析就重试写入。
+
+实际编译、测试、进程和 GUI/Web 验收状态以 P1 QA 记录为准。

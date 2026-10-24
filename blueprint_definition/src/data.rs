@@ -326,7 +326,7 @@ pub struct GraphDefinition {
     pub name: String,
     pub data: GraphData,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlueprintDefinition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -350,6 +350,24 @@ pub struct BlueprintDefinition {
     pub imports: Vec<InterfaceImport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_imports: Vec<LibraryImport>,
+}
+impl Clone for BlueprintDefinition {
+    fn clone(&self) -> Self {
+        crate::work_observation::record_full_clone();
+        Self {
+            types: self.types.clone(),
+            id: self.id,
+            graphs: self.graphs.clone(),
+            main_event_graph: self.main_event_graph,
+            variables: self.variables.clone(),
+            events: self.events.clone(),
+            interfaces: self.interfaces.clone(),
+            handlers: self.handlers.clone(),
+            bindings: self.bindings.clone(),
+            imports: self.imports.clone(),
+            library_imports: self.library_imports.clone(),
+        }
+    }
 }
 impl BlueprintDefinition {
     pub fn new(id: DefinitionId) -> Self {
@@ -375,6 +393,7 @@ impl BlueprintDefinition {
             .map(|graph| &graph.data)
     }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
+        crate::work_observation::record_full_validate();
         if self.graphs.len() > limits.graphs {
             return Err(DefinitionError::Budget);
         }

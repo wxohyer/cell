@@ -81,6 +81,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                 root: id,
                 title: "Clock fixture".into(),
                 blueprint_metadata_context: None,
+                blueprint_metadata_definition: None,
                 ui_observation: None,
                 spatial: None,
                 surface: Surface::Scene(Box::new(SceneDocumentView {

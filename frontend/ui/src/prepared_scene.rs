@@ -63,13 +63,14 @@ impl PreparedUiScene {
         theme: Theme,
         runtime: bool,
     ) -> Result<cell_player::ui::prepared_scene::PreparedUiScene, LayoutError> {
-        cell_player::ui::prepared_scene::PreparedUiScene::build(
+        cell_player::ui::prepared_scene::PreparedUiScene::build_with_author_visibility(
             prepared,
             registry,
             font,
             images,
             theme,
             runtime,
+            !runtime,
             Some(
                 &|node, reference: &cell_project::ProjectDomainAssetReference| {
                     crate::resource_proxy::UiResourcePlaceholder::new_widget(

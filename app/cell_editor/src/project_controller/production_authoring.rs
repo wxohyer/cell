@@ -358,7 +358,6 @@ impl ProjectController {
         };
         let key = self.scene_request_key().expect("validated Scene target");
         let guard = self.scene.generation.clone();
-        let baseline = self.session_blueprint_projection();
         let label = label.to_owned();
         let pending = format!("{label}…");
         self.dispatch_task(
@@ -424,29 +423,12 @@ impl ProjectController {
                     Ok(None) => return ProjectTaskEvent::SceneSessionStructureNoop { key, label },
                     Err(error) => Err(error),
                 };
-                let blueprint = match (&result, baseline) {
-                    (Ok(accepted), Some(baseline))
-                        if accepted.status
-                            == cell_project::ProjectSessionEditStatus::AcceptedInSession
-                            && author_body_changed(&accepted.changes, baseline.asset) =>
-                    {
-                        Some(
-                            blueprint_author::session_blueprint_receipt(
-                                session.as_ref(),
-                                &baseline,
-                                accepted,
-                            )
-                            .await,
-                        )
-                    }
-                    _ => None,
-                };
                 ProjectTaskEvent::SessionHistoryCompleted {
                     project: key.project,
                     session,
                     label,
                     result,
-                    blueprint,
+                    blueprint: None,
                     scene_selection: select_created.then_some(key),
                     effects: CommandCompletionEffects::default(),
                 }
@@ -502,7 +484,6 @@ impl ProjectController {
             );
         };
         let project = session.manifest().project_id;
-        let baseline = self.session_blueprint_projection();
         let label = label.to_owned();
         let pending = format!("{label}…");
         self.dispatch_task(
@@ -532,7 +513,7 @@ impl ProjectController {
                         ));
                     }
                     session
-                        .accept_session_edit(
+                        .accept_session_edit_receipt(
                             cell_id::SystemIdGenerator.generate(),
                             command,
                             label.clone(),
@@ -542,32 +523,14 @@ impl ProjectController {
                         .await
                 }
                 .await;
-                let blueprint = match (&result, baseline) {
-                    (Ok(accepted), Some(baseline))
-                        if accepted.status
-                            == cell_project::ProjectSessionEditStatus::AcceptedInSession
-                            && author_body_changed(&accepted.changes, baseline.asset) =>
-                    {
-                        Some(
-                            blueprint_author::session_blueprint_receipt(
-                                session.as_ref(),
-                                &baseline,
-                                accepted,
-                            )
-                            .await,
-                        )
-                    }
-                    _ => None,
-                };
-                ProjectTaskEvent::SessionHistoryCompleted {
+                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::HistoryReceipt {
                     project,
                     session,
                     label,
                     result,
-                    blueprint,
                     scene_selection: None,
                     effects,
-                }
+                })
             },
             pending,
         )
@@ -623,10 +586,54 @@ impl ProjectController {
             .session
             .as_ref()
             .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-        self.record_session_accepted(project, session, &accepted);
+        self.record_session_accepted(project, session.clone(), &accepted);
         if !current {
             return outcome("原项目历史操作已被接受");
         }
+        self.invalidate_session_blueprint_content_semantics(&accepted);
+        if accepted.from == accepted.to && accepted.changes.is_empty() {
+            self.model.can_undo = accepted.history.can_undo;
+            self.model.can_redo = accepted.history.can_redo;
+            if let Some(generation) = effects.clear_clipboard_generation {
+                self.clear_clipboard_if_generation(generation);
+            }
+            return ProjectControllerOutcome {
+                status: format!("{label} · 无变化"),
+                finish_rename: effects.finish_rename,
+                ..Default::default()
+            };
+        }
+        let projection =
+            self.try_apply_session_blueprint_local_projection(session.as_ref(), &accepted);
+        let generation = self.blueprint_author_view_generation();
+        let local_projection_busy = blueprint.is_none()
+            && projection
+                .as_ref()
+                .err()
+                .is_some_and(|error| error.code() == ProjectSessionErrorCode::Busy)
+            && self.blueprint_local_projection_can_wait(&session, &accepted, generation);
+        let (geometry_projected, content_projected) = projection.unwrap_or((false, false));
+        let blueprint = blueprint.or_else(|| {
+            if geometry_projected || content_projected || local_projection_busy {
+                return None;
+            }
+            if !self.blueprint_declaration_semantics_current() {
+                return None;
+            }
+            let baseline = self.session_blueprint_projection()?;
+            if !author_body_changed(&accepted.changes, baseline.asset) {
+                return None;
+            }
+            match blueprint_author::session_blueprint_field_delivery(
+                session.as_ref(),
+                &baseline,
+                &accepted,
+            ) {
+                Ok(Some(delivery)) => Some(Ok(delivery)),
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
+            }
+        });
         // These projections freeze the whole author cursor. Undo/Redo can
         // change their body without advancing Published, so a PR-only check
         // cannot qualify the retained Material/Recipe snapshot after a receipt.
@@ -649,14 +656,34 @@ impl ProjectController {
             .as_ref()
             .and_then(|delivery| delivery.as_ref().ok())
             .filter(|delivery| delivery.incremental)
-            .map(|delivery| delivery.snapshot.asset);
-        self.install_session_blueprint_receipt(
-            &accepted,
-            blueprint.map(|delivery| delivery.map(|delivery| delivery.snapshot)),
-        );
-        if let Some(asset) = incremental_host {
+            .map(|delivery| delivery.snapshot.asset)
+            .or_else(|| {
+                (geometry_projected || content_projected || local_projection_busy)
+                    .then(|| self.blueprint_snapshot().map(|snapshot| snapshot.asset))
+                    .flatten()
+            });
+        let precise_root = blueprint
+            .as_ref()
+            .and_then(|delivery| delivery.as_ref().ok())
+            .filter(|delivery| delivery.geometry_only)
+            .and_then(|delivery| delivery.root_lease.clone());
+        let ui_fields = self
+            .project_session_ui_receipt(session.as_ref(), &accepted)
+            .unwrap_or(false);
+        let ui_geometry = !ui_fields
+            && (((geometry_projected || content_projected)
+                && self.session_ui_projection_ready(accepted.to))
+                || precise_root
+                    .is_some_and(|lease| self.rebind_session_ui_geometry(&accepted, lease)));
+        if !geometry_projected && !content_projected && !local_projection_busy {
+            self.install_session_blueprint_receipt(
+                &accepted,
+                blueprint.map(|delivery| delivery.map(|delivery| delivery.snapshot)),
+            );
+        }
+        if let Some(asset) = incremental_host.filter(|_| !ui_fields && !ui_geometry) {
             self.defer_session_host_projection(asset);
-        } else if !effects.preserve_ui_snapshot {
+        } else if !ui_fields && !ui_geometry && !effects.preserve_ui_snapshot {
             self.invalidate_session_ui_changes(&accepted.changes);
         }
         let changed = author_body_assets(&accepted.changes);
@@ -709,8 +736,23 @@ impl ProjectController {
         if let Some(generation) = effects.clear_clipboard_generation {
             self.clear_clipboard_if_generation(generation);
         }
+        let status = if local_projection_busy {
+            let queued = self.defer_blueprint_local_projection(
+                session,
+                accepted.clone(),
+                label.clone(),
+                generation,
+            );
+            if queued {
+                format!("{label} · 已接受，等待局部投影")
+            } else {
+                "历史操作已接受；当前 Blueprint 投影来源已改变".into()
+            }
+        } else {
+            format!("{label} · 会话编辑 {}", accepted.to.seq)
+        };
         ProjectControllerOutcome {
-            status: format!("{label} · 会话编辑 {}", accepted.to.seq),
+            status,
             model_changed: true,
             finish_rename: effects.finish_rename,
             ..Default::default()

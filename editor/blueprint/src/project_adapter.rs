@@ -266,6 +266,22 @@ impl BlueprintProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn validate_persisted_delta(
+        &self,
+        asset: AssetId,
+        schema: &str,
+        delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str], ProjectCommandError> {
+        if schema != crate::program_adapter::incremental::PROGRAM_SCHEMA {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "persistent working schema differs",
+            ));
+        }
+        crate::validate_persisted_blueprint_delta(asset, delta)?;
+        Ok(&[])
+    }
+
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)
@@ -485,6 +501,34 @@ pub fn apply_semantic_request_for_graph(
     graph: crate::GraphTarget,
     request: &SemanticActionRequest,
 ) -> Result<(), ProjectCommandError> {
+    validate_scoped_request(editor, document, graph, request)?;
+    let mut candidate = editor.clone();
+    apply_scoped_reducer(&mut candidate, registry, request)?;
+    *editor = candidate;
+    Ok(())
+}
+
+/// The typed root already owns this disposable projection. Moving it here
+/// avoids a redundant graph clone while preserving the same validation/reducer.
+/// On failure the whole candidate is dropped; no caller-owned editor is changed.
+pub(crate) fn apply_semantic_request_to_owned_candidate(
+    mut editor: BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+) -> Result<BlueprintEditor, ProjectCommandError> {
+    validate_scoped_request(&editor, document, graph, request)?;
+    apply_scoped_reducer(&mut editor, registry, request)?;
+    Ok(editor)
+}
+
+fn validate_scoped_request(
+    editor: &BlueprintEditor,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
     fn check(
         reference: &SemanticRef,
         document: cell_id::CellId,
@@ -575,9 +619,6 @@ pub fn apply_semantic_request_for_graph(
     for value in request.arguments.values() {
         arguments(value, document, graph, 0, &mut count)?;
     }
-    let mut candidate = editor.clone();
-    apply_scoped_reducer(&mut candidate, registry, request)?;
-    *editor = candidate;
     Ok(())
 }
 

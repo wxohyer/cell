@@ -83,6 +83,8 @@ impl CellEditor {
             CellEditorCommand::NewProject
                 | CellEditorCommand::OpenProject
                 | CellEditorCommand::ImportProject
+                | CellEditorCommand::UpgradeProjectFormat
+                | CellEditorCommand::RecoverProjectFormat
         ) && self.project_settings.dirty()
         {
             self.activate_settings_tab();

@@ -8,6 +8,37 @@ use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[wasm_bindgen_test(async)]
+async fn parent_confirmation_preserves_absence_across_indexeddb_and_hybrid_reopen() {
+    let database = database_name();
+    let path: VirtualPath = "project://.cell/publication/journal/receipt.json"
+        .parse()
+        .unwrap();
+    let storage = WebStorage::open(&database).await.unwrap();
+    storage
+        .write_atomic_async(&path, b"receipt", &OperationContext::default())
+        .await
+        .unwrap();
+    storage.remove_async(&path).await.unwrap();
+    storage.flush_parent_async(&path).await.unwrap();
+    assert!(matches!(
+        storage.metadata_async(&path).await,
+        Err(StorageError::NotFound(_))
+    ));
+    let reopened = WebHybridStorage::open(&database).await.unwrap();
+    reopened.flush_parent_async(&path).await.unwrap();
+    assert!(matches!(
+        reopened.metadata_async(&path).await,
+        Err(StorageError::NotFound(_))
+    ));
+    assert!(matches!(
+        reopened
+            .flush_parent_async(&VirtualPath::root(cell_storage::StorageScheme::Project))
+            .await,
+        Err(StorageError::IsDirectory(_))
+    ));
+}
+
 fn path(value: &str) -> VirtualPath {
     value.parse().unwrap()
 }

@@ -72,6 +72,14 @@ mod save_all;
 mod save_all_tests;
 #[path = "session_catalog.rs"]
 mod session_catalog;
+#[path = "session_receipt.rs"]
+mod session_receipt;
+pub use session_receipt::{
+    PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
+    PROJECT_SESSION_RESULT_ROOT_CACHE_BYTES, ProjectAcceptedAuthorRoot, ProjectChangeSetRef,
+    ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
+    ProjectSessionResultBytePage,
+};
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]
@@ -98,8 +106,8 @@ pub use import_staging::{
 #[cfg(feature = "memory-first-authoring")]
 pub use session_edit::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 pub use session_edit::{
-    ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage, ProjectSessionEditRequest,
-    ProjectSessionEditResult, ProjectSessionEditStatus,
+    ProjectAuthorRootLease, ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage,
+    ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 #[cfg(feature = "memory-first-authoring")]
 pub use session_save::{
@@ -127,6 +135,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     state: ProjectResourceState,
     revision: ProjectRevision,
     state_epoch: u64,
+    required_capabilities: Vec<String>,
+    author_lease_lifecycle: Arc<()>,
     #[cfg(feature = "memory-first-authoring")]
     review_allocation_epoch: u64,
     entrypoint_policy_generation: u64,
@@ -146,6 +156,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     >,
     #[cfg(feature = "memory-first-authoring")]
     edit_receipt_order: VecDeque<crate::ProjectCommandId>,
+    #[cfg(feature = "memory-first-authoring")]
+    edit_delivery_refs: BTreeMap<crate::ProjectCommandId, session_receipt::AcceptedDelivery>,
     #[cfg(feature = "memory-first-authoring")]
     accepted_edit_ids: BTreeSet<crate::ProjectCommandId>,
     #[cfg(feature = "memory-first-authoring")]
@@ -241,7 +253,9 @@ where
             ids,
             state,
             revision: ProjectRevision::INITIAL,
+            author_lease_lifecycle: Arc::new(()),
             state_epoch: 0,
+            required_capabilities: Vec::new(),
             #[cfg(feature = "memory-first-authoring")]
             review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
@@ -254,6 +268,8 @@ where
             edit_receipts: BTreeMap::new(),
             #[cfg(feature = "memory-first-authoring")]
             edit_receipt_order: VecDeque::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            edit_delivery_refs: BTreeMap::new(),
             #[cfg(feature = "memory-first-authoring")]
             accepted_edit_ids: BTreeSet::new(),
             #[cfg(feature = "memory-first-authoring")]
@@ -311,12 +327,20 @@ where
         } else {
             OperationHistory::new(limits)
         };
+        let required_capabilities =
+            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&storage))
+                .head()
+                .await?
+                .and_then(|head| head.required_capabilities)
+                .unwrap_or_default();
         let mut session = Self {
             storage,
             ids,
             state: stored.state,
             revision: stored.revision,
+            author_lease_lifecycle: Arc::new(()),
             state_epoch: 0,
+            required_capabilities,
             #[cfg(feature = "memory-first-authoring")]
             review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
@@ -335,6 +359,8 @@ where
             edit_receipts: BTreeMap::new(),
             #[cfg(feature = "memory-first-authoring")]
             edit_receipt_order: VecDeque::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            edit_delivery_refs: BTreeMap::new(),
             #[cfg(feature = "memory-first-authoring")]
             accepted_edit_ids: stored
                 .retained
@@ -714,6 +740,10 @@ where
         }
         // No await after this point: the Host disarms its write guard in the same poll.
         self.install_state(stored.state, stored.revision);
+        self.required_capabilities = installed_head.required_capabilities.unwrap_or_default();
+        self.author_lease_lifecycle = Arc::new(());
+        #[cfg(feature = "memory-first-authoring")]
+        self.edit_delivery_refs.clear();
         self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
@@ -1880,6 +1910,13 @@ where
         change: &ProjectChangeSet,
     ) -> Result<(), ProjectCommandError> {
         for operation in change.operations() {
+            #[cfg(feature = "memory-first-authoring")]
+            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, delta, .. } =
+                operation
+            {
+                let adapter = self.adapter_for(*asset)?;
+                self.require_delta_capabilities(adapter.as_ref(), delta)?;
+            }
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.
             if let crate::ProjectResourceOperation::SetAsset {
@@ -2463,3 +2500,7 @@ pub enum ProjectResourceSessionError {
     #[error("dirty project session cannot reload external changes")]
     DirtyExternalReload,
 }
+
+#[cfg(all(test, feature = "memory-first-authoring"))]
+#[path = "p1_receipt_qa_tests.rs"]
+mod p1_receipt_qa_tests;

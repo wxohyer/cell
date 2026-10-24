@@ -27,6 +27,7 @@ pub enum ProjectPerformanceStage {
     HistorySeedCapture,
     HistorySeedEncode,
     DocumentMaterialize,
+    DocumentMaterializeRequest,
     RecoveryFreeze,
     RecoveryPrepare,
     RecoveryFrameEncode,

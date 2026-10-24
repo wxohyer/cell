@@ -19,8 +19,10 @@ pub(crate) async fn preflight_with_read_admission<S: AsyncStorage>(
     storage: &S,
     admission: Option<&crate::ProjectReadAdmissionHandle>,
 ) -> Result<(), ProjectCommitError> {
+    crate::format_migration::ordinary_open_gate(storage).await?;
     let publisher =
         ProjectPublisher::with_head_read_admission(BorrowedStorage(storage), admission.cloned());
+    validate_envelope_pair(storage, &publisher).await?;
     publisher.preflight().await?;
     crate::session_recovery::preflight(storage)
         .await
@@ -79,5 +81,44 @@ pub(crate) async fn initialize<S: AsyncStorage>(
         )
         .await?;
     publisher.publish(prepared).await?;
+    Ok(())
+}
+
+/// Ordinary opens reject a valid but mismatched migration half-state before
+/// writer admission. Only the explicit migration recovery command may repair it.
+async fn validate_envelope_pair<S: AsyncStorage, T: AsyncStorage>(
+    storage: &S,
+    publisher: &ProjectPublisher<T>,
+) -> Result<(), ProjectCommitError> {
+    use cell_storage::{OperationContext, StorageError, StorageScheme, VirtualPath};
+    let manifest_path = VirtualPath::new(StorageScheme::Project, "project.json")?;
+    let bytes = match storage
+        .read_async(&manifest_path, &OperationContext::default())
+        .await
+    {
+        Ok(bytes) => bytes,
+        Err(StorageError::NotFound(_)) => return Ok(()), // metadata-only test/storage kernel
+        Err(error) => return Err(error.into()),
+    };
+    let manifest: db::ProjectManifest = serde_json::from_slice(&bytes)?;
+    manifest
+        .validate()
+        .map_err(|error| ProjectCommitError::InvalidPlan(error.to_string()))?;
+    if let Some(head) = publisher.head().await? {
+        let catalog: db::ResourceCatalog =
+            serde_json::from_slice(&publisher.object(head.catalog_hash).await?)?;
+        if catalog.project_id != manifest.project_id {
+            return Err(ProjectCommitError::InvalidPlan(
+                "Manifest and Head catalog belong to different projects".into(),
+            ));
+        }
+        if manifest.format_version != head.schema_version
+            || manifest.required_capabilities != head.required_capabilities
+        {
+            return Err(ProjectCommitError::InvalidPlan(
+                "project envelope mismatch; explicit migration recovery required".into(),
+            ));
+        }
+    }
     Ok(())
 }

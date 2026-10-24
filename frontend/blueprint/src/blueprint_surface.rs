@@ -1,4 +1,10 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
+#[cfg(test)]
+#[path = "p1_content_qa_tests.rs"]
+mod p1_content_independent_qa;
+#[cfg(test)]
+#[path = "p1_geometry_qa_tests.rs"]
+mod p1_independent_qa;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_debug::DebugProjection;
 pub use crate::blueprint_debug::{
@@ -9,7 +15,9 @@ use crate::input_intent as editor_input;
 use blueprint_editor::inspector_schema::{
     Field, FieldEditorKind, field_editor_kind, fields, parse_field,
 };
-use blueprint_editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
+use blueprint_editor::{
+    BlueprintEditor, BlueprintNode, BlueprintPinId, GraphTarget, NodeId, PinDirection,
+};
 use cell_graphics::UiMesh;
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
@@ -76,6 +84,9 @@ struct State {
     organization_controls: Option<OrganizationControlLease>,
     organization_menu: Option<OrganizationMenuLease>,
     document: Option<Arc<BlueprintEditor>>,
+    author_source: Option<std::sync::Weak<BlueprintEditor>>,
+    author_cursor: Option<cell_project::ProjectEditCursor>,
+    author_root: Option<cell_project::ProjectDocumentRootId>,
     selected: Option<NodeId>,
     selected_nodes: Vec<NodeId>,
     selected_wire: Option<(NodeId, BlueprintPinId)>,
@@ -87,6 +98,7 @@ struct State {
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     author_context: Option<BlueprintEditContext>,
     inspector_metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
+    inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
@@ -120,6 +132,15 @@ struct State {
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     widget_reference_label_context: Option<BlueprintEditContext>,
     widget_getter_requests: Vec<WidgetGetterRequest>,
+}
+
+/// A weak memo of a completed validation, not an active author/source lease.
+/// Closing the last document still releases the immutable source itself.
+struct InspectorValidation {
+    context: BlueprintEditContext,
+    definition: std::sync::Weak<blueprint_editor::BlueprintDefinition>,
+    host_specs: Vec<blueprint::HostOperationSpec>,
+    bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
 }
 
 /// Read-only execution intent; it never enters the author edit queue.
@@ -780,11 +801,12 @@ impl BlueprintViews {
             (None, None) => true,
             _ => false,
         };
-        let same_geometry = match (&s.document, &document) {
-            (Some(a), Some(b)) => crate::organization_view::same_geometry(a, b),
-            (None, None) => true,
-            _ => false,
-        };
+        let same_geometry = same
+            || match (&s.document, &document) {
+                (Some(a), Some(b)) => crate::organization_view::same_geometry(a, b),
+                (None, None) => true,
+                _ => false,
+            };
         if same && selected == s.selected && status == s.status {
             return;
         }
@@ -921,6 +943,23 @@ impl BlueprintViews {
 
     /// Immutable declarations supplied by an authorized owner read. Delayed
     /// metadata for a different revision/graph cannot become current choices.
+    pub fn set_author_metadata_source(
+        &self,
+        context: BlueprintEditContext,
+        definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
+        host_specs: Vec<blueprint::HostOperationSpec>,
+        library_bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
+    ) -> Result<bool, String> {
+        self.set_author_metadata(definition.map(|definition| {
+            crate::inspector_metadata::BlueprintInspectorMetadata {
+                context,
+                definition,
+                host_specs,
+                library_bindings,
+            }
+        }))
+    }
+
     pub fn set_author_metadata(
         &self,
         metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
@@ -932,19 +971,37 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        // A retained Arc is immutable while both Host and this view own it. This
-        // memoization avoids full-definition validation on ordinary GUI frames;
-        // a different allocation still takes the complete validation path below.
-        if match (&state.inspector_metadata, &metadata) {
-            (Some(old), Some(new)) => {
-                old.context == new.context
-                    && Arc::ptr_eq(&old.definition, &new.definition)
-                    && old.host_specs == new.host_specs
-                    && old.library_bindings == new.library_bindings
+        // Reuse a completed validation only for the identical immutable
+        // declaration allocation and exact owner/spec/binding scope. The Host
+        // still supplies a newly authorized context for the current root.
+        if let (Some(proof), Some(new)) = (&state.inspector_validation, &metadata) {
+            let GraphTarget::Definition { definition, graph } = new.context.graph;
+            if proof.context.project == new.context.project
+                && proof.context.asset == new.context.asset
+                && std::sync::Weak::ptr_eq(&proof.definition, &Arc::downgrade(&new.definition))
+                && proof.host_specs == new.host_specs
+                && proof.bindings == new.library_bindings
+                && new.definition.id == definition
+                && new
+                    .definition
+                    .graphs
+                    .iter()
+                    .any(|candidate| candidate.id == graph)
+            {
+                let changed_graph = state
+                    .inspector_metadata
+                    .as_ref()
+                    .is_none_or(|old| old.context.graph != new.context.graph);
+                state.inspector_metadata = metadata;
+                if changed_graph {
+                    state.inspector_metadata_epoch =
+                        state.inspector_metadata_epoch.saturating_add(1);
+                    state.epoch = state.epoch.wrapping_add(1);
+                }
+                return Ok(true);
             }
-            (None, None) => true,
-            _ => false,
-        } {
+        }
+        if state.inspector_metadata.is_none() && metadata.is_none() {
             return Ok(true);
         }
         let metadata = metadata
@@ -957,16 +1014,13 @@ impl BlueprintViews {
                 .with_library_bindings(metadata.library_bindings)
             })
             .transpose()?;
-        if match (&state.inspector_metadata, &metadata) {
-            (Some(old), Some(new)) => {
-                old.context == new.context
-                    && old.definition == new.definition
-                    && old.host_specs == new.host_specs
-                    && old.library_bindings == new.library_bindings
-            }
-            _ => false,
-        } {
-            return Ok(true);
+        if let Some(metadata) = &metadata {
+            state.inspector_validation = Some(InspectorValidation {
+                context: metadata.context,
+                definition: Arc::downgrade(&metadata.definition),
+                host_specs: metadata.host_specs.clone(),
+                bindings: metadata.library_bindings.clone(),
+            });
         }
         let next_epoch = state
             .inspector_metadata_epoch
@@ -1521,8 +1575,27 @@ impl BlueprintViews {
         selected: Option<NodeId>,
         status: String,
     ) {
-        self.sync(Some(document.clone()), selected, status);
+        // Author caches have a sole mutable display owner. The Project source
+        // remains immutable and is identified only by a weak source memo here.
+        // Cold install/graph switching explicitly copies the projected graph;
+        // accepted geometry uses apply_author_geometry_receipt below instead.
+        let retained = {
+            let state = self.state.borrow();
+            state
+                .author_context
+                .is_some_and(|old| old.same_graph(context))
+                && state.author_source.as_ref().is_some_and(|source| {
+                    std::sync::Weak::ptr_eq(source, &Arc::downgrade(&document))
+                })
+        };
+        let display = if retained {
+            self.state.borrow().document.clone()
+        } else {
+            Some(Arc::new(document.as_ref().clone()))
+        };
+        self.sync(display, selected, status);
         let mut s = self.state.borrow_mut();
+        s.author_source = Some(Arc::downgrade(&document));
         s.refresh_layout_basis(context, &document);
         s.refresh_organization_properties(context, &document);
         s.author_context = Some(context);
@@ -1549,6 +1622,183 @@ impl BlueprintViews {
             s.pending_move = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
+    }
+    pub fn bind_author_root_source(
+        &self,
+        source: Option<(
+            cell_project::ProjectEditCursor,
+            cell_project::ProjectDocumentRootId,
+        )>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.author_cursor = source.map(|value| value.0);
+        state.author_root = source.map(|value| value.1);
+    }
+
+    /// Patch only this view's disposable cache. An old immutable display lease
+    /// prevents mutation and requests a separate cold projection; no whole graph
+    /// is cloned to make a hot patch appear successful.
+    pub fn apply_author_geometry_receipt(
+        &self,
+        receipt: &crate::geometry_receipt::BlueprintGeometryReceipt,
+        source: &Arc<BlueprintEditor>,
+    ) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(receipt.after) {
+            return false;
+        }
+        // Undo can reuse an author revision. Check the complete k-sized after
+        // image against the actual current source before memoizing its identity.
+        if !receipt.nodes.iter().all(|patch| {
+            source.node(patch.id).is_some_and(|node| {
+                node.position == patch.after_position && node.size == patch.after_size
+            }) && source.presentation.nodes.get(&patch.id) == patch.after_presentation.as_ref()
+        }) || !receipt
+            .groups
+            .iter()
+            .all(|patch| source.presentation.groups.get(&patch.id) == Some(&patch.after))
+        {
+            return false;
+        }
+        if state.author_context == Some(receipt.after) {
+            return state
+                .author_source
+                .as_ref()
+                .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(source)))
+                && state.author_cursor == Some(receipt.to)
+                && state.author_root == Some(receipt.root);
+        }
+        if !state
+            .author_source
+            .as_ref()
+            .is_some_and(|old| std::sync::Weak::ptr_eq(old, &receipt.before_source))
+            || state
+                .author_cursor
+                .is_some_and(|cursor| cursor != receipt.from)
+        {
+            return false;
+        }
+        if state.author_context != Some(receipt.before) || !receipt.before.same_graph(receipt.after)
+        {
+            return false;
+        }
+        let Some(mut display) = state.document.take() else {
+            return false;
+        };
+        let mut node_ids = BTreeSet::new();
+        let mut group_ids = BTreeSet::new();
+        let valid = receipt.nodes.iter().all(|patch| {
+            display.node(patch.id).is_some_and(|node| {
+                node.position == patch.before_position && node.size == patch.before_size
+            }) && display.presentation.nodes.get(&patch.id) == patch.before_presentation.as_ref()
+                && node_ids.insert(patch.id)
+        }) && receipt.groups.iter().all(|patch| {
+            display.presentation.groups.get(&patch.id) == Some(&patch.before)
+                && group_ids.insert(patch.id)
+        });
+        if !valid
+            || ((!receipt.nodes.is_empty() || !receipt.groups.is_empty())
+                && Arc::strong_count(&display) != 1)
+        {
+            state.document = Some(display);
+            return false;
+        }
+        if !receipt.nodes.is_empty() || !receipt.groups.is_empty() {
+            let display = Arc::make_mut(&mut display);
+            for patch in &receipt.nodes {
+                let node = display.node_mut(patch.id).expect("checked node");
+                node.position = patch.after_position;
+                node.size = patch.after_size;
+                if let Some(presentation) = &patch.after_presentation {
+                    display
+                        .presentation
+                        .nodes
+                        .insert(patch.id, presentation.clone());
+                } else {
+                    display.presentation.nodes.remove(&patch.id);
+                }
+            }
+            for patch in &receipt.groups {
+                display
+                    .presentation
+                    .groups
+                    .insert(patch.id, patch.after.clone());
+            }
+        }
+        state.document = Some(display);
+        state.author_context = Some(receipt.after);
+        state.author_source = Some(Arc::downgrade(source));
+        state.author_cursor = Some(receipt.to);
+        state.author_root = Some(receipt.root);
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+
+    pub fn apply_author_content_receipt(
+        &self,
+        receipt: &crate::content_receipt::BlueprintContentReceipt,
+        source: &Arc<BlueprintEditor>,
+    ) -> bool {
+        let mut state = self.state.borrow_mut();
+        let mut ids = BTreeSet::new();
+        if state.context != Some(receipt.after)
+            || !receipt.before.same_graph(receipt.after)
+            || receipt.nodes.is_empty()
+            || !receipt.nodes.iter().all(|patch| {
+                ids.insert(patch.id)
+                    && source
+                        .node(patch.id)
+                        .is_some_and(|node| patch.matches_after(node))
+            })
+        {
+            return false;
+        }
+        if state.author_context == Some(receipt.after) {
+            return state
+                .author_source
+                .as_ref()
+                .is_some_and(|old| std::sync::Weak::ptr_eq(old, &Arc::downgrade(source)))
+                && state.author_cursor == Some(receipt.to)
+                && state.author_root == Some(receipt.root);
+        }
+        if !state
+            .author_source
+            .as_ref()
+            .is_some_and(|old| std::sync::Weak::ptr_eq(old, &receipt.before_source))
+            || state
+                .author_cursor
+                .is_some_and(|cursor| cursor != receipt.from)
+        {
+            return false;
+        }
+        if state.author_context != Some(receipt.before) {
+            return false;
+        }
+        let Some(mut display) = state.document.take() else {
+            return false;
+        };
+        if Arc::strong_count(&display) != 1
+            || !receipt.nodes.iter().all(|patch| {
+                display
+                    .node(patch.id)
+                    .is_some_and(|node| patch.matches_before(node))
+            })
+        {
+            state.document = Some(display);
+            return false;
+        }
+        let graph = Arc::make_mut(&mut display);
+        for patch in &receipt.nodes {
+            patch.apply(graph.node_mut(patch.id).expect("checked node"));
+        }
+        state.document = Some(display);
+        state.author_source = Some(Arc::downgrade(source));
+        state.author_cursor = Some(receipt.to);
+        state.author_root = Some(receipt.root);
+        state.author_context = Some(receipt.after);
+        state.geometry = None;
+        state.epoch = state.epoch.wrapping_add(1);
+        true
     }
     /// Call on terminal rejection/failure, including an unchanged author revision.
     /// Successful completion is retired by sync_author_snapshot when its graph arrives.
@@ -1671,10 +1921,9 @@ impl BlueprintViews {
                 s.geometry = None;
             }
             s.context = context;
-            if s.inspector_metadata
-                .as_ref()
-                .is_some_and(|metadata| Some(metadata.context) != context)
-            {
+            if s.inspector_metadata.as_ref().is_some_and(|metadata| {
+                context.is_none_or(|next| !metadata.context.same_graph(next))
+            }) {
                 s.inspector_metadata = None;
                 s.inspector_metadata_epoch = s.inspector_metadata_epoch.saturating_add(1);
             }

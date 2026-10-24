@@ -308,60 +308,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         // Author receipt is complete: authorize every affected asset before
         // returning any body, dependency, name or path from its original Diff.
-        let mut assets = std::collections::BTreeSet::new();
-        for change in &result.changes {
-            match change {
-                ProjectChange::EntryCreated { entry } => {
-                    if let crate::ProjectEntryRef::Asset { id } = &entry.key {
-                        assets.insert(*id);
-                    }
-                }
-                ProjectChange::EntryRemoved { target }
-                | ProjectChange::EntryRenamed { target, .. }
-                | ProjectChange::EntryMoved { target, .. } => {
-                    if let crate::ProjectEntryRef::Asset { id } = target {
-                        assets.insert(*id);
-                    }
-                }
-                ProjectChange::AssetRevisionChanged { asset, .. }
-                | ProjectChange::Semantic { asset, .. }
-                | ProjectChange::WorkingCopyChanged { asset, .. } => {
-                    assets.insert(*asset);
-                }
-                ProjectChange::AssetDependenciesChanged {
-                    asset,
-                    before,
-                    after,
-                } => {
-                    assets.insert(*asset);
-                    for edge in before.iter().chain(after) {
-                        assets.insert(edge.source);
-                        assets.insert(edge.target);
-                    }
-                }
-                ProjectChange::EntrypointChanged { before, after, .. } => {
-                    assets.extend(before);
-                    assets.extend(after);
-                }
-                _ => {}
-            }
-        }
-        if assets.len() > 4096
-            || assets
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(self.state.catalog.policies.rules().count()))
-                .is_none_or(|n| n > 4_000_000)
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::BudgetExceeded,
-                "prepared author outcome authorization exceeds budget",
-            ));
-        }
-        super::asset_query::bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
-        for asset in assets {
-            crate::external_plan::authorize(&self.state, principal, "asset.view", Some(asset))?;
-        }
+        self.authorize_session_result_changes(principal, &result.changes)?;
         Ok(Some(result.clone()))
     }
     /// Metadata-only observation. No storage reads, recovery writes, body comparisons or replay.

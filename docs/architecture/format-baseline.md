@@ -1,12 +1,33 @@
 # Cell 当前格式基线
 
-2026-10-13 合并后，Cell 自有项目、作者文档及已登记协议统一以当前格式版本 1 为起点，
-格式登记自身也为版本 1。所有当前信封移除 `format_generation` 字段与相应的格式代际常量；
-格式由所属 schema 身份或固定角色、版本和完整正文识别。
-Program、Library、UI、Scene、Prefab 使用重置后的版本 1 和当前完整作者模型，
-版本数字重置不恢复此前版本 1 的旧正文布局。
-旧项目与独立作者文件不再支持；新项目必须重新创建，不提供旧 decoder、格式转换、
-显式迁移 API、格式 opt-in 或升级菜单。读取失败保留原输入，不尝试其他历史解析器。
+2026-10-13 的完整作者模型仍以版本 1 为基线，格式登记自身仍为版本 1。
+Program、Library、UI、Scene、Prefab 等作者正文保持其当前完整模型；版本数字不恢复更早布局。
+格式由所属 schema 身份或固定角色、版本和完整正文识别，不使用 `format_generation`。
+
+P1 对项目信封作唯一受控扩展：默认新建项目仍写 Manifest 1 / Head 1；已关闭项目可经显式
+生命周期迁移到 Manifest 2 / Head 2，两者均要求且只接受
+`cell.project.ui-author-delta.v1`，版本和能力须完全一致。v1 不允许能力字段，v2 缺失、重复或
+未知能力均拒绝。普通打开不会偷偷升级；半态只由原 intent 绑定的显式恢复命令处理。
+迁移保护原作品、历史和恢复材料，取得唯一租约并耐久验证后才接受新 UI property effect。
+详见 [P1 迁移入口](../../app/cell_editor/docs/project-format-upgrade.md)、
+[P1 记录](../development/large-document-p1-progress.md)和
+[ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)。
+
+这是现行 v1 项目的单次显式升级，不恢复此前全部历史 decoder。Content 仍是完整 JSON，
+Catalog、恢复外层和发行容器各自按所属 codec 校验；P1 不启用 WAL v2、HistoryRoot 或分块正文。
+既有 `cell.ui_runtime` 当前严格为版本 2（源码基线已经存在），它与 P1 项目信封升级无关；
+登记本轮修正旧目录的版本 1 漏记，并不让 runtime reader 同时接受 1/2。
+读取失败保留原输入，运行验收状态以 P1 记录为准。
+
+迁移写屏障是独立窄格式 `MigrationJournalV2`：固定发布 journal/CID 路径与不可变 attempt
+意图共同使用 schema 2，封闭 `kind: ui_author_delta_migration`，完整携带封存计划及 before/after
+保护图像。普通 publication `Journal` 仍严格为 schema 1；这不开放通用 Journal v2。
+头部版本 dispatch 仅选择对应严格 codec，未知版本/字段/kind 均拒绝。终态索引为独立
+`TerminalIndex` schema 1，固定 `ui_author_delta_migration_terminal` kind，校验
+command_id、intent_hash、proof_hash 与 direction；即使 proof 已落盘，active guard 清理并
+flush 完成前普通打开仍拒绝。显式恢复候选仅可跳过已验证的精确 CID 与原始字节 digest。
+旧候选私有 intent 路径保留为 fail-closed 输入；它不是被支持的旧 decoder。
+
 
 ## 真实登记与检查
 
@@ -71,8 +92,8 @@ Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentati
 NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 1，
 Prefab 外层与内嵌 Scene 的版本必须同时为 1；此前的版本 2 不再是当前读取格式。
 
-当前 codec 只读取完整现行模型，不调用旧布局迁移，不回写输入，不接受缺失或未知的 metadata。
-旧项目不执行升级或就地重写；本次版本重置也不删除用户已有项目文件。
+普通作者 codec 只读取完整现行模型，不调用旧布局迁移，不回写输入，不接受缺失或未知的 metadata。
+除上述显式 v1→v2 项目信封迁移外，不执行历史布局升级或猜测重写；也不删除用户已有项目文件。
 schema_version 是作者正文根字段；Memory 存储与磁盘存储遵守同一根格式，不能建立影子正文、
 独立持久化或新的历史权威。
 

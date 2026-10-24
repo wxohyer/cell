@@ -448,6 +448,31 @@ impl AsyncStorage for WebStorage {
     fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
         Box::pin(async move { Self::check_scheme(scheme) })
     }
+
+    fn flush_parent_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            Self::check_scheme(path.scheme())?;
+            if path.is_root() {
+                return Err(StorageError::IsDirectory(path.clone()));
+            }
+            // Directories are virtual key prefixes. A transaction over the
+            // authoritative store waits for earlier writes/deletions without
+            // recreating the entry or relying on an OPFS cache.
+            let transaction = self
+                .database
+                .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
+                .map_err(|error| js_error("start IndexedDB parent durability barrier", error))?;
+            let completion = TransactionFuture::new(transaction.clone());
+            let store = transaction
+                .object_store(STORE_NAME)
+                .map_err(|error| js_error("open IndexedDB object store", error))?;
+            let request = store
+                .count_with_key(&JsValue::from_str(&path.to_string()))
+                .map_err(|error| js_error("confirm IndexedDB directory entry", error))?;
+            RequestFuture::new(request).await?;
+            completion.await
+        })
+    }
 }
 
 struct FutureState<T> {

@@ -17,7 +17,7 @@ struct HitWire {
 }
 #[derive(Default)]
 pub(super) struct WireHitCache {
-    document: Option<Arc<BlueprintEditor>>,
+    document: Option<std::sync::Weak<BlueprintEditor>>,
     scale: f32,
     scope: Option<blueprint_editor::PresentationId>,
     moving: Vec<(NodeId, Vec2)>,
@@ -75,7 +75,7 @@ impl WireHitCache {
         if self
             .document
             .as_ref()
-            .is_some_and(|d| Arc::ptr_eq(d, document))
+            .is_some_and(|d| std::sync::Weak::ptr_eq(d, &Arc::downgrade(document)))
             && self.scale == scale
             && self.scope == scope
             && self.moving == moving
@@ -88,9 +88,10 @@ impl WireHitCache {
             && self
                 .document
                 .as_ref()
-                .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|old| crate::organization_view::same_geometry(&old, document))
         {
-            self.document = Some(document.clone());
+            self.document = Some(Arc::downgrade(document));
             return true;
         }
         let position = |n: &BlueprintNode| {
@@ -220,7 +221,7 @@ impl WireHitCache {
                 });
             }
         }
-        self.document = Some(document.clone());
+        self.document = Some(Arc::downgrade(document));
         self.scale = scale;
         self.scope = scope;
         self.moving = moving.to_vec();

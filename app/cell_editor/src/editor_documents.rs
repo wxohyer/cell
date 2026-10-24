@@ -36,8 +36,19 @@ struct Record {
     surface: Surface,
     spatial: Option<crate::spatial_author_document::SpatialAuthorView>,
     blueprint_metadata_context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    blueprint_metadata_definition: Option<std::sync::Weak<blueprint_editor::BlueprintDefinition>>,
     /// Only stamped after the existing UI document installation actually returns.
     ui_observation: Option<crate::authoring_diagnostics::Trace>,
+}
+fn same_metadata_definition(
+    old: &Option<std::sync::Weak<blueprint_editor::BlueprintDefinition>>,
+    new: &Option<Arc<blueprint_editor::BlueprintDefinition>>,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => std::sync::Weak::ptr_eq(old, &Arc::downgrade(new)),
+        (None, None) => true,
+        _ => false,
+    }
 }
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 
@@ -194,6 +205,22 @@ impl EditorDocuments {
     ) {
         self.sync_observed(ui, controller, preview_blocked, &[]);
     }
+    pub(crate) fn blueprint_metadata_source_ready(&self, controller: &ProjectController) -> bool {
+        let Some(record) = self.active.as_ref().and_then(|key| self.records.get(key)) else {
+            return false;
+        };
+        let Some(snapshot) = controller.blueprint_snapshot() else {
+            return false;
+        };
+        self.project == Some(snapshot.project)
+            && record.asset == snapshot.asset
+            && record.blueprint_metadata_context.is_some()
+            && record.blueprint_metadata_context == controller.blueprint_edit_context()
+            && same_metadata_definition(
+                &record.blueprint_metadata_definition,
+                &snapshot.author_definition,
+            )
+    }
     pub(crate) fn observed_projection_ready(
         &self,
         trace: crate::authoring_diagnostics::Trace,
@@ -207,8 +234,7 @@ impl EditorDocuments {
         }
         match trace.domain {
             crate::authoring_diagnostics::Domain::Blueprint => {
-                record.blueprint_metadata_context.is_some()
-                    && record.blueprint_metadata_context == controller.blueprint_edit_context()
+                self.blueprint_metadata_source_ready(controller)
             }
             crate::authoring_diagnostics::Domain::Ui => {
                 matches!(&record.surface, Surface::Ui(document)
@@ -445,6 +471,7 @@ impl EditorDocuments {
                             surface,
                             spatial,
                             blueprint_metadata_context: None,
+                            blueprint_metadata_definition: None,
                             ui_observation: None,
                         },
                     );
@@ -596,11 +623,29 @@ impl EditorDocuments {
                                     && receipt.asset == record.asset
                                     && snapshot.project_revision == receipt.project_revision
                             });
-                            document.sync_author(
-                                snapshot.document.as_ref(),
-                                snapshot.document_revision,
-                                font_receipt,
-                            );
+                            #[cfg(feature = "memory-authoring-test")]
+                            let property_patched = controller
+                                .ui_embedded_content_receipt()
+                                .is_some_and(|receipt| {
+                                    document.sync_embedded_content_receipt(receipt)
+                                })
+                                || controller
+                                    .ui_property_receipt()
+                                    .is_some_and(|receipt| document.sync_property_receipt(receipt));
+                            #[cfg(not(feature = "memory-authoring-test"))]
+                            let property_patched = false;
+                            if !property_patched {
+                                #[cfg(feature = "memory-authoring-test")]
+                                let cursor = snapshot.edit_cursor;
+                                #[cfg(not(feature = "memory-authoring-test"))]
+                                let cursor = None;
+                                document.sync_author_with_cursor(
+                                    snapshot.document.as_ref(),
+                                    snapshot.document_revision,
+                                    font_receipt,
+                                    cursor,
+                                );
+                            }
                             record.ui_observation = observations.iter().copied().find(|trace| {
                                 trace.domain == crate::authoring_diagnostics::Domain::Ui
                                     && trace.project == project
@@ -690,22 +735,42 @@ impl EditorDocuments {
                             project_revision: snapshot.project_revision,
                             document_revision: snapshot.document_revision,
                         };
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(receipt) = controller.blueprint_geometry_receipt() {
+                            logic.apply_author_geometry_receipt(receipt, &snapshot.document);
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(receipt) = controller.blueprint_content_receipt() {
+                            logic.apply_author_content_receipt(receipt, &snapshot.document);
+                        }
                         logic.sync_author_snapshot(
                             snapshot.document.clone(),
                             context,
                             controller.blueprint_selected_node(),
                             controller.blueprint_status(),
                         );
-                        if record.blueprint_metadata_context != Some(context) {
+                        #[cfg(feature = "memory-authoring-test")]
+                        logic
+                            .bind_author_root_source(controller.blueprint_projection_root_source());
+                        if record.blueprint_metadata_context != Some(context)
+                            || !same_metadata_definition(
+                                &record.blueprint_metadata_definition,
+                                &snapshot.author_definition,
+                            )
+                        {
                             let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
                                 .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
-                            let metadata = snapshot.author_definition.clone().and_then(|definition| {
-                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
-                                    context, definition, blueprint::builtin_operation_specs(),
-                                ).and_then(|metadata| metadata.with_library_bindings(snapshot.library_bindings.clone())).map_err(|error| log::warn!("UI 逻辑声明上下文拒绝: {error}")).ok()
-                            });
-                            match logic.set_author_metadata(metadata) {
-                                Ok(true) => record.blueprint_metadata_context = Some(context),
+                            match logic.set_author_metadata_source(
+                                context,
+                                snapshot.author_definition.clone(),
+                                blueprint::builtin_operation_specs(),
+                                snapshot.library_bindings.clone(),
+                            ) {
+                                Ok(true) => {
+                                    record.blueprint_metadata_context = Some(context);
+                                    record.blueprint_metadata_definition =
+                                        snapshot.author_definition.as_ref().map(Arc::downgrade);
+                                }
                                 Ok(false) => {}
                                 Err(error) => log::warn!("UI 逻辑属性上下文拒绝: {error}"),
                             }
@@ -763,6 +828,14 @@ impl EditorDocuments {
                         .blueprint_snapshot()
                         .filter(|s| active && s.project == project && s.asset == record.asset)
                     {
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(receipt) = controller.blueprint_geometry_receipt() {
+                            views.apply_author_geometry_receipt(receipt, &snapshot.document);
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(receipt) = controller.blueprint_content_receipt() {
+                            views.apply_author_content_receipt(receipt, &snapshot.document);
+                        }
                         views.sync_author_snapshot(
                             snapshot.document.clone(),
                             crate::blueprint_actions::BlueprintEditContext {
@@ -782,16 +855,28 @@ impl EditorDocuments {
                             project_revision: snapshot.project_revision,
                             document_revision: snapshot.document_revision,
                         };
-                        if record.blueprint_metadata_context != Some(context) {
+                        #[cfg(feature = "memory-authoring-test")]
+                        views
+                            .bind_author_root_source(controller.blueprint_projection_root_source());
+                        if record.blueprint_metadata_context != Some(context)
+                            || !same_metadata_definition(
+                                &record.blueprint_metadata_definition,
+                                &snapshot.author_definition,
+                            )
+                        {
                             let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
                                 .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
-                            let metadata = snapshot.author_definition.clone().and_then(|definition| {
-                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
-                                    context, definition, blueprint::builtin_operation_specs(),
-                                ).and_then(|metadata| metadata.with_library_bindings(snapshot.library_bindings.clone())).map_err(|error| log::warn!("蓝图声明上下文拒绝: {error}")).ok()
-                            });
-                            match views.set_author_metadata(metadata) {
-                                Ok(true) => record.blueprint_metadata_context = Some(context),
+                            match views.set_author_metadata_source(
+                                context,
+                                snapshot.author_definition.clone(),
+                                blueprint::builtin_operation_specs(),
+                                snapshot.library_bindings.clone(),
+                            ) {
+                                Ok(true) => {
+                                    record.blueprint_metadata_context = Some(context);
+                                    record.blueprint_metadata_definition =
+                                        snapshot.author_definition.as_ref().map(Arc::downgrade);
+                                }
                                 Ok(false) => {}
                                 Err(error) => log::warn!("蓝图属性上下文拒绝: {error}"),
                             }
@@ -846,13 +931,28 @@ impl EditorDocuments {
                         project_revision: snapshot.project_revision,
                         document_revision: snapshot.document_revision,
                     };
+                    #[cfg(feature = "memory-authoring-test")]
+                    if let Some(receipt) = controller.blueprint_geometry_receipt() {
+                        views.apply_author_geometry_receipt(receipt, &snapshot.document);
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    if let Some(receipt) = controller.blueprint_content_receipt() {
+                        views.apply_author_content_receipt(receipt, &snapshot.document);
+                    }
                     views.sync_author_snapshot(
                         snapshot.document.clone(),
                         context,
                         controller.blueprint_selected_node(),
                         controller.blueprint_status(),
                     );
-                    if record.blueprint_metadata_context != Some(context) {
+                    #[cfg(feature = "memory-authoring-test")]
+                    views.bind_author_root_source(controller.blueprint_projection_root_source());
+                    if record.blueprint_metadata_context != Some(context)
+                        || !same_metadata_definition(
+                            &record.blueprint_metadata_definition,
+                            &snapshot.author_definition,
+                        )
+                    {
                         let _metadata_observations: Vec<_> = observations.iter().filter(|trace| trace.asset == record.asset && trace.ready(controller))
                             .map(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiInspectorMetadataValidate)).collect();
                         // Definitions and object categories share this exact
@@ -860,15 +960,19 @@ impl EditorDocuments {
                         // Scene resource snapshot may still be on an older author.
                         let library_bindings = snapshot.library_bindings.clone();
                         let bindings_ready = library_bindings.is_some();
-                        let metadata = snapshot.author_definition.clone().and_then(|definition| {
-                            blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
-                                context, definition, blueprint::builtin_operation_specs(),
-                            ).and_then(|metadata| metadata.with_library_bindings(library_bindings))
-                                .map_err(|error| log::warn!("场景逻辑声明上下文拒绝: {error}")).ok()
-                        });
-                        if matches!(views.set_author_metadata(metadata), Ok(true)) && bindings_ready
+                        if matches!(
+                            views.set_author_metadata_source(
+                                context,
+                                snapshot.author_definition.clone(),
+                                blueprint::builtin_operation_specs(),
+                                library_bindings,
+                            ),
+                            Ok(true)
+                        ) && bindings_ready
                         {
                             record.blueprint_metadata_context = Some(context);
+                            record.blueprint_metadata_definition =
+                                snapshot.author_definition.as_ref().map(Arc::downgrade);
                         }
                         // An unavailable owner projection must not become a ready
                         // metadata lease or borrow categories from a stale preview.

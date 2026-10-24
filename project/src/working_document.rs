@@ -1,6 +1,9 @@
 //! The document body has exactly one representation owned by the working copy.
 //! Typed bodies are immutable; bytes are a memoized read/publication projection.
 use crate::ProjectDomainWorkingState;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+cell_id::define_id!(pub struct ProjectDocumentRootId("projectroot"));
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     fmt,
@@ -22,6 +25,7 @@ impl WeakProjectDocumentBytes {
 }
 
 struct Body {
+    identity: ProjectDocumentRootId,
     state: Option<Arc<dyn ProjectDomainWorkingState>>,
     bytes: OnceLock<Vec<u8>>,
 }
@@ -29,6 +33,7 @@ struct Body {
 impl ProjectDocumentBytes {
     pub fn from_working_state(state: Arc<dyn ProjectDomainWorkingState>) -> Self {
         Self(Arc::new(Body {
+            identity: SystemIdGenerator.generate(),
             state: Some(state),
             bytes: OnceLock::new(),
         }))
@@ -36,6 +41,7 @@ impl ProjectDocumentBytes {
 
     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
         Self(Arc::new(Body {
+            identity: SystemIdGenerator.generate(),
             state: Some(state),
             bytes: OnceLock::from(bytes),
         }))
@@ -43,6 +49,34 @@ impl ProjectDocumentBytes {
 
     pub fn working_state(&self) -> Option<&Arc<dyn ProjectDomainWorkingState>> {
         self.0.state.as_ref()
+    }
+
+    /// Opaque identity remains stable across clones and cannot alias after Undo.
+    pub fn root_identity(&self) -> ProjectDocumentRootId {
+        self.0.identity
+    }
+
+    pub fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        self.working_state()?.component(schema)
+    }
+
+    /// Explicit full-body projection. Reject before encoding when its verified
+    /// conservative bound exceeds the caller's budget.
+    pub fn materialize(&self, max_bytes: usize) -> Result<&[u8], crate::ProjectCommandError> {
+        if self.size_upper_bound() > max_bytes {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::BudgetExceeded,
+                "document materialization exceeds budget",
+            ));
+        }
+        let bytes: &Vec<u8> = self;
+        if bytes.len() > max_bytes {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::BudgetExceeded,
+                "document encoder exceeded its declared byte bound",
+            ));
+        }
+        Ok(bytes)
     }
 
     pub fn is_materialized(&self) -> bool {
@@ -73,6 +107,7 @@ impl ProjectDocumentBytes {
 impl From<Vec<u8>> for ProjectDocumentBytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self(Arc::new(Body {
+            identity: SystemIdGenerator.generate(),
             state: None,
             bytes: OnceLock::from(bytes),
         }))
@@ -94,6 +129,15 @@ impl Default for ProjectDocumentBytes {
 impl Deref for ProjectDocumentBytes {
     type Target = Vec<u8>;
     fn deref(&self) -> &Vec<u8> {
+        let mut request = crate::diagnostics::ProjectPerformanceSpan::start(
+            crate::diagnostics::ProjectPerformanceStage::DocumentMaterializeRequest,
+            None,
+        );
+        request.set_work(crate::diagnostics::ProjectPerformanceWork {
+            items: 1,
+            logical_bytes: self.size_upper_bound() as u64,
+            physical_bytes: 0,
+        });
         self.0.bytes.get_or_init(|| {
             let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
                 crate::diagnostics::ProjectPerformanceStage::DocumentMaterialize,

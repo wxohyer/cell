@@ -5,10 +5,14 @@
 //! front-ends can share exactly the same editor behaviour.
 
 pub mod author_commands;
+pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
+mod codec_work_observation;
+pub use codec_work_observation::{BlueprintCodecWorkCapture, BlueprintCodecWorkSnapshot};
 pub mod extraction;
 pub mod organization;
 pub use program_adapter::incremental::{
     BlueprintIncrementalTarget, project_incremental_targets, project_working_definition_for,
+    working_definition_from_component, working_definition_from_state,
 };
 pub use program_adapter::incremental::{
     BlueprintWorkingDefinition, BlueprintWorkingGraph, project_working_definition,
@@ -16,6 +20,7 @@ pub use program_adapter::incremental::{
 };
 pub use program_adapter::incremental::{
     EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
+    validate_persisted_blueprint_delta,
 };
 pub mod author_signature;
 pub mod behavior;

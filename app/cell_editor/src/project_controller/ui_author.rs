@@ -30,6 +30,9 @@ pub struct UiAuthorSnapshot {
     pub asset: AssetId,
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
+    /// Disposable layout presentation. Inline Blueprint geometry may retain its
+    /// declaration baseline after a geometry-only receipt; current graph data
+    /// comes from the exact root lease. Save/export/compile use Project sources.
     pub document: Option<LayoutDocument>,
     pub dirty: bool,
     #[cfg(feature = "memory-authoring-test")]
@@ -64,6 +67,20 @@ pub(super) struct UiControllerState {
     snapshot_qualification: Option<UiSnapshotQualification>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
+    #[cfg(feature = "memory-authoring-test")]
+    property_receipt: Option<ui_editor_frontend::UiPropertyReceipt>,
+    #[cfg(feature = "memory-authoring-test")]
+    embedded_content_receipt: Option<ui_editor_frontend::UiEmbeddedContentReceipt>,
+    #[cfg(feature = "memory-authoring-test")]
+    root_lease: Option<cell_project::ProjectAuthorRootLease>,
+    #[cfg(feature = "memory-authoring-test")]
+    accepted_projection: Option<(
+        UiRequestKey,
+        ProjectSessionHandle,
+        cell_project::ProjectSessionEditResult,
+    )>,
+    #[cfg(feature = "memory-authoring-test")]
+    receipt_delivery: Option<UiPendingReceipt>,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) session_edits: bool,
     resource_pending: Option<UiResourceSubmitSource>,
@@ -102,6 +119,17 @@ struct UiSnapshotQualification {
 }
 const MAX_UI_SNAPSHOT_QUALIFICATION_ATTEMPTS: u8 = 8;
 #[cfg(feature = "memory-authoring-test")]
+struct UiPendingReceipt {
+    key: UiRequestKey,
+    session: ProjectSessionHandle,
+    label: String,
+    receipt: cell_project::ProjectSessionEditReceipt,
+    bytes: Vec<u8>,
+    offset: usize,
+    due: web_time::Instant,
+    retries: u8,
+}
+#[cfg(feature = "memory-authoring-test")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UiDeferredProjection {
     AwaitingActivation(UiRequestKey),
@@ -109,6 +137,13 @@ enum UiDeferredProjection {
 }
 
 pub(super) enum UiTaskEvent {
+    #[cfg(feature = "memory-authoring-test")]
+    SessionReceipt {
+        key: UiRequestKey,
+        session: ProjectSessionHandle,
+        label: String,
+        result: Result<cell_project::ProjectSessionEditReceipt, ProjectSessionPortError>,
+    },
     ResourceEdited {
         source: Box<UiResourceSubmitSource>,
         result: UiResourceSubmitResult,
@@ -201,6 +236,44 @@ fn name(value: &str) -> SemanticName {
 }
 fn failure(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "UI author", message)
+}
+
+#[cfg(feature = "memory-authoring-test")]
+pub(super) fn ordinary_ui_target(asset: AssetId, target: &SemanticRef) -> bool {
+    let cell_semantics::SemanticIdentity::DocumentPath { path, .. } = &target.identity else {
+        return false;
+    };
+    path.as_str()
+        .strip_prefix("ui/widget/")
+        .and_then(|value| value.parse::<UiNodeId>().ok())
+        .is_some_and(|node| *target == ui_editor::widget_ref(asset, node))
+}
+
+#[cfg(feature = "memory-authoring-test")]
+pub(super) fn ordinary_ui_node_update(
+    before: &cell_semantics::SemanticNode,
+    after: &cell_semantics::SemanticNode,
+) -> bool {
+    let mut before_state = before.state.clone();
+    before_state.enabled = after.state.enabled;
+    before.reference == after.reference
+        && before.kind == after.kind
+        && before.description == after.description
+        && before_state == after.state
+        && before.relations == after.relations
+        && before.affordances == after.affordances
+        && before.origin == after.origin
+        && before.properties.len() == after.properties.len()
+        && before.properties.iter().all(|(name, value)| {
+            after.properties.get(name).is_some_and(|next| {
+                value.mutable == next.mutable
+                    && value.sensitive == next.sensitive
+                    && (matches!(
+                        name.as_str(),
+                        "ui.text" | "ui.name" | "ui.visible" | "ui.attributes"
+                    ) || value.value == next.value)
+            })
+        })
 }
 
 fn decode_ui_author_snapshot(
@@ -493,6 +566,151 @@ impl ProjectController {
             .snapshot
             .as_deref()
             .filter(|s| Some(s.asset) == self.active_ui_asset())
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(crate) fn ui_property_receipt(&self) -> Option<&ui_editor_frontend::UiPropertyReceipt> {
+        self.ui_author.property_receipt.as_ref().filter(|receipt| {
+            self.ui_snapshot().is_some_and(|snapshot| {
+                snapshot.project == receipt.project
+                    && snapshot.asset == receipt.asset
+                    && snapshot.document_revision == receipt.after_revision
+            })
+        })
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(crate) fn ui_embedded_content_receipt(
+        &self,
+    ) -> Option<&ui_editor_frontend::UiEmbeddedContentReceipt> {
+        self.ui_author
+            .embedded_content_receipt
+            .as_ref()
+            .filter(|receipt| {
+                self.ui_snapshot().is_some_and(|snapshot| {
+                    snapshot.project == receipt.project
+                        && snapshot.asset == receipt.asset
+                        && snapshot.edit_cursor == Some(receipt.after_cursor)
+                })
+            })
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn project_session_ui_embedded_content(
+        &mut self,
+        accepted: &cell_project::ProjectSessionEditResult,
+        lease: cell_project::ProjectAuthorRootLease,
+        receipt: &blueprint_editor_frontend::content_receipt::BlueprintContentReceipt,
+    ) -> bool {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+            return false;
+        };
+        if snapshot.asset != lease.asset()
+            || snapshot.project != lease.project()
+            || snapshot.edit_cursor != Some(accepted.from)
+        {
+            return false;
+        }
+        let blueprint_editor::GraphTarget::Definition {
+            definition: definition_id,
+            graph: graph_id,
+        } = receipt.after.graph;
+        let Some(graph) = snapshot
+            .document
+            .as_ref()
+            .and_then(|document| document.attachment.as_ref())
+            .and_then(|attachment| attachment.inline_definition())
+            .filter(|definition| definition.id == definition_id)
+            .and_then(|definition| definition.graphs.iter().find(|graph| graph.id == graph_id))
+        else {
+            return false;
+        };
+        let mut nodes = Vec::with_capacity(receipt.nodes.len());
+        for patch in &receipt.nodes {
+            let Some(before) = graph.data.nodes.iter().find(|node| node.id == patch.id) else {
+                return false;
+            };
+            if patch
+                .title
+                .as_ref()
+                .is_some_and(|(value, _)| before.title != *value)
+                || patch
+                    .enabled
+                    .is_some_and(|(value, _)| before.enabled != value)
+                || patch.property.as_ref().is_some_and(|(value, _)| {
+                    !blueprint_editor_frontend::content_receipt::property_image_matches(
+                        &before.property,
+                        value,
+                    )
+                })
+            {
+                return false;
+            }
+            let mut after = before.clone();
+            if let Some((_, value)) = &patch.title {
+                after.title = value.clone();
+            }
+            if let Some((_, value)) = patch.enabled {
+                after.enabled = value;
+            }
+            if let Some((_, value)) = &patch.property {
+                after.property = value.clone();
+            }
+            nodes.push(ui_editor_frontend::UiEmbeddedContentNodePatch {
+                before: before.clone(),
+                after,
+            });
+        }
+        let Some(snapshot) = self.ui_author.snapshot.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        let before_revision = snapshot.document_revision;
+        let blueprint_editor::BehaviorSource::Inline { definition } = &mut snapshot
+            .document
+            .as_mut()
+            .expect("checked document")
+            .attachment
+            .as_mut()
+            .expect("checked attachment")
+            .source
+        else {
+            unreachable!()
+        };
+        let graph = definition
+            .graphs
+            .iter_mut()
+            .find(|graph| graph.id == graph_id)
+            .expect("checked graph");
+        for patch in &nodes {
+            *graph
+                .data
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == patch.after.id)
+                .expect("checked node") = patch.after.clone();
+        }
+        snapshot.document_revision = lease.author_revision();
+        snapshot.project_revision = lease.published_revision();
+        snapshot.edit_cursor = Some(lease.cursor());
+        snapshot.dirty = lease.dirty();
+        self.ui_author.embedded_content_receipt =
+            Some(ui_editor_frontend::UiEmbeddedContentReceipt {
+                project: lease.project(),
+                asset: lease.asset(),
+                project_revision: lease.published_revision(),
+                before_revision,
+                after_revision: lease.author_revision(),
+                before_cursor: accepted.from,
+                after_cursor: accepted.to,
+                definition: definition_id,
+                graph: graph_id,
+                nodes,
+            });
+        self.ui_author.property_receipt = None;
+        self.ui_author.font_receipt = None;
+        self.ui_author.root_lease = Some(lease);
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        self.ui_author.deferred_projection = None;
+        self.ui_author.layout_projection_deferred = false;
+        true
     }
     #[cfg(test)]
     pub(super) fn ui_view_generation_for_test(&self) -> u64 {
@@ -1837,6 +2055,320 @@ impl ProjectController {
     }
 
     #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn project_session_ui_receipt(
+        &mut self,
+        session: &dyn ProjectSessionPort,
+        accepted: &cell_project::ProjectSessionEditResult,
+    ) -> Result<bool, ProjectSessionPortError> {
+        let Some(key) = self.ui_request_key() else {
+            return Ok(false);
+        };
+        let projected = self.project_accepted_ui_fields(key, session, accepted)?;
+        if projected {
+            // The compatibility font acknowledgement belongs to the direct
+            // Inspector submission. History delivery uses the cursor-bound
+            // property receipt and cannot acknowledge an old submitted field.
+            self.ui_author.font_receipt = None;
+        }
+        Ok(projected)
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn mark_session_ui_receipt_pending(&mut self) {
+        if self.ui_author.snapshot.is_some() {
+            self.ui_author.error = Some("作者编辑已接受，完整变更待读取".into());
+            self.ui_author.refresh_requested = false;
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn rebind_session_ui_geometry(
+        &mut self,
+        accepted: &cell_project::ProjectSessionEditResult,
+        lease: cell_project::ProjectAuthorRootLease,
+    ) -> bool {
+        let Some(snapshot) = self.ui_author.snapshot.as_mut() else {
+            return false;
+        };
+        if snapshot.project != lease.project()
+            || snapshot.asset != lease.asset()
+            || snapshot.edit_cursor != Some(accepted.from)
+        {
+            return false;
+        }
+        let Some(snapshot) = Arc::get_mut(snapshot) else {
+            return false;
+        };
+        let before_revision = snapshot.document_revision;
+        snapshot.document_revision = lease.author_revision();
+        snapshot.project_revision = lease.published_revision();
+        snapshot.edit_cursor = Some(lease.cursor());
+        snapshot.dirty = lease.dirty();
+        self.ui_author.property_receipt = Some(ui_editor_frontend::UiPropertyReceipt {
+            project: lease.project(),
+            asset: lease.asset(),
+            project_revision: lease.published_revision(),
+            before_revision,
+            after_revision: lease.author_revision(),
+            before_cursor: accepted.from,
+            after_cursor: accepted.to,
+            nodes: Vec::new(),
+        });
+        self.ui_author.root_lease = Some(lease);
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        self.ui_author.deferred_projection = None;
+        self.ui_author.layout_projection_deferred = false;
+        true
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn project_accepted_ui_fields(
+        &mut self,
+        key: UiRequestKey,
+        session: &dyn ProjectSessionPort,
+        accepted: &cell_project::ProjectSessionEditResult,
+    ) -> Result<bool, ProjectSessionPortError> {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+            return Ok(false);
+        };
+        if snapshot.project != key.project
+            || snapshot.asset != key.asset
+            || snapshot.edit_cursor != Some(accepted.from)
+        {
+            return Ok(false);
+        }
+        if accepted.from == accepted.to && accepted.changes.is_empty() {
+            self.ui_author.error = None;
+            self.ui_author.refresh_requested = false;
+            return Ok(true);
+        }
+        let mut targets = BTreeSet::new();
+        let mut revision = None;
+        let mut dirty = None;
+        for change in &accepted.changes {
+            match change {
+                cell_project::ProjectChange::Semantic {
+                    asset,
+                    diff,
+                    before_author_revision,
+                    after_author_revision,
+                } if *asset == key.asset
+                    && *before_author_revision == Some(snapshot.document_revision) =>
+                {
+                    if revision.replace(*after_author_revision).is_some() {
+                        return Ok(false);
+                    }
+                    for change in &diff.changes {
+                        let target = match change {
+                            cell_semantics::SemanticChange::PropertyChanged {
+                                target,
+                                property,
+                                ..
+                            } if matches!(
+                                property.as_str(),
+                                "ui.text" | "ui.name" | "ui.visible" | "ui.attributes"
+                            ) =>
+                            {
+                                target
+                            }
+                            cell_semantics::SemanticChange::NodeUpdated { before, after }
+                                if ordinary_ui_node_update(before, after) =>
+                            {
+                                &after.reference
+                            }
+                            _ => return Ok(false),
+                        };
+                        let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                            &target.identity
+                        else {
+                            return Ok(false);
+                        };
+                        if *document != key.asset.into_raw() {
+                            return Ok(false);
+                        }
+                        let Some(node) = path
+                            .as_str()
+                            .strip_prefix("ui/widget/")
+                            .and_then(|id| id.parse::<UiNodeId>().ok())
+                        else {
+                            return Ok(false);
+                        };
+                        if *target != ui_editor::widget_ref(key.asset, node) {
+                            return Ok(false);
+                        }
+                        targets.insert(node);
+                    }
+                }
+                cell_project::ProjectChange::WorkingCopyChanged {
+                    asset,
+                    dirty: value,
+                } if *asset == key.asset => dirty = Some(*value),
+                _ => return Ok(false),
+            }
+        }
+        let Some(Some(revision)) = revision else {
+            return Ok(false);
+        };
+        if targets.is_empty() || targets.len() > 256 {
+            return Ok(false);
+        }
+        let lease = session.session_author_root_lease(
+            key.project,
+            key.asset,
+            accepted.published_revision,
+            accepted.to,
+            LayoutBudget::default().max_bytes as u64,
+        )?;
+        if lease.author_revision() != revision {
+            return Ok(false);
+        }
+        let Some(component) = lease.read_component(
+            session,
+            ui_editor::owning_working::UI_OWNING_WORKING_COMPONENT,
+        )?
+        else {
+            return Ok(self.project_legacy_ui_font(key, accepted, lease));
+        };
+        let Some(layout) = ui_editor::owning_working::UiWorkingLayout::from_component(component)
+        else {
+            return Ok(false);
+        };
+        let Some(document) = snapshot.document.as_ref() else {
+            return Ok(false);
+        };
+        let font_patch = accepted.changes.iter().find_map(|change| match change {
+            cell_project::ProjectChange::Semantic { asset, diff, .. } if *asset == key.asset => {
+                ui_editor::LabelFontPatch::prepare(key.asset, document, diff).ok()
+            }
+            _ => None,
+        });
+        if layout.root() != document.root || layout.stylesheet() != document.stylesheet {
+            return Ok(false);
+        }
+        let mut patches = Vec::with_capacity(targets.len());
+        for node in targets {
+            let (Some(before), Some(after)) = (document.nodes.get(&node), layout.node(node)) else {
+                return Ok(false);
+            };
+            if before.tag != after.tag
+                || before.children != after.children
+                || before.resource_instance != after.resource_instance
+            {
+                return Ok(false);
+            }
+            patches.push(ui_editor_frontend::UiPropertyNodePatch {
+                before: before.clone(),
+                after: after.clone(),
+            });
+        }
+        let before_revision = snapshot.document_revision;
+        // Only the current disposable cache is mutable. An externally retained
+        // immutable snapshot is never patched or deep-cloned on this hot path.
+        let Some(snapshot) = self.ui_author.snapshot.as_mut().and_then(Arc::get_mut) else {
+            return Ok(false);
+        };
+        let Some(document) = snapshot.document.as_mut() else {
+            return Ok(false);
+        };
+        for patch in &patches {
+            document.nodes.insert(patch.after.id, patch.after.clone());
+        }
+        snapshot.document_revision = revision;
+        snapshot.project_revision = accepted.published_revision;
+        snapshot.edit_cursor = Some(accepted.to);
+        snapshot.dirty = dirty.unwrap_or(lease.dirty());
+        self.ui_author.property_receipt = Some(ui_editor_frontend::UiPropertyReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: accepted.published_revision,
+            before_revision,
+            after_revision: revision,
+            before_cursor: accepted.from,
+            after_cursor: accepted.to,
+            nodes: patches,
+        });
+        self.ui_author.root_lease = Some(lease.clone());
+        self.ui_author.font_receipt = font_patch.map(|patch| UiFontReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: accepted.published_revision,
+            before_revision,
+            after_revision: revision,
+            patch,
+        });
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        self.rebind_session_blueprint_ui_fields(accepted, lease);
+        Ok(true)
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn project_legacy_ui_font(
+        &mut self,
+        key: UiRequestKey,
+        accepted: &cell_project::ProjectSessionEditResult,
+        lease: cell_project::ProjectAuthorRootLease,
+    ) -> bool {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+            return false;
+        };
+        let Some(document) = snapshot.document.as_ref() else {
+            return false;
+        };
+        let patch = accepted.changes.iter().find_map(|change| match change {
+            cell_project::ProjectChange::Semantic { asset, diff, .. } if *asset == key.asset => {
+                ui_editor::LabelFontPatch::prepare(key.asset, document, diff).ok()
+            }
+            _ => None,
+        });
+        let Some(patch) = patch else { return false };
+        let before_node = document.nodes[&patch.target].clone();
+        let Some(snapshot) = self.ui_author.snapshot.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        let before_revision = snapshot.document_revision;
+        if patch
+            .apply(snapshot.document.as_mut().expect("checked document"))
+            .is_err()
+        {
+            return false;
+        }
+        snapshot.document_revision = lease.author_revision();
+        snapshot.project_revision = lease.published_revision();
+        snapshot.edit_cursor = Some(lease.cursor());
+        snapshot.dirty = lease.dirty();
+        let after_node =
+            snapshot.document.as_ref().expect("checked document").nodes[&patch.target].clone();
+        self.ui_author.font_receipt = Some(UiFontReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: lease.published_revision(),
+            before_revision,
+            after_revision: lease.author_revision(),
+            patch,
+        });
+        self.ui_author.property_receipt = Some(ui_editor_frontend::UiPropertyReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: lease.published_revision(),
+            before_revision,
+            after_revision: lease.author_revision(),
+            before_cursor: accepted.from,
+            after_cursor: accepted.to,
+            nodes: vec![ui_editor_frontend::UiPropertyNodePatch {
+                before: before_node,
+                after: after_node,
+            }],
+        });
+        self.ui_author.root_lease = Some(lease.clone());
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        self.rebind_session_blueprint_ui_fields(accepted, lease);
+        true
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
     pub(super) fn execute_ui_session_edit(
         &mut self,
         command: ProjectCommand,
@@ -1909,7 +2441,13 @@ impl ProjectController {
                     ))
                 } else {
                     session
-                        .accept_session_edit(command_id, command, label.clone(), revision, cursor)
+                        .accept_session_edit_receipt(
+                            command_id,
+                            command,
+                            label.clone(),
+                            revision,
+                            cursor,
+                        )
                         .await
                 };
                 if let (Some(trace), Ok(result)) = (&mut trace, &result) {
@@ -1919,49 +2457,15 @@ impl ProjectController {
                         trace.cursor = Some(result.to);
                     }
                 }
-                let delivery = match &result {
-                    Ok(accepted)
-                        if accepted.status
-                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-                    {
-                        Some(
-                            session
-                                .session_author_image(
-                                    key.project,
-                                    key.asset,
-                                    revision,
-                                    accepted.to,
-                                    LayoutBudget::default().max_bytes as u64,
-                                )
-                                .and_then(|image| {
-                                    if image.project != key.project
-                                        || image.asset != key.asset
-                                        || image.published_revision != revision
-                                        || image.cursor != accepted.to
-                                    {
-                                        return Err(failure(
-                                            ProjectSessionErrorCode::InvalidTarget,
-                                            "UI 会话作者映像身份不一致",
-                                        ));
-                                    }
-                                    decode_ui_author_snapshot(
-                                        key.project,
-                                        key.asset,
-                                        revision,
-                                        image.document,
-                                        Some(accepted.to),
-                                    )
-                                }),
-                        )
-                    }
-                    _ => None,
-                };
-                ProjectTaskEvent::Ui(UiTaskEvent::SessionEdited {
+                // Acceptance is delivered before any projection work. The UI
+                // consumes it once, then obtains a separately authorized root
+                // lease and bounded field slices; projection failure never
+                // changes this result or reissues this command.
+                ProjectTaskEvent::Ui(UiTaskEvent::SessionReceipt {
                     key,
                     session: session.clone(),
                     label,
                     result,
-                    delivery,
                 })
                 .observed(trace, busy)
             },
@@ -2047,6 +2551,9 @@ impl ProjectController {
         #[cfg(feature = "memory-authoring-test")]
         {
             self.ui_author.publication_read = None;
+            self.ui_author.property_receipt = None;
+            self.ui_author.root_lease = None;
+            self.ui_author.accepted_projection = None;
         }
         self.ui_author.font_receipt = None;
         #[cfg(feature = "memory-authoring-test")]
@@ -2198,6 +2705,74 @@ impl ProjectController {
     }
 
     pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(mut pending) = self.ui_author.receipt_delivery.take() {
+            let current = self.ui_request_key() == Some(pending.key)
+                && self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &pending.session));
+            if !current {
+                return Some(outcome("UI 接受状态已保留，旧视图回执读取已退休"));
+            }
+            if self.tasks.is_pending() || web_time::Instant::now() < pending.due {
+                self.ui_author.receipt_delivery = Some(pending);
+                return None;
+            }
+            match super::blueprint_author::read_accepted_result_page(
+                pending.session.as_ref(),
+                &pending.receipt,
+                &mut pending.bytes,
+                &mut pending.offset,
+            ) {
+                Ok(Some(result)) => {
+                    return Some(self.apply_ui_event(UiTaskEvent::SessionEdited {
+                        key: pending.key,
+                        session: pending.session,
+                        label: pending.label,
+                        result: Ok(result),
+                        delivery: None,
+                    }));
+                }
+                Ok(None) => pending.retries = 0,
+                Err(error)
+                    if error.code() == ProjectSessionErrorCode::Busy && pending.retries < 3 =>
+                {
+                    pending.retries += 1;
+                    pending.due = web_time::Instant::now()
+                        + std::time::Duration::from_millis(25_u64 << pending.retries);
+                }
+                Err(error) => {
+                    self.invalidate_ui_snapshot();
+                    return Some(outcome(format!(
+                        "UI 已接受；完整回执不可读，视图将重新读取：{error}"
+                    )));
+                }
+            }
+            self.ui_author.receipt_delivery = Some(pending);
+            return None;
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some((key, session, accepted)) = self.ui_author.accepted_projection.take() {
+            if self.ui_request_key() == Some(key)
+                && self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session))
+            {
+                match self.project_accepted_ui_fields(key, session.as_ref(), &accepted) {
+                    Ok(true) => return Some(outcome("UI 已接受并更新")),
+                    Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
+                        self.ui_author.accepted_projection = Some((key, session, accepted));
+                        return None;
+                    }
+                    _ => {
+                        self.ui_author.refresh_requested = true;
+                        self.ui_author.error = Some("UI 已接受，回显等待重新读取".into());
+                    }
+                }
+            }
+        }
         if self.ui_author.snapshot_qualification.is_some() {
             return self.poll_ui_snapshot_qualification();
         }
@@ -2353,6 +2928,87 @@ impl ProjectController {
     }
     pub(super) fn apply_ui_event(&mut self, event: UiTaskEvent) -> ProjectControllerOutcome {
         match event {
+            #[cfg(feature = "memory-authoring-test")]
+            UiTaskEvent::SessionReceipt {
+                key,
+                session,
+                label,
+                result,
+            } => {
+                if result
+                    .as_ref()
+                    .is_ok_and(|receipt| receipt.project != key.project)
+                    || session.manifest().project_id != key.project
+                {
+                    return outcome("UI 编辑结果的项目来源不一致，等待核对原请求");
+                }
+                match result {
+                    Err(error) => self.apply_ui_event(UiTaskEvent::SessionEdited {
+                        key,
+                        session,
+                        label,
+                        result: Err(error),
+                        delivery: None,
+                    }),
+                    Ok(receipt) => match receipt.into_inline_result() {
+                        Ok(result) => self.apply_ui_event(UiTaskEvent::SessionEdited {
+                            key,
+                            session,
+                            label,
+                            result: Ok(result),
+                            delivery: None,
+                        }),
+                        Err(receipt) => {
+                            // The compact acceptance edge is complete even when
+                            // its change set needs several bounded reads. Record
+                            // recovery/history now; missing pages are never an
+                            // empty authoritative Diff or a rejected command.
+                            self.session_recovery.accepted_receipt(
+                                key.project,
+                                session.clone(),
+                                &receipt,
+                            );
+                            let same_binding = self
+                                .session
+                                .as_ref()
+                                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
+                            let current = self.ui_request_key() == Some(key) && same_binding;
+                            if self.ui_author.pending == Some(key) {
+                                self.ui_author.pending = None;
+                            }
+                            if same_binding {
+                                self.model.can_undo = receipt.history.can_undo;
+                                self.model.can_redo = receipt.history.can_redo;
+                                if receipt.status
+                                    == cell_project::ProjectSessionEditStatus::AcceptedInSession
+                                    && receipt.from != receipt.to
+                                    && let Some(item) = self
+                                        .model
+                                        .items
+                                        .iter_mut()
+                                        .find(|item| item.key == key.asset.to_string())
+                                {
+                                    item.state = eui_components::ProjectExplorerItemState::Dirty;
+                                }
+                            }
+                            if current {
+                                self.ui_author.error = Some("UI 已接受，完整变更待读取".into());
+                            }
+                            self.ui_author.receipt_delivery = Some(UiPendingReceipt {
+                                key,
+                                session,
+                                label,
+                                receipt,
+                                bytes: Vec::new(),
+                                offset: 0,
+                                due: web_time::Instant::now(),
+                                retries: 0,
+                            });
+                            outcome("UI 已接受，完整变更待读取")
+                        }
+                    },
+                }
+            }
             UiTaskEvent::ResourceEdited {
                 source,
                 result,
@@ -2671,19 +3327,52 @@ impl ProjectController {
                 if !same_binding || self.current_project_id() != Some(key.project) {
                     return outcome("原项目 UI 编辑已被会话接受");
                 }
-                self.retire_session_blueprint_for_changes(&accepted.changes);
                 self.model.can_undo = accepted.history.can_undo;
                 self.model.can_redo = accepted.history.can_redo;
-                if let Some(item) = self
-                    .model
-                    .items
-                    .iter_mut()
-                    .find(|item| item.key == key.asset.to_string())
+                if let Some(dirty) = accepted
+                    .changes
+                    .iter()
+                    .rev()
+                    .find_map(|change| match change {
+                        cell_project::ProjectChange::WorkingCopyChanged { asset, dirty }
+                            if *asset == key.asset =>
+                        {
+                            Some(*dirty)
+                        }
+                        _ => None,
+                    })
+                    && let Some(item) = self
+                        .model
+                        .items
+                        .iter_mut()
+                        .find(|item| item.key == key.asset.to_string())
                 {
-                    item.state = eui_components::ProjectExplorerItemState::Dirty;
+                    item.state = if dirty {
+                        eui_components::ProjectExplorerItemState::Dirty
+                    } else {
+                        eui_components::ProjectExplorerItemState::Clean
+                    };
                 }
                 if !current {
+                    self.retire_session_blueprint_for_changes(&accepted.changes);
                     return outcome("UI 编辑已接受；切回时重新投影");
+                }
+                // Acceptance and history are already consumed above. A read
+                // failure below leaves that accepted result intact.
+                match self.project_accepted_ui_fields(key, session.as_ref(), &accepted) {
+                    Ok(true) => {
+                        return ProjectControllerOutcome {
+                            status: format!("{label} · 会话编辑 {}", accepted.to.seq),
+                            model_changed: true,
+                            ..Default::default()
+                        };
+                    }
+                    Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
+                        self.ui_author.accepted_projection = Some((key, session, accepted));
+                        self.ui_author.error = Some("UI 已接受，等待字段投影".into());
+                        return outcome("UI 已接受，等待字段投影");
+                    }
+                    _ => self.retire_session_blueprint_for_changes(&accepted.changes),
                 }
                 if self
                     .ui_author

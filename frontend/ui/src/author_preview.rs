@@ -1,4 +1,7 @@
 //! Retained author preview built directly from IR. All geometry comes from EUI.
+#[cfg(test)]
+#[path = "p1_preview_qa_tests.rs"]
+mod p1_independent_qa;
 #[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 pub mod automation;
@@ -157,6 +160,7 @@ pub struct LayoutPreview {
     slots: BTreeMap<UiNodeId, StoredSlot>,
     /// Actual child on each parent edge, including generated Visibility wrappers.
     slot_widgets: BTreeMap<UiNodeId, WidgetId>,
+    visibility: BTreeMap<UiNodeId, WidgetId>,
     revision: u64,
     generation: PreviewGeneration,
     /// Transient accepted automation actions, including no-ops; never author state.
@@ -225,6 +229,7 @@ impl LayoutPreview {
             parents: built.parents,
             slots: built.slots,
             slot_widgets: built.slot_widgets,
+            visibility: built.visibility,
             revision,
             generation: PreviewGeneration {
                 epoch: SystemIdGenerator.generate(),
@@ -236,6 +241,257 @@ impl LayoutPreview {
             scratch_display_contexts: Vec::new(),
         })
     }
+    /// The caller retires this disposable preview on any projection failure.
+    pub fn apply_property_receipt(
+        &mut self,
+        receipt: &crate::UiPropertyReceipt,
+        registry: &WidgetFactoryRegistry,
+    ) -> Result<(), LayoutError> {
+        if self.revision != receipt.before_revision {
+            return Err(LayoutError::new("revision", "stale property projection"));
+        }
+        if receipt.nodes.is_empty() {
+            self.revision = receipt.after_revision;
+            if let Some(geometry) = self.geometry.as_mut() {
+                geometry.document_revision = receipt.after_revision;
+            }
+            return Ok(());
+        }
+        let mut prepared = Vec::with_capacity(receipt.nodes.len());
+        for patch in &receipt.nodes {
+            let widget = *self
+                .widgets
+                .get(&patch.after.id)
+                .ok_or_else(|| LayoutError::new("target", "property widget missing"))?;
+            let mut attributes = patch.after.attributes.clone();
+            attributes.insert("id".into(), patch.after.name.clone());
+            let element = eui::UiElement {
+                source_key: None,
+                tag: patch.after.tag.clone(),
+                attributes,
+                text: patch.after.text.clone(),
+                children: Vec::new(),
+            };
+            let resolved = self
+                .stylesheet
+                .resolve_with_theme(&element, &self.scene.theme())
+                .map_err(|error| LayoutError::new("style", error.to_string()))?;
+            let fields = registry
+                .supported_style_fields(&patch.after.tag)
+                .unwrap_or_default();
+            let mut sources = Vec::new();
+            for field in &fields {
+                if patch.before.name != patch.after.name
+                    || patch.before.attributes.get(field) != patch.after.attributes.get(field)
+                {
+                    let source = element
+                        .attributes
+                        .get(field)
+                        .map(|raw| eui::declarative::StyleSource::parse(raw))
+                        .unwrap_or_else(|| resolved.source(field));
+                    sources.push((field.clone(), source));
+                }
+            }
+            let attributes_changed = patch.before.attributes != patch.after.attributes;
+            if attributes_changed {
+                for field in patch
+                    .before
+                    .attributes
+                    .keys()
+                    .chain(patch.after.attributes.keys())
+                {
+                    if patch.before.attributes.get(field) == patch.after.attributes.get(field)
+                        || fields.contains(field)
+                    {
+                        continue;
+                    }
+                    let supported = match patch.after.tag.as_str() {
+                        "Label" => field == "format",
+                        "TextInput" => matches!(
+                            field.as_str(),
+                            "placeholder"
+                                | "disabled"
+                                | "read-only"
+                                | "password"
+                                | "multiline"
+                                | "submit-on-blur"
+                                | "error"
+                        ),
+                        "Button" => field == "enabled",
+                        "MathFormula" => matches!(field.as_str(), "math-style" | "semantics-label"),
+                        "Plot" => matches!(
+                            field.as_str(),
+                            "x-min"
+                                | "x-max"
+                                | "y-min"
+                                | "y-max"
+                                | "pan-axes"
+                                | "zoom-axes"
+                                | "equal-units"
+                                | "tick-placement"
+                        ),
+                        _ => false,
+                    };
+                    if !supported {
+                        return Err(LayoutError::new(
+                            "property",
+                            "registered presentation fallback required",
+                        ));
+                    }
+                }
+            }
+            let text_changed = patch.before.text != patch.after.text;
+            if text_changed
+                && !matches!(
+                    patch.after.tag.as_str(),
+                    "Label"
+                        | "Button"
+                        | "TextInput"
+                        | "MathFormula"
+                        | "Text"
+                        | "Typography"
+                        | "Checkbox"
+                        | "RadioButton"
+                )
+            {
+                return Err(LayoutError::new(
+                    "text",
+                    "registered text presentation fallback required",
+                ));
+            }
+            if patch.before.visible != patch.after.visible
+                && !self.visibility.contains_key(&patch.after.id)
+            {
+                return Err(LayoutError::new("visible", "visibility projection missing"));
+            }
+            let plot = if patch.after.tag == "Plot" && attributes_changed {
+                Some(
+                    eui_components::plot::PlotConfiguration::from_element(&element)
+                        .map_err(|error| LayoutError::new("Plot", error.to_string()))?,
+                )
+            } else {
+                None
+            };
+            prepared.push((widget, patch, sources, plot));
+        }
+        for (widget, patch, sources, plot) in prepared {
+            for (field, source) in sources {
+                self.output
+                    .update_style_field(&mut self.scene, widget, &field, source)
+                    .map_err(|error| LayoutError::new("style", error.to_string()))?;
+            }
+            self.scene
+                .with_widget_mut_preserving_structure(widget, |widget| {
+                    let text_changed = patch.before.text != patch.after.text;
+                    if text_changed {
+                        if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
+                            label.set_text(&patch.after.text);
+                        } else if let Some(button) =
+                            widget.as_any_mut().downcast_mut::<eui::Button>()
+                        {
+                            button.set_label(&patch.after.text);
+                        } else if let Some(input) =
+                            widget.as_any_mut().downcast_mut::<eui::TextInput>()
+                        {
+                            input.set_text_silent(&patch.after.text);
+                        } else if let Some(formula) =
+                            widget.as_any_mut().downcast_mut::<eui::MathFormula>()
+                        {
+                            formula.set_text(&patch.after.text);
+                        } else if let Some(text) = widget.as_any_mut().downcast_mut::<eui::Text>() {
+                            text.set_content(&patch.after.text);
+                        } else if let Some(text) =
+                            widget.as_any_mut().downcast_mut::<eui::Typography>()
+                        {
+                            text.set_text(&patch.after.text);
+                        } else if let Some(checkbox) =
+                            widget.as_any_mut().downcast_mut::<eui::Checkbox>()
+                        {
+                            checkbox.set_label(&patch.after.text);
+                        } else if let Some(radio) =
+                            widget.as_any_mut().downcast_mut::<eui::RadioButton>()
+                        {
+                            radio.set_label(&patch.after.text);
+                        }
+                    }
+                    if patch.before.attributes != patch.after.attributes {
+                        let attr = |key: &str| patch.after.attributes.get(key).map(String::as_str);
+                        let boolean = |key: &str| attr(key) == Some("true");
+                        if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
+                            if patch.before.attributes.get("format")
+                                != patch.after.attributes.get("format")
+                            {
+                                label.set_format(attr("format").unwrap_or_default());
+                                label.set_text(&patch.after.text);
+                            }
+                        } else if let Some(input) =
+                            widget.as_any_mut().downcast_mut::<eui::TextInput>()
+                        {
+                            input.set_placeholder(attr("placeholder").unwrap_or_default());
+                            input.set_enabled(!boolean("disabled"));
+                            input.set_read_only(boolean("read-only"));
+                            input.set_password(boolean("password"));
+                            input.set_multiline(boolean("multiline"));
+                            input.set_submit_on_blur(boolean("submit-on-blur"));
+                            input.set_error(attr("error").unwrap_or_default());
+                        } else if let Some(button) =
+                            widget.as_any_mut().downcast_mut::<eui::Button>()
+                        {
+                            button.set_enabled(attr("enabled") != Some("false"));
+                        } else if let Some(formula) =
+                            widget.as_any_mut().downcast_mut::<eui::MathFormula>()
+                        {
+                            formula.set_math_style(if attr("math-style") == Some("text") {
+                                eui::MathStyle::Text
+                            } else {
+                                eui::MathStyle::Display
+                            });
+                            let _ = formula
+                                .set_semantics_label(attr("semantics-label").map(str::to_owned));
+                        } else if let (Some(plot), Some(configuration)) = (
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::plot::Plot>(),
+                            plot,
+                        ) {
+                            // This is the same pure parser used by the registered
+                            // factory. It preserves retained curves and trace state.
+                            let _ = plot.set_aspect(configuration.aspect);
+                            let _ = plot.set_initial_view(configuration.view);
+                            let _ = plot.set_navigation(configuration.pan, configuration.zoom);
+                            plot.set_tick_placement(if attr("tick-placement") == Some("axes") {
+                                eui_components::plot::PlotTickPlacement::Axes
+                            } else {
+                                eui_components::plot::PlotTickPlacement::Frame
+                            });
+                        }
+                    }
+                });
+            if patch.before.visible != patch.after.visible {
+                let wrapper = self.visibility[&patch.after.id];
+                self.scene
+                    .with_widget_mut_preserving_structure(wrapper, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Visibility>()
+                            .expect("visibility adapter")
+                            .set_visibility(if patch.after.visible {
+                                eui::WidgetVisibility::Visible
+                            } else {
+                                eui::WidgetVisibility::Hidden
+                            });
+                    });
+            }
+        }
+        let viewport = self.geometry.as_ref().map(|geometry| geometry.viewport);
+        self.revision = receipt.after_revision;
+        self.geometry = None;
+        if let Some(viewport) = viewport {
+            self.arrange(viewport)?;
+        }
+        Ok(())
+    }
+
     /// Failed builds preserve the previously accepted scene and geometry.
     pub fn apply_label_font_patch(
         &mut self,

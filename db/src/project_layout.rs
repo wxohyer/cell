@@ -67,10 +67,40 @@ impl ProjectContainerKind {
     }
 }
 
+/// First explicitly migrated envelope; content and history codecs stay unchanged.
+pub const PROJECT_CAPABILITY_FORMAT_VERSION: u32 = 2;
+pub const UI_AUTHOR_DELTA_CAPABILITY: &str = "cell.project.ui-author-delta.v1";
+
+/// Supported capability sets are deliberately closed. Future phases extend this
+/// registry rather than treating an unfamiliar requirement as optional metadata.
+pub fn validate_envelope_capabilities(
+    version: u32,
+    capabilities: Option<&[String]>,
+) -> Result<(), String> {
+    match (version, capabilities) {
+        (1, None) => Ok(()),
+        (PROJECT_CAPABILITY_FORMAT_VERSION, Some(values))
+            if values.len() == 1 && values[0] == UI_AUTHOR_DELTA_CAPABILITY =>
+        {
+            Ok(())
+        }
+        (1, Some(_)) => Err("legacy envelope cannot require capabilities".into()),
+        (PROJECT_CAPABILITY_FORMAT_VERSION, None) => {
+            Err("required_capabilities is mandatory for envelope v2".into())
+        }
+        (PROJECT_CAPABILITY_FORMAT_VERSION, Some(_)) => {
+            Err("unknown, duplicate, unsorted or incomplete required capabilities".into())
+        }
+        _ => Err("unsupported project envelope version".into()),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectManifest {
     pub format: String,
     pub format_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_capabilities: Option<Vec<String>>,
     pub project_id: ProjectId,
     pub name: String,
     #[serde(default)]
@@ -99,6 +129,7 @@ impl ProjectManifest {
         Self {
             format: PROJECT_FORMAT.to_owned(),
             format_version: PROJECT_FORMAT_VERSION,
+            required_capabilities: None,
             project_id,
             name: name.into(),
             author: String::new(),
@@ -154,12 +185,16 @@ impl ProjectManifest {
         if self.format != PROJECT_FORMAT {
             return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
         }
-        if self.format_version != PROJECT_FORMAT_VERSION {
+        if self.format_version != PROJECT_FORMAT_VERSION
+            && self.format_version != PROJECT_CAPABILITY_FORMAT_VERSION
+        {
             return Err(ProjectLayoutError::UnsupportedVersion {
                 expected: PROJECT_FORMAT_VERSION,
                 actual: self.format_version,
             });
         }
+        validate_envelope_capabilities(self.format_version, self.required_capabilities.as_deref())
+            .map_err(ProjectLayoutError::InvalidManifest)?;
         if self.name.trim().is_empty() {
             return Err(ProjectLayoutError::InvalidManifest(
                 "project name cannot be empty".to_owned(),
@@ -179,6 +214,7 @@ impl ProjectManifest {
                 key.as_str(),
                 "format"
                     | "format_version"
+                    | "required_capabilities"
                     | "project_id"
                     | "name"
                     | "author"
@@ -645,7 +681,7 @@ mod tests {
             ProjectWorkspace::open(&root).unwrap().manifest()
         );
         let mut bad = serde_json::to_value(&expected).unwrap();
-        bad["format_version"] = serde_json::Value::from(2);
+        bad["format_version"] = serde_json::Value::from(3);
         assert!(matches!(
             ProjectWorkspace::open_with_manifest_reader(&root, |_| {
                 Ok(serde_json::to_vec(&bad).unwrap())
@@ -740,9 +776,35 @@ mod tests {
     }
 
     #[test]
+    fn p1_capability_manifest_requires_exact_known_unique_capabilities() {
+        let mut valid = manifest();
+        valid.format_version = PROJECT_CAPABILITY_FORMAT_VERSION;
+        valid.required_capabilities = Some(vec![UI_AUTHOR_DELTA_CAPABILITY.into()]);
+        valid.validate().unwrap();
+        for capabilities in [
+            None,
+            Some(vec![]),
+            Some(vec!["unknown.capability".into()]),
+            Some(vec![
+                UI_AUTHOR_DELTA_CAPABILITY.into(),
+                UI_AUTHOR_DELTA_CAPABILITY.into(),
+            ]),
+        ] {
+            let mut invalid = valid.clone();
+            invalid.required_capabilities = capabilities;
+            assert!(invalid.validate().is_err());
+        }
+        valid.format_version = 1;
+        assert!(
+            valid.validate().is_err(),
+            "v1 cannot declare P1 required capabilities"
+        );
+    }
+
+    #[test]
     fn validates_manifest_format_and_entrypoint_roles() {
         let mut invalid_version = manifest();
-        invalid_version.format_version += 1;
+        invalid_version.format_version = 3;
         assert!(matches!(
             invalid_version.validate(),
             Err(ProjectLayoutError::UnsupportedVersion { .. })

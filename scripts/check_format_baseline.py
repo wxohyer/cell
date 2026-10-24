@@ -20,6 +20,25 @@ REGISTRY = ROOT / 'docs/architecture/format-baseline-registry.json'
 STRUCT = re.compile(r'\bstruct\s+(\w+)[^{;]*\{([^}]+)', re.S)
 VERSION_FIELD = re.compile(r'\b(?:schema_version|schema|format_version|version|protocol)\s*:\s*u(?:8|16|32|64)\b')
 
+P1_ENVELOPES = {"cell-project", "cell.project_head"}
+P1_CAPABILITY = "cell.project.ui-author-delta.v1"
+
+
+def registry_version_policy(row):
+    """Keep creation default v1; only two project envelopes accept both versions."""
+    version = row.get('schema_version')
+    expected = 2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal'} else 1
+    if type(version) is not int or version != expected:
+        return False
+    if row['schema_id'] in P1_ENVELOPES:
+        return (row.get('supported_versions') == [1, 2]
+                and all(type(v) is int for v in row.get('supported_versions', []))
+                and row.get('capability_sets') == {'1': None, '2': [P1_CAPABILITY]}
+                and type(row.get('default_write_version')) is int
+                and row.get('default_write_version') == 1)
+    return not any(key in row for key in ('supported_versions', 'capability_sets', 'default_write_version'))
+
+
 def _rust_tokens(text):
     """Small lexical scanner; comments/literals cannot change item delimiters."""
     raw_string = re.compile(r'(?:br|cr|r)(#{0,255})"')
@@ -398,6 +417,10 @@ def check(root=ROOT, registry_path=REGISTRY):
     formats = registry['formats']
     ids = [row['schema_id'] for row in formats]
     require(len(ids) == len(set(ids)), 'duplicate format family ID')
+    envelope_source = (root / 'db/src/project_layout.rs').read_text()
+    require(constant_version_matches(envelope_source, 'PROJECT_CAPABILITY_FORMAT_VERSION', 2), 'P1 envelope capability version drift')
+    require('pub const UI_AUTHOR_DELTA_CAPABILITY: &str = "'+P1_CAPABILITY+'"' in envelope_source, 'P1 required capability spelling drift')
+    require('validate_envelope_capabilities' in envelope_source and 'values.len() == 1' in envelope_source, 'P1 closed capability validator missing')
     covered = set()
     for row in formats:
         key = row['schema_id']
@@ -406,7 +429,7 @@ def check(root=ROOT, registry_path=REGISTRY):
         if not path.is_file(): continue
         source = path.read_text()
         version = row['schema_version']
-        require(type(version) is int and version == 1, f'{key}: invalid registry version; current schemas are version 1')
+        require(registry_version_policy(row), f'{key}: invalid strict registry version/capability policy')
         typ = row.get('type')
         if typ:
             body = headers(path).get(typ)
@@ -440,7 +463,9 @@ def check(root=ROOT, registry_path=REGISTRY):
                                                        row['version_field'], version),
                         f'{key}: actual Python producer integer version literal missing')
             else:
-                require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
+                literal_guard = re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source)
+                json_assignment = re.search(r'\["'+re.escape(row['version_field'])+r'"\]\s*=\s*serde_json::json!\('+re.escape(str(version))+r'\)', source)
+                require(literal_guard is not None or (key == 'cell.project.format_migration_result' and json_assignment is not None), f'{key}: actual literal version assignment/guard missing')
         for related in row.get('related_types', []):
             body = headers(root / related['owner']).get(related['type'])
             require(body is not None, f'{key}: missing related codec header {related}')
@@ -467,6 +492,7 @@ def check(root=ROOT, registry_path=REGISTRY):
         parts = Path(rel).parts
         return (path.is_file() and 'tests' not in parts and 'tests' not in path.name
                 and 'examples' not in parts and not rel.startswith('examples/')
+                and not rel.startswith('vendor/')
                 and (not rel.startswith('arena/') or rel in registered_codecs))
     # Cover every production version-bearing Rust header, including read-only projections of
     # an existing format and separately reviewed internal DTOs. No marker field controls coverage.
@@ -510,6 +536,12 @@ def negative_checks():
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
            ('non-current author version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.blueprint_program').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.blueprint_program') + 1)),
            ('Prefab version mismatch',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.prefab') + 1)),
+           ('unknown envelope version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(supported_versions=[1,2,3])),
+           ('unknown required capability',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project_head').update(capability_sets={'1':None,'2':['cell.future']})),
+           ('silent v2 creation default',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(default_write_version=2)),
+           ('foreign schema dual-version opt-in',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(supported_versions=[1,2])),
+           ('runtime UI downgrade',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=1)),
+           ('runtime UI future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=3)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
            ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
            ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),

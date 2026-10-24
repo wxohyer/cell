@@ -41,7 +41,7 @@ pub struct UiContentContainer {
 }
 
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct LayoutDocument {
     pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
     pub attachment: Option<
@@ -113,6 +113,22 @@ pub struct ClonedLayoutSubtree {
 pub type LoweredLayoutDocument =
     cell_ui_eui::lowering::LoweredUiDocument<cell_project::ProjectDomainAssetReference>;
 
+impl Clone for LayoutDocument {
+    fn clone(&self) -> Self {
+        crate::owning_working::record_work(|s| s.full_layout_clones += 1);
+        Self {
+            plot_curves: self.plot_curves.clone(),
+            attachment: self.attachment.clone(),
+            public_slots: self.public_slots.clone(),
+            schema_version: self.schema_version,
+            schema_id: self.schema_id.clone(),
+            title: self.title.clone(),
+            root: self.root,
+            nodes: self.nodes.clone(),
+            stylesheet: self.stylesheet.clone(),
+        }
+    }
+}
 impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
@@ -844,6 +860,7 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
+        crate::owning_working::record_work(|s| s.full_decodes += 1);
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "input byte budget exceeded"));
         }

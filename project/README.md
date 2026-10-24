@@ -2,6 +2,11 @@
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
+P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只读 lease、增量 delta 能力门与
+小接受回执。正式格式门通过独立 `ProjectLifecycleCommand::MigrateFormat` / `RecoverFormat`
+执行；普通作者接受不隐式迁移。新 UI delta 只在已升级项目中进入历史/恢复，未升级项目保留
+登记的完整正文兼容路径。实施与独立验收状态仍以[阶段记录](../docs/development/large-document-authoring-progress.md)为准。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
@@ -380,8 +385,28 @@ Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session �
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
 `ProjectResourceSession` 只接受由固定角色、版本和完整正文校验的当前格式，不写入格式代际标记。
-Manifest、Catalog、Head、Session 与 publication journal 的文件版本均为 1。
-新建直接发布当前 Head；旧工程和旧独立文件明确拒绝，不提供转换或升级入口。
+新建项目的 Manifest/Head 为 1；P1 显式迁移后，两者为 2，均要求唯一已登记能力
+`cell.project.ui-author-delta.v1`。Catalog、Session、Content、publication journal 与恢复帧保留
+原 codec，不提前实现 P3 HistoryRoot/WAL 或 P4 chunks。其它未知格式/能力拒绝。
+迁移必须先关闭原 Session、释放 writer，再在同一生命周期入口审阅确切源计划并执行；
+原作品/完整 Undo/Redo/有效恢复材料先完整保护并刷新，然后将唯一权威 intent 作为
+`MigrationJournalV2`（schema 2、固定 `ui_author_delta_migration` 角色）一次原子写入
+`.cell/publication/journal/<CID>.json` 并刷新。这个同一记录同时是 Pending 起点与旧 P0
+reader 在 writer/recovery 前必须拒绝的门；不能先写另一路 intent 再补门。普通 publication
+journal 仍使用原 v1 codec。新 reader 严格区分角色，任何 active migration journal 都阻断
+普通打开/自动恢复，只有原 CID 的显式恢复在完整校验后可跳过这一份确切字节做候选校验。
+合法升级半态阻断普通打开，只能使用原 intent 的显式恢复；Unknown 保留 CID 并查询，不重发。
+完成或回退都先安装并验证选定完整根，刷新不可变 attempt intent 与 terminal proof，再刷新
+绑定 CID、intent/proof 摘要与方向的 `terminal.json` 索引，最后删除 active journal 并刷新。
+proof 已存在但 guard 尚在时仍查询为 Pending；原 CID 只完成确认与清理，不重装根，反方向
+恢复明确拒绝。guard 清理后 public query 仍经 writer/flush 确认才交付 Settled。历史 CID 的
+确认不会改写较新 terminal 或清理较新 guard；普通打开继续校验当前 terminal 的方向。
+原 CID 的 guard 缺失在确认前后都复核，并通过 Storage `flush_parent` 确认其目录项边界；
+删除已可见但父目录刷新失败仍为 Unknown，重试确认不会重建 guard。迁移执行在首个 intent
+之前先验证后端支持该能力，未知后端不会到清理阶段才留下无法完成的 Pending。
+未交付候选遗留的 `.cell/migration/ui-author-delta/intent.json` 没有旧 reader 保护，当前实现
+明确拒绝并保留材料，不隐式忽略或自动解释为可恢复的当前协议。
+迁移后重开创建新 prepared/lease 生命周期，旧 Blueprint delta 沿原 owning schema 严格回放。
 打开在任何写租约与恢复之前只读检查 Manifest、Head、Catalog、Session、pending journal 与恢复帧，
 取得当前写租约后再次复核。删除保留退休身份与永久历史，Undo/Redo 发布新的事务代次。
 Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
@@ -399,7 +424,7 @@ crate 内部分层、运行时对象所有权与源码索引见[内部架构](do
 组合根可通过 `configure_domain_adapter` 更新缓存本地 Session 的正式领域配置。
 这是可信 Host 注册端口，未对作者 Command 开放；它只使 prepared 失效，不改作者正文、
 已发布 Revision 或历史。远程不支持时明确拒绝，不由客户端替代服务端规则。
-当前 Head、Session 和 Journal 均为新基线 v1；DraftRef 保存完整当前草稿，领域 Adapter
+当前 Head 由上述 v1/v2 能力门保护，Session 和 Journal 仍为 v1；DraftRef 保存完整当前草稿，领域 Adapter
 仅校验当前正文。内部 query/snapshot DTO 在顶层基线协议保护下保留各自版本字段。
 Web 项目库、索引、用户状态、锁和通知使用独立基线命名空间，不读取旧项目列表。
 [项目设置协议](docs/project-settings.md)记录当前 Manifest 双向适配。
@@ -463,3 +488,61 @@ zlib 数据）物理封装。CAS 文件名、Head、引用长度和所有校验�
 旧历史说明继续完整读取，撤销重做不会因旧说明超限而失效。
 
 完整执行顺序、兼容边界和验证语义见[项目历史无损精简](../docs/development/project-history-compaction.md)。
+
+
+## P1 根读取与接受交付
+
+`ProjectDocumentBytes::root_identity` 是 Project 创建的 opaque 身份，共享克隆保持同一身份，
+正文替换与 Undo/Redo 产生新身份。`ProjectDomainWorkingState::component(schema)` 只借用不可变
+域组件，不编码正文；outer UI root 可组合原 embedded Blueprint。`materialize(max_bytes)` 是
+显式完整物化边界，先核保守字节上界。`DocumentMaterializeRequest` 记录包括已缓存 bytes 在内
+的每次完整读取请求，`DocumentMaterialize` 单独记录真实编码；缓存命中不能伪装热路径无全读。
+
+`session_author_root_lease` 按确切 Project/Asset/PublishedRevision/EditCursor 创建 opaque lease，
+强持原 root、绑定实际 Principal 和弱 Session 生命周期。`read_component(port, schema)` 每次
+通过原 Port 复核当前 project.view/asset.view；旧 root 可在同一有效 Session 下自洽观察，不能
+作为写凭据。恢复安装、discard 或关闭重开退休旧生命周期。Arc 仅保护进程内数据，不提供磁盘
+chunk 保留或 P4 GC 承诺。
+
+`accept_session_edit_receipt` / `apply_prepared_session_edit_receipt` 沿原唯一接受实现返回结果。
+已接受回执的 inline 上限为 16 KiB；超限返回精确 `ProjectChangeSetRef`，包括原 CID、Project、
+from/to、PR、完整结果摘要与长度、根元数据摘要和覆盖数。根元数据在原接受点冻结，不能由迟到
+查询的当前 root 替代。结果最多保留 256 条；其额外正文强引用另以 64 MiB 保守逻辑上界
+计费（共享子根可能重复计费），超限只释放最旧结果的正文引用。精确旧 root 不再驻留时明确
+返回 Conflict，完整结果元数据与 Diff 页仍可读取；该限额不包含外部已发 lease 或作者历史。`session_edit_change_page` 返回完整 Change 与根元数据覆盖；单项过大或
+包含诊断时可用 `session_edit_result_byte_page` 有预算分段取得完整原结果，并通过
+`with_complete_result_bytes` 核摘要后解码。引用过期、错 Principal/身份或撤权明确失败，不能
+返回空 Diff。分页复用 prepared outcome 的完整受影响/引用资产验权，不只检查当前工作副本。
+接受状态应先消费，再独立投影；读取失败保留“已接受，视图待恢复”，不能重发作者命令。
+
+`ProjectChangeSet` 的不可变 payload 通过 Arc 共享，冻结恢复 seed 仅枚举 O(H) 条目句柄，
+不深克隆 operations、Diff 或作者正文。单条显式修改使用 copy-on-write；恢复编码及现行保存
+仍可能遍历完整历史，P1 不宣称 P3 的持久 HistoryRoot/WAL 成本已解决。
+
+
+### 迁移前的领域材料验证
+
+关闭项目的格式迁移通过 `ProjectMigrationDomainRegistry` 接收可信 Host 注册。GUI/CLI
+复用同一正式 Adapter 装配；注册对象不来自项目 JSON。所有 live retained Undo/Redo 与
+原 Head 下有效 recovery frame、history seed、object payload 的 `ApplyDomainDelta`，先由
+所属 Adapter 的 `validate_persisted_delta` 严格解码并返回其必需能力，再与 **before Head**
+的能力集比较。默认回调 Unsupported，未知 schema/缺验证器明确拒绝；不能先加 v2 能力再
+解释旧材料。plan、intent 前执行和显式半态恢复复用同一接缝，恢复读取 intent 的原 Head。
+
+注册表保留没有 working schema 的正式正文 Adapter。它对 live saved/current working
+正文运行现有 `validate_document`，每正文最多 64 MiB、累计 512 MiB，且核 CAS 长度与摘要；
+无匹配 Adapter 的已存在正文仅在 Host 明确 `with_opaque_kinds` 声明后按原字节保留。
+空注册表不把未知作者格式当作普通二进制。回溯 operation/record、delta 总字节与恢复 payload
+另有明确工作预算，全部在可见信封改变前拒绝超限。
+
+迁移也按原 Head/session/retained root 来源与连续 seq 规则，在临时候选中重建有效恢复前缀。
+它复用 `RecoveryFrame.materialize/apply_to_state` 与正式恢复共用的 typed 初始化器；byte patch
+产生的正文、每个当前前缀与最终候选均经注册 Adapter 校验。非法字节、旧值不匹配、来源不符
+或缺失前缀在 intent 前返回 RecoveryRequired，不先安装新能力。候选不安装进 Session，也不
+产生出版写入。
+
+这一门保证原能力下领域 codec/payload 与存储及有效恢复前缀的当前正文可解析、能力允许，
+并保留同一历史语义输入；不会遍历重放所有 Undo/Redo 分支。完整历史栈移动一致性、当前
+Principal 授权及跨资源关系仍由正式 Undo/恢复验证，不将此窄候选门或外层 managed state
+校验称作全部领域恢复验收。旧无 registry 的便捷入口保留安全默认；含作者材料的调用方应
+使用 `*_with_domains` 或配置正式 Provider registry，不能因拒绝而删除历史。

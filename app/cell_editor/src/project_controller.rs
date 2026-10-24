@@ -2,6 +2,7 @@ mod automation_port;
 mod browser_port;
 mod entrypoints;
 mod file_manager;
+mod format_migration;
 mod lifecycle_guard;
 mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
@@ -149,6 +150,7 @@ pub struct ProjectController {
     author_interaction_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
+    format_migration: format_migration::FormatMigrationControllerState,
     provider: Option<ProjectStoreProviderHandle>,
     recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
@@ -373,6 +375,16 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    FormatMigrationReviewed(format_migration::FormatMigrationReview),
+    FormatMigrationExecuted {
+        generation: u64,
+        locator: ProjectLocator,
+        result: cell_project::ProjectLifecycleResult,
+    },
+    FormatMigrationReopened {
+        generation: u64,
+        event: Box<ProjectTaskEvent>,
+    },
     Observed {
         trace: crate::authoring_diagnostics::Trace,
         busy: cell_project::diagnostics::ProjectPerformanceSpan,
@@ -642,6 +654,8 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
+            crate::session_api::configure_product_migration_provider(provider.as_ref())
+                .expect("fresh native provider accepts the formal product domain assembly");
             let mut controller = Self {
                 package_export: None,
                 package_import_cleanup: None,
@@ -664,6 +678,7 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 lifecycle: Default::default(),
+                format_migration: Default::default(),
                 provider: Some(provider),
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -734,6 +749,7 @@ impl ProjectController {
                 external_command_pending: false,
                 recovery_pending: false,
                 author_interaction_active: false,
+                format_migration: Default::default(),
                 provider: None,
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -4118,6 +4134,29 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_material_author_apply(*request, session, result),
+            ProjectTaskEvent::FormatMigrationReviewed(review) => {
+                self.finish_format_migration_review(review)
+            }
+            ProjectTaskEvent::FormatMigrationExecuted {
+                generation,
+                locator,
+                result,
+            } => self.finish_format_migration(generation, locator, result),
+            ProjectTaskEvent::FormatMigrationReopened { generation, event } => {
+                if generation != self.session_binding_generation {
+                    return outcome(
+                        "格式迁移结果已确定；当前会话已变化，未替换当前项目。请正常打开原项目。",
+                    );
+                }
+                #[cfg(feature = "memory-authoring-test")]
+                {
+                    self.apply_authoring_task_event(*event)
+                }
+                #[cfg(not(feature = "memory-authoring-test"))]
+                {
+                    self.apply_task_event(*event)
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
@@ -5173,6 +5212,11 @@ impl ProjectController {
             let event = match WebProjectStoreProvider::open().await {
                 Ok(provider) => {
                     let provider = web_provider_handle(provider);
+                    if let Err(error) =
+                        crate::session_api::configure_product_migration_provider(provider.as_ref())
+                    {
+                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error));
+                    }
                     match provider.list_projects().await {
                         Ok(projects) => ProjectTaskEvent::ProviderReady { provider, projects },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),

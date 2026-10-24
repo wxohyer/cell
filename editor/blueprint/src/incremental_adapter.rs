@@ -10,7 +10,10 @@ use cell_semantics::{
 };
 use db::AssetId;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(crate) const PROGRAM_SCHEMA: &str = "cell.blueprint.program-working.v2";
 pub(crate) const LIBRARY_SCHEMA: &str = "cell.blueprint.library-working.v2";
@@ -21,13 +24,23 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
-pub use embedded::{EmbeddedBlueprintHost, open_embedded_blueprint_working_state};
+pub use embedded::{
+    EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
+    validate_persisted_blueprint_delta,
+};
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 fn json<T: Serialize>(value: &T) -> Result<serde_json::Value, ProjectCommandError> {
     serde_json::to_value(value).map_err(|error| invalid(error.to_string()))
+}
+/// Floating point PartialEq treats signed zeros as equal. Author JSON retains
+/// their signs, so touched fields/nodes need exact wire equality as well.
+fn exact_json_eq<T: Serialize + PartialEq>(left: &T, right: &T) -> bool {
+    left == right
+        && serde_json::to_vec(left).expect("typed local field")
+            == serde_json::to_vec(right).expect("typed local field")
 }
 fn json_len<T: Serialize>(value: &T) -> usize {
     serde_json::to_vec(value)
@@ -145,6 +158,7 @@ struct Base {
     index: BTreeMap<SemanticRef, (u32, usize, usize)>,
     locations: Vec<(usize, usize)>,
     graph_offsets: Vec<u32>,
+    required_enabled: BTreeSet<SemanticRef>,
     references: Vec<ProjectDomainAssetReference>,
     nodes: Vec<Arc<NodeData>>,
     registry: BlueprintNodeRegistry,
@@ -157,8 +171,9 @@ struct NodeImage {
 }
 impl PartialEq for NodeImage {
     fn eq(&self, other: &Self) -> bool {
-        self.presentation == other.presentation
-            && (Arc::ptr_eq(&self.node, &other.node) || self.node == other.node)
+        exact_json_eq(&self.presentation, &other.presentation)
+            && (Arc::ptr_eq(&self.node, &other.node)
+                || exact_json_eq(self.node.as_ref(), other.node.as_ref()))
     }
 }
 
@@ -408,11 +423,20 @@ fn open(
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let definition = document.definition();
     let mut index = BTreeMap::new();
+    let mut required_enabled = BTreeSet::new();
     let mut locations = Vec::new();
     let mut graph_offsets = Vec::new();
     let mut nodes = Vec::new();
     let mut text_bytes = 0;
     for (graph_index, graph) in definition.graphs.iter().enumerate() {
+        // This is the exact cold Definition rule: a graph containing its
+        // FunctionEntry must retain enabled Entry and Return endpoints. Typed
+        // node/declaration effects cannot change graph membership or templates.
+        let function_graph = graph
+            .data
+            .nodes
+            .iter()
+            .any(|node| node.template == NodeTemplate::FunctionEntry);
         graph_offsets.push(locations.len() as u32);
         text_bytes += graph.name.len();
         let target = GraphTarget::Definition {
@@ -421,6 +445,14 @@ fn open(
         };
         for (node_index, node) in graph.data.nodes.iter().enumerate() {
             text_bytes += node_text(node);
+            if function_graph
+                && matches!(
+                    node.template,
+                    NodeTemplate::FunctionEntry | NodeTemplate::Return
+                )
+            {
+                required_enabled.insert(node_semantic_ref(asset.into_raw(), target, node.id));
+            }
             let key = locations.len() as u32;
             index.insert(
                 node_semantic_ref(asset.into_raw(), target, node.id),
@@ -459,6 +491,7 @@ fn open(
             index,
             locations,
             graph_offsets,
+            required_enabled,
             references,
             nodes,
             registry: BlueprintNodeRegistry::new(),
@@ -527,7 +560,7 @@ impl Working {
                 } else {
                     ($before, $after)
                 };
-                if &$actual != expected {
+                if !exact_json_eq(&$actual, expected) {
                     return Err(invalid("incremental delta old value differs"));
                 }
                 $actual = replacement.clone();
@@ -655,6 +688,11 @@ impl Working {
             .node
             .validate()
             .map_err(|error| invalid(error.to_string()))?;
+        if self.base.required_enabled.contains(&delta.target) && !image.node.enabled {
+            return Err(invalid(
+                "function graph entry and return must remain enabled",
+            ));
+        }
         let text_bytes = self
             .text_bytes
             .checked_sub(node_text(&old.node))
@@ -1953,6 +1991,11 @@ impl ProjectDomainWorkingState for Working {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+    /// Read-only component access is borrowed from this exact immutable root.
+    /// Lease authorization, root identity and budgets remain at the Project port.
+    fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        (schema == self.schema()).then_some(self)
+    }
     fn encoded_size_upper_bound(&self) -> usize {
         self.encoded_upper_bound
     }
@@ -2123,8 +2166,8 @@ impl ProjectDomainWorkingState for Working {
                 )?;
             }
         } else {
-            crate::apply_semantic_request_for_graph(
-                &mut editor,
+            editor = crate::project_adapter::apply_semantic_request_to_owned_candidate(
+                editor,
                 registry,
                 asset.into_raw(),
                 target,
@@ -2203,7 +2246,7 @@ impl ProjectDomainWorkingState for Working {
                 ("behavior.node_presentation", json(before)?, json(after)?)
             }
         };
-        if old != new {
+        if !exact_json_eq(&old, &new) {
             let change = |before, after| SemanticChange::PropertyChanged {
                 target: request.target.clone(),
                 property: name(field),
@@ -2314,7 +2357,22 @@ pub struct BlueprintWorkingGraph {
 pub fn project_working_definition(
     bytes: &cell_project::ProjectDocumentBytes,
 ) -> Option<BlueprintWorkingDefinition> {
-    let any = bytes.working_state()?.as_any()?;
+    working_definition_from_state(bytes.working_state()?.as_ref())
+}
+
+/// Borrows an embedded component through its owning immutable root.
+pub fn working_definition_from_state(
+    state: &dyn ProjectDomainWorkingState,
+) -> Option<BlueprintWorkingDefinition> {
+    state
+        .as_any()
+        .and_then(working_definition_from_component)
+        .or_else(|| working_definition_from_component(state.component(state.schema())?))
+}
+/// A read-only definition lease borrowed from an owning Project root component.
+pub fn working_definition_from_component(
+    any: &dyn std::any::Any,
+) -> Option<BlueprintWorkingDefinition> {
     if let Some(state) = any.downcast_ref::<Working>() {
         return Some(BlueprintWorkingDefinition {
             state: Arc::new(state.clone()),
@@ -2322,12 +2380,7 @@ pub fn project_working_definition(
     }
     let embedded = any.downcast_ref::<embedded::EmbeddedWorking>()?;
     (embedded.definitions.len() == 1).then(|| BlueprintWorkingDefinition {
-        state: embedded
-            .definitions
-            .values()
-            .next()
-            .expect("one definition")
-            .clone(),
+        state: embedded.definitions.values().next().unwrap().clone(),
     })
 }
 
@@ -2339,10 +2392,15 @@ pub fn project_working_definition_for(
     {
         return Some(lease);
     }
-    let embedded = bytes
-        .working_state()?
-        .as_any()?
-        .downcast_ref::<embedded::EmbeddedWorking>()?;
+    let state = bytes.working_state()?;
+    let any = state.as_any()?;
+    let embedded = any
+        .downcast_ref::<embedded::EmbeddedWorking>()
+        .or_else(|| {
+            state
+                .component(state.schema())?
+                .downcast_ref::<embedded::EmbeddedWorking>()
+        })?;
     Some(BlueprintWorkingDefinition {
         state: embedded.definitions.get(&definition)?.clone(),
     })
@@ -2499,6 +2557,16 @@ impl BlueprintWorkingGraph {
             std::borrow::Cow::Borrowed,
         ))
     }
+    /// Exact optional override, including its absence. The owning Project root
+    /// lease must authorize this component before a frontend reads it.
+    pub fn node_presentation_override(&self, id: NodeId) -> Option<&NodePresentation> {
+        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
+        let &(key, _, _) = self.state.base.index.get(&reference)?;
+        match get(&self.state.overlay, key, 0) {
+            Some(image) => image.presentation.as_ref(),
+            None => self.data().presentation.nodes.get(&id),
+        }
+    }
     pub fn node_view(&self, id: NodeId) -> Option<BlueprintNode> {
         let node = self.node(id)?;
         let appearance = self.node_presentation(id)?;
@@ -2523,6 +2591,11 @@ impl BlueprintWorkingGraph {
     }
     pub fn groups(&self) -> &BTreeMap<blueprint_definition::PresentationId, CollapsedGroup> {
         self.state.groups[self.graph_index].as_ref()
+    }
+    pub fn group_pins(
+        &self,
+    ) -> &BTreeMap<blueprint_definition::PresentationId, Vec<blueprint_definition::GroupPin>> {
+        &self.data().presentation.group_pins
     }
     pub fn routes(&self) -> &BTreeMap<blueprint_definition::PresentationId, WireRoute> {
         &self.data().presentation.routes
@@ -2674,6 +2747,7 @@ pub fn project_incremental_targets(
 #[cfg(test)]
 thread_local! { static COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; }
 fn count_decode() {
+    crate::codec_work_observation::record(2);
     #[cfg(test)]
     COUNTS.with(|counts| {
         let (decode, encode) = counts.get();
@@ -2681,6 +2755,7 @@ fn count_decode() {
     });
 }
 fn count_encode() {
+    crate::codec_work_observation::record(3);
     #[cfg(test)]
     COUNTS.with(|counts| {
         let (decode, encode) = counts.get();

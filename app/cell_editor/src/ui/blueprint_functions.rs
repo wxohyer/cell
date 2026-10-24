@@ -40,6 +40,42 @@ impl CellEditor {
         context: DeclarationContext,
         intent: AuthorMemberRequest,
     ) {
+        if matches!(page, MemberPage::Functions)
+            && !self
+                .project_controller
+                .blueprint_declaration_semantics_current()
+        {
+            self.with_workbench_mut(|workbench| {
+                workbench.chrome_mut().status_left =
+                    "函数正文已改变；请保留或取消草稿后重新读取，再确认修改。".into()
+            });
+            return;
+        }
+        if matches!(page, MemberPage::Functions)
+            && (self.project_controller.blueprint_edit_context() != context.graph_context()
+                || !self
+                    .project_controller
+                    .blueprint_snapshot()
+                    .is_some_and(|snapshot| {
+                        snapshot.project == context.project
+                            && snapshot.asset == context.asset
+                            && snapshot
+                                .author_definition
+                                .as_ref()
+                                .is_some_and(|definition| definition.id == context.definition)
+                    })
+                || !self.author_surface_is_blueprint()
+                || self
+                    .project_controller
+                    .active_document()
+                    .is_none_or(|(asset, _)| asset != context.asset))
+        {
+            self.with_workbench_mut(|workbench| {
+                workbench.chrome_mut().status_left =
+                    "函数表单来源已改变；请重新核对当前作者上下文。".into()
+            });
+            return;
+        }
         if self.blueprint_member_submission.is_some() {
             self.with_workbench_mut(|workbench| {
                 workbench.chrome_mut().status_left = "等待原声明提交结果，不能重复确认".into()
@@ -246,6 +282,14 @@ impl CellEditor {
     }
 
     #[cfg(test)]
+    pub(super) fn blueprint_member_pending_request_for_test(
+        &self,
+    ) -> Option<cell_semantics::SemanticRequestId> {
+        self.blueprint_member_submission
+            .as_ref()
+            .map(|pending| pending.request)
+    }
+    #[cfg(test)]
     pub(super) fn pause_blueprint_member_projection_for_test(
         &mut self,
     ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
@@ -273,15 +317,45 @@ impl CellEditor {
     }
 
     pub(super) fn open_blueprint_functions(&mut self) -> Result<(), String> {
+        if self.project_controller.blueprint_snapshot().is_some()
+            && !self
+                .project_controller
+                .blueprint_declaration_semantics_current()
+        {
+            if self
+                .blueprint_functions
+                .as_ref()
+                .is_some_and(|form| form.has_draft(self.declarative.runtime().scene()))
+            {
+                return Err(
+                    "节点内容已改变；函数草稿保持原样，请先取消草稿再重新打开函数。".into(),
+                );
+            }
+            self.project_controller.request_blueprint_declaration_read();
+            self.sync_blueprint_functions();
+            // Keep the explicit open intent in the existing visible-tab state.
+            // Its normal poll installs the form after the exact read completes.
+            return Ok(());
+        }
         self.refresh_blueprint_functions(self.blueprint_functions.is_none())
     }
 
-    pub(super) fn refresh_blueprint_functions(&mut self, force: bool) -> Result<(), String> {
+    pub(super) fn refresh_blueprint_functions(&mut self, mut force: bool) -> Result<(), String> {
         // Metadata validation/read completion need not carry the original label.
         // Only a retained terminal plus matching authoritative projection can finish.
         self.finish_blueprint_member_submission();
-        if !force && self.blueprint_functions.is_none() {
+        if !force
+            && self.blueprint_functions.is_none()
+            && !self.blueprint_declaration_visible("blueprint-functions")
+        {
             return Ok(());
+        }
+        if !self
+            .project_controller
+            .blueprint_declaration_semantics_current()
+        {
+            self.sync_blueprint_functions();
+            return Err("节点内容已改变；保留函数草稿，重新打开函数后读取最新正文。".into());
         }
         if !self.author_surface_is_blueprint() {
             self.sync_blueprint_functions();
@@ -313,12 +387,21 @@ impl CellEditor {
             .blueprint_functions
             .as_ref()
             .is_none_or(|form| form.context() != declaration);
-        if changed
-            && !force
+        let has_draft = self
+            .blueprint_functions
+            .as_ref()
+            .is_some_and(|form| form.has_draft(self.declarative.runtime().scene()));
+        if (changed || force && has_draft)
+            && (!force || has_draft)
             && let Some(form) = self.blueprint_functions.as_mut()
         {
             match form.refresh_unchanged_context(declaration, definition.clone()) {
-                Ok(true) => changed = false,
+                Ok(true) => {
+                    changed = false;
+                    if has_draft {
+                        force = false;
+                    }
+                }
                 Ok(false) => {}
                 Err(error) => {
                     if form.has_draft(self.declarative.runtime().scene()) {
@@ -373,6 +456,9 @@ impl CellEditor {
     fn sync_blueprint_functions(&mut self) {
         if let Some(form) = &self.blueprint_functions {
             let enabled = self.project_controller.can_modify_project()
+                && self
+                    .project_controller
+                    .blueprint_declaration_semantics_current()
                 && self.blueprint_member_submission.is_none()
                 && !self.project_controller.has_pending_operation()
                 && self.project_controller.blueprint_edit_context()
@@ -385,7 +471,14 @@ impl CellEditor {
             form.sync(
                 &mut self.declarative,
                 enabled,
-                "修改只保存在当前表单；确认后提交一次作品事务。",
+                if self
+                    .project_controller
+                    .blueprint_declaration_semantics_current()
+                {
+                    "修改只保存在当前表单；确认后提交一次作品事务。"
+                } else {
+                    "节点内容已改变；草稿已保留，请取消草稿后重新打开函数。"
+                },
             );
         }
     }
@@ -396,6 +489,13 @@ impl CellEditor {
         };
         let context = form.context();
         let navigation = form.is_navigation(action);
+        if !self
+            .project_controller
+            .blueprint_declaration_semantics_current()
+            && !navigation
+        {
+            return false;
+        }
         let same_scope = self
             .project_controller
             .blueprint_edit_context()

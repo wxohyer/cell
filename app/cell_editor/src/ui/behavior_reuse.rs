@@ -146,6 +146,24 @@ impl CellEditor {
         if !self.behavior_reuse.opened {
             return Ok(());
         }
+        if self.project_controller.blueprint_snapshot().is_some()
+            && !self
+                .project_controller
+                .blueprint_declaration_semantics_current()
+        {
+            let has_draft = self
+                .behavior_reuse
+                .form
+                .as_ref()
+                .is_some_and(|form| form.has_draft(self.declarative.runtime().scene()));
+            if force && !has_draft {
+                self.project_controller.request_blueprint_declaration_read();
+            }
+            self.behavior_reuse.status =
+                "节点内容已改变；草稿已保留，取消草稿后重新打开以读取最新正文。".into();
+            self.sync_behavior_form();
+            return Err(self.behavior_reuse.status.clone());
+        }
         let owner = self.current_behavior_owner_context();
         let host = if let Some(owner) = &owner {
             Some((owner.project, owner.asset, owner.project_revision))
@@ -293,6 +311,10 @@ impl CellEditor {
             return;
         }
         let enabled = !self.behavior_reuse.library_tasks.is_pending()
+            && (self.project_controller.blueprint_snapshot().is_none()
+                || self
+                    .project_controller
+                    .blueprint_declaration_semantics_current())
             && !self.behavior_reuse.slot_tasks.is_pending()
             && self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_operation()
@@ -414,8 +436,12 @@ impl CellEditor {
                     | blueprint_editor_frontend::author_members::LibraryFormIntent::CancelSource
             );
             if !readonly
-                && (self.behavior_reuse.owner_context.as_ref()
-                    != self.current_behavior_owner_context().as_ref()
+                && ((!self
+                    .project_controller
+                    .blueprint_declaration_semantics_current()
+                    && self.project_controller.blueprint_snapshot().is_some())
+                    || self.behavior_reuse.owner_context.as_ref()
+                        != self.current_behavior_owner_context().as_ref()
                     || self.project_controller.has_pending_operation())
             {
                 return true;
@@ -430,6 +456,14 @@ impl CellEditor {
             return false;
         };
         let context = form.context();
+        if self.project_controller.blueprint_snapshot().is_some()
+            && !self
+                .project_controller
+                .blueprint_declaration_semantics_current()
+            && !form.is_navigation(action)
+        {
+            return false;
+        }
         let library_lease = match self.library_declaration_lease(context) {
             Ok(lease) => lease,
             Err(error) => {

@@ -962,29 +962,48 @@ fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_comman
             .push(UiAction::new(confirm, UiActionKind::Activated));
         app.process_frame(frame, SIZE);
         let projection = app.pause_blueprint_member_projection_for_test();
+        let submitted_request = app.blueprint_member_pending_request_for_test().unwrap();
+        let submitted_context = app.project_controller.blueprint_edit_context().unwrap();
         release_writer.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut confirmed = false;
-        let label = if page == FUNCTIONS {
-            "修改蓝图函数"
-        } else {
-            "修改蓝图变量"
-        };
+        let mut accepted_cursor = None;
         loop {
             if let Some(outcome) = app.project_controller.poll_async_without_publication() {
                 assert!(outcome.error_code.is_none(), "{outcome:?}");
-                confirmed |= outcome.status.starts_with(label) && outcome.model_changed;
+                if let Some(receipt) = outcome
+                    .blueprint_submission
+                    .as_deref()
+                    .filter(|receipt| receipt.request == submitted_request)
+                {
+                    match &receipt.result {
+                        crate::project_controller::BlueprintSubmissionResult::Accepted {
+                            before: origin,
+                            cursor: Some(to),
+                        } => {
+                            assert_eq!(*origin, submitted_context);
+                            assert_eq!(to.session, cursor.session);
+                            assert_eq!(to.seq, cursor.seq + 1);
+                            accepted_cursor = Some(*to);
+                        }
+                        other => panic!(
+                            "original declaration did not accept with its authoritative cursor: {other:?}"
+                        ),
+                    }
+                }
                 app.apply_project_outcome(outcome);
             }
-            if confirmed
-                && !app.project_controller.has_pending_author_operation()
+            if accepted_cursor.is_some_and(|to| {
+                app.project_controller
+                    .blueprint_snapshot()
+                    .is_some_and(|snapshot| snapshot.edit_cursor == Some(to))
+            }) && !app.project_controller.has_pending_author_operation()
                 && !app.project_controller.background_read_in_flight_for_test()
             {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "real declaration receipt did not arrive"
+                "real declaration receipt/projection did not arrive: accepted={accepted_cursor:?}"
             );
             std::thread::yield_now();
         }
@@ -1286,3 +1305,7 @@ fn hidden_declaration_pages_defer_projection_and_restore_the_existing_draft_on_s
         assert_eq!(author_state(&app), before);
     }
 }
+
+#[cfg(feature = "memory-first-authoring")]
+#[path = "p1_functions_dirty_qa_tests.rs"]
+mod p1_functions_dirty_qa_tests;

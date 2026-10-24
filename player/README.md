@@ -138,3 +138,8 @@ Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、
 
 `org.cell.polynomial`为普通Blueprint提供显式系数转换、数值稳定实根/顶点与有界公式/性质文本；
 没有UI、Plot或教案状态。课堂模式、默认值、输入确认、轨迹家族和教学流程保留在普通作者图。
+
+作者预览可显式调用 `PreparedUiScene::build_with_author_visibility`，在原共享物化流程中
+启用与运行态相同的 post-style Visibility 包装。该选项继续使用作者资源占位器，保留
+CSS source、内层 Widget ID、父边 StoredSlot 与 `slot_widgets` 映射；它仅支持已接受的
+局部可见性投影，不引入 Project、作者修订或 Command。既有 `build` 调用仍沿原默认策略。

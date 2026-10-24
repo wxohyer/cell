@@ -54,6 +54,7 @@ Commands:
   project info               Read current project state
   project settings           Query formal author settings/manifest_hash (JSON input)
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
+  project format             Closed --project PATH format plan/inspect/query/apply/recover (JSON input)
   project open               GUI lifecycle JSON, or --project PATH --write foreground open
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
@@ -333,6 +334,7 @@ pub enum Command {
     ResourcePackageExport,
     ProjectCreate,
     ProjectOpen,
+    ProjectFormat,
     CommandPrepare,
     CommandApply { prepared: Option<String> },
     ProjectSave,
@@ -436,6 +438,7 @@ impl Command {
                 | Self::ResourcePackageExport
                 | Self::ProjectCreate
                 | Self::ProjectOpen
+                | Self::ProjectFormat
                 | Self::Validate
                 | Self::Publish
                 | Self::AssetList
@@ -825,6 +828,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         .validate()
         .map_err(|error| ParseError::invalid(error.to_string()))?;
     }
+    if matches!(command, Command::ProjectFormat) {
+        if project.is_none() || instance.is_some() || session.is_some() {
+            return Err(ParseError::invalid(
+                "project format requires one closed --project PATH target",
+            ));
+        }
+        if source.is_some() || write || no_wait || timeout_ms.is_some() {
+            return Err(ParseError::invalid(
+                "project format uses terminal lifecycle commands, without source/write/wait controls",
+            ));
+        }
+    }
     if name.is_some()
         && !(matches!(command, Command::ProjectCreate) && project.is_some())
         && !matches!(command, Command::Help)
@@ -1065,6 +1080,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "settings"] => Command::ProjectSettings,
         ["project", "create"] => Command::ProjectCreate,
         ["project", "open"] => Command::ProjectOpen,
+        ["project", "format"] => Command::ProjectFormat,
         ["import3d", "prepare"] => Command::Import3dPrepare,
         ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },
         ["import3d", "cancel", prepared] => Command::Import3dCancel {

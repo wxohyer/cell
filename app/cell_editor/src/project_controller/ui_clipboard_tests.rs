@@ -1,6 +1,9 @@
 //! No window or widgets: the clipboard controller and direct domain actions share Project history.
 use super::*;
 
+#[path = "p1_app_chain_qa_tests.rs"]
+mod p1_app_chain_qa_tests;
+
 fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
     assert!(initial.error_code.is_none(), "{}", initial.status);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);

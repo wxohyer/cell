@@ -1,4 +1,4 @@
-//! Disposable complete Material form; accepted bodies and history belong to Project.
+//! 可丢弃的完整材质表单；已接受正文与历史归 Project。
 use super::*;
 use crate::material_overlay::MaterialPreviewLease;
 use cell_3d::asset::*;
@@ -15,8 +15,8 @@ mod tests;
 
 pub const DEFINITION_INSPECTOR_TEMPLATE: &str = r#"<Tab key="material" title="材质属性"><ScrollView horizontal-scroll="false" padding="0"><VBox padding="12" spacing="8"><Label text="PBR 材质与纹理"/><Label id="ma-author-status" class="ma-author-caption" text="正在读取作者状态…"/><VBox id="ma-author-rows" padding="0" spacing="0" slot-cross-align="stretch"/></VBox></ScrollView></Tab>"#;
 
-/// Read metadata frozen by the Host in the same author-read completion. The
-/// fingerprint is computed once there, never by per-frame form synchronization.
+/// Host 在同一次作者读取完成时冻结的元数据。
+/// 指纹在那里只计算一次，表单同步不能逐帧重算。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaterialDefinitionBaseline {
     pub version: MaterialAuthorVersion,
@@ -39,25 +39,28 @@ impl MaterialDefinitionBaseline {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Host 授权的纹理引用及显示标签，供完整材质表单选择。
 pub struct MaterialTextureOption {
-    /// Exact authorized reference; None pin means floating author/current source.
+    /// 精确授权引用；pin 为 None 表示浮动作者/当前来源。
     pub reference: AssetRef,
     pub label: String,
 }
+/// 完整材质表单的授权正文、冻结基线、可选预览 proof 和纹理选项帧。
 pub struct MaterialDefinitionInspectorFrame<'a> {
     pub base: MaterialInspectorFrame<'a>,
     pub baseline: Option<&'a MaterialDefinitionBaseline>,
-    /// Optional rendering proof; unavailable pixels never prevent author editing.
+    /// 可选渲染 proof；像素不可用不阻止作者编辑。
     pub source: Option<&'a Arc<AuthorMaterialResourceSnapshot>>,
     pub textures: &'a [MaterialTextureOption],
     pub options_generation: u64,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 包含原基线、完整材质定义、来源键及选项代际的一次作者确认。
 pub struct MaterialDefinitionApplyRequest {
     pub baseline: MaterialDefinitionBaseline,
     pub target: SemanticRef,
     pub definition: MaterialDefinitionEdit,
-    /// Frozen at Draft Begin, never replaced by a later dependency proof.
+    /// 在 Draft Begin 冻结，不能替换成后来到达的依赖 proof。
     pub source_key: Option<AuthorMaterialSourceKey>,
     pub options_generation: u64,
 }
@@ -156,6 +159,7 @@ pub enum MaterialDefinitionInspectorDecision {
     Apply(Box<MaterialDefinitionApplyRequest>),
 }
 
+/// 完整材质属性表单，保留稳定控件和本地 Draft，交由 Host 执行正式命令。
 pub struct MaterialDefinitionInspector {
     status: WidgetId,
     container: WidgetId,
@@ -231,8 +235,8 @@ impl MaterialDefinitionInspector {
     pub fn status_text(&self) -> &str {
         &self.message
     }
-    /// A read can fail before any authoritative frame exists. Retire prior
-    /// controls and display that error without fabricating an author baseline.
+    /// 可能在取得任何权威帧前读取失败；退役旧控件并显示错误，
+    /// 不能伪造作者基线。
     pub fn show_read_error(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -275,8 +279,8 @@ impl MaterialDefinitionInspector {
             .or(self.draft.as_ref())
             .unwrap_or(base);
         let nonbase = !form::same_nonbase(base, current);
-        // Full metadata/new Texture Draft closure is a separate capability. Do
-        // not apply even scalar portions of a mixed candidate to accepted texels.
+        // 完整元数据/新纹理 Draft 闭包属于独立能力。
+        // 混合候选即使只有标量部分，也不能套用到已接受旧像素上。
         let (kind, parameters) = if nonbase {
             (MaterialPreviewSourceKind::Author, base.base)
         } else if self.submitted.is_some() {
@@ -294,9 +298,8 @@ impl MaterialDefinitionInspector {
             parameters,
         })
     }
-    /// Complete typed candidate for the dedicated Draft qualification pipeline.
-    /// The Host must retain the Begin keys/owners and qualify dependencies; this
-    /// getter neither upgrades a missing SourceKey nor claims pixel readiness.
+    /// 供独立 Draft 资格管道使用的完整类型化候选。
+    /// Host 须保留 Begin 键/owner 并校验依赖；此 getter 不补齐缺失 SourceKey，也不声称像素就绪。
     pub fn definition_preview_candidate(
         &self,
     ) -> Option<crate::material_overlay::MaterialDefinitionPreviewCandidate> {
@@ -501,11 +504,9 @@ impl MaterialDefinitionInspector {
                 && self.draft_source_key.is_none()))
             || (!self.blocked && blocked)
         {
-            // Initial pixels becoming available do not invalidate an author Draft
-            // begun without them. Its frozen preview key stays None; this cannot
-            // grant that Draft a later dependency qualification.
-            // A changing dependency proof retires only unsubmitted Drafts. Host
-            // continues consuming an already submitted command's actual outcome.
+            // 最初缺少像素的作者 Draft 不会因像素稍后到达而失效，冻结预览键仍为 None；
+            // 不能借此给旧 Draft 补授后来依赖资格。依赖 proof 变化只退役未提交草稿，
+            // Host 仍消费已提交命令的真实结果。
             self.draft = None;
             self.segment = None;
             self.draft_source_key = None;
@@ -661,8 +662,8 @@ impl MaterialDefinitionInspector {
         {
             return None;
         }
-        // User input may have changed a Widget buffer even when validation leaves
-        // the Draft value unchanged. Only idle frame sync may use the value cache.
+        // 校验保持 Draft 值不变时，用户输入仍可能改变 Widget 缓冲；
+        // 只有空闲帧同步可以使用值缓存。
         self.widget_values = None;
         if !self.writable || self.blocked || self.submitted.is_some() {
             self.message = "材质只读或等待确认，输入已拒绝".into();
@@ -785,8 +786,7 @@ impl MaterialDefinitionInspector {
         self.sync_widgets(ui);
         Some(decision)
     }
-    /// Host must still consume a late Applied in its original Project even when
-    /// this visible form has moved and returns false.
+    /// 即使当前表单已切换并返回 false，Host 仍须在原 Project 消费迟到 Applied。
     pub fn complete(
         &mut self,
         baseline: &MaterialDefinitionBaseline,

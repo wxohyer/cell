@@ -1,4 +1,4 @@
-//! Retained private-debugger presentation. The Host owns all runtime leases.
+//! 保留式私有调试面板；所有运行租约归 Host 管理。
 pub use crate::debugger_inspection::{DebugInspectionModel, DebugValueRow};
 use crate::debugger_inspection::{bounded_text, grouped_value_nodes, valid_selection};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
@@ -40,6 +40,7 @@ pub enum DebuggerIntent {
     InspectLive,
     RevealSource,
 }
+/// Host 提供的个人断点列表、选择和操作能力的只读展示模型。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BreakpointListModel {
     pub summary: String,
@@ -51,6 +52,7 @@ pub struct BreakpointListModel {
     pub next: bool,
     pub can_retry: bool,
 }
+/// 调试面板所需运行目标、控制能力、断点和现场的完整只读投影。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebuggerModel {
     pub run: String,
@@ -66,6 +68,7 @@ pub struct DebuggerModel {
     pub can_toggle_cursor_breakpoint: bool,
     pub inspection: DebugInspectionModel,
 }
+/// 保留式调试模板及上次展示缓存，输出意图而不管理运行租约。
 pub struct DebuggerView {
     template: TemplateInstance,
     presented: std::cell::RefCell<Option<DebuggerModel>>,
@@ -104,8 +107,7 @@ impl DebuggerView {
             .into_iter()
             .any(|id| self.template.id(id) == Some(action.source));
         if intent.is_some() || local_selection_changed {
-            // A selection may already have changed locally. Even a rejected
-            // Host intent must restore the current authorized projection.
+            // 本地选择可能已变化；即使 Host 拒绝意图，也必须恢复当前授权投影。
             self.presented.borrow_mut().take();
         }
         intent
@@ -147,7 +149,7 @@ impl DebuggerView {
             {
                 return key.parse().ok().map(DebuggerIntent::SelectBreakpoint);
             }
-            // Clearing a widget selection is never a request to clear configuration.
+            // 清除控件选择不代表请求清除配置。
             return None;
         }
         if Some(action.source) == self.template.id("debug-target")
@@ -206,8 +208,7 @@ impl DebuggerView {
         if self.presented.borrow().as_ref() == Some(model) {
             return;
         }
-        // This cache is presentation only. Runtime authorization and source
-        // retirement remain the Host's responsibility before calling sync.
+        // 缓存仅用于展示；调用 sync 前仍由 Host 校验运行授权和来源退役。
         *self.presented.borrow_mut() = Some(model.clone());
         self.sync_inspection(ui, &model.inspection);
         let scene = ui.runtime_mut().scene_mut();
@@ -467,8 +468,7 @@ impl DebuggerView {
         }
     }
 }
-/// These keys and IDs identify view rows only. Keep local expansion/selection
-/// during Host value refresh, and avoid replacing identical retained roots.
+/// 这些键和 ID 仅标识视图行；Host 刷新值时保留本地展开与选择，避免替换相同的保留根。
 fn sync_value_tree(tree: &mut TreeView, mut roots: Vec<TreeNode>) {
     fn retain_state(next: &mut [TreeNode], previous: &[TreeNode]) -> bool {
         let mut changed = next.len() != previous.len();
@@ -492,7 +492,7 @@ fn sync_value_tree(tree: &mut TreeView, mut roots: Vec<TreeNode>) {
         tree.set_roots(roots);
     }
 }
-/// Text, nominal values and arbitrary object payloads never leak through Debug formatting.
+/// Debug 格式化不得泄露文本、名义类型值或任意对象载荷。
 pub fn redacted_value(value: Option<&blueprint::Value>) -> String {
     use blueprint::Value::*;
     match value {
@@ -710,7 +710,7 @@ mod inspection_tests {
                 .mesh_changed
         );
 
-        // EUI changes the local selection before the Host rejects the intent.
+        // EUI 在 Host 拒绝意图前已改变本地选择。
         let source = view.template.id("debug-target").unwrap();
         ui.runtime_mut()
             .scene_mut()

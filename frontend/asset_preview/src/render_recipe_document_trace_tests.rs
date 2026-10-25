@@ -310,8 +310,8 @@ include!("render_recipe_document_gpu_tests.rs");
 #[test]
 fn trace_feedback_message_changes_once_then_real_document_flush_is_idle() {
     let (mut ui, mut view, _port) = trace_document_fixture();
-    // CPU projection regression for the exact feedback reducer used by encode.
-    // Actual Core Complete/Paused/Cancelled encode cycles are covered by Metal.
+    // 验证 encode 实际使用的反馈归并器的 CPU 投影回归。
+    // 真实 Core Complete/Paused/Cancelled 编码循环由 Metal 用例覆盖。
     for message in ["光追 · 采样完成", "光追 · 已暂停", "光追已取消"] {
         view.set_feedback_message(message.into());
         assert!(view.feedback_pending());
@@ -376,7 +376,7 @@ fn two_mounted_recipe_documents_cannot_clear_another_assets_trace_request() {
         assert!(Arc::ptr_eq(port.trace_data.as_ref().unwrap(), &source_a));
         assert!(a.trace.qualified);
     }
-    // New B request first, old A hidden sync later: only the matching owner can clear.
+    // 先请求新 B，后同步隐藏旧 A：只有身份匹配的 owner 才能清除。
     port.author = b_port.author.clone();
     port.lease = b_port.lease;
     port.trace_data = Some(source_b.clone());
@@ -387,7 +387,7 @@ fn two_mounted_recipe_documents_cannot_clear_another_assets_trace_request() {
     assert_eq!(port.trace_wanted, Some(asset_b));
     assert!(Arc::ptr_eq(port.trace_data.as_ref().unwrap(), &source_b));
     assert!(b.trace.qualified);
-    // Clear B while it is still wanted, then request A: the reverse traversal is stable too.
+    // B 仍为 wanted 时清除，再请求 A；反向遍历也须稳定。
     b.sync(&mut ui_b, &mut port, asset_b, false);
     assert_eq!(port.trace_wanted, None);
     assert_eq!(port.trace_clears, cleared + 1);

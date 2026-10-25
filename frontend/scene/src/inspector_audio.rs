@@ -1,4 +1,4 @@
-//! Audio author controls. Complete candidates are temporary; the Host submits Project Commands.
+//! 声音作者控件：完整候选值仅为临时草稿，Project Command 由 Host 提交。
 use cell_3d::{asset::AssetRef, audio::*, document::SceneComponentKind};
 use db::{AssetId, AssetRevisionId};
 use eui::{
@@ -8,11 +8,13 @@ use eui::{
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Host 授权声音目录中的一个具名资源及可选精确版本，不携带音频字节。
 pub struct AudioClipOption {
     pub asset: AssetId,
     pub label: String,
     pub revision: Option<AssetRevisionId>,
 }
+/// 单组件声音面板的只读输入帧，携带配置、可编辑性、目录及试听/主监听器能力。
 pub struct AudioControlsFrame<'a> {
     pub kind: &'a SceneComponentKind,
     pub editable: bool,
@@ -44,7 +46,7 @@ pub enum AudioIntent {
     Overflow(AudioOverflow),
     Number(AudioField, f64),
 }
-/// Validate before replacing the previous legal Draft, including integer voice limits.
+/// 替换上次合法草稿前先校验完整配置，包括整数并发数限制。
 pub fn apply_intent(kind: &mut SceneComponentKind, intent: AudioIntent) -> Result<(), String> {
     let mut candidate = kind.clone();
     match &mut candidate {
@@ -93,6 +95,7 @@ const FIELDS: [(AudioField, &str); 7] = [
     (AudioField::FadeIn, "fade-in"),
     (AudioField::FadeOut, "fade-out"),
 ];
+/// 保留音源/监听器字段身份并投影参数，输出类型化意图，不负责播放或作者提交。
 pub struct AudioControls {
     root: WidgetId,
     source: WidgetId,

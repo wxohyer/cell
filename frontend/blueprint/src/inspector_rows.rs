@@ -1,5 +1,4 @@
-//! Retained, declarative Blueprint Inspector rows. Author edits still enter
-//! the one BlueprintViews revision-bound action queue.
+//! 保留式声明蓝图属性行；作者编辑仍进入 BlueprintViews 唯一的版本绑定动作队列。
 use blueprint_editor::inspector_schema::{Field, FieldEditorKind};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{
@@ -84,6 +83,7 @@ type Target = (
     blueprint_editor::NodeId,
 );
 
+/// 声明式蓝图属性行协调器，管理稳定控件、局部草稿及提交反馈；作者写入沿 BlueprintViews 队列。
 pub struct BlueprintInspectorRows {
     container: WidgetId,
     color_draft: Option<color::ColorDraft>,
@@ -212,8 +212,7 @@ impl BlueprintInspectorRows {
                 })
                 .collect::<Vec<_>>()
         });
-        // A changed declaration may retire the choice, but retains one disabled
-        // row so the original local candidate can still be explicitly cancelled.
+        // 声明变化可能使选项失效，但仍保留一条禁用行，允许明确取消原本地候选。
         if let Some(draft) = &self.error_mode_draft
             && !desired.contains(&draft.key)
         {
@@ -388,8 +387,7 @@ impl BlueprintInspectorRows {
                                     .as_any_mut()
                                     .downcast_mut::<eui::TextInput>()
                                     .unwrap();
-                                // Replaying even identical text resets cursor and selection.
-                                // Submitted text stays visible until its own receipt settles.
+                                // 即使重放相同文字也会重置光标与选区；已提交文字保持可见，直到自己的回执结束。
                                 if ((!focused && pending.is_none())
                                     || (submitted && pending.is_none()))
                                     && input.text() != value
@@ -429,13 +427,12 @@ impl BlueprintInspectorRows {
         Ok(())
     }
 
-    /// Cancel only the focused text buffer. A dispatched author command keeps its
-    /// pending presentation and receipt ownership in BlueprintViews / ProjectSession.
+    /// 只取消当前聚焦的文字缓冲；已分派作者命令的待处理展示和回执仍归 BlueprintViews / ProjectSession。
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) -> bool {
         self.cancel_focused_draft_inner(ui, views, true)
     }
 
-    /// Retire the local buffer without moving content focus or cancelling a sent Command.
+    /// 退役本地缓冲，但不转移内容焦点，也不取消已发送 Command。
     pub fn cancel_focused_draft_for_transition(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -451,8 +448,7 @@ impl BlueprintInspectorRows {
         move_focus: bool,
     ) -> bool {
         if self.cancel_error_mode_draft() {
-            // Escape/navigation cancellation must project the author value back
-            // into the retained row, just like its explicit Cancel button.
+            // Escape/导航取消须将作者值投影回保留行，与明确 Cancel 按钮行为一致。
             let _ = self.sync(ui, views);
             return true;
         }
@@ -526,7 +522,7 @@ impl BlueprintInspectorRows {
         true
     }
 
-    /// Restore the template blur policy after the cancelled focus transition.
+    /// 取消引起的焦点切换后恢复模板失焦策略。
     pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
         self.cancelled_blurs.retain(|id| {
             ui.runtime_mut()
@@ -546,7 +542,7 @@ impl BlueprintInspectorRows {
         });
     }
 
-    /// Focus alone is not an author Draft. Submitted/unknown commands retain their receipt.
+    /// 仅有焦点不算作者草稿；已提交/未知命令继续保留回执。
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
         if self.error_mode_has_unconfirmed_draft()
             || self.library_value_has_unconfirmed_draft(scene)
@@ -581,9 +577,8 @@ impl BlueprintInspectorRows {
             .unwrap_or(false)
     }
 
-    /// Read-only admission for a bounded semantic Inspector input. An existing
-    /// mode candidate may receive its own choice/confirm/cancel; changing the
-    /// selection (`target == None`) never implicitly discards any candidate.
+    /// 有界语义属性输入的只读接入检查。已有模式候选可接收自己的选择/确认/取消；
+    /// 改变选择（`target == None`）不能隐式丢弃任何候选。
     pub fn semantics_target_blocked_by_draft(
         &self,
         scene: &eui::UiScene,
@@ -654,8 +649,7 @@ impl BlueprintInspectorRows {
         if !self.current.contains(&key) {
             return false;
         }
-        // Local cancellation does not require a currently available author
-        // context. Admission still guards every actual mode confirmation.
+        // 取消本地草稿不要求当前作者上下文可用；实际模式确认仍须通过接入检查。
         if self.handle_error_mode_cancel(action, &key, views, ui) {
             return true;
         }
@@ -676,9 +670,8 @@ impl BlueprintInspectorRows {
             return self.handle_error_mode_action(action, &key, &snapshot, views, ui);
         }
         if self.error_mode_has_unconfirmed_draft() {
-            // Keep the original lease even for a late text event emitted before
-            // the mode Draft disabled the other controls. It may never bind its
-            // old buffer to a newer author revision after mode confirmation.
+            // 即使文字事件早于模式草稿禁用其它控件而迟到，也须保留原租约；
+            // 模式确认后不能把旧缓冲绑定到更新作者修订。
             if matches!(
                 (&action.kind, &action.value),
                 (UiActionKind::ValueChanged, UiActionValue::Text(_))
@@ -818,9 +811,8 @@ impl BlueprintInspectorRows {
             _ => return false,
         };
         let context = if action.kind == UiActionKind::Submitted {
-            // Validation or revision rejection must not silently rebase the same
-            // buffer on the next Enter/blur. Only acceptance or cancellation
-            // retires the revision captured by the first local text edit.
+            // 校验或版本拒绝后，下一次 Enter/失焦不能静默为同一缓冲更换基线；
+            // 只有接受或取消才退役首次本地文字编辑捕获的修订。
             *self
                 .draft_leases
                 .entry(key.clone())
@@ -857,7 +849,7 @@ impl BlueprintInspectorRows {
                     && let Some(row) = self.rows.row(&key)
                     && let Some(id) = row.id("blueprint-row-text")
                 {
-                    // Keep the current draft and focus; only show the validation result.
+                    // 保留当前草稿与焦点，只展示校验结果。
                     ui.runtime_mut()
                         .scene_mut()
                         .with_widget_mut_preserving_structure(id, |widget| {
@@ -1437,7 +1429,7 @@ mod tests {
             graph.node(node).unwrap().title,
             NodeTemplate::Boolean.title()
         );
-        // A second edit cannot overtake an unacknowledged author command.
+        // 第二次编辑不能越过尚未确认的作者命令。
         assert!(
             rows.handle_action(
                 &UiAction::new(enabled, UiActionKind::ValueChanged)

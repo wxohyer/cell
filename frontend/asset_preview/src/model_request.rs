@@ -1,5 +1,5 @@
-//! Disposable Model/Gaussian/Prefab/Effect preview interest and retry policy.
-//! The Host alone owns ProjectSession, authorization, tasks and GPU submission.
+//! 可丢弃的模型/Gaussian/Prefab/Effect 预览兴趣与重试策略。
+//! ProjectSession、授权、任务及 GPU 提交仅归 Host。
 use std::{sync::Arc, time::Duration};
 use web_time::Instant;
 
@@ -12,6 +12,7 @@ use crate::{model_data::ModelPreviewData, preview_read::PreviewReadError};
 const MAX_BUSY_RETRIES: u8 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 模型预览的项目、项目修订、资源精确版本和请求代际身份。
 pub struct ModelPreviewKey {
     pub project: ProjectId,
     pub project_revision: ProjectRevision,
@@ -20,6 +21,7 @@ pub struct ModelPreviewKey {
 }
 
 #[derive(Default)]
+/// 模型/Gaussian/Prefab/特效的可丢弃预览兴趣及有界 Busy 重试状态。
 pub struct ModelPreviewInterest {
     wanted: Option<AssetId>,
     key: Option<ModelPreviewKey>,

@@ -301,7 +301,7 @@ fn rejected_byte_budget_is_not_rebuilt_on_each_pan() {
             assert_eq!(font.text_layout_cache_stats(), before);
         }
     }
-    // A changed projection is reconsidered, and can use a cache again.
+    // 投影改变后重新评估，允许再次使用缓存。
     cache.byte_budget = 64 * 1024 * 1024;
     paint(&mut cache, &mut font, &document, 2, None, Vec2::ZERO, 1.);
     assert!(!cache.rejected);

@@ -80,6 +80,7 @@ pub enum UiInspectorDispatchResult {
     Rejected(String),
 }
 
+/// 已发送字段候选的展示记录，用原修订、值和诊断判断回执；不拥有项目请求。
 struct PendingField {
     revision: u64,
     value: String,
@@ -88,13 +89,14 @@ struct PendingField {
 }
 
 #[derive(Default)]
+/// 单字段的待处理或拒绝反馈，保留候选文字以便用户明确重新确认。
 struct FieldSubmission {
     pending: Option<PendingField>,
     rejected: Option<(String, String)>,
 }
 
-// 仅作可丢弃的展示缓存：比较完整作者身份、值和权限字段，
-// 不能把作者修订号单独作为完整展示键。
+/// 可丢弃的属性展示缓存：比较完整作者身份、值和权限字段，
+/// 不能把作者修订号单独作为完整展示键。
 struct InspectorPresentation {
     snapshot: Option<(
         (ProjectId, AssetId),

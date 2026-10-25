@@ -1,4 +1,4 @@
-//! Narrow Input adapter. Only this module interprets image-view pointer buttons and keys.
+//! 窄 Input 适配器；仅此模块解释图像视图的指针按钮和按键。
 
 use crate::image_view_state::ImageViewIntent;
 use eui::{
@@ -8,6 +8,7 @@ use eui::{
 use math::{Rect, Vec2};
 
 #[derive(Clone, Copy)]
+/// 图像输入适配器中的按压起点和拖动判定，尚不产生作品修改。
 struct Press {
     button: PointerButton,
     origin: Vec2,
@@ -15,6 +16,7 @@ struct Press {
 }
 
 #[derive(Default)]
+/// 将图像视图键鼠动作解释为设备无关导航意图，持有短期按压状态。
 pub struct ImageViewInput {
     press: Option<Press>,
     release_pending: bool,
@@ -126,7 +128,7 @@ impl ImageViewInput {
                 ctx.stop_propagation();
                 Some(intent)
             }
-            // EUI deliberately exposes printable keys as text, independently of platform keycodes.
+            // EUI 将可打印按键作为文本暴露，与平台键码解耦。
             UiEventKind::Text(text) if ctx.is_focused() => {
                 let intent = match text.text.as_str() {
                     "f" | "F" => ImageViewIntent::Fit,

@@ -1,4 +1,4 @@
-//! Read-only organization projection shared by paint and hit geometry.
+//! 绘制与命中几何共用的只读组织投影。
 use crate::blueprint_paint::BlueprintPaint;
 use blueprint_editor::{
     BlueprintConnection, BlueprintEditor, CollapsedGroup, ConnectionData, NodeId, PresentationId,
@@ -26,7 +26,7 @@ pub fn same_node_paint(
         && a.property == b.property
         && a.enabled == b.enabled
 }
-/// Author revisions and Arc replacement are not geometry invalidations.
+/// 作者修订或 Arc 替换不等于几何失效。
 pub fn same_geometry(a: &BlueprintEditor, b: &BlueprintEditor) -> bool {
     a.nodes.len() == b.nodes.len()
         && a.nodes
@@ -54,8 +54,7 @@ pub fn same_geometry(a: &BlueprintEditor, b: &BlueprintEditor) -> bool {
         })
 }
 
-/// Resolve a presentation container to its existing logical NodeIDs. Empty,
-/// duplicate or dangling members must never become an implicit whole-graph scope.
+/// 将展示容器解析为已有逻辑 NodeId；空、重复或悬空成员不能隐式扩大为整图作用域。
 pub fn group_members(document: &BlueprintEditor, id: PresentationId) -> Option<Vec<NodeId>> {
     let group = document.presentation.groups.get(&id)?;
     if group.members.is_empty() || group.members.len() > document.nodes.len() {
@@ -154,7 +153,7 @@ pub fn organization_active(document: &BlueprintEditor) -> bool {
         || !document.presentation.comments.is_empty()
 }
 
-/// Explicit exposures and actual crossings share the same stable logical Pin identity.
+/// 显式接口和真实跨边界连接共用稳定逻辑 Pin 身份。
 pub fn group_pins(
     document: &BlueprintEditor,
     group: &CollapsedGroup,
@@ -214,7 +213,7 @@ pub fn group_socket(
     ))
 }
 
-/// Two view-only boundary nodes are always present, including a zero-Pin output.
+/// 始终保留两个仅展示边界节点，包括无 Pin 的输出节点。
 pub fn interface_rect(
     document: &BlueprintEditor,
     group: &CollapsedGroup,
@@ -264,7 +263,7 @@ pub fn interface_socket(
     ))
 }
 
-/// Parent-card sockets resolve to real Pins and use the existing Connect Command.
+/// 父卡片 socket 解析为真实 Pin，并沿用已有 Connect Command。
 pub fn projected_pin(
     document: &BlueprintEditor,
     scope: Option<PresentationId>,
@@ -317,7 +316,7 @@ pub fn edge_inside_scope(
     })
 }
 
-/// Group sockets are stable display projections of real boundary Pins, never new Pins.
+/// 组 socket 是真实边界 Pin 的稳定显示投影，不是新增 Pin。
 pub fn wire_endpoints(
     document: &BlueprintEditor,
     scope: Option<PresentationId>,
@@ -355,7 +354,7 @@ pub fn wire_endpoints_with_positions(
     )
 }
 
-/// View-only geometry overrides keep boundary sockets attached during a size Draft.
+/// 仅用于视图的几何覆盖在尺寸草稿期间保持边界 socket 随动。
 pub fn wire_endpoints_with_geometry(
     document: &BlueprintEditor,
     scope: Option<PresentationId>,
@@ -423,7 +422,7 @@ pub fn wire_endpoints_with_geometry(
     ))
 }
 
-/// Ordinary wires use the existing curve; authored points use the same curved segments.
+/// 普通连线沿用既有曲线；作者 route point 使用相同曲线段。
 pub fn route_points(
     start: Vec2,
     end: Vec2,
@@ -448,7 +447,7 @@ pub fn route_points(
     }
     result
 }
-/// Named tunnels draw two labeled sockets; the real graph retains its direct edge.
+/// 命名通道绘制两个带标签 socket，真实图仍保留直接边。
 pub fn wire_paths(
     start: Vec2,
     end: Vec2,
@@ -472,7 +471,7 @@ pub fn distance_to_segment(point: Vec2, a: Vec2, b: Vec2) -> f32 {
     point.distance(a + delta * t)
 }
 
-/// Insert where the sampled curve passes the click, preserving authored point order.
+/// 在采样曲线经过点击的位置插入，保留作者点顺序。
 pub fn insert_route_point(route: &WireRoute, start: Vec2, end: Vec2, point: Vec2) -> Vec<[f32; 2]> {
     let mut anchors = vec![start];
     anchors.extend(route.points.iter().map(|p| Vec2::new(p[0], p[1])));

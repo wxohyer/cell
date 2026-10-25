@@ -1,4 +1,4 @@
-//! DDS two-dimensional base-mip reader, including legacy and DX10 headers.
+//! DDS 二维基础 mip 读取器，支持旧版和 DX10 头部。
 
 use super::block::{BlockFormat, decode_blocks, encoded_len};
 use super::{DecodedImage, checked_rgba_len};

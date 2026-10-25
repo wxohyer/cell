@@ -1,4 +1,4 @@
-//! Disposable material studio on the window's shared GPU. No project or storage writes.
+//! 窗口共享 GPU 上的可丢弃材质展示台，不写项目或存储。
 pub mod geometry;
 use crate::asset_thumbnail::sphere;
 use crate::material_data::{MaterialPreviewInput, MaterialPreviewSource, MaterialTextureView};
@@ -30,6 +30,7 @@ pub enum PreviewShape {
     Model,
 }
 
+/// 共享 GPU 上的材质展示台，保留轨道相机、几何缓存和精确显示来源。
 pub struct MaterialPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
@@ -60,6 +61,7 @@ impl Default for MaterialPreview {
         }
     }
 }
+/// 材质展示台的设备、渲染器及已准备/已提交材质槽状态。
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
@@ -68,6 +70,7 @@ struct PreviewGpu {
     committed: Option<CommittedMaterial>,
     needs_resource_update: bool,
 }
+/// 展示台完整准备阶段的来源、租约、几何和私有材质数据。
 struct Prepared {
     source: MaterialPreviewSource,
     lease: Option<MaterialPreviewLease>,
@@ -80,6 +83,7 @@ struct Prepared {
     display_material: MaterialAsset,
     geometry: Arc<StudioGeometry>,
 }
+/// 渲染器实际提交的材质 owner/slot 与来源，供后续同几何局部更新。
 struct CommittedMaterial {
     owner: PreparedMaterialOwner,
     slot: PreparedMaterialSlot,
@@ -143,14 +147,14 @@ impl MaterialPreview {
     ) -> Result<(), String> {
         let result = self.encode_inner(frame, image, bounds, material, model, None);
         if result.is_err() {
-            // A retained old render must never impersonate a newly selected/failed resource.
+            // 保留的旧画面不能冒充新选择或读取失败的资源。
             frame.images.unregister(image);
             self.gpu = None;
         }
         result
     }
-    /// Explicit source plus the Host's live view lease. Author private views cannot enter
-    /// through the Saved encode wrapper when a qualified author overlay is active.
+    /// 显式来源与 Host 的当前视图租约。已启用合格作者 overlay 时，
+    /// 作者私有视图不能通过 Saved 编码包装入口混入。
     pub fn encode_source(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -340,8 +344,8 @@ impl MaterialPreview {
                     )
                     .map_err(|e| e.to_string())?;
             } else {
-                // New source/geometry first establishes the renderer's opaque slot.
-                // Only subsequent same-owner material changes use the narrow path.
+                // 新来源/几何先建立渲染器的不透明槽位；
+                // 只有后续同 owner 材质修改才走局部更新路径。
                 let mut projection = studio.geometry.projection.clone();
                 for draw in &mut projection.draws {
                     if draw.material.is_some_and(|reference| {
@@ -383,8 +387,8 @@ impl MaterialPreview {
         if !preparation.ready {
             return Ok(());
         }
-        // Every successful full/material commit expires the prior opaque tokens.
-        // Refresh only from the renderer's actually committed requested source.
+        // 每次成功的完整/材质提交都会使旧不透明令牌失效；
+        // 只能从渲染器实际提交的目标来源取得新令牌。
         let prepared = gpu.prepared.as_ref().ok_or("材质准备状态缺失")?;
         let owner = gpu
             .renderer
@@ -432,8 +436,8 @@ impl MaterialPreview {
                 .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
                 .map_err(|e| e.to_string())?,
         };
-        // Neutral opaque studio background. The floor is actual depth-writing model geometry;
-        // lighting is the renderer's fixed two-light profile, not an author Scene or IBL.
+        // 中性不透明展示台背景；地面是真实写入深度的模型几何。
+        // 灯光使用渲染器固定双光源配置，不是作者 Scene 或 IBL。
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
@@ -515,12 +519,13 @@ pub(crate) fn validate_sources(
     Ok(())
 }
 
+/// 展示台主体、地面、中性材质及 Host 私有材质槽的共享几何集合。
 struct StudioGeometry {
     geometry: geometry::PreviewGeometry,
     floor: Option<geometry::PreviewGeometry>,
     neutral: Versioned<MaterialAsset>,
-    // Host-private renderer slot. It never resolves through Project/Catalog and
-    // never claims to be the saved root; immutable GPU uniforms use PhysicalKey.
+    // Host 私有渲染槽，不通过 Project/Catalog 解析，
+    // 也不冒充已保存根；不可变 GPU uniform 使用 PhysicalKey。
     subject_material: ResourceVersion,
     model_owner: Arc<ModelAsset>,
     projection: ModelProjection,
@@ -605,7 +610,7 @@ impl StudioGeometry {
             },
         };
         let floor = if ground {
-            // A fresh local identifier avoids collisions with user supplied node/primitive IDs.
+            // 生成新的局部标识，避免与用户提供的节点/图元 ID 冲突。
             let prefix = studio_floor_prefix(&geometry.model.document);
             let mut floor = geometry::floor(bounds, &prefix)?;
             floor.model.version = geometry.model.version;
@@ -648,6 +653,7 @@ impl StudioGeometry {
         })
     }
 }
+/// 借用材质、模型快照与展示台几何的只读渲染资源源。
 struct StudioSource<'a> {
     material: MaterialTextureView,
     model_snapshot: Option<&'a AssetResourceSnapshot>,
@@ -677,6 +683,7 @@ impl<'a> StudioSource<'a> {
     }
 }
 #[derive(Default)]
+/// 复用展示台几何、模型身份和私有材质元数据，避免连续编辑重复准备。
 struct StudioCache {
     geometry: Option<Arc<StudioGeometry>>,
     model_key: Option<(db::ProjectId, ResourceVersion, Arc<ModelAsset>)>,
@@ -834,8 +841,8 @@ impl StudioCache {
         })
     }
 }
-/// A separate render-only slot, not a modified author root or a synthetic FULL
-/// snapshot. Advanced groups and project texture bindings remain on the anchor.
+/// 独立的仅渲染槽，不是被修改的作者根或伪造 FULL 快照。
+/// 高级参数组与项目纹理绑定仍完整保留在 anchor 上。
 fn author_parameter_display(author: &MaterialAsset) -> Result<MaterialAsset, String> {
     let parameters = author
         .model

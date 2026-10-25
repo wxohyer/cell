@@ -1,5 +1,4 @@
-//! Current author factories for presentation-only tests. Even isolated view tests
-//! name a graph owned by a validated definition, using its complete current identity.
+//! 仅供展示测试使用的当前作者工厂；即使独立视图测试也使用经校验 Definition 持有的图及其完整当前身份。
 use blueprint_editor::{BlueprintDefinition, BlueprintEditor, GraphDefinition, GraphTarget};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 

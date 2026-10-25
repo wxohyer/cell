@@ -1,4 +1,4 @@
-//! Read-only image and generic-asset document. The host owns authorized bytes and tabs.
+//! 只读图像与通用资源文档；Host 持有已授权字节和标签页生命周期。
 use db::AssetId;
 use eui::{DeclarativeUi, UiAction, UiActionKind, Widget, WidgetId, WidgetRef};
 use eui_components::{EditToolbar, ViewportTools};
@@ -9,6 +9,7 @@ use crate::{
     project_port::PreviewProjectPort,
 };
 
+/// 通用资源文档外壳，协调图像画布、工具栏命令及 Host 提供的只读像素。
 pub struct AssetDocument {
     pub canvas: WidgetId,
     pub toolbar: WidgetId,
@@ -164,6 +165,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
+    /// 通用图像文档测试 Host，提供可控像素与读取错误。
     struct Port {
         image: Option<crate::image_decode::ImagePreview>,
         error: Option<String>,

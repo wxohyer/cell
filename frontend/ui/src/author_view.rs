@@ -34,6 +34,7 @@ use ui_editor::{
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
+/// 已确认的 UI 编辑或导航请求；由 Host 路由，枚举本身不执行作品写入。
 pub enum UiAuthorAction {
     SetPlotCurve {
         revision: u64,
@@ -111,6 +112,7 @@ pub enum UiAuthorAction {
     EnsureEventHandler(UiEventHandlerIntent),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 文档导航表面，与 Design/Preview 交互模式独立。
 pub enum UiAuthorSurface {
     #[default]
     Layout,
@@ -129,6 +131,7 @@ pub enum UiEventHandlerAction {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 冻结事件操作的项目、资产、目标与版本，供 Host 校验后导航或执行正式命令。
 pub struct UiEventHandlerIntent {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
@@ -141,6 +144,7 @@ pub struct UiEventHandlerIntent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 属性面板中的事件能力投影，包含现有处理器、复用候选及运行支持状态。
 pub struct UiBehaviorEvent {
     pub has_handler: bool,
     pub shared_source: bool,
@@ -156,6 +160,7 @@ pub struct UiBehaviorEvent {
     pub inputs: cell_semantics::SemanticValue,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 布局设计与交互预览的切换状态，不改变作品内容。
 pub enum UiAuthorMode {
     Design,
     Preview,
@@ -175,12 +180,14 @@ pub enum UiCanvasSizeMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 供宿主标题栏读取的保存能力与画布尺寸展示快照。
 pub struct UiAuthorToolbarState {
     pub save_enabled: bool,
     pub canvas_size_label: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 宿主为当前输入批次提供的快捷动作，避免多个作者表面重复处理同一输入。
 pub struct UiAuthorInputActions {
     /// 应用依据实际获得焦点的作者表面，仅路由一次作者命令。
     pub author_shortcuts_managed: bool,
@@ -246,6 +253,8 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
     #[cfg(not(test))]
     false
 }
+/// 同文档作者视图共享的展示状态：只读来源、选择、草稿、预览与待交给 Host 的动作。
+/// 来源副本仅用于投影；作品接受、修订和历史仍由 ProjectSession 管理。
 pub(super) struct State {
     plot_draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
     plot_catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
@@ -292,6 +301,7 @@ pub(super) struct State {
 }
 
 #[derive(Clone)]
+/// 属性面板的只读选择快照；同时携带字段、事件、可编辑状态和诊断。
 pub struct UiInspectorSnapshot {
     pub root: UiNodeId,
     pub revision: u64,
@@ -307,6 +317,7 @@ pub struct UiInspectorSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 编辑开始时冻结的选择、作者修订及几何基线；提交时不能换成另一选择的租约。
 pub struct UiInspectorLease {
     pub revision: u64,
     pub selected: UiNodeId,
@@ -1679,6 +1690,7 @@ enum Kind {
     Canvas,
     Inspector,
 }
+/// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
 struct Drag {
     node: UiNodeId,
     revision: u64,
@@ -1697,6 +1709,7 @@ struct Drag {
     group_current: Vec<(UiNodeId, StoredSlot)>,
     selection: Vec<UiNodeId>,
 }
+/// 挂载到 EUI 的单个作者视图控件；共享文档展示状态，独立持有局部输入与绘制缓存。
 struct AuthorView {
     id: WidgetId,
     bounds: Rect,

@@ -1,5 +1,5 @@
-//! Best-effort derived thumbnail bytes, never part of ProjectSession author state.
-//! A read is accepted only after the caller supplies the current authorized Catalog.
+//! 尽力缓存派生缩略图字节，不属于 ProjectSession 作者状态。
+//! 调用方提供当前已授权 Catalog 后才接受读取结果。
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -26,12 +26,14 @@ const MAX_DEPENDENCIES: usize = 256;
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 派生缩略图缓存的项目、资产修订及生成 profile 身份。
 pub struct ThumbnailIdentity {
     pub project: ProjectId,
     pub asset: AssetId,
     pub revision: AssetRevisionId,
     pub profile: u32,
 }
+/// 缓存命中的像素及精确依赖清单，仍须调用方复核当前资格。
 pub struct ThumbnailCacheHit {
     pub raster: ImageRaster,
     pub dependencies: BTreeMap<AssetId, ResourceVersion>,
@@ -48,6 +50,7 @@ impl From<&ThumbnailRequestKey> for ThumbnailIdentity {
 }
 
 #[derive(Clone, Copy)]
+/// 缩略图派生磁盘缓存的字节与条目上限，不扩大作者资源预算。
 pub struct CacheLimits {
     pub max_bytes: u64,
     pub max_entries: usize,
@@ -65,6 +68,7 @@ impl CacheLimits {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 派生缩略图索引 wire 数据，记录格式、身份和对象位置。
 struct Index {
     schema_id: String,
     version: u32,
@@ -78,6 +82,7 @@ struct Index {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 派生缩略图像素对象头，记录格式、尺寸、内容键和像素 hash。
 struct ObjectHeader {
     schema_id: String,
     version: u32,
@@ -135,8 +140,8 @@ fn validated_raster(width: u32, height: u32, bytes: Vec<u8>) -> Option<ImageRast
         })
 }
 
-/// Warm hit reads a small index and one derived image, not model/texture payloads.
-/// Catalog identity and every floating dependency head are checked before returning pixels.
+/// 热命中只读小索引及一张派生图，不读模型/纹理载荷。
+/// 返回像素前校验 Catalog 身份与所有浮动依赖 head。
 pub async fn load<S: AsyncStorage + ?Sized>(
     store: &S,
     identity: ThumbnailIdentity,
@@ -239,8 +244,8 @@ pub async fn load<S: AsyncStorage + ?Sized>(
     )
 }
 
-/// Writes the object before publishing its index. A crash between the two leaves only
-/// an orphan derived object, never a valid index pointing at partial pixels.
+/// 先写对象再发布索引；两步之间崩溃只留下孤立派生对象，
+/// 不会产生指向不完整像素的有效索引。
 pub async fn save<S: AsyncStorage + ?Sized>(
     store: &S,
     identity: ThumbnailIdentity,
@@ -316,8 +321,7 @@ async fn prune<S: AsyncStorage + ?Sized>(
         Err(error) => return Err(error),
     };
     entries.sort_by(|a, b| a.path.path().cmp(b.path.path()));
-    // Reserve five percent for indices; both collections stay bounded even if
-    // an object was evicted while its small lookup index remained.
+    // 为索引预留 5%；即使对象淘汰而小索引仍在，两个集合也保持有界。
     let mut bytes: u64 = entries.iter().map(|e| e.len).sum();
     let object_budget = limits.max_bytes.saturating_mul(95) / 100;
     let mut count = entries.len();

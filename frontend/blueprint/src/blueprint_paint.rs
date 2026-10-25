@@ -1,8 +1,5 @@
-//! CellEditor Blueprint painting aligned with the established Blueprint application.
-//! Coordinate adapters keep view-local camera and transient gestures out of the model.
-//!
-//! Node geometry and data-type visuals live here so the editor model remains
-//! renderer-independent and another theme can replace this layer later.
+//! 与现有蓝图应用一致的 CellEditor 蓝图绘制。坐标适配将视图局部相机和临时手势隔离在模型之外。
+//! 节点几何与数据类型视觉归此层，使编辑模型独立于渲染器，并允许未来替换主题绘制。
 
 use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
@@ -19,7 +16,7 @@ const WIRE_FEATHER_WIDTH: f32 = 2.75;
 const WIRE_FEATHER_ALPHA_SCALE: f32 = 0.42;
 const WIRE_RING_WIDTH: f32 = 2.0;
 
-/// Distance-based shape and visible-neck feedback for drag and release animation.
+/// 基于距离的形状融合及拖动/释放动画可见连接颈反馈。
 pub(crate) struct WireFusion {
     pub cursor_radius: f32,
     pub target_radius: f32,
@@ -35,15 +32,14 @@ impl WireFusion {
         let grow = t * t * (3. - 2. * t);
         let cursor_radius = 5.5 * scale;
         let base_radius = 5.5 * scale;
-        // Attraction growth retreats as the cursor reaches the original Pin.
+        // 光标靠近原 Pin 时吸附增量逐渐收回。
         let separation = (distance / (base_radius * 2.).max(0.001)).clamp(0., 1.);
         let target_radius = base_radius * (1. + 0.2 * grow * separation);
-        // Smooth-min adds k/4 at coincident centers: k must collapse with distance.
+        // 中心重合时 smooth-min 会增加 k/4，故 k 必须随距离归零。
         let softness = ((40. + 8. * strength) * scale)
             .min(distance * 1.4)
             .clamp(0.1, 48.);
-        // The visible-neck threshold controls highlight intensity. Release eligibility
-        // uses the compatible sensing range and completes fusion through animation.
+        // 可见连接颈阈值控制高亮强度；释放资格使用兼容感应范围，并通过动画完成融合。
         let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
         Self {
             cursor_radius,
@@ -55,12 +51,11 @@ impl WireFusion {
     }
 }
 
+/// 节点、Pin、连线和文字绘制的函数入口，不持有作品或运行状态。
 pub struct BlueprintPaint;
 
 impl BlueprintPaint {
-    /// The on-node property presentation and its hit target share this geometry.
-    /// Keeping it here prevents the canvas from accepting edits outside the value
-    /// that it actually draws.
+    /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
     pub(super) fn draw_value_label(
         renderer: &mut Renderer,
         node: &BlueprintNode,
@@ -142,8 +137,7 @@ impl BlueprintPaint {
         Self::wire_points_at_scale(start, end, 1.)
     }
 
-    /// Endpoints are screen positions; the minimum handle length is in canvas units.
-    /// Scaling all four Bezier points equally preserves the curve under camera zoom.
+    /// 端点为屏幕坐标，最小控制柄长度为画布单位；四个贝塞尔点同比缩放可保持相机缩放时曲线形状。
     pub fn wire_points_at_scale(start: Vec2, end: Vec2, scale: f32) -> Vec<Vec2> {
         let distance = (end.x - start.x).abs().max(90. * scale) * 0.52;
         sample_wire_curve(
@@ -263,7 +257,7 @@ impl BlueprintPaint {
         }
     }
 
-    /// Only distance deforms the cursor/target union; no periodic target halo.
+    /// 只用距离改变光标与目标的联合形状，不显示周期性目标光环。
     pub fn draw_wire_fusion_overlay(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
@@ -367,11 +361,8 @@ impl BlueprintPaint {
         );
     }
 
-    /// Repaint one Pin without changing the caller's node z-order.
-    ///
-    /// Surfaces use this for dynamic wire feedback after checking whether a
-    /// later node body already covers the Pin. A whole-node overlay would make
-    /// a lower node's endpoints leak through a node drawn above it.
+    /// 重绘单个 Pin 时保留调用方节点层次顺序；表面先检查后续节点主体是否覆盖，再作动态连线反馈。
+    /// 若覆盖整节点，会使下层节点端点穿透上方节点。
     pub fn draw_pin_with_pin_state(
         renderer: &mut Renderer<'_>,
         connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
@@ -396,9 +387,7 @@ impl BlueprintPaint {
         );
     }
 
-    /// Returns the painted Pin footprint, including a conservative stroke
-    /// margin. It is intentionally wider than the hit target so a later node
-    /// can occlude the full visible endpoint.
+    /// 返回已绘制 Pin 的覆盖范围，含保守描边留边；有意宽于命中区，使后续节点能遮住完整可见端点。
     pub fn pin_screen_bounds(
         node: &BlueprintNode,
         position: Vec2,
@@ -432,8 +421,7 @@ impl BlueprintPaint {
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
-        // Include the largest shadow (15 blur + 1 spread + 5 offset) and protruding pins.
-        // Dynamic painting and retained painting must agree at the viewport boundary.
+        // 包含最大阴影（15 模糊 + 1 扩散 + 5 偏移）及突出 Pin；动态和保留绘制在视口边界须一致。
         let margin = 24. * scale + 1.;
         if rect.max.x + margin < viewport.min.x
             || rect.max.y + margin < viewport.min.y
@@ -485,7 +473,7 @@ impl BlueprintPaint {
             Some(template_color(node.template, node.enabled)),
             None,
         );
-        // Flatten the header's bottom corners while preserving the top radius.
+        // 保留标题顶部圆角，将底部圆角展平。
         renderer.draw_rect(
             Rect::from_min_max(
                 Vec2::new(header.min.x, header.max.y - 8.0 * scale),
@@ -632,8 +620,7 @@ impl BlueprintPaint {
         if pin.data_type == PinType::Flow {
             draw_flow_pin(renderer, center, scale, color, connected);
         } else {
-            // A rounded square with half-size radius is the same circle,
-            // evaluated analytically instead of streaming 32 polygon segments.
+            // 圆角半径为半边长的方形等于圆；使用解析计算，不逐段生成 32 边形。
             renderer.draw_rounded_rect(
                 Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
                 radius,
@@ -678,11 +665,8 @@ impl BlueprintPaint {
     }
 }
 
-/// Rasterize canvas text at a small set of power-of-two LODs, then transform
-/// its geometry to the exact canvas scale. Continuous pinch values otherwise
-/// create a new glyph size for every frame and make the shared atlas grow
-/// without bound; editing an inline value forces dynamic repaints and exposes
-/// that growth as a process-ending memory spike.
+/// 画布文字只按少量二次幂 LOD 光栅化，再将几何变换到精确画布比例。
+/// 连续捏合若每帧创建新字号会使共享图集无界增长；行内值编辑的动态重绘会将其放大为进程级内存峰值。
 fn draw_zoomed_text(
     renderer: &mut Renderer<'_>,
     origin: Vec2,
@@ -733,11 +717,8 @@ fn sample_wire_curve(start: Vec2, c1: Vec2, c2: Vec2, end: Vec2) -> Vec<Vec2> {
     points
 }
 
-/// Draws an execution port as a compact capsule with a directional chevron.
-///
-/// The outline/solid connection states preserve the familiar Blueprint
-/// convention, while the rounded capsule gives execution flow a distinct Cell
-/// silhouette without relying on a large triangular play-button.
+/// 执行端口绘制为带方向折线的紧凑胶囊；轮廓/实心连接态沿用蓝图惯例，
+/// 圆角胶囊形成独特执行流形状，无需大型三角播放图标。
 fn draw_flow_pin(
     renderer: &mut Renderer<'_>,
     center: Vec2,
@@ -871,8 +852,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
     }
 }
 
-/// Uses the same GPU grid renderer and shader as the established Blueprint app.
-/// Each editor document owns a target so split views never overwrite one another.
+/// 复用现有蓝图应用的 GPU 网格渲染器与 shader；每个文档独立持有目标，分屏互不覆盖。
 pub struct BlueprintGrid {
     pub image: cell_graphics::paint_image::ExternalImageId,
     device: Option<std::sync::Arc<wgpu::Device>>,
@@ -938,9 +918,7 @@ impl BlueprintGrid {
         let width = (size.x * frame.scale_factor).ceil().max(1.) as u32;
         let height = (size.y * frame.scale_factor).ceil().max(1.) as u32;
         use render::ui::external_image::ExternalImageEncoding;
-        // Match the final host's blend space in both cached and dynamic paths.
-        // Opaque Unorm layers contain display-encoded pixels and must be tagged;
-        // an sRGB attachment already decodes automatically when sampled.
+        // 缓存与动态路径使用同一 Host 混合空间；不透明 Unorm 层含显示编码像素，须标记来源，sRGB 附件采样时已自动解码。
         let encoding = if format.is_srgb() {
             ExternalImageEncoding::LinearPremultiplied
         } else {
@@ -972,8 +950,7 @@ impl BlueprintGrid {
             .with_device_scale_factor(frame.scale_factor),
         );
         if let Some(mesh) = mesh {
-            // One opaque target preserves grid→wires→nodes paint order and avoids
-            // an extra alpha-composited layer or a second viewport-sized texture.
+            // 单个不透明目标保留网格→连线→节点顺序，避免额外 Alpha 合成层或第二张视口尺寸纹理。
             mesh.encode_to_view_with_grid(
                 frame.encoder,
                 target.view(),
@@ -1135,7 +1112,7 @@ mod tests {
             let shape = WireFusion::at(0., scale);
             assert_eq!(shape.cursor_radius, 5.5 * scale);
             assert_eq!(shape.target_radius, 5.5 * scale);
-            // For coincident equal discs the GPU field radius is r + k/4.
+            // 相同圆盘中心重合时，GPU 场半径为 r + k/4。
             let actual_radius = shape.target_radius + shape.softness * 0.25;
             assert!((actual_radius - 5.5 * scale).abs() < 0.03);
             assert!(shape.connected);

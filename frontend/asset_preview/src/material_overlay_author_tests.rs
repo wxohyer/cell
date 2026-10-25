@@ -1,4 +1,4 @@
-//! Proofs come from the formal factory backed by real ProjectResourceSession authority.
+//! 测试 proof 来自真实 ProjectResourceSession 权威支持的正式工厂。
 use super::*;
 use crate::material_data::{MaterialPreviewInput, MaterialPreviewSource};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -13,7 +13,7 @@ use scene_editor::{
 use std::{cell::RefCell, collections::BTreeMap};
 type Error = ProjectSessionPortError;
 type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
-/// Keep one real authority; no RefCell guard survives an asynchronous read.
+/// 测试中保留一份真实权威；RefCell guard 不跨异步读取存活。
 struct AuthorityCell(RefCell<Option<Authority>>);
 impl AuthorityCell {
     fn new(core: Authority) -> Self {
@@ -32,6 +32,7 @@ impl AuthorityCell {
         }
     }
 }
+/// 测试中暂取真实项目权威的作用域守卫，释放时归还原槽位。
 struct AuthorityLease<'a> {
     slot: &'a RefCell<Option<Authority>>,
     core: Option<Authority>,
@@ -51,6 +52,7 @@ impl Drop for AuthorityLease<'_> {
         );
     }
 }
+/// 材质资格测试的真实项目读取端口，保留授权、目录和精确资源头。
 pub(crate) struct Port {
     authority: AuthorityCell,
     principal: PrincipalContext,
@@ -631,7 +633,7 @@ fn sealed_author_qualification_uses_complete_owner_key_and_real_reference_mappin
     let mut stale = proof.key().clone();
     stale.closure_fingerprint = BlobId::for_bytes(b"old closure");
     assert!(qualified.overlay_author(&candidate, &stale).is_err());
-    let clone = Arc::new(proof.as_ref().clone()); // Same resources Arc and key, different WHOLE proof owner.
+    let clone = Arc::new(proof.as_ref().clone()); // resources Arc 和键相同，但完整 proof owner 不同。
     assert!(Arc::ptr_eq(clone.resources(), proof.resources()));
     assert!(
         overlay

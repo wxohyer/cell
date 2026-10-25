@@ -1,4 +1,4 @@
-//! Bounded widget projection and typed Draft edits, without Project writes.
+//! 有界控件投影与类型化 Draft 编辑，不执行 Project 写入。
 use super::*;
 use scene_editor::MaterialTextureBindingEdit;
 
@@ -101,7 +101,7 @@ pub(super) fn control_names() -> Vec<String> {
     names
 }
 fn form() -> String {
-    // Same base controls and f64 input behavior; one final Apply covers all fields.
+    // 复用基础控件和 f64 输入行为；最终一次 Apply 覆盖全部字段。
     let mut out = FORM
         .split("<Label text=\"颜色为线性数值")
         .next()
@@ -221,8 +221,7 @@ pub(super) fn validate(edit: &MaterialDefinitionEdit) -> Result<(), ()> {
     for (index, binding) in edit.textures.iter().enumerate() {
         material.textures.push(TextureBinding {
             id: binding.existing_id.clone().unwrap_or_else(|| {
-                // These transient validation identities never enter commands.
-                // Avoid collision with any legitimate source-assigned LocalId.
+                // 这些临时校验身份不进入命令，须避免与合法来源分配的 LocalId 冲突。
                 (0..=7)
                     .map(|suffix| {
                         LocalId::new(format!("draft-{index}-{suffix}"))
@@ -684,8 +683,8 @@ pub(super) fn sync_widgets(
     has_draft: bool,
     segment: Option<&str>,
 ) {
-    // One scoped tree visit. Looking up every control from the whole Workbench
-    // multiplies the cost of the full advanced form by all mounted editor trees.
+    // 只遍历一次限定子树。若逐控件从整个 Workbench 查找，
+    // 完整高级表单成本会被所有已挂载编辑器树放大。
     let keys: BTreeMap<_, _> = ids.iter().map(|(key, id)| (*id, key.as_str())).collect();
     fn visit(
         widget: &mut dyn eui::Widget,

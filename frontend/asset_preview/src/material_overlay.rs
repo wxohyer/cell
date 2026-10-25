@@ -1,4 +1,4 @@
-//! Qualified, disposable Material projections. Saved snapshots remain immutable.
+//! 经过资格校验的可丢弃材质投影；Saved 快照保持不可变。
 use crate::material_data::MaterialPreviewSource;
 use crate::material_inspector::MaterialAuthorVersion;
 use cell_3d::{asset::*, projection::ResourceVersion};
@@ -13,6 +13,7 @@ mod draft;
 pub use draft::{MaterialDefinitionPreviewCandidate, QualifiedMaterialDraft};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 材质预览的会话/视图代际租约，用于退休旧来源与旧候选。
 pub struct MaterialPreviewLease {
     pub session_generation: u64,
     pub view_generation: u64,
@@ -27,6 +28,7 @@ pub enum MaterialPreviewSourceKind {
     Unavailable,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 基础参数预览候选，区分作者、草稿和已提交状态并保留来源代际。
 pub struct MaterialPreviewCandidate {
     pub version: MaterialAuthorVersion,
     pub saved_revision: Option<AssetRevisionId>,
@@ -35,6 +37,7 @@ pub struct MaterialPreviewCandidate {
     pub parameters: PbrBaseParameters,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 材质显示来源的资格、版本、候选代际和不可用原因，区别于 GPU 完成状态。
 pub struct MaterialPreviewSourceStatus {
     pub kind: MaterialPreviewSourceKind,
     pub eligible: bool,
@@ -43,6 +46,7 @@ pub struct MaterialPreviewSourceStatus {
     pub reason: Option<String>,
 }
 #[derive(Debug)]
+/// 基础材质投影的内部资格，保持原作者身份、租约、元数据及完整依赖 owner。
 struct Qualification {
     version: MaterialAuthorVersion,
     base_root: ResourceVersion,
@@ -52,18 +56,20 @@ struct Qualification {
         AuthorMaterialSourceKey,
         Weak<AuthorMaterialResourceSnapshot>,
     )>,
-    // One decoded, bounded metadata object. No JSON body, texels or snapshot clone.
+    // 一份已解码的有界元数据，不保留 JSON 正文、纹理像素或快照副本。
     material: Arc<MaterialAsset>,
     base_material: Arc<MaterialAsset>,
-    // Owner identity qualifies the entire immutable dependency closure, not
-    // just its root descriptor. A detached clone requires fresh qualification.
+    // owner 身份覆盖完整不可变依赖闭包，而非只有根描述符；
+    // 脱离原 owner 的副本必须重新取得资格。
     base_owner: Weak<AssetResourceSnapshot>,
 }
 #[derive(Clone, Debug)]
+/// 可共享的正式作者材质资格包装，提供临时 overlay 所需的来源校验。
 pub struct QualifiedMaterialAuthor {
     data: Arc<Qualification>,
 }
 #[derive(Clone, Debug)]
+/// 仅供展示台消费的标量或完整材质覆盖，不回写作者文档。
 pub struct MaterialPreviewOverlay {
     data: OverlayData,
 }
@@ -73,8 +79,8 @@ enum OverlayData {
     Definition(Arc<QualifiedMaterialDraft>),
 }
 impl QualifiedMaterialAuthor {
-    /// No JSON parsing or dependency loading: the formal factory already verified the
-    /// complete author closure. The Host reauthorizes it and binds its current view lease.
+    /// 不解析 JSON 或加载依赖：正式工厂已校验完整作者闭包。
+    /// Host 仍须重新授权并绑定当前视图租约。
     pub fn from_author_snapshot(
         proof: &Arc<AuthorMaterialResourceSnapshot>,
         lease: MaterialPreviewLease,
@@ -175,8 +181,8 @@ impl QualifiedMaterialAuthor {
             }),
         })
     }
-    /// Source key must be frozen at Draft Begin, not replaced each frame with the latest key.
-    /// A dependency/cursor change at unchanged root revision invalidates that scalar Draft.
+    /// 来源键在 Draft Begin 时冻结，不能逐帧替换成最新键。
+    /// 即使根修订不变，依赖或游标变化也会使标量草稿失效。
     pub fn overlay_author(
         &self,
         candidate: &MaterialPreviewCandidate,
@@ -364,8 +370,8 @@ fn validate_texture_resources(
         return Err("作者预览需要完整纹理闭包".into());
     }
     for binding in &material.textures {
-        // Descriptors retain authored floating/pinned refs. Resolve floating refs only
-        // through this exact closure's current_versions; never normalize against a newer Catalog.
+        // 描述符保留作者浮动/固定引用；浮动引用只经此精确闭包的 current_versions 解析，
+        // 不能按更新的 Catalog 偷换基线。
         let version = base
             .texture_version(binding.texture)
             .ok_or("作者纹理引用未在闭包解析")?;

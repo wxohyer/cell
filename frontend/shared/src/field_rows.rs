@@ -1,4 +1,4 @@
-//! Stable dynamic Inspector rows mounted in the Workbench's one UiScene.
+//! 挂载到 Workbench 共用 UiScene 的稳定动态属性行。
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use eui::layout::{Align, LinearSlot};
@@ -8,9 +8,8 @@ use eui::{
 
 use crate::TemplateInstance;
 
-/// `T` is the frontend's complete persistent target identity (normally a
-/// SemanticRef). Revision and selection generation belong to the edit lease,
-/// not this widget-reuse key.
+/// 字段控件的复用键；`T` 是前端的完整持久目标身份，通常为 SemanticRef。
+/// 修订号与选择代际属于编辑租约，不进入此控件复用键。
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FieldRowKey<T: Ord + Clone> {
     pub view: WidgetId,
@@ -38,13 +37,14 @@ impl<T: Ord + Clone> FieldRowKey<T> {
     }
 }
 
+/// 已挂载行的根控件身份与模板元数据，不持有第二份作者字段值。
 struct MountedRow {
     root: WidgetId,
     template: TemplateInstance,
 }
 
-/// Owns metadata for rows in one dedicated VBox. Reordering moves retained
-/// Widgets directly; unchanged fields keep focus, cursor and IME state.
+/// 管理一个专用 VBox 中各行的挂载元数据及顺序。
+/// 重排直接移动保留控件，未变化字段继续保留焦点、光标和输入法状态。
 pub struct KeyedFieldRows<T: Ord + Clone> {
     container: WidgetId,
     stretch_rows: bool,
@@ -64,8 +64,7 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
         }
     }
 
-    /// Rows fill the dedicated VBox width; useful for Inspector fields whose
-    /// trailing editor follows the Workbench panel's resize.
+    /// 让字段行填满专用 VBox 的宽度，使行内编辑器随 Workbench 面板缩放。
     pub fn new_stretched(container: WidgetId) -> Self {
         Self {
             stretch_rows: true,
@@ -99,8 +98,8 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
         ))
     }
 
-    /// Builds all missing rows before touching the live tree. The caller invokes
-    /// this only when field membership, order or editor type changes.
+    /// 修改活动树前先构建所有缺失行。
+    /// 调用方仅在字段集合、顺序或编辑器种类变化时调用此协调入口。
     pub fn reconcile(
         &mut self,
         scene: &mut UiScene,

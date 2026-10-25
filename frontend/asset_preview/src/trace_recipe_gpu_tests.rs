@@ -1,4 +1,4 @@
-//! Real small Metal lifecycle checks; Host alone submits/polls one shared device.
+//! 真实小尺寸 Metal 生命周期检查；只有 Host 提交/轮询一个共享设备。
 use super::*;
 use math::Vec2;
 use render::{
@@ -263,7 +263,7 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
     poll(&context);
     retire(&mut preview, &mut admitted);
     assert_ne!(preview.status().working_epoch, epoch);
-    // A is visible; publish B, then request C before retiring B's receipt.
+    // A 正在显示；发布 B，再于消费 B 回执前请求 C。
     for _ in 0..64 {
         frame(
             &context,
@@ -338,7 +338,7 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
     preview.set_data(Some(next)).unwrap();
     poll(&context);
     retire(&mut preview, &mut admitted);
-    // Abandon a real encoded batch without submission. No receipt can claim completion.
+    // 放弃已真实编码但未提交的批次，任何回执都不能声称完成。
     let work = frame(
         &context,
         &mut images,
@@ -365,7 +365,7 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
         }
     }
     assert!(!preview.has_retiring_work());
-    // A cold source immediately clears display; late submitted work only retires.
+    // 冷来源立即清空显示；迟到的已提交工作只允许退休。
     preview.set_data(None).unwrap();
     preview.set_data(Some(base.clone())).unwrap();
     frame(
@@ -414,9 +414,8 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
     assert_eq!(preview.status().state, TraceRecipeState::Cancelled);
     assert!(!preview.has_retiring_work());
     assert_eq!(admitted, prior_admission);
-    // Simulate terminal budget invalidation on this same Host. Finish actual GPU
-    // work first, but deliberately leave its publication receipt unconsumed.
-    // This is not a physical device-loss test and does not create another device.
+    // 在同一 Host 模拟预算终止失效。先完成真实 GPU 工作，
+    // 有意保留未消费发布回执；这不是真实设备丢失测试，也不创建另一设备。
     preview.set_data(None).unwrap();
     preview.set_data(Some(base.clone())).unwrap();
     for _ in 0..64 {

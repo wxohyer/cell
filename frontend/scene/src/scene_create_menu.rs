@@ -1,4 +1,4 @@
-//! One document's retained Scene creation menu. It owns only view state and item IDs.
+//! 单文档的保留式 Scene 创建菜单，只持有视图状态和菜单项身份。
 use eui::{
     ContextMenu, HitTestBehavior, IconRef, LayoutConstraints, MenuItem, MenuItemId, Renderer,
     UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
@@ -8,6 +8,7 @@ use math::{Rect, Vec2};
 pub use editor_ui_shared::scene_create_kind::SceneCreateKind;
 use std::collections::BTreeMap;
 
+/// 单文档创建菜单的保留 Widget，持有菜单项身份与弹出位置，不执行领域创建。
 pub struct SceneCreateMenu {
     id: WidgetId,
     bounds: Rect,

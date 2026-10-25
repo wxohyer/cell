@@ -1,9 +1,10 @@
-//! Retained screen-scale wire hit geometry. Pan translates the query, not every curve.
+//! 保留按屏幕缩放采样的连线命中几何；平移只变换查询，不逐条移动曲线。
 use super::*;
 use std::collections::BTreeMap;
 
 type WireHitQuery = (Vec2, Option<WirePreview>, Option<(NodeId, usize)>);
 
+/// 一条连线的屏幕尺度采样、边身份和保守命中包围盒。
 struct HitWire {
     start: Vec2,
     end: Vec2,
@@ -15,6 +16,7 @@ struct HitWire {
     bounds: Rect,
     points: Vec<Vec2>,
 }
+/// 有界连线命中缓存及最后查询结果，以弱图来源和几何证明判断是否复用。
 #[derive(Default)]
 pub(super) struct WireHitCache {
     document: Option<std::sync::Weak<BlueprintEditor>>,
@@ -65,7 +67,7 @@ impl WireHitCache {
         moving: &[(NodeId, Vec2)],
         scope: Option<blueprint_editor::PresentationId>,
     ) -> bool {
-        // Same bounded author-display budget as BlueprintController. No unbounded hit allocation.
+        // 沿用 BlueprintController 的有界作者展示预算，不分配无界命中缓存。
         if !scale.is_finite()
             || scale <= 0.
             || document.nodes.len() > 4096
@@ -234,8 +236,7 @@ impl WireHitCache {
         point: Vec2,
         preview: Option<WirePreview>,
     ) -> Option<(NodeId, usize)> {
-        // Hover, Down and Up commonly ask about exactly the same pixel. Reuse the
-        // query as well as its curves; a changed projection or pointer invalidates it.
+        // Hover、Down、Up 常查询同一像素；同时复用查询与曲线，投影或指针变化即使其失效。
         if let Some((previous, basis, result)) = self.last_query
             && previous == point
             && basis == preview

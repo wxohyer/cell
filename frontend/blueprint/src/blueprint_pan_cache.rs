@@ -1,4 +1,4 @@
-//! Rebuildable view-local paint projection. Camera translation is never an author edit.
+//! 可重建的视图局部绘制投影；相机平移不属于作者编辑。
 use crate::blueprint_paint::BlueprintPaint;
 use crate::blueprint_surface::wire_feedback::{WirePreview, presented_edges};
 use blueprint_editor::{BlueprintEditor, NodeId};
@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+/// 视图局部节点/连线 Mesh 缓存，以弱来源和几何证明复用，不保活作者图。
 pub(crate) struct PanCache {
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
@@ -28,6 +29,7 @@ pub(crate) struct PanCache {
     pub rebuilds: u64,
     pub hits: u64,
 }
+/// 单节点绘制所需的局部快照、选择与连接标记及其不可变 Mesh。
 struct NodeSlice {
     node: blueprint_editor::BlueprintNode,
     selected: bool,
@@ -91,8 +93,7 @@ impl PanCache {
         self.prepare_selection(r, document, epoch, selected.as_slice(), scale)
     }
 
-    /// Build once at the current zoom; CPU replay and the retained GPU layer
-    /// consume the same immutable geometry, complete selection, and atlas provenance.
+    /// 按当前缩放构建一次；CPU 重放和保留式 GPU 图层使用同一不可变几何、完整选择和图集来源。
     #[cfg(test)]
     pub fn prepare_selection(
         &mut self,
@@ -114,7 +115,7 @@ impl PanCache {
         scale: f32,
         wire_preview: Option<WirePreview>,
     ) -> bool {
-        // Larger documents retain their existing visible-only path instead of allocating an unbounded cache.
+        // 更大文档沿用仅处理可见内容的路径，不分配无界缓存。
         if document.nodes.len() > 1024
             || document.connections.len() > 4096
             || crate::organization_view::organization_active(document)
@@ -252,7 +253,7 @@ impl PanCache {
             self.icons = r.icon_paint_stamp();
             self.rejected = bytes > self.byte_budget;
             if self.rejected {
-                // A pan must not rebuild a rejected projection before taking the fallback.
+                // 平移遇到已拒绝投影时直接回退，不应先重复重建该投影。
                 self.mesh = Arc::default();
                 self.node_meshes.clear();
                 self.wire_mesh = Arc::default();

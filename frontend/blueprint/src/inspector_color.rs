@@ -1,7 +1,8 @@
-//! Blueprint adapts the shared color candidate to its original graph/revision lease.
+//! 将共享颜色候选适配到蓝图原图身份与修订租约。
 use super::*;
 use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
 
+/// 绑定原属性目标与作者修订的颜色候选，复用共享颜色控制器并追踪提交状态。
 pub(super) struct ColorDraft {
     key: FieldRowKey<Target>,
     context: BlueprintEditContext,
@@ -82,7 +83,7 @@ impl BlueprintInspectorRows {
                     .set_visible(false);
             });
         }
-        // Already submitted commands remain in BlueprintViews and ProjectSession.
+        // 已提交命令仍保留在 BlueprintViews 和 ProjectSession 中。
         true
     }
     pub(super) fn sync_color_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) {
@@ -100,8 +101,7 @@ impl BlueprintInspectorRows {
         }
         let snapshot = snapshot.unwrap();
         if draft.dispatching && snapshot.pending.is_none() && snapshot.editable {
-            // Same author revision plus a terminally retired pending field means rejection.
-            // Never retry automatically or silently substitute a newer revision.
+            // 作者修订相同且待处理字段已终态退役意味着拒绝；不自动重试，也不静默替换为更新修订。
             draft.dispatching = false;
             draft.editor.error = Some("颜色确认未成功，原值未变；请重新确认".into());
         }
@@ -236,7 +236,7 @@ impl BlueprintInspectorRows {
                     }
                     (UiActionKind::EditCancelled, _) => {
                         if let Some(baseline) = draft.palette_baseline.take() {
-                            // Preserve precise normalized Float4 source, not its 8-bit preview.
+                            // 保留精确归一化 Float4 源值，不使用其 8 位预览值。
                             draft.editor = baseline;
                         }
                     }
@@ -244,7 +244,7 @@ impl BlueprintInspectorRows {
                     _ => {}
                 }
             }
-            // Completed is only the end of a drag, never an author command.
+            // Completed 仅表示拖动结束，不表示作者命令。
         } else if controls.source == Some(action.source) {
             if !draft.dispatching
                 && matches!(

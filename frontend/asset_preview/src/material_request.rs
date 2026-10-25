@@ -1,5 +1,5 @@
-//! Disposable material preview selection and exact result identity.
-//! Authorization and resource reads remain with the Host's ProjectSession.
+//! 可丢弃的材质预览选择与精确结果身份；
+//! 授权和资源读取仍归 Host 的 ProjectSession。
 use std::sync::Arc;
 
 use cell_3d::projection::ResourceVersion;
@@ -9,6 +9,7 @@ use db::{AssetId, ProjectId};
 use crate::{material_data::MaterialPreviewData, preview_read::PreviewReadError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 材质与可选模型的精确版本、项目修订及请求代际键。
 pub struct MaterialPreviewKey {
     pub project: ProjectId,
     pub project_revision: ProjectRevision,
@@ -18,6 +19,7 @@ pub struct MaterialPreviewKey {
 }
 
 #[derive(Default)]
+/// 材质/模型组合的临时请求兴趣和结果，拒绝过期完成，不承担实际读取。
 pub struct MaterialPreviewInterest {
     wanted: Option<(AssetId, Option<AssetId>)>,
     key: Option<MaterialPreviewKey>,

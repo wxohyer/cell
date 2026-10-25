@@ -42,6 +42,7 @@ pub enum UiInspectorValueSource {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// 属性来源、重置资格和枚举选项；重置表示删除控件覆盖，而非写入当前默认值。
 pub struct UiInspectorAttribute {
     pub source: UiInspectorValueSource,
     pub resettable: bool,
@@ -390,6 +391,7 @@ fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<Sto
         .map(|child| child.slot)
 }
 
+/// 可开放属性的静态展示白名单，描述适用标签、选项与默认提示；真实校验仍使用控件注册表。
 struct AttributeDefinition {
     key: &'static str,
     label: &'static str,

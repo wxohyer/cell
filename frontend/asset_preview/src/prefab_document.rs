@@ -1,4 +1,4 @@
-//! Read-only Prefab studio backed by a frozen SceneResourceSnapshot.
+//! 基于冻结 SceneResourceSnapshot 的只读 Prefab 展示台。
 use std::sync::Arc;
 
 use cell_graphics::paint_image::ExternalImageId;
@@ -11,6 +11,7 @@ use scene_view::scene_preview::ScenePreview;
 
 use crate::{model_data::ModelPreviewData, project_port::PreviewProjectPort};
 
+/// 使用共享 ScenePreview 展示冻结 Prefab 的只读文档及工具栏。
 pub struct PrefabDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,

@@ -1,45 +1,61 @@
-# Shared frontend contracts
+# 编辑器共享前端基础
 
-Owns presentation-level editor identities, compile-time frontend registrations,
-device-independent pointer/wheel/key intents, descriptors, immutable parsed
-`ParsedTemplate` values and per-view `TemplateInstance` metadata. Instances build
-against the Workbench's active theme and keep command/binding metadata after their
-roots mount into its one UiScene. Scene, Blueprint and UI document chrome use this
-path. Each compile-time registration contributes its Inspector XML/CSS and,
-where applicable, hierarchy/library mount markup. The Shell composes these
-fragments without copying domain markup. The implementation sequence is in
-[`cell-editor-modularization-implementation-plan-2026-09-26.md`](../../docs/development/cell-editor-modularization-implementation-plan-2026-09-26.md).
-It does not own ProjectSession, author documents, rendering or business rules. Its
-only public entry point is `src/lib.rs`; validate with
-`cargo test --locked -p editor_ui_shared` and the workspace dependency checker.
-`field_rows` coordinates keyed dynamic Inspector rows in the shared UiScene. Frontends
-must supply full target identities; author revisions and selection generations stay
-in edit leases. Scene material, Blueprint and UI Inspector fields use it in production.
-`hierarchy_intent::HierarchyPlacement` is the shared tree drop position used by
-domain frontends without exposing a platform pointer event or Project controller.
-`hierarchy_tree` owns the reusable retained TreeView input/selection/rename/drop
-presentation and only emits identity-bound intents. Domain roots and drop planning
-stay in their three frontends; the Cell Editor Host retains the one command path.
-Duplicate-menu affordances compare the complete source context and disabled reasons
-before mutable access; unchanged or stale observations keep the Scene clean, while
-an open menu immediately reflects real availability changes.
+`editor_ui_shared`（`frontend/shared`）提供 Blueprint、UI、Scene 和 Cell Editor Host 共用的
+注册、模板、字段行、层级交互及颜色编辑能力，让各领域保留自己的作品规则和界面结构。
 
-Hierarchy root comparison borrows `None`, `IconRef` and `Glyph` values without
-formatting temporary Debug strings. SVG/Stroke and other combinations retain
-their existing Debug comparison, including float semantics. This only changes
-the presentation predicate; context/revision, selection, writable state and drag
-retirement still pass through the same synchronization path. Compatibility and
-Native/Web allocation evidence are recorded in
-[the hierarchy allocation record](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md).
+## 职责、范围与边界
 
-`hierarchy_tree` 的控件引用意图冻结来源资产/作者版本和目标图/画布租约。树内拖动仍使用原
-层级重排；跨区拖放和菜单只输出语义请求，实际身份、授权、坐标和事务由 App / Domain 校验。
+- **负责**：声明式模板解析/实例化、挂载后的命令与绑定元数据、稳定字段身份、通用层级和颜色候选交互。
+- **不负责**：作者文档、领域校验、ProjectSession、权限授予、历史、持久化、运行执行或 GPU 设备。
+- **组合方式**：领域前端贡献模板与只读展示数据，Host 挂载到 Workbench 共用 UiScene；不创建第二套 UI Runtime。
+- **输入边界**：窄适配器把 EUI 归一化事件转为前端意图；领域操作解释和最终 Command 保留在对应领域及 Host。
 
-`color_editor` provides one presentation-only normalized RGBA candidate controller and retained
-ColorPicker/channel synchronization. Frontends retain their target/revision lease and accept a
-color only through their existing Project Command. CSS mode keeps HEX/token/none and established
-8-bit encoding; Blueprint mode preserves its existing float4 author values. Drag completion is
-not confirmation. Focused text/IME and an unchanged picker's HSV hue are retained.
+## 功能模块与核心类型
 
-`EditorKind::RenderRecipe` identifies the asset-preview frontend contribution; registration and
-author forms stay in that frontend, while App owns session integration and actual rendering.
+| 模块 | 核心类型 | 主要作用 |
+| --- | --- | --- |
+| [`lib`](src/lib.rs) | `EditorKind`、`EditorDescriptor`、`EditorModuleRegistration` | 编译期登记资源匹配、编辑器描述和属性/侧栏贡献；匹配只读 Catalog 元数据 |
+| [`lib`](src/lib.rs) | `EditorInspectorContribution`、`EditorSidebarContribution` | 提供领域 XML/CSS 和层级/组件库挂载内容；停靠布局由 Workbench 管理 |
+| [`lib`](src/lib.rs) | `ParsedTemplate` | 共享已解析 XML/CSS；模板版本独立于项目或作者修订 |
+| [`lib`](src/lib.rs) | `TemplateInstance` | 以当前主题实例化模板，保留控件 ID、命令和绑定元数据，供 Host 挂载及主题更新 |
+| [`field_rows`](src/field_rows.rs) | `FieldRowKey<T>`、`KeyedFieldRows<T>` | 按完整目标/字段/编辑器身份增删与排序动态行，保留未变控件、光标和 IME |
+| [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyViews`、`HierarchyFrame`、`HierarchyAction` | 共用 TreeView 的选择、改名、菜单与拖放展示，只输出身份绑定意图 |
+| [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyContext`、`HierarchyReferenceTarget` | 冻结来源、版本及目标画布几何租约，供跨区控件引用请求核验 |
+| [`hierarchy_intent`](src/hierarchy_intent.rs) | `HierarchyPlacement` | 表达目标之前、之后或内部的放置位置，不包含领域重排规则 |
+| [`color_editor`](src/color_editor.rs) | `ColorEditController`、`ColorEditorControls`、`ColorSourceFormat` | 管理归一化 RGBA 候选及色板/通道同步；格式化规则区分 CSS 与蓝图浮点颜色 |
+| [`input_intent`](src/input_intent.rs) | `PointerIntent`、`WheelIntent`、`KeyIntent`、`SelectionIntent` | 归一化 UI 输入的窄适配与通用选择词汇，不提供作品写入能力 |
+| [`scene_create_kind`](src/scene_create_kind.rs) | `SceneCreateKind`、`SceneCreateGroup` | Scene 创建菜单的共享分类与描述，不自行创建实体 |
+
+## 关键使用规则
+
+- 模板根挂载后仍由 `TemplateInstance` 保留命令/绑定元数据；主题与绑定更新走 Host 的统一场景路径。
+- `FieldRowKey` 使用完整持久目标身份；作者版本与选择代际放入编辑租约，不能为了复用控件而丢弃并发基线。
+- `KeyedFieldRows` 只管理专属容器内的动态行，先准备缺失模板再修改活树；普通值同步由调用方完成。
+- 层级根与拖放规划由各领域提供；跨区引用只输出请求，完整身份、授权、坐标和事务由 App/Domain 核验。
+- 相同层级/菜单投影避免可变 Scene 访问；真实来源或可用性改变仍退休旧拖放/菜单并刷新呈现。
+- 颜色拖动结束不等于确认。CSS 模式保留 HEX/token/none 和 8 位编码，蓝图模式保留浮点颜色；前端冻结目标/版本后经原 Project Command 接受。
+
+## 依赖关系
+
+主要**直接依赖**如下，完整列表见 [`Cargo.toml`](Cargo.toml)。
+
+| 依赖 | 用途 |
+| --- | --- |
+| [`eui`](../../eui/README.md) | Widget、模板构建、主题、绑定、场景及统一事件 |
+| `input`、`math` | 设备无关动作词汇与几何值 |
+| `cell_id`、`db`、`cell_project` | 类型化身份、资源种类和项目修订契约；仅引用这些合同，不拥有会话 |
+
+本包不依赖任何具体领域 frontend、Editor 或 App；具体前端与 Host 依赖本包，避免反向依赖。
+领域专属 schema、标签和 Command 规划继续保留在所属模块。
+
+## 验证与详细说明
+
+```bash
+cargo test --locked -p editor_ui_shared
+python3 scripts/workspace_dependencies.py --check
+```
+
+边界以[输入、命令与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)为准。
+模板装配背景见[前端模块化方案](../../docs/development/cell-editor-modularization-implementation-plan-2026-09-26.md)，
+层级投影优化与证据见[层级分配记录](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
+历史记录用于追溯，不能代替本次功能、保存重开或 Native/Web 运行验收。

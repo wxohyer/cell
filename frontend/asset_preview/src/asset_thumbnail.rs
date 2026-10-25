@@ -1,5 +1,5 @@
-//! Disposable Model/Material thumbnails advanced only by the host's shared GPU frame.
-//! Start queues authorized immutable input; the host alone pumps and submits GPU uploads.
+//! 可丢弃的模型/材质缩略图，仅由 Host 共享 GPU 帧推进。
+//! 启动只排队已授权不可变输入，上传推进和提交仅由 Host 执行。
 
 pub(crate) mod sphere;
 #[cfg(test)]
@@ -33,6 +33,7 @@ const MAX_DRAWS: usize = 1024;
 const BACKGROUND: [f64; 4] = [0.023, 0.027, 0.034, 1.];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 绑定项目、资产精确版本、代际与显示 profile 的缩略图请求身份。
 pub struct ThumbnailRequestKey {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -41,10 +42,12 @@ pub struct ThumbnailRequestKey {
     pub generation: u64,
     pub profile: u32,
 }
+/// 携带原请求键的缩略图像素或错误，供 Host 过滤迟到结果。
 pub struct ThumbnailResult {
     pub key: ThumbnailRequestKey,
     pub result: Result<ImageRaster, String>,
 }
+/// 单个缩略图任务的冻结来源、相机、映射及待消费完成结果。
 struct PendingThumbnail {
     key: ThumbnailRequestKey,
     snapshot: Arc<AssetResourceSnapshot>,
@@ -54,6 +57,7 @@ struct PendingThumbnail {
     completed: Option<Result<ImageRaster, String>>,
 }
 #[derive(Default)]
+/// 在 Host 共享帧中推进单个低优先级缩略图任务，不自行上传或提交队列。
 pub struct AssetThumbnailHost {
     state: Option<GpuState>,
     pending: Option<PendingThumbnail>,
@@ -69,7 +73,7 @@ impl AssetThumbnailHost {
             admission.set_waker(Some(wake));
         }
     }
-    /// Keep the queued thumbnail, but relinquish an admission turn while UI policy suspends it.
+    /// 保留已排队缩略图；UI 策略挂起期间让出准入轮次。
     pub fn suspend_background_work(&mut self) {
         if let Some(admission) = &self.admission {
             admission.withdraw();
@@ -83,7 +87,7 @@ impl AssetThumbnailHost {
             .is_none_or(|old| !Arc::ptr_eq(old, &resources))
         {
             self.cancel_with_reason("缩略图设备已更换".into());
-            // A submitted mapping keeps its old device/buffer until its callback is drained.
+            // 已提交映射保留原 device/buffer，直到其回调被消费。
             if self.pending.as_ref().is_none_or(|p| p.mapping.is_none()) {
                 self.state = None;
             }
@@ -119,8 +123,8 @@ impl AssetThumbnailHost {
             ..self.demand
         }
     }
-    /// Unique across host/project/device changes, including a retried abandoned encoder.
-    /// Kept until poll consumes the mapping, so a fast completion cannot hide its wake ticket.
+    /// Host/项目/设备变化和放弃 encoder 后重试均使用唯一身份。
+    /// 保留到 poll 消费映射，避免快速完成隐藏其唤醒票据。
     pub fn readback_ticket(&self) -> Option<u64> {
         self.pending
             .as_ref()?
@@ -175,7 +179,7 @@ impl AssetThumbnailHost {
         self.demand = Default::default();
         true
     }
-    /// Low-priority producer. Never calls UploadScheduler::pump or Queue::submit.
+    /// 低优先级生产者，不调用 UploadScheduler::pump 或 Queue::submit。
     pub fn encode_pending(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) -> Result<(), String> {
         self.demand = Default::default();
         if self
@@ -336,8 +340,8 @@ impl AssetThumbnailHost {
                 depth_or_array_layers: 1,
             },
         );
-        // The host may still reject/drop this encoder. Deferred mapping is tied to its actual
-        // submission; the callback guard marks an abandoned encoder so the request can retry.
+        // Host 仍可能拒绝或丢弃 encoder。延后映射绑定真实提交；
+        // 回调 guard 标记放弃的 encoder，使请求可重试。
         frame.encoder.map_buffer_on_submit(
             &state.readback,
             wgpu::MapMode::Read,
@@ -355,8 +359,8 @@ impl AssetThumbnailHost {
             .as_ref()
             .is_some_and(|state| !state.context.device_resources().budget().is_valid())
         {
-            // Terminal loss cannot require a successful map callback to release the task gate.
-            // Any late callback owns only its portable signal, never this replacement state.
+            // 终止失效不能依赖 map 成功回调才释放任务门禁。
+            // 迟到回调仅持有其可移植信号，不持有替代后的状态。
             self.state = None;
             if let Some(pending) = self.pending.as_mut() {
                 pending.mapping = None;
@@ -369,8 +373,8 @@ impl AssetThumbnailHost {
         }
         if let Some(pending) = self.pending.as_mut() {
             if let Some(signal) = pending.mapping.as_ref() {
-                // A replaced device no longer belongs to the active Host polling loop. Drain it
-                // without a blocking wait; all normal mappings are polled by the shared Host.
+                // 被替换设备已不属于活动 Host 轮询循环，应非阻塞排空；
+                // 正常映射仍由共享 Host 轮询。
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(state) = self.state.as_ref().filter(|s| {
                     self.resources
@@ -452,13 +456,14 @@ fn validate_request(
     }
 }
 
+/// 缩略图渲染、目标和回读缓冲的设备相关状态，随原设备映射生命周期释放。
 struct GpuState {
     context: RenderContext<'static>,
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     target: Arc<ExternalImageTarget>,
     readback: wgpu::Buffer,
-    // Drop the buffer before its physical accounting.
+    // 先释放 buffer，再释放其物理资源记账。
     readback_lease: ResourceLease,
     sphere: sphere::PreviewSphere,
     source: Weak<AssetResourceSnapshot>,
@@ -631,6 +636,7 @@ impl GpuState {
     }
 }
 #[derive(Clone)]
+/// 跨回调共享的缩略图映射结果及唯一唤醒身份。
 struct MapSignal(Arc<Mutex<Option<MapOutcome>>>, u64, Arc<GpuReadbackSignal>);
 impl Default for MapSignal {
     fn default() -> Self {
@@ -643,6 +649,7 @@ enum MapOutcome {
     Finished(Result<(), String>),
     Abandoned,
 }
+/// 持有映射信号与 GPU 准入 permit，完成或放弃时释放任务所有权。
 struct MapCallback {
     signal: MapSignal,
     _admission: GpuWorkPermit,
@@ -717,6 +724,7 @@ fn make_target(
     .map_err(|error| format!("缩略图目标创建失败：{error}"))
 }
 
+/// 借用已授权快照和私有球体的缩略图渲染资源适配器。
 struct SnapshotSource<'a> {
     snapshot: &'a AssetResourceSnapshot,
     sphere: &'a sphere::PreviewSphere,

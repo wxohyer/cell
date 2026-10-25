@@ -1,4 +1,4 @@
-//! Fixed-block adapters. Input/output sizes are checked before third-party code is entered.
+//! 固定块解码适配；进入第三方代码前校验输入/输出尺寸。
 
 use super::{checked_rgba_len, display_hdr_channel};
 
@@ -107,7 +107,7 @@ pub(super) fn decode_blocks(
                     .iter_mut()
                     .zip(rg.as_chunks::<2>().0)
                 {
-                    // Show stored channels, not an invented normal Z component.
+                    // 显示实际存储通道，不推造法线 Z 分量。
                     dest.copy_from_slice(&[
                         normalized_channel(value[0], signed),
                         normalized_channel(value[1], signed),
@@ -195,9 +195,9 @@ enum EacChannel {
     Green { signed: bool },
 }
 
-// ETC2/EAC modifier values from the Khronos Data Format specification, table 3.17.
-// Keep selectors as u64: upstream texture2ddecoder 0.1.2 casts them to usize,
-// truncating the high selectors on wasm32. The bit stream is big endian on every host.
+// ETC2/EAC 修正值来自 Khronos Data Format 规范表 3.17。
+// 选择位使用 u64：texture2ddecoder 0.1.2 转为 usize 会在 wasm32 截断高位。
+// 所有宿主上的位流均为大端。
 const EAC_MODIFIERS: [[i32; 8]; 16] = [
     [-3, -6, -9, -15, 2, 5, 8, 14],
     [-3, -7, -10, -13, 2, 6, 9, 12],
@@ -261,8 +261,8 @@ fn apply_eac_channel(input: &[u8], output: &mut [u32], channel: EacChannel) {
 
 fn decode_astc(input: &[u8], bw: usize, bh: usize, output: &mut [u32; 144]) -> Result<(), String> {
     let input: &[u8; 16] = input.try_into().map_err(|_| "ASTC 块长度必须为 16 字节")?;
-    // layout() restricts this to supported nonzero footprints. The decoder checks
-    // block modes, weight budgets and endpoint bit counts and reports illegal encodings.
+    // layout() 限制为受支持的非零块尺寸。
+    // 解码器检查块模式、权重预算和端点位数，并报告非法编码。
     let footprint = astc_decode::Footprint::new(bw as u32, bh as u32);
     let valid = astc_decode::astc_decode_block(input, footprint, |x, y, [r, g, b, a]| {
         output[y as usize * bw + x as usize] = u32::from_le_bytes([b, g, r, a]);
@@ -287,7 +287,7 @@ mod tests {
     fn bc7_mode_six_retains_nontrivial_color_and_alpha() {
         let mut input = [0; 16];
         let mut bit = 0;
-        put_bits(&mut input, &mut bit, 64, 7); // mode 6
+        put_bits(&mut input, &mut bit, 64, 7); // 模式 6
         for channel in [126, 126, 0, 0, 0, 0, 64, 64] {
             put_bits(&mut input, &mut bit, channel, 7);
         }
@@ -306,7 +306,7 @@ mod tests {
     fn bc6h_values_above_one_reach_hdr_display_mapping() {
         let mut input = [0; 16];
         let mut bit = 0;
-        put_bits(&mut input, &mut bit, 3, 5); // unsigned mode 11
+        put_bits(&mut input, &mut bit, 3, 5); // 无符号模式 11
         for endpoint in [512, 384, 256, 512, 384, 256] {
             put_bits(&mut input, &mut bit, endpoint, 10);
         }
@@ -320,8 +320,8 @@ mod tests {
         let mut block = [0; 16];
         block[0] = 100;
         block[1] = 0x10;
-        // First column's first selector is in bits 45..47, above wasm usize width.
-        block[2] = 0b1000_0000; // selector 4: +2
+        // 首列第一个选择位位于 45..47，超过 wasm usize 位宽。
+        block[2] = 0b1000_0000; // 选择值 4：+2
         let pixels = decode_blocks(&block, 4, 4, BlockFormat::Etc2Rgba8).unwrap();
         assert_eq!(pixels[3], 102);
         assert_eq!(pixels[7], 97);

@@ -1,6 +1,7 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectWorkingCopy};
+/// 配方表单测试夹具，组合真实控件、作者正文、租约及来源选项。
 struct Fixture {
     ui: DeclarativeUi,
     view: RenderRecipeInspector,
@@ -529,7 +530,7 @@ fn numeric_segment_cancel_restores_complete_definition_and_retires_candidate_gen
     assert_eq!(cancelled.definition, &before);
     assert_ne!(cancelled.generation, update_generation);
     assert_eq!(f.author, authority);
-    // Whole-Draft cancellation and phase transitions also retire derived candidates.
+    // 完整 Draft 取消和阶段切换同样退役派生候选。
     let cancel_generation = cancelled.generation;
     assert!(f.view.cancel_draft(&mut f.ui));
     let author_generation = f.view.preview_candidate().unwrap().generation;

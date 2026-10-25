@@ -1,5 +1,4 @@
-//! Scene Inspector presentation and disposable interaction Drafts.
-//! The Host supplies an authorized read-only frame and executes typed decisions.
+//! Scene 属性展示与可丢弃交互草稿；Host 提供授权只读帧并执行类型化决策。
 use crate::{
     inspector_material::{
         MaterialActionGate, MaterialDecision, MaterialEditState, MaterialOption, MaterialTextStatus,
@@ -23,6 +22,7 @@ pub mod section;
 
 type Version = SceneInspectorVersion;
 
+/// Host 授权的单帧属性输入，汇总 Scene 来源、选择、权限及加载/提交状态。
 pub struct SceneUiFrame<'a> {
     pub active: bool,
     pub snapshot: Option<&'a SceneResourceSnapshot>,
@@ -41,6 +41,7 @@ pub struct SceneUiFrame<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+/// Host 收集的帧内指针、取消与窗口焦点状态，供窄界面适配路径消费。
 pub struct SceneFrameInput {
     pub primary_pressed: bool,
     pub primary_released: bool,
@@ -49,6 +50,7 @@ pub struct SceneFrameInput {
     pub window_focused: Option<bool>,
 }
 
+/// 协调 Scene 属性面板、组件编辑及本地草稿，产生类型化决策，正式命令由 Host 执行。
 pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
@@ -97,7 +99,7 @@ impl SceneUi {
         self.widgets.set_canvas_ids(ids);
     }
 
-    /// Authorized catalog choices; this never loads resources or changes author state.
+    /// 已授权目录选项；不加载资源，也不修改作者状态。
     pub fn set_audio_options(&mut self, options: Vec<crate::inspector_audio::AudioClipOption>) {
         self.components.set_audio_options(options);
     }
@@ -136,8 +138,8 @@ impl SceneUi {
             self.components.block_preview(self.pointer_down);
         }
         let active = frame.active;
-        // A pending write does not make the last accepted values disappear. Display and
-        // edit authority are separate: the retained snapshot is not a write credential.
+        // 待处理写入不应使上次接受的值消失。展示与编辑权限分离；
+        // 保留快照不是写入凭据。
         let snapshot = frame.snapshot.filter(|s| {
             Some(s.project) == frame.project && Some(s.scene_asset) == frame.scene_asset
         });
@@ -226,7 +228,7 @@ impl SceneUi {
         self.sync_materials(ui, snapshot, version, frame, ready, options);
     }
 
-    /// Display a viewport-owned unpublished draft; input widgets are read-only for this gesture.
+    /// 显示视口持有的未发布草稿；此手势期间输入控件只读。
     pub fn show_viewport_draft(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -276,8 +278,8 @@ impl SceneUi {
             .expect("mounted per-component Inspector");
     }
 
-    /// A queued action must retain the exact owner, slot and Catalog choices the user saw.
-    /// UI selection keys are presentation-scoped; persistent writes use only typed targets.
+    /// 排队动作须保留用户当时看到的精确 Owner、槽和目录选项；
+    /// UI 选择键只在展示作用域有效，持久写入只使用类型化目标。
     pub fn material_decision(
         &mut self,
         action: &UiAction,
@@ -351,9 +353,8 @@ impl SceneUi {
             return Some(target);
         }
         let target = self.components.parameter_action(action)?;
-        // Every color editing surface (palette, preset, or text field) emits
-        // the same explicit edit lifecycle. Its candidate must retain that
-        // frozen author lease, regardless of the presentation source tag.
+        // 调色板、预设和文本输入都发出相同的明确编辑生命周期；
+        // 无论展示来源标记如何，候选都必须保留冻结作者租约。
         if matches!(
             action.value,
             UiActionValue::Number(_) | UiActionValue::Color { .. }
@@ -456,8 +457,8 @@ impl SceneUi {
     }
 
     pub fn begin_input(&mut self, input: SceneFrameInput) {
-        // Capture what the user actually saw before asynchronous completion or another action
-        // in this frame can change selection. A blur action must not acquire a new owner.
+        // 异步结果或同帧其他动作改变选择前，先捕获用户实际看到的目标；
+        // 失焦动作不得取得新 Owner。
         let previously_down = self.pointer_down;
         self.pointer_down = input.primary_down;
         self.cancelled = input.cancel_requested || input.window_focused == Some(false);
@@ -468,8 +469,8 @@ impl SceneUi {
             input.primary_pressed,
             self.cancelled,
         );
-        // TRS uses the control's ordered edit lifecycle. Aggregate Escape or pointer state
-        // can describe a later segment and must not cancel an earlier confirmation.
+        // TRS 使用控件有序编辑生命周期；聚合 Escape 或指针状态
+        // 可能属于后续片段，不能取消此前已确认的修改。
         self.transform.begin_frame();
     }
 
@@ -511,7 +512,7 @@ impl SceneUi {
                 self.transform.confirm_axis(axis, value);
             }
             UiActionKind::EditCancelled => self.transform.cancel_axis(axis),
-            // Enter's runtime-facing event is not a second author confirmation.
+            // Enter 面向运行端的事件不是第二次作者确认。
             UiActionKind::Submitted => {}
             _ => return false,
         }

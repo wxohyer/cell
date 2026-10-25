@@ -1,4 +1,4 @@
-//! Width-aware display is presentation only; author candidates retain full bits.
+//! 按数值位宽调整显示只影响展示，作者候选仍保留完整位模式。
 use super::*;
 use crate::library_type_test_support::LibraryTypes;
 use blueprint_editor::function_library_contract::{ScalarConstraints, ScalarType};
@@ -11,6 +11,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 const WIDE: f64 = 0.10000000000000003;
 const VECTOR: [f64; 3] = [WIDE, 1.0000000000000002, -0.12345678901234568];
 
+/// 数值位宽展示测试夹具，保留原完整作者值及窄/宽标量和向量字段。
 struct Fixture {
     definition: BlueprintDefinition,
     form: SlotInspector,
@@ -87,8 +88,7 @@ fn fixture(library: bool) -> Fixture {
     ];
     let mut definition = BlueprintDefinition::new(ids.generate());
     let import = if library {
-        // Reuse the existing readonly, uninstalled descriptor fixture. Only its
-        // type closure changes; this test never grants execution or VM source.
+        // 复用既有只读、未安装描述符夹具；仅改变类型闭包，不授予执行资格或 VM 来源。
         let mut types = LibraryTypes::new(94_700_000);
         types.library.library.types = declarations;
         types.library.validate(Default::default()).unwrap();

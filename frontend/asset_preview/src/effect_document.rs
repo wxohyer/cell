@@ -1,4 +1,4 @@
-//! Effect inspection is a transient document view. Author writes remain Project Commands.
+//! 特效检查是临时文档视图；作者写入仍通过 Project Command。
 use crate::{
     effect_preview::EffectPreview, model_data::ModelPreviewData, project_port::PreviewProjectPort,
 };
@@ -12,6 +12,7 @@ use eui::{
 use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
 use math::{Rect, Vec2};
 
+/// 特效文档的视口、回放工具和作者表单协调者，持有可丢弃播放状态。
 pub struct EffectDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,

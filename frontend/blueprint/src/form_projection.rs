@@ -1,5 +1,4 @@
-//! Compare retained controls before taking a mutable Scene lease. A silent setter
-//! can still invalidate the Scene when its mutable accessor is unconditional.
+//! 取得可变 Scene 租约前先比较保留控件；无条件可变访问即使调用静默 setter 仍会使 Scene 失效。
 use eui::{
     ActivationFocusPolicy, Button, Label, Select, SelectOption, TextInput, UiScene, Widget,
     WidgetId,
@@ -69,8 +68,7 @@ pub(crate) fn select(
     selected: Option<usize>,
     enabled: bool,
 ) {
-    // Compare the selection the Widget can actually install. Disabled/missing
-    // options normalize to None; repeatedly requesting them is still a no-op.
+    // 比较 Widget 实际可安装的选择；禁用或缺失选项归一化为 None，重复请求仍属于无改动。
     let selected = selected.filter(|index| {
         options
             .get(*index)

@@ -1,5 +1,5 @@
-//! Scene-local manipulation math. This module owns no author state, controller, or UI widget.
-//! Rays and pivots stay camera-relative in f64; author changes are local TRS operations.
+//! Scene 局部操纵数学；不持有作者状态、控制器或 UI Widget。
+//! 射线与轴心使用相机相对 f64，作者变更表达为局部 TRS 操作。
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, OnceLock},
@@ -49,7 +49,7 @@ type V3 = [f64; 3];
 type M4 = [[f64; 4]; 4];
 const AXIS_PIXELS: f64 = 90.;
 const HIT_PIXELS: f64 = 7.;
-// At less than ~4 degrees from the view ray, tiny pointer changes are too unstable.
+// 与视线夹角小于约 4 度时，微小指针变化会导致求解不稳定。
 const MIN_AXIS_SIN2: f64 = 0.005;
 const MIN_PLANE_COS: f64 = 0.07;
 const PLANES: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
@@ -58,6 +58,7 @@ const MIN_SCALE_ABS: f64 = 1e-4;
 const MAX_SCALE_FACTOR: f64 = 1e6;
 
 #[derive(Clone, Debug)]
+/// 由冻结作者 TRS、父级仿射基底和相机构造的变换手柄几何，供绘制/命中/求解共用。
 pub(crate) struct Geometry {
     entity: SceneEntityId,
     original: SceneTransform,
@@ -68,7 +69,7 @@ pub(crate) struct Geometry {
     axes: [V3; 3],
     length: f64,
     tool: Tool,
-    /// Unnormalized parent × local-rotation basis: rings preserve the parent's affine shape.
+    /// 未归一化的父变换×局部旋转基底；旋转环保留父级仿射形状。
     basis: [V3; 3],
     forward: V3,
     relative_draws: Arc<OnceLock<Result<BTreeMap<DrawIdentity, Affine3d>, String>>>,
@@ -82,8 +83,8 @@ impl Geometry {
         size: Vec2,
     ) -> Result<Self, String> {
         let selected = snapshot.scene.entities.get(&entity).ok_or("实体不存在")?;
-        // The formal Scene lookup accepts author entities and Prefab placement roots. Expanded
-        // Prefab nodes use ProjectedEntityId::Prefab and never reach this author-ID entry point.
+        // 正式 Scene 查询接受作者实体与 Prefab 放置根；
+        // 展开的 Prefab 节点使用 ProjectedEntityId::Prefab，不进入此作者 ID 入口。
         let original = *snapshot.scene.transform(entity).ok_or("实体缺少变换")?;
         original.validate().map_err(|e| e.to_string())?;
         let parent = ancestor_world(&snapshot.scene, selected.parent)?;
@@ -124,7 +125,7 @@ impl Geometry {
         self
     }
 
-    /// Full affine author basis for local parameter handles, including signed scale.
+    /// 局部参数手柄使用的完整作者仿射基底，包含带符号缩放。
     pub(crate) fn author_world(&self) -> Affine3d {
         self.parent
             * Affine3d::from_scale_rotation_translation(
@@ -134,7 +135,7 @@ impl Geometry {
             )
     }
 
-    /// The presented geometry follows the draft; the solver retains its frozen author basis.
+    /// 呈现几何跟随草稿；求解器保留冻结作者基底。
     pub(crate) fn with_transform(&self, transform: SceneTransform) -> Result<Self, String> {
         transform.validate().map_err(|e| e.to_string())?;
         let delta = self.translation_delta(transform)?;
@@ -159,8 +160,8 @@ impl Geometry {
         Ok(result)
     }
 
-    /// Arbitration is stable: uniform center, scale endpoints, move planes, move shafts, rings.
-    /// Universal scale shafts are visual only so they do not steal the move shaft's hit region.
+    /// 命中优先级稳定：统一缩放中心、缩放端点、移动面、移动轴、旋转环。
+    /// 通用模式的缩放轴仅供显示，不抢占移动轴命中区域。
     pub(crate) fn hit(&self, point: Vec2) -> Option<Handle> {
         if !finite_pixel(point) {
             return None;
@@ -262,7 +263,7 @@ impl Geometry {
                     normalize(cross(self.basis[a], self.basis[b])).ok_or("旋转平面接近退化")?;
                 let inverse_rotation = rotation_inverse(self.original.rotation)?;
                 let author_inverse = inverse_rotation * self.inverse_parent;
-                // Drawing, picking and angle solving all use this same transformed author plane.
+                // 绘制、拾取和角度求解共用同一变换后的作者平面。
                 let minimum_radius = self.ring_radius(axis) * 0.04;
                 let initial = rotation_angle(
                     ray,
@@ -322,9 +323,8 @@ impl Geometry {
         }
     }
 
-    /// Pure translation keeps its accepted-matrix delta path. Rotation/scale compose cached
-    /// author-relative entity and model-node transforms, so a huge absolute origin cannot lose
-    /// tiny model offsets and amplify that loss during scaling. Resources are never reloaded.
+    /// 纯平移保留已接受矩阵的增量路径；旋转/缩放组合缓存的作者相对实体与模型节点变换，
+    /// 避免巨大绝对原点丢失微小模型偏移并在缩放时放大误差，不重新加载资源。
     pub(crate) fn overrides(
         &self,
         snapshot: &SceneResourceSnapshot,
@@ -584,8 +584,8 @@ impl Geometry {
             } else {
                 1.
             };
-        // The longest radius of an affine circle is the largest singular value of its two
-        // basis vectors. A scaled 2×2 Gram calculation keeps skewed parents near 90px too.
+        // 仿射圆最长半径是两个基向量的最大奇异值；
+        // 带缩放的 2×2 Gram 计算使剪切父级下的显示半径也接近 90px。
         let scale = norm(self.basis[a]).max(norm(self.basis[b]));
         let va = mul(self.basis[a], 1. / scale);
         let vb = mul(self.basis[b], 1. / scale);
@@ -628,7 +628,7 @@ impl Geometry {
             );
             result[i] = self.projection.project(p)?.0;
         }
-        // A projected edge must never become an invisible wide hit target.
+        // 投影边不能成为不可见的宽命中区域。
         if triangle_area(result[0], result[1], result[2]).abs() < 8. {
             return None;
         }
@@ -636,11 +636,9 @@ impl Geometry {
     }
 }
 
-/// Derive only transforms for draws already present in the accepted projection. This does not
-/// expand new draws or interpret material/visibility rules. Every local value comes from the
-/// frozen author documents; no inverse absolute-world matrix can recover these small offsets.
-/// The accepted projection currently rejects Prefab transform overrides and nested definitions;
-/// material bindings do not alter this transform chain.
+/// 只为已接受投影中存在的绘制派生变换，不扩展新绘制或解释材质/可见性规则。
+/// 局部值来自冻结作者文档，不能从绝对世界矩阵求逆找回这些微小偏移。
+/// 当前投影拒绝 Prefab 变换覆盖和嵌套定义；材质绑定不改变此变换链。
 fn author_relative_draws(
     snapshot: &SceneResourceSnapshot,
     selected: SceneEntityId,
@@ -785,7 +783,7 @@ fn model_node_transforms(
     Ok(transforms)
 }
 
-/// Frozen, one-operation gesture. `value` and feedback are transient and have no author writes.
+/// 冻结的一次操作手势；value 和反馈均为临时值，不执行作者写入。
 pub(crate) struct TransformDrag {
     projection: Projection,
     pivot: V3,
@@ -858,8 +856,8 @@ impl TransformDrag {
                 if !total.is_finite() {
                     return Err("旋转角度超出有限范围".into());
                 }
-                // Repeated identical samples and exact full turns preserve the original bits,
-                // including a deliberately negative quaternion sign.
+                // 重复同值采样和精确整圈保留原始位，
+                // 包括有意保留的负四元数符号。
                 let reduced = total.sin().atan2(total.cos());
                 if reduced.abs() > 1e-10 && !(total == 0. && angle == *initial) {
                     let mut delta = [0., 0., 0., (reduced * 0.5).cos()];
@@ -947,8 +945,8 @@ fn bounded_scale_factor(scale: V3, axis: Option<usize>, exponent: f64) -> Result
             continue;
         }
         let magnitude = value.abs();
-        // A pre-existing smaller author scale is legal. Its initial value becomes this drag's
-        // lower bound, so pressing or dragging back to the start cannot introduce a jump.
+        // 已有的更小作者缩放合法；本次拖动以其初值为下界，
+        // 按下或拖回起点不能引入跳变。
         minimum = minimum.max(MIN_SCALE_ABS.min(magnitude) / magnitude);
         maximum = maximum.min(f64::MAX / magnitude);
     }
@@ -963,8 +961,8 @@ fn bounded_scale_factor(scale: V3, axis: Option<usize>, exponent: f64) -> Result
     }
 }
 
-/// Plane intersection is solved in the actual world plane, then measured in author local
-/// coordinates. Inverting P and R explicitly keeps nonuniform/negative parent scale and shear.
+/// 在真实世界平面中求交，再在作者局部坐标中度量；
+/// 显式求逆 P 和 R 以保留父级非均匀/负缩放与剪切。
 fn rotation_angle(
     ray: Ray,
     pivot: V3,
@@ -990,8 +988,8 @@ fn ring_axes(axis: usize) -> (usize, usize) {
     }
 }
 fn rotation_inverse(rotation: [f64; 4]) -> Result<Affine3d, String> {
-    // SceneTransform accepts a small quaternion length tolerance. The stored matrix therefore
-    // need not be exactly orthogonal: conjugation/transposition is not its exact inverse.
+    // SceneTransform 容许微小四元数长度误差，因此存储矩阵未必完全正交，
+    // 共轭或转置不等于精确逆矩阵。
     inverse_linear(Affine3d::from_scale_rotation_translation(
         [1.; 3], rotation, [0.; 3],
     ))
@@ -1016,6 +1014,7 @@ fn normalize_quaternion(value: [f64; 4]) -> Result<[f64; 4], String> {
 }
 
 #[derive(Clone, Copy)]
+/// 相机相对的双精度射线，使用偏移坐标减少大世界位置的精度损失。
 struct Ray {
     origin: V3,
     direction: V3,
@@ -1035,7 +1034,7 @@ impl Constraint {
                     return Err("该轴接近观察方向，无法可靠平移；请旋转视图".into());
                 }
                 let amount = (dot(offset, axis) - cosine * dot(offset, ray.direction)) / sine2;
-                // Return an offset, not a large absolute world point.
+                // 返回偏移量，而非巨大的绝对世界点。
                 mul(axis, amount)
             }
             Self::Plane(normal) => {
@@ -1059,6 +1058,7 @@ impl Constraint {
 }
 
 #[derive(Clone, Debug)]
+/// 冻结相机投影、逆矩阵与视口尺寸，统一屏幕位置和局部手势求解。
 struct Projection {
     matrix: M4,
     inverse: M4,
@@ -1117,7 +1117,7 @@ impl Projection {
     }
     fn ray(&self, point: Vec2) -> Result<Ray, String> {
         let origin = self.unproject(point, 0.)?;
-        // An interior depth is enough to recover the direction, and also supports infinite far.
+        // 内部深度足以恢复射线方向，并支持无限远平面。
         let end = self.unproject(point, 0.5)?;
         let direction = normalize(sub(end, origin)).ok_or("相机射线退化")?;
         Ok(Ray { origin, direction })
@@ -1156,7 +1156,7 @@ fn ancestor_world(
     }
 }
 
-/// Invert only the parent's linear part: vector deltas must never include its translation.
+/// 只对父变换线性部分求逆，向量增量不能包含其平移。
 fn inverse_linear(value: Affine3d) -> Option<Affine3d> {
     let [a, b, c, _] = value.columns();
     let determinant = dot(a, cross(b, c));
@@ -1175,7 +1175,7 @@ fn inverse_linear(value: Affine3d) -> Option<Affine3d> {
         [rows[0][2], rows[1][2], rows[2][2]],
         [0.; 3],
     ]);
-    // Scale-aware condition estimate rejects extremely anisotropic parents too.
+    // 与缩放相关的条件估计也拒绝极端各向异性父级。
     let max = [norm(a), norm(b), norm(c)]
         .into_iter()
         .fold(0_f64, f64::max);
@@ -1372,7 +1372,7 @@ fn axis_label(mesh: &mut GizmoMesh, axis: usize, origin: Vec2, color: [f32; 4]) 
     }
 }
 fn outlined_line(mesh: &mut GizmoMesh, a: Vec2, b: Vec2, width: f64, color: [f32; 4]) {
-    // A narrow dark halo keeps all three axes readable on bright model materials.
+    // 窄暗色外缘使三条轴在明亮模型材质上仍清晰。
     line(
         mesh,
         a,
@@ -1544,7 +1544,7 @@ mod tests {
         let size = Vec2::new(800., 600.);
         let geometry = Geometry::new(&snapshot, entity, front_camera(size), size).unwrap();
         assert!(geometry.axes[0][0] < 0. && geometry.axes[0][1] > 0.);
-        // Parent anisotropy makes the transformed local axes nonorthogonal: retain that shear.
+        // 父级各向异性使变换后的局部轴不再正交，必须保留该剪切。
         assert!(dot(geometry.axes[0], geometry.axes[1]).abs() > 0.1);
         let start = geometry.projection.project(geometry.pivot).unwrap().0;
         let end = geometry
@@ -1854,7 +1854,7 @@ mod tests {
             assert!((value.rotation.iter().map(|v| v * v).sum::<f64>() - 1.).abs() < 1e-12);
             assert!(drag.feedback().contains("+90.0°"));
         }
-        // A local circle is intentionally an affine ellipse, not a normalized-axis circle.
+        // 局部圆有意显示为仿射椭圆，不是归一化轴圆。
         assert!(
             (norm(sub(geometry.ring_point(2, 0.), geometry.pivot))
                 - norm(sub(
@@ -1885,7 +1885,7 @@ mod tests {
             drag.update(ring_pixel(&geometry, 2, 170. + step as f64 * 20.))
                 .unwrap();
         }
-        // Screen coordinates are periodic, and two complete turns are a semantic no-op.
+        // 屏幕坐标具有周期性；完整两圈是语义无改动。
         assert_eq!(drag.value, original);
         assert!(drag.feedback().contains("+720.0°"));
         for step in 1..=4 {
@@ -2110,7 +2110,7 @@ mod tests {
         };
         let (mut snapshot, entity) = fixture(parent, original);
         let size = Vec2::new(800., 600.);
-        // Center the frozen camera at the selected pivot so the entire hierarchy is visible.
+        // 把冻结相机居中到选中轴心，使整棵层级可见。
         let world_parent =
             ancestor_world(&snapshot.scene, snapshot.scene.entities[&entity].parent).unwrap();
         let camera = StaticCamera {
@@ -2447,7 +2447,7 @@ mod tests {
             scale: [2., 3., 4.],
             ..changed
         };
-        // Subsequent drafts reuse the frozen local cache and still compose the new complete TRS.
+        // 后续草稿复用冻结局部缓存，仍组合新的完整 TRS。
         let overrides = geometry.overrides(&snapshot, second).unwrap();
         for (draw, relative) in snapshot.projection.draws.iter().zip(relatives) {
             let expected = world_root * matrix(second) * relative;

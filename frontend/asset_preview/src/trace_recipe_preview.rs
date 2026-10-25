@@ -1,4 +1,4 @@
-//! Optional Trace producer. Host owns authorization, device, frame submission and polling.
+//! 可选光追生产者；授权、设备、帧提交和轮询由 Host 负责。
 use crate::{render_recipe_data::RecipePreviewKey, trace_recipe_data::TraceRecipePreviewData};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
@@ -15,10 +15,11 @@ use std::sync::Arc;
 mod static_display;
 
 #[derive(Clone, Copy, Debug, Default)]
+/// Host 对新光追任务及单批编码授予的准入额度，不代表剩余全局预算。
 pub struct TraceRecipeAllowance {
-    /// Host grants this only after admitting input+old/new job CPU coexistence.
+    /// Host 仅在输入与旧/新任务 CPU 共存通过准入后授予。
     pub start_job: bool,
-    /// Host's fair compute turn; at most one finite Core batch is encoded.
+    /// Host 授予的公平计算轮次，最多编码一个有限 Core 批次。
     pub encode_batch: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,29 +35,32 @@ pub enum TraceRecipeState {
     Failed,
 }
 #[derive(Clone, Debug)]
+/// 光追期望来源、工作 epoch/SPP 与已显示 front 来源的独立状态投影。
 pub struct TraceRecipeStatus {
     pub state: TraceRecipeState,
     pub desired: Option<RecipePreviewKey>,
-    /// Actual completed sweeps of the current working epoch, not front-image SPP.
+    /// 当前工作 epoch 实际完成的完整采样轮数，不是已显示图的 SPP。
     pub completed_spp: u32,
     pub target_spp: u32,
     pub working_epoch: Option<u32>,
     pub presented: Option<PresentedView>,
-    /// Recipe that supplied the raw front; exposure/profile use the desired input.
+    /// 提供原始 front 图的配方；曝光/profile 使用当前 desired 输入。
     pub presented_source: Option<RecipePreviewKey>,
     pub error: Option<String>,
     pub retiring: bool,
 }
 #[derive(Clone, Copy, Debug, Default)]
+/// 本次共享帧的批次、resolve、等待准入及实际采样像素反馈。
 pub struct TraceRecipeFrameWork {
     pub encoded_batch: bool,
     pub resolved: bool,
     pub waiting_admission: bool,
     pub sampling_pixels: Option<u32>,
 }
+/// 活动或退役光追 job，保持输入、发布来源及尚待消费批次回执。
 struct Active {
     job: RenderJob,
-    /// Current resolve parameters and job target; may differ from raw front source.
+    /// 当前 resolve 参数和任务目标，可能不同于原始 front 来源。
     data: Arc<TraceRecipePreviewData>,
     publication: PublicationOwners,
     awaiting_batch_receipt: bool,
@@ -66,8 +70,8 @@ struct Active {
     _pipeline_ready: TracePipelinePreparation,
 }
 
-/// Testable view ownership of the renderer's opaque preparation. The renderer,
-/// rather than this view, owns the underlying Promise and physical reservation.
+/// 可测试的视图侧不透明管线准备所有权；
+/// 底层 Promise 与物理预留归渲染器，不归本视图。
 #[cfg(any(target_arch = "wasm32", test))]
 trait PipelinePreparationOwner {
     fn poll(&mut self) -> Result<bool, String>;
@@ -91,12 +95,13 @@ impl PipelinePreparationOwner for TracePipelinePreparation {
     }
 }
 #[cfg(any(target_arch = "wasm32", test))]
+/// 一个管线准备 owner 及其原输入、代际和设备 domain 保活记录。
 struct PipelinePreparationEntry<P> {
     owner: P,
     data: Arc<TraceRecipePreviewData>,
     generation: u64,
-    // The record keeps the original domain alive until Job handoff/retirement.
-    // CPU lifecycle tests have no GPU domain; production entries always hold Some.
+    // 记录保持原 domain 存活，直到交接 Job 或退休。
+    // CPU 生命周期测试没有 GPU domain；生产记录始终持有 Some。
     _domain_keepalive: Option<Arc<render::core::device_resources::DeviceResources>>,
     domain_identity: usize,
     wanted: bool,
@@ -111,6 +116,7 @@ impl<P> PipelinePreparationEntry<P> {
     }
 }
 #[cfg(any(target_arch = "wasm32", test))]
+/// 仅保留当前/退役两槽的异步管线准备状态，等待真实完成后再回收。
 struct PipelinePreparations<P> {
     current: Option<PipelinePreparationEntry<P>>,
     retiring: Option<PipelinePreparationEntry<P>>,
@@ -176,7 +182,7 @@ impl<P: PipelinePreparationOwner> PipelinePreparations<P> {
     ) -> Result<bool, String> {
         let mut changed = false;
         if let Some(retiring) = &mut self.retiring {
-            // A stale failure belongs to its old view, but still consume settlement.
+            // 过期失败属于旧视图，但仍须消费其完成结果。
             let _ = retiring.owner.poll();
             if retiring.owner.is_settled() {
                 self.retiring = None;
@@ -227,7 +233,7 @@ fn batch_ready_once(awaiting: &mut bool, pending: bool, needs_encode: bool) -> b
         false
     }
 }
-/// Fixed three-slot raw-source provenance. Core permits one publication in flight.
+/// 固定三槽记录原始图来源；Core 最多允许一次发布在途。
 struct PublicationOwners {
     working: (u64, Arc<TraceRecipePreviewData>),
     pending: Option<(u64, Arc<TraceRecipePreviewData>)>,
@@ -256,12 +262,13 @@ impl PublicationOwners {
         }
     }
 }
-// Terminal invalidation removes the Producer owner. FramePins and the invalid
-// device domain retain responsibility for resources still referenced by the GPU.
+// 终止失效会移除生产者 owner；
+// GPU 仍引用的资源继续由 FramePins 与失效 device domain 负责。
 fn retirement_drained(domain_valid: bool, pending: bool, publication_pending: bool) -> bool {
     !domain_valid || (!pending && !publication_pending)
 }
 #[derive(Default)]
+/// 有界光追生产者，管理输入、active/retiring job、回执与显示，不提交 GPU 队列。
 pub struct TraceRecipePreview {
     interest: TraceRecipeInterest,
     active: Option<Active>,
@@ -279,7 +286,7 @@ pub struct TraceRecipePreview {
 #[cfg(target_arch = "wasm32")]
 impl Drop for TraceRecipePreview {
     fn drop(&mut self) {
-        // Render keeps its detached task/reservation until the real Promise settles.
+        // Render 保留分离任务及预留，直到真实 Promise 完成。
         self.pipelines.unwant_current();
         if let Some(retiring) = &mut self.pipelines.retiring {
             retiring.owner.cancel();
@@ -357,7 +364,7 @@ impl TraceRecipePreview {
             return;
         }
         if let Some(active) = self.active.as_mut() {
-            // A forced reset routes any already mapped image through no-decode retirement.
+            // 强制 reset 使已映射图沿不解码的退休路径排空。
             active.job.reset(active.job.camera, active.job.settings);
             active.job.cancel();
         }
@@ -371,7 +378,7 @@ impl TraceRecipePreview {
             active.job.paused = paused;
         }
     }
-    /// The Host wake schedules its usual poll/redraw loop; it grants no GPU ownership.
+    /// Host 唤醒只安排正常 poll/重绘循环，不授予 GPU 所有权。
     pub fn set_waker(&mut self, wake: Option<Wake>) {
         self.wake = wake.clone();
         #[cfg(target_arch = "wasm32")]
@@ -394,8 +401,8 @@ impl TraceRecipePreview {
             }
         }
     }
-    /// Enumerates retained owners for the Host's shared ledger. Owners can share
-    /// the same configured/prepared phase; do not blindly sum their upper bounds.
+    /// 为 Host 共享账本枚举保留 owner；多个 owner 可能共享 configured/prepared 阶段，
+    /// 不能盲目叠加各自上界。
     pub fn retained_inputs(&self) -> Vec<&Arc<TraceRecipePreviewData>> {
         let mut owners: Vec<&Arc<TraceRecipePreviewData>> = Vec::with_capacity(9);
         for data in self.interest.data().into_iter().chain(
@@ -437,8 +444,8 @@ impl TraceRecipePreview {
         self.pending_clear = true;
         self.retire_active();
     }
-    /// Host has already polled the existing device. The closures must admit/register
-    /// readback arrays in the same source/old-new CPU ledger before allocation.
+    /// Host 已轮询现有设备；闭包必须在回读数组分配前，
+    /// 将其准入/登记到同一个来源与旧新任务 CPU 账本。
     pub fn retire_with_image_admission<G>(
         &mut self,
         mut admit: impl FnMut(usize) -> Result<G, String>,
@@ -459,7 +466,7 @@ impl TraceRecipePreview {
             }
         }
         if let Some(old) = &mut self.retiring {
-            // reset_pending discards old maps without calling either closure.
+            // reset_pending 丢弃旧 map，不调用任何一个分配闭包。
             match old.job.retire_completed_with_image_admission(
                 |_| Err::<(), _>("retired Trace cannot allocate an image".into()),
                 |_, ()| Err("retired Trace cannot publish an image".into()),
@@ -533,8 +540,8 @@ impl TraceRecipePreview {
                         .map(|view| view.host_view_tag),
                 );
             }
-            // A partial tile commits no whole SPP, so Core may return changed=false.
-            // Its actual receipt still advances the Host once to the next finite batch.
+            // 部分 tile 不提交完整 SPP，Core 可能返回 changed=false；
+            // 真实回执仍驱动 Host 一次，继续下一个有限批次。
             changed |= batch_ready_once(
                 &mut active.awaiting_batch_receipt,
                 active.job.pending(),
@@ -666,8 +673,8 @@ impl TraceRecipePreview {
         jobs
     }
     pub fn new_job_cpu_upper_bytes() -> u64 {
-        // Compact4 has three scene-buffer handle records. This conservative
-        // control reserve also covers bounded receipts/Arc headers, not driver RSS.
+        // Compact4 包含三个场景缓冲句柄记录。
+        // 此保守控制预留也包含有界回执/Arc 头部，不代表驱动 RSS。
         let job = std::mem::size_of::<Active>() as u64 + 64 * 1024;
         #[cfg(target_arch = "wasm32")]
         {
@@ -686,7 +693,7 @@ impl TraceRecipePreview {
         #[cfg(not(target_arch = "wasm32"))]
         job
     }
-    /// Query immediately after encode, including Err after a batch was recorded.
+    /// 编码后立即查询，即使已记录批次后返回 Err 也必须查询。
     pub fn last_encode_had_batch(&self) -> bool {
         self.last_encoded_batch
     }
@@ -722,15 +729,15 @@ impl TraceRecipePreview {
                 && (active.job.pending() || active.static_display.pending())
         })
     }
-    /// Only the static CPU-image display needs fitting in the UI. Ordinary Core
-    /// presentation already resolves into the viewport with its own letterbox.
+    /// 只有静态 CPU 图显示需要在 UI 中适配；
+    /// 普通 Core presentation 已使用自身 letterbox resolve 到视口。
     pub fn controlled_display_aspect_ratio(&self) -> Option<f32> {
         let data = self.interest.data()?;
         data.controlled_plan()?;
         Some(data.output().size[0] as f32 / data.output().size[1] as f32)
     }
-    /// Host polls the submitted domain until the actual map is consumed. NoWake
-    /// remains callback-free; retiring work keeps its ticket until drained.
+    /// Host 轮询已提交 domain 直到真实 map 被消费。
+    /// NoWake 不安装回调；退休工作保留票据直到排空。
     pub fn controlled_readback_demand(&self) -> eui_winit::FrameDemand {
         let generation = self
             .active
@@ -798,8 +805,8 @@ impl TraceRecipePreview {
         self.waiting_admission = false;
         Ok(self.pipeline_ready())
     }
-    /// Only encoding: the window Host submits the shared encoder and polls it.
-    /// This method never creates a queue/device, waits, or CPU-reads pixels.
+    /// 此处只编码，由窗口 Host 提交共享 encoder 并轮询。
+    /// 本方法不创建 queue/device、不等待，也不从 CPU 读取像素。
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -809,7 +816,7 @@ impl TraceRecipePreview {
     ) -> Result<TraceRecipeFrameWork, String> {
         self.encode_with_batch_cap(frame, image, bounds, allowance, u32::MAX)
     }
-    /// Host fair-scheduler quantum caps one tile; the Recipe request is restored.
+    /// Host 公平调度 quantum 限制一个 tile，之后恢复原配方请求。
     pub fn encode_with_batch_cap(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -982,8 +989,8 @@ impl TraceRecipePreview {
                 self.last_encoded_batch = true;
                 active.awaiting_batch_receipt = true;
                 work.sampling_pixels = batch.sampling_tile().map(|tile| tile.count);
-                // Successful completion implies submission happened. If the encoder
-                // is discarded the captured batch is dropped and marks Abandoned.
+                // 成功完成意味着已经提交；encoder 丢弃时，
+                // 捕获的批次随之丢弃并标记 Abandoned。
                 let host_notify = active
                     .data
                     .controlled_plan()
@@ -1072,7 +1079,7 @@ pub enum TraceRecipeChange {
     NewSource,
     Cleared,
 }
-/// CPU-only interest reducer, independent of window/GPU readiness.
+/// 纯 CPU 兴趣归并器，不依赖窗口或 GPU 就绪状态。
 #[derive(Default)]
 pub struct TraceRecipeInterest {
     data: Option<Arc<TraceRecipePreviewData>>,

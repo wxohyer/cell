@@ -77,7 +77,7 @@ fn trace_doc_complete(
     use std::sync::atomic::Ordering;
     let mut tiles = vec![];
     let mut seen = wakes.load(Ordering::Relaxed);
-    let mut render_event = true; // the real Resume Widget action is the initial event
+    let mut render_event = true; // 真实 Resume 控件动作作为初始事件
     let mut partial_events = 0;
     for _ in 0..128 {
         if render_event {
@@ -116,7 +116,7 @@ fn trace_doc_complete(
                 changed && notified,
                 "final completion arrives through an actual Host wake"
             );
-            trace_doc_frame(context, ui, images, view); // resolve the completed front once
+            trace_doc_frame(context, ui, images, view); // 对已完成 front 执行一次 resolve
             eprintln!(
                 "event-driven continuation: {partial_events} partial/preparation receipts; next encodes require real Host wake + changed, no forced frame loop"
             );

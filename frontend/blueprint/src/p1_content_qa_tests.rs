@@ -1,4 +1,4 @@
-//! Independent disposable-view content receipt gate, mounted under blueprint_surface.
+//! 挂载于 blueprint_surface 的独立可丢弃展示内容回执门禁。
 use super::*;
 use crate::content_receipt::{BlueprintContentNodePatch, BlueprintContentReceipt};
 use crate::geometry_receipt::{BlueprintGeometryNodePatch, BlueprintGeometryReceipt};
@@ -158,7 +158,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
         );
         current = change.after;
     }
-    // Public geometry receipt changes position without replacing the content image.
+    // 公开几何回执改变位置，不替换内容映像。
     let node = source.node(title_node).unwrap();
     let mut after = current;
     after.document_revision += 1;
@@ -245,7 +245,7 @@ fn independent_content_k_patch_undo_redo_two_views_stale_leases_and_geometry() {
         "{work:?}"
     );
 
-    // A strong old display reader prevents mutation; the old image stays exact.
+    // 旧展示的强引用读者会阻止修改，旧映像保持精确不变。
     let before = content.after;
     let retained = views[0].state.borrow().document.as_ref().unwrap().clone();
     let next = receipt(

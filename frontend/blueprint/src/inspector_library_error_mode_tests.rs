@@ -1,4 +1,4 @@
-//! The retained mode selector confirms through the real typed author intent.
+//! 保留式模式选择器经真实类型化作者意图确认。
 use super::tests::{control, fixture_for};
 use super::*;
 use blueprint_editor::function_library_contract::*;
@@ -11,6 +11,7 @@ use cell_semantics::SemanticValue;
 use math::Vec2;
 use std::sync::Arc;
 
+/// 库错误模式属性测试夹具，提供真实类型化声明、保留行及作者上下文。
 struct Fixture {
     views: BlueprintViews,
     ui: DeclarativeUi,
@@ -514,8 +515,7 @@ fn escape_mode_cancel_restores_the_same_selected_row_without_author_refresh() {
                 .unwrap()
         );
     }
-    // This is the public cancellation entry called by App's Escape route.
-    // Do not refresh the author snapshot, change selection, or manually sync.
+    // 这是 App 的 Escape 路由调用的公开取消入口；不刷新作者快照、不改选择，也不手工同步。
     assert!(f.rows.cancel_focused_draft(&mut f.ui, &f.views));
     assert!(!f.rows.has_unconfirmed_draft(f.ui.runtime().scene()));
     assert_eq!(f.definition, before);

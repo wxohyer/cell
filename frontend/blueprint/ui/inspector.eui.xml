@@ -1,7 +1,9 @@
-<Tab key="blueprint" title="Blueprint 属性"><AnchorPanel>
-  <BlueprintInspector id="blueprint-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
-  <Checkbox id="blueprint-inspector-advanced" text="显示高级属性" slot-x="stretch(0, 1, 8px, 8px)" slot-y="point(0, 76px)" slot-height="28px"/>
-  <ScrollView id="blueprint-inspector-scroll" class="bp-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 104px, 0)">
-    <VBox id="blueprint-inspector-rows" padding="0" spacing="0"/>
-  </ScrollView>
-</AnchorPanel></Tab>
+<Tab key="blueprint" title="Blueprint 属性">
+  <AnchorPanel>
+    <BlueprintInspector id="blueprint-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+    <Checkbox id="blueprint-inspector-advanced" text="显示高级属性" slot-x="stretch(0, 1, 8px, 8px)" slot-y="point(0, 76px)" slot-height="28px"/>
+    <ScrollView id="blueprint-inspector-scroll" class="bp-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 104px, 0)">
+      <VBox id="blueprint-inspector-rows" padding="0" spacing="0"/>
+    </ScrollView>
+  </AnchorPanel>
+</Tab>

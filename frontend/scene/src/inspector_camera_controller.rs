@@ -1,4 +1,4 @@
-//! Camera controller presentation and atomic pure Draft edits. Project owns author writes.
+//! 相机控制器展示与原子纯草稿编辑；作者写入归 Project。
 use cell_3d::{
     camera_controller::{CameraControllerConfig, CameraControllerKind},
     document::SceneComponentKind,
@@ -82,7 +82,7 @@ pub fn from_key(value: &str) -> Option<CameraControllerKind> {
         .into_iter()
         .find(|kind| key(*kind) == value)
 }
-/// Build and validate a complete candidate. An invalid field never changes the previous Draft.
+/// 构造并校验完整候选；字段无效时不改变上一份草稿。
 pub fn apply_intent(kind: &mut SceneComponentKind, intent: ControllerIntent) -> Result<(), String> {
     let mut config =
         CameraControllerConfig::from_component(kind).ok_or("所选组件不是相机控制器")?;
@@ -166,10 +166,12 @@ pub fn apply_intent(kind: &mut SceneComponentKind, intent: ControllerIntent) -> 
     *kind = config.into_component();
     Ok(())
 }
+/// 相机控制器数值输入及其整行的挂载身份，供按类型显示和同步。
 struct NumberControl {
     id: WidgetId,
     row: WidgetId,
 }
+/// 保留控制器配置字段及可用性，生成参数/替换意图；完整候选由领域纯校验。
 pub struct ControllerControls {
     root: WidgetId,
     enabled: WidgetId,

@@ -10,6 +10,7 @@ pub const PREVIEW_OBSERVATION_MAX_TEXT_BYTES: usize = 1024 * 1024;
 pub const PREVIEW_ACTION_MAX_TEXT_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
+/// 预览自动化可见的节点投影，关联作者来源、真实控件和脱敏语义。
 pub struct PreviewAutomationNode {
     pub source: UiNodeId,
     pub parent: Option<UiNodeId>,
@@ -24,6 +25,7 @@ pub struct PreviewAutomationNode {
     pub semantics: WidgetSemantics,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 有预算的只读预览观察结果，携带整体租约和按来源顺序排列的节点。
 pub struct PreviewAutomationObservation {
     /// 不透明租约，绑定预览实例、布局及脱敏后的交互状态。
     pub generation: String,
@@ -34,6 +36,7 @@ pub struct PreviewAutomationObservation {
     pub nodes: Vec<PreviewAutomationNode>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 自动化动作的精确目标，绑定观察租约、作者节点与实际控件身份。
 pub struct PreviewAutomationTarget {
     pub generation: String,
     pub source: UiNodeId,

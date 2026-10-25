@@ -63,6 +63,7 @@ impl PreviewNodeGeometry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 一次保留树遍历得到的显示上下文，用于合并父级平移、裁剪和实际内容区域。
 struct DisplayContext {
     widget: WidgetId,
     bounds: Rect,

@@ -1,4 +1,4 @@
-//! Authorized, immutable Material and optional model versions for a studio preview.
+//! 展示台预览使用的已授权不可变材质及可选模型版本。
 use cell_3d::{asset::*, projection::ResourceVersion};
 use scene_editor::{
     AssetResourceSnapshot, AuthorMaterialAnchor, AuthorMaterialResourceSnapshot,
@@ -7,18 +7,19 @@ use scene_editor::{
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
+/// 已授权材质快照及可选预览模型的共享来源组合。
 pub struct MaterialPreviewData {
     pub material: Arc<AssetResourceSnapshot>,
     pub model: Option<Arc<AssetResourceSnapshot>>,
 }
 
-/// Explicit render-input origin. A private author view must stay Author, never be
-/// relabelled as a saved AssetRevision. Host authorization/lease checks remain required.
+/// 显式渲染输入来源；作者私有视图必须保持 Author，不能改标为已保存 AssetRevision。
+/// Host 仍须检查授权与租约。
 #[derive(Clone, Debug)]
 pub enum MaterialPreviewSource {
     Saved(Arc<AssetResourceSnapshot>),
-    /// An already authorized author root. It qualifies only basic PBR uniforms,
-    /// never project texture reads or a complete dependency closure.
+    /// 已授权作者根，仅具备基础 PBR uniform 资格，
+    /// 不授予项目纹理读取权或完整依赖闭包资格。
     AuthorParameters(Arc<AuthorMaterialAnchor>),
     Author(Arc<AuthorMaterialResourceSnapshot>),
     Draft {
@@ -121,8 +122,8 @@ impl MaterialPreviewSource {
         }
     }
 }
-/// Disposable input wrapper, not author state. The existing Saved DTO remains a
-/// supported Host entry point; Author inputs can only carry the formal sealed result.
+/// 可丢弃输入包装，不是作者状态。Host 仍可使用原 Saved DTO；
+/// Author 输入只能携带正式 sealed 结果。
 #[derive(Clone, Debug)]
 pub struct MaterialPreviewInput {
     pub source: MaterialPreviewSource,

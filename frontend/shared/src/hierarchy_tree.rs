@@ -1,4 +1,4 @@
-//! Retained TreeView adapters. Domain mutations belong to ProjectSession controllers.
+//! 保留式 TreeView 适配；领域修改由接入 ProjectSession 的控制器执行。
 use crate::input_intent as editor_input;
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
@@ -27,16 +27,17 @@ pub enum HierarchyKind {
     Ui,
     Blueprint,
 }
+/// 层级操作绑定的项目、资产及精确修订上下文，供 Host 和正式命令重新核验。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HierarchyContext {
     pub project: ProjectId,
     pub asset: AssetId,
-    /// Optional nested document identity (container, child); view lease only.
+    /// 可选的嵌套文档身份（容器、子项），仅作为视图租约使用。
     pub subdocument: Option<(cell_id::CellId, cell_id::CellId)>,
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
-/// Disposable tree presentation and author affordances supplied by the Host.
+/// Host 提供的可丢弃层级展示及编辑能力投影，不是第二份作者树。
 pub struct HierarchyFrame {
     pub kind: HierarchyKind,
     pub context: Option<HierarchyContext>,
@@ -44,7 +45,7 @@ pub struct HierarchyFrame {
     pub writable: bool,
     pub paste_targets: BTreeSet<String>,
 }
-/// Disposable destination geometry, supplied by the composition root.
+/// 组合根提供的目标视图几何与租约，用于跨视图控件引用，不持久化到作品。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HierarchyReferenceTarget {
     pub context: HierarchyContext,
@@ -121,12 +122,14 @@ pub enum HierarchyAction {
         name: String,
     },
 }
+/// 多个层级控件共用的视图登记、待消费动作与取消标记。
 #[derive(Default)]
 struct Shared {
     views: Vec<(HierarchyKind, WidgetId, WidgetId, WidgetId)>,
     actions: Vec<HierarchyAction>,
     cancel_requested: bool,
 }
+/// 层级控件的共享协调句柄；克隆时共用动作队列，作者文档仍由 Host 提供。
 #[derive(Clone, Default)]
 pub struct HierarchyViews {
     shared: Rc<RefCell<Shared>>,
@@ -174,7 +177,7 @@ impl HierarchyViews {
             .find(|(k, _, _, _)| *k == kind)
             .map(|(_, _, tree, _)| *tree)
     }
-    /// Author capability projection only; the destination Command checks the same identity.
+    /// 仅投影作者能力；目标 Command 仍校验同一完整身份。
     pub fn set_control_reference_target(
         &self,
         scene: &mut eui::UiScene,
@@ -214,8 +217,8 @@ impl HierarchyViews {
             });
         }
     }
-    /// Read-only author affordances supplied by the shell for this exact document.
-    /// They affect the menu only; Project Command still validates every execution.
+    /// 外壳为精确文档提供的只读编辑能力提示。
+    /// 此信息仅影响菜单，Project Command 仍逐次校验实际执行。
     pub fn set_duplicate_disabled_reasons(
         &self,
         scene: &mut eui::UiScene,
@@ -262,8 +265,7 @@ impl HierarchyViews {
             });
         }
     }
-    /// Only the author tree is a hierarchy shortcut target. Its rename input and
-    /// context menu retain their own keyboard handling.
+    /// 只有作者树是层级快捷键目标；重命名输入框与上下文菜单保留各自的键盘处理。
     pub fn focused_kind(&self, focused: Option<WidgetId>) -> Option<HierarchyKind> {
         let focused = focused?;
         self.shared
@@ -343,8 +345,8 @@ impl HierarchyViews {
         }
     }
 
-    /// Synchronize view selection without changing topology, scroll or expansion.
-    /// This does not emit a second application action for the caller's own intent.
+    /// 同步视图选择，不改变拓扑、滚动或展开状态，
+    /// 也不为调用方自身的意图重复发出应用动作。
     pub fn set_selection(
         &self,
         scene: &mut eui::UiScene,
@@ -529,8 +531,8 @@ impl HierarchyViews {
                     None => None,
                     _ => return false,
                 };
-                // Activation must not collapse an existing selection set. A legacy or
-                // accessibility SelectionChanged action still describes one replacement.
+                // 激活不能收缩已有多选集合；兼容或辅助功能入口的
+                // SelectionChanged 动作仍表示单次替换选择。
                 let keys = if action.kind == UiActionKind::Activated {
                     scene
                         .with_widget(tree, |widget| {
@@ -684,8 +686,8 @@ fn same_icon(a: &Option<TreeNodeIcon>, b: &Option<TreeNodeIcon>) -> bool {
         (None, Some(_)) | (Some(_), None) => false,
         (Some(TreeNodeIcon::Ref(a)), Some(TreeNodeIcon::Ref(b))) => a == b,
         (Some(TreeNodeIcon::Glyph(a)), Some(TreeNodeIcon::Glyph(b))) => a == b,
-        // Preserve the existing SVG/Stroke comparison, including float Debug
-        // semantics. Other and future variants keep the same fallback.
+        // 保留既有 SVG/Stroke 比较方式，包括浮点 Debug 语义；
+        // 其他及未来变体继续使用相同回退逻辑。
         _ => format!("{:?}", a) == format!("{:?}", b),
     }
 }
@@ -708,6 +710,7 @@ fn stable_ids(roots: &mut [TreeNode], ids: &mut BTreeMap<String, WidgetId>) {
         stable_ids(&mut n.children, ids);
     }
 }
+/// 一次层级拖动的临时状态，冻结来源上下文并记录可选跨视图目标。
 #[derive(Clone)]
 struct Drag {
     context: HierarchyContext,
@@ -716,12 +719,14 @@ struct Drag {
     active: bool,
     reference_target: Option<HierarchyReferenceTarget>,
 }
+/// 当前拖放提示的节点、放置位置和命中区域，不代表已接受的移动。
 #[derive(Clone)]
 struct Target {
     key: String,
     placement: HierarchyPlacement,
     bounds: Rect,
 }
+/// 组合树、滚动、重命名和上下文菜单的保留式层级控件，仅向共享队列报告意图。
 struct Hierarchy {
     id: WidgetId,
     kind: HierarchyKind,
@@ -1072,7 +1077,7 @@ impl Hierarchy {
         }
         let local = self.tree_point(point);
         let key = self.tree().key_at(local)?;
-        // Domain controllers still revalidate topology. Prevent obvious self/cycle hints here.
+        // 领域控制器仍会重新校验拓扑；此处先排除明显的自身或循环放置提示。
         let source_node = node_by_key(self.tree().roots(), source)?;
         if key == source || node_by_key(&source_node.children, key).is_some() {
             return None;
@@ -1488,8 +1493,8 @@ mod tests {
         ] {
             icons.push(Some(TreeNodeIcon::glyph(glyph)));
         }
-        // Construct the public variant directly: svg_stroke() clamps widths
-        // and would hide the legacy NaN and signed-zero comparison cases.
+        // 直接构造公开变体；svg_stroke() 会限制宽度，
+        // 从而掩盖既有 NaN 和有符号零的比较用例。
         for width in [
             1.0,
             2.0,
@@ -1531,8 +1536,8 @@ mod tests {
             .downcast_mut::<Hierarchy>()
             .unwrap();
 
-        // These are section content slots, deliberately smaller than the
-        // preferred height. Resizing must not grow the viewport with the rows.
+        // 这些分组内容槽有意小于首选高度；
+        // 调整尺寸时不能让视口随行数继续增长。
         for slot in [
             Rect::from_min_max(Vec2::new(32., 96.), Vec2::new(272., 416.)),
             Rect::from_min_max(Vec2::new(32., 128.), Vec2::new(272., 272.)),

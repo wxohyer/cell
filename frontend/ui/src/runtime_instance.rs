@@ -6,6 +6,7 @@ pub use cell_player::ui::runtime_instance::{
     RuntimeUiAutomationObservation, RuntimeUiAutomationTarget, RuntimeUiEvent, RuntimeUiEventKind,
     RuntimeUiFrame, RuntimeUiState,
 };
+/// 绑定作者侧资源引用类型的共享 Player UI 实例；运行状态与输入驱动仍由 Player 实现。
 pub type RuntimeUiInstance =
     cell_player::ui::runtime_instance::RuntimeUiInstance<cell_project::ProjectDomainAssetReference>;
 #[cfg(test)]

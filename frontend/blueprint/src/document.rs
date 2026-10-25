@@ -1,4 +1,4 @@
-//! Retained Blueprint document canvas, without author ownership.
+//! 保留式蓝图文档画布，不拥有作者状态。
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{Theme, WidgetRef};
 
@@ -12,6 +12,7 @@ thread_local! {
     ).expect("valid Blueprint document template");
 }
 
+/// 蓝图文档的画布模板与视图句柄，委托真实画布管理展示来源生命周期。
 pub struct BlueprintDocument {
     pub views: BlueprintViews,
     template: TemplateInstance,

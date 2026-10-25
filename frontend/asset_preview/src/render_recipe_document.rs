@@ -1,4 +1,4 @@
-//! Recipe document chrome. Author state and actual render inputs remain Host-owned.
+//! 配方文档外壳；作者状态与真实渲染输入仍归 Host。
 use crate::{
     project_port::PreviewProjectPort,
     render_recipe_inspector::{
@@ -11,6 +11,7 @@ use eui::{DeclarativeUi, UiAction, UiActionKind, Widget, WidgetId, WidgetRef};
 use eui_components::{EditToolbar, ImageViewport, ViewportTools};
 use math::Vec2;
 
+/// 渲染配方文档外壳，协调作者候选、光栅/光追视图与来源反馈。
 pub struct RenderRecipeDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
@@ -33,7 +34,7 @@ pub struct RenderRecipeDocument {
     )>,
     preview_feedback_pending: bool,
     baseline: Option<crate::render_recipe_data::RecipePreviewBaseline>,
-    // Retained only to compare a future fresh Ready; never used by preview_matches.
+    // 仅保留用于比较未来 fresh Ready，不能作为 preview_matches 的资格来源。
     comparison_baseline: Option<crate::render_recipe_data::RecipePreviewBaseline>,
     #[cfg(test)]
     demand_override: Option<eui_winit::FrameDemand>,
@@ -274,7 +275,7 @@ impl RenderRecipeDocument {
         }
         self.refresh(ui);
     }
-    /// Read-only derived feedback. A stale document never accepts another lease's candidate.
+    /// 只读派生反馈；过期文档不能接受其它租约的候选。
     pub fn set_candidate(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -326,9 +327,8 @@ impl RenderRecipeDocument {
         } else {
             &self.capability
         });
-        // Host candidate feedback follows source synchronization in the same frame.
-        // Keep its current Raster failure/preparation reason visible; author identity
-        // alone does not mean the referenced saved dependency closure is renderable.
+        // 同帧内 Host 候选反馈晚于来源同步。保留当前光栅失败/准备原因；
+        // 仅有作者身份不代表引用的已保存依赖闭包已可渲染。
         #[cfg(feature = "pathtrace")]
         let raster = !self.trace.enabled;
         #[cfg(not(feature = "pathtrace"))]
@@ -476,7 +476,7 @@ impl RenderRecipeDocument {
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.trace.set_host_waker(wake);
     }
-    /// Host calls after its normal device poll, including for hidden/retiring views.
+    /// Host 正常设备轮询后调用，隐藏/退休视图也须执行。
     #[cfg(feature = "pathtrace")]
     pub fn retire_trace_after_host_poll(&mut self) -> Result<bool, String> {
         let result = self.trace.retire_after_host_poll();
@@ -497,7 +497,7 @@ impl RenderRecipeDocument {
     pub fn trace_external_cpu_upper_bytes(&self) -> u64 {
         self.trace.external_cpu_upper_bytes()
     }
-    /// Host aggregates all other retained Recipe documents; excluded from our getter.
+    /// Host 合计其它所有保留配方文档；该数值不计入本视图 getter。
     #[cfg(feature = "pathtrace")]
     pub fn set_trace_other_document_cpu_upper_bytes(&mut self, bytes: u64) {
         self.trace.other_document_cpu = bytes;
@@ -642,6 +642,7 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_project::{ProjectAuthorDocument, ProjectRevision, ProjectWorkingCopy};
     use std::{collections::BTreeMap, sync::Arc};
+    /// 配方文档测试 Host，提供作者正文、租约及读取/重试状态。
     struct Port {
         author: ProjectAuthorDocument,
         lease: RecipeViewLease,
@@ -792,6 +793,7 @@ mod tests {
     }
     #[cfg(feature = "pathtrace")]
     include!("render_recipe_document_trace_tests.rs");
+    /// 测试中未实现额外能力的 Host，用于核验默认 Unsupported 边界。
     struct Unsupported;
     impl PreviewProjectPort for Unsupported {
         fn image_preview(&self, _: AssetId) -> Option<&ImagePreview> {
@@ -923,8 +925,8 @@ mod tests {
         assert!(view.status_text().contains("未确认草稿"));
         assert!(view.status_text().contains("未绑定"));
         assert_eq!(port.requests, 1);
-        // A consumed read may reject dirty floating dependencies while the Recipe
-        // author itself remains valid. Same-frame candidate feedback must not hide it.
+        // 已消费读取可能拒绝 dirty 浮动依赖，而配方作者本身仍有效。
+        // 同帧候选反馈不能掩盖这一错误。
         let dependency_error =
             "浮动模型/材质/纹理依赖有未保存作者修改；本预览仅消费保存版，作者状态保持";
         view.preview.invalidate(dependency_error);
@@ -932,7 +934,7 @@ mod tests {
         assert!(view.status_text().contains(dependency_error));
         assert!(view.status_text().contains("未确认草稿"));
         assert!(view.preview.key().is_none());
-        // A later qualified source can clear the old failure without a sticky banner.
+        // 后续合格来源可以清除旧错误，不残留错误横幅。
         view.preview.set_data(None);
         assert!(view.set_candidate(&mut ui, &candidate));
         assert!(!view.status_text().contains(dependency_error));
@@ -987,7 +989,7 @@ mod tests {
         assert_eq!(port.retries, 1);
         assert_eq!(port.requests, before_requests + 1);
         assert!(view.author_identity().is_some());
-        // Same visible version/lease with changed true author baseline cannot reuse a Draft.
+        // 即使可见版本/租约相同，真实作者基线变化也不能复用旧 Draft。
         port.author.document.dirty = true;
         port.author.document.bytes = std::sync::Arc::new(
             cell_3d::render_recipe::RenderRecipeAsset::new()
@@ -1037,6 +1039,7 @@ const TRACE_FRAME_CPU_RESERVE: u64 = 16 * 1024 * 1024;
 const TRACE_ARC_HEADER: u64 = 4 * std::mem::size_of::<usize>() as u64;
 #[cfg(feature = "pathtrace")]
 #[derive(Clone, Copy, Debug)]
+/// 配方视图保留输入、回读及本地峰值的有界 CPU 记账快照。
 struct TraceCpuSnapshot {
     retained: u64,
     readback: u64,
@@ -1137,8 +1140,8 @@ fn hold_trace_batch_permit(
         }
     }
 }
-/// Shared disposable Trace controls for Recipe and Model documents.
-/// GPU scheduling and CPU admission stay on one path for both views.
+/// 配方与模型文档共享可丢弃光追控制；
+/// 两种视图沿同一路径进行 GPU 调度与 CPU 准入。
 #[cfg(feature = "pathtrace")]
 pub(crate) struct RecipeTraceView {
     pub(crate) enabled: bool,
@@ -1170,7 +1173,7 @@ impl RecipeTraceView {
             actual_batch: None,
         }
     }
-    /// Conservative local peak, excluding other documents to avoid double-counting.
+    /// 保守本地峰值，不计其它文档，避免重复累计。
     pub(crate) fn external_cpu_upper_bytes(&self) -> u64 {
         self.cpu_snapshot().map_or(u64::MAX, |budget| budget.peak)
     }
@@ -1227,8 +1230,8 @@ impl RecipeTraceView {
         )
     }
     pub(crate) fn retire_after_host_poll(&mut self) -> Result<bool, String> {
-        // Even an unavailable admission snapshot must allow retired old receipts
-        // to drain without decode. Only a new image allocation needs this budget.
+        // 即使准入快照不可用，也须允许旧回执不经解码排空；
+        // 只有新图像分配需要此预算。
         let budget = self
             .cpu_snapshot()
             .and_then(|budget| budget.with_other_documents(self.other_document_cpu));
@@ -1275,7 +1278,7 @@ impl RecipeTraceView {
             return Ok(());
         }
         let state = self.producer.status();
-        // Paused Core needs_encode is bounded housekeeping, never a new sample.
+        // 暂停 Core 的 needs_encode 仅表示有界收尾，不是新采样。
         let wants_work = self.producer.needs_encode()
             || (!self.paused && state.state == TraceRecipeState::WaitingAdmission);
         let budget = match self
@@ -1312,8 +1315,8 @@ impl RecipeTraceView {
             },
             quantum,
         );
-        // This includes Err after an actual batch was encoded. Unsubmitted encoder
-        // destruction drops the captured permit; a submitted batch holds it to completion.
+        // 包括真实批次编码后返回 Err 的情况。
+        // 未提交 encoder 析构时释放捕获 permit，已提交批次则持有到完成。
         hold_trace_batch_permit(permit, self.producer.last_encode_had_batch(), |permit| {
             frame.encoder.on_submitted_work_done(move || drop(permit));
         });

@@ -356,7 +356,7 @@ fn raster_approximation_feedback_reads_existing_materials_without_admitting_or_e
         let key = *snapshot.materials.keys().next().unwrap();
         snapshot.materials.insert(key, Arc::new(material));
         let feedback = data(Arc::new(snapshot), 0.04);
-        assert!(feedback.capability().ready()); // Presentation changes no original capability predicate.
+        assert!(feedback.capability().ready()); // 展示不改变原能力判断。
         assert!(feedback.raster_capability_text().contains(expected));
         assert!(feedback.raster_capability_text().contains('\n'));
         let mut definition = feedback.definition().clone();

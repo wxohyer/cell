@@ -4,6 +4,7 @@ use super::*;
 use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
 use math::{Color32, Vec2};
 
+/// 颜色模态编辑的本地候选，冻结字段和租约，并保留调色板取消基线及分派状态。
 pub(super) struct ColorDraft {
     key: FieldRowKey<Target>,
     lease: UiInspectorLease,

@@ -1,5 +1,5 @@
-//! Narrow host reads for disposable Model, Material and Effect documents.
-//! The host retains the single ProjectSession and author-command authority.
+//! 模型、材质和特效临时文档使用的窄 Host 读取端口。
+//! Host 保留唯一 ProjectSession 与作者命令权威。
 use crate::{
     image_decode::ImagePreview, material_data::MaterialPreviewData, model_data::ModelPreviewData,
 };
@@ -7,7 +7,7 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
-    /// Authorized project setting. None means transiently unavailable; never an enable grant.
+    /// 已授权项目设置；None 表示暂不可用，不表示授予启用权限。
     fn model_trace_enabled(&mut self) -> Result<Option<bool>, String> {
         Ok(Some(false))
     }
@@ -78,7 +78,7 @@ pub trait PreviewProjectPort {
         None
     }
 
-    /// Default unsupported keeps old Hosts compiling while they add one authorized read task.
+    /// 默认不支持，使旧 Host 添加授权读取任务期间仍可编译。
     fn request_render_recipe_author(
         &mut self,
         _asset: AssetId,
@@ -89,7 +89,7 @@ pub trait PreviewProjectPort {
             "recipe author read is unavailable",
         ))
     }
-    /// Explicit user retry, distinct from memoized per-frame read interest.
+    /// 用户明确重试，与逐帧复用的读取兴趣区分。
     fn retry_render_recipe_author(
         &mut self,
         asset: AssetId,
@@ -112,7 +112,7 @@ pub trait PreviewProjectPort {
     fn request_render_recipe_preview(&mut self, _asset: AssetId) -> bool {
         false
     }
-    /// Current authorized author/read-key baseline, never derived from last-good preview data.
+    /// 当前已授权作者/读取键基线，不能从上次成功预览数据推导。
     fn render_recipe_preview_baseline(
         &self,
         _asset: AssetId,

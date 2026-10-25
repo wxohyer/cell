@@ -1,4 +1,4 @@
-//! Effect preview CPU preparation and bounds tests; GPU coverage has its own explicit harness.
+//! 特效预览 CPU 准备与包围盒测试；GPU 使用独立显式验收夹具。
 use super::*;
 use cell_3d::projection::ResourceVersion;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};

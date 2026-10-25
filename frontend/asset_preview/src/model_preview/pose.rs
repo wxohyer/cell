@@ -1,5 +1,5 @@
-//! Sample a disposable Model pose through the canonical animation and projection APIs.
-//! The source Model and its resource version remain immutable; only draw transforms/palettes vary.
+//! 通过规范动画与投影 API 采样可丢弃模型姿态。
+//! 源 Model 及资源版本保持不可变，仅绘制变换/调色板变化。
 use cell_3d::{
     animation::AnimationClip,
     asset::ModelAsset,
@@ -15,7 +15,7 @@ pub(super) fn project_pose(
     let mut posed = model.clone();
     clip.apply_model_pose(&mut posed.document, time)
         .map_err(|error| error.to_string())?;
-    // Canonical projection computes hierarchy worlds, mirrored transforms and per-mesh skin
-    // palettes from the sampled joint nodes, while retaining the original primitive identities.
+    // 规范投影从采样关节节点计算层级世界变换、镜像变换及逐网格蒙皮调色板，
+    // 同时保留原图元身份。
     project_static_model(&posed, limits, &|| false).map_err(|error| error.to_string())
 }

@@ -1,12 +1,13 @@
-//! Scene hierarchy drop planning from an authorized, immutable document view.
+//! 根据已授权、不可变的文档视图规划 Scene 层级拖放。
 use cell_3d::document::{SceneDocument, SceneEntityId};
 use editor_ui_shared::hierarchy_intent::HierarchyPlacement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 层级拖放的纯规划结果，描述源实体、新父级及移除源后的顺序，不直接写文档。
 pub struct SceneHierarchyMove {
     pub source: SceneEntityId,
     pub parent: Option<SceneEntityId>,
-    /// Index after removing the source from its former sibling set.
+    /// 从原兄弟集合移除源节点后计算的插入索引。
     pub index: usize,
     pub reorder: bool,
 }

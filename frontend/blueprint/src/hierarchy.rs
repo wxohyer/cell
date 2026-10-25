@@ -1,4 +1,4 @@
-//! Blueprint author node projection for the shared hierarchy Widget.
+//! 将蓝图作者节点投影到共享层级 Widget。
 use crate::author_members::{AuthorMemberSelection, DeclarationContext, MemberCategory};
 use blueprint_editor::{BlueprintDefinition, FunctionPurity, GraphTarget, InterfaceKind};
 use blueprint_editor::{BlueprintEditor, NodeTemplate};
@@ -11,7 +11,7 @@ fn member_key(context: DeclarationContext, category: &str, id: impl std::fmt::Di
     )
 }
 
-/// Definition declarations complement the existing node tree, including empty definitions.
+/// Definition 声明补充已有节点树，包括空定义。
 pub fn member_roots(
     context: DeclarationContext,
     definition: &BlueprintDefinition,
@@ -110,7 +110,7 @@ pub fn member_roots(
     roots
 }
 
-/// Resolve only keys generated from the current lease and actual declarations.
+/// 只解析当前租约及实际声明生成的键。
 pub fn member_selection(
     context: DeclarationContext,
     definition: &BlueprintDefinition,

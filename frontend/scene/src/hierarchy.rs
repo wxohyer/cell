@@ -1,4 +1,4 @@
-//! Scene entity tree projection for the shared hierarchy Widget.
+//! 向共享层级控件投影 Scene 实体树。
 use std::collections::{BTreeMap, BTreeSet};
 
 use cell_3d::document::{SceneComponentKind, SceneDocument, SceneEntity};

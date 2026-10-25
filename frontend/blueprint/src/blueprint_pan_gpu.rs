@@ -1,11 +1,11 @@
-//! A rebuildable GPU projection for one Blueprint view. The existing grid target
-//! owns the final opaque viewport image; no authored image or document state is created.
+//! 单个蓝图视图可重建的 GPU 投影。最终不透明视口图像归现有网格目标持有，不创建作者图像或文档状态。
 use cell_graphics::{TextureMapping, UiMesh};
 use render::core::{
     frame_resources::RendererPreparationOutcome, resource_budget::ResourceBudgetError,
 };
 use std::sync::Arc;
 
+/// 把不可变 CPU Mesh 和图集来源上传到单视图 GPU 投影，记录准备成功的精确身份。
 #[derive(Default)]
 pub(crate) struct PanGpu {
     device: Option<Arc<wgpu::Device>>,
@@ -25,7 +25,7 @@ impl PanGpu {
         self.source.is_some()
     }
 
-    /// An older upload cannot stand in for a newly confirmed paint projection.
+    /// 旧上传不能替代新确认的绘制投影。
     pub fn ready_for(&self, source: &Arc<UiMesh>) -> bool {
         self.source
             .as_ref()
@@ -41,9 +41,8 @@ impl PanGpu {
         size: math::Vec2,
         translation: math::Vec2,
     ) -> Result<RendererPreparationOutcome, String> {
-        // Keep the host blend space. BlueprintGrid tags an opaque Unorm target
-        // as sRGB-encoded so the outer consumer decodes it exactly once; changing
-        // only this attachment to sRGB would change shadow/glyph alpha blending.
+        // 保留 Host 混合空间。BlueprintGrid 将不透明 Unorm 目标标记为 sRGB 编码，供外层只解码一次；
+        // 仅将此附件改为 sRGB 会改变阴影和字形的 Alpha 混合。
         let format = frame
             .context
             .surface_config()
@@ -75,8 +74,7 @@ impl PanGpu {
             || self.font != Some(font_mapping)
             || self.images != Some(image_mapping);
         let mesh = if upload {
-            // Atlas growth changes normalized UVs; normalize once for this consumer.
-            // Pixel-only atlas updates above do not require geometry to be uploaded again.
+            // 图集扩容会改变归一化 UV；仅为当前消费者归一化一次，上面的纯像素更新不需重传几何。
             let mut font = font.borrow_mut();
             let images = images.borrow();
             let mut paint = eui::Renderer::new(&mut font, Some(&images));
@@ -113,8 +111,7 @@ impl PanGpu {
             }
             return Err(format!("蓝图 GPU 准备失败: {error}"));
         }
-        // Publish exact CPU identity only after every resource preparation succeeds.
-        // Queue ordering makes these admitted uploads visible before the offscreen bake.
+        // 只有全部资源准备成功后才发布精确 CPU 身份；队列顺序保证已接纳上传先于离屏烘焙可见。
         self.source = Some(source.clone());
         self.font = Some(font_mapping);
         self.images = Some(image_mapping);
@@ -153,7 +150,7 @@ mod property_projection_tests {
             1.
         ));
         let old = cache.mesh().clone();
-        // Model upload identity only; this test does not claim GPU pixel acceptance.
+        // 仅验证模型上传身份，不表示 GPU 像素验收。
         let mut gpu = PanGpu {
             source: Some(old.clone()),
             ..Default::default()

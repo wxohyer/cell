@@ -1,4 +1,4 @@
-//! Model viewing and playback are transient; all source reads belong to ProjectController.
+//! 模型查看和播放属于临时视图状态；来源读取全部归 ProjectController。
 use crate::{
     model_data::ModelPreviewData,
     model_preview::{ModelPreview, ModelPreviewSource},
@@ -23,6 +23,7 @@ use std::sync::Arc;
 #[path = "model_document_trace.rs"]
 mod trace;
 
+/// 模型/Gaussian 文档的视口、导航、动画回放和可选暂停姿态光追协调者。
 pub struct ModelDocument {
     #[cfg(feature = "pathtrace")]
     trace: trace::ModelTrace,
@@ -259,8 +260,8 @@ impl ModelDocument {
             ),
             _ => (Vec::new(), Vec::new()),
         };
-        // A temporarily unloaded tab is not a new model without animations. Preserve its
-        // selected clip/time until an authorized replacement snapshot is available.
+        // 暂时卸载的标签页不代表换成无动画的新模型。
+        // 在获得已授权替代快照前，保留原选中片段与时间。
         if self.data.is_some() && self.clip_versions != versions {
             if !self.selected_clip.is_some_and(|v| versions.contains(&v)) {
                 self.selected_clip = versions.first().copied();
@@ -347,7 +348,7 @@ impl ModelDocument {
     fn apply_settings(&mut self) {
         self.preview.set_exposure(2_f32.powf(self.exposure));
         self.preview.set_ground(self.ground_enabled);
-        // A zero-strength environment can still provide a black background consistently.
+        // 零强度环境仍可一致地提供黑色背景。
         self.preview.set_environment(Some(StudioEnvironment {
             intensity: self.environment_intensity,
             rotation_radians: self.environment_rotation,
@@ -379,7 +380,7 @@ impl ModelDocument {
         else {
             return;
         };
-        // Preserve the existing NaN-to-zero and nonnegative normalization before clamping.
+        // 夹取前保留原有 NaN 转零及非负归一化行为。
         let dt = dt.max(0.);
         if let Err(error) = self.playback.update(clip, f64::from(dt.clamp(0., 0.25))) {
             self.playback.pause();
@@ -468,9 +469,8 @@ impl ModelDocument {
                     return true;
                 }
                 self.trace.invalidate_view();
-                // Ordinary Raster navigation encodes the orbit directly; the document
-                // dispatcher intentionally skips its read sync. Trace needs a new
-                // immutable camera candidate through the same Host boundary here.
+                // 普通光栅导航直接编码轨道相机，文档分派器有意跳过读取同步。
+                // 光追则须在此经同一 Host 边界取得新的不可变相机候选。
                 if self.trace.view.enabled {
                     self.sync_model_trace(ui, controller, asset);
                 }
@@ -675,8 +675,8 @@ impl ModelDocument {
         self.preview.suspend_gpu_preparation();
         #[cfg(feature = "pathtrace")]
         {
-            // Surface availability withdraws scheduler demand; it does not
-            // change the user's sampling pause policy across the next frame.
+            // surface 不可用时撤销调度需求，
+            // 不改变用户在下一帧仍应保留的采样暂停策略。
             self.trace.view.withdraw();
         }
     }
@@ -714,8 +714,8 @@ impl ModelDocument {
         #[cfg(feature = "pathtrace")]
         {
             let mut demand = demand;
-            // Playing animation or an explicit Raster switch must still drain
-            // submitted Trace work; false forbids hidden sampling/preparation.
+            // 播放动画或明确切换光栅后，仍须排空已提交光追工作；
+            // false 禁止隐藏采样/准备。
             demand.merge(self.trace.view.frame_demand(false));
             demand
         }

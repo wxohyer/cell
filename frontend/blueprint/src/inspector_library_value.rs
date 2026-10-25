@@ -1,10 +1,10 @@
-//! Adapts the bounded Slot value form to one revision-bound library field.
-//! Slot requests never escape this adapter; author writes use BlueprintViews.
+//! 将有界 Slot 值表单适配到单个版本绑定的库字段；Slot 请求不离开适配器，作者写入经 BlueprintViews。
 use super::*;
 use crate::blueprint_surface::BlueprintInspectorSnapshot;
 use crate::slot_inspector::{SlotEditorKind, SlotEntry, SlotInspector, SlotTypes};
 use blueprint_editor::{AuthorValue, NodeId};
 
+/// 单库字段的结构化值草稿，持有 Slot 表单和原租约，提交后等待匹配回执。
 pub(super) struct LibraryValueDraft {
     pub(super) key: FieldRowKey<Target>,
     pub(super) context: BlueprintEditContext,
@@ -13,7 +13,7 @@ pub(super) struct LibraryValueDraft {
     label: String,
     pub(super) form: SlotInspector,
     pub(super) dispatching: bool,
-    /// A reset has no expected merged value: success removes the override.
+    /// 重置没有预期的合并值；成功意味着移除覆盖。
     pub(super) submitted: Option<AuthorValue>,
     pub(super) error: Option<String>,
 }
@@ -84,8 +84,7 @@ impl BlueprintInspectorRows {
         let (ty, value, definition) =
             views.inspector_library_value_editor(snapshot.context, snapshot.node, spec.field)?;
         let types = SlotTypes::from_definition(&definition)?;
-        // A missing default is only a local suggestion. No override exists until
-        // the user confirms this form through the ordinary field queue.
+        // 缺失默认值仅是本地建议；用户经普通字段队列确认前，不存在属性覆盖。
         let value = match value {
             Some(value) => value,
             None => crate::slot_inspector::default_value(&types, ty, 0)?,
@@ -131,8 +130,7 @@ impl BlueprintInspectorRows {
             return false;
         };
         self.show_library_value_modal(ui, &draft.key, false);
-        // A dispatched command and its receipt remain in BlueprintViews even if
-        // the user closes the local form before the authoritative graph arrives.
+        // 即使用户在权威图到达前关闭本地表单，已分派命令及其回执仍保留在 BlueprintViews。
         true
     }
 
@@ -145,9 +143,7 @@ impl BlueprintInspectorRows {
             return;
         };
         let Some(snapshot) = views.inspector_snapshot() else {
-            // Busy handoff may temporarily remove the command context. Preserve
-            // the original lease and candidate rather than treating it as a new
-            // selection or as a terminal write result.
+            // Busy 交接可能暂时移除命令上下文；保留原租约与候选，不能当作新选择或写入终态。
             self.show_library_value_modal(ui, &draft.key, false);
             self.library_value_draft = Some(draft);
             return;
@@ -264,8 +260,7 @@ impl BlueprintInspectorRows {
         }
     }
 
-    /// Dynamic form widgets are not owned by the retained static row output.
-    /// Route them before KeyedFieldRows::owner_for_widget.
+    /// 动态表单控件不归保留式静态行输出持有，须先于 KeyedFieldRows::owner_for_widget 路由。
     pub(super) fn handle_library_value_form_action(
         &mut self,
         action: &UiAction,
@@ -335,8 +330,7 @@ impl BlueprintInspectorRows {
                 if editable || draft.form.is_navigation(action) {
                     match draft.form.action(action) {
                         Ok(Some(Some(_))) => {
-                            // The three buttons above own all confirmation/reset
-                            // semantics. Never forward a Slot request as an edit.
+                            // 上述三个按钮拥有全部确认/重置语义，不能直接将 Slot 请求转发成编辑。
                             draft.error = Some("此表单只能提交当前函数库字段".into());
                         }
                         Ok(_) => draft.error = None,
@@ -350,8 +344,7 @@ impl BlueprintInspectorRows {
         Some(true)
     }
 
-    /// Intercept value-row open, reset, and modal dismiss before the scalar reset
-    /// branch, so a changed revision cannot replace an existing Draft's lease.
+    /// 在标量重置分支前拦截值行打开、重置及模态关闭，避免版本变化替换已有草稿租约。
     pub(super) fn handle_library_value_row_action(
         &mut self,
         action: &UiAction,
@@ -416,7 +409,7 @@ impl BlueprintInspectorRows {
                 .as_ref()
                 .is_some_and(|draft| draft.key == *key)
         {
-            // Clicking the same row is not cancellation/reopen or a lease refresh.
+            // 再次点击同一行不代表取消重开，也不刷新租约。
             self.sync_library_value_draft(ui, views);
             return Some(true);
         }

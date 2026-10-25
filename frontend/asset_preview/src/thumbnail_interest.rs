@@ -1,6 +1,5 @@
-//! Bounded Browser thumbnail interest and read-only resource projection.
-//! The Host supplies Catalog-authorized metadata and still rechecks every I/O
-//! request and completion against the one ProjectSession.
+//! 浏览器缩略图的有界兴趣与只读资源投影。Host 提供 Catalog 已授权元数据，
+//! 每次 I/O 请求及完成仍需按同一个 ProjectSession 复核。
 use std::collections::{BTreeMap, BTreeSet};
 
 use cell_project::ProjectRevision;
@@ -12,6 +11,7 @@ pub const VISIBLE_LIMIT: usize = 64;
 pub const RAW_INTEREST_LIMIT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 缩略图兴趣所属项目、项目修订及上下文代际。
 pub struct ThumbnailScope {
     pub project: ProjectId,
     pub revision: ProjectRevision,
@@ -19,6 +19,7 @@ pub struct ThumbnailScope {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 缩略图可见兴趣的可选项目/修订和代际，用于复用未变元数据投影。
 pub struct InterestContext {
     pub project: Option<ProjectId>,
     pub revision: Option<ProjectRevision>,
@@ -26,12 +27,14 @@ pub struct InterestContext {
 }
 
 #[derive(Clone)]
+/// 缩略图授权目录投影中的资源精确修订与种类。
 pub struct ThumbnailResource {
     pub revision: AssetRevisionId,
     pub kind: AssetKind,
 }
 
 #[derive(Default)]
+/// 管理原始/可见资源兴趣及有界元数据投影，不授予资源读取权限。
 pub struct ThumbnailInterest {
     generation: u64,
     raw: Vec<AssetId>,
@@ -84,7 +87,7 @@ impl ThumbnailInterest {
         self.visible.clear();
     }
 
-    /// Repeated identical frames are O(interest), with no Catalog clone.
+    /// 重复的同值帧仅按兴趣数量处理，不克隆 Catalog。
     pub fn update(&mut self, assets: &[AssetId], context: InterestContext) -> bool {
         let bounded = &assets[..assets.len().min(RAW_INTEREST_LIMIT)];
         if self.context == Some(context) && self.raw == bounded {
@@ -104,8 +107,8 @@ impl ThumbnailInterest {
         true
     }
 
-    /// The Host obtains these entries from one authorized Catalog snapshot.
-    /// This is disposable display metadata, not a token permitting a read.
+    /// Host 从同一个已授权 Catalog 快照取得这些条目。
+    /// 它们只是可丢弃显示元数据，不是读取授权凭据。
     pub fn set_projected_resources(&mut self, resources: BTreeMap<AssetId, ThumbnailResource>) {
         self.resources = resources;
     }

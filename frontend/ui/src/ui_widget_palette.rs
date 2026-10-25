@@ -12,6 +12,7 @@ fn muted() -> Color32 {
     Color32::from_rgb(143, 153, 171)
 }
 
+/// 组件库面板：组合搜索、滚动和分类卡片，复用文档状态中的控件创建资格。
 pub(super) struct UiWidgetPalette {
     id: WidgetId,
     bounds: Rect,
@@ -314,6 +315,7 @@ impl Widget for UiWidgetPalette {
         r.pop_clip();
     }
 }
+/// 同分类卡片的响应式排列容器，只在实际绘制后确认本轮脏状态。
 struct PaletteRows {
     id: WidgetId,
     bounds: Rect,
@@ -398,12 +400,14 @@ impl Widget for PaletteRows {
     }
 }
 #[derive(Clone, Copy, PartialEq)]
+/// 卡片按下时冻结的作者目标与代际，用于阻止切换目标后继续执行旧创建动作。
 struct Lease {
     root: UiNodeId,
     parent: UiNodeId,
     revision: u64,
     epoch: u64,
 }
+/// 单个控件创建卡片，持有标签、按压租约和绘制代际；不直接修改作品文档。
 struct PaletteRow {
     id: WidgetId,
     bounds: Rect,

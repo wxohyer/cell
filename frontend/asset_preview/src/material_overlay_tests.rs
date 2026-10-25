@@ -245,7 +245,7 @@ fn exact_closure_owner_rejects_detached_clones_even_when_root_material_arc_is_un
     for variation in 0..5 {
         let mut detached = base.as_ref().clone();
         match variation {
-            0 => {} // Even an equal detached value is not the sealed owner.
+            0 => {} // 即使脱离原 owner 的值相等，也不是 sealed owner。
             1 => detached.textures.clear(),
             2 => detached.current_versions.clear(),
             3 => detached.prepared = Default::default(),

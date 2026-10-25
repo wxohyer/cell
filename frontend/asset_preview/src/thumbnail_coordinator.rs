@@ -1,5 +1,5 @@
-//! One disposable thumbnail presentation state: interest, memory policy and
-//! read/GPU identities. The Host alone authorizes and performs actual I/O.
+//! 统一的可丢弃缩略图展示状态：兴趣、内存策略及读取/GPU 身份。
+//! 实际 I/O 的授权和执行仅由 Host 负责。
 use std::collections::BTreeMap;
 
 use cell_project::ProjectSessionPortError;
@@ -17,19 +17,20 @@ use crate::{
 };
 
 #[derive(Default)]
+/// 统一协调缩略图兴趣、内存策略、任务身份与缓存诊断，不执行授权 I/O。
 pub struct ThumbnailCoordinator {
     scope: Option<ThumbnailScope>,
     interest: ThumbnailInterest,
     memory: ThumbnailMemoryPolicy,
     jobs: ThumbnailJobs,
-    /// Exact cache misses checked for the current visible source identity.
-    /// Generation may proceed without reading the same derived file twice.
+    /// 记录当前可见来源精确身份下的缓存未命中，
+    /// 生成时无需再次读取同一个派生文件。
     disk_probed: Vec<ThumbnailRequestKey>,
     cache_health: ThumbnailCacheHealth,
 }
 
-/// Best-effort derived-cache diagnostics. They never determine author state or
-/// whether an authorized source may be regenerated after a cache fault.
+/// 尽力提供派生缓存诊断，不决定作者状态，
+/// 也不阻止缓存故障后重新生成已授权来源。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThumbnailCacheHealth {
     pub disk_hits: u64,
@@ -123,8 +124,8 @@ impl ThumbnailCoordinator {
         self.memory.len()
     }
 
-    /// Bounded retained pixels need reauthorization even when temporarily hidden.
-    /// They do not create generation interest or request new source payloads.
+    /// 有界保留的像素即使暂时隐藏也须重新授权；
+    /// 它们不产生生成兴趣，也不请求新的源载荷。
     pub fn cached_assets(&self) -> impl Iterator<Item = AssetId> + '_ {
         self.memory.assets()
     }
@@ -235,8 +236,8 @@ impl ThumbnailCoordinator {
         self.disk_probed.first()
     }
 
-    /// Cache probes can skip a cold visible item and still find a later warm
-    /// item. Generation keeps the ordinary visible ordering.
+    /// 缓存探测可以跳过未命中的可见项，继续寻找后续热缓存；
+    /// 实际生成仍保持正常可见顺序。
     pub fn next_candidate_where(
         &self,
         mut eligible: impl FnMut(&ThumbnailRequestKey) -> bool,
@@ -306,7 +307,7 @@ impl ThumbnailCoordinator {
 
     pub fn complete_disk(&mut self, key: ThumbnailRequestKey, hit: ThumbnailCacheHit) {
         if self.key_is_current(&key) {
-            // Corrupt derived bytes are a miss, not a permanent resource failure.
+            // 派生字节损坏只算缓存未命中，不是资源永久失败。
             if self
                 .memory
                 .install(key, hit.raster, hit.dependencies, self.interest.visible())

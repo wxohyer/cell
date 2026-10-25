@@ -1,5 +1,4 @@
-//! Real retained opening/confirmation controls, with the same typed value actions
-//! emitted by the numeric fields and ColorPicker. No test writes a view Draft.
+//! 真实保留式打开/确认控件，使用数值字段和 ColorPicker 实际发出的类型化值动作；测试不直接写视图草稿。
 use super::*;
 use eui::{UiAction, UiActionKind, UiActionValue, WidgetId};
 

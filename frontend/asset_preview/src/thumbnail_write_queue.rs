@@ -1,5 +1,5 @@
-//! Bounded, disposable write-behind queue for derived thumbnail cache entries.
-//! Author resources and ProjectSession remain untouched if a cache write fails.
+//! 派生缩略图缓存的有界延后写入队列。
+//! 写缓存失败不影响作者资源或 ProjectSession。
 use std::collections::{BTreeMap, VecDeque};
 
 use cell_3d::projection::ResourceVersion;
@@ -10,6 +10,7 @@ use crate::{image_decode::ImageRaster, thumbnail_cache::ThumbnailIdentity};
 pub const MAX_QUEUED_WRITES: usize = 32;
 
 #[derive(Clone)]
+/// 一个已授权 GPU 结果的派生缓存写入项，携带完整缓存身份与依赖。
 pub struct ThumbnailWrite {
     pub identity: ThumbnailIdentity,
     pub dependencies: BTreeMap<AssetId, ResourceVersion>,
@@ -17,6 +18,7 @@ pub struct ThumbnailWrite {
 }
 
 #[derive(Default)]
+/// 有界派生缓存延后写队列，合并精确重复项并保留在途写入身份。
 pub struct ThumbnailWriteQueue {
     pending: VecDeque<ThumbnailWrite>,
     in_flight: Option<ThumbnailIdentity>,
@@ -31,7 +33,7 @@ impl ThumbnailWriteQueue {
             .iter_mut()
             .find(|existing| existing.identity == write.identity)
         {
-            // The same root revision may resolve a newer floating dependency.
+            // 相同根修订仍可能解析到更新的浮动依赖。
             *existing = write;
             return;
         }

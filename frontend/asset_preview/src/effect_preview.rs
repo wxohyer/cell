@@ -1,4 +1,4 @@
-//! Window-owned composition of immutable effect resources and a sampled frame.
+//! 窗口持有的不可变特效资源与采样帧组合。
 use cell_3d::{asset::*, effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{build_render_resources, program_bounds, resolve};
@@ -8,6 +8,7 @@ use render::{effects::*, three_d::*};
 use scene_editor::AssetResourceSnapshot;
 use std::sync::Arc;
 
+/// 将授权特效资源及采样帧投影到共享 GPU 的预览器，缓存最近成功样本。
 pub struct EffectPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
@@ -28,6 +29,7 @@ pub struct EffectPreview {
     #[cfg(test)]
     sample_evaluations: u64,
 }
+/// 特效预览的共享设备、静态场景及特效渲染器状态，不自行提交。
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
     scene: StaticSceneRenderer,
@@ -147,8 +149,8 @@ impl EffectPreview {
         self.guide_resources = guide_resources;
         Ok(metadata)
     }
-    /// Overlay authorized accepted author parameters or a disposable Draft on the same
-    /// resource closure. It never changes ResourceVersion or publishes a derived descriptor.
+    /// 在同一资源闭包上覆盖已授权作者参数或可丢弃 Draft。
+    /// 不改变 ResourceVersion，也不发布派生描述符。
     pub fn set_author_candidate(
         &mut self,
         version: crate::effect_author_inspector::EffectAuthorVersion,

@@ -1,4 +1,4 @@
-//! Immutable rendering handoff from a trusted Host CPU factory, not Project authority.
+//! 可信 Host CPU 工厂交接的不可变渲染输入，不是 Project 权威。
 use crate::render_recipe_data::{RecipePreviewEnvironmentKey, RecipePreviewKey};
 use cell_3d::render_recipe::*;
 use render::pathtrace::{
@@ -16,8 +16,8 @@ pub type TraceRecipeKeepalive = Arc<dyn Any + Send + Sync>;
 #[cfg(target_arch = "wasm32")]
 pub type TraceRecipeKeepalive = Arc<dyn Any>;
 
-/// Host must supply all fields from one admitted immutable factory result. The
-/// structural checks cannot prove that PreparedScene was produced from Configured.
+/// 所有字段须来自 Host 同一个已准入不可变工厂结果。
+/// 结构检查不能证明 PreparedScene 确实由 Configured 生成。
 pub struct TraceRecipeHostInput {
     pub key: RecipePreviewKey,
     pub definition: Arc<AuthorRecipeDefinition>,
@@ -29,11 +29,12 @@ pub struct TraceRecipeHostInput {
     pub camera: TraceCamera,
     pub settings: TraceSettings,
     pub output: RecipeOutput,
-    /// Already admitted Host input/layout upper bound, not remaining allowance.
+    /// Host 已准入的输入/布局上界，不是剩余额度。
     pub retained_cpu_upper_bytes: u64,
-    /// Borrowed caller residency O included in the total; never owned by this DTO.
+    /// 总额中包含借用的调用方驻留 O，本 DTO 不拥有它。
     pub additional_old_trace_cpu_bytes: u64,
 }
+/// 保持 Host 工厂冻结输入与预算 owner 存活的不可变光追交接对象。
 pub struct TraceRecipePreviewData {
     input: TraceRecipeHostInput,
     _keepalive: TraceRecipeKeepalive,
@@ -52,9 +53,8 @@ impl TraceRecipePreviewData {
         {
             return Err("Trace 配方暂不支持该展示台或灯组组合".into());
         }
-        // The trusted Host includes the parameter scratch in its admitted
-        // whole-input layout. Check its structural bound before validators or
-        // parameters() can clone the author's variable light Vec.
+        // 可信 Host 将参数临时空间计入完整输入布局准入。
+        // 须在 validator 或 parameters() 克隆作者可变灯光 Vec 前检查结构上界。
         if input.retained_cpu_upper_bytes == 0 || input.retained_cpu_upper_bytes > 512 * 1024 * 1024
         {
             return Err("Trace 输入缺少有效的 Host CPU 准入上界".into());
@@ -136,8 +136,8 @@ impl TraceRecipePreviewData {
         {
             return Err("Trace 配方小参数与已准备视图不匹配".into());
         }
-        // RenderJob completion includes a final CPU image; reject unsupported
-        // readback dimensions before spending GPU work, including denoise Off.
+        // RenderJob 完成包含最终 CPU 图；GPU 工作前先拒绝不支持的回读尺寸，
+        // 即使 denoise Off 也一样。
         TraceImage::readback_layout_bytes_with_catcher(
             input.output.size[0],
             input.output.size[1],
@@ -179,7 +179,7 @@ impl TraceRecipePreviewData {
     pub fn retained_cpu_upper_bytes(&self) -> u64 {
         self.input.retained_cpu_upper_bytes
     }
-    /// Conservative owned input upper bound excluding borrowed caller O; not RSS.
+    /// 自身持有输入的保守上界，排除借用调用方 O；不代表 RSS。
     pub fn retained_owned_cpu_upper_bytes(&self) -> u64 {
         self.input.retained_cpu_upper_bytes - self.input.additional_old_trace_cpu_bytes
     }

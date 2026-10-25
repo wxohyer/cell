@@ -1,4 +1,4 @@
-//! Cold glyph preparation under actual submission pressure; no window or VM.
+//! 真实提交压力下的冷字形准备测试，不涉及窗口或 VM。
 use super::*;
 use crate::blueprint_pan_cache::PanCache;
 use blueprint_editor::{BlueprintEditor, NodeTemplate};
@@ -75,7 +75,7 @@ fn retire(
     receive: mpsc::Receiver<render::core::resource_budget::FrameSubmission>,
 ) {
     wait(ctx);
-    // Retirement is permitted only after the real queue callback delivers each receipt.
+    // 只有真实队列回调交付各自回执后才允许退役。
     for _ in 0..ctx.device_resources().budget().limits().max_inflight_frames {
         assert!(
             receive
@@ -201,8 +201,7 @@ fn cold_glyph_deferred_preparation_recovers_without_input_or_author_change() {
             "actual Blueprint title, pin and literal glyphs"
         );
 
-        // Reproduce the old production ordering. Font upload is rejected, but
-        // later successful geometry upload erases its error and renders no labels.
+        // 复现旧生产顺序：字体上传被拒绝，后续几何上传成功却清掉错误，导致标签缺失。
         let normalized = {
             let mut font = font.borrow_mut();
             let images = images.borrow();
@@ -258,7 +257,7 @@ fn cold_glyph_deferred_preparation_recovers_without_input_or_author_change() {
         retire(&ctx, receipts);
         wake_receive.recv_timeout(Duration::from_secs(1)).unwrap();
 
-        // One recovery evaluation after completion, with identical source and zoom.
+        // 完成后以相同来源和缩放执行一次恢复评估。
         assert_eq!(
             prepare(&mut gpu, &ctx, &font, &images, &source),
             RendererPreparationOutcome::Ready

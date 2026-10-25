@@ -1,4 +1,4 @@
-//! Rendering metadata stays a projection of current author node signatures.
+//! 渲染元数据始终是当前作者节点签名的投影。
 use crate::blueprint_paint::{pin_color, template_color};
 use blueprint_editor::{NodeTemplate, PinType};
 
@@ -95,7 +95,7 @@ fn dynamic_pin_names_types_and_port_identity_survive_real_author_projection() {
     let data = &definition.graphs[0].data;
     let document = BlueprintEditor::from_graph_data(data).unwrap();
     let projected = document.node(id).unwrap();
-    assert_eq!(projected.pin_count(), 5); // exec, completed, three real declaration outputs
+    assert_eq!(projected.pin_count(), 5); // 执行口、完成口及三个真实声明输出。
     assert_eq!(projected.pins(), data.nodes[0].dynamic_pins);
     assert_eq!(projected.pin(2).unwrap().port, Some(port));
     assert_eq!(projected.pin(2).unwrap().label.as_ref(), "文本输出");

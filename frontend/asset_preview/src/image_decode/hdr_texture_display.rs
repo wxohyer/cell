@@ -1,5 +1,5 @@
-//! Disposable canonical Texture display. This has no I/O, permissions, Project
-//! session or source write path; identity/residency are supplied by the Host.
+//! 规范 Texture 的可丢弃显示，不包含 I/O、权限、Project 会话或来源写入路径。
+//! 身份与驻留申报由 Host 提供。
 use super::*;
 use cell_3d::asset::{DecodedTextureMip, PixelFormat};
 
@@ -23,6 +23,7 @@ impl HdrDisplayProfile {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 规范 HDR 派生显示所需的 profile 与曝光 EV，不改变源贴图。
 pub struct HdrDisplayParams {
     pub profile: HdrDisplayProfile,
     pub exposure_ev: f32,
@@ -44,17 +45,17 @@ impl HdrDisplayParams {
         }
     }
 }
-/// Host-declared resident allocations, not an authority or a memory measurement.
-/// Include all retained source block capacities and their containers/headers here
-/// or admit those dynamic Host allocations separately. decoded_capacity_bytes
-/// similarly covers the canonical mip's actual capacity (plus Host-owned proof/
-/// metadata if not separately admitted). The helper can check only its minimum.
+/// Host 申报的驻留分配，不是授权或内存实测。
+/// 须包含所有保留源块容量、容器/头部，或单独准入这些 Host 动态分配。
+/// decoded_capacity_bytes 同样覆盖规范 mip 的真实容量及未另记的 proof/元数据；
+/// 本辅助函数只能检查其最低要求。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HdrPreviewResidency {
     pub source_blocks_bytes: u64,
     pub decoded_capacity_bytes: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// HDR 显示各阶段字节、目标尺寸及保守峰值估算，供 Host 分配前准入。
 pub struct HdrPreviewEstimate {
     pub canonical_pixel_bytes: u64,
     pub display_rgba_bytes: u64,
@@ -63,8 +64,8 @@ pub struct HdrPreviewEstimate {
     pub helper_peak_bytes: u64,
     pub total_peak_bytes: u64,
 }
-/// Source identity is display information only. The caller must perform exact
-/// revision/permission/late receipt checks; this function never attests them.
+/// 来源身份仅供显示；调用方负责精确版本、权限与迟到回执校验，
+/// 本函数不为这些资格背书。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TexturePreviewSourceInfo {
     pub asset: db::AssetId,
@@ -105,9 +106,9 @@ fn estimate(
     }
     let preview_size = fit_size(width, height, PREVIEW_EDGE);
     let thumbnail_size = fit_size(width, height, THUMBNAIL_EDGE);
-    // Single RGBA display Vec; thumbnail outputs and Vec→Arc conversions may
-    // coexist. image::thumbnail uses its output image plus bounded stack work,
-    // not a full RGB32 copy. Deliberately conservative for the no-resize branch.
+    // 只创建一个 RGBA 显示 Vec，缩略图输出和 Vec→Arc 转换可能同时驻留。
+    // image::thumbnail 使用输出图及有界栈空间，不复制完整 RGB32。
+    // 不缩放分支也采用保守估算。
     let helper_peak_bytes = display_rgba_bytes
         .checked_add(
             rgba_bytes(preview_size)?
@@ -134,9 +135,8 @@ fn estimate(
         total_peak_bytes,
     })
 }
-/// Call on descriptor dimensions/planned residency BEFORE pixel reads, and
-/// repeat with actual retained capacities BEFORE display allocation. This is
-/// an estimator, not a global allocator/RSS cap or authorization certificate.
+/// 读取像素前先按描述尺寸/计划驻留调用，显示分配前按真实保留容量复核。
+/// 这只是估算器，不是全局分配器、RSS 上限或授权证明。
 pub fn estimate_rgba16f_preview(
     width: u32,
     height: u32,
@@ -172,10 +172,9 @@ fn info_note(source: Option<TexturePreviewSourceInfo>) -> String {
     })
 }
 
-/// Borrow canonical LE16F and decode each pixel directly into one display Vec.
-/// All channels must be finite, including alpha. Signed storage RGB is clamped
-/// to zero ONLY for display; alpha is linearly clamped to [0,1] ONLY for display.
-/// No source bytes are changed, quantized or returned as a replacement asset.
+/// 借用规范 LE16F，逐像素直接解码到一个显示 Vec；包括 alpha 的所有通道须有限。
+/// 负 RGB 仅在显示中夹到零，alpha 仅在显示中线性夹到 [0,1]。
+/// 不修改或量化源字节，也不返回替代资产。
 pub fn preview_from_rgba16f(
     bytes: &[u8],
     size: (u32, u32),
@@ -192,7 +191,7 @@ pub fn preview_from_rgba16f(
     if bytes.len() as u64 != layout.canonical_pixel_bytes {
         return Err("RGBA16F像素长度与尺寸不一致".into());
     }
-    // Validate before allocation; cancellation applies to the full finite scan.
+    // 分配前先校验；完整有限值扫描均受取消控制。
     for (pixel, raw) in bytes.as_chunks::<8>().0.iter().enumerate() {
         if pixel % 1024 == 0 {
             check_preview_cancel(cancelled)?;
@@ -243,8 +242,8 @@ pub fn preview_from_rgba16f(
     )
 }
 
-/// Typed entry. RGBA8 uses the unchanged display bytes at EV0; display EV is
-/// an HDR-only request and never reinterprets eight-bit color/data semantics.
+/// 类型化入口：RGBA8 在 EV0 使用原显示字节；
+/// 显示 EV 仅适用于 HDR，不重新解释八位颜色/数据语义。
 pub fn preview_from_texture_mip(
     mip: &DecodedTextureMip,
     params: HdrDisplayParams,

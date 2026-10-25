@@ -1,4 +1,4 @@
-//! Bounded declaration Drafts. Confirmation produces a typed request for Project.
+//! 受预算约束的声明草稿；确认后向 Project 产生类型化请求。
 use crate::blueprint_actions::BlueprintEditContext;
 use blueprint_editor::*;
 use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
@@ -15,7 +15,7 @@ thread_local! {
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
 }
-/// Definition authoring does not require inventing a canvas graph.
+/// 编辑 Definition 声明不需要虚构画布图。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclarationContext {
     pub project: db::ProjectId,
@@ -83,12 +83,14 @@ impl MemberCategory {
         }
     }
 }
+/// 声明输入、输出或字段的一行本地候选，保留名称、类型及原语义引用。
 #[derive(Clone, PartialEq)]
 struct RowDraft {
     name: String,
     ty: PinType,
     reference: Option<SemanticRef>,
 }
+/// 尚未确认的声明候选，保存接口、默认值和成员行，不直接修改作者定义。
 #[derive(Clone, PartialEq)]
 struct Draft {
     pure: bool,
@@ -118,6 +120,7 @@ impl Default for Draft {
         }
     }
 }
+/// 声明确认后交给 Host 的类型化领域请求，包含目标、操作和参数。
 #[derive(Clone, PartialEq)]
 pub struct AuthorMemberRequest {
     pub target: SemanticRef,
@@ -125,13 +128,13 @@ pub struct AuthorMemberRequest {
     pub arguments: BTreeMap<SemanticName, SemanticValue>,
 }
 
-/// A declaration tree choice carries its exact author lease and existing identity.
+/// 声明树选择携带精确作者租约与已有身份。
 #[derive(Clone)]
 pub struct AuthorMemberSelection {
     pub context: DeclarationContext,
     pub category: MemberCategory,
     pub target: Option<SemanticRef>,
-    /// Host navigation may open the function/task body; inspecting does not navigate.
+    /// Host 导航可以打开函数或任务正文；仅查看属性不触发导航。
     pub graph: Option<GraphTarget>,
 }
 pub enum MemberFormEvent {
@@ -140,6 +143,7 @@ pub enum MemberFormEvent {
     Rebuild,
     Submit(AuthorMemberRequest),
 }
+/// 持有共享声明投影、控件和本地草稿的声明编辑器；确认产生请求，正式执行归 Host。
 pub struct BlueprintAuthorForm {
     pub context: DeclarationContext,
     definition: Arc<BlueprintDefinition>,
@@ -158,6 +162,7 @@ pub struct BlueprintAuthorForm {
     complex: Option<crate::slot_inspector::SlotInspector>,
     complex_error: Option<String>,
 }
+/// 冻结已发送声明请求及其原定义和候选，等待匹配的接受结果，不把分派当成功。
 struct SubmittedDraft {
     context: DeclarationContext,
     definition: Arc<BlueprintDefinition>,
@@ -287,8 +292,7 @@ fn convert_default(value: &AuthorValue, from: PinType, to: PinType) -> Option<Au
     }
 }
 impl BlueprintAuthorForm {
-    /// Freeze only this disposable Draft. The Host supplies the original-source
-    /// acceptance receipt separately; dispatch alone never clears the Draft.
+    /// 仅冻结此可丢弃草稿；原来源的接受回执由 Host 单独提供，分派本身不能清除草稿。
     pub fn mark_submitted(&mut self, request: &AuthorMemberRequest) {
         self.submitted = Some(SubmittedDraft {
             context: self.context,
@@ -303,8 +307,7 @@ impl BlueprintAuthorForm {
         self.submitted = None;
     }
 
-    /// Called only with a matched Core delivery. Validate the declared member
-    /// against that shared image; never infer acceptance from a repaint or Save.
+    /// 仅在匹配的核心交付后调用；用该共享映像核验声明成员，不能从重绘或保存推断修改已被接受。
     pub fn accept_submission(
         &mut self,
         before: DeclarationContext,
@@ -408,7 +411,7 @@ impl BlueprintAuthorForm {
         if !matched {
             return false;
         }
-        // A later local Draft must survive even when the earlier submission won.
+        // 即使前次提交成功，后续新建的本地草稿仍须保留。
         let unchanged = self.category == submitted.category && self.draft == submitted.draft;
         self.submitted = None;
         if unchanged {
@@ -439,8 +442,7 @@ impl BlueprintAuthorForm {
     ) -> (WidgetRef, Self) {
         Self::new_declaration(context, definition, theme)
     }
-    /// Renew only after proving the declaration Draft's full read set is unchanged.
-    /// Current graph bodies may change; the form always retains the latest shared image.
+    /// 只有证明声明草稿完整读取集未变才能续租；当前图正文可变化，表单始终保留最新共享映像。
     pub fn refresh_unchanged_context(
         &mut self,
         context: DeclarationContext,
@@ -524,7 +526,7 @@ impl BlueprintAuthorForm {
             graph: self.selected_member_graph(),
         }
     }
-    /// Transfer stable selection to a fresh mount; never silently transfer a dirty Draft.
+    /// 将稳定选择转移到新挂载，不静默转移脏草稿。
     pub fn selection_for_context(
         &self,
         context: DeclarationContext,
@@ -564,7 +566,7 @@ impl BlueprintAuthorForm {
                 graph,
             })
     }
-    /// Reorders Draft rows while carrying the existing Port/Field references unchanged.
+    /// 重排草稿行时原样保留已有 Port/Field 引用。
     pub fn reorder_port(
         &mut self,
         context: DeclarationContext,
@@ -628,8 +630,7 @@ impl BlueprintAuthorForm {
         let root = form.rebuild(theme);
         (root, form)
     }
-    /// Keep mounted controls for irrelevant canvas edits. A stale Draft never rebases.
-    /// Returns true only when declaration changes require the existing rebuild/install path.
+    /// 无关画布修改保留已挂载控件；过期草稿不自动换基线。仅声明变化需要原重建/安装路径时返回 true。
     pub fn refresh_author(
         &mut self,
         context: DeclarationContext,
@@ -700,7 +701,7 @@ impl BlueprintAuthorForm {
         };
         crate::hierarchy::member_selection(self.context, &self.definition, key)?.graph
     }
-    /// Reuse the full declaration editor for a keyed member-tree selection.
+    /// 为按键定位的成员树选择复用完整声明编辑器。
     pub fn new_for_member(
         selection: &AuthorMemberSelection,
         definition: BlueprintDefinition,
@@ -714,7 +715,7 @@ impl BlueprintAuthorForm {
         let root = form.rebuild(theme);
         Ok((root, form))
     }
-    /// Changes only form Draft; callers install rows on Rebuild as for existing forms.
+    /// 仅改变表单草稿；调用方在 Rebuild 时按既有路径安装行。
     pub fn select_member(
         &mut self,
         selection: &AuthorMemberSelection,
@@ -896,8 +897,7 @@ impl BlueprintAuthorForm {
                         .unwrap_or(false)
                 })
     }
-    /// Input composition is not part of a dispatched semantic request. Retire
-    /// only that view buffer while retaining every model/submitted source.
+    /// 输入法组合不属于已分派的语义请求；只退役视图缓冲，保留所有模型及已提交来源。
     pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
         for id in ["member-name", "member-capacity", "member-initial"]
             .into_iter()
@@ -926,16 +926,14 @@ impl BlueprintAuthorForm {
         self.complex = None;
         self.complex_error = None;
     }
-    /// Cancel only a disposable declaration buffer. A sent request and its
-    /// matched acceptance/unknown result keep the exact original Draft.
+    /// 仅取消可丢弃声明缓冲；已发送请求及其匹配的接受/未知结果仍保留精确原草稿。
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         if self.submitted.is_some() || !self.has_draft(ui.runtime().scene()) {
             return false;
         }
         self.retire_input_composition(ui);
         self.cancel_draft_model();
-        // Cancel can restore a different input/output count. Recreate only the
-        // retained form's local rows; no author reread or whole-Workbench rebuild.
+        // 取消可能恢复不同的输入/输出数量；仅重建表单本地行，不重读作者或重建整个 Workbench。
         for key in ["member-inputs", "member-outputs"] {
             if let Some(id) = self.template.id(key) {
                 ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
@@ -1677,7 +1675,7 @@ impl BlueprintAuthorForm {
             return Ok(Some(if complex.needs_rebuild() {
                 MemberFormEvent::Rebuild
             } else {
-                let _ = event; // Slot confirmation only stages this declaration Draft.
+                let _ = event; // Slot 确认只暂存当前声明草稿。
                 MemberFormEvent::Changed
             }));
         }
@@ -2005,8 +2003,7 @@ impl BlueprintAuthorForm {
                     name("behavior.type"),
                     blueprint_editor::public_interface::pin_type_semantic(self.draft.ty),
                 );
-                // Existing lexical defaults are loaded by ID; a changed scalar value
-                // becomes one Project Command together with any name/type change.
+                // 按 ID 加载已有字面默认值；标量变化与名称/类型变化合并为一次 Project Command。
                 let type_changed = self
                     .choices
                     .iter()
@@ -2181,8 +2178,7 @@ mod tests {
                 "same library source form must not repaint"
             );
         }
-        // Project the final control policy once, including a disabled library
-        // owner. Re-enabling then disabling within every sync would still dirty it.
+        // 一次投影最终控件策略，包括库所属项的禁用状态；每次同步先启用再禁用仍会使其失效。
         for host_controls in [true, false] {
             let state = LibraryFormState {
                 choices: &choices,
@@ -2550,8 +2546,7 @@ mod tests {
         form.category = MemberCategory::Variable;
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
-        // The real member-existing selection sets both the Draft and its index.
-        // Cancel uses that index to restore the selected declaration.
+        // 真实已有成员选择同时设置草稿和索引；取消时用该索引恢复所选声明。
         form.selected = 1;
         let (_, mut complex) = crate::slot_inspector::SlotInspector::new(
             vec![crate::slot_inspector::SlotEntry {
@@ -3083,7 +3078,7 @@ mod tests {
             request.target
         );
         assert!(form.dirty);
-        // A fresh local form without a sent request may discard the same shape.
+        // 未发送请求的新本地表单可以丢弃同形草稿。
         let (_, _, mut local, _) = fixture();
         local.category = MemberCategory::Struct;
         local.refresh_choices();
@@ -3221,7 +3216,7 @@ pub enum LibraryFormIntent {
     Extract,
 }
 
-/// Read-only state shared by the library selection and extraction controls.
+/// 库选择与抽取控件共用的只读状态。
 #[derive(Clone, Copy)]
 pub struct LibraryFormState<'a> {
     pub choices: &'a [String],
@@ -3243,6 +3238,7 @@ impl BlueprintAuthorForm {
     }
 }
 thread_local! {static SOURCE_FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","behavior-source",1,include_str!("../ui/behavior-source.eui.xml"),"").expect("source form");}
+/// 库来源、打开与抽取控件的保留式模板视图，操作能力由 Host 投影。
 pub struct LibrarySourceView {
     template: TemplateInstance,
 }

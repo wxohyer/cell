@@ -1,7 +1,7 @@
-//! Host-prepared debugger strings. No VM, author state or user configuration lives here.
+//! Host 准备的调试展示文字；不持有 VM、作者状态或用户配置。
 
-/// A read-only value row. The Host supplies names, types, scalar text and redaction.
-/// Conventional frame groups are `parameters`, `locals`, `returns`, `temporaries`.
+/// 只读值行；名称、类型、标量文字及脱敏由 Host 提供。
+/// 约定帧分组为 `parameters`、`locals`、`returns`、`temporaries`。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebugValueRow {
     pub group: String,
@@ -11,8 +11,7 @@ pub struct DebugValueRow {
     pub state: String,
 }
 
-/// Indices refer only to this Host projection, never to persistent or VM identities.
-/// The Host revalidates the selected identity and lease before handling an intent.
+/// 索引只指向当前 Host 投影，不是持久身份或 VM 身份；处理意图前由 Host 重验所选身份与租约。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebugInspectionModel {
     pub causal: Vec<String>,
@@ -49,8 +48,7 @@ pub(crate) fn valid_selection(selected: Option<usize>, len: usize) -> Option<usi
     selected.filter(|index| *index < len)
 }
 
-/// Bound Unicode text without slicing UTF-8 bytes. Control characters in a list
-/// caption become spaces; details retain a bounded number of line breaks.
+/// 按 Unicode 字符限制文字，不切断 UTF-8 字节；列表标题的控制字符改为空格，详情保留有限换行。
 pub(crate) fn bounded_text(text: &str, chars: usize, lines: usize) -> (String, bool) {
     let mut output = String::new();
     let mut line = 1;
@@ -73,9 +71,7 @@ pub(crate) fn bounded_text(text: &str, chars: usize, lines: usize) -> (String, b
     (output, false)
 }
 
-/// Grouped read-only TreeView rows, with an explicit display
-/// budget independent of the Host's runtime query budget. Unknown groups retain
-/// their Host caption rather than being reinterpreted as a different value kind.
+/// 分组只读 TreeView 行具有独立于 Host 运行查询的展示预算；未知分组保留 Host 标题，不解释为其它值种类。
 pub(crate) fn grouped_value_nodes(rows: &[DebugValueRow]) -> (Vec<eui::TreeNode>, bool) {
     if rows.is_empty() {
         return (

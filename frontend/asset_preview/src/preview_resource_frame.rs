@@ -1,6 +1,7 @@
-//! Shared frame preparation for asset views. The window host alone pumps the device upload queue.
+//! 资源视图的共享帧准备；只有窗口 Host 推进设备上传队列。
 use eui_winit::UiGpuFrame;
 use render::three_d::StaticSceneRenderer;
+/// 共享帧资源准备结果，区分已就绪与预算延后。
 pub struct Preparation {
     pub ready: bool,
     pub budget_deferred: bool,

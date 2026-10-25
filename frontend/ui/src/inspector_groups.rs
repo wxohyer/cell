@@ -7,6 +7,7 @@ use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
 
 use super::Target;
 
+/// 按基础、外观、事件、Slot 和边距分组管理稳定字段行；折叠不销毁字段。
 pub(super) struct InspectorRowGroups {
     basic: KeyedFieldRows<Target>,
     attributes: KeyedFieldRows<Target>,

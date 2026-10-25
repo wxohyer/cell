@@ -1,4 +1,4 @@
-//! A marquee selection is a frozen atomic edit target, not just a paint decoration.
+//! 框选集合是冻结的原子编辑目标，不只是绘制装饰。
 use super::*;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;
@@ -128,7 +128,7 @@ fn marquee_pair_moves_every_member_without_collapsing_selection() {
     );
     assert_eq!(graph.node(ids[0]).unwrap().position, Vec2::new(40., 40.));
 }
-// GREEN_ONLY: atomic action assertions below require the new operation.
+// GREEN_ONLY：以下原子动作断言依赖新增操作。
 fn deliver(
     views: &BlueprintViews,
     runtime: &mut eui::UiRuntime,

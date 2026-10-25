@@ -1,4 +1,4 @@
-//! Ordered press/drag arbitration: no wait frame and no value-area drag dead zone.
+//! 有序按下/拖动仲裁：不等待额外帧，值区域也不存在拖动死区。
 use super::*;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;

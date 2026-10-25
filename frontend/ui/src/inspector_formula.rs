@@ -7,6 +7,7 @@ use eui::formula::{FormulaLimits, validate_formula_source};
 #[path = "inspector_formula_tests.rs"]
 mod tests;
 
+/// 公式模态编辑的本地基线、候选及诊断；仅明确确认后转交原属性提交路径。
 pub(super) struct FormulaDraft {
     key: FieldRowKey<Target>,
     root: UiNodeId,

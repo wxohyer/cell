@@ -957,9 +957,9 @@ fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
         cancelled_pixels, saved_pixels,
         "Cancel returns the authoritative material"
     );
-    // A new Project author revision with the same saved resource closure. This
-    // fixture only changes the read scope and author parameters, never the saved
-    // MaterialAsset, AssetRevisionId, texture pin, bytes or VerifiedTextureMips.
+    // 相同已保存资源闭包下的新 Project 作者修订。
+    // 夹具只改变读取作用域及作者参数，不改变已保存 MaterialAsset、
+    // AssetRevisionId、纹理 pin、字节或 VerifiedTextureMips。
     let mut next_author = author.clone();
     next_author.project_revision =
         cell_project::ProjectRevision::new(author.project_revision.value() + 1);
@@ -1023,8 +1023,8 @@ fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
         );
         assert!(frame.images.get(image_id).is_none());
     }
-    // Reestablish the valid dirty Author image, then independently invalidate
-    // its view lease. This must clear that image rather than render Saved.
+    // 先恢复有效 dirty Author 图，再单独使视图租约失效；
+    // 必须清除该图，不能改画 Saved。
     render(&mut preview, images, &next_scope);
     assert!(
         preview

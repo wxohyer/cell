@@ -1,4 +1,4 @@
-//! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
+//! 蓝图文档视图输出版本绑定的编辑意图；作者修改由 ProjectSession 管理。
 #[cfg(test)]
 #[path = "p1_content_qa_tests.rs"]
 mod p1_content_independent_qa;
@@ -56,6 +56,7 @@ const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 const MIN_CANVAS_ZOOM: f32 = 0.1;
 const MAX_CANVAS_ZOOM: f32 = 8.;
 
+/// 绑定当前画布几何的待处理绝对缩放请求，不修改作者状态。
 #[derive(Clone, Copy)]
 struct CanvasZoomRequest {
     geometry: CanvasGeometry,
@@ -66,6 +67,7 @@ fn disconnect_icon_rect(point: Vec2) -> Rect {
     Rect::from_min_max(point - Vec2::splat(9.), point + Vec2::splat(9.))
 }
 
+/// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
 #[derive(Default)]
 struct State {
     debug: DebugProjection,
@@ -134,8 +136,7 @@ struct State {
     widget_getter_requests: Vec<WidgetGetterRequest>,
 }
 
-/// A weak memo of a completed validation, not an active author/source lease.
-/// Closing the last document still releases the immutable source itself.
+/// 已完成校验的弱引用备忘，不是活动作者/来源租约；最后一个文档关闭时仍释放不可变来源。
 struct InspectorValidation {
     context: BlueprintEditContext,
     definition: std::sync::Weak<blueprint_editor::BlueprintDefinition>,
@@ -143,7 +144,7 @@ struct InspectorValidation {
     bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
 }
 
-/// Read-only execution intent; it never enters the author edit queue.
+/// 只读执行意图，不进入作者编辑队列。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventOnceRequest {
     pub context: BlueprintEditContext,
@@ -154,6 +155,7 @@ pub enum WidgetGetterOperation {
     Value,
     Text,
 }
+/// UI 控件引用节点的获取值/文本请求，携带原作者上下文及画布租约。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WidgetGetterRequest {
     pub context: BlueprintEditContext,
@@ -162,6 +164,7 @@ pub struct WidgetGetterRequest {
     pub geometry: CanvasGeometry,
 }
 
+/// 一次事件菜单打开时的请求、几何和菜单项身份，防止迟到选择复用新上下文。
 #[derive(Clone, Copy)]
 struct EventOnceMenuLease {
     request: EventOnceRequest,
@@ -172,6 +175,7 @@ struct EventOnceMenuLease {
     get_text: Option<eui::MenuItemId>,
 }
 
+/// 只读节点调试菜单的来源、标记代际与屏幕几何租约。
 #[derive(Clone, Copy)]
 struct DebugMenuLease {
     context: BlueprintDebugContext,
@@ -211,6 +215,7 @@ impl EventOnceMenuLease {
     }
 }
 
+/// 属性面板只读投影，包含目标节点、字段、待处理反馈、可编辑能力与选项。
 #[derive(Clone)]
 pub struct BlueprintInspectorSnapshot {
     pub context: BlueprintEditContext,
@@ -218,9 +223,10 @@ pub struct BlueprintInspectorSnapshot {
     pub fields: Vec<blueprint_editor::inspector_schema::FieldSpec>,
     pub pending: Option<(Field, String)>,
     pub editable: bool,
-    /// Opaque, revision/graph/node-bound selector keys. Values stay typed until Command planning.
+    /// 绑定版本、图和节点的不透明选择键；值保持类型化直到 Command 规划。
     pub choices: Vec<(Field, Vec<BlueprintInspectorChoice>)>,
 }
+/// 将不透明选择键与标签关联到真实类型化语义值的属性选项。
 #[derive(Clone, Debug)]
 pub struct BlueprintInspectorChoice {
     pub key: String,
@@ -240,7 +246,7 @@ fn library_field_has_override(node: &BlueprintNode, field: Field) -> bool {
     }
 }
 
-/// Frozen presentation only. The gesture/capture and author graph are independent.
+/// 仅冻结展示；手势捕获与作者图相互独立。
 #[derive(Clone)]
 struct PendingMove {
     context: BlueprintEditContext,
@@ -308,8 +314,7 @@ fn node_move_kind(
     }
 }
 
-/// A static canvas slice captured while one node is represented by a Draft.
-/// It contains no author data and is discarded whenever its presentation basis changes.
+/// 某节点由草稿表示时捕获的静态画布切片，不含作者数据；展示基线变化即丢弃。
 #[derive(Clone, Copy, PartialEq)]
 struct CanvasPaintCacheKey {
     document: usize,
@@ -321,6 +326,7 @@ struct CanvasPaintCacheKey {
     moving: NodeId,
 }
 
+/// 移动节点前后静态节点和连线 Mesh 的可丢弃缓存及命中计数。
 #[derive(Default)]
 struct CanvasPaintCache {
     key: Option<CanvasPaintCacheKey>,
@@ -333,6 +339,7 @@ struct CanvasPaintCache {
     hits: u64,
 }
 
+/// 当前指针附近的连线目标及其距离、位置和兼容性展示结果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WireCandidate {
     node: NodeId,
@@ -342,8 +349,7 @@ struct WireCandidate {
     compatible: bool,
 }
 impl State {
-    /// Selection owns an unsubmitted gesture, not an already accepted command.
-    /// Keep accepted presentation until author delivery or terminal rejection.
+    /// 选择拥有未提交手势，不拥有已接受命令；已接受展示保留到作者交付或终态拒绝。
     fn cancel_unsubmitted_move(&mut self) {
         let Some(pending) = self
             .pending_move
@@ -352,8 +358,7 @@ impl State {
         else {
             return;
         };
-        // A cancelled preview must not leave its action queued for later dispatch.
-        // Other action kinds and other identities are not cancelled here.
+        // 取消预览时不得留下稍后分派的动作；此处不取消其它动作种类或身份。
         self.edits.retain(|action| !pending.matches(action));
         self.pending_move = None;
     }
@@ -390,10 +395,9 @@ impl State {
             self.epoch = self.epoch.wrapping_add(1);
         }
         if intent == editor_input::SelectionIntent::Replace {
-            // A later replacement supersedes earlier modifier clicks in this input batch.
+            // 本批输入中，后续替换选择覆盖较早的修饰键点击。
             self.selection_actions.clear();
-            // Only the final replacement belongs to this frame's presentation. Replaying
-            // an earlier selection would invalidate a newer, already captured drag.
+            // 只有最终替换选择属于本帧展示；重放较早选择会使更新且已捕获的拖动失效。
             self.actions.clear();
             self.actions.push(primary);
         } else {
@@ -490,9 +494,10 @@ impl State {
         }
     }
 }
+/// Host 输入路由提供的画布动作状态，用于接入通用作者快捷操作。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintInputActions {
-    /// The application owns author shortcuts; standalone view fixtures retain their local route.
+    /// 作者快捷键归应用管理，独立视图夹具保留本地路由。
     pub author_shortcuts_managed: bool,
     pub disconnect: bool,
     pub confirm: bool,
@@ -559,18 +564,18 @@ fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
     #[cfg(not(test))]
     false
 }
+/// 共享蓝图展示状态的协调句柄，连接作者投影、画布、侧栏和意图队列，不直接写作品。
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintViews {
-    // Only a retained BlueprintDocument delegates its projection lifetime to
-    // its actual canvases. General sidebar-only consumers keep explicit ownership.
+    // 只有保留式 BlueprintDocument 将投影生命周期交给实际画布；普通纯侧栏消费者仍显式持有来源。
     pub(crate) fn bind_document_lifetime(&self) {
         self.state.borrow_mut().document_lifetime = true;
     }
 
-    /// Bind a host-authorized debug source independently of author permissions.
+    /// 绑定 Host 授权的调试来源，独立于作者权限。
     pub fn set_debug_context(&self, context: Option<BlueprintDebugContext>) {
         self.state.borrow_mut().debug.set_context(context);
     }
@@ -579,12 +584,12 @@ impl BlueprintViews {
         self.state.borrow().debug.context
     }
 
-    /// Actual retained canvas ID, also available on a read-only pinned view.
+    /// 真实保留画布 ID；只读固定视图也可取得。
     pub fn debug_canvas_widget(&self) -> Option<WidgetId> {
         self.state.borrow().debug_canvas
     }
 
-    /// Canonical author IDs only; collapsed-group boundary visuals have no entry.
+    /// 仅返回正式作者 ID；折叠组边界视觉不进入集合。
     pub fn debug_node_ids(&self) -> Vec<NodeId> {
         self.state.borrow().debug.nodes.iter().copied().collect()
     }
@@ -597,8 +602,7 @@ impl BlueprintViews {
         self.state.borrow_mut().debug.take_request()
     }
 
-    /// The Host's unified Input router must first establish canvas focus.
-    /// This queues an intent and never changes author or breakpoint authority.
+    /// Host 统一 Input 路由须先建立画布焦点；此处仅排队意图，不改变作者或断点权威。
     pub fn request_toggle_selected_breakpoint(&self) -> bool {
         let mut state = self.state.borrow_mut();
         let (Some(context), Some(node)) = (state.debug.context, state.selected) else {
@@ -616,7 +620,7 @@ impl BlueprintViews {
         })
     }
 
-    /// Read-only counters for frontend QA; author revisions never come from these values.
+    /// 前端 QA 的只读计数器；作者修订不能来自这些值。
     pub fn canvas_cache_stats(&self, scene: &eui::UiScene) -> Option<(u64, u64, usize, usize)> {
         self.state.borrow().view_ids.iter().find_map(|id| {
             scene
@@ -643,7 +647,7 @@ impl BlueprintViews {
     pub fn canvas_widget(&self) -> eui::WidgetRef {
         Box::new(View::new(Kind::Canvas, self.state.clone()))
     }
-    /// The retained canvas belonging to these views; never creates a second canvas.
+    /// 返回这些视图所属的保留画布，不创建第二个画布。
     pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
         self.state.borrow().view_ids.iter().find_map(|id| {
             scene
@@ -657,8 +661,7 @@ impl BlueprintViews {
                 .map(|_| *id)
         })
     }
-    /// Retire unconfirmed pointer/inline buffers when the Host switches the editing face.
-    /// Released actions and pending submissions remain owned by their original dispatch.
+    /// Host 切换编辑表面时退役未确认指针/行内缓冲；已释放动作和待处理提交仍归原分派持有。
     pub fn cancel_input_drafts(&self, scene: &mut eui::UiScene) -> bool {
         let ids = self.state.borrow().view_ids.clone();
         let mut changed = false;
@@ -872,7 +875,7 @@ impl BlueprintViews {
         s.status = status;
         s.epoch = s.epoch.wrapping_add(1);
     }
-    /// Synchronize transient selection after binding the current author snapshot.
+    /// 绑定当前作者快照后同步临时选择。
     pub fn set_selections(&self, nodes: &[NodeId], primary: Option<NodeId>) {
         let mut s = self.state.borrow_mut();
         let mut nodes = nodes
@@ -900,8 +903,7 @@ impl BlueprintViews {
         self.state.borrow().selected_wire.is_some()
     }
 
-    /// Identity-only Inspector admission; no field values or choice payloads
-    /// are constructed. Multi-selection is not represented as its primary node.
+    /// 仅按身份检查属性输入接入，不构造字段值或选项载荷；不能用主节点冒充多选集合。
     pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
         let s = self.state.borrow();
         let context = s.context?;
@@ -941,8 +943,7 @@ impl BlueprintViews {
         })
     }
 
-    /// Immutable declarations supplied by an authorized owner read. Delayed
-    /// metadata for a different revision/graph cannot become current choices.
+    /// 由已授权所属来源读取提供的不可变声明；其它版本/图的迟到元数据不能成为当前选项。
     pub fn set_author_metadata_source(
         &self,
         context: BlueprintEditContext,
@@ -971,9 +972,8 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        // Reuse a completed validation only for the identical immutable
-        // declaration allocation and exact owner/spec/binding scope. The Host
-        // still supplies a newly authorized context for the current root.
+        // 只有不可变声明分配及所属来源/操作目录/绑定作用域完全相同，才复用已完成校验；
+        // Host 仍须为当前根提供新授权上下文。
         if let (Some(proof), Some(new)) = (&state.inspector_validation, &metadata) {
             let GraphTarget::Definition { definition, graph } = new.context.graph;
             if proof.context.project == new.context.project
@@ -1032,7 +1032,7 @@ impl BlueprintViews {
         Ok(true)
     }
 
-    /// Selectors map an opaque key to a typed value from the current authorized declarations.
+    /// 选择器将不透明键映射为当前授权声明中的类型化值。
     pub fn submit_inspector_choice(
         &self,
         context: BlueprintEditContext,
@@ -1123,9 +1123,8 @@ impl BlueprintViews {
         let Some(specification) = specifications.iter().find(|spec| spec.field == field) else {
             return Ok(false);
         };
-        // A missing declaration catalog projects a reference field as read-only,
-        // but does not turn its typed identity into an editable UUID string.
-        // Reject that unsupported input shape before the presentation gate.
+        // 缺少声明目录时引用字段只读，不把类型化身份变成可编辑 UUID 文字；
+        // 在展示门禁前先拒绝这种不支持的输入形状。
         if field_editor_kind(author, field) == FieldEditorKind::Reference {
             return Err("引用字段必须选择当前声明，不能使用 UUID 文本代替".into());
         }
@@ -1164,8 +1163,7 @@ impl BlueprintViews {
         Ok(true)
     }
 
-    /// Read-only bounded candidate and actual declaration authority for a local
-    /// structured Draft. This never changes the author graph or grants a Source.
+    /// 本地结构化草稿使用的只读有界候选及真实声明资格；不改变作者图，也不授予 Source。
     pub fn inspector_library_value_editor(
         &self,
         context: BlueprintEditContext,
@@ -1203,8 +1201,7 @@ impl BlueprintViews {
         )?;
         Ok((candidate.ty, candidate.value, metadata.definition.clone()))
     }
-    /// The one existing revision-bound field queue also carries structured values.
-    /// Some returns the normalized expected value; None means no write was admitted.
+    /// 既有版本绑定字段队列同时承载结构化值；Some 返回归一化预期值，None 表示未接纳写入。
     pub fn submit_inspector_author_value(
         &self,
         context: BlueprintEditContext,
@@ -1279,7 +1276,7 @@ impl BlueprintViews {
         Ok(Some(value))
     }
 
-    /// Read-only author projection used to enable a library field's reset control.
+    /// 用于启用库字段重置控件的只读作者投影。
     pub fn inspector_field_has_override(
         &self,
         context: BlueprintEditContext,
@@ -1297,8 +1294,7 @@ impl BlueprintViews {
             .is_some_and(|node| library_field_has_override(node, field))
     }
 
-    /// Reset enters the same semantic SetProperty queue as a confirmed text edit.
-    /// No document or local history is mutated by the Inspector button.
+    /// 重置与确认文字编辑进入同一语义 SetProperty 队列；属性按钮不直接修改文档或本地历史。
     pub fn reset_inspector_library_field(
         &self,
         context: BlueprintEditContext,
@@ -1413,9 +1409,7 @@ impl BlueprintViews {
                 .flatten()
         })
     }
-    /// A bounded, read-only admission check for the current painted canvas.
-    /// Missing geometry, an unsupported ancestry or a retired index blocks
-    /// automation rather than falling back to a whole-scene search.
+    /// 对当前已绘制画布执行有界只读接入检查；缺少几何、祖先不支持或索引已退役时拒绝自动化，不回退全场景搜索。
     pub fn semantics_interaction_blocked(
         &self,
         scene: &eui::UiScene,
@@ -1486,7 +1480,7 @@ impl BlueprintViews {
                 .unwrap_or(false)
         })
     }
-    /// Activate the same title field used by the Inspector, without a synthetic key event.
+    /// 激活属性面板使用的同一标题字段，不合成按键事件。
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
         let (ids, lease, title, declared_title) = {
             let s = self.state.borrow();
@@ -1566,8 +1560,7 @@ impl BlueprintViews {
         }
         false
     }
-    /// Bind the revision carried by this graph, not a newer command context.
-    /// The document host must use this for authoritative Blueprint snapshots.
+    /// 绑定此图携带的修订，而不是更新的命令上下文；文档 Host 须用此入口安装权威蓝图快照。
     pub fn sync_author_snapshot(
         &self,
         document: Arc<BlueprintEditor>,
@@ -1575,10 +1568,8 @@ impl BlueprintViews {
         selected: Option<NodeId>,
         status: String,
     ) {
-        // Author caches have a sole mutable display owner. The Project source
-        // remains immutable and is identified only by a weak source memo here.
-        // Cold install/graph switching explicitly copies the projected graph;
-        // accepted geometry uses apply_author_geometry_receipt below instead.
+        // 作者缓存只有一个可变展示所有者；Project 来源保持不可变，此处只用弱引用备忘标识。
+        // 冷安装/切图显式复制展示图；已接受几何改用下方 apply_author_geometry_receipt。
         let retained = {
             let state = self.state.borrow();
             state
@@ -1599,8 +1590,7 @@ impl BlueprintViews {
         s.refresh_layout_basis(context, &document);
         s.refresh_organization_properties(context, &document);
         s.author_context = Some(context);
-        // A new authoritative graph replaces the preview atomically. Busy/context-only
-        // changes cannot retire it; only graph delivery or a correlated rejection can.
+        // 新权威图原子替换预览；仅 Busy/上下文变化不能退役预览，只有图交付或关联拒绝才可以。
         if s.pending_wire
             .as_ref()
             .is_some_and(|p| p.context != context)
@@ -1635,9 +1625,7 @@ impl BlueprintViews {
         state.author_root = source.map(|value| value.1);
     }
 
-    /// Patch only this view's disposable cache. An old immutable display lease
-    /// prevents mutation and requests a separate cold projection; no whole graph
-    /// is cloned to make a hot patch appear successful.
+    /// 只修补此视图的可丢弃缓存；旧不可变展示租约会阻止修改并要求单独冷投影，不能克隆整图伪装热补丁成功。
     pub fn apply_author_geometry_receipt(
         &self,
         receipt: &crate::geometry_receipt::BlueprintGeometryReceipt,
@@ -1647,8 +1635,7 @@ impl BlueprintViews {
         if state.context != Some(receipt.after) {
             return false;
         }
-        // Undo can reuse an author revision. Check the complete k-sized after
-        // image against the actual current source before memoizing its identity.
+        // Undo 可复用作者修订；记录身份前，将完整 k 项后像与真实当前来源比较。
         if !receipt.nodes.iter().all(|patch| {
             source.node(patch.id).is_some_and(|node| {
                 node.position == patch.after_position && node.size == patch.after_size
@@ -1800,8 +1787,7 @@ impl BlueprintViews {
         state.epoch = state.epoch.wrapping_add(1);
         true
     }
-    /// Call on terminal rejection/failure, including an unchanged author revision.
-    /// Successful completion is retired by sync_author_snapshot when its graph arrives.
+    /// 终态拒绝/失败时调用，即使作者修订未变；成功情况在图到达后由 sync_author_snapshot 退役。
     pub fn reject_submitted_move(&self) {
         let mut s = self.state.borrow_mut();
         s.rejected_generation = s.rejected_generation.wrapping_add(1);
@@ -1823,7 +1809,7 @@ impl BlueprintViews {
             .as_ref()
             .map(|pending| (pending.node, pending.position))
     }
-    /// Submission acknowledgement is separate from both busy state and graph delivery.
+    /// 分派确认独立于 Busy 状态及图交付。
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
         if s.context
@@ -1887,9 +1873,8 @@ impl BlueprintViews {
         if let Some(context) = context {
             s.graph_owner = Some(context.view_key());
         }
-        // Busy and a temporarily unavailable command context invalidate input leases,
-        // not the presentation of our already submitted edit. Inactive document hosts
-        // explicitly pass read_only; a different identity always retires the overlay.
+        // Busy 和暂时缺失的命令上下文使输入租约失效，不清除已提交编辑的展示。
+        // 非活动文档 Host 显式传入 read_only；不同身份始终退役覆盖。
         if (read_only
             || s.pending_move.as_ref().is_some_and(|pending| {
                 context.is_some_and(|current| !current.same_graph(pending.context))
@@ -2007,7 +1992,7 @@ impl BlueprintViews {
             })
             .flatten()
     }
-    /// Host resolves visibility and overlay routing before supplying the pointer.
+    /// 提供指针前，由 Host 先解析可见性与浮层路由。
     pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
         let mut s = self.state.borrow_mut();
         let before = s.disconnect_cursor;
@@ -2033,9 +2018,8 @@ impl BlueprintViews {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
-    /// Actual logical-pixel scale of the last presented canvas: 1 is 100% (1:1).
-    /// Fit may publish less than 10% for a large graph. A queued request is not yet
-    /// presented; use `requested_zoom_factor` when observing that handoff.
+    /// 最近已呈现画布的实际逻辑像素缩放，1 表示 100%（1:1）。
+    /// 大图适配可低于 10%；排队请求尚未呈现，观察交接时使用 `requested_zoom_factor`。
     pub fn zoom_factor(&self) -> f32 {
         self.state
             .borrow()
@@ -2043,7 +2027,7 @@ impl BlueprintViews {
             .map_or(1., |geometry| geometry.scale)
     }
 
-    /// Pending view intent, projected by Host invalidation or the next input/frame.
+    /// 待处理视图意图，由 Host 失效通知或下一输入/帧投影。
     pub fn requested_zoom_factor(&self) -> Option<f32> {
         self.state
             .borrow()
@@ -2051,10 +2035,8 @@ impl BlueprintViews {
             .map(|request| request.factor)
     }
 
-    /// Queue an absolute 10%..800% view scale around this canvas's center.
-    /// Returns false for invalid input, an unavailable canvas or no effective change.
-    /// The Host follows an accepted request with `invalidate_changed_views` so the
-    /// retained scene observes it. No author data, history or write permission is used.
+    /// 以画布中心排队绝对 10%–800% 视图缩放；无效输入、画布不可用或无实际变化返回 false。
+    /// Host 接受请求后调用 `invalidate_changed_views` 让保留场景观察到变化；不使用作者数据、历史或写权限。
     pub fn set_zoom_factor(&self, factor: f32) -> bool {
         if !factor.is_finite() || factor <= 0. {
             return false;
@@ -2078,7 +2060,7 @@ impl BlueprintViews {
         true
     }
 
-    /// Relative zoom composes with a queued request and shares the absolute limits.
+    /// 相对缩放与已排队请求组合，遵循相同绝对范围。
     pub fn zoom_by(&self, factor: f32) -> bool {
         if !factor.is_finite() || factor <= 0. || (factor - 1.).abs() <= f32::EPSILON {
             return false;
@@ -2166,9 +2148,7 @@ impl BlueprintViews {
             {
                 scene.with_widget_mut_preserving_structure(id, |widget| {
                     if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
-                        // The Host may render immediately after handling an action,
-                        // before another input/update pass. Project the queued view
-                        // intent now so that paint cannot clean its epoch unapplied.
+                        // Host 可在处理动作后、下一输入/更新前立即绘制；现在投影排队视图意图，避免绘制在尚未应用时清理其代际。
                         view.apply_requested_zoom();
                         view.cancel_stale();
                     }
@@ -2198,7 +2178,7 @@ impl BlueprintViews {
             });
         }
     }
-    /// Reveal an existing node by moving only this document's transient camera.
+    /// 仅移动本文档临时相机，使已有节点可见。
     pub fn focus_node(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
         let (document, ids) = {
             let s = self.state.borrow();
@@ -2334,8 +2314,7 @@ impl BlueprintViews {
                     )
                 })();
                 if result.is_err() {
-                    // A failed target/atlas must not leave old nodes inside the grid
-                    // beneath the next frame's CPU fallback.
+                    // 目标或图集失败时，不能把旧节点留在网格目标内，影响下一帧 CPU 回退。
                     gpu.invalidate();
                     view.gpu_presented.set(false);
                     let mut state = self.state.borrow_mut();
@@ -2375,7 +2354,7 @@ impl BlueprintViews {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
-    /// Live names/readiness are a projection; authored titles and binding identities stay intact.
+    /// 实时名称和就绪状态只是投影，作者标题与绑定身份保持不变。
     pub fn set_widget_reference_labels(
         &self,
         context: Option<BlueprintEditContext>,
@@ -2395,7 +2374,7 @@ impl BlueprintViews {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
-    /// The Host calls this when hiding the logic surface, without altering author state.
+    /// Host 隐藏逻辑表面时调用，不改变作者状态。
     pub fn retire_event_once_menu(&self) {
         let mut state = self.state.borrow_mut();
         let debug_menu = state.debug_menu.take().is_some();
@@ -2403,8 +2382,7 @@ impl BlueprintViews {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
-    /// Selection widgets express a device-independent choice; translate it through
-    /// the same revision-bound edit intent used by text fields.
+    /// 选择控件表达设备无关选择，经与文字字段相同的版本绑定编辑意图转换。
     pub fn handle_action(&self, action: &UiAction) -> bool {
         if self.handle_organization_action(action) {
             return true;
@@ -2572,6 +2550,7 @@ impl BlueprintViews {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 }
+/// 最近实际绘制的画布来源和相机，作为新手势捕获的屏幕基线。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PaintedCanvas {
     context: Option<BlueprintEditContext>,
@@ -2581,6 +2560,7 @@ struct PaintedCanvas {
     scale: f32,
 }
 
+/// 绑定作者上下文与展示租约的画布边界、原点和缩放快照。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasGeometry {
     pub widget: WidgetId,
@@ -2601,7 +2581,7 @@ impl CanvasGeometry {
             .filter(|p| p.x.is_finite() && p.y.is_finite())
     }
 }
-/// Released feedback is presentation only; it never owns or repeats a Command.
+/// 释放反馈仅用于展示，不拥有或重复执行 Command。
 #[derive(Clone, Copy)]
 struct ReleasedFusion {
     context: BlueprintEditContext,
@@ -2659,7 +2639,7 @@ impl ReleasedFusion {
     }
 }
 
-/// A value click is decided on release so a quick second press can still become a drag.
+/// 值点击在释放时判定，使快速第二次按下仍可转为拖动。
 #[derive(Clone, Copy, Debug)]
 struct NodeValueClick {
     anchor: Rect,
@@ -2709,6 +2689,7 @@ impl Gesture {
         }
     }
 }
+/// 单个行内属性编辑冻结的图、节点和字段身份。
 #[derive(Clone, Copy)]
 struct FieldLease {
     context: BlueprintEditContext,
@@ -2790,6 +2771,7 @@ enum Kind {
     Hierarchy,
     Inspector,
 }
+/// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
 struct View {
     organization_properties_controls: Option<OrganizationPropertiesControls>,
     organization_controls: OrganizationControls,
@@ -2846,8 +2828,7 @@ struct View {
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
 }
-// Sidebar observers may outlive their author tab. Only actual canvases own a
-// retained graph projection; multiple split canvases share that ownership.
+// 侧栏观察者可能比作者标签页存活更久；仅真实画布持有保留图投影，多个分屏画布共享此所有权。
 impl Drop for View {
     fn drop(&mut self) {
         let mut state = self.state.borrow_mut();
@@ -2856,8 +2837,7 @@ impl Drop for View {
             return;
         }
         if state.canvas_ids.is_empty() && state.document_lifetime {
-            // This state contains presentation data and unsent UI intents only.
-            // ProjectSession retains and consumes every dispatched author receipt.
+            // 此状态仅包含展示数据和未发送 UI 意图；每个已分派作者回执仍由 ProjectSession 保留并消费。
             let view_ids = std::mem::take(&mut state.view_ids);
             let epoch = state.epoch.wrapping_add(1);
             *state = State {
@@ -3111,9 +3091,8 @@ impl View {
         {
             return false;
         }
-        // A publication retires the author's geometry lease before the next paint.
-        // The screen-space camera is still valid: do not confuse that lease handoff
-        // with an actual pan/resize. The original author context is checked above.
+        // 发布使作者几何租约在下一绘制前退役，但屏幕相机仍有效；
+        // 不能把租约交接当成真实平移/缩放，上方已校验原作者上下文。
         self.gesture_geometry.is_some_and(|frozen| {
             state.painted_canvas.is_some_and(|painted| {
                 painted.widget == frozen.widget
@@ -3126,9 +3105,8 @@ impl View {
             })
         })
     }
-    /// Bind a new gesture to the delivered author and the camera actually on screen.
-    /// A same-document receipt can arrive immediately before Down, with no paint in
-    /// between. Never fabricate a camera from provisional layout or an unseen owner.
+    /// 新手势绑定已交付作者及屏幕实际相机；同文档回执可能在 Down 前到达，中间没有绘制。
+    /// 不能从临时布局或未呈现所属来源虚构相机。
     fn capture_gesture_geometry(&self, context: BlueprintEditContext) -> Option<CanvasGeometry> {
         if !self.editable(context) {
             return None;
@@ -3144,7 +3122,7 @@ impl View {
         {
             return None;
         }
-        // A command context alone is not evidence that its author graph arrived.
+        // 单独的命令上下文不能证明作者图已经到达。
         let delivered = match state.author_context {
             Some(author) => author == context,
             None => state
@@ -3217,7 +3195,7 @@ impl View {
     fn event_once_menu_valid(&self) -> bool {
         let state = self.state.borrow();
         if let Some(lease) = state.debug_menu {
-            // A combined menu expires as one lease, including its author items.
+            // 组合菜单作为一份租约整体失效，包括其中的作者项。
             return lease.menu == self.event_once_menu.id()
                 && lease.valid(&state)
                 && lease.bounds == self.bounds
@@ -3288,7 +3266,7 @@ impl View {
             return false;
         }
         self.pan_inertia.cancel();
-        // Fresh IDs retire delayed actions from a previous opening, even on the same node.
+        // 每次打开使用新 ID，使先前打开的迟到动作失效，即使节点相同。
         self.event_once_menu = eui::ContextMenu::themed();
         self.event_once_menu.apply_theme(&self.event_once_theme);
         let (item, get_value, get_text) = if geometry.is_none() {
@@ -3405,8 +3383,7 @@ impl View {
     }
     fn arrange_field(&mut self) {
         if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
-            // Canvas values can be only a few pixels wide after zooming out. Keep the
-            // editor at a stable screen-space size and anchor it over the displayed value.
+            // 缩小后画布值可能只有几像素宽；编辑器保持稳定屏幕尺寸，锚定在实际显示值上方。
             let kind = self.field_kind(field).unwrap_or(FieldEditorKind::Text);
             let width = match kind {
                 FieldEditorKind::Text => 260_f32,
@@ -3529,7 +3506,7 @@ impl View {
         let Some(field) = self.field else {
             return true;
         };
-        // Enter repeats and blur cannot resubmit an in-flight command.
+        // Enter 重复和失焦不能重发处理中的命令。
         if self.field_submitted {
             return true;
         }
@@ -3563,7 +3540,7 @@ impl View {
                     self.field_submitted = !unchanged;
                     self.field_input.set_read_only(!unchanged);
                 } else {
-                    // Canvas editors remain popovers; the shared feedback survives closing them.
+                    // 画布编辑器仍是弹出层；关闭后共享反馈继续保留。
                     self.cancel_field();
                 }
                 self.field_error = None;
@@ -3697,8 +3674,7 @@ impl View {
             s.geometry = None;
             return;
         };
-        // Only the final paint commits an auto-fit basis. Provisional measurement
-        // rectangles never replace the previously presented camera or geometry lease.
+        // 只有最终绘制提交自动适配基线；临时测量矩形不能替代已呈现相机或几何租约。
         if self
             .fitted
             .get()
@@ -3713,8 +3689,7 @@ impl View {
             )));
         }
         let (origin, scale) = self.transform(&document);
-        // Do not rebuild all hit curves on every node-drag frame. Active gestures
-        // retain their own target; warm the stationary author projection only.
+        // 不能在每个节点拖动帧重建全部命中曲线；活动手势持有原目标，仅为静止作者投影预热。
         if self.gesture.is_none()
             && self.state.borrow().pending_move.is_none()
             && self.deferred_drag.is_none()
@@ -3807,7 +3782,7 @@ impl View {
             .unwrap_or(node.position)
     }
 
-    /// Freeze only the current selection; never consult a later selection to move nodes.
+    /// 只冻结当前选择；移动节点时不能读取后来的选择。
     fn drag_others(
         &self,
         node: NodeId,
@@ -3963,9 +3938,8 @@ impl View {
                 )),
             );
         }
-        // Selected nodes paint their bright perimeter and external glow in the
-        // node pass, before their own Pins. Do not add a second global border
-        // here: it would break the document's node z-order.
+        // 所选节点在自己的节点绘制阶段、Pin 之前绘制亮边和外发光；
+        // 此处不能再加全局边框，否则会破坏文档节点层次顺序。
     }
 
     fn draw_pin_overlay(
@@ -4101,8 +4075,7 @@ impl View {
         if !cache.prepare_many_scope(document, scale, &moving, self.state.borrow().group_scope) {
             return None;
         }
-        // The captured disconnect still needs its original target for release validation.
-        // Submitted deletions, unlike press drafts, must no longer be clickable.
+        // 捕获的断开操作仍需原目标校验释放；已提交删除不同于按下草稿，不应继续可点击。
         let preview = self.state.borrow().pending_wire.as_ref().and_then(|p| {
             WirePreview::resolve(
                 document,
@@ -4198,8 +4171,7 @@ impl View {
         }
         let (old_origin, old_scale) = self.transform(d);
         let next_scale = (old_scale * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
-        // `zoom` is relative to the cached auto-fit basis. Limit actual scale so
-        // 100% remains 1:1 even when auto-fit used a much smaller base scale.
+        // `zoom` 相对缓存自动适配基线；限制实际比例，使较小适配基线下的 100% 仍是 1:1。
         self.zoom *= next_scale / old_scale;
         let (new_origin, new_scale) = self.transform(d);
         self.pan += point - new_origin - (point - old_origin) * (new_scale / old_scale);
@@ -4216,7 +4188,7 @@ impl View {
             .context
             .or(self.state.borrow().author_context)
             .map(BlueprintEditContext::view_key);
-        // A temporary unavailable author context must not reset a busy camera.
+        // 作者上下文临时不可用不能重置正在交互的相机。
         let Some(key) = key else {
             return;
         };
@@ -4330,7 +4302,7 @@ impl View {
             start.x.max(end.x).max(start.x + handle).max(end.x - handle),
             start.y.max(end.y),
         );
-        // Wire width and feathering can enter the viewport before its center line.
+        // 连线宽度和羽化边缘可能先于中心线进入视口。
         !(max.x + 3. < self.bounds.min.x
             || max.y + 3. < self.bounds.min.y
             || min.x - 3. > self.bounds.max.x
@@ -4418,7 +4390,7 @@ impl View {
         scale: f32,
         range: std::ops::Range<usize>,
     ) {
-        // Compute incidence once, not once per node in this dynamic pass.
+        // 此动态阶段只计算一次连接关联，不按节点重复计算。
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
@@ -4623,7 +4595,7 @@ impl View {
         }
         icons
     }
-    /// Fixed screen-space chrome is not part of the zoomable graph camera.
+    /// 固定屏幕尺寸的界面装饰不属于可缩放图相机。
     fn canvas_toolbar_offset(&self) -> Vec2 {
         if matches!(self.kind, Kind::Canvas) {
             Vec2::new(0., self.organization_controls.height())
@@ -4722,8 +4694,7 @@ impl View {
                     max.y = max.y.max(rect.max.y);
                 }
             }
-            // Leave enough graph-space room to start a marquee above the first
-            // node, without entering a real toolbar child at either tested zoom.
+            // 在首节点上方预留足够图空间开始框选，两种测试缩放下都不能命中真实工具栏子控件。
             let top = toolbar.y + 32.;
             let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
                 .min((size.y - top - 40.).max(1.) / (max.y - min.y).max(1.))
@@ -4839,8 +4810,7 @@ impl Widget for View {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-        // Only render acknowledges the epoch it actually painted. A delayed
-        // author receipt must survive cleanup of an earlier Web frame.
+        // 只有 render 确认实际绘制的代际；清理较早 Web 帧不能丢失迟到作者回执。
     }
     fn needs_frame(&self) -> bool {
         self.released_fusion.is_some()
@@ -5013,8 +4983,7 @@ impl Widget for View {
                         && self.pan_cache.borrow_mut().prepare_selection_with_wires(
                             r,
                             d,
-                            // Epoch requests repaint; immutable geometry depends on the
-                            // author Arc, selection, zoom, atlas and wire projection only.
+                            // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
                             0,
                             selection,
                             scale,
@@ -5027,11 +4996,10 @@ impl Widget for View {
                             .borrow()
                             .ready_for(self.pan_cache.borrow().mesh())
                         {
-                            // The host paints this immutable mesh into the existing grid
-                            // target before composing the Workbench. No moving vertices.
+                            // Host 先将此不可变 Mesh 绘入已有网格目标，再组合 Workbench；不移动顶点。
                             self.gpu_presented.set(true);
                         } else {
-                            // Headless paint and the first GPU frame retain the CPU path.
+                            // 无窗口绘制和首个 GPU 帧保留 CPU 路径。
                             if r.draw_mesh_translated_clipped(
                                 self.pan_cache.borrow().mesh(),
                                 self.bounds,
@@ -5060,7 +5028,7 @@ impl Widget for View {
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
                     self.draw_organization_groups(r, d, origin, scale);
-                    // Dynamic debug paint never enters NodeSlice or the pan/move mesh.
+                    // 动态调试绘制不进入 NodeSlice 或平移/移动 Mesh。
                     for marker in s.debug.markers.values() {
                         let Some(node) = d.node(marker.node) else {
                             continue;
@@ -5160,7 +5128,7 @@ impl Widget for View {
                         let endpoint = candidate
                             .map(|candidate| candidate.position)
                             .unwrap_or(*pointer);
-                        // The preview always ends at the pointer, even during fusion.
+                        // 即使融合期间，预览也始终终止于指针。
                         let (from, to) = if definition.direction == PinDirection::Output {
                             (fixed, *pointer)
                         } else {
@@ -5342,8 +5310,7 @@ impl Widget for View {
         }
         let was_gesture = self.gesture.is_some();
         self.cancel_stale();
-        // Properties are a local Draft. Child controls keep their event path;
-        // backdrop gestures cannot submit unrelated author commands.
+        // 属性只形成本地草稿；子控件保持原事件路径，背景手势不能提交无关作者命令。
         if self.state.borrow().organization_properties.is_some() {
             if editor_input::is_key_event(event)
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel)
@@ -5435,9 +5402,8 @@ impl Widget for View {
             return;
         }
         if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out) {
-            // A field is an active child. Moving focus from the canvas to that
-            // child also sends an Out event to this composite; the child's own
-            // handler owns cancellation when focus later leaves the field.
+            // 字段是活动子节点；焦点从画布移到字段也会向此组合控件发送 Out，
+            // 后续焦点离开字段时，取消由字段自己的处理器负责。
             if self.field.is_some()
                 || self.event_once_menu.is_visible()
                 || self.organization_menu.is_visible()
@@ -5686,7 +5652,7 @@ impl Widget for View {
                             } => {
                                 *dragging |= (pointer.position - *down).length_squared() >= 16.;
                                 if *dragging {
-                                    // Movement wins over click/edit, even if the pointer returns.
+                                    // 移动优先于点击/编辑，即使指针回到原处。
                                     *value_click = None;
                                     self.last_value_click = None;
                                     *position = *start + (pointer.position - *down) / *scale;
@@ -5871,7 +5837,7 @@ impl Widget for View {
                             if let Some(kind) = kind {
                                 let mut s = self.state.borrow_mut();
                                 if let Some(pending) = PendingMove::from_kind(context, &kind) {
-                                    // End can carry the whole displacement without an Update.
+                                    // 没有 Update 时，End 也可以携带全部位移。
                                     self.last_value_click = None;
                                     s.pending_move = Some(pending);
                                 }
@@ -6009,8 +5975,7 @@ impl Widget for View {
                                 && point.distance(pointer.position) <= 8.
                         }),
                 });
-                // Do not return after selection: the shared node path captures this
-                // press immediately. Only a non-dragging double release activates input.
+                // 选择后不能立即返回：共享节点路径须立刻捕获本次按下；只有未拖动的双次释放才激活输入。
             }
             if value_target.is_none()
                 && let Some((node, pin_index)) =
@@ -6036,8 +6001,7 @@ impl Widget for View {
         let selected = match self.kind {
             Kind::Canvas => {
                 let (origin, scale) = self.transform(&document);
-                // A value press is a node press, even when zoom makes the Pin hit
-                // radius overlap it. Do not turn a value drag into a wire gesture.
+                // 值区域按下属于节点按下，即使缩放后 Pin 命中半径与其重叠；不能把值拖动变成连线手势。
                 let hit_pin = value_target
                     .is_none()
                     .then(|| self.hit_pin(&document, pointer.position, origin, scale))
@@ -6314,8 +6278,7 @@ mod tests {
         let mut font = eui::FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         scene.root().render(&mut renderer);
-        // A Web delivery can land after CPU painting but before its completion
-        // is consumed. Cleaning that older frame must not acknowledge new work.
+        // Web 交付可发生在 CPU 绘制后、其完成结果被消费前；清理旧帧不能确认新工作。
         views.state.borrow_mut().epoch += 1;
         scene.root_mut().mark_clean();
         assert_eq!(scene.root().invalidation(), eui::WidgetInvalidation::Paint);
@@ -6459,7 +6422,7 @@ mod tests {
             graph: graph_target(12),
             ..a
         };
-        // Busy may temporarily hide the command context, and delivery can precede it.
+        // Busy 可临时隐藏命令上下文，且作者交付可能先于上下文恢复。
         views.set_edit_context(None, false, true);
         views.sync_author_snapshot(graph.clone(), b, Some(node), "b".into());
         views.set_edit_context(Some(b), false, false);
@@ -6687,7 +6650,7 @@ mod tests {
         assert_eq!(selected[0].1, Some(second));
         assert!(views.take_actions().is_empty());
         assert!(views.take_edit_actions().is_empty());
-        // Control remains a disconnect gesture on a Pin/wire; a node body toggles selection.
+        // Control 在 Pin/连线上仍表示断开，在节点主体上表示切换选择。
         click(
             &mut scene,
             second,
@@ -6748,8 +6711,7 @@ mod tests {
             if *node == first && name == "blueprint.title" && value == "Renamed node")
         );
         assert_eq!(graph.node(first).unwrap().title, "浮点常量");
-        // A dispatched field is not a fresh author baseline. Acknowledge the first
-        // rename before starting a second, just as the real document host does.
+        // 已分派字段不是新的作者基线；开始第二次改名前先确认第一次结果，与真实文档 Host 一致。
         assert!(!views.begin_rename(&mut scene));
         views.move_submission_result(&edits[0], true);
         let mut context = edits[0].context;
@@ -6927,8 +6889,7 @@ mod tests {
         result.disconnect_pin(second, 0).unwrap();
         assert_eq!(result.connections.len(), 1);
         assert_eq!(result.connections[0].to_pin, 1);
-        // Complete the first command before beginning another captured edit. Its
-        // submitted tombstone now deliberately blocks a second unconfirmed command.
+        // 先完成首条命令，再开始新的捕获编辑；已提交墓碑有意阻止第二个未确认命令。
         views.move_submission_result(&actions[0], true);
         let confirmed = BlueprintEditContext {
             project_revision: cell_project::ProjectRevision::new(
@@ -6951,7 +6912,7 @@ mod tests {
             .downcast_ref::<View>()
             .unwrap()
             .publish_geometry();
-        // An output Pin click still means break all connections attached to that Pin.
+        // 点击输出 Pin 仍表示断开该 Pin 的全部连接。
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         pointer_event(&mut scene, start, PointerEventKind::Up, false);
         assert!(
@@ -6987,7 +6948,7 @@ mod tests {
                 assert!(views.take_edit_actions().is_empty());
             }
         }
-        // Busy ending does not prove that the asynchronous author query has arrived.
+        // Busy 结束不能证明异步作者查询已经到达。
         views.set_edit_context(Some(action.context), false, false);
         assert_presented_position(&scene, &graph, first, position);
         let mut next = action.context;
@@ -7002,7 +6963,7 @@ mod tests {
         views.sync_author_snapshot(committed.clone(), next, Some(first), "applied".into());
         assert!(views.state.borrow().pending_move.is_none());
         assert_presented_position(&scene, &committed, first, position);
-        // Undo publishes a new revision containing the original coordinates.
+        // Undo 发布包含原坐标的新修订。
         next.document_revision += 1;
         next.project_revision = cell_project::ProjectRevision::new(3);
         views.set_edit_context(Some(next), false, false);
@@ -7193,7 +7154,7 @@ mod tests {
             }
             assert!(views.take_edit_actions().is_empty());
             assert!(views.state.borrow().pending_move.is_none());
-            // An acknowledgement arriving after queue invalidation cannot resurrect it.
+            // 队列失效后到达的确认回执不能复活该队列项。
             views.move_submission_result(&action, true);
             views.set_edit_context(Some(action.context), false, false);
             assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
@@ -7230,7 +7191,7 @@ mod tests {
         );
         key_event(&mut scene, eui::UiKey::Delete);
         assert!(views.take_edit_actions().is_empty());
-        // The next pointer preview is allowed; its author write still waits for the receipt.
+        // 允许下一次指针预览，但其作者写入仍等待回执。
         assert_presented_position(
             &scene,
             &graph,
@@ -7519,7 +7480,7 @@ mod tests {
             assert_eq!(views.canvas_geometry(), Some(original));
             assert!(view.gesture.is_some());
             view.arrange_in_slot(original.bounds);
-            view.publish_geometry(); // Same call used at the start of the final paint.
+            view.publish_geometry(); // 与最终绘制开始时使用同一调用。
         });
         assert_eq!(views.canvas_geometry(), Some(original));
         pointer_event(
@@ -7794,8 +7755,7 @@ mod tests {
         assert!(views.set_zoom_factor(1.75));
         assert_eq!(views.requested_zoom_factor(), Some(1.75));
         assert!(scene.root().needs_frame());
-        // Match CellEditor's action handler: invalidate, then render immediately.
-        // There is deliberately no scene.update between the request and this paint.
+        // 模拟 CellEditor 动作处理：先使视图失效，再立即绘制；请求与绘制之间故意不调用 scene.update。
         views.invalidate_changed_views(&mut scene);
         scene.render(size);
         assert!((views.zoom_factor() - 1.75).abs() < 0.0001);
@@ -7804,7 +7764,7 @@ mod tests {
         assert!(!scene.root().needs_frame());
 
         assert!(views.set_zoom_factor(2.));
-        // Cleaning paint state alone must not erase outstanding navigation work.
+        // 仅清理绘制状态不能抹去尚未处理的导航。
         scene.root_mut().mark_clean();
         assert!(scene.root().needs_frame());
         scene.update(size, Default::default());
@@ -7853,7 +7813,7 @@ mod tests {
         for kind in [Kind::Canvas, Kind::Hierarchy, Kind::Inspector] {
             let (views, mut scene, _, _, _) = editable_fixture(kind);
             if !matches!(kind, Kind::Canvas) {
-                // A registered non-canvas view must never be driven as a camera.
+                // 已注册的非画布视图不能当作相机驱动。
                 scene.with_widget_mut_preserving_structure(scene.root().id(), |widget| {
                     widget
                         .as_any_mut()
@@ -8019,7 +7979,7 @@ mod tests {
             "drag updates never submit"
         );
         assert!(graph.connections.is_empty());
-        // Inspect the actual painter output: the preview Bezier terminates at the cursor.
+        // 检查实际绘制输出：预览贝塞尔曲线终止于光标。
         let mut font = eui::FontAtlas::default();
         let mut painter = eui::Renderer::new(&mut font, None);
         scene.root().render(&mut painter);
@@ -8516,7 +8476,7 @@ mod tests {
             matches!(actions[0].kind, BlueprintEditKind::Connect { from_node,from_pin,to_node,to_pin } if from_node==first && to_node==second && from_pin==graph.node(first).unwrap().pin_id(0).unwrap() && to_pin==graph.node(second).unwrap().pin_id(0).unwrap())
         );
         assert!(graph.connections.is_empty());
-        // A second write cannot overtake the connection that is not yet acknowledged.
+        // 第二次写入不能越过尚未确认的连接操作。
         pointer_event(&mut scene, a, PointerEventKind::Down, true);
         pointer_event(&mut scene, a, PointerEventKind::Up, true);
         assert!(views.take_edit_actions().is_empty());
@@ -8568,9 +8528,7 @@ mod tests {
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         assert_eq!(views.state.borrow().selected, Some(first));
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
-        // The scene's deterministic test pass can exceed the real double-click
-        // interval while rebuilding text resources; preserve the gesture's first
-        // click and simulate the second click within the configured interval.
+        // 确定性场景测试在重建文字资源时可能超过真实双击间隔；保留首击，并在配置间隔内模拟第二击。
         scene.with_widget_mut(geometry.widget, |widget| {
             widget
                 .as_any_mut()

@@ -1,9 +1,10 @@
-//! Small host-owned geometry; IDs and bytes are transient and never enter the Catalog.
+//! Host 持有的小型几何；ID 与字节均为临时数据，不进入 Catalog。
 use cell_3d::{asset::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use db::BlobId;
 use std::sync::Arc;
 
+/// 展示台的临时模型、几何字节和已校验图元集合，不进入 Catalog。
 pub struct PreviewGeometry {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
@@ -17,6 +18,7 @@ pub fn version() -> ResourceVersion {
     }
 }
 #[derive(Default)]
+/// 内部程序几何构建缓冲，保存位置、法线、切线、UV 和索引。
 struct Mesh {
     positions: Vec<f32>,
     normals: Vec<f32>,
@@ -84,8 +86,8 @@ impl Mesh {
             lighting: None,
             skinning: None,
         };
-        // This host-owned primitive is bounded by the fixed sphere/cylinder/floor generators.
-        // Validate once here; the foreground renderer never performs a source decode fallback.
+        // Host 私有图元受固定球体/圆柱/地面生成器约束。
+        // 在此一次校验，前台渲染器不执行来源解码回退。
         let primitive = model.meshes[0].primitives[0].id.clone();
         let verified = Arc::new(
             model

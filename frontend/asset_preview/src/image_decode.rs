@@ -1,5 +1,5 @@
-//! Bounded, read-only image decoding. Every result is a disposable display projection.
-//! Container parsing is separate from block decoding; neither has project or storage access.
+//! 有界只读图像解码，每个结果均为可丢弃显示投影。
+//! 容器解析与块解码分离，二者均不访问项目或存储。
 
 mod block;
 mod dds;
@@ -18,6 +18,7 @@ pub const THUMBNAIL_EDGE: u32 = 160;
 const MAX_SOURCE_EDGE: u32 = 65_536;
 
 #[derive(Clone, Debug)]
+/// 共享 RGBA 显示像素及宽高，不含作者资源或读取授权。
 pub struct ImageRaster {
     pub pixels: Arc<[u8]>,
     pub width: u32,
@@ -25,6 +26,7 @@ pub struct ImageRaster {
 }
 
 #[derive(Clone, Debug)]
+/// 完整图像预览、缩略图及格式/色彩说明的可丢弃解码结果。
 pub struct ImagePreview {
     pub thumbnail: ImageRaster,
     pub preview: ImageRaster,
@@ -34,6 +36,7 @@ pub struct ImagePreview {
     pub note: String,
 }
 
+/// 容器解析后的内部 RGBA 缓冲与说明，随后生成有界预览及缩略图。
 pub(super) struct DecodedImage {
     pub(super) rgba: Vec<u8>,
     pub(super) width: u32,
@@ -76,7 +79,7 @@ pub fn preview_from_rgba(
     preview_from_owned_rgba(pixels.to_vec(), width, height, format, color_info)
 }
 
-/// The caller may transfer an owned canonical mip without an intermediate Arc/Vec copy.
+/// 调用方可移交已持有的规范 mip，避免中间 Arc/Vec 复制。
 pub fn preview_from_owned_rgba(
     pixels: Vec<u8>,
     width: u32,
@@ -113,7 +116,7 @@ pub(super) fn checked_rgba_len(width: u32, height: u32) -> Result<usize, String>
 }
 
 fn decode_raster(bytes: &[u8], extension: Option<&str>) -> Result<DecodedImage, String> {
-    // TGA does not have a reliably guessable signature. Other recognized signatures take priority.
+    // TGA 没有可靠可猜测的签名，优先匹配其它已识别格式签名。
     let format = image::guess_format(bytes)
         .ok()
         .or_else(|| extension.and_then(ImageFormat::from_extension))
@@ -204,7 +207,7 @@ fn decode_raster(bytes: &[u8], extension: Option<&str>) -> Result<DecodedImage, 
 }
 
 fn raster_error_message(format: &str, error: image::ImageError) -> String {
-    // Keep codec diagnostics available for debugging without exposing Rust structures in the UI.
+    // 保留 codec 诊断供调试，但不向 UI 暴露 Rust 内部结构。
     eprintln!("image preview ({format}) failed: {error}");
     let reason = match error {
         image::ImageError::Limits(_) => "图片尺寸或解码内存超出预览限制",
@@ -248,8 +251,8 @@ fn check_preview_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
         Ok(())
     }
 }
-/// Existing byte-space thumbnail algorithm, with cancellation checks around
-/// opaque library work. No row-level cancellation is claimed for thumbnail().
+/// 沿用字节空间缩略图算法，在不透明库调用前后检查取消。
+/// 不宣称 thumbnail() 内部支持逐行取消。
 fn finish_preview_with_cancel(
     decoded: DecodedImage,
     cancelled: &dyn Fn() -> bool,
@@ -308,8 +311,8 @@ fn finish_preview_with_cancel(
 }
 
 fn thumbnail_bounded(image: &image::RgbaImage, edge: u32) -> image::RgbaImage {
-    // imageops::thumbnail takes exact output dimensions, not a bounding box.
-    // Calculate both dimensions with one scale; round only the pixel grid.
+    // imageops::thumbnail 接受精确输出尺寸，而非包围框。
+    // 宽高使用同一个缩放比，只对像素网格取整。
     let longest = u64::from(image.width().max(image.height()));
     let fit = |dimension| ((u64::from(dimension) * u64::from(edge)) / longest).max(1) as u32;
     image::imageops::thumbnail(image, fit(image.width()), fit(image.height()))

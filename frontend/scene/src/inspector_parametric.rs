@@ -1,4 +1,4 @@
-//! Parametric component presentation and pure candidate edits. Author writes remain Project Commands.
+//! 参数化组件展示与纯候选编辑；作者修改仍通过 Project Command。
 use cell_3d::{document::SceneComponentKind, parametric::*};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
@@ -109,10 +109,12 @@ pub enum ParametricIntent {
     },
     LineColor([f64; 3]),
 }
+/// 参数几何数值输入及其行容器身份，用于保留字段并按形体显隐。
 struct NumberControl {
     id: WidgetId,
     row: WidgetId,
 }
+/// 参数化 Mesh/Curve 的保留属性控件，管理尺寸、细分、表面和持久控制点选择显示。
 pub struct ParametricControls {
     root: WidgetId,
     numbers: BTreeMap<GeometryField, NumberControl>,
@@ -654,6 +656,7 @@ pub fn is_parametric(kind: &SceneComponentKind) -> bool {
         || ParametricCurve::from_component(kind).is_some()
 }
 #[derive(Default)]
+/// 从当前几何配置提取的只读展示值集合，供数值、开关与模式控件同步。
 struct Values {
     numbers: BTreeMap<GeometryField, f64>,
     toggles: BTreeMap<u8, bool>,
@@ -839,8 +842,8 @@ fn values(kind: &SceneComponentKind, selected: Option<CurvePointId>) -> Values {
     }
     v
 }
-/// Applies a device-independent field intent to a disposable complete candidate.
-/// Callers retain their frozen author baseline; this does not submit or allocate IDs.
+/// 将设备无关字段意图应用到可丢弃的完整候选。
+/// 调用方保留冻结作者基线；此处不提交命令或分配身份。
 pub fn apply_parametric_intent(
     kind: &mut SceneComponentKind,
     intent: ParametricIntent,
@@ -1395,7 +1398,7 @@ mod tests {
         let output = TEMPLATE_FOR_TEST
             .with(|t| t.instantiate(&eui::WidgetFactoryRegistry::new(), &eui::Theme::dark()))
             .unwrap();
-        // Parse-only construction checks every stable leaf named by the controls.
+        // 仅解析的构造检查控件所引用的每个稳定叶节点。
         let controls = ParametricControls::new(output.output()).unwrap();
         assert!(controls.control_id("scene-geometry-weight").is_some());
         assert!(

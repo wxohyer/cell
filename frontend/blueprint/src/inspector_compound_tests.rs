@@ -1,5 +1,4 @@
-//! Compound library values use the retained Inspector and the existing author queue.
-//! The descriptor is intentionally not an installed executable implementation.
+//! 复合库值复用保留式属性面板与既有作者队列；描述符有意不代表已安装的可执行实现。
 use super::tests::{control, fixture_for};
 use super::*;
 use crate::blueprint_actions::{BlueprintAppliedReceipt, BlueprintEditAction};
@@ -18,6 +17,7 @@ use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
+/// 复合库值属性测试夹具，组合真实声明、保留行和嵌套字段身份。
 struct Fixture {
     views: BlueprintViews,
     ui: DeclarativeUi,
@@ -98,8 +98,7 @@ impl Fixture {
                 ],
             },
         });
-        // Generate the complete local default from the actual declarations, then let
-        // the production metadata path qualify it to the new call's real import.
+        // 从真实声明生成完整本地默认值，再通过生产元数据路径限定到新调用的真实导入。
         let default = crate::slot_inspector::default_value(
             &crate::slot_inspector::SlotTypes {
                 local: library.types.clone(),
@@ -248,8 +247,7 @@ impl Fixture {
 
     fn select(&mut self, name: &str, label: &str) {
         let id = self.form_control(name);
-        // Read the actual retained choices. Their order comes from the real schema,
-        // not a duplicate of SlotInspector's traversal implementation.
+        // 读取实际保留选项；顺序来自真实 schema，不复制 SlotInspector 的遍历实现。
         let (index, key) = self
             .ui
             .runtime()
@@ -425,8 +423,7 @@ fn compound_controls_stage_nested_values_then_confirm_one_exact_normalized_input
     };
     assert_eq!(color[0].to_bits(), 0.0_f32.to_bits());
     assert_eq!(vector[0].to_bits(), 0.0_f64.to_bits());
-    // The normalized candidate is retained for the pending receipt; repeated
-    // confirmation cannot overtake it and the read-only projection stays intact.
+    // 归一化候选保留到待处理回执；重复确认不能越过它，只读投影保持不变。
     f.press("slot-apply");
     assert!(f.views.take_edit_actions().is_empty());
     assert_eq!(f.definition, before);
@@ -517,8 +514,7 @@ fn busy_rejection_and_revision_conflict_preserve_the_original_compound_draft_lea
     f.edit("值.label", "retained draft 🦀");
     let candidate = f.candidate();
     let lease = f.context;
-    // A deliberate edit on another row still cannot silently throw away this
-    // unconfirmed form. The user must confirm or cancel it first.
+    // 刻意编辑其它行也不能静默丢弃未确认表单；用户须先确认或取消。
     f.open(f.parameter);
     assert_eq!(f.rows.library_value_draft.as_ref().unwrap().field, f.input);
     assert_eq!(f.candidate(), candidate);
@@ -569,17 +565,15 @@ fn dismissing_a_dispatched_modal_cannot_cancel_or_retarget_a_late_applied_field(
     let actions = f.views.take_edit_actions();
     assert_eq!(actions.len(), 1);
     let action = &actions[0];
-    // App::apply_blueprint_action acknowledges dispatch synchronously before
-    // apply_project_outcome changes the busy/context projection. Applied author
-    // delivery remains a separate, potentially late step below.
+    // App::apply_blueprint_action 先同步确认分派，随后 apply_project_outcome 改变 Busy/上下文投影；
+    // Applied 作者交付仍是下面独立且可能迟到的步骤。
     f.views.move_submission_result(action, true);
     f.press("slot-cancel");
     assert!(f.rows.library_value_draft.is_none());
     f.views.set_edit_context(None, false, true);
     f.views.move_submission_result(action, true);
     assert!(f.views.inspector_snapshot().is_none());
-    // A temporary command-context handoff hides the Inspector; restoring that
-    // same context must still show the original submitted field pending.
+    // 命令上下文临时交接会隐藏属性面板；恢复相同上下文仍应显示原提交字段待处理。
     f.views.set_edit_context(Some(f.context), false, true);
     let pending = f.views.inspector_snapshot().unwrap().pending;
     assert!(
@@ -640,8 +634,7 @@ fn late_invalid_member_and_nonfinite_components_cannot_escape_as_partial_field_c
             },
         );
     }
-    // A structurally equal root with an unauthorized import is not a value for
-    // this call. The actual submit entry must reject the whole borrowed tuple.
+    // 具有未授权导入的结构相等根不属于本次调用；真实提交入口必须拒绝整个借用元组。
     let mut foreign = f.candidate();
     let AuthorValue::Struct { ty, .. } = &mut foreign else {
         panic!()

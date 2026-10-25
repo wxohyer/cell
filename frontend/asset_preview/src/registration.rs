@@ -1,4 +1,4 @@
-//! Read-only preview contributions to the Cell Editor's compile-time registry.
+//! 向 Cell Editor 编译期注册表贡献只读预览入口。
 use db::AssetKind;
 use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 

@@ -1,6 +1,5 @@
-//! Disposable bounded geometry proof, independent of author/display Arc lifetime.
-//! Fields intentionally match organization_view::same_geometry. No author values,
-//! history, declaration body or strong graph ownership is retained.
+//! 可丢弃、有界的几何一致性证明，独立于作者或展示 Arc 生命周期。
+//! 字段有意与 organization_view::same_geometry 对齐；不保留作者值、历史、声明正文或图强引用。
 use blueprint_editor::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, ConnectionData, GroupPin, NodeId,
     NodeTemplate, PinDefinition, PresentationId,
@@ -8,6 +7,7 @@ use blueprint_editor::{
 use math::Vec2;
 use std::collections::BTreeMap;
 
+/// 不保留图强引用的有界几何证明，用于连线、平移和命中缓存复用。
 pub(crate) struct GeometrySnapshot {
     nodes: Vec<NodeGeometry>,
     connections: Vec<BlueprintConnection>,
@@ -15,6 +15,7 @@ pub(crate) struct GeometrySnapshot {
     groups: BTreeMap<PresentationId, GroupGeometry>,
     routes: BTreeMap<PresentationId, RouteGeometry>,
 }
+/// 节点位置、尺寸、模板及影响几何的 Pin 签名快照，不保存作者标量内容。
 struct NodeGeometry {
     id: NodeId,
     template: NodeTemplate,
@@ -23,12 +24,14 @@ struct NodeGeometry {
     format_text_arguments: usize,
     dynamic_pins: Vec<PinDefinition>,
 }
+/// 折叠组成员、父组及矩形快照，用于检测组织几何变化。
 struct GroupGeometry {
     members: Vec<NodeId>,
     parent: Option<PresentationId>,
     position: [f32; 2],
     size: [f32; 2],
 }
+/// 作者连线、路由点和命名模式的局部几何快照。
 struct RouteGeometry {
     connection: ConnectionData,
     points: Vec<[f32; 2]>,
@@ -36,8 +39,7 @@ struct RouteGeometry {
 }
 impl GeometrySnapshot {
     pub(crate) fn capture(document: &BlueprintEditor) -> Option<Self> {
-        // The broadest consumer is the existing hit cache. Bound owned geometry
-        // before cloning variable fields; overflow refuses memoization safely.
+        // 范围最广的消费者是现有命中缓存；克隆可变长字段前先限制自有几何数量，超限安全放弃记忆。
         if document.nodes.len() > 4096 || document.connections.len() > 16384 {
             return None;
         }
@@ -62,7 +64,7 @@ impl GeometrySnapshot {
                 add(pin.label.len(), 1)?;
             }
         }
-        // Include conservative BTree entry overhead as well as variable payloads.
+        // 除可变载荷外，也计入保守的 BTree 条目开销。
         add(
             document.presentation.groups.len(),
             std::mem::size_of::<GroupGeometry>() + 128,

@@ -1,4 +1,4 @@
-//! Device-independent image navigation. This state never changes a project or image resource.
+//! 设备无关的图像导航状态，不修改项目或图像资源。
 
 use math::{Rect, Vec2};
 
@@ -6,7 +6,7 @@ const MIN_ZOOM: f32 = 1.0 / 16384.0;
 const MAX_ZOOM: f32 = 64.0;
 const FIT_MARGIN: f32 = 24.0;
 
-/// Positions are logical pixels relative to the image viewport, before image transforms.
+/// 位置为相对图像视口的逻辑像素，尚未应用图像变换。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageViewIntent {
     Fit,
@@ -40,12 +40,14 @@ impl ImageBackground {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 图像平移交互的起点与原偏移，取消时可恢复视图。
 struct PanDraft {
     origin: Vec2,
     baseline: Vec2,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 单个图像视口的缩放、平移、旋转和 Fit 状态，不修改图像资源。
 pub struct ImageViewState {
     source: Vec2,
     viewport: Vec2,
@@ -73,7 +75,7 @@ impl Default for ImageViewState {
 }
 
 impl ImageViewState {
-    /// A different source starts at Fit; an unchanged projection must not call this each frame.
+    /// 不同来源从 Fit 开始；同一投影不能每帧调用此入口重置视图。
     pub fn set_source(&mut self, width: u32, height: u32) {
         self.source = Vec2::new(width as f32, height as f32);
         self.quarter_turns = 0;
@@ -82,8 +84,8 @@ impl ImageViewState {
         self.fit_image();
     }
 
-    /// A retained tab may re-decode its resource after eviction or a new source revision.
-    /// Keep navigation preferences; a new tab still initializes at Fit via `set_source`.
+    /// 保留标签页可能因淘汰或新来源修订而重新解码。保留导航偏好；
+    /// 新标签页仍经 `set_source` 初始化为 Fit。
     pub fn refresh_source(&mut self, width: u32, height: u32) {
         if self.source.x <= 0.0 || self.source.y <= 0.0 {
             self.set_source(width, height);
@@ -141,7 +143,7 @@ impl ImageViewState {
         self.draft.is_some()
     }
 
-    /// Unrotated source rectangle; the renderer rotates this about its center.
+    /// 未旋转的来源矩形；渲染器围绕其中心执行旋转。
     pub fn image_rect(&self) -> Rect {
         let center = self.viewport * 0.5 + self.pan;
         let half = self.source * (self.zoom * 0.5);
@@ -268,7 +270,7 @@ impl ImageViewState {
     }
 
     fn clamp_pan(&mut self) {
-        // Keep at least a small part of the image reachable, without breaking aspect or anchoring.
+        // 至少保留一小部分图像可达，同时维持宽高比与锚点。
         let limit = (self.viewport + self.rotated_size()) * 0.5 - Vec2::splat(24.0);
         self.pan = Vec2::new(
             self.pan.x.clamp(-limit.x.max(0.0), limit.x.max(0.0)),

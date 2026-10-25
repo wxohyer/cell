@@ -1,5 +1,5 @@
-//! Structurally checked, immutable handoff from the Host's authorized frozen recipe resolver.
-//! This owns no read authorization; the Host must guard its original session before installation.
+//! Host 授权冻结配方解析器提供的已做结构校验、不可变交接数据。
+//! 数据自身不持有读取授权，安装前仍须由 Host 核实原会话。
 use crate::render_recipe_inspector::{RecipeAuthorVersion, RecipeCandidateKind, RecipeViewLease};
 use cell_3d::{asset::*, projection::ResourceVersion, render_recipe::*};
 use db::BlobId;
@@ -17,13 +17,14 @@ pub enum RecipePreviewEnvironmentKey {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 独立的当前作者读取基线，包含编辑游标、保存版本、dirty 与正文 hash。
 pub struct RecipePreviewBaseline {
     pub author_cursor: Option<cell_project::ProjectEditCursor>,
     pub saved_revision: Option<db::AssetRevisionId>,
     pub dirty: bool,
     pub content_hash: BlobId,
 }
-/// A transient read lock is not source revocation and never grants display authority.
+/// 临时读取锁不代表来源被撤权，也不授予显示资格。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecipePreviewBaselineState {
     Ready(RecipePreviewBaseline),
@@ -31,6 +32,7 @@ pub enum RecipePreviewBaselineState {
     Unavailable,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 配方渲染完整来源键，绑定基线、作者版本、租约、候选及模型/环境身份。
 pub struct RecipePreviewKey {
     pub baseline: RecipePreviewBaseline,
     pub version: RecipeAuthorVersion,
@@ -42,6 +44,7 @@ pub struct RecipePreviewKey {
     pub environment: RecipePreviewEnvironmentKey,
 }
 #[derive(Debug)]
+/// Host 交接的不可变配方、模型和环境准备数据，不自行授予读取权限。
 pub struct RecipePreviewData {
     key: RecipePreviewKey,
     definition: Arc<AuthorRecipeDefinition>,
@@ -50,6 +53,7 @@ pub struct RecipePreviewData {
     prepared: Arc<PreparedEnvironment>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 光栅配方中不可用及仅保留的设置说明，用于如实反馈消费能力。
 pub struct RecipeRasterCapability {
     pub unavailable: Vec<&'static str>,
     pub deferred: Vec<&'static str>,
@@ -66,8 +70,8 @@ impl RecipeRasterCapability {
         }
     }
 }
-/// Presentation only: describe active author blocks already carried by a frozen
-/// source. This neither validates materials nor changes renderer/Apply authority.
+/// 仅描述冻结来源已携带的活动作者参数块；
+/// 不校验材质，也不改变 renderer/Apply 权威。
 pub(crate) fn raster_approximation_text<'a>(
     materials: impl IntoIterator<Item = &'a MaterialAsset>,
 ) -> Option<String> {
@@ -165,7 +169,7 @@ impl RecipePreviewData {
                 {
                     return Err("环境格式、身份或sealed mip证明不匹配".into());
                 }
-                // Prepared radiance belongs to the Host sealed bridge; no pixel copy/convolution here.
+                // 准备辐射由 Host sealed 桥保证；此处不复制或卷积像素。
             }
             _ => return Err("环境定义与精确来源资格不匹配".into()),
         }
@@ -192,8 +196,8 @@ impl RecipePreviewData {
     pub fn prepared_environment(&self) -> &Arc<PreparedEnvironment> {
         &self.prepared
     }
-    /// Visible feedback from existing source facts; unavailable capability keeps
-    /// its original priority and its original admission predicates.
+    /// 按现有来源事实生成可见反馈；
+    /// 不可用能力保留原优先级及准入判断。
     pub fn raster_capability_text(&self) -> String {
         let capability = self.capability();
         let text = capability.text();
@@ -276,9 +280,9 @@ impl RecipePreviewData {
         })
     }
 }
-// Floating roots have already been resolved against the Host's sealed Catalog and
-// rechecked at installation. Root Pending uses an exact version, so current_versions
-// only describes floating dependencies; it is not another root-authority map.
+// 浮动根已按 Host sealed Catalog 解析并在安装时复核。
+// 根 Pending 使用精确版本，current_versions 仅描述浮动依赖，
+// 不是另一份根权威映射。
 fn check_snapshot(
     s: &AssetResourceSnapshot,
     key: &RecipePreviewKey,

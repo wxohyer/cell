@@ -1,4 +1,4 @@
-//! Bounded color swatches for the existing Color constant, including alpha zero.
+//! 为现有 Color 常量生成有界色块，包括 Alpha 为零的情况。
 use blueprint_editor::{BlueprintNode, NodeProperty};
 use eui::Renderer;
 use math::{Color32, Rect, Vec2};

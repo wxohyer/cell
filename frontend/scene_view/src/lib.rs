@@ -1,7 +1,7 @@
-//! Reusable, read-only 3D Scene view and transient Gizmo/Effect presentation.
+//! 可复用的只读三维 Scene 视图，以及临时 Gizmo/特效展示。
 //!
-//! Scene authoring and Prefab asset preview share this implementation. There is no
-//! ProjectSession, document persistence, history, or GPU submit in this crate.
+//! Scene 作者编辑和 Prefab 资产预览共用本实现；
+//! 本包不拥有 ProjectSession、作品持久化、历史或 GPU 队列提交。
 pub mod scene_camera;
 pub mod scene_effects;
 pub mod scene_gizmo;

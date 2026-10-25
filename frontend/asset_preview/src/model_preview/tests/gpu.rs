@@ -12,7 +12,7 @@ pub(super) fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData
     let crate::model_data::ModelPreviewData::Mesh { snapshot, .. } = data else {
         return;
     };
-    // Device/UI creation is application startup, not opening a model in an existing workbench.
+    // 设备/UI 创建属于应用启动，不计作已有 Workbench 中打开模型。
     let context = context();
     let mut ui =
         render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -71,8 +71,8 @@ pub(super) fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData
     }
 }
 
-/// Opt-in, read-only regression against a caller-selected published project. Exercise the same
-/// shared GPU path as the document, including every clip and full-resolution source textures.
+/// 显式启用、针对调用方指定已发布项目的只读回归。
+/// 走文档相同共享 GPU 路径，覆盖每个片段及全分辨率源纹理。
 pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
     let crate::model_data::ModelPreviewData::Mesh {
         snapshot,

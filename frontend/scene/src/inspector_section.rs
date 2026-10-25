@@ -1,4 +1,4 @@
-//! Entity-local section-plane Draft. Only Apply produces a semantic author intent.
+//! 实体局部剖切平面草稿；只有 Apply 才产生语义作者意图。
 use crate::inspector_transform::SceneInspectorVersion;
 use cell_3d::document::{SceneEntityId, SceneSectionPlane, SectionKeepSide};
 use eui::{
@@ -7,6 +7,7 @@ use eui::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
+/// 绑定精确作者版本与实体的剖切应用请求，平面为 None 时表示继承。
 pub struct SectionApplyRequest {
     pub version: SceneInspectorVersion,
     pub entity: SceneEntityId,
@@ -16,6 +17,7 @@ pub enum SectionDecision {
     Updated,
     Apply(SectionApplyRequest),
 }
+/// 实体局部剖切面板与未确认草稿；明确应用后交出请求，取消不写作者。
 pub struct SectionInspector {
     visible: WidgetId,
     mode: WidgetId,

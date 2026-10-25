@@ -1,4 +1,4 @@
-//! Bounded transient Effect form. Reads and all accepted writes stay with the Host session.
+//! 有界临时特效表单；读取及已接受写入均由 Host 会话负责。
 use cell_3d::{
     asset::{AssetData, AssetDocument},
     effects::{EffectAsset, ProceduralGasVolume},
@@ -14,17 +14,20 @@ use eui::{
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 特效表单所属控件与代际租约，用于拒绝旧视图动作。
 pub struct EffectViewLease {
     pub owner: WidgetId,
     pub generation: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 特效作者来源的项目、资产、项目修订与作者修订身份。
 pub struct EffectAuthorVersion {
     pub project: ProjectId,
     pub asset: AssetId,
     pub project_revision: ProjectRevision,
     pub author_revision: u64,
 }
+/// Host 提供的授权特效正文、权限、租约及提交反馈，只供表单投影。
 pub struct EffectAuthorFrame<'a> {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -37,6 +40,7 @@ pub struct EffectAuthorFrame<'a> {
     pub error: Option<&'a str>,
 }
 #[derive(Clone, Debug)]
+/// 冻结原作者版本、视图租约、正文 hash 和完整特效定义的一次确认。
 pub struct EffectApplyRequest {
     pub version: EffectAuthorVersion,
     pub lease: EffectViewLease,
@@ -225,12 +229,14 @@ const FIELDS: [(Field, &str, f64, Option<f64>, f64); 26] = [
     (Field::HotGreen, "高温颜色 · G", 0., Some(16.), 0.01),
     (Field::HotBlue, "高温颜色 · B", 0., Some(16.), 0.01),
 ];
+/// 特效草稿开始时冻结的作者版本、租约、hash 与完整定义。
 struct Baseline {
     version: EffectAuthorVersion,
     lease: EffectViewLease,
     hash: db::BlobId,
     definition: EffectAsset,
 }
+/// 特效参数表单，管理本地 Draft 和一次 Apply，作者写入与回执由 Host 负责。
 pub struct EffectAuthorInspector {
     status: WidgetId,
     layer: WidgetId,
@@ -346,8 +352,8 @@ impl EffectAuthorInspector {
         self.message = Some(message);
         self.refresh(ui);
     }
-    /// Retire only an unsubmitted form. Unknown or accepted writes retain their
-    /// original source, candidate and eventual completion ownership.
+    /// 仅退役未提交表单；Unknown 或已接受写入保留其原来源、
+    /// 候选值及最终完成结果的所有权。
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         if self.submitted || self.pending || self.unknown || !self.has_unconfirmed_draft() {
             return false;
@@ -638,12 +644,12 @@ impl EffectAuthorInspector {
         self.refresh(ui);
         Some(EffectAuthorDecision::Updated)
     }
-    /// A disposable form owns a frozen author baseline until Apply/Cancel/retirement.
-    /// Publication scheduling may observe this hint; it never becomes author state.
+    /// 临时表单在 Apply/Cancel/退休前持有冻结作者基线。
+    /// 发布调度可以观察此提示，但它不成为作者状态。
     pub fn has_unconfirmed_draft(&self) -> bool {
         !self.submitted && (self.dirty || self.editing.is_some())
     }
-    /// Qualified transient candidate; it never masquerades as a saved resource snapshot.
+    /// 已取得资格的临时候选，不能冒充已保存资源快照。
     pub fn preview_candidate(&self) -> Option<(EffectAuthorVersion, u64, &EffectAsset)> {
         if !self.preview_authorized || self.unknown {
             return None;
@@ -873,9 +879,8 @@ fn stretch_rows(panel: &mut eui::VBox) {
         .map(|id| panel.remove_child(id).expect("existing form row"))
         .collect();
     for child in children {
-        // Select is an intrinsic control. Its enclosing row may fill the form, while the
-        // unchanged leaf keeps its supported Auto measurement/arrangement contract.
-        // Do not ask a LegacyIntrinsic leaf to accept an exact Stretch rectangle.
+        // Select 使用内在尺寸；外层行可填满表单，叶节点仍遵守 Auto 测量/排列合同。
+        // 不能要求 LegacyIntrinsic 叶节点接受精确 Stretch 矩形。
         let row: WidgetRef = if child.layout_support() == eui::LayoutSupport::LegacyIntrinsic {
             let mut intrinsic_row = eui::VBox::new();
             intrinsic_row.set_padding(math::Vec2::ZERO);

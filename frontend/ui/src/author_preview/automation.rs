@@ -1,5 +1,5 @@
-//! Read-only source projections and bounded basic accessibility actions for an embedded preview.
-//! The Host must bind project/asset/view ownership and require Preview mode before performing.
+//! 嵌入预览的只读来源投影，以及受预算约束的基础辅助功能动作。
+//! 执行动作前，Host 必须绑定项目、资产和视图归属，并校验当前为 Preview 模式。
 use super::*;
 use eui::{SemanticsAction, SemanticsActionKind, SemanticsActionRequest, WidgetSemantics};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,23 +14,23 @@ pub struct PreviewAutomationNode {
     pub source: UiNodeId,
     pub parent: Option<UiNodeId>,
     pub target: WidgetId,
-    /// Logical pixels in the inner preview; the Host supplies the outer pan/zoom transform.
+    /// 内层预览中的逻辑像素；外层平移和缩放变换由 Host 提供。
     pub bounds: Rect,
     pub clip: Rect,
     pub visible: bool,
     pub enabled: bool,
     pub focused: bool,
-    /// Runtime attributes and supported actions, with protected values/selection removed.
+    /// 运行属性与支持的动作；已剔除受保护的值和文本选区。
     pub semantics: WidgetSemantics,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewAutomationObservation {
-    /// Opaque lease, bound to the preview instance, layout and sanitized interaction state.
+    /// 不透明租约，绑定预览实例、布局及脱敏后的交互状态。
     pub generation: String,
     pub document_revision: u64,
     pub viewport: Vec2,
     pub interaction_blocked: bool,
-    /// Source hierarchy in retained traversal order, including hidden authored nodes.
+    /// 按保留树遍历顺序排列的来源层级，包含作者文档中的隐藏节点。
     pub nodes: Vec<PreviewAutomationNode>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +134,7 @@ pub(super) fn observe(
         .iter()
         .map(|(source, widget)| (*widget, *source))
         .collect();
-    // One retained walk avoids an independent sibling/path search for every authored node.
+    // 一次保留树遍历即可避免为每个作者节点独立搜索兄弟节点或路径。
     let mut info = BTreeMap::new();
     widget_info(preview.scene.root(), &sources, &mut info, &mut 0)?;
     let mut order = Vec::new();
@@ -176,7 +176,7 @@ pub(super) fn observe(
         if attributes.sensitive {
             attributes.value = None;
             attributes.text_selection = None;
-            // Protected selection is neither observed nor manipulable as a length oracle.
+            // 不观察或操作受保护选区，避免通过选区推断秘密文本长度。
             attributes
                 .actions
                 .retain(|action| *action != SemanticsActionKind::SetTextSelection);
@@ -221,7 +221,7 @@ pub(super) fn observe(
         node.visible.hash(&mut hash);
         node.enabled.hash(&mut hash);
         node.focused.hash(&mut hash);
-        // Only the sanitized projection participates; password bytes and offsets are never hashed.
+        // 仅让脱敏投影参与计算，绝不哈希密码字节或偏移。
         format!("{:?}", node.semantics).hash(&mut hash);
         nodes.push(node);
     }
@@ -295,8 +295,8 @@ pub(super) fn perform(
     } else {
         host_focus
     };
-    // All accepted actions advance the view-only lease, including same-value SetValue.
-    // Protected edit revisions are excluded above, so comparison cannot reveal secret equality.
+    // 所有已接受动作都会推进仅用于视图的租约，包括同值 SetValue。
+    // 上文已排除受保护编辑修订，比较租约不会泄露秘密值是否相同。
     preview.automation_epoch = preview
         .automation_epoch
         .checked_add(1)

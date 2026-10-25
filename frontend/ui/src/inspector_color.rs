@@ -1,5 +1,5 @@
-//! Presentation-only color candidates. Author acceptance stays in Inspector's
-//! existing revision-bound submission path; picker drag completion is never commit.
+//! 仅供展示的颜色候选值；作者修改沿用属性面板现有的版本绑定提交路径。
+//! 拾色器拖动完成只结束局部交互，不代表作者修改已确认。
 use super::*;
 use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
 use math::{Color32, Vec2};
@@ -35,7 +35,7 @@ fn literal_color(value: &str, theme: &eui::Theme) -> Option<Color32> {
 }
 
 pub(super) fn equivalent_color_values(a: &str, b: &str) -> bool {
-    // Tokens retain their exact author source; literals compare RGBA bytes.
+    // token 保留精确作者源码；颜色字面值通过 RGBA 字节比较。
     if a.trim() == b.trim() {
         return true;
     }
@@ -121,8 +121,8 @@ impl UiInspectorRows {
                     picker.set_open(false);
                 });
         }
-        // Configure the hidden palette before the modal is opened, so its first
-        // preferred-size/layout pass already reserves the complete inline panel.
+        // 打开模态窗口前先配置隐藏调色板，
+        // 使首次首选尺寸计算与布局就为完整内联面板留出空间。
         if let Some(id) = self.color_id(key, "ui-color-palette") {
             ui.runtime_mut()
                 .scene_mut()
@@ -161,7 +161,7 @@ impl UiInspectorRows {
         }
         self.submitted
             .retain(|_, submission| submission.pending.is_some() || submission.rejected.is_some());
-        // A dispatched command remains in `submitted` and is consumed normally.
+        // 已发送的命令继续保留在 `submitted` 中，按原流程消费结果。
         true
     }
 
@@ -363,7 +363,7 @@ impl UiInspectorRows {
                 }
                 (UiActionKind::EditCancelled, _) => {
                     if let Some(baseline) = draft.palette_baseline.take() {
-                        // A token or precise source remains exact after cancelling its preview.
+                        // 取消预览后仍保留 token 或精确源码。
                         draft.editor = baseline;
                         changed = true;
                         restored_palette = true;
@@ -372,7 +372,7 @@ impl UiInspectorRows {
                 (UiActionKind::EditConfirmed, _) => draft.palette_baseline = None,
                 _ => {}
             }
-            // Completed marks the release of one slider drag, never author commit.
+            // Completed 只表示一次滑块拖动释放，不代表作者提交。
         } else if !draft.dispatching
             && input == Some(action.source)
             && matches!(
@@ -436,7 +436,7 @@ impl UiInspectorRows {
             if !restored_palette {
                 draft.modified = true;
             }
-            // Invalid text remains in its source until repaired; it cannot confirm.
+            // 无效文字保留在原输入中等待修正，此时不能确认。
             if draft.error.is_none() {
                 self.color_controls(ui, &draft, Some(action.source));
             } else {

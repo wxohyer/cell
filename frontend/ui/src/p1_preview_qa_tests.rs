@@ -226,8 +226,8 @@ fn malformed_embedded_content_ids_reject_without_mutating_preview_or_author_curs
         );
         assert_eq!(document.views.inspector_snapshot().unwrap().revision, 4);
     }
-    // A real next property edge still consumes the original cursor/revision,
-    // proving both rejected inputs left the accepted source binding untouched.
+    // 后续真实属性变更仍使用原游标与修订号，
+    // 证明两次被拒绝的输入均未改变已接受的来源绑定。
     let old = layout.nodes[&layout.root].clone();
     let mut next = old.clone();
     next.text = "valid next edge".into();

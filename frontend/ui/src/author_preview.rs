@@ -1,4 +1,4 @@
-//! Retained author preview built directly from IR. All geometry comes from EUI.
+//! 直接从 IR 构建的保留式作者预览；全部几何信息均来自 EUI。
 #[cfg(test)]
 #[path = "p1_preview_qa_tests.rs"]
 mod p1_independent_qa;
@@ -17,7 +17,7 @@ use ui_editor::{
     layout_document::{EuiSlot, LayoutBudget, LayoutDocument, StoredDockRegion, StoredSlot},
 };
 
-/// Opaque geometry lease, unique across preview hosts as well as rebuilds.
+/// 不透明的几何租约；不同预览宿主及每次重建之间均保持唯一。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewGeneration {
     epoch: UiNodeId,
@@ -31,6 +31,7 @@ impl PreviewGeneration {
         self.epoch == other.epoch
     }
 }
+/// 单个作者节点的实际布局投影，供命中、选框和布局工具读取。
 #[derive(Clone, Debug)]
 pub struct PreviewNodeGeometry {
     #[allow(dead_code)]
@@ -38,11 +39,11 @@ pub struct PreviewNodeGeometry {
     #[allow(dead_code)]
     pub widget: WidgetId,
     pub actual_bounds: Rect,
-    /// Ancestor clipping in the same preview coordinates as actual_bounds.
+    /// 祖先裁剪范围，与 `actual_bounds` 使用相同的预览坐标系。
     pub clip_rect: Rect,
-    /// Available only for containers exposing an authoritative content rectangle.
+    /// 仅在容器提供权威内容矩形时可用。
     pub parent_content_rect: Option<Rect>,
-    /// Exact-slot widgets retain the parent allocation as their bounds.
+    /// 使用精确 Slot 的控件以父容器分配的矩形作为边界。
     #[allow(dead_code)]
     pub allocated_rect: Option<Rect>,
     pub visible: bool,
@@ -141,6 +142,7 @@ fn content_rect(widget: &dyn eui::Widget) -> Option<Rect> {
                 .and_then(|p| p.content_rect())
         })
 }
+/// 带作者修订和几何租约的预览快照，不是可持久修改的布局正文。
 #[derive(Clone, Debug)]
 pub struct PreviewGeometry {
     pub document_revision: u64,
@@ -149,7 +151,7 @@ pub struct PreviewGeometry {
     pub nodes: BTreeMap<UiNodeId, PreviewNodeGeometry>,
 }
 
-/// Owns runtime widgets. Document transactions and design input interception belong to the host.
+/// 持有预览中的运行控件；作品事务与设计模式输入拦截由宿主负责。
 pub struct LayoutPreview {
     scene: UiScene,
     #[allow(dead_code)]
@@ -158,12 +160,12 @@ pub struct LayoutPreview {
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
     slots: BTreeMap<UiNodeId, StoredSlot>,
-    /// Actual child on each parent edge, including generated Visibility wrappers.
+    /// 每条父子边上实际挂载的子控件，包括自动生成的 Visibility 包装。
     slot_widgets: BTreeMap<UiNodeId, WidgetId>,
     visibility: BTreeMap<UiNodeId, WidgetId>,
     revision: u64,
     generation: PreviewGeneration,
-    /// Transient accepted automation actions, including no-ops; never author state.
+    /// 临时记录已接受的自动化动作（含无操作动作），不属于作品状态。
     automation_epoch: u64,
     geometry: Option<PreviewGeometry>,
     display_contexts: Vec<DisplayContext>,
@@ -186,7 +188,7 @@ impl LayoutPreview {
             eui::UiTextureAtlas::default_shared(),
         )
     }
-    /// Embedding hosts share atlases so the retained subtree uses the outer renderer's resources.
+    /// 嵌入宿主共享图集，使保留子树复用外层渲染器的资源。
     pub fn build_with_shared_resources(
         document: &LayoutDocument,
         revision: u64,
@@ -241,7 +243,7 @@ impl LayoutPreview {
             scratch_display_contexts: Vec::new(),
         })
     }
-    /// The caller retires this disposable preview on any projection failure.
+    /// 投影失败时，由调用方退役这份可丢弃的预览。
     pub fn apply_property_receipt(
         &mut self,
         receipt: &crate::UiPropertyReceipt,
@@ -454,8 +456,7 @@ impl LayoutPreview {
                                 .downcast_mut::<eui_components::plot::Plot>(),
                             plot,
                         ) {
-                            // This is the same pure parser used by the registered
-                            // factory. It preserves retained curves and trace state.
+                            // 复用注册工厂使用的纯解析器，保留已有曲线与轨迹状态。
                             let _ = plot.set_aspect(configuration.aspect);
                             let _ = plot.set_initial_view(configuration.view);
                             let _ = plot.set_navigation(configuration.pan, configuration.zoom);
@@ -492,7 +493,7 @@ impl LayoutPreview {
         Ok(())
     }
 
-    /// Failed builds preserve the previously accepted scene and geometry.
+    /// 构建失败时保留上一次已接受的场景与几何信息。
     pub fn apply_label_font_patch(
         &mut self,
         document: &LayoutDocument,
@@ -533,7 +534,7 @@ impl LayoutPreview {
         Ok(())
     }
 
-    /// Failed builds preserve the previously accepted scene and geometry.
+    /// 构建失败时保留上一次已接受的场景与几何信息。
     #[allow(dead_code)]
     pub fn rebuild(
         &mut self,
@@ -553,9 +554,9 @@ impl LayoutPreview {
         *self = replacement;
         Ok(())
     }
-    /// Apply a transient drag to the retained runtime without rebuilding widgets or atlases.
-    /// Structural changes (including Grid cells and Dock region configuration) require rebuild.
-    /// Every attempt expires existing geometry leases; failed batches restore prior slots/bounds.
+    /// 将临时拖动应用到保留式预览，无需重建控件或图集。
+    /// 结构修改（包括 Grid 单元和 Dock 区域配置）仍需重建。
+    /// 每次尝试均使已有几何租约失效；批量更新失败时恢复原 Slot 和边界。
     pub fn apply_layout_slots(
         &mut self,
         edits: &[(UiNodeId, StoredSlot)],
@@ -615,7 +616,7 @@ impl LayoutPreview {
             runtime_layout_error(self.scene.root()).map_or(Ok(()), Err)
         })();
         if let Err(error) = result {
-            // Restoring all prepared slots also covers a setter failing halfway through a batch.
+            // 恢复所有已准备的 Slot，也覆盖批量设置执行到一半失败的情况。
             for &(node, parent, child, old, _, _) in &prepared {
                 self.scene
                     .with_widget_mut_preserving_structure(parent, |widget| {
@@ -657,14 +658,14 @@ impl LayoutPreview {
         Ok(())
     }
 
-    /// Pure, redacted runtime observation; does not arrange or mutate the preview.
+    /// 只读、脱敏的运行观察，不执行布局，也不修改预览。
     pub fn observe_automation(
         &self,
     ) -> Result<automation::PreviewAutomationObservation, LayoutError> {
         automation::observe(self)
     }
-    /// Host must validate project/asset/view identity and Preview mode first. The returned
-    /// frame is trusted Host output (including sensitive actions), never an external reply.
+    /// Host 必须先校验项目、资产、视图身份和 Preview 模式。
+    /// 返回帧是可信宿主输出（可能包含敏感动作），不得作为外部查询响应。
     pub fn perform_automation(
         &mut self,
         target: &automation::PreviewAutomationTarget,
@@ -672,7 +673,7 @@ impl LayoutPreview {
     ) -> Result<UiFrame, LayoutError> {
         automation::perform(self, target, action, None)
     }
-    /// Uses the actual Host focus state in the same accessibility transaction; false rejects.
+    /// 在同一次辅助功能事务中使用真实 Host 焦点；传入 false 时拒绝执行。
     pub fn perform_automation_with_host_focus(
         &mut self,
         target: &automation::PreviewAutomationTarget,
@@ -688,19 +689,19 @@ impl LayoutPreview {
     pub fn build_output(&self) -> &BuildOutput {
         &self.output
     }
-    /// Any runtime mutation invalidates outstanding geometry before exposing widgets.
+    /// 暴露可变控件前，先使所有未过期的几何租约失效。
     pub fn with_scene_mut<R>(&mut self, edit: impl FnOnce(&mut UiScene) -> R) -> R {
         self.geometry = None;
         edit(&mut self.scene)
     }
-    /// Reset transient clipboard ownership without invalidating layout geometry.
+    /// 重置临时剪贴板归属，不使布局几何失效。
     pub fn reset_clipboard_session(&mut self) {
         self.scene.reset_clipboard_session();
     }
     pub fn arrange(&mut self, viewport: Vec2) -> Result<UiFrame, LayoutError> {
         self.update(viewport, UiInput::default())
     }
-    /// Preview-mode input; the application must intercept design-mode gestures first.
+    /// 预览模式输入；应用必须事先拦截设计模式手势。
     pub fn update(&mut self, viewport: Vec2, input: UiInput) -> Result<UiFrame, LayoutError> {
         self.update_inner(viewport, input, None)
     }
@@ -728,9 +729,8 @@ impl LayoutPreview {
                 "requires finite nonnegative dimensions",
             ));
         }
-        // Count input transactions, not their effects: a protected same-value edit and
-        // a changed value must retire an old observation identically. Accessibility is
-        // counted once by perform_automation; idle layout/paint/ticks do not advance this.
+        // 统计输入事务而非结果：受保护字段的同值编辑与改值编辑必须同样退役旧观察。
+        // 辅助功能动作由 perform_automation 计数一次；空闲布局、绘制和时钟推进不计入。
         if matches!(&event, Some(PreviewInput::Event(_)))
             || (event.is_none() && input.text_edit.is_some())
         {
@@ -751,9 +751,8 @@ impl LayoutPreview {
         let viewport_changed = previous
             .as_ref()
             .is_none_or(|geometry| geometry.viewport != viewport);
-        // Scrolling changes display coordinates without a layout pass. Reuse the
-        // observation buffers so ordinary hover paints do not allocate a new map
-        // or invalidate leases when the displayed geometry did not change.
+        // 滚动无需布局也会改变显示坐标。复用观察缓冲，避免普通悬停绘制重新分配映射；
+        // 显示几何未变时，也不应使租约失效。
         let mut display_changed = false;
         if viewport_changed || frame.mesh_changed || frame.timings.layout_passes > 0 {
             self.scratch_display_contexts.clear();
@@ -790,8 +789,8 @@ impl LayoutPreview {
             .iter()
             .map(|context| (context.widget, *context))
             .collect();
-        // Bounds/support/common content rects were collected in one runtime traversal.
-        // Avoid N widget-path walks through the same wide sibling lists.
+        // 边界、布局支持和通用内容矩形已在一次运行树遍历中收集，
+        // 避免为每个控件重复搜索同一批宽层级兄弟节点。
         let nodes = self
             .widgets
             .iter()

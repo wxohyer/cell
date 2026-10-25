@@ -1,4 +1,4 @@
-//! Presentation-only grouping; folding retains the field widgets and their IDs.
+//! 仅负责属性行的展示分组；折叠时保留字段控件及其身份。
 use editor_ui_shared::{
     TemplateInstance,
     field_rows::{FieldRowKey, KeyedFieldRows},

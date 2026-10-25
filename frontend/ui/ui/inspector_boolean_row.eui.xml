@@ -1,4 +1,8 @@
-<SizeBox height="26" padding="0"><AnchorPanel>
-  <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-  <Frame class="ui-inspector-field" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px" padding="3 7"><Checkbox id="ui-row-boolean" class="ui-inspector-checkbox" text=""/></Frame>
-</AnchorPanel></SizeBox>
+<SizeBox height="26" padding="0">
+  <AnchorPanel>
+    <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+    <Frame class="ui-inspector-field" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px" padding="3 7">
+        <Checkbox id="ui-row-boolean" class="ui-inspector-checkbox" text=""/>
+    </Frame>
+  </AnchorPanel>
+</SizeBox>

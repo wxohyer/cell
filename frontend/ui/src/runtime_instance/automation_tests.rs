@@ -45,7 +45,7 @@ fn switch_disabled_loading_and_read_only_keep_runtime_model_and_automation_gates
             ui.perform_automation(&target(&ui, source), RuntimeUiAutomationAction::Toggle)
                 .is_err()
         );
-        // Silent Host setters may update the Bool while all user mutation routes remain gated.
+        // Host 的静默设置可以更新布尔值，但所有用户修改入口仍受门禁控制。
         assert_eq!(
             ui.set_value(source, UiValue::Bool(false)).unwrap(),
             UiValue::Bool(false)

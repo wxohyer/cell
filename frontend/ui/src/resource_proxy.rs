@@ -1,4 +1,4 @@
-//! Author visual reference and reexports of the shared runtime Proxy.
+//! 作者侧资源引用占位显示，以及共享运行代理的重导出。
 pub use cell_player::ui::resource_proxy::*;
 use eui::{
     LayoutConstraints, LayoutSupport, Renderer, SemanticsRole, Widget, WidgetId, WidgetRef,
@@ -6,8 +6,8 @@ use eui::{
 };
 use math::{Rect, Vec2};
 use std::any::Any;
-/// Author-only visual reference. It has no child scene, VM, input actions or
-/// author mutation port. The surrounding real carrier remains the source node.
+/// 仅供作者视图显示的资源引用，不含子场景、VM、输入动作或作者写入端口。
+/// 外层实际承载控件仍与原来源节点对应。
 pub(crate) struct UiResourcePlaceholder {
     id: WidgetId,
     bounds: Rect,

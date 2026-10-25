@@ -1,4 +1,5 @@
-//! Compatibility surface for the one shared Player UI driver.
+//! 共享 Player UI 驱动的兼容入口：重导出运行类型，并绑定作者侧资源引用类型。
+//! 正式运行实现位于 `cell_player::ui`，此处不复制实例或输入驱动逻辑。
 pub use cell_player::ui::runtime_instance::{
     MAX_RUNTIME_STATE_BYTES, MAX_RUNTIME_VALUE_BYTES, RuntimeInputGate, RuntimeInputLease,
     RuntimeUiAutomationAction, RuntimeUiAutomationActionKind, RuntimeUiAutomationNode,

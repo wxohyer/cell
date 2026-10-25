@@ -1,4 +1,4 @@
-//! UI author projections. The controller exclusively owns document transactions.
+//! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
 #[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 #[cfg(test)]
@@ -182,7 +182,7 @@ pub struct UiAuthorToolbarState {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiAuthorInputActions {
-    /// The application routes author commands once using the actual focused surface.
+    /// 应用依据实际获得焦点的作者表面，仅路由一次作者命令。
     pub author_shortcuts_managed: bool,
     pub confirm: bool,
     pub cancel: bool,
@@ -301,7 +301,7 @@ pub struct UiInspectorSnapshot {
     pub events: Vec<UiBehaviorEvent>,
     pub geometry: Option<PreviewGeneration>,
     pub editable: bool,
-    /// A host command is still awaiting its result; status text is not a failure receipt.
+    /// 宿主命令仍在等待结果；状态文字不代表失败回执。
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -386,6 +386,8 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
         })
         .collect()
 }
+/// 同一作者文档的视图协调句柄，克隆时共享选择、临时交互和预览投影。
+/// 已确认修改通过动作队列交给 Host；本类型不另建作品事务或历史。
 #[derive(Clone)]
 pub struct UiAuthorViews {
     state: Rc<RefCell<State>>,
@@ -471,7 +473,7 @@ impl UiAuthorViews {
         self.state.borrow().surface
     }
 
-    /// Orthogonal author navigation. This never confirms/cancels a sent Project request.
+    /// 与 Design/Preview 正交的作者表面导航，不确认或取消已发送的 Project 请求。
     pub fn set_surface(&self, surface: UiAuthorSurface) -> bool {
         let mut state = self.state.borrow_mut();
         if state.surface == surface {
@@ -486,7 +488,7 @@ impl UiAuthorViews {
         true
     }
 
-    /// Retire only canvas Draft/preview interaction, retaining confirmed action queues.
+    /// 仅退役画布 Draft 和预览交互，保留已确认的动作队列。
     pub fn cancel_canvas_drafts(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
@@ -541,9 +543,9 @@ impl UiAuthorViews {
         self.mode() == UiAuthorMode::Design
     }
 
-    /// Activates this document's presentation mode using its existing lifecycle.
-    /// Mode changes are view operations, including for read-only or busy authors.
-    /// The Host validates the captured TitleBar target before calling this entry.
+    /// 通过现有生命周期切换此文档的呈现模式。
+    /// 模式切换属于视图操作，作者文档只读或繁忙时也可执行。
+    /// Host 调用本入口前必须校验捕获的 TitleBar 目标。
     pub fn activate_titlebar_mode(&self, mode: UiAuthorMode) -> bool {
         self.state.borrow_mut().toolbar_activate(match mode {
             UiAuthorMode::Design => 0,
@@ -571,8 +573,8 @@ impl UiAuthorViews {
         self.state.borrow().zoom
     }
 
-    /// Absolute zoom keeps the document point under the canvas center anchored.
-    /// Invalid percentages are rejected without changing author or view state.
+    /// 设置绝对缩放比例，保持画布中心对应的文档位置不动。
+    /// 无效比例直接拒绝，不改变作品或视图状态。
     pub fn set_zoom_factor(&self, zoom: f32) -> bool {
         if !zoom.is_finite() || !(0.1..=8.0).contains(&zoom) {
             return false;
@@ -582,11 +584,11 @@ impl UiAuthorViews {
         true
     }
 
-    /// Fits the host-sized root or selected fixed viewing frame without author edits.
+    /// 将宿主尺寸的根或选定的固定查看框适配到可见区域，不修改作品。
     pub fn fit_canvas(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        // Rulers cover the top and left of the design canvas. Fit and center
-        // inside the remaining client area, using the same local pan as render.
+        // 标尺覆盖设计画布的顶部和左侧；在剩余客户区内适配并居中，
+        // 使用与渲染一致的局部平移。
         let inset = canvas_ruler_offset(state.mode);
         let available =
             Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
@@ -602,7 +604,7 @@ impl UiAuthorViews {
         } else {
             24.
         };
-        // Very small positive clients may not have room for the normal margin.
+        // 尺寸为正但极小的客户区可能容不下常规留边。
         let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.viewport.x)
             .min((available.y - margin * 2.).max(available.y.min(1.)) / state.viewport.y)
             .min(8.);
@@ -615,8 +617,8 @@ impl UiAuthorViews {
         true
     }
 
-    /// The Host revalidates the captured document target before activating.
-    /// Saving queues the same revision-bound author action as the former local tool.
+    /// Host 激活动作前重新校验捕获的文档目标。
+    /// 保存仍排队原工具使用的同一种绑定修订的作者动作。
     pub fn activate_titlebar_action(&self, action: UiAuthorToolbarAction) -> bool {
         let mut state = self.state.borrow_mut();
         if action == UiAuthorToolbarAction::Save && !state.toolbar_save_enabled() {
@@ -665,7 +667,7 @@ impl UiAuthorViews {
         self.state.borrow_mut().inspector_title_widget = id;
     }
 
-    /// A read projection issued by the App's current Project query lease.
+    /// 来自 App 当前 Project 查询租约的只读投影。
     pub fn set_plot_function_catalog(
         &self,
         revision: u64,
@@ -875,7 +877,7 @@ impl UiAuthorViews {
         Ok(true)
     }
 
-    /// Observation of the real Host activation state; it never activates an OS window.
+    /// 观察真实 Host 激活状态，不主动激活操作系统窗口。
     pub fn set_preview_host_window_focused(&self, focused: bool) {
         let mut state = self.state.borrow_mut();
         if state.preview_host_window_focused != focused {
@@ -919,7 +921,7 @@ impl UiAuthorViews {
         preview.observe_automation()
     }
 
-    /// Canvas clip plus its local translation and absolute logical scale.
+    /// 画布裁剪范围，以及局部平移和绝对逻辑缩放比例。
     pub fn preview_canvas_transform(&self) -> (Rect, Vec2, f32) {
         let state = self.state.borrow();
         (state.canvas_bounds, state.pan, state.zoom)
@@ -988,8 +990,8 @@ impl UiAuthorViews {
         })
     }
 
-    /// Canvas-local interaction state only; focused Inspector text is inspected by
-    /// UiInspectorRows, and confirmed Project actions are never counted as Drafts.
+    /// 仅观察画布局部交互状态；获得焦点的 Inspector 文字由 UiInspectorRows 检查，
+    /// 已确认的 Project 动作不计为 Draft。
     pub fn has_unconfirmed_canvas_draft(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
             scene
@@ -1007,7 +1009,7 @@ impl UiAuthorViews {
         })
     }
 
-    /// Active transient author interactions take precedence over idle selection commands.
+    /// 活跃的临时作者交互优先于空闲选择命令。
     pub fn has_active_edit(&self, scene: &eui::UiScene) -> bool {
         if scene.focused_widget().is_some_and(|id| {
             scene
@@ -1068,7 +1070,7 @@ impl UiAuthorViews {
         }
     }
 
-    /// Returns whether a screen-space point belongs to the design canvas.
+    /// 判断屏幕坐标中的点是否位于设计画布内。
     pub fn canvas_point_available(&self, point: Vec2) -> bool {
         let s = self.state.borrow();
         s.surface == UiAuthorSurface::Layout
@@ -1076,7 +1078,7 @@ impl UiAuthorViews {
             && canvas_content_contains(s.canvas_bounds, point)
     }
 
-    /// Apply a pinch zoom around the screen-space pointer while preserving its document point.
+    /// 围绕屏幕指针位置执行捏合缩放，保持其对应文档位置不变。
     pub fn zoom_canvas_at(&self, point: Vec2, factor: f32) -> bool {
         if !factor.is_finite() || factor <= 0.0 {
             return false;
@@ -1102,7 +1104,7 @@ impl UiAuthorViews {
         true
     }
 
-    /// Advances release motion for the design canvas. Returns whether another frame is needed.
+    /// 推进设计画布松手后的惯性运动，返回是否仍需下一帧。
     pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
         let mut s = self.state.borrow_mut();
         if s.surface != UiAuthorSurface::Layout || s.mode != UiAuthorMode::Design {
@@ -1222,8 +1224,8 @@ impl UiAuthorViews {
         let Some(mut document) = state.document.take() else {
             return false;
         };
-        // This is a single-owner presentation cache. Never copy a complete
-        // LayoutDocument (and its inline Blueprint) to patch one small field.
+        // 这是单一所有者的呈现缓存；修补一个小字段时，
+        // 不应复制完整 LayoutDocument 及其内联 Blueprint。
         if !receipt.nodes.is_empty() && Arc::get_mut(&mut document).is_none()
             || receipt.nodes.iter().any(|patch| {
                 patch.before.id != patch.after.id
@@ -1244,9 +1246,8 @@ impl UiAuthorViews {
             .is_some_and(|preview| preview.apply_property_receipt(receipt, registry).is_ok());
         if !projected {
             state.document = Some(document);
-            // A style adapter or layout pass can fail after earlier setters.
-            // Retire that incomplete presentation; the accepted author root is
-            // unaffected and the Host may rebuild from its exact source.
+            // 样式适配或布局可能在部分设置已执行后失败。退役这份不完整呈现，
+            // 已接受的作者根不受影响，Host 可从其精确来源重建。
             state.preview = None;
             state.error = Some("已接受，预览等待重新投影".into());
             return false;
@@ -1260,7 +1261,7 @@ impl UiAuthorViews {
         state.document = Some(document);
         state.revision = receipt.after_revision;
         state.author_cursor = Some(receipt.after_cursor);
-        // Ordinary UI fields do not change the Plot declaration contract.
+        // 普通 UI 字段不改变 Plot 声明合同。
         if let Some((revision, _)) = state.plot_catalog.as_mut() {
             *revision = receipt.after_revision;
         }
@@ -1354,9 +1355,8 @@ impl UiAuthorViews {
                 after_cursor: receipt.after_cursor,
                 nodes: Vec::new(),
             };
-            // Author preview contains only the Plot source picker/widget. It
-            // does not compile/evaluate Blueprint functions. Runtime preparation
-            // independently reads the current Project source.
+            // 作者预览仅提供 Plot 来源选择表单和控件，不编译或求值 Blueprint 函数；
+            // 运行准备阶段独立读取当前 Project 来源。
             let State {
                 preview, registry, ..
             } = &mut *state;
@@ -1492,7 +1492,7 @@ impl UiAuthorViews {
             s.selected = s.selected_nodes.first().copied();
         }
     }
-    /// Share measurement and rendering resources with the containing Workbench scene.
+    /// 与所在 Workbench 场景共享测量及渲染资源。
     pub fn set_resources(&self, font: eui::SharedFontAtlas, images: eui::SharedImageAtlas) {
         let mut s = self.state.borrow_mut();
         if Rc::ptr_eq(&s.font, &font) && Rc::ptr_eq(&s.images, &images) {
@@ -1558,9 +1558,9 @@ impl UiAuthorViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
-    /// Notify the retained host after external snapshot changes. UiScene intentionally
-    /// skips tree traversal on idle frames, so shared-state mutations need this bridge.
-    /// Clean projections never enter the mutable visitor and keep the host cache intact.
+    /// 外部快照变化后通知保留式宿主。UiScene 在空闲帧会跳过树遍历，
+    /// 因此共享状态变化需通过本入口传递。
+    /// 未变投影不进入可变遍历，保留宿主缓存。
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
@@ -1603,8 +1603,8 @@ impl UiAuthorViews {
         s.completions.push(completion);
         true
     }
-    /// Drain platform effects after all outer focus and input changes. Runtime user
-    /// actions deliberately remain inside the preview, never entering project dispatch.
+    /// 外层焦点与输入变化全部处理后，取出平台效果。
+    /// 运行用户动作保留在预览内部，不进入项目命令调度。
     pub fn merge_platform_frame(&self, frame: &mut eui::UiFrame) {
         let mut s = self.state.borrow_mut();
         let epoch_before = s.epoch;
@@ -1634,8 +1634,8 @@ impl UiAuthorViews {
                 s.collect_platform(inner);
             }
         }
-        // A completion can change the inner mesh after the outer paint. Schedule
-        // one follow-up render; the retained epoch returns to clean afterwards.
+        // 完成回调可能在外层绘制后改变内层网格；再安排一次绘制，
+        // 随后保留式代际恢复为干净状态。
         frame.animations_active |= s.epoch != epoch_before;
         frame
             .clipboard_requests
@@ -1764,7 +1764,7 @@ fn draw_canvas_ruler_label(r: &mut Renderer, origin: Vec2, value: f32, color: Co
     let text = canvas_ruler_value(value);
     let layout = r.layout_text_with_font(&text, 9.0, Vec2::ZERO, None, eui::FontId::default());
     let size = 9.0 * (width / layout.bounds.width().max(1.0)).min(1.0);
-    // Keep exact coordinates on one line and reuse the fixed glyph raster LOD.
+    // 精确坐标保持单行显示，并复用固定的字形光栅 LOD。
     r.draw_text_with_raster_lod(origin, &text, color, size, None, 9.0);
 }
 
@@ -2336,7 +2336,7 @@ fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     true
 }
 
-/// Viewing presets are session state; the root always receives its viewing host size.
+/// 查看预设属于会话视图状态；根节点始终接收查看宿主的尺寸。
 fn cycle_viewport(state: &mut State) {
     let next = match state.canvas_size_mode {
         UiCanvasSizeMode::Fullscreen => UiCanvasSizeMode::Fixed {
@@ -2485,7 +2485,7 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
     .map(|field| (field.label, field.value))
     .collect()
 }
-/// Lower only locally leased runtime geometry to explicit domain slots.
+/// 仅将持有本地有效租约的运行几何转换为显式领域 Slot。
 fn lower_layout_tool(
     s: &State,
     key: &str,
@@ -2651,7 +2651,7 @@ fn lower_layout_tool(
         slot.to_eui().map_err(|_| fail())?;
         edits.push((*id, slot));
     }
-    // The actual layout engine verifies every candidate, including linear sibling effects.
+    // 每个候选都由真实布局引擎校验，包括线性布局对兄弟节点的影响。
     let mut candidate = (**doc).clone();
     candidate
         .set_layouts(edits.clone(), &s.registry, LayoutBudget::default())
@@ -2866,9 +2866,8 @@ impl Widget for AuthorView {
             let mut state = self.state.borrow_mut();
             state.canvas_origin = rect.min;
             state.canvas_bounds = rect;
-            // Containers may arrange an intermediate zero slot before their final
-            // pass. Keep the inner viewport/clipboard lease until a positive final
-            // size is known; actual hidden bounds still gate all runtime input.
+            // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
+            // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
             if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen
                 && rect.width() > 0.0
                 && rect.height() > 0.0
@@ -3423,8 +3422,8 @@ impl AuthorView {
                 s.preview_focused = active;
                 input.window_focused = Some(active);
                 if !active {
-                    // A retained logical focus is not OS activation. Deactivate
-                    // without forwarding any edit/clipboard command while blurred.
+                    // 保留的逻辑焦点不等于系统窗口激活；失焦时停用，
+                    // 不转发任何编辑或剪贴板命令。
                     let viewport = s.viewport;
                     if let Some(preview) = &mut s.preview
                         && let Ok(frame) = preview.update(viewport, input)
@@ -3613,8 +3612,8 @@ impl AuthorView {
         if let Some(wheel) = editor_input::wheel(event) {
             match self.kind {
                 Kind::Canvas => {
-                    // The editor canvas is direct-manipulation content: the view follows
-                    // the gesture, while normalized wheel deltas describe scroll motion.
+                    // 编辑画布采用直接操纵：视图跟随手势运动，
+                    // 而归一化滚轮增量描述的是滚动方向。
                     s.pan -= wheel.delta;
                     s.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.drag = None;
@@ -4011,7 +4010,7 @@ mod tests {
                 .is_some()
         );
         assert_eq!(views.state.borrow().selected, Some(node));
-        // Read-only authoring still permits selection, while writes remain gated.
+        // 只读作者模式仍允许选择，但写入继续受门禁约束。
         views.state.borrow_mut().read_only = true;
         assert!(
             view.perform_semantics_action(id, &eui::SemanticsAction::Focus)
@@ -4131,7 +4130,7 @@ mod tests {
         doc.nodes.get_mut(&node).unwrap().text = "original".into();
         views.set_document(Some(Arc::new(doc)), 9);
         views.state.borrow_mut().mode = UiAuthorMode::Preview;
-        // Standalone fixtures emulate the Host activation observation explicitly.
+        // 独立夹具显式模拟 Host 激活状态观察。
         views.set_preview_host_window_focused(scene.is_window_focused());
         scene.update(
             Vec2::new(600., 400.),
@@ -4279,7 +4278,7 @@ mod tests {
             paste.clipboard_requests[0].completion(Ok(Some("wrong document".into())))
         ));
         assert_eq!(preview_text(&views, node), "original");
-        // Re-focus the new runtime and verify local caret to host coordinate mapping.
+        // 重新聚焦新运行实例，校验局部光标到宿主坐标的映射。
         scene.update(
             Vec2::new(600., 400.),
             pointer(Vec2::new(40., 39.), true, false),
@@ -4480,8 +4479,8 @@ mod tests {
         let mut renderer = Renderer::new(&mut font, None);
         canvas.render_canvas_rulers(&mut renderer, &s);
         let mesh = renderer.into_mesh();
-        // The -1650 major tick is at y=100. All five characters must stay
-        // in its one label row, rather than wrapping "50" onto a second row.
+        // -1650 主刻度位于 y=100；五个字符必须保持在同一标签行，
+        // 不能将“50”换到第二行。
         let glyphs: Vec<_> = mesh
             .glyphs
             .iter()
@@ -4582,7 +4581,7 @@ mod tests {
                 let bounds =
                     s.preview.as_ref().unwrap().geometry().unwrap().nodes[&button].actual_bounds;
                 let world = (bounds.min + bounds.max) * 0.5;
-                // Pan the control into the visible client before testing its hit.
+                // 先将控件平移到可见客户区，再测试命中。
                 s.canvas_origin + s.pan + world * s.zoom - Vec2::new(200., 150.)
             };
             scene.update(
@@ -5638,7 +5637,7 @@ mod tests {
             )
         );
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Palette, views.state.clone()));
-        // First card below search and first Collapse heading.
+        // 搜索框和首个 Collapse 标题下方的第一张卡片。
         scene.update(
             Vec2::new(260., 500.),
             pointer(Vec2::new(30., 94.), true, false),
@@ -6174,8 +6173,8 @@ mod tests {
         let lease = views.geometry_generation().unwrap();
         let edits = lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).unwrap();
         assert_eq!(edits[0].1.item().unwrap().width, StoredLength::Percent(0.4));
-        // Fullscreen's initial host placeholder is 800×600, so the first fixed
-        // preset has equal geometry. The next preset changes the actual host size.
+        // Fullscreen 初始宿主占位尺寸为 800×600，因此第一个固定预设的几何相同；
+        // 下一个预设才会改变实际宿主尺寸。
         cycle_viewport(&mut views.state.borrow_mut());
         cycle_viewport(&mut views.state.borrow_mut());
         assert!(lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).is_err());
@@ -6221,7 +6220,7 @@ mod tests {
         let (doc, ids) = remaining_grid_document();
         let views = UiAuthorViews::new();
         views.set_document(Some(Arc::new(doc)), 12);
-        // Put the test controls in the visible client, beyond the ruler overlays.
+        // 将测试控件置于可见客户区内，避开标尺覆盖区域。
         views.state.borrow_mut().pan = Vec2::new(24., 24.);
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
         let size = Vec2::new(600., 400.);

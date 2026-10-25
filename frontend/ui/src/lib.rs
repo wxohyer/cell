@@ -1,4 +1,8 @@
-//! UI author views, palette, Inspector and retained preview presentation.
+//! UI 编辑器前端：作者画布、组件库、层级、属性面板与保留式预览。
+//!
+//! 本模块将作者文档投影为界面并产生编辑意图；领域规则由 `ui_editor` 提供，
+//! 作品状态、命令执行与历史由 Host 接入统一 ProjectSession。
+//! 运行实例和物化能力复用 `cell_player`，不在前端另建运行器。
 
 use editor_ui_shared::{
     EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
@@ -24,7 +28,7 @@ pub use property_receipt::{UiPropertyNodePatch, UiPropertyReceipt};
 mod embedded_receipt;
 pub use embedded_receipt::{UiEmbeddedContentNodePatch, UiEmbeddedContentReceipt};
 
-/// Declarative UI Inspector shell and retained keyed field-row templates.
+/// UI 属性面板的声明式外壳；动态字段行使用独立模板并按稳定键保留控件。
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");

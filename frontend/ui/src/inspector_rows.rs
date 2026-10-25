@@ -1,4 +1,7 @@
-//! Retained UI Inspector rows mounted in the Workbench's one UiScene.
+//! 挂载到 Workbench 共用 UiScene 的保留式 UI 属性行。
+//!
+//! 字段结构由 `inspector_schema` 投影，行身份与模板挂载复用共享 `KeyedFieldRows`。
+//! 此处管理本地草稿、焦点、编辑租约和提交反馈；作者动作由 Host 进入正式命令路径。
 use std::collections::{BTreeMap, BTreeSet};
 #[allow(unused_imports)]
 use ui_editor::layout_document::EuiSlotExt;
@@ -71,8 +74,8 @@ const MAX_SUBMISSION_FIELDS: usize = 128;
 #[derive(Clone, Debug)]
 pub enum UiInspectorDispatchResult {
     Pending,
-    /// Dispatch finished (including a no-op or session-only acceptance).
-    /// This presentation signal is not a durable Project Applied receipt.
+    /// 分派已结束，包括无改动或仅会话接受的情况。
+    /// 此展示信号不等于已耐久发布的 Project Applied 回执。
     Completed,
     Rejected(String),
 }
@@ -90,8 +93,8 @@ struct FieldSubmission {
     rejected: Option<(String, String)>,
 }
 
-// Disposable presentation only: all author identity/value/permission fields are
-// compared, rather than treating an author revision as a complete display key.
+// 仅作可丢弃的展示缓存：比较完整作者身份、值和权限字段，
+// 不能把作者修订号单独作为完整展示键。
 struct InspectorPresentation {
     snapshot: Option<(
         (ProjectId, AssetId),
@@ -131,6 +134,7 @@ impl InspectorPresentation {
     }
 }
 
+/// 管理动态属性行及尚未确认的交互；不拥有作品正文、历史或独立运行实例。
 pub struct UiInspectorRows {
     container: WidgetId,
     presentation: Option<InspectorPresentation>,
@@ -200,8 +204,8 @@ impl UiInspectorRows {
         self.rows.outputs_mut()
     }
 
-    /// Exact metadata from the Host's authorized UiAuthorSnapshot; never infer
-    /// a ProjectRevision from the unrelated document revision.
+    /// 接收 Host 已授权 UiAuthorSnapshot 的精确元数据；
+    /// 不能从不同含义的文档修订号推导 ProjectRevision。
     pub fn set_author_project_context(&mut self, revision: Option<cell_project::ProjectRevision>) {
         self.author_project_revision = revision;
     }
@@ -220,9 +224,9 @@ impl UiInspectorRows {
             project_revision: self.author_project_revision,
             theme: ui.theme(),
         };
-        // Pending receipts and modal color candidates retain their existing reducer
-        // path. Stable projections must avoid even no-op mutable Widget visits:
-        // UiScene's mutation API conservatively requests a repaint.
+        // 待处理回执和模态颜色候选值继续走原状态归并路径。
+        // 稳定投影应避免无改动的可变 Widget 访问：
+        // UiScene 的可变访问接口会保守地请求重绘。
         let reusable = self.color_draft.is_none()
             && self.formula_draft.is_none()
             && self
@@ -237,9 +241,8 @@ impl UiInspectorRows {
                 .is_some_and(|old| old.matches(&presentation))
             && self.unfocused_text_matches(ui)
         {
-            // A selection can leave and return between two projections. The
-            // author view retires its title handle on that transition, even
-            // when the final displayed snapshot is identical.
+            // 两次投影之间可能先切走再恢复原选择。
+            // 即使最终展示快照相同，作者视图也已在切换时退役标题句柄。
             let title_key = self
                 .current
                 .iter()
@@ -658,17 +661,16 @@ impl UiInspectorRows {
                     _ => {
                         let id = row.id("ui-row-text").expect("text control");
                         let focused = ui.runtime().scene().focused_widget() == Some(id);
-                        // Escape, lost window focus and an unfinished IME composition do not
-                        // produce a Submitted action. Their transient text must not survive
-                        // a later row reconciliation as if it were an accepted edit.
+                        // Escape、窗口失焦及未完成的输入法组合不会产生 Submitted 动作。
+                        // 后续协调属性行时，不能把这些临时文字当作已接受的修改保留。
                         let mut refresh_from_author = false;
                         if let Some(submission) = self.submitted.get_mut(key)
                             && let Some(pending) = &mut submission.pending
                         {
                             pending.saw_busy |= snapshot.busy;
                             if snapshot.busy {
-                                // Track in-flight diagnostics so the same error from a
-                                // previous attempt is distinguishable from this result.
+                                // 跟踪请求处理中的诊断，以区分上一次尝试的相同错误
+                                // 与本次请求的实际结果。
                                 pending.baseline_error = snapshot.error.clone();
                             }
                             if !snapshot.busy
@@ -778,9 +780,8 @@ impl UiInspectorRows {
         Ok(())
     }
 
-    // An unfocused buffer can have been changed by a platform retirement or
-    // direct control integration without an Inspector action. Preserve the
-    // existing author-restoration behavior instead of hiding it behind a cache.
+    // 平台退役或直接控件接入可能在没有属性动作时改变未聚焦的缓冲。
+    // 保留既有的作者值恢复行为，不能让展示缓存掩盖这种变化。
     fn unfocused_text_matches(&mut self, ui: &DeclarativeUi) -> bool {
         let focused = ui.runtime().scene().focused_widget();
         for key in &self.current {
@@ -822,8 +823,8 @@ impl UiInspectorRows {
         true
     }
 
-    /// A batch is one Host frame, so Enter and blur cannot re-confirm the same
-    /// candidate twice even when the first dispatch fails synchronously.
+    /// 一个批次对应一个 Host 帧；即使首次分派同步失败，
+    /// Enter 和失焦也不能在同批次重复确认同一候选值。
     pub fn begin_action_batch(&mut self, views: &UiAuthorViews) {
         self.batch_submissions.clear();
         let snapshot = views.inspector_snapshot();
@@ -870,8 +871,8 @@ impl UiInspectorRows {
         }
     }
 
-    /// Focus alone is not a Draft. A dispatched candidate remains Pending/Unknown,
-    /// while additional local edits or IME composition are unconfirmed.
+    /// 仅有焦点不算草稿。已发送候选值保持 Pending/Unknown，
+    /// 额外的本地编辑或输入法组合才属于尚未确认的内容。
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
         if self.formula_draft.is_some() {
             return self.formula_has_unconfirmed_draft()
@@ -887,8 +888,8 @@ impl UiInspectorRows {
                 });
         }
         if self.color_draft.is_some() {
-            // Modal channel inputs have their own candidate baseline. Merely
-            // focusing "A = 1" must not compare it with the author's HEX field.
+            // 模态窗口的颜色通道输入有独立候选基线。
+            // 仅聚焦“A = 1”不能触发它与作者 HEX 字段的比较。
             return self.color_has_unconfirmed_draft()
                 || scene.focused_widget().is_some_and(|id| {
                     scene
@@ -933,8 +934,8 @@ impl UiInspectorRows {
             .unwrap_or(false)
     }
 
-    /// Editor Input's semantic cancellation discards only the focused local
-    /// candidate. It neither cancels nor compensates any dispatched command.
+    /// Editor Input 的语义取消仅丢弃当前聚焦的本地候选值，
+    /// 不取消或补偿任何已发送的命令。
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) -> bool {
         if !self.cancel_focused_draft_for_transition(ui, views) {
             return false;
@@ -945,8 +946,8 @@ impl UiInspectorRows {
         true
     }
 
-    /// Restore/suppress blur first; App performs the final surface focus handoff.
-    /// Submitted Pending/Unknown presentation and its Project request remain intact.
+    /// 先恢复缓冲并抑制取消引起的失焦提交，最终表面焦点交接由 App 完成。
+    /// 已提交的 Pending/Unknown 展示状态及其 Project 请求保持完整。
     pub fn cancel_focused_draft_for_transition(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -1008,14 +1009,14 @@ impl UiInspectorRows {
                 input.set_text_silent(value);
                 input.retire_edit_session(true);
                 input.clear_error();
-                // The formal one-shot retirement suppresses only the cancelled blur.
+                // 正式的一次性退役只抑制本次取消引起的失焦提交。
             });
         self.cancelled_blurs.insert(source);
         true
     }
 
-    /// Forget retired sources after their focus transition. The declared blur
-    /// policy remains unchanged; TextInput consumes one-shot suppression itself.
+    /// 焦点切换后清理已退役来源；声明的失焦策略保持不变，
+    /// 一次性抑制由 TextInput 自行消费。
     pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
         self.cancelled_blurs.retain(|id| {
             ui.runtime()
@@ -1054,8 +1055,8 @@ impl UiInspectorRows {
                     submission.rejected =
                         Some((pending.value, format!("{error}；尚未接受，请重新确认")));
                 } else if let Some((_, diagnostic)) = &mut submission.rejected {
-                    // A synchronous Host refresh may already have observed a
-                    // mismatch. Prefer its precise dispatch reason for this source.
+                    // Host 的同步刷新可能已观察到不匹配；
+                    // 优先使用它为此来源给出的精确分派原因。
                     *diagnostic = format!("{error}；尚未接受，请重新确认");
                 }
             }
@@ -1097,8 +1098,8 @@ impl UiInspectorRows {
         mounted_nodes.sort();
         mounted_nodes.dedup();
         if current_nodes != mounted_nodes {
-            // A same-frame selection switch can precede row reconciliation.
-            // The old Widget source must never acquire the new selection's lease.
+            // 同帧选择切换可能先于属性行协调发生。
+            // 旧 Widget 来源绝不能取得新选择的编辑租约。
             return true;
         }
         if key.variant == "event-v1" {
@@ -1453,8 +1454,8 @@ impl UiInspectorRows {
     }
 }
 
-/// Compare field projections through the same pure Slot parser, including units,
-/// floating-point formatting and one-value margin expansion. Text stays exact.
+/// 使用同一个纯 Slot 解析器比较字段投影，统一单位、浮点格式和单值边距展开。
+/// 文本字段保持精确比较。
 fn matches_field_value(spec: &UiInspectorFieldSpec, candidate: &str) -> bool {
     if spec.value == candidate {
         return true;
@@ -1732,8 +1733,8 @@ mod tests {
             "receipt does not retry a rejected candidate"
         );
         rows.begin_action_batch(&views);
-        // A new explicit confirmation uses a newly established lease, without
-        // rebasing the previous request or retrying it in the background.
+        // 新的明确确认使用新建立的租约，
+        // 不替换前次请求的基线，也不在后台重试前次请求。
         rows.handle_action(
             &UiAction::new(content, UiActionKind::Submitted)
                 .with_value(UiActionValue::Text("欢迎登录".into())),
@@ -1921,7 +1922,7 @@ mod tests {
         next.nodes.get_mut(&node).unwrap().name = "First".into();
         views.set_document(Some(Arc::new(next)), 8);
         views.set_selection(Some(node));
-        // These actions were produced in the same Input frame at revision 7.
+        // 这些动作产生于修订号为 7 的同一个 Input 帧。
         confirm(&mut rows, &views, &mut ui, content, "Second");
         assert!(views.drain_actions().is_empty());
         assert!(text(&ui, content).1.unwrap().contains("基线"));
@@ -1975,7 +1976,7 @@ mod tests {
         assert!(rows.submitted.is_empty());
         assert!(views.drain_actions().is_empty());
         assert!(rows.cancelled_blurs.is_empty());
-        // The normal template policy resumes after that single cancelled blur.
+        // 这一次取消引起的失焦被抑制后，恢复模板的正常策略。
         ui.runtime_mut().scene_mut().request_focus(input);
         ui.runtime_mut()
             .scene_mut()
@@ -2298,8 +2299,8 @@ mod tests {
         assert!(views.drain_actions().is_empty());
         let original_name = original.nodes[&node].name.clone();
 
-        // The field is kept while the editor is focused, but an intervening
-        // author revision invalidates the lease established at first input.
+        // 编辑器聚焦时保留字段；期间出现的作者修订变化，
+        // 会使首次输入时建立的租约失效。
         let next = (*original).clone();
         views.set_document(Some(Arc::new(next)), 8);
         views.set_selection(Some(node));
@@ -2951,8 +2952,8 @@ mod tests {
         let menu = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
         rows.begin_action_batch(&views);
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
-        // Exercise the actual non-selectable Dropdown. It emits Activated(Text),
-        // rather than the SelectionChanged action used by a Select control.
+        // 验证真实的非选择型 Dropdown：它发出 Activated(Text)，
+        // 而非 Select 控件使用的 SelectionChanged 动作。
         let actions = ui
             .runtime_mut()
             .scene_mut()
@@ -3316,9 +3317,8 @@ mod tests {
             &views,
             &mut ui,
         );
-        // The retained HEX row may emit Enter/blur in the same Host batch.
-        // Its source differs from the modal button, but the pending field/value
-        // identity must still prevent a second author command.
+        // 保留的 HEX 行可能在同一个 Host 批次发出 Enter/失焦动作。
+        // 虽然来源与模态按钮不同，待处理字段和值的身份仍须阻止第二次作者命令。
         let text = control(&mut rows, "attribute.background", "ui-row-text");
         rows.handle_action(
             &UiAction::new(text, UiActionKind::Submitted)
@@ -3552,9 +3552,9 @@ mod tests {
             .unwrap();
         assert!(label_bounds.width() > 0.0 && label_bounds.height() > 0.0);
 
-        // Bring the real entry into the scroll viewport and assert its hit target.
-        // This must fail for the previous zero-size AnchorPanel; a fabricated
-        // Opened action must never stand in for clickable production geometry.
+        // 将真实条目滚入可见区域，并断言其命中目标。
+        // 旧的零尺寸 AnchorPanel 必须在此失败；
+        // 不能用伪造的 Opened 动作代替生产界面真实可点击的几何。
         let scroll = ui.output().id("ui-inspector-scroll").unwrap();
         ui.runtime_mut()
             .scene_mut()
@@ -3754,8 +3754,8 @@ mod tests {
         let input = control(&mut rows, "widget.name", "ui-row-text");
         let original = text(&ui, input).0;
         let size = Vec2::new(360., 600.);
-        // Direct control integrations can change an unfocused buffer without
-        // an Inspector action; the next synchronization must still restore it.
+        // 直接控件接入可能在没有属性动作时改变未聚焦的缓冲；
+        // 下一次同步仍须恢复其作者值。
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(input, |w| {
@@ -3833,7 +3833,7 @@ mod tests {
             .unwrap()
             .attributes
             .insert("type".into(), "primary".into());
-        // Do not use revision alone as the projection cache identity.
+        // 不能单独使用修订号标识投影缓存。
         views.set_document(Some(Arc::new(changed)), 8);
         views.set_selection(Some(first));
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
@@ -3906,8 +3906,8 @@ mod tests {
         assert_eq!(rejected.0, "invalid margin");
         assert!(rejected.1.is_some());
         let size = Vec2::new(360., 600.);
-        // A rejected submission requests focus. Settle that real focus handoff
-        // and its projection before measuring repeated unchanged error display.
+        // 被拒绝的提交会请求焦点；测量重复的同值错误展示前，
+        // 先完成真实焦点交接及其投影同步。
         for _ in 0..2 {
             rows.sync(&mut ui, &views, Some(owner)).unwrap();
             ui.runtime_mut()

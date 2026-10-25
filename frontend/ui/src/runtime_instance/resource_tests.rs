@@ -365,8 +365,8 @@ fn render_refresh_preserves_empty_preedit_receipt_until_same_batch_text_commit()
             }),
         )
         .unwrap();
-    // The shared driver's private receipt is covered in Player's unit tests;
-    // this adapter test verifies the real caller-owned view commit behavior.
+    // 共享驱动的私有回执已由 Player 单元测试覆盖；
+    // 此适配测试验证调用方持有视图的实际提交行为。
     driver.refresh_view(field, None).unwrap();
     let frame = driver
         .update_event(

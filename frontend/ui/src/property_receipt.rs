@@ -1,16 +1,18 @@
-//! Exact accepted node slices for the disposable retained presentation.
-//! ProjectSession remains the source of author revisions and every subsequent write.
+//! 将已接受修改的精确节点切片同步到可丢弃的保留式展示。
+//! 作者修订与后续写入仍以 ProjectSession 为权威。
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 use ui_editor::layout_document::UiLayoutNode;
 
 #[derive(Clone, Debug)]
+/// 一个节点在已接受修改前后的完整值，供展示层核对并安装局部补丁。
 pub struct UiPropertyNodePatch {
     pub before: UiLayoutNode,
     pub after: UiLayoutNode,
 }
 
 #[derive(Clone, Debug)]
+/// 绑定项目、资产、作者修订和编辑游标的属性回执，不代替正式命令结果。
 pub struct UiPropertyReceipt {
     pub project: ProjectId,
     pub asset: AssetId,

@@ -1,4 +1,4 @@
-//! Disposable curve-source form. A complete binding is submitted as one command.
+//! 可丢弃的曲线来源表单；完整绑定通过一次命令提交。
 use super::*;
 use crate::inspector_schema::{UiInspectorEditorKind as Editor, UiInspectorFieldSpec};
 use ui_editor::plot_authoring::*;

@@ -1,4 +1,4 @@
-//! UI component library composed from retained TextInput, ScrollView, and Collapse.
+//! 由保留式 TextInput、ScrollView 和 Collapse 组合而成的 UI 组件库面板。
 use super::*;
 use editor_ui_shared::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
@@ -126,7 +126,7 @@ impl UiWidgetPalette {
         true
     }
 }
-// Product groups are populated from the approved design; registry supplies creation eligibility.
+// 产品分组遵循已批准的设计；能否创建控件由注册表决定。
 fn groups(tags: &[String]) -> Vec<(&'static str, Vec<String>)> {
     let layout = [
         "Canvas",
@@ -250,7 +250,7 @@ impl Widget for UiWidgetPalette {
         Some(self.bounds)
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, _: &UiEvent) {
-        // A prior diagnostic snapshot is not an acknowledgement of later input.
+        // 先前的诊断快照不能充当后续输入的确认。
         if ctx.phase() == UiEventPhase::Bubble {
             self.rendered.set(false);
         }
@@ -268,8 +268,8 @@ impl Widget for UiWidgetPalette {
         self.dirty
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        // Content/filter and width changes are reported by ScrollView/Collapse.
-        // This wrapper's own dirty bit only changes its fixed chrome paint.
+        // 内容、过滤条件与宽度变化由 ScrollView/Collapse 报告；
+        // 此包装控件自身的 dirty 标记仅影响固定外壳的绘制。
         if self.dirty {
             eui::WidgetInvalidation::Paint
         } else {
@@ -576,8 +576,8 @@ impl Widget for PaletteRow {
         self.dirty || self.painted != self.state.borrow().epoch
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        // Eligibility/author epochs affect appearance and input leases, not
-        // card measurement. Bounds and labels have fixed layout ownership.
+        // 创建资格和作者状态代际仅影响外观与输入租约，不影响卡片测量；
+        // 卡片边界与标签的布局归属保持固定。
         if self.is_dirty() {
             eui::WidgetInvalidation::Paint
         } else {
@@ -729,7 +729,7 @@ mod tests {
         assert!(palette.scroll.invalidation().needs_layout());
         let mut font = eui::FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
-        palette.render(&mut renderer); // diagnostic snapshot, no live cleanup yet
+        palette.render(&mut renderer); // 仅生成诊断快照，尚未清理实际控件状态。
         palette.layout(Vec2::ZERO, Vec2::new(210., 500.));
         palette.mark_clean();
         assert!(
@@ -889,7 +889,7 @@ mod tests {
         let mut row = PaletteRow::new("Button".into(), views.state.clone());
         let lease = row.lease().unwrap();
         let id = row.semantics_children()[0].id;
-        // A real nested preview frame uses this same collection path.
+        // 真实的嵌套预览帧也使用同一条收集路径。
         let mut frame = eui::UiFrame::default();
         frame.mesh_changed = true;
         views.state.borrow_mut().collect_platform(frame);

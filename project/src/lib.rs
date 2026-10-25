@@ -97,6 +97,7 @@ mod normalized_history;
 mod object_codec;
 mod package_source_read;
 pub mod publication;
+mod recovery_record_transport;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;

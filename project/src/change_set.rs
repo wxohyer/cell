@@ -207,6 +207,32 @@ impl ProjectChangeSet {
         next
     }
 
+    /// O(1) owning capture of the formal recovery projection, not full ChangeSetData.
+    pub(crate) fn freeze_recovery_projection(
+        &self,
+    ) -> crate::recovery_record_transport::FrozenRecoveryProjectionV1 {
+        crate::recovery_record_transport::FrozenRecoveryProjectionV1::new(self.clone())
+    }
+    pub(crate) fn recovery_projection_parts(
+        &self,
+    ) -> crate::recovery_record_transport::RecoveryProjectionPartsV1<'_> {
+        crate::recovery_record_transport::RecoveryProjectionPartsV1 {
+            id: self.id,
+            label: &self.label,
+            merge_key: self.merge_key.as_deref(),
+            affected: &self.affected_assets,
+            operations: self.operations(),
+            forward: &self.forward_changes,
+            reverse: &self.reverse_changes,
+            capability: &self.capability,
+            forward_requirements: &self.forward_requirements,
+            reverse_requirements: &self.reverse_requirements,
+            staged: self.staged_objects.as_ref(),
+            new_objects: self.new_objects.as_ref(),
+            relation: &self.relation_evidence.objects,
+        }
+    }
+
     pub(crate) fn recovery_record(&self) -> crate::session_recovery::RecoveryHistoryRecord {
         let mut objects = self.staged_objects.as_ref().clone();
         objects.extend(

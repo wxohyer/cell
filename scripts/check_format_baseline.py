@@ -1421,7 +1421,7 @@ def negative_checks():
            ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
            ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs'])),
            ('unregistered versioned header',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.blueprint_breakpoints'])),
-           ('unreviewed internal versioned DTO',lambda d:d['non_envelope_version_types'].pop()),
+           ('unreviewed internal versioned DTO',lambda d:d.update(non_envelope_version_types=[v for v in d['non_envelope_version_types'] if not (v['owner']==P3_CODEC_OWNER and v['type']=='ObjectRef')])),
            ('duplicate serialization review',lambda d:d['serialization_boundary_audit'].append(dict(d['serialization_boundary_audit'][0]))),
            ('missing nested family',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.project.history.entry'])),
            ('missing actual nested type',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project.history.entry').update(type=None)),

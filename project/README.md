@@ -28,6 +28,10 @@ P3.2a 的[Sequence WAL 连续前缀读取](docs/history-sequence-wal.md)已通�
 Native／真实 Chrome 同组十四项验证，复用 CELLWAL2 封装；返回的 prefix facts 不表示
 作者恢复、checkpoint 耐久或安装准入，当前未接生产 writer。
 
+[恢复记录对象传输](docs/recovery-record-object-transport.md)已通过独立源审和真实 Native
+文件／Chrome IDB 同组十项验证，完成 publication CAS 写入／去重／限额读回；它只保留
+现有 recovery 投影与正文精确字节，不自动安装作者状态，也未接生产 WAL。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。

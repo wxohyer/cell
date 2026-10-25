@@ -9,7 +9,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已独立提交
 `3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
 八项验证并提交 `b26bed07`；P3.2a 纯字节前缀 reader 已通过源审及同组 Native／Chrome
-十四项验证，本次独立交付，仍未接入生产 WAL。
+十四项验证并提交 `5a194474`；恢复记录对象 IO 已通过真实 Native 文件／Chrome IDB
+同组十项验证，本次独立交付，仍未接入生产 WAL。
 整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
@@ -47,7 +48,7 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
 | P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 已提交 3f5e3f71；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
 | P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
-| P3.2 引用 WAL 与连续恢复 | P3.2a 独立前缀 reader 本次交付；引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
+| P3.2 引用 WAL 与连续恢复 | P3.2a 已提交 5a194474；recovery 投影对象 IO 本次交付；生产引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
 
@@ -484,6 +485,59 @@ header type，原全部 self-test 及十二组 explicit-binding 测试通过；�
 见 `logs/wal-prefix-*-r1.*`，正式格式日志为 `logs/p3-wal-prefix-main-format-selftest-r1.log`。
 这次没有实际 Storage writer、read-range、durable ACK、迁移或 App 交互；后续仍须完整
 resolver／effect／账本、引用写入、保存迁移及 P3.4 故障门，旧 CELLRCB1 生产路径未替换。
+
+## RecoveryRecord 对象 IO 与字节传输
+
+本片在 `5a194474` 后独立交付，完整边界见[对象传输说明](../../project/docs/recovery-record-object-transport.md)。
+它传输现正式 `RecoveryHistoryRecord` 投影，不是全部 `ProjectChangeSetData`；source
+capture 只持有原 Arc，parts 借用原字段，显式 prepare 才编码。十三类 operation 全部作为
+数据保留，Some 正文及 tombstone 内 working copies 提取到独立 private-publication 字节
+引用，None、双向完整 changes／requirements、对象声明及其覆盖顺序不变。domain／working
+schema 只是 label，不新增 Adapter，不恢复 creator CID／typed state，不执行 InjectedFailure。
+
+小 manifest 与 metadata／operations／双向 changes／raw bodies 分开，真实 Publisher CAS
+逐对象 store 后 bounded readback 核 exact logical bytes，manifest 最后写。已有 packet
+复用对象，不产生新 atomic writes；反序列化只还原 byte-backed unclassified record，
+不调用 from_recovery_record／apply／install。可选 parent barrier 默认关闭，Web 只确认
+IndexedDB transaction 和读回、`durable_flush=false`，不冒称 fsync 或作者 ACK。
+
+唯一逻辑字节、对象数、occurrence、work 与 staging 分账；读取 manifest 后先验证全 refs
+及聚合预算，再 fetch child。每个唯一 body 只构造一个不可变句柄，所有引用共享。
+1 MiB 只限制 manifest；大 data 保留独立限额，4 MiB delta／8 MiB paired changes 和
+16 KiB Settings 均实际验证。共享 lexer 仅提取同一 numeric-bound 循环，旧 wrapper 的
+限制与错误不变；transport 默认深度 96、硬限 127，真实 Native／Chrome 验证包裹后的
+127／128 边界，不增加 `unbounded_depth` 或依赖。
+
+首轮实际 Native 在 B 独立测试缺 Arc import 时编译失败、未执行用例，原日志保留。
+独立源审另发现声明 map 在 metadata／work／staging admission 前完整 clone；修正先作
+checked 三表 occurrence／work，再无分配三路 merge 作 bounded count，之后才构造 union。
+零 operation、12,288 输入声明、8,192 unique 的三种低预算门验证构造计数零、无 IO，
+默认正例验证 probe 确实接在真实路径；thread-local 隔离 Native 并行测试。
+
+最终 r2 Native 真实 DesktopFsStorage 十项、真实 Chrome IDB 同组十项通过，逐逻辑名
+一致，不称二十个独立用例。包括完整投影、正文精确二进制、capture／COW、不重复写、
+共享 hydration、早预算、坏 refs／canonical 数据、损坏既有 CAS、委托前后错误及深度。
+Native 使用任务目录、新 backend 挂回同目录；Web 使用 task-owned profile 和同 origin
+新连接。成功 wasm runner 没输出确切随机 DB 名，不补造记录，不称 browser cold。
+
+因共享 lexer 因子化，旧 payload 十四例与 prefix 十四例均分别在 Native／Chrome 通过；
+默认 Native／Wasm lib、feature-on Native all-targets 和 fmt 通过。九份候选加二十份保护
+源码在测试前后二十九项 SHA 精确相同。Core 八份与 B 唯一测试文件分工清晰，publisher
+只增加 object_path 的 crate-private 可见性，函数体不变；无 Storage／Editor／db／Cargo
+或 preview 修改。Root 将同基线九份源码按精确字节集成，不伪称第二次 Main 用例执行。
+
+机器登记新增 manifest／data 两个真实 private fixed-role family 和 transport ref 审核，
+生产 free-call 只有 codec `json/to_writer` 与 `decode/from_slice`；流式关联函数另行说明。
+当前为 115 family／116 header type。正式 self-test 首次暴露旧负例依赖“删除最后一项”
+的位置假设：新增最后一项是显式 reference_version 审核，不是通用 header。修正只让该
+负例明确删除真实可发现的 ObjectRef 审核，不重排条目、不改生产扫描规则；失败原始日志
+及修后完整 self-test 单独保留。
+
+任务根 `p3-record-transport/` 包含 source-ready／source-review／qa 的 r1、r2，原九源
+副本、`root-main-integration-r2.json`、`final-review-r2.json` 和原始日志索引。
+该层证明实际对象 put／去重／读回，不证明 Head compare-and-swap 发布、语义 effect／
+closure／ledger、WAL writer／RecoverySynced、保存／能力迁移或真实 Unknown／kill／冷开。
+旧生产 CELLRCB1／Preserve rebase 仍存在，P3.3／P3.4 继续保持待验。
 
 ## 前置证据与限制
 

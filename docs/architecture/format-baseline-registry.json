@@ -2045,6 +2045,44 @@
       ],
       "status": "codec_only_unwired",
       "decode_policy": "P3.2a byte-only CELLWAL2 prefix reader. Mandatory direct role/schema_version/project/profile; one-role sequence_wal_frame and sequence_refs_v1. Strict new/old decoder separation; original payload digest/20-byte framing/CRC, bounded lexical and object-only unique-key/reference discovery before typed Vec decoding. Private conditional prefix facts, structural fences only, independent WAL/cursor coordinates; no current authorization, closure, ledger, author installation, durable checkpoint, writer, migration or capability support."
+    },
+    {
+      "schema_id": "cell.project.history.recovery_record_manifest",
+      "schema_version": 1,
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "RecoveryRecordTransportManifestV1",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "recovery_record_manifest",
+      "version_constant": "MANIFEST_VERSION",
+      "constant_source": "project/src/recovery_record_transport.rs",
+      "codec_sources": [
+        "project/src/recovery_record_transport.rs",
+        "project/src/recovery_record_transport/codec.rs",
+        "project/src/recovery_record_transport/io.rs"
+      ],
+      "status": "transport_only_unwired",
+      "decode_policy": "Opaque formal RecoveryHistoryRecord projection transport only, canonical_recovery_projection_v1 profile. Mandatory role/schema_version/project/profile; independent small-manifest and larger-data budgets; exact original logical SHA/length before bounded lexical/object/occurrence preflight, typed decode and bounded canonical serialization comparison. Raw body bytes are opaque and exact in private publication CAS. No current canonical/domain/typed-state/auth/closure/history-ledger/author-install or active WAL/capability/migration proof."
+    },
+    {
+      "schema_id": "cell.project.history.recovery_record_data",
+      "schema_version": 1,
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "RecoveryRecordDataObjectV1",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "recovery_record_data",
+      "version_constant": "DATA_VERSION",
+      "constant_source": "project/src/recovery_record_transport.rs",
+      "codec_sources": [
+        "project/src/recovery_record_transport.rs",
+        "project/src/recovery_record_transport/codec.rs",
+        "project/src/recovery_record_transport/io.rs"
+      ],
+      "status": "transport_only_unwired",
+      "decode_policy": "Opaque formal RecoveryHistoryRecord projection transport only, canonical_recovery_projection_v1 profile. Mandatory role/schema_version/project/profile; independent small-manifest and larger-data budgets; exact original logical SHA/length before bounded lexical/object/occurrence preflight, typed decode and bounded canonical serialization comparison. Raw body bytes are opaque and exact in private publication CAS. No current canonical/domain/typed-state/auth/closure/history-ledger/author-install or active WAL/capability/migration proof."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2204,6 +2242,19 @@
         "validator_version",
         "policy_version"
       ]
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "TransportDataRefV1",
+      "reason": "Nested private-publication namespace/role/schema/project/profile/kind/logical hash/length reference declaration; fetched data still verifies exact bytes and expected binding. Not a standalone data envelope or semantic admission credential."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "TransportBytesRefV1",
+      "version_fields": [
+        "reference_version"
+      ],
+      "reason": "Embedded opaque raw-body reference version, publication_cas namespace/logical hash/length only. No canonical author schema, owner permission or typed-state identity proof; manifest/profile owns its interpretation."
     }
   ],
   "codec_entrypoint_audit": [
@@ -2877,6 +2928,16 @@
       "owner": "project/src/history_sequence_wal.rs",
       "format": "cell.project.history.sequence-wal-frame",
       "policy": "P3.2a pure exact frame decoder and borrowed-byte prefix scanner share one budgeted decode_complete path. Actual free Serde call is decode_complete/from_slice. shape::preflight uses the associated serde_json::Deserializer::from_slice stream with a duplicate-key/object-only/ref-count visitor; this is not an extra free function call. Shared history_payloads lexical bridge preserves its old scanner and limits. CRC/hash/lexical/preflight/typed passes reserve deterministic work before execution; no unchecked proof or author admission from typed DTOs."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "format": "cell.project.history.recovery_record_manifest",
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "format": "cell.project.history.recovery_record_data",
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
     }
   ],
   "serialization_boundary_audit": [
@@ -7417,6 +7478,20 @@
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "purpose": "Strict SequenceWalPayloadV1 only after frame extent/CRC/shared bounded lexical and unique-key/object-only/aggregate reference preflight. Exact API/scanner share this one typed decode; conditional facts, no author restoration or storage writes."
+    },
+    {
+      "owner": "project/src/recovery_record_transport/codec.rs",
+      "function": "json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "purpose": "One shared bounded JSON encoder path used by finite/size audit followed by bounded count, output writer or canonical compare; not an unbounded to_vec. Transport manifest/data only."
+    },
+    {
+      "owner": "project/src/recovery_record_transport/codec.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "purpose": "Typed transport decode after actual Publisher logical identity, validated role budget, shared lexical and streaming duplicate/index/occurrence preflight. Canonical re-encoding only rejects unsupported representations; no author install."
     }
   ]
 }

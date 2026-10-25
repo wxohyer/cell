@@ -89,7 +89,7 @@ free-call；bounded decoder 的关联函数流式预检另作人工边界说明�
 P3.2a 的[Sequence WAL 前缀读取](../../project/docs/history-sequence-wal.md)新增独立
 `cell.project.history.sequence-wal-frame` family。唯一 `SequenceWalPayloadV1` 直接携带
 mandatory `role/schema_version/project/profile`，role 为 `sequence_wal_frame`，schema 为 1，
-profile 为 `sequence_refs_v1`；物理容器仍为 CELLWAL2。当前登记合计 113 family／114
+profile 为 `sequence_refs_v1`；物理容器仍为 CELLWAL2。该包交付时登记合计 113 family／114
 header type。原 ObjectRole／四类 PayloadRole 与旧 WalFrame 的版本解释不变，新旧 decoder
 相互拒绝。本项复用现有 direct fixed-role 检查，不增加宏、虚构 identity 或扫描器模式。
 
@@ -99,6 +99,20 @@ object-only 与聚合 reference 额度，另作人工边界说明。词法桥只
 limits 检查，旧 codec 行为不变。prefix facts 仍为未解析／未认证的声明；即使完整扫描，
 也不证明实际栈转换、闭包、授权、ledger、作者安装或 checkpoint 耐久。此 family 为
 codec-only，未启用 writer、能力迁移或正式容量变化。
+
+[恢复记录对象传输](../../project/docs/recovery-record-object-transport.md)另登记
+`cell.project.history.recovery_record_manifest` 与 `cell.project.history.recovery_record_data`
+两个私有 fixed-role family，schema 均为 1，profile 为 `canonical_recovery_projection_v1`。
+它们独立于旧 Effect／Entry／WAL，实际只传输既有 RecoveryHistoryRecord 投影的十三种
+operation、完整 changes／声明及 raw body；不证明 canonical author schema、typed state、
+权限或安装。当前共 115 family／116 header type，transport refs 明确 private publication
+namespace，另作非独立信封说明，不能与 resource CAS 路径或已准入 BodyRef 混用。
+
+实际 free-call 为 codec 的 `json/to_writer`、`decode/from_slice`；关联 Deserializer 的
+unique-key／operation／body-index discovery 另作人工说明。原 hash／length 先验，bounded
+canonical 比较仅拒绝不支持的 transport 表示，raw body 保持原字节。大 data 采用独立
+bytes／items／depth／string／work profile；共用词法循环的原控制 wrapper 与硬限不变。
+该层有真实 put／去重／readback，但没有 Head 发布、作者 ACK 或生产恢复接线。
 
 C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
 规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner

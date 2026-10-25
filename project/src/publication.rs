@@ -1359,7 +1359,7 @@ fn is_false(value: &bool) -> bool {
 fn path(value: &str) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(StorageScheme::Project, value)
 }
-fn object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {
+pub(crate) fn object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {
     path(&format!("{OBJECTS}/{}", hash.hex()))
 }
 pub(crate) fn resource_object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {

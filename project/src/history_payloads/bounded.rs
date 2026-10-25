@@ -8,11 +8,33 @@ use std::fmt;
 pub(super) struct LexicalStats {
     pub(super) work: u64,
 }
+pub(super) struct LexicalBounds {
+    pub(super) bytes: u64,
+    pub(super) depth: u16,
+    pub(super) items: u64,
+    pub(super) work: u64,
+    pub(super) string_bytes: usize,
+}
 pub(super) fn lexical_preflight(
     bytes: &[u8],
     limits: PayloadCodecLimitsV1,
 ) -> Result<LexicalStats, PayloadError> {
     limits.validate()?;
+    scan_json_lexically(
+        bytes,
+        LexicalBounds {
+            bytes: limits.bytes,
+            depth: limits.depth,
+            items: limits.items,
+            work: limits.work,
+            string_bytes: limits.string_bytes,
+        },
+    )
+}
+pub(super) fn scan_json_lexically(
+    bytes: &[u8],
+    limits: LexicalBounds,
+) -> Result<LexicalStats, PayloadError> {
     let len = u64::try_from(bytes.len()).map_err(|_| PayloadError::Overflow)?;
     if len > limits.bytes {
         return Err(PayloadError::Budget("bytes"));

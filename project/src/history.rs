@@ -2529,6 +2529,6 @@ pub enum ProjectResourceSessionError {
     DirtyExternalReload,
 }
 
-#[cfg(all(test, feature = "memory-first-authoring"))]
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "p1_receipt_qa_tests.rs"]
 mod p1_receipt_qa_tests;

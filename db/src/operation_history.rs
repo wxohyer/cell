@@ -278,6 +278,10 @@ impl<O> OperationHistory<O> {
             },
         )
     }
+    /// O(1) identity of the complete source, including empty-history ABA.
+    pub fn shares_root_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.root, &other.root)
+    }
     /// O(1) source proof. Check BEFORE the candidate's acceptance barrier and
     /// retain exclusive access from this check through commit. A valid plan must
     /// never replace a history changed since preparation. This is root identity,
@@ -861,3 +865,15 @@ mod tests {
 #[cfg(test)]
 #[path = "operation_history/persistent_history_tests.rs"]
 mod persistent_history_tests;
+
+#[cfg(test)]
+#[test]
+fn shared_source_identity_distinguishes_empty_aba() {
+    let mut history = OperationHistory::<()>::default();
+    let old = history.clone();
+    assert!(history.shares_root_with(&old));
+    history.clear();
+    assert!(!history.shares_root_with(&old));
+    assert_eq!(history.undo_len(), 0);
+    assert_eq!(history.redo_len(), 0);
+}

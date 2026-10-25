@@ -20,6 +20,10 @@ P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、
 Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability
 和正式恢复 wire 不因此变化，实际运行门按阶段记录单列。
 
+P3.1b 的[保存选择与可逆历史内存内核](docs/normalized-history-memory.md)已完成限定范围的
+源码审查与 Native／真实 Chrome 同组八项验证，保留原 command binding，区分 owner 保存
+选择与全局发布事实；当前尚未接入生产 Session。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。

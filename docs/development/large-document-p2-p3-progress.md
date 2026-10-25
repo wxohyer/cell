@@ -6,8 +6,9 @@ Native/Web 作者／历史／保存／冷开与独立数据复核已通过，已
 P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构包及双端真实应用验收
 均通过，联合独立终审为 DATA_READY，已独立提交 `845d2c60`。P2.1b 的声明／组集合与
 正式名称准入已完成本项验证并提交 `42c54d31`；GUI 可见拒绝反馈保留为 P2.5 未验行，
-没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已完成隔离与
-主线验证，本次独立交付；仍未接入生产 WAL。整个 P2／P3 尚未完成。
+没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已独立提交
+`3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
+八项验证，本次独立交付；仍未接入生产 WAL。整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
@@ -42,8 +43,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.3 可见图切片与索引 | 尚未实现 | 可见集合、mesh／hit 同版本、局部失效及真实交互 |
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
-| P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 四类 payload 与冷 verifier 本次交付；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
-| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 已提交 3f5e3f71；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b resident 保存选择／可逆 replay 内核本次交付；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
 | P3.2 引用 WAL 与连续恢复 | 尚未实现 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
@@ -395,9 +396,55 @@ self-test 模块；没有用旧私有 lib 覆盖主线后续接缝。
 `independent-main-payloads-review-r1.json`，正式原始日志见任务根 `logs/p3-main-payload-*-r1.*`
 及 `logs/p3-payload-main-format-selftest-r1.log`。
 
-P3.1 后续首先建立保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核，
+本包已独立提交 `3f5e3f7105ad86b92368093d70145247e98b8f68`。P3.1 后续首先建立
+[保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核](../../project/docs/normalized-history-memory.md)，
 然后接入引用 WAL、保存迁移及故障门。旧 `CELLRCB1` seed 与 Preserve 全历史 metadata
 rebase 在本次提交后仍存在，P3.2／P3.3／P3.4 不因此改为完成。
+
+## P3.1b resident replay 与保存选择内核
+
+本项基于 `3f5e3f71`，合同与成本界限见[模块说明](../../project/docs/normalized-history-memory.md)。
+它是未接线的私有内存纵切面：实际 `ProjectResourceState` 持有正文，唯一
+`OperationHistory` 持有 Arc 不可变操作，保存解释由 Project 私有 owner map 管理。
+原始完整 Edit／Save 请求、CID、权限来源及 source 坐标保留；semantic request ID、
+ChangeSetId、可重复的作者 u64 revision 和临时正文 wrapper 都不替代该身份。
+
+两类历史效果分开：标量 inverse 恢复记录的 semantic endpoint，保存 checkpoint 只替换
+K owner 的选择，literal dependency pin 保持精确旧值保护。内存用例覆盖 B 先 dirty，
+再 manual SaveA → UndoSaveA → PreserveAutoSaveA → PreserveSaveB → RedoSaveA；
+最后恢复 A 原手动选择，保留 B、全局物理事实和 revision records。这里没有改变生产
+Preserve／SaveAll 准入。完成保存检查原 accepted tail 的连续来源，处理 checkpoint crossing
+和清除 Redo 分支后的 suffix execution，保留原 payload／CID、一次 cursor 边及已接受 body root。
+
+首轮独立源审发现三个具体信任边界：可替换 seed 字段不能证明 factory 来源；source guard
+遗漏 tombstone／完整成员集合；保存重放生成的临时 wrapper 会覆盖已接受 B 的 root。
+这些按源码路径归因，没有伪称旧版已动态复现。修正后 seed 仅工厂构造、scope 每次完整
+校验，tail 先核 endpoint 再复用 current body／root／reducer；只在身份实际不同时更新
+map，no-tail 未选 B 子树的共享有准确指针断言。N7 使用独立完整作者状态 oracle 与现有
+Diff 向量的精确比较，不把公开 `ProjectChange` 声称为所有内部 metadata 的可执行补丁。
+
+原 r2 首轮 Native 编译成功、八函数全部命中，但 0 passed／8 failed，统一为 fixture
+`MissingNamespace("value")`。r3 改用合法 `scalar.*` 请求键和属性名；没有放宽现有校验。
+最终 r3 Native 八例与真实 Chrome 同组八例全部通过；四个原 Native 同步 pollster 用例
+各一例、db 空根 ABA 一例也通过。feature-on Native all-targets、默认 Native／Wasm lib
+和 workspace fmt 均通过。Wasm 的四处 target gate 只排除原同步 Native 测试；保留文件中
+其余 pure cases，不新增公共作者／fixture API 或依赖。db 新增一个只读 O(1) 根身份谓词。
+
+源码锁为九份改动加二十一份受保护源码，实际测试前后三十项 SHA 全部匹配。Root 将九份
+源码按精确字节集成到相同 `3f5e3f71` 主线，只有三份说明／导航另由 Root 更新；不把私有
+候选与主线精确集成说成两次独立用例。格式仍为 112 family／113 header type，本项没有新
+持久 codec、capability 或 active writer。N1 中的 1000 次 resident 内存操作不代替 P3.4 的
+持久化混合序列、每次／每十次保存、flush 故障和 kill／重开矩阵。
+
+当前来源快照、候选克隆与比较仍包括完整 catalog metadata（revision records、policies、
+依赖等），不能只按资产数或 K 计算整次成本。首包限两个已有保存 revision 的 resident
+owner，未打开／无 revision／混合 legacy／结构／Settings 不准入，也不接 manifest producer。
+新内核没有替换生产 `CELLRCB1`、Preserve 全历史 rebase 或物理发布／恢复流程。
+
+本机证据在任务根 `p3-normalized/`：`source-ready-r3.json`、`source-review-r3.json`、
+`qa-r3.json`、`root-main-integration-r1.json` 与 `final-review-r1.json`；原源审、r1／r2 源码
+和 `qa-r2.json`、`logs/normalized-native-eight-r2.raw.log` 全部保留。正式 WAL 后续先实现
+独立的 CELLWAL2 连续前缀 reader；纯 prefix facts 不充当作者恢复或安装凭据。
 
 ## 前置证据与限制
 

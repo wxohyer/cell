@@ -92,6 +92,7 @@ pub use read_admission::{
     ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
     ProjectReadAdmissionPhase,
 };
+mod normalized_history;
 mod object_codec;
 mod package_source_read;
 pub mod publication;

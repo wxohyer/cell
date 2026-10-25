@@ -1464,7 +1464,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let history = if history_policy == crate::ProjectSessionSaveHistory::Preserve {
             let (undo, redo) = self.history.entries_for_backup();
-            let rebase = |entries: &[ProjectChangeSet]| {
+            // Explicit legacy publication-metadata rebase still visits all
+            // entries; logical ChangeSetId is not immutable storage identity.
+            let rebase = |entries: db::operation_history::HistoryEntries<'_, ProjectChangeSet>| {
                 entries
                     .iter()
                     .map(|change| change.rebase_publication_metadata(&self.state, &candidate))
@@ -1602,6 +1604,8 @@ fn replay_save_tail(
         let checkpoint = history
             .prepare_execute(&mut state, prepared.checkpoint.clone())
             .map_err(history_error)?;
+        // Local synchronous scratch, no await or history mutation since prepare.
+        require_history_source(&history, &checkpoint)?;
         history.commit_prepared::<ProjectResourceState>(checkpoint);
     }
     // Frames must start at the actual published image, including its final
@@ -1617,10 +1621,9 @@ fn replay_save_tail(
     state
         .retain_published_history(&prepared.candidate)
         .map_err(operation_error)?;
-    let seed = {
-        let (undo, redo) = history.entries_for_backup();
-        (undo.to_vec(), redo.to_vec())
-    };
+    // Frozen capture is O(1); the unchanged legacy seed is enumerated only
+    // later by PendingRecoveryFrame::to_frame_bounded.
+    let seed = history.clone();
     let mut pending = Ok(Vec::new());
     for (index, edit) in tail.iter().enumerate() {
         if edit.seq != cursor.seq + index as u64 + 1 {
@@ -1641,6 +1644,8 @@ fn replay_save_tail(
                 let execution = history
                     .prepare_execute(&mut state, change.clone())
                     .map_err(history_error)?;
+                // Local synchronous scratch, no await or history mutation since prepare.
+                require_history_source(&history, &execution)?;
                 history.commit_prepared::<ProjectResourceState>(execution);
                 (change, None, false)
             }
@@ -1688,6 +1693,8 @@ fn replay_save_tail(
                 let execution = history
                     .prepare_execute(&mut state, change.clone())
                     .map_err(history_error)?;
+                // Local synchronous scratch, no await or history mutation since prepare.
+                require_history_source(&history, &execution)?;
                 history.commit_prepared::<ProjectResourceState>(execution);
                 (change, None, false)
             }

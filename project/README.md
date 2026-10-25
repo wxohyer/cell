@@ -11,6 +11,11 @@ P3.0a 的 [历史对象与单帧 WAL codec](docs/history-objects-codec.md) 提�
 纯对象合同和 exact-byte 身份校验。该模块尚未接入生产历史／保存／恢复，也未开放新的
 history/WAL capability；codec 测试不代表项目已具备 P3 运行支持。
 
+P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、review
+和 save-tail 的 O(1) 根捕获，保留显式的旧 seed 编码与 Preserve rebase 成本。App 对已接受
+Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability
+和正式恢复 wire 不因此变化，实际运行门按阶段记录单列。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。

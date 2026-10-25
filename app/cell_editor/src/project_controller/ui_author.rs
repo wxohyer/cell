@@ -24,6 +24,10 @@ mod publication_handoff_tests;
 #[path = "ui_snapshot_qualification_tests.rs"]
 mod snapshot_qualification_tests;
 
+#[cfg(all(test, feature = "memory-authoring-test"))]
+#[path = "ui_accepted_readwork_tests.rs"]
+mod accepted_readwork_tests;
+
 #[derive(Clone, Debug)]
 pub struct UiAuthorSnapshot {
     pub project: ProjectId,
@@ -2704,17 +2708,32 @@ impl ProjectController {
         }))
     }
 
+    /// Exact outstanding read work, independent of whether an old UI view is
+    /// still active. Accepted result delivery must finish its metadata phase;
+    /// dirty/error state alone is never a scheduling signal.
+    pub(super) fn ui_refresh_needed(&self) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        if self.ui_author.receipt_delivery.is_some() || self.ui_author.accepted_projection.is_some()
+        {
+            return true;
+        }
+        self.ui_author.refresh_requested || self.ui_author.snapshot_qualification.is_some()
+    }
+
     pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
         #[cfg(feature = "memory-authoring-test")]
         if let Some(mut pending) = self.ui_author.receipt_delivery.take() {
-            let current = self.ui_request_key() == Some(pending.key)
-                && self
-                    .session
-                    .as_ref()
-                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &pending.session));
-            if !current {
+            let same_session = self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &pending.session));
+            if !same_session {
                 return Some(outcome("UI 接受状态已保留，旧视图回执读取已退休"));
             }
+            // A same-Session accepted command still owns project metadata when
+            // its old view key retires. Finish the exact original result read;
+            // SessionEdited records it before checking the old projection key.
+            // Never apply that old view's delivery to the newly active view.
             if self.tasks.is_pending() || web_time::Instant::now() < pending.due {
                 self.ui_author.receipt_delivery = Some(pending);
                 return None;
@@ -2744,6 +2763,12 @@ impl ProjectController {
                 }
                 Err(error) => {
                     self.invalidate_ui_snapshot();
+                    // Without the full Diff no cached author qualification can
+                    // be advanced from its old cursor. Re-read wanted current
+                    // sources through their existing gates, including a Scene
+                    // opened after this UI command was already accepted.
+                    self.retire_blueprint_projection();
+                    self.invalidate_scene_snapshot_only();
                     return Some(outcome(format!(
                         "UI 已接受；完整回执不可读，视图将重新读取：{error}"
                     )));

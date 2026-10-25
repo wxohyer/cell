@@ -30,6 +30,10 @@ use crate::{
     prepare_resource_change_set, recover_resource_state,
 };
 
+#[cfg(test)]
+#[path = "session_history_root_tests.rs"]
+mod session_history_root_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
@@ -170,6 +174,10 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     recovery_synced_seq: u64,
     #[cfg(feature = "memory-first-authoring")]
     recovery_restore_source: Option<session_reconcile::RecoveryRestoreSource>,
+    // Current consumer satisfies db's stable-charge/clone-isolation contract:
+    // ProjectResourceOperation::transition borrows operation data with &self;
+    // ProjectChangeSet's Arc::make_mut detaches semantic data on replay scratch.
+    // These roots are in-memory ownership, not ChangeSetId/codec EntryId aliases.
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
@@ -1763,6 +1771,10 @@ where
                 "domain relation reads changed after preparation",
             ));
         }
+        // Reject a stale complete history plan BEFORE durable publication.
+        // Exclusive &mut Session is held through persistence and installation;
+        // that path never mutates history, so no late tail can be overwritten.
+        require_history_source(&self.history, &prepared_history)?;
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
@@ -2413,6 +2425,22 @@ fn project_scope(project: db::ProjectId) -> Result<ScopePath, ProjectCommandErro
         .map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
         })
+}
+
+/// A root match is a preparation-source check, not a second author Revision.
+/// Call only before acceptance; callers then keep exclusive history access until
+/// the infallible prepared root installation.
+fn require_history_source(
+    history: &OperationHistory<ProjectChangeSet>,
+    prepared: &db::operation_history::PreparedHistoryExecution<ProjectChangeSet>,
+) -> Result<(), ProjectCommandError> {
+    if history.matches_prepared(prepared) {
+        return Ok(());
+    }
+    Err(ProjectCommandError::new(
+        ProjectErrorCode::RevisionConflict,
+        "history root changed after preparation; reconcile before accepting",
+    ))
 }
 
 fn history_error<E: std::error::Error>(error: OperationHistoryError<E>) -> ProjectCommandError {

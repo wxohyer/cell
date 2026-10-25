@@ -284,7 +284,7 @@ pub(crate) struct PendingRecoveryFrame {
     )>,
     operations: Vec<ProjectResourceOperation>,
     history: Option<RecoveryHistoryEffect>,
-    history_seed: Option<(Vec<crate::ProjectChangeSet>, Vec<crate::ProjectChangeSet>)>,
+    history_seed: Option<db::OperationHistory<crate::ProjectChangeSet>>,
 }
 
 /// Cheap immutable capture taken while the ProjectSession lock is held.
@@ -430,7 +430,7 @@ impl PendingRecoveryFrame {
     }
     pub(crate) fn with_history_seed(
         mut self,
-        seed: Option<(Vec<crate::ProjectChangeSet>, Vec<crate::ProjectChangeSet>)>,
+        seed: Option<db::OperationHistory<crate::ProjectChangeSet>>,
     ) -> Self {
         self.history_seed = seed;
         self
@@ -541,22 +541,24 @@ impl PendingRecoveryFrame {
                 .collect::<Result<_, _>>()?,
             operations: self.operations.clone(),
             history: self.history.clone(),
-            history_seed: self.history_seed.as_ref().map(|(undo, redo)| {
+            // Explicit legacy wire boundary: capture is O(1), this existing seed
+            // still materializes every retained entry during flush.
+            history_seed: self.history_seed.as_ref().map(|history| {
                 let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
                     crate::diagnostics::ProjectPerformanceStage::HistorySeedEncode,
                     Some(self.command_id),
                 );
                 span.set_work(crate::diagnostics::ProjectPerformanceWork {
-                    items: (undo.len() + redo.len()) as u64,
+                    items: (history.undo_len() + history.redo_len()) as u64,
                     ..Default::default()
                 });
                 RecoveryHistorySeed {
-                    undo: undo
-                        .iter()
+                    undo: history
+                        .iter_undo()
                         .map(crate::ProjectChangeSet::recovery_record)
                         .collect(),
-                    redo: redo
-                        .iter()
+                    redo: history
+                        .iter_redo()
                         .map(crate::ProjectChangeSet::recovery_record)
                         .collect(),
                 }

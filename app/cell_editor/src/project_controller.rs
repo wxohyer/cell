@@ -1171,7 +1171,7 @@ impl ProjectController {
             || self.recipe_previews.is_pending()
             || self.scene.refresh_requested
             || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
-            || self.ui_author.refresh_requested
+            || self.ui_refresh_needed()
             || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
             || self.breakpoint_background_pending()

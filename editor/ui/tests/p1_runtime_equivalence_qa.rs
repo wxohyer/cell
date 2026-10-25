@@ -223,7 +223,7 @@ fn native_gui_and_headless_commands_save_and_cold_open_are_canonically_equal() {
         let project = ids.generate();
         let asset = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
-        let root = std::path::PathBuf::from(ARTIFACTS).join(format!(
+        let root = std::env::temp_dir().join(format!(
             "equivalence-{}.cell",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -535,7 +535,7 @@ fn settled_migration_proof_survives_real_p1_ui_save_and_cold_open() {
         let project = ids.generate();
         let asset = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
-        let root = std::path::PathBuf::from(ARTIFACTS).join(format!(
+        let root = std::env::temp_dir().join(format!(
             "migration-postsave-proof-{}.cell",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -1759,7 +1759,14 @@ impl ProjectController {
     }
     pub(super) fn blueprint_refresh_needed(&self) -> bool {
         #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.pending_local_projection.is_some() {
+        if self.blueprint_author.pending_local_projection.is_some()
+            || self.blueprint_author.history_receipt_delivery.is_some()
+            || self.blueprint_author.receipt_delivery.is_some()
+        {
+            // Accepted result delivery is real read work even without an active
+            // Blueprint key (for example project Undo while a plain UI is open).
+            // The existing reader owns paging/backoff and retires old sources;
+            // keep scheduling it until the slot is consumed or retired.
             return true;
         }
         self.blueprint_author.snapshot_qualification.is_some()
@@ -2458,50 +2465,61 @@ impl ProjectController {
                         scene_selection,
                         effects,
                     ),
-                    Ok(receipt) => {
-                        match receipt.into_inline_result() {
-                            Ok(result) => self.apply_session_history(
-                                (project, session),
-                                label,
-                                Ok(result),
-                                None,
-                                scene_selection,
-                                effects,
-                            ),
-                            Err(receipt) => {
-                                self.session_recovery.accepted_receipt(
-                                    project,
-                                    session.clone(),
-                                    &receipt,
-                                );
-                                if self.session.as_ref().is_some_and(|bound| {
-                                    ProjectSessionHandle::ptr_eq(bound, &session)
-                                }) {
-                                    self.model.can_undo = receipt.history.can_undo;
-                                    self.model.can_redo = receipt.history.can_redo;
-                                    self.blueprint_author.error =
-                                        Some("作者编辑已接受，完整变更待读取".into());
-                                    self.mark_session_ui_receipt_pending();
-                                }
-                                self.blueprint_author.history_receipt_delivery =
-                                    Some(HistoryPendingReceipt {
-                                        project,
-                                        session,
-                                        label,
-                                        receipt,
-                                        scene_selection,
-                                        effects,
-                                        bytes: Vec::new(),
-                                        offset: 0,
-                                        due: web_time::Instant::now(),
-                                        retries: 0,
-                                        view: self.active_document(),
-                                        graph: self.blueprint_graph_target(),
-                                    });
-                                outcome("作者结果已返回，完整变更待读取")
+                    Ok(receipt) => match receipt.into_inline_result() {
+                        Ok(result) => self.apply_session_history(
+                            (project, session),
+                            label,
+                            Ok(result),
+                            None,
+                            scene_selection,
+                            effects,
+                        ),
+                        Err(receipt) => {
+                            self.session_recovery.accepted_receipt(
+                                project,
+                                session.clone(),
+                                &receipt,
+                            );
+                            if self
+                                .session
+                                .as_ref()
+                                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session))
+                            {
+                                self.model.can_undo = receipt.history.can_undo;
+                                self.model.can_redo = receipt.history.can_redo;
+                                self.blueprint_author.error =
+                                    Some("作者编辑已接受，完整变更待读取".into());
+                                self.mark_session_ui_receipt_pending();
                             }
+                            self.blueprint_author.history_receipt_delivery =
+                                Some(HistoryPendingReceipt {
+                                    project,
+                                    session,
+                                    label,
+                                    receipt,
+                                    scene_selection,
+                                    effects,
+                                    bytes: Vec::new(),
+                                    offset: 0,
+                                    due: web_time::Instant::now(),
+                                    retries: 0,
+                                    view: self.active_document(),
+                                    graph: self.blueprint_graph_target(),
+                                });
+                            #[cfg(all(test, not(target_arch = "wasm32")))]
+                            if let Some(pending) = &self.blueprint_author.history_receipt_delivery {
+                                eprintln!(
+                                    "HISTORY_REF_DELIVERY_CAPTURE has_slot=true command={} from={:?} to={:?} view={:?} graph={:?}",
+                                    pending.receipt.command_id,
+                                    pending.receipt.from,
+                                    pending.receipt.to,
+                                    pending.view,
+                                    pending.graph,
+                                );
+                            }
+                            outcome("作者结果已返回，完整变更待读取")
                         }
-                    }
+                    },
                 };
             }
             #[cfg(feature = "memory-authoring-test")]

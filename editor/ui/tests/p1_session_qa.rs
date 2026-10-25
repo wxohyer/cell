@@ -68,8 +68,8 @@ fn legacy_blueprint_delta_and_byte_history_survive_explicit_capability_migration
         let project = ids.generate();
         let asset = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
-        let root = std::path::PathBuf::from(format!(
-            "/Volumes/App/codex/cell-large-document-p1/fixtures/legacy-recovery-{}.cell",
+        let root = std::env::temp_dir().join(format!(
+            "legacy-recovery-{}.cell",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

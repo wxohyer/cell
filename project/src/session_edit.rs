@@ -636,12 +636,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     crate::diagnostics::ProjectPerformanceStage::HistorySeedCapture,
                     Some(command.command_id),
                 );
-                let (undo, redo) = self.history.entries_for_backup();
+                // One owning immutable root handle; no entry enumeration or
+                // operation/document clone occurs at acceptance.
                 span.set_work(crate::diagnostics::ProjectPerformanceWork {
-                    items: (undo.len() + redo.len()) as u64,
+                    items: 1,
                     ..Default::default()
                 });
-                (undo.to_vec(), redo.to_vec())
+                self.history.clone()
             });
         let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
@@ -682,6 +683,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             Ok(prepared) => prepared,
                             Err(error) => return self.edit_failure(command, history_error(error)),
                         };
+                        if let Err(error) = require_history_source(&self.history, &prepared) {
+                            return self.edit_failure(command, error);
+                        }
                         self.state = candidate;
                         prepared
                     } else {
@@ -694,6 +698,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         self.published_state = Some(published);
                     }
                     self.state_epoch = next_epoch;
+                    // Hot prepare may apply directly to state; exclusive &mut
+                    // Session and no await/history mutation between preparation
+                    // and this commit preserve the exact source root. The cold
+                    // candidate branch checked it before installing its state.
                     self.history
                         .commit_prepared::<ProjectResourceState>(prepared);
                     (changes, recovery_frame)
@@ -727,6 +735,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         prepared.operation_for_acceptance().operations(),
                     )
                     .map(|frame| frame.with_history_execute(prepared.operation_for_acceptance()));
+                    if let Err(error) = require_history_source(&self.history, &prepared) {
+                        return self.edit_failure(command, error);
+                    }
                     if self.published_state.is_none() {
                         self.published_state = Some(self.state.clone());
                     }
@@ -1147,6 +1158,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 if let Err(error) = self.stage_accepted_objects(&change, &candidate).await {
                     return self.edit_failure(command, error);
                 }
+                if let Some(prepared) = &prepared
+                    && let Err(error) = require_history_source(&self.history, prepared)
+                {
+                    return self.edit_failure(command, error);
+                }
+                // Exclusive &mut Session is retained through seal consumption,
+                // final Head read and installation; none mutates history. The
+                // deferred review's original state-epoch/edit CAS was checked by
+                // apply_prepared_session_edit before this fresh history prepare.
                 if let Some(import) = import {
                     // Recheck cancellation and exact live seal after object staging.
                     if let Err(error) = import.context.check(0) {

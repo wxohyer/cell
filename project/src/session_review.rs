@@ -388,8 +388,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             })?;
             let seed =
                 (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
-                    let (undo, redo) = self.history.entries_for_backup();
-                    (undo.to_vec(), redo.to_vec())
+                    // Capture this exact source as one immutable owning root.
+                    self.history.clone()
                 });
             let frame = if let Some(undo) = history_undo {
                 frame.with_history_move(change.id, undo)

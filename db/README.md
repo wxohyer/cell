@@ -31,6 +31,12 @@ Head 能力校验保持上述规则，不承担迁移清理或另建 intent 权�
 - `AuthorizedResourceRepository` / `ResourceCapability`：统一读取权限与审计。
 - `ReversibleOperation` / `ChangeSet` / `OperationHistory`：有预算的可逆操作历史。
 
+P3.1a 的 `OperationHistory` 内存存储采用不可变共享根；clone／capture 不枚举历史，
+备份读取通过显式有序借用视图。操作须满足稳定计费与 clone 语义状态隔离合同；它不是
+驻留内存或完整对象闭包计费，也不改变当前持久历史 codec。接受前来源与故障边界见
+[共享内存历史根](../project/docs/shared-history-roots.md)，实际验收状态见
+[P2／P3 记录](../docs/development/large-document-p2-p3-progress.md)。
+
 新建 `.cell` 工作区在隐藏暂存目录完成 Manifest、当前 Catalog、Session 与 Head 直接发布，
 再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。
 `ResourceRepository` 未受管模式服务于受控初始资源暂存；受管写入统一由 ProjectSession 发布。

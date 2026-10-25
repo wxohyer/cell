@@ -8,7 +8,9 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 正式名称准入已完成本项验证并提交 `42c54d31`；GUI 可见拒绝反馈保留为 P2.5 未验行，
 没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已独立提交
 `3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
-八项验证，本次独立交付；仍未接入生产 WAL。整个 P2／P3 尚未完成。
+八项验证并提交 `b26bed07`；P3.2a 纯字节前缀 reader 已通过源审及同组 Native／Chrome
+十四项验证，本次独立交付，仍未接入生产 WAL。
+整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
@@ -44,8 +46,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
 | P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 已提交 3f5e3f71；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
-| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b resident 保存选择／可逆 replay 内核本次交付；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
-| P3.2 引用 WAL 与连续恢复 | 尚未实现 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.2 引用 WAL 与连续恢复 | P3.2a 独立前缀 reader 本次交付；引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
 
@@ -445,6 +447,43 @@ owner，未打开／无 revision／混合 legacy／结构／Settings 不准入�
 `qa-r3.json`、`root-main-integration-r1.json` 与 `final-review-r1.json`；原源审、r1／r2 源码
 和 `qa-r2.json`、`logs/normalized-native-eight-r2.raw.log` 全部保留。正式 WAL 后续先实现
 独立的 CELLWAL2 连续前缀 reader；纯 prefix facts 不充当作者恢复或安装凭据。
+
+## P3.2a Sequence WAL 字节前缀读取
+
+本项在 `b26bed07` 后独立交付，源码和界限见[模块说明](../../project/docs/history-sequence-wal.md)。
+新 `SequenceWalPayloadV1` 以 direct role／schema／Project／profile 闭合唯一格式，沿用
+CELLWAL2 二十字节封装与 CRC 范围。previous 链绑定原始 payload digest，单帧 exact API
+与 scanner 共用一次 budgeted decode；没有新 magic、旧 decoder fallback 或 role 目录扩展。
+
+WAL sequence 与作者 cursor 分开，结构 fence 只推进前者、保持作者／history 不变。
+输入 anchor 未认证，fence 不是完整 checkpoint；同一 scan 的 CID 集跨 fence 保留，
+独立 anchored call 则不继承去重知识。坏最终 CRC 始终为 corruption，中间坏帧后不搜索
+magic；此前完整 facts 与从整个未接受帧开始的 remainder 均保留。输出只列条件事实及
+待解析强根，不认证 entry 目标、effect／context、闭包、权限、ledger 或作者安装。
+
+引用 discovery 在 typed Vec 分配前检查实际出现次数，字段顺序可变，fence／execute／
+undo-redo 的基础引用为 2／3／4，再加 new_objects。长度／额度与五次实际 byte pass 的
+保守 work reservation 在昂贵处理前检查；达到帧数上限不额外读 header。原词法算法只
+通过一份 crate-private bridge 复用，旧函数体、budget 和四个 payload 角色不变。
+
+独立源审无阻断。Native default integration 十四例、真实 Chrome 同组十四例全部通过，
+逐函数名一致，是十四个独立用例。包含独立逐位 CRC／手写 framing、三帧每个切断位置、
+完整末帧及中间损坏、raw digest 链、坐标／CID、严格形状、任意字段顺序下的精确引用
+额度、预算优先级、4096 小 fence 与 1 MiB 边界。不可 Deserialize 的 Facts compile-fail
+一例，旧 history codec 九例、旧 payload codec 十四例在 Native 通过；默认 Native／Wasm
+lib、feature-on Native all-targets 与 fmt 均通过。没有重复未改的 normalized 八例或旧全库。
+
+Root 按四份冻结源码精确集成到相同基线 Main，再登记一个真实 fixed-role family 和唯一
+生产 free-call `decode_complete/from_slice`；关联 `Deserializer::from_slice` 流式预检另作
+人工说明，没有假 audit 或扫描器扩展。完整 `--check --self-test` 为 113 family／114
+header type，原全部 self-test 及十二组 explicit-binding 测试通过；旧登记、Serde 审计及
+排除项保留。四项候选加十七项保护文件在实际测试前后二十一项 SHA 精确一致。
+
+本机证据位于任务根 `p3-wal-prefix/`：`source-ready-r1.json`、`source-review-r1.json`、
+`qa-r1.json`、`root-main-integration-r1.json` 和 `final-review-r1.json`；原命令／环境／退出码
+见 `logs/wal-prefix-*-r1.*`，正式格式日志为 `logs/p3-wal-prefix-main-format-selftest-r1.log`。
+这次没有实际 Storage writer、read-range、durable ACK、迁移或 App 交互；后续仍须完整
+resolver／effect／账本、引用写入、保存迁移及 P3.4 故障门，旧 CELLRCB1 生产路径未替换。
 
 ## 前置证据与限制
 

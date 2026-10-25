@@ -60,7 +60,7 @@ impl Default for PayloadCodecLimitsV1 {
     }
 }
 impl PayloadCodecLimitsV1 {
-    pub(super) fn validate(self) -> Result<(), PayloadError> {
+    pub(crate) fn validate(self) -> Result<(), PayloadError> {
         require(
             self.bytes > 0 && self.bytes <= MAX_PAYLOAD_BYTES,
             "codec byte profile",
@@ -86,6 +86,15 @@ impl PayloadCodecLimitsV1 {
             "codec string profile",
         )
     }
+}
+
+/// Crate-private shared lexical preflight; no shape/admission or byte identity proof.
+/// Keeps one reviewed scanner for standalone payloads and sequence WAL frames.
+pub(crate) fn preflight_payload_lexical_work(
+    bytes: &[u8],
+    limits: PayloadCodecLimitsV1,
+) -> Result<u64, PayloadError> {
+    bounded::lexical_preflight(bytes, limits).map(|stats| stats.work)
 }
 
 #[derive(Debug, thiserror::Error)]

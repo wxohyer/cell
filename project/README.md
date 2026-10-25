@@ -24,6 +24,10 @@ P3.1b 的[保存选择与可逆历史内存内核](docs/normalized-history-memor
 源码审查与 Native／真实 Chrome 同组八项验证，保留原 command binding，区分 owner 保存
 选择与全局发布事实；当前尚未接入生产 Session。
 
+P3.2a 的[Sequence WAL 连续前缀读取](docs/history-sequence-wal.md)已通过独立源审及
+Native／真实 Chrome 同组十四项验证，复用 CELLWAL2 封装；返回的 prefix facts 不表示
+作者恢复、checkpoint 耐久或安装准入，当前未接生产 writer。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。

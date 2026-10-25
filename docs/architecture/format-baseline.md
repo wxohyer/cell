@@ -70,7 +70,7 @@ P3.0b-1a 的[历史 payload codec](../../project/docs/history-payloads-codec.md)
 未接线 family：`EntryWithOriginV1`、`HistorySequenceNodeV1`、`HistorySequenceRootV1`
 和 `AuthorizationRequirementsPayloadV1`。它们使用独立的 `PayloadHeaderV1`、role/ref
 与严格 decoder；原 Entry／StackNode／HistoryRoot／RootDescriptor 的 v1 解释不变。
-当前登记合计 112 个 family、113 个实际 envelope／codec header type；这些数量不表示
+该包交付时登记合计 112 个 family、113 个实际 envelope／codec header type；这些数量不表示
 生产 writer 已支持新增格式。两栈合计 1000 条与 64 MiB 仍需后续完整 resolver 的实际计费。
 
 四个 family 采用封闭的 `explicit_header_binding`：固定 parent 与四个实际 child source，
@@ -85,6 +85,20 @@ free-call；bounded decoder 的关联函数流式预检另作人工边界说明�
 测试之后加载可移植的 `scripts/check_format_explicit_bindings_tests.py`，检查跨文件绑定、
 反向遗漏与 nested codec／DTO 绕过。冷路径 verifier 只证明精确 root/head 绑定与 sequence
 结构，未解析 effect/context 强根，不构造完整历史 closure、预算 ledger 或作者准入凭据。
+
+P3.2a 的[Sequence WAL 前缀读取](../../project/docs/history-sequence-wal.md)新增独立
+`cell.project.history.sequence-wal-frame` family。唯一 `SequenceWalPayloadV1` 直接携带
+mandatory `role/schema_version/project/profile`，role 为 `sequence_wal_frame`，schema 为 1，
+profile 为 `sequence_refs_v1`；物理容器仍为 CELLWAL2。当前登记合计 113 family／114
+header type。原 ObjectRole／四类 PayloadRole 与旧 WalFrame 的版本解释不变，新旧 decoder
+相互拒绝。本项复用现有 direct fixed-role 检查，不增加宏、虚构 identity 或扫描器模式。
+
+exact frame 与 prefix scanner 共享一次 budgeted decode。真实 Serde free-call 只有
+`decode_complete/from_slice`；shape 预检的关联 `Deserializer::from_slice` 负责 unique-key／
+object-only 与聚合 reference 额度，另作人工边界说明。词法桥只在 crate 内暴露原算法及
+limits 检查，旧 codec 行为不变。prefix facts 仍为未解析／未认证的声明；即使完整扫描，
+也不证明实际栈转换、闭包、授权、ledger、作者安装或 checkpoint 耐久。此 family 为
+codec-only，未启用 writer、能力迁移或正式容量变化。
 
 C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
 规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner

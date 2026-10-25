@@ -24,6 +24,7 @@ mod history;
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
 pub mod history_objects;
 pub mod history_payloads;
+pub mod history_sequence_wal;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionEdit;
 #[cfg(feature = "memory-first-authoring")]

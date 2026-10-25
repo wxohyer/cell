@@ -1892,10 +1892,159 @@
       ],
       "status": "codec_only_unwired",
       "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.entry_with_origin",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/origin.rs",
+      "type": "EntryWithOriginV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "entry_with_origin",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "EntryWithOrigin",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/origin.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/origin.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.sequence_node",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "HistorySequenceNodeV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "history_sequence_node",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "HistorySequenceNode",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/sequence.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/sequence.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.sequence_root",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "HistorySequenceRootV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "history_sequence_root",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "HistorySequenceRoot",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/sequence.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/sequence.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.authorization_requirements",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/auth.rs",
+      "type": "AuthorizationRequirementsPayloadV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "authorization_requirements",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "AuthorizationRequirements",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/auth.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/auth.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
   "non_envelope_version_types": [
+    {
+      "owner": "project/src/history_payloads.rs",
+      "type": "PayloadObjectRefV1",
+      "reason": "Nested role/schema/project/original SHA/length declaration, not a standalone payload codec or validated resolver authority."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "DeclaredHistoryAccountingV1",
+      "version_fields": [
+        "policy_version"
+      ],
+      "reason": "Nested untrusted accounting declaration; policy_version/local arithmetic does not prove a full ledger, quota credit or admitted live-baseline deduction."
+    },
     {
       "owner": "blueprint/src/program.rs",
       "type": "HostOperationSpec",
@@ -2686,6 +2835,26 @@
       "owner": "project/src/history_objects.rs",
       "format": "cell.project.history.wal_frame",
       "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_payloads/origin.rs",
+      "format": "cell.project.history.entry_with_origin",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "format": "cell.project.history.sequence_node",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "format": "cell.project.history.sequence_root",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/auth.rs",
+      "format": "cell.project.history.authorization_requirements",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
     }
   ],
   "serialization_boundary_audit": [
@@ -7192,6 +7361,32 @@
       "review": "Actual P3.0a pure codec boundary only: bounded logical control DTO JSON and exact byte identity/local shape. encode_wal_frame calls encode and has no direct Serde call; framing CRC/magic/length are checked by decode_wal_frame. No storage, history/save/recovery activation, payload resolver, authorization or capacity extension.",
       "families": [
         "cell.project.history.wal_frame"
+      ]
+    },
+    {
+      "owner": "project/src/history_payloads.rs",
+      "function": "encode_payload",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Associated streaming Deserializer preflight and compile_fail rustdoc are not free calls.",
+      "families": [
+        "cell.project.history.entry_with_origin",
+        "cell.project.history.sequence_node",
+        "cell.project.history.sequence_root",
+        "cell.project.history.authorization_requirements"
+      ]
+    },
+    {
+      "owner": "project/src/history_payloads.rs",
+      "function": "decode_preflighted",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Associated streaming Deserializer preflight and compile_fail rustdoc are not free calls.",
+      "families": [
+        "cell.project.history.entry_with_origin",
+        "cell.project.history.sequence_node",
+        "cell.project.history.sequence_root",
+        "cell.project.history.authorization_requirements"
       ]
     }
   ]

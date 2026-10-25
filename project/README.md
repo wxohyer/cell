@@ -11,6 +11,10 @@ P3.0a 的 [历史对象与单帧 WAL codec](docs/history-objects-codec.md) 提�
 纯对象合同和 exact-byte 身份校验。该模块尚未接入生产历史／保存／恢复，也未开放新的
 history/WAL capability；codec 测试不代表项目已具备 P3 运行支持。
 
+P3.0b-1a 的[历史 payload codec](docs/history-payloads-codec.md)增加独立的 entry origin、
+binary sequence node/root 与双向授权需求载荷，以及受共享预算约束的冷路径结构校验。
+该纯包仍未接入生产 Session／WAL／迁移；结构校验不代表完整 effect 闭包、当前授权或作者根准入。
+
 P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、review
 和 save-tail 的 O(1) 根捕获，保留显式的旧 seed 编码与 Preserve rebase 成本。App 对已接受
 Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability

@@ -66,6 +66,26 @@ shape walk 前执行有界编码或 bytes/depth/lexical items/work/string 准入
 实际 Serde inventory 只有 `encode/to_writer`、`decode/from_slice`、
 `decode_wal_frame/from_slice`；`encode_wal_frame` 复用 `encode`，无直接 Serde 调用。
 
+P3.0b-1a 的[历史 payload codec](../../project/docs/history-payloads-codec.md)另登记四个
+未接线 family：`EntryWithOriginV1`、`HistorySequenceNodeV1`、`HistorySequenceRootV1`
+和 `AuthorizationRequirementsPayloadV1`。它们使用独立的 `PayloadHeaderV1`、role/ref
+与严格 decoder；原 Entry／StackNode／HistoryRoot／RootDescriptor 的 v1 解释不变。
+当前登记合计 112 个 family、113 个实际 envelope／codec header type；这些数量不表示
+生产 writer 已支持新增格式。两栈合计 1000 条与 64 MiB 仍需后续完整 resolver 的实际计费。
+
+四个 family 采用封闭的 `explicit_header_binding`：固定 parent 与四个实际 child source，
+核对跨文件共享 Header／Role、真实 trait impl、ROLE 与局部 header 校验。反向 inventory
+同时检查 codec impl 与任意字段名的共享 Header，不能通过内部 DTO 排除项隐藏 codec。
+未审阅的生产 module edge、嵌套 codec、别名及宏等语法保守拒绝；test-only、注释与字符串
+不补足实际绑定。此机制不解析 Rust 类型、宏展开、控制流或授权语义，支持范围外的源码
+需先审阅后更新封闭配置。原 108 个 family 的登记、审计与旧扫描规则保持。
+
+新模块仅有 `encode_payload/to_writer` 与 `decode_preflighted/from_slice` 两个实际 Serde
+free-call；bounded decoder 的关联函数流式预检另作人工边界说明。正式 `--self-test` 在原
+测试之后加载可移植的 `scripts/check_format_explicit_bindings_tests.py`，检查跨文件绑定、
+反向遗漏与 nested codec／DTO 绕过。冷路径 verifier 只证明精确 root/head 绑定与 sequence
+结构，未解析 effect/context 强根，不构造完整历史 closure、预算 ledger 或作者准入凭据。
+
 C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
 规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner
 与指定 `producer_function` 由 AST 核对真实 dict 的确切整数版本字面量；不扫描发现其它 Python

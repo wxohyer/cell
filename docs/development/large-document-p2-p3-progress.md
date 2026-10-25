@@ -5,8 +5,9 @@
 Native/Web 作者／历史／保存／冷开与独立数据复核已通过，已独立提交 `f484d403`。
 P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构包及双端真实应用验收
 均通过，联合独立终审为 DATA_READY，已独立提交 `845d2c60`。P2.1b 的声明／组集合与
-正式名称准入已完成本项验证，本次独立交付；GUI 可见拒绝反馈保留为 P2.5 未验行，
-没有由 CLI 结果替代。整个 P2／P3 尚未完成。
+正式名称准入已完成本项验证并提交 `42c54d31`；GUI 可见拒绝反馈保留为 P2.5 未验行，
+没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已完成隔离与
+主线验证，本次独立交付；仍未接入生产 WAL。整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
@@ -41,7 +42,7 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.3 可见图切片与索引 | 尚未实现 | 可见集合、mesh／hit 同版本、局部失效及真实交互 |
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
-| P3.0 历史根与 codec 合同 | P3.0a 未接线 codec 已提交 8a2b204b；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
+| P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 四类 payload 与冷 verifier 本次交付；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
 | P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
 | P3.2 引用 WAL 与连续恢复 | 尚未实现 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
@@ -345,6 +346,58 @@ context、cursor、revision、dirty 不变。这不是 Saved-only 或分页替�
 `independent-final-runtime-review-r1.json`、`root-native-web-data-review-r2.json`，以及
 `runtime/p2-members-native-cli-rejections/result.json`。本项不声明 P2.2 结构写入、领域
 冷态 tombstone／ordinal 恢复、P2.3 可见切片、P3 新 writer 或整个 P2 完成。
+
+## P3.0b-1a 四类 payload 与有界冷路径结构校验
+
+本包在 `42c54d31` 后独立集成，实际合同见[历史 payload codec](../../project/docs/history-payloads-codec.md)。
+新增 EntryWithOrigin、binary sequence node/root 与双向 AuthorizationRequirements 四类独立
+codec。KnownCommand 与 LegacyUnproven 分开，缺失原 command 证据不生造 CID；授权需求按
+既有 CapabilityId／ScopePath 的 typed Ord 严格有序且唯一，不按显示路径文本排序。
+原 P3.0a 对象、旧 typed ref 和 RootDescriptor 的 v1 解释保持。
+
+冷路径 verifier 绑定 exact Project／root／两个 head，即使空栈也读取 root 并核对身份。
+它重算 count／height／AVL、拒绝重复 active entry，并对两个栈共享 object、logical bytes、
+lexical work 与深度预算。review 首轮发现 aggregate work 仅在整对象扫描后计费，r2 改为
+扫描前取 remaining aggregate allowance，在逐 token 消耗时拒绝；新增反例能区分提前拒绝与
+旧实现的扫描后拒绝，也覆盖 late-malformed 输入。原失败版本及复核结果保留。
+
+返回的结构凭据字段私有且不可 Deserialize。它只证明 sequence 结构并列出未解析的
+effect/context 强根，不证明完整 closure、64 MiB ledger、当前权限、作者 lineage 或
+可安装根。每对象 1 MiB 是控制对象预算，合计 1000 条是声明和结构上限，均不提高正式容量。
+本包未接入生产 OperationHistory 持久化、ProjectSession writer、WAL、迁移或 capability。
+
+隔离源码 r2 已由独立 QA 实际执行：Native public integration 14 passed，真实 Chrome
+Wasm public integration 同组 14 passed，另有 Native cycle guard 1 passed 和不可 Deserialize
+的 compile-fail rustdoc 1 passed。两平台是同一组十四例；私有 cycle case 验证 ancestry
+保护机制，不声称构造了 SHA 合法的循环内容寻址图。二十四项私有源锁在测试前后相符。
+
+四个新 family 的自然跨文件 Header／Role／显式 trait impl 通过封闭
+`explicit_header_binding` 登记。独立审查先后复现了未覆盖 child source、反向 codec 遗漏和
+nested codec／DTO 排除绕过，修复后重放均拒绝；保留原登记和旧扫描函数。最终 r3 窄审查
+通过，Root 按冻结 SHA 集成七份新文件和 lib 单行 export，再集成检查器、登记与可移植
+self-test 模块；没有用旧私有 lib 覆盖主线后续接缝。
+
+主线独立 QA 再次执行 Native public 十四例与 Chrome 同组十四例，全部通过；
+`cell_project` Native all-targets、Wasm lib／该 public harness 编译及 workspace fmt 均通过。
+另对未启用 `memory-first-authoring` 的默认配置执行 Native／Wasm lib 检查，均通过，
+覆盖新增 module 无条件导出时的默认调用方配置。
+原 Core 十三份源码、旧 codec 三份和新增七份加 lib 单行组成的二十四项源锁在测试前后
+精确一致；私有 cycle 与 rustdoc 结果按同源码继承，未重复整套旧 Core 测试。
+正式格式入口 `--check --self-test` 通过：112 family／113 header type、新十二组测试与
+所有原有 scanner／header／nested／Python／二十六个 registry 负例均实际执行。
+文档检查为 915 Markdown，依赖政策与 diff 检查通过。
+
+本项不需要新增 Editor 构包或 GUI 验收：
+没有生产接线，先前 P3.1a／P2.1b 的实际运行结果也不扩大为本包的 WAL 运行证据。
+本机原始证据位于任务根的 `p3-next/qa-payloads-r2.json`、`payloads-source-review-r2.json`
+和 `registry-work/r3/independent-prototype-review-r3.json`；主线结果为
+`qa-main-payloads-r1.json`、`root-main-payload-integration-r1.json` 与
+`independent-main-payloads-review-r1.json`，正式原始日志见任务根 `logs/p3-main-payload-*-r1.*`
+及 `logs/p3-payload-main-format-selftest-r1.log`。
+
+P3.1 后续首先建立保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核，
+然后接入引用 WAL、保存迁移及故障门。旧 `CELLRCB1` seed 与 Preserve 全历史 metadata
+rebase 在本次提交后仍存在，P3.2／P3.3／P3.4 不因此改为完成。
 
 ## 前置证据与限制
 

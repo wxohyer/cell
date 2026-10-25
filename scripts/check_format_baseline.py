@@ -527,6 +527,548 @@ def nested_header_errors(source, row):
     return errors
 
 
+
+# Explicit new family opt-in only; old rows cannot change scanner policy by
+# relabeling themselves or naming their sources in a new row's codec closure.
+EXPLICIT_PAYLOAD_BINDINGS = {
+    'cell.project.history.entry_with_origin': ('project/src/history_payloads/origin.rs', 'EntryWithOriginV1', 'EntryWithOrigin'),
+    'cell.project.history.sequence_node': ('project/src/history_payloads/sequence.rs', 'HistorySequenceNodeV1', 'HistorySequenceNode'),
+    'cell.project.history.sequence_root': ('project/src/history_payloads/sequence.rs', 'HistorySequenceRootV1', 'HistorySequenceRoot'),
+    'cell.project.history.authorization_requirements': ('project/src/history_payloads/auth.rs', 'AuthorizationRequirementsPayloadV1', 'AuthorizationRequirements'),
+}
+
+
+def _explicit_production_source(text):
+    """New-mode only: erase the prefix of an already-proven inner-test module.
+
+    The unchanged legacy filter erases an inner cfg(test) module's complete
+    brace range, leaving `mod name` tokens. Use that existing positional proof
+    to erase the residual item prefix too; never infer test-only from cfg text.
+    """
+    source=production_rust_source(text);output=list(source)
+    tokens=_rust_tokens(text);groups=_rust_groups(tokens)
+    for at,token in enumerate(tokens):
+        if token[0]!='identifier' or token[1]!='mod' or at+2>=len(tokens):continue
+        opening=at+2
+        if tokens[opening][1]!='{' or source[tokens[opening][2]:tokens[groups[opening]][3]].strip():continue
+        start=at
+        if at and tokens[at-1][1]=='pub':start=at-1
+        elif at and tokens[at-1][1]==')':
+            before=groups[at-1]-1
+            if before>=0 and tokens[before][1]=='pub':start=before
+        while start>=3 and tokens[start-1][1]==']':
+            bracket=groups[start-1]
+            if bracket>0 and tokens[bracket-1][1]=='#':start=bracket-1
+            else:break
+        for pos in range(tokens[start][2],tokens[groups[opening]][3]):
+            if source[pos]!='\n':output[pos]=' '
+    return ''.join(output)
+
+
+def _direct_rust_items(text):
+    """Concrete items at THIS scope only; never descend into mod/fn/macro bodies."""
+    source = _explicit_production_source(text)
+    tokens = _rust_tokens(source)
+    groups = _rust_groups(tokens)
+    items = []
+    at = 0
+    braced = {'struct', 'enum', 'trait', 'impl', 'fn', 'mod', 'union', 'macro_rules'}
+    while at < len(tokens):
+        beginning = at
+        while tokens[at:at + 2] and [t[1] for t in tokens[at:at + 2]] == ['#', '[']:
+            at = groups[at + 1] + 1
+        if [t[1] for t in tokens[at:at + 3]] == ['#', '!', '[']:
+            at = groups[at + 2] + 1
+            continue
+        if at >= len(tokens):
+            break
+        core = at
+        if tokens[core][1] == 'pub':
+            core += 1
+            if tokens[core:core + 1] and tokens[core][1] == '(':
+                core = groups[core] + 1
+        if tokens[core:core + 1] and tokens[core][1] in ('async', 'unsafe'):
+            core += 1
+        # Known invocation is opaque: tokens INSIDE it cannot declare a binding.
+        if ([t[1] for t in tokens[core + 1:core + 2]] == ['!']
+                and tokens[core][1] != 'macro_rules'):
+            opening = core + 2
+            if opening not in groups:
+                raise ValueError('unsupported top-level macro invocation')
+            at = groups[opening] + 1
+            if tokens[at:at + 1] and tokens[at][1] == ';':
+                at += 1
+            continue
+        end = _rust_item_end(tokens, at, groups)
+        if end is None:
+            raise ValueError('unsupported direct Rust item: ' + tokens[core][1])
+        kind = tokens[core][1]
+        body_at = None
+        pos = core + 1
+        while kind in braced and pos <= end:
+            value = tokens[pos][1]
+            if value == '<':
+                pos = _rust_angle_end(tokens, pos, groups) + 1
+            elif value in ('(', '['):
+                pos = groups[pos] + 1
+            elif value == '{':
+                body_at = pos
+                break
+            else:
+                pos += 1
+        stop = body_at if body_at is not None else end + 1
+        head = tokens[core:stop]
+        body = '' if body_at is None else source[tokens[body_at][3]:tokens[groups[body_at]][2]]
+        items.append(dict(kind=kind, head=head, body=body, braced=body_at is not None,
+                          attributes=source[tokens[beginning][2]:tokens[at][2]],
+                          name=(head[1][1] if kind in {'struct','enum','trait','fn','const','mod'} and len(head) > 1 else None)))
+        at = end + 1
+    return items
+
+
+def _token_values(tokens):
+    return [t[1] for t in tokens]
+
+
+def _marker_attribute(attributes, marker):
+    tokens = _rust_tokens(attributes)
+    groups = _rust_groups(tokens)
+    count = 0
+    at = 0
+    while at < len(tokens):
+        if _token_values(tokens[at:at + 2]) == ['#', '[']:
+            end = groups[at + 1]
+            if _token_values(tokens[at + 2:end]) == ['serde', '(', marker, ')']:
+                count += 1
+            at = end + 1
+        else:
+            at += 1
+    return count == 1
+
+
+
+def _strict_serde_declaration(attributes, expected_serde):
+    """Actual derives and the one reviewed Serde container shape, not doc text."""
+    tokens=_rust_tokens(attributes);groups=_rust_groups(tokens);at=0;serdes=[];derived=set()
+    while at<len(tokens):
+        if _token_values(tokens[at:at+2])==['#','[']:
+            end=groups[at+1];content=tokens[at+2:end]
+            if content and content[0][1]=='serde':serdes.append(_token_values(content))
+            if content and content[0][1]=='derive':
+                derived.update(t[1] for t in content[1:] if t[0]=='identifier')
+            at=end+1
+        else:at+=1
+    return serdes==[expected_serde] and {'Serialize','Deserialize'}<=derived
+
+def _mandatory_direct_field(record, name, wire_type):
+    if record is None or record['kind'] != 'struct':
+        return False
+    forbidden_container = {'default','skip','skip_serializing','skip_deserializing','flatten','rename','rename_all','alias','with','serialize_with','deserialize_with'}
+    attrs_tokens = _rust_tokens(record['attributes'])
+    attrs_groups = _rust_groups(attrs_tokens)
+    ai = 0
+    while ai < len(attrs_tokens):
+        if _token_values(attrs_tokens[ai:ai+3]) == ['#','[','serde']:
+            end = attrs_groups[ai+1]
+            if any(t[0]=='identifier' and t[1] in forbidden_container for t in attrs_tokens[ai+3:end]):
+                return False
+            ai = end+1
+        else: ai += 1
+    tokens = _rust_tokens(record['body'])
+    groups = _rust_groups(tokens)
+    matches = []
+    at = 0
+    while at < len(tokens):
+        attrs = []
+        while _token_values(tokens[at:at + 2]) == ['#', '[']:
+            end = groups[at + 1]
+            attrs += tokens[at:end + 1]
+            at = end + 1
+        if tokens[at:at + 1] and tokens[at][1] == 'pub':
+            at += 1
+            if tokens[at:at + 1] and tokens[at][1] == '(':
+                at = groups[at] + 1
+        start = at
+        while at < len(tokens) and tokens[at][1] != ',':
+            if tokens[at][1] in ('(', '[', '{'):
+                at = groups[at] + 1
+            elif tokens[at][1] == '<':
+                at = _rust_angle_end(tokens, at, groups) + 1
+            else:
+                at += 1
+        field = tokens[start:at]
+        if _token_values(field[:2]) == [name, ':']:
+            forbidden = {'default','skip','skip_serializing','skip_serializing_if','skip_deserializing',
+                         'flatten','rename','rename_all','alias','with','serialize_with','deserialize_with','cfg','cfg_attr'}
+            matches.append(_token_values(field) == [name, ':', wire_type]
+                           and not any(t[0] == 'identifier' and t[1] in forbidden for t in attrs))
+        at += 1
+    return matches == [True]
+
+
+def _direct_calls(body, name):
+    """Calls at statement scope, not in a closure/function/macro/conditional body."""
+    tokens = _rust_tokens(body)
+    groups = _rust_groups(tokens)
+    found = []
+    at = 0
+    while at < len(tokens):
+        if tokens[at][1] in ('{','(','['):
+            at = groups[at] + 1
+            continue
+        if (tokens[at][0] == 'identifier' and tokens[at][1] == name
+                and tokens[at + 1:at + 2] and tokens[at + 1][1] == '('):
+            stop = groups[at + 1]
+            found.append((tokens[at + 2:stop], tokens[stop + 1:]))
+            at = stop + 1
+        else:
+            at += 1
+    return found
+
+
+def explicit_header_binding_errors(root, row):
+    """Narrow cross-file declaration binding, NOT Rust name/type/data-flow proof."""
+    b = row.get('explicit_header_binding')
+    fields = {'mode','field','type','header_source','version_field','role_field','role_type','role_source',
+              'role_variant','trait','trait_source','impl_source','validate_method'}
+    if not isinstance(b, dict) or set(b) != fields or b.get('mode') != 'explicit_trait':
+        return ['invalid explicit_header_binding shape/mode']
+    paths = ['header_source','role_source','trait_source','impl_source']
+    names = fields - set(paths) - {'mode'}
+    if not all(isinstance(b[k], str) and re.fullmatch(r'[A-Za-z_]\w*', b[k]) for k in names):
+        return ['invalid explicit binding identifier']
+    errors = []
+    def require(condition, message):
+        if not condition: errors.append(message)
+    policy=EXPLICIT_PAYLOAD_BINDINGS.get(row.get('schema_id'))
+    require(policy == (row.get('owner'),row.get('type'),b['role_variant']), 'explicit mode is restricted to the four reviewed new payload families/owners')
+    require(b['header_source']=='project/src/history_payloads.rs' and b['type']=='PayloadHeaderV1'
+            and b['role_type']=='PayloadRoleV1' and b['trait']=='PayloadObjectV1'
+            and b['validate_method']=='validate_local' and row.get('version_constant')=='PAYLOAD_SCHEMA_VERSION',
+            'explicit payload parent/header/role/trait/constant policy drift')
+    require(row.get('nested_header') is None, 'explicit and legacy macro bindings cannot be combined')
+    require(isinstance(row.get('type'), str) and bool(re.fullmatch(r'[A-Za-z_]\w*', row['type'])), 'explicit envelope type missing')
+    require(row.get('identity_field') is None and row.get('identity_mode') == 'fixed_role', 'explicit family must not fabricate a schema_id wire field')
+    require(row.get('version_field') == b['field'] + '.' + b['version_field'], 'explicit header version path drift')
+    require(row.get('status') == 'codec_only_unwired', 'explicit payload binding is codec-only/unwired')
+    require(b['impl_source'] == row.get('owner'), 'trait impl must be in declared envelope owner')
+    require(b['header_source'] == b['role_source'] == b['trait_source'] == row.get('constant_source'), 'explicit shared parent source mismatch')
+    sources = {}
+    for rel in {row.get('owner'), *[b[k] for k in paths]}:
+        if not isinstance(rel, str) or Path(rel).is_absolute() or '..' in Path(rel).parts or not rel.endswith('.rs'):
+            errors.append('invalid explicit Rust source path'); continue
+        path = root / rel
+        try:
+            path.resolve().relative_to(root.resolve())
+            sources[rel] = _direct_rust_items(path.read_text())
+        except (OSError, ValueError, IndexError, KeyError) as error:
+            errors.append('missing/invalid explicit source ' + rel + ': ' + str(error))
+    if errors:
+        return errors
+    def one(rel, kind, name):
+        matches = [item for item in sources[rel] if item['kind'] == kind and item['name'] == name]
+        return matches[0] if len(matches) == 1 else None
+    def inherent(rel, typ):
+        matches = [item for item in sources[rel] if _token_values(item['head']) == ['impl', typ]]
+        return matches[0] if len(matches) == 1 else None
+    parent = Path(b['header_source'])
+    require(parent.with_suffix('') / Path(row['owner']).name == Path(row['owner']), 'owner is not the declared parent module child')
+    module = one(b['header_source'], 'mod', Path(row['owner']).stem)
+    require(module is not None and not module['braced']
+            and not any(t[0]=='identifier' and t[1]=='path' for t in _rust_tokens(module['attributes'])),
+            'shared parent does not declare exact default-path external owner module')
+    top = one(row['owner'], 'struct', row['type'])
+    header = one(b['header_source'], 'struct', b['type'])
+    role = one(b['role_source'], 'enum', b['role_type'])
+    require(top is not None and _strict_serde_declaration(top['attributes'], ['serde','(','deny_unknown_fields',')']), 'missing real top-level strict envelope declaration/attribute')
+    require(header is not None and _strict_serde_declaration(header['attributes'], ['serde','(','deny_unknown_fields',')']), 'missing real strict header declaration/attribute')
+    require(_mandatory_direct_field(top,b['field'],b['type']), 'missing mandatory direct envelope header or field default/skip')
+    require(_mandatory_direct_field(header,b['version_field'],'u32'), 'missing mandatory header u32 version or field default/skip')
+    require(_mandatory_direct_field(header,'project','ProjectId'), 'missing mandatory typed header project owner or field default/skip')
+    require(_mandatory_direct_field(header,b['role_field'],b['role_type']), 'missing mandatory typed header role or field default/skip')
+    variant = b['role_variant']
+    require(row.get('wire_role') == re.sub(r'(?<!^)(?=[A-Z])', '_', variant).lower(), 'explicit wire role spelling drift')
+    if role is None:
+        errors.append('missing unique real top-level role enum')
+    else:
+        require(_strict_serde_declaration(role['attributes'], ['serde','(','rename_all','=','"snake_case"',')']), 'actual closed role derives/rename_all snake_case missing')
+        role_tokens = _rust_tokens(role['body'])
+        require(all(t[0] == 'identifier' or t[1] == ',' for t in role_tokens), 'role enum must have direct unmapped unit variants')
+        require(sum(t[0] == 'identifier' and t[1] == variant for t in role_tokens) == 1, 'missing/duplicate direct role variant')
+    const = one(b['header_source'],'const',row.get('version_constant'))
+    require(const is not None and _token_values(const['head']) == ['const',row.get('version_constant'),':','u32','=',str(row['schema_version']),';'], 'actual parent version constant missing or drifted')
+    trait = one(b['trait_source'],'trait',b['trait'])
+    trait_members = [] if trait is None else _direct_rust_items(trait['body'])
+    role_members = [x for x in trait_members if x['kind']=='const' and x['name']=='ROLE']
+    require(len(role_members)==1 and _token_values(role_members[0]['head'])==['const','ROLE',':',b['role_type'],';'], 'actual trait ROLE declaration missing')
+    impls = [x for x in sources[b['impl_source']] if x['kind']=='impl' and _token_values(x['head'])==['impl',b['trait'],'for',row['type']]]
+    all_declared_impls=[x for items in sources.values() for x in items if x['kind']=='impl'
+                        and _token_values(x['head'])==['impl',b['trait'],'for',row['type']]]
+    require(len(all_declared_impls)==1, 'duplicate/missing binding across declared sources')
+    require(len(impls)==1, 'missing or duplicate exact production trait impl')
+    members = [] if len(impls)!=1 else _direct_rust_items(impls[0]['body'])
+    constants = [x for x in members if x['kind']=='const' and x['name']=='ROLE']
+    require(len(constants)==1 and _token_values(constants[0]['head'])==['const','ROLE',':',b['role_type'],'=',b['role_type'],':',':',variant,';'], 'actual trait impl ROLE constant differs')
+    def method(items,name):
+        matches=[x for x in items if x['kind']=='fn' and x['name']==name]
+        return matches[0] if len(matches)==1 else None
+    get_header=method(members,'header');trait_header=method(trait_members,'header')
+    expected_header=['fn','header','(','&','self',')','-','>','&',b['type']]
+    require(trait_header is not None and _token_values(trait_header['head'])==expected_header+[';'], 'trait header signature missing')
+    require(get_header is not None and _token_values(get_header['head'])==expected_header
+            and _token_values(_rust_tokens(get_header['body']))==['&','self','.',b['field']], 'header() must directly borrow the declared field')
+    validator=method(members,b['validate_method']);trait_validator=method(trait_members,b['validate_method'])
+    require(validator is not None and trait_validator is not None
+            and _token_values(trait_validator['head'])==_token_values(validator['head'])+[';'], 'validate_local direct trait/member signature missing')
+    if validator:
+        valid_tokens=_rust_tokens(validator['body']);valid_groups=_rust_groups(valid_tokens)
+        direct=[];at=0
+        while at<len(valid_tokens):
+            if valid_tokens[at][1] in ('{','(','['):at=valid_groups[at]+1;continue
+            if _token_values(valid_tokens[at:at+7])==['self','.',b['field'],'.','validate','(','Self']:
+                end=valid_groups[at+5]
+                if _token_values(valid_tokens[at:end+3])==['self','.',b['field'],'.','validate','(','Self',':',':','ROLE',')','?',';']:
+                    direct.append(at)
+                at=end+1
+            else:at+=1
+        require(len(direct)==1, 'validate_local must directly propagate self.header.validate(Self::ROLE) once')
+    header_impl=inherent(b['header_source'],b['type'])
+    header_members=[] if header_impl is None else _direct_rust_items(header_impl['body'])
+    header_validate=method(header_members,'validate')
+    require(header_validate is not None, 'actual inherent header validate method missing')
+    if header_validate:
+        expected_signature = _token_values(_rust_tokens('fn validate(&self, role: '+b['role_type']+') -> Result<(), PayloadError>'))
+        require(_token_values(header_validate['head'])==expected_signature, 'actual header validate typed signature differs')
+        calls=_direct_calls(header_validate['body'],'require')
+        conditions=[]
+        for args,tail in calls:
+            first=[]
+            for token in args:
+                if token[1]==',':break
+                first.append(token[1])
+            conditions.append((first,_token_values(tail)))
+        role_check=['self','.',b['role_field'],'=','=','role']
+        version_check=['self','.',b['version_field'],'=','=',row.get('version_constant')]
+        require(any(c==role_check and tail[:2]==['?',';'] for c,tail in conditions), 'header validate must propagate exact role guard')
+        require(any(c==version_check and (not tail or tail[:2]==['?',';']) for c,tail in conditions), 'header validate must return/propagate exact version guard')
+    return errors
+
+
+
+EXPLICIT_PAYLOAD_PARENT = 'project/src/history_payloads.rs'
+EXPLICIT_PAYLOAD_SOURCES = frozenset({EXPLICIT_PAYLOAD_PARENT,
+    'project/src/history_payloads/auth.rs', 'project/src/history_payloads/bounded.rs',
+    'project/src/history_payloads/origin.rs', 'project/src/history_payloads/sequence.rs'})
+EXPLICIT_PAYLOAD_FREE_CALLS = frozenset({
+    (EXPLICIT_PAYLOAD_PARENT,'encode_payload','serde_json::to_writer'),
+    (EXPLICIT_PAYLOAD_PARENT,'decode_preflighted','serde_json::from_slice')})
+
+
+# Reviewed macro TOKEN shape only: no file hash whitelist, expansion or type proof.
+_EXPLICIT_TYPED_REF_BODY = ['(', '$', 'name', ':', 'ident', ',', '$', 'role', ':', 'ident', ')', '=', '>', '{', '#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Hash', ',', 'Ord', ',', 'PartialOrd', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'transparent', ')', ']', 'pub', 'struct', '$', 'name', '(', 'PayloadObjectRefV1', ')', ';', 'impl', '$', 'name', '{', 'pub', 'fn', 'new', '(', 'reference', ':', 'PayloadObjectRefV1', ')', '-', '>', 'Result', '<', 'Self', ',', 'PayloadError', '>', '{', 'reference', '.', 'validate', '(', 'reference', '.', 'project', ',', 'PayloadRoleV1', ':', ':', '$', 'role', ')', '?', ';', 'Ok', '(', 'Self', '(', 'reference', ')', ')', '}', 'pub', 'fn', 'object', '(', '&', 'self', ')', '-', '>', '&', 'PayloadObjectRefV1', '{', '&', 'self', '.', '0', '}', 'pub', 'fn', 'validate', '(', '&', 'self', ',', 'project', ':', 'ProjectId', ')', '-', '>', 'Result', '<', '(', ')', ',', 'PayloadError', '>', '{', 'self', '.', '0', '.', 'validate', '(', 'project', ',', 'PayloadRoleV1', ':', ':', '$', 'role', ')', '}', '}', '}', ';']
+_EXPLICIT_TYPED_REF_CALLS = frozenset({
+    ('EntryWithOriginRefV1','EntryWithOrigin'),
+    ('HistorySequenceNodeRefV1','HistorySequenceNode'),
+    ('HistorySequenceRootRefV1','HistorySequenceRoot'),
+    ('AuthorizationRequirementsRefV1','AuthorizationRequirements')})
+
+
+def explicit_production_profile(path, text):
+    """Conservative five-source lexical profile, at EVERY delimiter depth.
+
+    Unknown cfg stays potentially production. Only proven test-only scopes are
+    erased by the existing filter. This is not import/type/macro expansion.
+    Unreviewed modules/macros and codec-like nested/qualified impls fail closed.
+    """
+    source=_explicit_production_source(text);tokens=_rust_tokens(source);groups=_rust_groups(tokens)
+    errors=[];codec_types=set();depth=0;typed_calls=[];macro_count=0;modules=[];sealed_count=0
+    direct=_direct_rust_items(text)
+    macro_items=[item for item in direct if item['kind']=='macro_rules']
+    def error(message):errors.append(message+': '+path)
+    for at,token in enumerate(tokens):
+        value=token[1]
+        if token[0]=='punctuation':
+            if value in (')',']','}'):depth-=1
+            elif value in ('(','[','{'):depth+=1
+            continue
+        if token[0]!='identifier':continue
+        if value=='mod':
+            tail=_token_values(tokens[at:at+3]);name=tail[1] if len(tail)>1 else None
+            allowed_child=(path==EXPLICIT_PAYLOAD_PARENT and depth==0
+                           and tail in [['mod',child,';'] for child in ('auth','bounded','origin','sequence')])
+            allowed_sealed=(path==EXPLICIT_PAYLOAD_PARENT and depth==0 and tail==['mod','sealed','{']
+                            and _token_values(tokens[at+3:groups[at+2]])==['pub','trait','Sealed','{','}'])
+            if allowed_sealed:
+                sealed_count+=1
+                if at>0 and (tokens[at-1][1]=='pub' or (tokens[at-1][1]==')' and groups[at-1]>0 and tokens[groups[at-1]-1][1]=='pub')):
+                    error('sealed module visibility drift')
+            if allowed_child:modules.append(name)
+            elif not allowed_sealed:error('unsupported/unregistered production module edge '+str(name))
+        if value in ('use','type','trait'):
+            end=_rust_item_end(tokens,at,groups)
+            # For use trees the complete item matters; a trait body is not an alias.
+            if end is not None:
+                head=tokens[at:end+1]
+                if value=='trait':
+                    opening=next((i for i,t in enumerate(head) if t[1]=='{'),len(head));head=head[:opening]
+                words=_token_values(head)
+                if 'PayloadObjectV1' in words and ((value=='use' and 'as' in words)
+                        or value=='type' or (value=='trait' and '=' in words)):
+                    error('unsupported explicit codec trait alias declaration')
+        if value=='impl':
+            end=_rust_item_end(tokens,at,groups)
+            if end is not None:
+                # Parse only this literal impl header; never resolve aliases.
+                records=_direct_rust_items(source[token[2]:tokens[end][3]])
+                item=records[0] if records else None
+                head=[] if item is None else _token_values(item['head'])
+                if 'PayloadObjectV1' in head and 'for' in head:
+                    fi=head.index('for');target=head[fi+1] if fi+1<len(head) else '?'
+                    codec_types.add((path,target))
+                    if depth!=0 or len(head)!=4 or head[:3]!=['impl','PayloadObjectV1','for']:
+                        error('unsupported/unregistered nested or qualified explicit codec impl '+target)
+        if value=='macro' or value=='macro_rules':
+            macro_count+=1
+            exact=(value=='macro_rules' and path==EXPLICIT_PAYLOAD_PARENT and depth==0
+                   and _token_values(tokens[at:at+3])==['macro_rules','!','typed_ref']
+                   and len(macro_items)==1
+                   and _token_values(macro_items[0]['head'])==['macro_rules','!','typed_ref']
+                   and _token_values(_rust_tokens(macro_items[0]['body']))==_EXPLICIT_TYPED_REF_BODY)
+            if not exact:error('unsupported/unreviewed production macro definition')
+        # An actual invocation requires an identifier ! delimiter (not `if !x`).
+        invocation=(at+2<len(tokens) and tokens[at+1][1]=='!' and tokens[at+2][1] in ('(','[','{'))
+        if invocation:
+            # Only unqualified std matches! and the four reviewed parent calls.
+            qualified=at>0 and tokens[at-1][1]==':'
+            if value=='typed_ref' and path==EXPLICIT_PAYLOAD_PARENT and depth==0 and not qualified:
+                args=_token_values(tokens[at+3:groups[at+2]])
+                if len(args)==3 and args[1]==',' and (args[0],args[2]) in _EXPLICIT_TYPED_REF_CALLS:
+                    typed_calls.append((args[0],args[2]))
+                else:error('unsupported/unreviewed typed_ref invocation')
+            elif value!='matches' or qualified:
+                # Keywords followed by unary ! and a group are expressions.
+                if value not in ('if','while','return'):error('unsupported/unreviewed production macro invocation '+value)
+    # Attribute macros can introduce hidden items too. Restrict names and derive
+    # paths to the reviewed profile; cfg is kept visible, cfg_attr is unsupported.
+    allowed_derives={('Clone',),('Copy',),('Debug',),('Default',),('Eq',),('PartialEq',),
+                     ('Hash',),('Ord',),('PartialOrd',),('Serialize',),('Deserialize',),
+                     ('thiserror',':',':','Error')}
+    for at in range(len(tokens)-2):
+        if tokens[at][1]!='#':continue
+        bracket=at+2 if tokens[at+1][1]=='!' else at+1
+        if tokens[bracket][1]!='[':continue
+        end=groups[bracket];body=tokens[bracket+1:end];words=_token_values(body)
+        inner=bracket==at+2
+        if not words or words[0] not in ({'cfg'} if inner else {'derive','serde','error','from','cfg'}):
+            error('unsupported/unreviewed production attribute')
+        elif words[0]=='derive':
+            parts=[];part=[]
+            for word in words[2:-1]:
+                if word==',':parts.append(tuple(part));part=[]
+                else:part.append(word)
+            if part:parts.append(tuple(part))
+            if words[1:2]!=['('] or words[-1:]!=[')'] or not parts or any(part not in allowed_derives for part in parts):
+                error('unsupported/unreviewed derive path')
+    if path==EXPLICIT_PAYLOAD_PARENT:
+        if sealed_count!=1:error('reviewed sealed module multiplicity drift')
+        if sorted(modules)!=['auth','bounded','origin','sequence']:error('explicit parent source closure module multiplicity drift')
+        if macro_count!=1 or len(typed_calls)!=4 or set(typed_calls)!=_EXPLICIT_TYPED_REF_CALLS:
+            error('reviewed typed_ref definition/invocation inventory drift')
+    elif macro_count or typed_calls:error('unexpected child production macro declaration')
+    return errors,codec_types
+
+
+def explicit_source_inventory(root, rows):
+    """Closed five-source lexical inventory, including inverse codec binding.
+
+    This binds direct impls and rejects unsupported lexical edges at all depths,
+    not Rust type/alias/macro resolution.
+    Explicit local trait alias and unsupported codec-like impl syntax fail closed.
+    """
+    if not rows:
+        return dict(errors=[],sources=set(),available_sources=set(),codec_types=set(),bindings=[])
+    errors=[];items_by_source={};codec_types=set();bindings=[]
+    declared={path for row in rows for path in [row['owner'],*row.get('codec_sources',[])]}
+    if declared != EXPLICIT_PAYLOAD_SOURCES:
+        errors.append('explicit parent source closure must declare exactly the five reviewed sources')
+    # Read every source even when metadata omitted one; omission cannot hide impls.
+    for path in sorted(EXPLICIT_PAYLOAD_SOURCES):
+        try:
+            file=root/path;file.resolve().relative_to(root.resolve())
+            source=file.read_text()
+            items_by_source[path]=_direct_rust_items(source)
+            profile_errors,profile_codecs=explicit_production_profile(path,source)
+            errors.extend(profile_errors);codec_types.update(profile_codecs)
+        except (OSError,ValueError,KeyError,IndexError) as error:
+            errors.append('explicit source inventory failed: '+path+': '+str(error))
+    actual={EXPLICIT_PAYLOAD_PARENT}
+    for item in items_by_source.get(EXPLICIT_PAYLOAD_PARENT,[]):
+        if item['kind']=='mod' and not item['braced']:
+            child=str(Path(EXPLICIT_PAYLOAD_PARENT).with_suffix('')/(item['name']+'.rs'))
+            actual.add(child)
+            if any(t[0]=='identifier' and t[1]=='path' for t in _rust_tokens(item['attributes'])):
+                errors.append('default-path drift in explicit parent source closure: '+child)
+    if actual != EXPLICIT_PAYLOAD_SOURCES:
+        errors.append('actual default modules differ from closed explicit parent source closure')
+    for path,items in items_by_source.items():
+        for item in items:
+            head=_token_values(item['head'])
+            if item['kind']=='use' and 'PayloadObjectV1' in head and 'as' in head:
+                errors.append('unsupported explicit codec trait alias declaration: '+path)
+            if item['kind']!='impl' or 'PayloadObjectV1' not in head:
+                continue
+            # Bounds on an inherent impl are not a literal codec impl. The
+            # current reviewed codec syntax is exactly `impl Trait for Type`.
+            if 'for' not in head:
+                continue
+            fi=head.index('for')
+            if fi+1<len(item['head']) and item['head'][fi+1][0]=='identifier':
+                codec_types.add((path,head[fi+1]))
+            if len(head)!=4 or head[:3]!=['impl','PayloadObjectV1','for'] or item['head'][3][0]!='identifier':
+                errors.append('unsupported explicit codec impl syntax: '+path)
+                continue
+            typ=head[3];codec_types.add((path,typ))
+            constants=[m for m in _direct_rust_items(item['body']) if m['kind']=='const' and m['name']=='ROLE']
+            role=None
+            if len(constants)==1:
+                tokens=constants[0]['head'];values=_token_values(tokens)
+                if (len(values)==10 and values[:8]==['const','ROLE',':','PayloadRoleV1','=','PayloadRoleV1',':',':']
+                        and tokens[8][0]=='identifier' and values[-1]==';'):
+                    role=values[8]
+            binding=(path,typ,role);bindings.append(binding)
+            matches=[row for row in rows if (row['owner'],row['type'],row['explicit_header_binding']['role_variant'])==binding]
+            if len(matches)!=1:
+                errors.append('unregistered/mismatched explicit codec impl owner/type/role: '+path+'::'+typ)
+    for row in rows:
+        key=(row['owner'],row['type'],row['explicit_header_binding']['role_variant'])
+        if bindings.count(key)!=1 or sum(typ==row['type'] for _,typ,_ in bindings)!=1:
+            errors.append('duplicate/missing explicit trait binding across registry sources: '+row['type'])
+    return dict(errors=errors,sources=set(EXPLICIT_PAYLOAD_SOURCES),available_sources=set(items_by_source),codec_types=codec_types,bindings=bindings)
+
+
+def explicit_binding_uniqueness_errors(root, rows):
+    """Compatibility helper: all closure errors, not just forward four-row checks."""
+    return explicit_source_inventory(root,rows)['errors']
+
+
+def shared_header_candidate(record, header_types):
+    """Actual field/type tokens; no hard-coded field spelling or literal text."""
+    if record is None or record['kind']!='struct':
+        return False
+    words=_syntax_words(record['body'])
+    return any(re.search(r'\b[A-Za-z_]\w*\s*:[^;]*\b'+re.escape(header)+r'\b',words)
+               for header in header_types)
+
+
+def token_serialization_calls(text):
+    """New explicit-source inventory only: doc/comments/literals are not calls."""
+    source=production_rust_source(text)
+    visible=[' ' if char!='\n' else '\n' for char in source]
+    for kind,_,start,end in _rust_tokens(source):
+        if kind!='literal':visible[start:end]=source[start:end]
+    return serialization_calls(''.join(visible))
+
+
 def explicit_wire_field(body, name, wire_type):
     type_pattern = r"&\s*(?:'[A-Za-z_]\w*\s+)?str" if wire_type == '&str' else re.escape(wire_type)
     field = re.search(
@@ -657,6 +1199,7 @@ def check(root=ROOT, registry_path=REGISTRY):
     require('pub const UI_AUTHOR_DELTA_CAPABILITY: &str = "'+P1_CAPABILITY+'"' in envelope_source, 'P1 required capability spelling drift')
     require('validate_envelope_capabilities' in envelope_source and 'values.len() == 1' in envelope_source, 'P1 closed capability validator missing')
     covered = set()
+    explicit_approved_rows = []
     for row in formats:
         key = row['schema_id']
         path = root / row['owner']
@@ -666,7 +1209,19 @@ def check(root=ROOT, registry_path=REGISTRY):
         version = row['schema_version']
         require(registry_version_policy(row), f'{key}: invalid strict registry version/capability policy')
         typ = row.get('type')
-        if row.get('nested_header') is not None:
+        if row.get('explicit_header_binding') is not None:
+            try:
+                binding_errors = explicit_header_binding_errors(root,row)
+            except (ValueError,KeyError,IndexError,TypeError) as error:
+                binding_errors = ['explicit production binding scan failed: '+str(error)]
+            for message in binding_errors:require(False,f'{key}: {message}')
+            if binding_errors: continue
+            explicit_approved_rows.append(row)
+            binding=row.get('explicit_header_binding')
+            if not binding_errors and isinstance(binding,dict):
+                covered.add((row['owner'],typ))
+                covered.add((binding['header_source'],binding['type']))
+        elif row.get('nested_header') is not None:
             for message in nested_header_errors(source, row):
                 require(False, f'{key}: {message}')
             nested = row.get('nested_header')
@@ -731,6 +1286,8 @@ def check(root=ROOT, registry_path=REGISTRY):
                     require(explicit_wire_field(body, row['identity_field'], identity_type), f'{key}: related codec identity must be explicit {identity_type}: {related}')
                 covered.add((related['owner'], related['type']))
         for codec in row.get('codec_sources', []): require((root/codec).is_file(), f'{key}: missing codec {codec}')
+    explicit_inventory=explicit_source_inventory(root,explicit_approved_rows)
+    errors.extend(explicit_inventory['errors'])
     exclusion_rows = registry.get('non_envelope_version_types', [])
     exclusions={(v['owner'],v['type']):v['reason'] for v in exclusion_rows}
     require(len(exclusions) == len(exclusion_rows), 'duplicate non-envelope review')
@@ -743,12 +1300,28 @@ def check(root=ROOT, registry_path=REGISTRY):
                     f'invalid explicit nested DTO version fields: {item["owner"]}::{item["type"]}')
             require(record is not None and all(explicit_wire_field(record['body'], field, 'u32') for field in fields),
                     f'stale explicit nested DTO version fields: {item["owner"]}::{item["type"]}')
+    nested_dto_exclusions=set()
+    for item in exclusion_rows:
+        if 'nested_header_fields' not in item:
+            continue
+        owner=item['owner'];typ=item['type'];fields=item['nested_header_fields']
+        record=all_types(root/owner).get(typ)
+        shape=(owner in explicit_inventory['sources'] and isinstance(fields,list) and bool(fields)
+               and all(isinstance(f,dict) and set(f)=={'field','type','header_source'}
+                       and isinstance(f['field'],str) and re.fullmatch(r'[A-Za-z_]\w*',f['field'])
+                       and f['type']=='PayloadHeaderV1' and f['header_source']==EXPLICIT_PAYLOAD_PARENT for f in fields))
+        require(shape, f'invalid explicit nested Header DTO review: {owner}::{typ}')
+        valid=shape and len({f['field'] for f in fields})==len(fields) and all(
+            _mandatory_direct_field(record,f['field'],f['type']) for f in fields)
+        require(valid, f'stale explicit nested Header DTO review: {owner}::{typ}')
+        if valid:nested_dto_exclusions.add((owner,typ))
     for (owner,typ),reason in exclusions.items():
         require(bool(reason.strip()), f'unexplained non-envelope version type: {owner}::{typ}')
         explicit = any(item['owner'] == owner and item['type'] == typ and 'version_fields' in item for item in exclusion_rows)
-        require(typ in headers(root/owner) or (explicit and all_types(root/owner).get(typ) is not None),
+        require((owner,typ) in nested_dto_exclusions or typ in headers(root/owner) or (explicit and all_types(root/owner).get(typ) is not None),
                 f'stale non-envelope review: {owner}::{typ}')
         require((owner,typ) not in covered, f'envelope cannot also be excluded as internal DTO: {owner}::{typ}')
+        require((owner,typ) not in explicit_inventory['codec_types'], f'codec impl cannot be excluded as non-envelope DTO: {owner}::{typ}')
     audit={(v['owner'],v['format']) for v in registry.get('codec_entrypoint_audit', [])}
     for row in formats: require((row['owner'],row['schema_id']) in audit, f'missing serialization-boundary review: {row["schema_id"]}')
     # Arena experiments remain excluded except explicit registered format owners
@@ -774,6 +1347,9 @@ def check(root=ROOT, registry_path=REGISTRY):
         nested_header_types = {row['nested_header']['type'] for row in formats
                                if row['owner'] == rel and isinstance(row.get('nested_header'), dict)
                                and isinstance(row['nested_header'].get('type'), str)}
+        nested_header_types |= {row['explicit_header_binding']['type'] for row in formats
+                                if rel in [row['owner'],*row.get('codec_sources',[])] and isinstance(row.get('explicit_header_binding'),dict)
+                                and isinstance(row['explicit_header_binding'].get('type'),str)}
         # Only explicit nested-header owners receive this additional inventory;
         # existing direct envelopes and other Rust enums retain their old scope.
         if nested_header_types:
@@ -787,6 +1363,21 @@ def check(root=ROOT, registry_path=REGISTRY):
                 if nested_candidate or internal_version:
                     require((rel,typ) in covered or (rel,typ) in exclusions,
                             f'unregistered nested header/enum version DTO: {rel}::{typ}')
+    for rel in explicit_inventory['available_sources']:
+        for typ,record in all_types(root/rel).items():
+            if shared_header_candidate(record,{'PayloadHeaderV1'}):
+                require((rel,typ) in covered or (rel,typ) in exclusions,
+                        f'unregistered shared header type candidate: {rel}::{typ}')
+    declared_explicit_sources={rel for row in explicit_approved_rows
+                               for rel in [row['owner'],*row.get('codec_sources',[])]}
+    explicit_sources=explicit_inventory['sources']
+    legacy_sources={rel for row in formats if row not in explicit_approved_rows
+                    for rel in [row['owner'],*row.get('codec_sources',[])]}
+    # Audit-only owners are old policy too; equal observed counts do not grant opt-in.
+    legacy_sources |= {row['owner'] for row in registry.get('serialization_boundary_audit',[])
+                       if (row['owner'],row['function'],row['serde_call']) not in EXPLICIT_PAYLOAD_FREE_CALLS}
+    require(not declared_explicit_sources.intersection(legacy_sources),
+            'explicit scanner closure cannot override any legacy owner/codec source')
     reviewed={(v['owner'],v['function'],v['serde_call']):v['count'] for v in registry.get('serialization_boundary_audit',[])}
     require(len(reviewed) == len(registry.get('serialization_boundary_audit',[])), 'duplicate serialization-boundary review')
     observed={}
@@ -795,8 +1386,8 @@ def check(root=ROOT, registry_path=REGISTRY):
         rel=raw.decode();path=root/rel
         if not production_codec(rel, path): continue
         try:
-            calls = serialization_calls(path.read_text())
-        except ValueError as error:
+            calls = (token_serialization_calls if rel in explicit_sources and rel not in legacy_sources else serialization_calls)(path.read_text())
+        except (ValueError,OSError) as error:
             errors.append(f'Rust cfg/item scan failed: {rel}: {error}')
             continue
         for (fn, call), count in calls.items():
@@ -1084,6 +1675,24 @@ def python_producer_self_test():
 
 
 
+def explicit_header_binding_self_test(root=ROOT, registry_path=REGISTRY):
+    """Portable source-only suite; caller controls TMPDIR as for old self-tests."""
+    import importlib.util
+    import types
+    import unittest
+    path = root / 'scripts/check_format_explicit_bindings_tests.py'
+    spec = importlib.util.spec_from_file_location('_cell_explicit_format_tests', path)
+    tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tests)
+    with tempfile.TemporaryDirectory(prefix='cell-explicit-format-') as scratch:
+        suite = tests.configured_suite(types.SimpleNamespace(**globals()),
+                                       json.loads(registry_path.read_text()),
+                                       root=root, temp_root=Path(scratch))
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if not result.wasSuccessful():
+            raise AssertionError('explicit header source inventory tests failed')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()
     errors,count,types=check()
@@ -1095,6 +1704,7 @@ def main():
         nested_header_self_test()
         python_producer_self_test()
         negative_checks()
+        explicit_header_binding_self_test()
     print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; schema identity, current version and automation inventory agree.')
     return 0
 if __name__=='__main__':raise SystemExit(main())

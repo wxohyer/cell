@@ -222,3 +222,21 @@ profile 仍拒绝 errors。`library_call_can_capture_business_errors(spec, refer
 `snapshot()` 按该 handle 读取单调累计值；原生 worker 与 wasm 调用使用同一进程计数。
 计数无 command 归属，窗口内其它并发工作也计入；验收应隔离窗口并等待 worker 结束后读取。
 观测本身不是编译、测试或实际应用验收结果。
+
+## P2.1a 作者内存集合
+
+`author_collections` 是仅依赖 `std::sync::Arc` 的作者内存表示，不是新正文格式。
+`PersistentAuthorMap` 复用 UI owning root 的 AVL 路径复制方案；根 clone 只共享 Arc，
+单键修改仅创建平衡搜索路径及旋转所需分支，未改 payload 保持同一 Arc。
+借用迭代器使用 O(height) 临时引用，不复制 payload；迭代器 clone 也只复制该引用栈。
+
+`OrderedAuthorMembers` 分开保存稳定 ID slot 与业务 ordinal 顺序。退役保留原 ID、
+ordinal 和共享旧值；新插入不能复用已知或退役 ID，显式恢复核对原 ordinal 与旧值。
+旧 root 始终保留原状态，不原地压缩、清除或持久化 tombstone，也不声称跨重开永久注册退役 ID。
+`MemberBudget` 显式限制当前根 live/retired 数、ordinal 高水位与本次分支创建工作；
+失败不安装候选。普通 P1 字段更新使用原领域预算，不由此新增用户可见结构限制。
+
+`CollectionEditStats` 直接记录新建分支、逻辑 payload entry 替换和最大搜索路径；
+它不是分配字节、存活内存或对整棵树遍历后推算的共享率。独立测试用扁平 oracle、
+保留旧 root、Arc 指针和 clone-counted payload 验证共享、顺序及失败原子性。
+Native/wasm 测试共用规则，实际测试结果由阶段 QA 单列。

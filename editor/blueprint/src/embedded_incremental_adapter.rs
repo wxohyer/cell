@@ -552,11 +552,7 @@ impl ProjectDomainWorkingState for EmbeddedWorking {
         Ok(Arc::new(state))
     }
     fn encode(&self) -> Vec<u8> {
-        if self.definitions.values().all(|body| {
-            body.overlay.is_none()
-                && body.variables.as_ref() == &body.base.document.definition().variables
-                && body.interfaces.as_ref() == &body.base.document.definition().interfaces
-        }) {
+        if self.definitions.values().all(|body| body.is_original()) {
             return self.original.as_ref().clone();
         }
         count_encode();

@@ -151,16 +151,20 @@ impl Document {
     }
 }
 
+use blueprint_definition::author_collections::{
+    CollectionEditStats, MemberBudget, OrderedAuthorMembers, PersistentAuthorMap,
+};
+type NodeKey = (GraphId, NodeId);
+type NodeTables = PersistentAuthorMap<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>;
+
 struct Base {
     asset: AssetId,
     document: Document,
     original: Vec<u8>,
-    index: BTreeMap<SemanticRef, (u32, usize, usize)>,
-    locations: Vec<(usize, usize)>,
-    graph_offsets: Vec<u32>,
+    locations: BTreeMap<NodeKey, (usize, usize)>,
+    initial_nodes: NodeTables,
     required_enabled: BTreeSet<SemanticRef>,
     references: Vec<ProjectDomainAssetReference>,
-    nodes: Vec<Arc<NodeData>>,
     registry: BlueprintNodeRegistry,
 }
 
@@ -177,65 +181,12 @@ impl PartialEq for NodeImage {
     }
 }
 
-/// Fixed-depth radix tree: each update shares every untouched subtree and copies
-/// at most 33 small branches. Work does not grow with graph size or edit count.
-#[derive(Clone, Default)]
-struct Branch {
-    children: [Option<Arc<Branch>>; 2],
-    value: Option<Arc<NodeImage>>,
-}
-fn get(root: &Option<Arc<Branch>>, key: u32, depth: u32) -> Option<&NodeImage> {
-    let branch = root.as_ref()?;
-    if depth == 32 {
-        return branch.value.as_deref();
-    }
-    get(
-        &branch.children[((key >> (31 - depth)) & 1) as usize],
-        key,
-        depth + 1,
-    )
-}
-fn set(
-    root: &Option<Arc<Branch>>,
-    key: u32,
-    value: Option<Arc<NodeImage>>,
-    depth: u32,
-) -> Option<Arc<Branch>> {
-    let mut branch = root
-        .as_ref()
-        .map_or_else(Branch::default, |branch| (**branch).clone());
-    if depth == 32 {
-        branch.value = value;
-    } else {
-        let side = ((key >> (31 - depth)) & 1) as usize;
-        branch.children[side] = set(&branch.children[side], key, value, depth + 1);
-    }
-    (branch.value.is_some() || branch.children.iter().any(Option::is_some))
-        .then(|| Arc::new(branch))
-}
-fn visit(
-    root: &Option<Arc<Branch>>,
-    key: u32,
-    depth: u32,
-    apply: &mut impl FnMut(u32, &NodeImage),
-) {
-    let Some(branch) = root else {
-        return;
-    };
-    if depth == 32 {
-        if let Some(value) = &branch.value {
-            apply(key, value);
-        }
-    } else {
-        visit(&branch.children[0], key << 1, depth + 1, apply);
-        visit(&branch.children[1], (key << 1) | 1, depth + 1, apply);
-    }
-}
-
 #[derive(Clone)]
 struct Working {
     base: Arc<Base>,
-    overlay: Option<Arc<Branch>>,
+    node_tables: NodeTables,
+    changed_nodes: PersistentAuthorMap<NodeKey, ()>,
+    collection_edit_stats: CollectionEditStats,
     schema: &'static str,
     text_bytes: usize,
     encoded_upper_bound: usize,
@@ -422,11 +373,9 @@ fn open(
     schema: &'static str,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let definition = document.definition();
-    let mut index = BTreeMap::new();
+    let mut node_tables = NodeTables::default();
     let mut required_enabled = BTreeSet::new();
-    let mut locations = Vec::new();
-    let mut graph_offsets = Vec::new();
-    let mut nodes = Vec::new();
+    let mut locations = BTreeMap::new();
     let mut text_bytes = 0;
     for (graph_index, graph) in definition.graphs.iter().enumerate() {
         // This is the exact cold Definition rule: a graph containing its
@@ -437,7 +386,7 @@ fn open(
             .nodes
             .iter()
             .any(|node| node.template == NodeTemplate::FunctionEntry);
-        graph_offsets.push(locations.len() as u32);
+        let mut members = OrderedAuthorMembers::default();
         text_bytes += graph.name.len();
         let target = GraphTarget::Definition {
             definition: definition.id,
@@ -453,14 +402,17 @@ fn open(
             {
                 required_enabled.insert(node_semantic_ref(asset.into_raw(), target, node.id));
             }
-            let key = locations.len() as u32;
-            index.insert(
-                node_semantic_ref(asset.into_raw(), target, node.id),
-                (key, graph_index, node_index),
-            );
-            locations.push((graph_index, node_index));
-            nodes.push(Arc::new(node.clone()));
+            locations.insert((graph.id, node.id), (graph_index, node_index));
+            let image = NodeImage {
+                node: Arc::new(node.clone()),
+                presentation: graph.data.presentation.nodes.get(&node.id).cloned(),
+            };
+            members = members
+                .append_new(node.id, Arc::new(image), MemberBudget::UNRESTRICTED)
+                .map_err(|_| invalid("cold node identity/order table invalid"))?
+                .0;
         }
+        node_tables = node_tables.inserted(graph.id, members).0;
     }
     // Pretty-print expansion is measured once at the cold boundary. Subsequent
     // constant-shape field substitutions adjust their exact serialized length.
@@ -483,43 +435,76 @@ fn open(
         encoded_upper_bound: canonical.len(),
         text_bytes,
         schema,
-        overlay: None,
+        node_tables: node_tables.clone(),
+        changed_nodes: PersistentAuthorMap::default(),
+        collection_edit_stats: CollectionEditStats::default(),
         base: Arc::new(Base {
             asset,
             document,
             original: bytes.to_vec(),
-            index,
             locations,
-            graph_offsets,
+            initial_nodes: node_tables,
             required_enabled,
             references,
-            nodes,
             registry: BlueprintNodeRegistry::new(),
         }),
     }))
 }
 
 impl Working {
-    fn base_image(&self, graph: usize, node_index: usize) -> NodeImage {
-        let data = &self.base.document.definition().graphs[graph].data;
-        let node = &data.nodes[node_index];
-        NodeImage {
-            node: self.base.nodes[(self.base.graph_offsets[graph] as usize) + node_index].clone(),
-            presentation: data.presentation.nodes.get(&node.id).cloned(),
-        }
+    /// Shared exact original-byte fast-path predicate for standalone and embedded
+    /// hosts. Called only at explicit encoding boundaries, never to read a slice.
+    fn is_original(&self) -> bool {
+        self.changed_nodes.is_empty()
+            && self
+                .groups
+                .iter()
+                .zip(&self.base.document.definition().graphs)
+                .all(|(groups, graph)| groups.as_ref() == &graph.data.presentation.groups)
+            && self.variables.as_ref() == &self.base.document.definition().variables
+            && self.interfaces.as_ref() == &self.base.document.definition().interfaces
     }
-    fn image(&self, target: &SemanticRef) -> Result<(u32, NodeImage), ProjectCommandError> {
-        let &(key, graph, node) = self
-            .base
-            .index
-            .get(target)
+
+    fn base_image(&self, key: NodeKey) -> &NodeImage {
+        self.base
+            .initial_nodes
+            .get(&key.0)
+            .and_then(|nodes| nodes.get(&key.1))
+            .expect("cold node identity")
+    }
+    fn image(&self, target: &SemanticRef) -> Result<(NodeKey, NodeImage), ProjectCommandError> {
+        let (owner, GraphTarget::Definition { definition, graph }, node) =
+            parse_node_target(target)
+                .ok_or_else(|| invalid("complete owning node identity missing"))?;
+        if owner != self.base.asset.into_raw() || definition != self.base.document.definition().id {
+            return Err(invalid("complete owning node identity differs"));
+        }
+        let image = self
+            .node_tables
+            .get(&graph)
+            .and_then(|nodes| nodes.get(&node))
             .ok_or_else(|| invalid("complete owning node identity missing"))?;
-        Ok((
-            key,
-            get(&self.overlay, key, 0)
-                .cloned()
-                .unwrap_or_else(|| self.base_image(graph, node)),
-        ))
+        Ok(((graph, node), image.clone()))
+    }
+    fn apply_node_images(&self, definition: &mut BlueprintDefinition) {
+        for (key, _) in self.changed_nodes.iter() {
+            let (graph, index) = self.base.locations[key];
+            let image = self
+                .node_tables
+                .get(&key.0)
+                .and_then(|nodes| nodes.get(&key.1))
+                .expect("current node identity");
+            let data = &mut definition.graphs[graph].data;
+            data.nodes[index] = image.node.as_ref().clone();
+            match &image.presentation {
+                Some(presentation) => {
+                    data.presentation.nodes.insert(key.1, presentation.clone());
+                }
+                None => {
+                    data.presentation.nodes.remove(&key.1);
+                }
+            }
+        }
     }
     fn editor(&self, image: &NodeImage) -> BlueprintEditor {
         let node = &image.node;
@@ -607,17 +592,18 @@ impl Working {
                 // Validate identities against every current overlay, not just the
                 // cold document, so hostile deltas cannot alias another new Pin.
                 let mut pins = std::collections::BTreeSet::new();
-                for reference in self.base.index.keys() {
-                    let (_, current) = self.image(reference)?;
-                    let node = if reference == &delta.target {
-                        replacement.as_ref()
-                    } else {
-                        current.node.as_ref()
-                    };
-                    if node.pins.iter().any(|pin| !pins.insert(*pin)) {
-                        return Err(invalid(
-                            "library mode delta duplicates a persistent Pin identity",
-                        ));
+                for (graph, members) in self.node_tables.iter() {
+                    for (id, current) in members.iter() {
+                        let node = if (*graph, *id) == key {
+                            replacement.as_ref()
+                        } else {
+                            current.node.as_ref()
+                        };
+                        if node.pins.iter().any(|pin| !pins.insert(*pin)) {
+                            return Err(invalid(
+                                "library mode delta duplicates a persistent Pin identity",
+                            ));
+                        }
                     }
                 }
                 if pins.len() > DefinitionLimits::default().ports {
@@ -735,11 +721,29 @@ impl Working {
             .and_then(|bytes| bytes.checked_sub(refund))
             .filter(|bytes| *bytes <= MAX_BODY_BYTES)
             .ok_or_else(|| invalid("incremental document byte budget exceeded"))?;
-        let (_, graph, node) = self.base.index[&delta.target];
-        let value = (image != self.base_image(graph, node)).then(|| Arc::new(image));
+        let changed = image != *self.base_image(key);
+        let members = self
+            .node_tables
+            .get(&key.0)
+            .expect("checked graph node table");
+        let (members, member_stats) = members
+            .replace_exact(&key.1, &old, Arc::new(image), MemberBudget::UNRESTRICTED)
+            .map_err(|_| invalid("node membership changed before the field transition"))?;
+        let (node_tables, graph_stats) = self.node_tables.inserted(key.0, members);
+        let (changed_nodes, change_stats) = if changed {
+            self.changed_nodes.inserted(key, ())
+        } else {
+            self.changed_nodes.removed(&key)
+        };
+        let collection_edit_stats = member_stats
+            .checked_add(graph_stats)
+            .and_then(|s| s.checked_add(change_stats))
+            .map_err(|_| invalid("collection work count overflow"))?;
         Ok(Self {
             base: self.base.clone(),
-            overlay: set(&self.overlay, key, value, 0),
+            node_tables,
+            changed_nodes,
+            collection_edit_stats,
             schema: self.schema,
             text_bytes,
             encoded_upper_bound,
@@ -777,6 +781,7 @@ impl Working {
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut state = self.clone();
+        let mut collection_work = CollectionEditStats::default();
         for movement in &batch.moves {
             let (target_owner, target_graph, node) = parse_node_target(&movement.target)
                 .ok_or_else(|| invalid("complete paired node reference required"))?;
@@ -795,6 +800,9 @@ impl Working {
                 },
                 reverse,
             )?;
+            collection_work = collection_work
+                .checked_add(state.collection_edit_stats)
+                .map_err(|_| invalid("collection work count overflow"))?;
         }
         let graph_index = self
             .base
@@ -875,6 +883,7 @@ impl Working {
             Arc::make_mut(&mut Arc::make_mut(&mut state.groups)[graph_index])
                 .insert(movement.id, after.clone());
         }
+        state.collection_edit_stats = collection_work;
         Ok(state)
     }
 
@@ -1329,6 +1338,7 @@ impl Working {
             (&delta.before, &delta.after)
         };
         let mut state = self.clone();
+        state.collection_edit_stats = CollectionEditStats::default();
         let (old_size, new_size) = match (delta.member.as_str(), before, after) {
             (
                 "variables",
@@ -2303,15 +2313,7 @@ impl ProjectDomainWorkingState for Working {
             .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>)
     }
     fn encode(&self) -> Vec<u8> {
-        if self.overlay.is_none()
-            && self
-                .groups
-                .iter()
-                .zip(&self.base.document.definition().graphs)
-                .all(|(groups, graph)| groups.as_ref() == &graph.data.presentation.groups)
-            && self.variables.as_ref() == &self.base.document.definition().variables
-            && self.interfaces.as_ref() == &self.base.document.definition().interfaces
-        {
+        if self.is_original() {
             return self.base.original.clone();
         }
         count_encode();
@@ -2321,21 +2323,7 @@ impl ProjectDomainWorkingState for Working {
             for (graph, groups) in definition.graphs.iter_mut().zip(self.groups.iter()) {
                 graph.data.presentation.groups = groups.as_ref().clone();
             }
-            visit(&self.overlay, 0, 0, &mut |key, image| {
-                let (graph, node) = self.base.locations[key as usize];
-                let data = &mut definition.graphs[graph].data;
-                data.nodes[node] = image.node.as_ref().clone();
-                match &image.presentation {
-                    Some(presentation) => {
-                        data.presentation
-                            .nodes
-                            .insert(image.node.id, presentation.clone());
-                    }
-                    None => {
-                        data.presentation.nodes.remove(&image.node.id);
-                    }
-                }
-            });
+            self.apply_node_images(definition);
         })
     }
 }
@@ -2415,6 +2403,29 @@ pub fn project_working_graph(
 }
 
 impl BlueprintWorkingDefinition {
+    /// Branch/path work of the latest transition (summed for move batches).
+    /// Declaration/group legacy container clones are not included in this metric.
+    pub fn collection_edit_stats(&self) -> CollectionEditStats {
+        self.state.collection_edit_stats
+    }
+    pub fn variables_iter(&self) -> impl Clone + ExactSizeIterator<Item = &VariableDeclaration> {
+        self.state.variables.iter()
+    }
+    pub fn interfaces_iter(&self) -> impl Clone + ExactSizeIterator<Item = &InterfaceDeclaration> {
+        self.state.interfaces.iter()
+    }
+    pub fn variable_count(&self) -> usize {
+        self.state.variables.len()
+    }
+    pub fn interface_count(&self) -> usize {
+        self.state.interfaces.len()
+    }
+    pub fn variable(&self, id: blueprint_definition::VariableId) -> Option<&VariableDeclaration> {
+        self.variables_iter().find(|value| value.id == id)
+    }
+    pub fn interface(&self, id: blueprint_definition::ExportId) -> Option<&InterfaceDeclaration> {
+        self.interfaces_iter().find(|value| value.id == id)
+    }
     /// Borrow the immutable import snapshot for local field views/replay.
     pub fn library_imports(&self) -> &[blueprint_definition::LibraryImport] {
         &self.state.base.document.definition().library_imports
@@ -2482,21 +2493,7 @@ impl BlueprintWorkingDefinition {
         for (graph, groups) in definition.graphs.iter_mut().zip(self.state.groups.iter()) {
             graph.data.presentation.groups = groups.as_ref().clone();
         }
-        visit(&self.state.overlay, 0, 0, &mut |key, image| {
-            let (graph, node) = self.state.base.locations[key as usize];
-            let data = &mut definition.graphs[graph].data;
-            data.nodes[node] = image.node.as_ref().clone();
-            match &image.presentation {
-                Some(presentation) => {
-                    data.presentation
-                        .nodes
-                        .insert(image.node.id, presentation.clone());
-                }
-                None => {
-                    data.presentation.nodes.remove(&image.node.id);
-                }
-            }
-        });
+        self.state.apply_node_images(&mut definition);
         definition
     }
 }
@@ -2518,54 +2515,35 @@ impl BlueprintWorkingGraph {
     pub fn name(&self) -> &str {
         &self.state.base.document.definition().graphs[self.graph_index].name
     }
+    fn node_members(&self) -> &OrderedAuthorMembers<NodeId, NodeImage> {
+        self.state
+            .node_tables
+            .get(&self.state.base.document.definition().graphs[self.graph_index].id)
+            .expect("validated graph node table")
+    }
     pub fn nodes(&self) -> impl Iterator<Item = &NodeData> {
-        self.data().nodes.iter().enumerate().map(|(index, node)| {
-            get(
-                &self.state.overlay,
-                self.state.base.graph_offsets[self.graph_index] + index as u32,
-                0,
-            )
-            .map_or(node, |image| image.node.as_ref())
-        })
+        self.node_members()
+            .iter()
+            .map(|(_, image)| image.node.as_ref())
+    }
+    pub fn node_count(&self) -> usize {
+        self.node_members().len()
     }
     pub fn node(&self, id: NodeId) -> Option<&NodeData> {
-        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
-        let &(key, graph, node) = self.state.base.index.get(&reference)?;
-        Some(
-            get(&self.state.overlay, key, 0).map_or(
-                &self.state.base.document.definition().graphs[graph]
-                    .data
-                    .nodes[node],
-                |image| image.node.as_ref(),
-            ),
-        )
+        self.node_members()
+            .get(&id)
+            .map(|image| image.node.as_ref())
     }
     pub fn node_presentation(&self, id: NodeId) -> Option<std::borrow::Cow<'_, NodePresentation>> {
-        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
-        let &(key, _, _) = self.state.base.index.get(&reference)?;
-        let presentation = match get(&self.state.overlay, key, 0) {
-            Some(image) => image.presentation.as_ref(),
-            None => self.data().presentation.nodes.get(&id),
-        };
-        Some(presentation.map_or_else(
-            || {
-                std::borrow::Cow::Owned(NodePresentation::for_node(
-                    self.node(id).expect("indexed node"),
-                    [0., 0.],
-                ))
-            },
+        let image = self.node_members().get(&id)?;
+        Some(image.presentation.as_ref().map_or_else(
+            || std::borrow::Cow::Owned(NodePresentation::for_node(image.node.as_ref(), [0., 0.])),
             std::borrow::Cow::Borrowed,
         ))
     }
-    /// Exact optional override, including its absence. The owning Project root
-    /// lease must authorize this component before a frontend reads it.
+    /// Exact current override; absence is preserved independently of default geometry.
     pub fn node_presentation_override(&self, id: NodeId) -> Option<&NodePresentation> {
-        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
-        let &(key, _, _) = self.state.base.index.get(&reference)?;
-        match get(&self.state.overlay, key, 0) {
-            Some(image) => image.presentation.as_ref(),
-            None => self.data().presentation.nodes.get(&id),
-        }
+        self.node_members().get(&id)?.presentation.as_ref()
     }
     pub fn node_view(&self, id: NodeId) -> Option<BlueprintNode> {
         let node = self.node(id)?;
@@ -2583,6 +2561,23 @@ impl BlueprintWorkingGraph {
             size: math::Vec2::new(appearance.size[0], appearance.size[1]),
         })
     }
+    pub fn connections_iter(&self) -> impl Clone + ExactSizeIterator<Item = &ConnectionData> {
+        self.data().connections.iter()
+    }
+    pub fn connection_count(&self) -> usize {
+        self.data().connections.len()
+    }
+    pub fn groups_iter(
+        &self,
+    ) -> impl Clone + ExactSizeIterator<Item = (blueprint_definition::PresentationId, &CollapsedGroup)>
+    {
+        self.state.groups[self.graph_index]
+            .iter()
+            .map(|(id, group)| (*id, group))
+    }
+    pub fn group(&self, id: blueprint_definition::PresentationId) -> Option<&CollapsedGroup> {
+        self.state.groups[self.graph_index].get(&id)
+    }
     pub fn connections(&self) -> &[ConnectionData] {
         &self.data().connections
     }
@@ -2599,6 +2594,16 @@ impl BlueprintWorkingGraph {
     }
     pub fn routes(&self) -> &BTreeMap<blueprint_definition::PresentationId, WireRoute> {
         &self.data().presentation.routes
+    }
+    pub fn locals_iter(&self) -> impl Clone + ExactSizeIterator<Item = &LocalVariableDeclaration> {
+        self.state.base.document.definition().graphs[self.graph_index]
+            .locals
+            .iter()
+    }
+    pub fn local_count(&self) -> usize {
+        self.state.base.document.definition().graphs[self.graph_index]
+            .locals
+            .len()
     }
     pub fn locals(&self) -> &[LocalVariableDeclaration] {
         &self.state.base.document.definition().graphs[self.graph_index].locals
@@ -2769,3 +2774,7 @@ mod tests;
 #[cfg(test)]
 #[path = "library_incremental_tests.rs"]
 mod library_incremental_tests;
+
+#[cfg(test)]
+#[path = "p2_collections_tests.rs"]
+mod p2_collections_tests;

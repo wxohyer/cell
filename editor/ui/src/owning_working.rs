@@ -1,4 +1,4 @@
-//! Project-owned UI root: immutable validated base, persistent sparse UI overrides,
+//! Project-owned UI root: immutable validated base, persistent full ID membership,
 //! and the existing embedded Blueprint reducer. No view owns author history.
 use crate::{
     UiNodeId,
@@ -197,156 +197,50 @@ pub(crate) fn record_work(update: impl Fn(&mut UiAuthorWorkStats)) {
     author_work_observation::record(update);
 }
 
-/// Immutable AVL map. Updating one key copies only its logarithmic search path.
+use blueprint_definition::author_collections::{
+    CollectionEditStats, MapIter, PersistentAuthorMap as Map,
+};
+
 #[derive(Clone)]
-struct Map<K, V>(Option<Arc<Entry<K, V>>>);
-struct Entry<K, V> {
-    key: K,
-    value: V,
-    left: Map<K, V>,
-    right: Map<K, V>,
-    height: u16,
+enum UiNodeImage {
+    Baseline,
+    Current(Arc<UiLayoutNode>),
+    // Reserved for the explicit structural inverse/retirement path in P2.2.
+    #[allow(dead_code)]
+    Retired,
 }
-impl<K, V> Default for Map<K, V> {
-    fn default() -> Self {
-        Self(None)
-    }
+#[derive(Clone)]
+struct UiNodes<'a> {
+    entries: MapIter<'a, UiNodeId, UiNodeImage>,
+    state: &'a UiOwningWorking,
+    remaining: usize,
 }
-impl<K: Ord + Clone, V: Clone> Map<K, V> {
-    fn height(&self) -> u16 {
-        self.0.as_ref().map_or(0, |n| n.height)
-    }
-    fn get(&self, key: &K) -> Option<&V> {
-        let n = self.0.as_ref()?;
-        match key.cmp(&n.key) {
-            std::cmp::Ordering::Less => n.left.get(key),
-            std::cmp::Ordering::Greater => n.right.get(key),
-            std::cmp::Ordering::Equal => Some(&n.value),
-        }
-    }
-    fn node(key: K, value: V, left: Self, right: Self) -> Self {
-        let height = 1 + left.height().max(right.height());
-        Self(Some(Arc::new(Entry {
-            key,
-            value,
-            left,
-            right,
-            height,
-        })))
-    }
-    fn insert(&self, key: K, value: V) -> Self {
-        let Some(n) = &self.0 else {
-            return Self::node(key, value, Self::default(), Self::default());
-        };
-        let (left, right) = match key.cmp(&n.key) {
-            std::cmp::Ordering::Less => (n.left.insert(key, value), n.right.clone()),
-            std::cmp::Ordering::Greater => (n.left.clone(), n.right.insert(key, value)),
-            std::cmp::Ordering::Equal => {
-                return Self::node(key, value, n.left.clone(), n.right.clone());
+impl<'a> Iterator for UiNodes<'a> {
+    type Item = &'a UiLayoutNode;
+    fn next(&mut self) -> Option<Self::Item> {
+        for (id, image) in self.entries.by_ref() {
+            if matches!(image, UiNodeImage::Retired) {
+                continue;
             }
-        };
-        let root = Self::node(n.key.clone(), n.value.clone(), left, right);
-        root.balance()
-    }
-    fn remove(&self, key: &K) -> Self {
-        let Some(n) = &self.0 else {
-            return self.clone();
-        };
-        match key.cmp(&n.key) {
-            std::cmp::Ordering::Less => Self::node(
-                n.key.clone(),
-                n.value.clone(),
-                n.left.remove(key),
-                n.right.clone(),
-            )
-            .balance(),
-            std::cmp::Ordering::Greater => Self::node(
-                n.key.clone(),
-                n.value.clone(),
-                n.left.clone(),
-                n.right.remove(key),
-            )
-            .balance(),
-            std::cmp::Ordering::Equal => {
-                if n.left.0.is_none() {
-                    return n.right.clone();
-                }
-                if n.right.0.is_none() {
-                    return n.left.clone();
-                }
-                let mut successor = n.right.0.as_ref().unwrap();
-                while let Some(left) = &successor.left.0 {
-                    successor = left;
-                }
-                Self::node(
-                    successor.key.clone(),
-                    successor.value.clone(),
-                    n.left.clone(),
-                    n.right.remove(&successor.key),
-                )
-                .balance()
-            }
+            self.remaining -= 1;
+            return Some(self.state.node(*id).expect("live UI membership"));
         }
+        None
     }
-    fn balance(self) -> Self {
-        let n = self.0.as_ref().unwrap();
-        if n.left.height() > n.right.height() + 1 {
-            let mut left = n.left.clone();
-            let l = left.0.as_ref().unwrap();
-            if l.right.height() > l.left.height() {
-                left = left.rotate_left();
-            }
-            return Self::node(n.key.clone(), n.value.clone(), left, n.right.clone())
-                .rotate_right();
-        }
-        if n.right.height() > n.left.height() + 1 {
-            let mut right = n.right.clone();
-            let r = right.0.as_ref().unwrap();
-            if r.left.height() > r.right.height() {
-                right = right.rotate_right();
-            }
-            return Self::node(n.key.clone(), n.value.clone(), n.left.clone(), right).rotate_left();
-        }
-        self
-    }
-    fn rotate_left(&self) -> Self {
-        let n = self.0.as_ref().unwrap();
-        let r = n.right.0.as_ref().unwrap();
-        Self::node(
-            r.key.clone(),
-            r.value.clone(),
-            Self::node(
-                n.key.clone(),
-                n.value.clone(),
-                n.left.clone(),
-                r.left.clone(),
-            ),
-            r.right.clone(),
-        )
-    }
-    fn rotate_right(&self) -> Self {
-        let n = self.0.as_ref().unwrap();
-        let l = n.left.0.as_ref().unwrap();
-        Self::node(
-            l.key.clone(),
-            l.value.clone(),
-            l.left.clone(),
-            Self::node(
-                n.key.clone(),
-                n.value.clone(),
-                l.right.clone(),
-                n.right.clone(),
-            ),
-        )
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
     }
 }
+impl ExactSizeIterator for UiNodes<'_> {}
 pub const UI_OWNING_WORKING_COMPONENT: &str = "cell.ui.owning-working.v1";
 
 #[derive(Clone)]
 pub struct UiOwningWorking {
     asset: AssetId,
     base: Arc<LayoutDocument>,
-    nodes: Map<UiNodeId, Arc<UiLayoutNode>>,
+    nodes: Map<UiNodeId, UiNodeImage>,
+    live_nodes: usize,
+    collection_edit_stats: CollectionEditStats,
     names: Map<String, Option<UiNodeId>>,
     embedded: Option<Arc<dyn ProjectDomainWorkingState>>,
     references: Arc<Vec<ProjectDomainAssetReference>>,
@@ -372,8 +266,11 @@ impl UiOwningWorking {
             references.clone(),
         )?;
         let mut names = Map::default();
+        let mut nodes = Map::default();
         for node in base.nodes.values() {
-            names = names.insert(node.name.clone(), Some(node.id));
+            names = names.inserted(node.name.clone(), Some(node.id)).0;
+            // Complete membership without duplicating every cold node payload.
+            nodes = nodes.inserted(node.id, UiNodeImage::Baseline).0;
         }
         let styles = Arc::new(eui::StyleSheet::parse(&base.stylesheet).map_err(invalid)?);
         let text_bytes = base.title.len()
@@ -401,10 +298,13 @@ impl UiOwningWorking {
         let initial_embedded_bytes = embedded
             .as_ref()
             .map_or(0, |e| e.encoded_size_upper_bound());
+        let live_nodes = base.nodes.len();
         Ok(Arc::new(Self {
             asset,
             base,
-            nodes: Map::default(),
+            nodes,
+            live_nodes,
+            collection_edit_stats: CollectionEditStats::default(),
             names,
             embedded: embedded.clone(),
             references: Arc::new(references),
@@ -416,10 +316,11 @@ impl UiOwningWorking {
         }))
     }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
-        self.nodes
-            .get(&id)
-            .map(Arc::as_ref)
-            .or_else(|| self.base.nodes.get(&id))
+        match self.nodes.get(&id)? {
+            UiNodeImage::Baseline => self.base.nodes.get(&id),
+            UiNodeImage::Current(node) => Some(node.as_ref()),
+            UiNodeImage::Retired => None,
+        }
     }
     pub fn root(&self) -> UiNodeId {
         self.base.root
@@ -428,7 +329,11 @@ impl UiOwningWorking {
         &self.base.stylesheet
     }
     pub fn nodes(&self) -> impl Clone + ExactSizeIterator<Item = &UiLayoutNode> {
-        self.base.nodes.keys().map(|id| self.node(*id).unwrap())
+        UiNodes {
+            entries: self.nodes.iter(),
+            state: self,
+            remaining: self.live_nodes,
+        }
     }
     fn semantic_node(
         &self,
@@ -842,17 +747,28 @@ impl UiOwningWorking {
             effect::write(node, &edit.property, new)?;
         }
         let mut next = self.clone();
+        next.collection_edit_stats = CollectionEditStats::default();
         // Preserve the full reducer's final uniqueness semantics: the final
         // candidate is validated atomically, so exchanging two names is legal.
         for id in changed.keys() {
             let old = self.node(*id).unwrap();
-            next.names = next.names.remove(&old.name);
+            let (names, stats) = next.names.removed(&old.name);
+            next.names = names;
+            next.collection_edit_stats = next
+                .collection_edit_stats
+                .checked_add(stats)
+                .map_err(|_| budget("collection work overflow"))?;
         }
         for (id, node) in &changed {
             if next.names.get(&node.name).is_some_and(Option::is_some) {
                 return Err(invalid("UI names must be unique"));
             }
-            next.names = next.names.insert(node.name.clone(), Some(*id));
+            let (names, stats) = next.names.inserted(node.name.clone(), Some(*id));
+            next.names = names;
+            next.collection_edit_stats = next
+                .collection_edit_stats
+                .checked_add(stats)
+                .map_err(|_| budget("collection work overflow"))?;
             self.validate_node(node)?;
             let old = self.node(*id).unwrap();
             next.text_bytes = next
@@ -864,7 +780,14 @@ impl UiOwningWorking {
                 .checked_sub(effect::json_len(old)?)
                 .and_then(|n| n.checked_add(effect::json_len(node).ok()?))
                 .ok_or_else(|| budget("UI JSON byte overflow"))?;
-            next.nodes = next.nodes.insert(*id, Arc::new(node.clone()));
+            let (nodes, stats) = next
+                .nodes
+                .inserted(*id, UiNodeImage::Current(Arc::new(node.clone())));
+            next.nodes = nodes;
+            next.collection_edit_stats = next
+                .collection_edit_stats
+                .checked_add(stats)
+                .map_err(|_| budget("collection work overflow"))?;
         }
         for node in changed.values() {
             next.text_bytes = next
@@ -1110,6 +1033,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             {
                 let effect = self.plot_effect(delta)?;
                 let mut next = self.clone();
+                next.collection_edit_stats = CollectionEditStats::default();
                 next.embedded = Some(
                     self.embedded
                         .as_ref()
@@ -1128,6 +1052,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
                 ));
             }
             let mut next = self.clone();
+            next.collection_edit_stats = CollectionEditStats::default();
             next.embedded = Some(
                 self.embedded
                     .as_ref()
@@ -1174,6 +1099,13 @@ impl UiWorkingLayout {
         })
     }
 
+    /// Work of the most recent UI property transition, not a live-byte estimate.
+    pub fn collection_edit_stats(&self) -> CollectionEditStats {
+        self.state.collection_edit_stats
+    }
+    pub fn node_count(&self) -> usize {
+        self.state.live_nodes
+    }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         self.state.node(id)
     }
@@ -1207,3 +1139,7 @@ impl UiWorkingLayout {
         document
     }
 }
+
+#[cfg(test)]
+#[path = "p2_collections_tests.rs"]
+mod p2_collections_tests;

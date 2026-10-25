@@ -1,6 +1,7 @@
 //! Pure Blueprint author definitions. No editor, runtime, Project or host state.
 mod address;
 mod attachment;
+pub mod author_collections;
 mod behavior;
 mod categories;
 mod controlled_types;

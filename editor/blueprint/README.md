@@ -303,3 +303,17 @@ typed prepare 的单节点投影已经自有，通过 consuming candidate 入口
 与 reducer，失败直接丢弃候选；公开可变 Editor API 仍保留原 clone/rollback 原子性。
 Function graph Entry/Return 必须 enabled 的关系在冷基线形成完整 Ref 索引，所有正反
 transition 共用局部守卫，不靠 Frontend 避开非法修改。
+
+## P2.1a 稳定节点根
+
+会话的当前 `NodeImage` 接入 `blueprint_definition::author_collections`：每图以稳定 NodeId
+查找，独立 ordinal 表保留原业务数组顺序。完整 owning Ref 仍先核对 Asset/Definition/Graph/Node；
+字段更新路径复制两张成员表及共享 graph root，旧租约继续读取原节点和 presentation。
+原冷正文只保留校验 metadata、基线及显式 canonical materialize；Undo 回到原值时仍返回
+原编码快路径。P1 `NodeDelta`/move/member wire、负零与精确旧值规则、正式容量不变。
+
+`collection_edit_stats` 返回最近 transition 的真实集合工作（move 批次累计），
+不包含尚未迁移的声明 Vec/group map clone，也不是内存字节。新增 variable/interface 的
+借用 iter/get 及 connection/group iter/get/count 入口，原 slice/map getter 保持借用，
+不在其中 `collect` 或建立隐藏全文缓存。声明、组、边结构 delta 和消费者切换留待 P2.1b/P2.2，
+本节不表示全部结构编辑或 P2 验收已完成。

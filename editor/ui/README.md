@@ -233,3 +233,16 @@ wrapper 完整配对 owner/target、严格字段、精确旧值和原 scalar 预
 执行；没有复制另一套图规则。literal 改变当前函数正文和求值结果，必须更新来源及运行缓存；
 只有声明/绑定 ABI 投影可复用，不能按 geometry-only 保留 evaluator。保存、重开和恢复沿用 ProjectSession 同一权威；
 冷开后的历史 delta 也必须满足该几何限制。
+
+## P2.1a 完整 ID membership
+
+`UiOwningWorking` 的节点和名称表复用 `blueprint_definition::author_collections`。
+冷开为每个 UiNodeId 建立 membership 基线标记，直接借用同一冷节点，不再深复制整张节点表；
+已改节点保留共享 Arc payload。只有 live 基线标记可以解析冷节点，退役标记不得退回旧正文。
+`UiWorkingLayout::node/nodes` 继续借用当前 root，节点编码保持 ID 顺序，父节点 ChildLink
+业务顺序、Slot、Inline/Shared 与 canonical codec 不变。旧租约和旧 root 不随新字段变化。
+
+`collection_edit_stats` 只返回最近 UI 属性 transition 的实际路径分支/entry 工作，
+`node_count` 不遍历正文；它们不推算字节或未标记的 embedded 工作。当前只接入既有 P1
+属性路径，未启用新结构命令、tombstone 持久化、正式容量或 Preview 优化。结构 delta 的
+能力门、预算与消费者迁移继续在 P2.1b/P2.2 独立完成。

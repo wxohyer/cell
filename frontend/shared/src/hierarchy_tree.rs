@@ -5,8 +5,8 @@ use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
 use eui::{
     ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, Renderer, TextInput,
-    TreeNode, TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
-    WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    TreeNode, TreeNodeIcon, TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase,
+    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{
@@ -678,6 +678,17 @@ fn same_selection(tree: &TreeView, keys: &[String], primary: Option<&str>) -> bo
                 .is_none_or(|primary| tree.primary_key() == Some(primary))
         }
 }
+fn same_icon(a: &Option<TreeNodeIcon>, b: &Option<TreeNodeIcon>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (None, Some(_)) | (Some(_), None) => false,
+        (Some(TreeNodeIcon::Ref(a)), Some(TreeNodeIcon::Ref(b))) => a == b,
+        (Some(TreeNodeIcon::Glyph(a)), Some(TreeNodeIcon::Glyph(b))) => a == b,
+        // Preserve the existing SVG/Stroke comparison, including float Debug
+        // semantics. Other and future variants keep the same fallback.
+        _ => format!("{:?}", a) == format!("{:?}", b),
+    }
+}
 fn same_roots(a: &[TreeNode], b: &[TreeNode]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -687,7 +698,7 @@ fn same_roots(a: &[TreeNode], b: &[TreeNode]) -> bool {
                 && a.badge == b.badge
                 && a.tooltip == b.tooltip
                 && a.enabled == b.enabled
-                && format!("{:?}", a.icon) == format!("{:?}", b.icon)
+                && same_icon(&a.icon, &b.icon)
                 && same_roots(&a.children, &b.children)
         })
 }
@@ -1437,6 +1448,74 @@ mod tests {
         ]
     }
     #[test]
+    fn borrowed_icon_comparison_matches_legacy_debug_equality() {
+        use std::sync::Arc;
+
+        const SVG: &str = r#"<svg viewBox="0 0 8 8"><path d="M0 0L8 8"/></svg>"#;
+        const OTHER_SVG: &str = r#"<svg viewBox="0 0 8 8"><path d="M0 8L8 0"/></svg>"#;
+        let first = TreeNodeIcon::Svg(Arc::new(SVG.parse().unwrap()));
+        let equal = TreeNodeIcon::Svg(Arc::new(SVG.parse().unwrap()));
+        let TreeNodeIcon::Svg(first_svg) = &first else {
+            unreachable!()
+        };
+        let TreeNodeIcon::Svg(equal_svg) = &equal else {
+            unreachable!()
+        };
+        assert!(!Arc::ptr_eq(first_svg, equal_svg));
+        assert_eq!(format!("{first:?}"), format!("{equal:?}"));
+
+        let mut icons = vec![
+            None,
+            Some(TreeNodeIcon::reference(eui::IconRef::from_static(
+                "cell/widgets/label",
+            ))),
+            Some(TreeNodeIcon::reference(
+                eui::IconRef::parse("cell/widgets/label").unwrap(),
+            )),
+            Some(TreeNodeIcon::reference(eui::IconRef::from_static(
+                "cell/widgets/button",
+            ))),
+            Some(first.clone()),
+            Some(equal.clone()),
+            Some(TreeNodeIcon::Svg(Arc::new(OTHER_SVG.parse().unwrap()))),
+            Some(TreeNodeIcon::SvgStroke {
+                icon: Arc::clone(equal_svg),
+                width: 1.0,
+            }),
+        ];
+        for glyph in [
+            "", "A", "中文", "🙂", "\n", "\\n", "\t\0", "\"\\", "é", "e\u{301}",
+        ] {
+            icons.push(Some(TreeNodeIcon::glyph(glyph)));
+        }
+        // Construct the public variant directly: svg_stroke() clamps widths
+        // and would hide the legacy NaN and signed-zero comparison cases.
+        for width in [
+            1.0,
+            2.0,
+            f32::NAN,
+            f32::from_bits(0x7fc0_0001),
+            0.0,
+            -0.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            icons.push(Some(TreeNodeIcon::SvgStroke {
+                icon: Arc::clone(first_svg),
+                width,
+            }));
+        }
+        for a in &icons {
+            for b in &icons {
+                assert_eq!(
+                    same_icon(a, b),
+                    format!("{a:?}") == format!("{b:?}"),
+                    "legacy comparison differs for {a:?} and {b:?}"
+                );
+            }
+        }
+    }
+    #[test]
     fn blueprint_hierarchy_scroll_viewport_stays_in_slot_and_keeps_all_rows() {
         let views = HierarchyViews::new();
         let mut widget = Hierarchy::new(HierarchyKind::Blueprint, views.shared.clone());
@@ -1878,6 +1957,90 @@ mod tests {
         assert_eq!(view.tree().primary_key(), Some("b"));
         assert!(!view.tree().roots()[0].expanded);
         assert!(views.take_actions().is_empty());
+    }
+
+    #[test]
+    fn icon_sync_keeps_ids_selection_and_collapsed_state() {
+        for kind in [
+            HierarchyKind::Scene,
+            HierarchyKind::Ui,
+            HierarchyKind::Blueprint,
+        ] {
+            let (views, mut scene, context) = fixture(kind);
+            let selected = vec!["child".into(), "b".into()];
+            let project = |icon| {
+                let mut projected = roots();
+                projected[0].icon = Some(icon);
+                projected
+            };
+            let sync = |scene: &mut eui::UiScene, projected| {
+                views.sync_selection(
+                    scene,
+                    HierarchyFrame {
+                        kind,
+                        context: Some(context),
+                        roots: projected,
+                        writable: true,
+                        paste_targets: Default::default(),
+                    },
+                    &selected,
+                    Some("b"),
+                );
+            };
+            sync(
+                &mut scene,
+                project(TreeNodeIcon::reference(eui::IconRef::from_static(
+                    "cell/widgets/label",
+                ))),
+            );
+            let tree_id = views.tree_id(kind).unwrap();
+            scene.with_widget_mut_preserving_structure(tree_id, |widget| {
+                let tree = widget.as_any_mut().downcast_mut::<TreeView>().unwrap();
+                let a = node_by_key(tree.roots(), "a").unwrap().id;
+                tree.set_node_expanded(a, false);
+            });
+            scene.update(Vec2::new(240., 280.), Default::default());
+            let ids = |scene: &eui::UiScene| {
+                let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+                ["a", "child", "b", "c"]
+                    .map(|key| node_by_key(view.tree().roots(), key).unwrap().id)
+            };
+            let original_ids = ids(&scene);
+            for (icon, changed) in [
+                (
+                    TreeNodeIcon::reference(eui::IconRef::parse("cell/widgets/label").unwrap()),
+                    false,
+                ),
+                (
+                    TreeNodeIcon::reference(eui::IconRef::from_static("cell/widgets/button")),
+                    true,
+                ),
+                (TreeNodeIcon::glyph("◆"), true),
+            ] {
+                let projected = project(icon);
+                sync(&mut scene, projected.clone());
+                let frame = scene.update(Vec2::new(240., 280.), Default::default());
+                if !changed {
+                    assert_eq!(frame.timings.layout_passes, 0);
+                }
+                let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+                assert_eq!(view.tree().id(), tree_id);
+                assert_eq!(ids(&scene), original_ids);
+                assert_eq!(view.tree().selected_keys(), selected);
+                assert_eq!(view.tree().primary_key(), Some("b"));
+                assert!(!view.tree().roots()[0].expanded);
+                assert_eq!(
+                    format!("{:?}", view.tree().roots()[0].icon),
+                    format!("{:?}", projected[0].icon)
+                );
+                assert!(views.take_actions().is_empty());
+                sync(&mut scene, projected);
+                let stable = scene.update(Vec2::new(240., 280.), Default::default());
+                assert_eq!(stable.timings.layout_passes, 0);
+                assert_eq!(ids(&scene), original_ids);
+                assert!(views.take_actions().is_empty());
+            }
+        }
     }
 
     #[test]

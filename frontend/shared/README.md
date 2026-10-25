@@ -24,6 +24,14 @@ Duplicate-menu affordances compare the complete source context and disabled reas
 before mutable access; unchanged or stale observations keep the Scene clean, while
 an open menu immediately reflects real availability changes.
 
+Hierarchy root comparison borrows `None`, `IconRef` and `Glyph` values without
+formatting temporary Debug strings. SVG/Stroke and other combinations retain
+their existing Debug comparison, including float semantics. This only changes
+the presentation predicate; context/revision, selection, writable state and drag
+retirement still pass through the same synchronization path. Compatibility and
+Native/Web allocation evidence are recorded in
+[the hierarchy allocation record](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md).
+
 `hierarchy_tree` 的控件引用意图冻结来源资产/作者版本和目标图/画布租约。树内拖动仍使用原
 层级重排；跨区拖放和菜单只输出语义请求，实际身份、授权、坐标和事务由 App / Domain 校验。
 

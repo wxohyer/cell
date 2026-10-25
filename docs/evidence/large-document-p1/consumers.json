@@ -5,8 +5,8 @@
     "branch": "codex/large-document-p1",
     "date": "2026-10-24",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "hierarchy-vec-reserve-source-freeze-20261025-r1",
-    "source_head": "7296d6b39b32282dc791d88031157a1be933f282"
+    "freeze_label": "hierarchy-icon-borrow-source-freeze-20261025-r1",
+    "source_head": "89f962df678b02c2ab62bb9d94378a0e05ff75aa"
   },
   "coverage": {
     "p0_consumer_count": 32,
@@ -15,7 +15,7 @@
     "critical_unknown_entrypoints": [],
     "limitations": [
       "Inventory owner ran only static checks (check_docs uses read-only Cargo metadata); no build/test/application/browser execution.",
-      "Source hashes match coordinator freeze hierarchy-vec-reserve-source-freeze-20261025-r1; they do not establish runtime correctness.",
+      "Source hashes match coordinator freeze hierarchy-icon-borrow-source-freeze-20261025-r1; they do not establish runtime correctness.",
       "Arena/examples and every transitive caller are not exhaustively enumerated."
     ]
   },
@@ -941,10 +941,14 @@
         {
           "path": "frontend/ui/src/hierarchy.rs",
           "symbol": "roots/build ordered bounded child projection and regression"
+        },
+        {
+          "path": "frontend/shared/src/hierarchy_tree.rs",
+          "symbol": "same_roots/same_icon borrowed common icon comparison and legacy/retained regressions"
         }
       ],
       "review_status": "coordinator-frozen-hotspot-source-static-reviewed-runtime-not-claimed",
-      "p1_review": "The diagnostic base is committed in 7296d6b39b32282dc791d88031157a1be933f282. First minimal follow-up changes only frontend/ui hierarchy child Vec construction to reserve the existing bounded child-link count, then preserve ordered recursive filtering. Full projection, depth guard, identity, author capacity, Command/Session and preview behavior remain unchanged. Freeze hierarchy-vec-reserve-source-freeze-20261025-r1 binds this source plus the existing diagnostic closure. Static closure is not a runtime qualification; tests and fresh Native/Web comparisons are recorded separately in docs/development/hierarchy-allocation-optimizations-2026-10-25.md. Historical r3 diagnostic evidence remains in ui-allocation-hotspots-2026-10-24.md."
+      "p1_review": "Vec reservation was independently tested, run on Native/Web, audited and committed as 89f962df678b02c2ab62bb9d94378a0e05ff75aa. The second minimal follow-up changes only the shared hierarchy icon predicate: None/Ref/Glyph compare borrowed values; all other combinations retain legacy Debug equality. Context/revision, selection, writable and drag paths are unchanged; expanded_icon is outside the original predicate. Freeze hierarchy-icon-borrow-source-freeze-20261025-r1 binds the shared source and existing diagnostic/UI projection closure. Static fingerprints are not runtime qualification; per-item tests, artifacts and comparisons are in docs/development/hierarchy-allocation-optimizations-2026-10-25.md."
     }
   ],
   "source_closure": [
@@ -1419,6 +1423,10 @@
     {
       "path": "frontend/ui/src/hierarchy.rs",
       "sha256": "3a452c4b715ef37c2b00c24c7b40be8a9b16c80224460eed8808bca9ad9e59ed"
+    },
+    {
+      "path": "frontend/shared/src/hierarchy_tree.rs",
+      "sha256": "5b0cd3e01f74eb3df1c886fd833080cfca56128f98bc176456a63d69c5aad50c"
     }
   ]
 }

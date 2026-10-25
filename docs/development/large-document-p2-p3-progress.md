@@ -1,5 +1,12 @@
 # P2 作者结构与 P3 共享历史实施记录
 
+2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
+按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
+旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与
+以下历史验收事实保留，尚未接线的 prototype wire 可直接替换，不为保兼容另建平行系统。
+唯一 ProjectSession／Command、Native／Web 一致性、完整 Diff、预算、Unknown／迟到结果、
+保存／新格式重开和故障验收仍有效；预览优化保持暂停，原作品不自动改写。
+
 状态：2026-10-25，用户确认继续已批准的大文档 P2／P3 主线。P3.0a 已独立提交
 `8a2b204bb38e6b2cab9bbeb11953e13b5054257d`。P2.1a 的源码审查、相关测试、实际
 Native/Web 作者／历史／保存／冷开与独立数据复核已通过，已独立提交 `f484d403`。
@@ -10,7 +17,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 `3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
 八项验证并提交 `b26bed07`；P3.2a 纯字节前缀 reader 已通过源审及同组 Native／Chrome
 十四项验证并提交 `5a194474`；恢复记录对象 IO 已通过真实 Native 文件／Chrome IDB
-同组十项验证，本次独立交付，仍未接入生产 WAL。
+同组十项验证并提交 `ba90877c`；真实 ProjectSession 的 entry producer-origin 接缝实现中，
+仍未接入生产 WAL。
 整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
@@ -46,10 +54,10 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.3 可见图切片与索引 | 尚未实现 | 可见集合、mesh／hit 同版本、局部失效及真实交互 |
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
-| P3.0 历史根与 codec 合同 | P3.0a 已提交 8a2b204b；P3.0b-1a 已提交 3f5e3f71；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
-| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
-| P3.2 引用 WAL 与连续恢复 | P3.2a 已提交 5a194474；recovery 投影对象 IO 本次交付；生产引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
-| P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
+| P3.0 历史根与 codec 合同 | P3.0a／P3.0b-1a 已提交；按最新范围统一新格式，原型 wire 可替换 | 不可变身份、严格新 codec、预算、未知格式拒绝及坏样本；不要求旧 reader 兼容门 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；生产 entry-origin 接缝实现中，持久 entry/effect 根后续 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.2 引用 WAL 与连续恢复 | P3.2a 已提交 5a194474；recovery 投影对象 IO 已提交 ba90877c；生产引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
+| P3.3 保存交错与新格式重开 | 尚未实现；旧兼容迁移要求取消 | Preserve／manual save／tail、新格式原子发布与重开、失败恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
 
 实现、协议审查、测试、编译、实际运行、视觉和生成物分别登记。每个可独立验证的实现边界

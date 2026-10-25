@@ -1,5 +1,9 @@
 # Cell 当前格式基线
 
+2026-10-26 决策更新：后续项目格式按 [ADR-0035](../adr/0035-single-project-format-baseline.md)
+采用新单一基线，不要求旧项目兼容或迁移。新布局尚未接线时，本文以下内容仍描述当前
+代码及已交付原型，不把计划视为新的 reader／writer 支持。
+
 2026-10-13 的完整作者模型仍以版本 1 为基线，格式登记自身仍为版本 1。
 Program、Library、UI、Scene、Prefab 等作者正文保持其当前完整模型；版本数字不恢复更早布局。
 格式由所属 schema 身份或固定角色、版本和完整正文识别，不使用 `format_generation`。

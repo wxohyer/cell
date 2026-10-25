@@ -2,9 +2,14 @@
 
 状态：用户已批准 P0–P6 分阶段实施；P0 已完成本轮验收，P1–P6 按依赖推进。2026-10-23。
 
+2026-10-26 范围调整：用户明确不要求兼容原项目格式，允许完全重定制。后续采用
+[新的单一项目格式基线](../adr/0035-single-project-format-baseline.md)，原 WBS 中旧项目
+reader／旧恢复转换／新旧能力握手及兼容迁移门取消，不再作为当前执行依赖。保存交错、
+新格式重开、故障保护和 Native／Web 真实验收继续保留；历史表格的旧兼容描述仅供追溯。
+
 当前交付与验证以[实施记录](large-document-authoring-progress.md)为准；本表中的目标不等于已经实现。
 
-依据：[总体架构设计](../architecture/large-document-authoring-and-storage-design.md)及[P0 冻结合同](../architecture/large-document-p0-contracts.md)。历史审计基线为 `67f4705e`，当前实施基线为 `e2bb9cbd`，分支 `codex/large-document-p0`。主代理负责整合，编码由 GPT-6.1 sol high 承担，困难协议问题由 Astra Ultra 审查，测试与 Computer Use 由独立 GPT-6.1 sol low 承担。原始课件与 r11 ZIP 保持只读，实际验证使用隔离副本。
+依据：[总体架构设计](../architecture/large-document-authoring-and-storage-design.md)及[P0 冻结合同](../architecture/large-document-p0-contracts.md)。历史审计基线为 `67f4705e`，原实施基线为 `e2bb9cbd`，分支 `codex/large-document-p0`。主代理负责整合；本对话子代理最高为 Astra/high，编码和独立 QA 沿各自已有较低配置。原始课件与 r11 ZIP 保持只读，实际验证使用隔离副本。
 
 
 ## 审阅结论

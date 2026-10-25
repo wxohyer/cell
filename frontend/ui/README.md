@@ -58,7 +58,11 @@ preview; dropping the document releases it even if sidebar handles remain.
 `hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
-with the current component icons and ordered children.
+with the current component icons and ordered children. Each node reserves its
+known child-link count before recursively appending available children; the
+existing missing-link filtering and depth limit still apply. Validation and
+Native/Web allocation comparisons are tracked in
+[the hierarchy allocation record](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md).
 The retained component library acknowledges only controls/cards rendered in the current
 paint. Cleanup through an inactive sidebar cannot discard unpainted geometry or theme
 debt; an intervening layout, filter rebuild or input retires an old snapshot's paint

@@ -5,8 +5,8 @@
     "date": "2026-10-24",
     "scope": "P1 declared operation inventory candidate; not runtime schema verification",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "ui-alloc-hotspots-source-freeze-20261024-r3",
-    "source_head": "d613062158f9dfc97f49e78866dc3b43f55a6a11"
+    "freeze_label": "hierarchy-vec-reserve-source-freeze-20261025-r1",
+    "source_head": "7296d6b39b32282dc791d88031157a1be933f282"
   },
   "coverage": {
     "registered_adapters": 10,
@@ -16,7 +16,7 @@
     "limitations": [
       "P0 runtime evidence is historical and does not establish current P1 exact-set equality.",
       "P1 runtime schema and UI property registry comparison are pending independent QA.",
-      "Source closure hashes match coordinator freeze p1-source-freeze-20261024-r3; runtime schema exact-set comparison remains independent QA."
+      "Source closure hashes match coordinator freeze hierarchy-vec-reserve-source-freeze-20261025-r1; runtime schema exact-set comparison remains independent QA."
     ]
   },
   "failure_contracts": {

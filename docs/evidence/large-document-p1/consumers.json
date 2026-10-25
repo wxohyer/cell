@@ -5,8 +5,8 @@
     "branch": "codex/large-document-p1",
     "date": "2026-10-24",
     "snapshot": "coordinator-frozen-working-tree",
-    "freeze_label": "ui-alloc-hotspots-source-freeze-20261024-r3",
-    "source_head": "d613062158f9dfc97f49e78866dc3b43f55a6a11"
+    "freeze_label": "hierarchy-vec-reserve-source-freeze-20261025-r1",
+    "source_head": "7296d6b39b32282dc791d88031157a1be933f282"
   },
   "coverage": {
     "p0_consumer_count": 32,
@@ -15,7 +15,7 @@
     "critical_unknown_entrypoints": [],
     "limitations": [
       "Inventory owner ran only static checks (check_docs uses read-only Cargo metadata); no build/test/application/browser execution.",
-      "Source hashes match coordinator freeze ui-alloc-hotspots-source-freeze-20261024-r3; they do not establish runtime correctness.",
+      "Source hashes match coordinator freeze hierarchy-vec-reserve-source-freeze-20261025-r1; they do not establish runtime correctness.",
       "Arena/examples and every transitive caller are not exhaustively enumerated."
     ]
   },
@@ -937,10 +937,14 @@
         {
           "path": "perf/tests/allocation_collector_abort.rs",
           "symbol": "collector unwind abort child-process regression"
+        },
+        {
+          "path": "frontend/ui/src/hierarchy.rs",
+          "symbol": "roots/build ordered bounded child projection and regression"
         }
       ],
       "review_status": "coordinator-frozen-hotspot-source-static-reviewed-runtime-not-claimed",
-      "p1_review": "Existing Provider/Session creates/upgrades isolated fixtures; A accepts formal Commands, B uses standard Inspector and normal UI endpoint. Optional numeric phase/real-stack diagnostics do not own author authority or extend author capacity. Final source freeze ui-alloc-hotspots-source-freeze-20261024-r3 binds source_base_head d613062158f9dfc97f49e78866dc3b43f55a6a11 plus two reviewed working-tree deltas: UI driver cb2387b22817669c880ca1049e83adac52572c31db07117638c7f4f55e852526 and allocation diagnostics 4e38f278f4e9e70ee105edc64eef7d8ec825446aada13f42d2d393792c695d2a; the other six r1-reviewed hashes remain unchanged. r3 raises only diagnostic stack frame/text budgets after retained pilot truncation; sampling rules and author input budgets unchanged. No runtime qualification claim."
+      "p1_review": "The diagnostic base is committed in 7296d6b39b32282dc791d88031157a1be933f282. First minimal follow-up changes only frontend/ui hierarchy child Vec construction to reserve the existing bounded child-link count, then preserve ordered recursive filtering. Full projection, depth guard, identity, author capacity, Command/Session and preview behavior remain unchanged. Freeze hierarchy-vec-reserve-source-freeze-20261025-r1 binds this source plus the existing diagnostic closure. Static closure is not a runtime qualification; tests and fresh Native/Web comparisons are recorded separately in docs/development/hierarchy-allocation-optimizations-2026-10-25.md. Historical r3 diagnostic evidence remains in ui-allocation-hotspots-2026-10-24.md."
     }
   ],
   "source_closure": [
@@ -1411,6 +1415,10 @@
     {
       "path": "perf/tests/allocation_collector_abort.rs",
       "sha256": "c944feeab5f7f307842ec2681eb0d2df592e6686c929694b62dbfd8b96c6bd3f"
+    },
+    {
+      "path": "frontend/ui/src/hierarchy.rs",
+      "sha256": "3a452c4b715ef37c2b00c24c7b40be8a9b16c80224460eed8808bca9ad9e59ed"
     }
   ]
 }

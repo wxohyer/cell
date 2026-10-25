@@ -27,11 +27,13 @@ pub fn roots(document: &LayoutDocument) -> Vec<TreeNode> {
         .with_key(id.to_string())
         .with_secondary(&node.tag)
         .with_icon(TreeNodeIcon::reference(icon(&node.tag)));
-        projected.children = node
-            .children
-            .iter()
-            .filter_map(|link| build(document, link.child, depth + 1))
-            .collect();
+        let mut children = Vec::with_capacity(node.children.len());
+        for link in &node.children {
+            if let Some(child) = build(document, link.child, depth + 1) {
+                children.push(child);
+            }
+        }
+        projected.children = children;
         Some(projected)
     }
     build(document, document.root, 0).into_iter().collect()
@@ -76,6 +78,44 @@ mod tests {
                 .map(|node| node.key.clone())
                 .collect::<Vec<_>>(),
             vec![first.to_string(), second.to_string()]
+        );
+    }
+
+    #[test]
+    fn wide_projection_keeps_order_when_a_child_link_is_missing() {
+        let registry = WidgetFactoryRegistry::new();
+        let mut document = LayoutDocument::new("UI", UiLayoutNode::new("AnchorPanel"));
+        let children = (0..65)
+            .map(|index| {
+                document
+                    .add_node(
+                        document.root,
+                        index,
+                        UiLayoutNode::new("Label"),
+                        AnchorSlot::default().into_stored(),
+                        &registry,
+                        LayoutBudget::default(),
+                    )
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        // Exercise the existing defensive projection of an unavailable child.
+        // The link remains in its original position; later children must survive.
+        document.nodes.remove(&children[32]);
+        let projected = roots(&document);
+        let keys = projected[0]
+            .children
+            .iter()
+            .map(|node| node.key.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            children
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != 32)
+                .map(|(_, id)| id.to_string())
+                .collect::<Vec<_>>()
         );
     }
 

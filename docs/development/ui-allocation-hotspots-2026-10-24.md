@@ -374,6 +374,9 @@ allocator usable size。CPU UI endpoint 不等于屏幕呈现时间，函数名�
 
 ## 最小优化方案
 
+后续前两项的实施与同条件验收记录见
+[层级树临时分配优化](hierarchy-allocation-optimizations-2026-10-25.md)。本页保留诊断时点的证据与方案。
+
 本节仅提出后续实现范围，本轮没有修改投影算法、缓存、Query、作者容量或写入路径。
 第一版建议只做两个可独立测试、提交和回退的小改动：
 

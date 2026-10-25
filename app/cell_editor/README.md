@@ -9,6 +9,8 @@
 当前验收状态及 Native/Web 独立证据见[读取侧对照](../../docs/development/read-amplification-acceptance-2026-10-24.md)。
 后续非默认 `allocation-diagnostics` 只增加执行阶段账本和有界真实分配栈，Inspector、层级树与
 预览的来源诊断进展及优化建议见[UI 分配来源](../../docs/development/ui-allocation-hotspots-2026-10-24.md)。
+层级 Vec 预留容量与图标借用比较的分项实现、测试及双端对照见
+[层级临时分配优化](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
 
 “运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，
 通过统一 Input 配置触发已有 `run.project` 命令。

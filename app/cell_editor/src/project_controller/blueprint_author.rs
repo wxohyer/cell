@@ -3583,13 +3583,13 @@ fn read_blueprint_graph_slice(
                 .insert(node.id, presentation.clone());
         }
     }
-    if editor.nodes.len() > 4096 || graph.connections().len() > 16384 {
+    if editor.nodes.len() > 4096 || graph.connection_count() > 16384 {
         return Err(blueprint_failure(
             ProjectSessionErrorCode::BudgetExceeded,
             "Blueprint 超出显示预算",
         ));
     }
-    for edge in graph.connections() {
+    for edge in graph.connections_iter() {
         let Some(from) = editor.node(edge.from_node) else {
             return Ok(None);
         };
@@ -3615,7 +3615,11 @@ fn read_blueprint_graph_slice(
             });
     }
     editor.presentation.comments = graph.comments().clone();
-    editor.presentation.groups = graph.groups().clone();
+    // Explicit display DTO construction stays here; never collect in a lease getter.
+    editor.presentation.groups = graph
+        .groups_iter()
+        .map(|(id, group)| (id, group.clone()))
+        .collect();
     editor.presentation.group_pins = graph.group_pins().clone();
     editor.presentation.routes = graph.routes().clone();
     let mut snapshot = baseline.clone();
@@ -3812,7 +3816,7 @@ fn project_session_blueprint_fields(
                             geometry_only.position = after.group.position;
                             if before.id != after.id
                                 || geometry_only != after.group
-                                || graph.groups().get(&after.id) != Some(&after.group)
+                                || graph.group(after.id) != Some(&after.group)
                             {
                                 return Ok(None);
                             }
@@ -3873,7 +3877,7 @@ fn project_session_blueprint_fields(
         let Some(before) = baseline.document.presentation.groups.get(&group) else {
             return Ok(None);
         };
-        let Some(after) = graph.groups().get(&group) else {
+        let Some(after) = graph.group(group) else {
             return Ok(None);
         };
         group_patches.push(

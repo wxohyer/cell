@@ -4,8 +4,9 @@
 `8a2b204bb38e6b2cab9bbeb11953e13b5054257d`。P2.1a 的源码审查、相关测试、实际
 Native/Web 作者／历史／保存／冷开与独立数据复核已通过，已独立提交 `f484d403`。
 P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构包及双端真实应用验收
-均通过，联合独立终审为 DATA_READY，本次独立交付。P2.1b 的独立声明／组集合候选已通过专项测试，等待融合与
-实际应用验收。整个 P2／P3 尚未完成。
+均通过，联合独立终审为 DATA_READY，已独立提交 `845d2c60`。P2.1b 的声明／组集合与
+正式名称准入已完成本项验证，本次独立交付；GUI 可见拒绝反馈保留为 P2.5 未验行，
+没有由 CLI 结果替代。整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
@@ -35,13 +36,13 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 
 | 工作包 | 当前状态 | 本项退出要求 |
 | --- | --- | --- |
-| P2.1 持久集合与分页内存结构 | P2.1a 已提交 f484d403；P2.1b 声明／组候选专项测试通过，尚未融合与实际验收 | 真实 owning root 接入、稳定身份／顺序／删除语义、结构共享计数、canonical 等价及调用方回归 |
+| P2.1 持久集合与分页内存结构 | P2.1a 已提交 f484d403；P2.1b 集合／正式名称准入本次交付；边／locals 后续，GUI 拒绝反馈转 P2.5 待验 | 真实 owning root 接入、稳定身份／顺序／删除语义、结构共享计数、canonical 等价及调用方回归 |
 | P2.2 结构 delta | 尚未实现 | 节点／边增删与批量闭包、完整 Diff／Undo、原子失败与来源校验 |
 | P2.3 可见图切片与索引 | 尚未实现 | 可见集合、mesh／hit 同版本、局部失效及真实交互 |
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
 | P3.0 历史根与 codec 合同 | P3.0a 未接线 codec 已提交 8a2b204b；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
-| P3.1 共享条目与栈根 | P3.1a 全部本项门通过，本次独立交付；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；持久 entry/effect 根后续接入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
 | P3.2 引用 WAL 与连续恢复 | 尚未实现 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
@@ -259,6 +260,91 @@ Native final、Native cold、Web final、Web cold 两域正文分别逐字节相
 完整源锁／四份原字节复核为 `root-final-source-and-raw-review-r3.json`。
 下一份持久 WAL／能力迁移分解与隔离纯 payload 候选均未纳入本次实际包，尚未激活新
 capability、entry writer、对象闭包 resolver 或 WAL 恢复。
+
+## P2.1b 声明／组集合与正式名称准入交付
+
+以 `845d2c6038e7caa847199f294a2e720d17ad7639` 为融合基线，变量与接口改为
+`OrderedAuthorMembers`，保留原业务顺序；名称索引按 kind 分开，使用精确原字符串，
+trim 仅判空。group 采用 GraphId／PresentationId 两级持久 map。完整 member Ref
+核对 Asset、Definition、kind 与 typed ID；嵌入定义按确切身份定位，不再广扫全部声明。
+移除旧连续容器 getter 后，调用方改用 iter/get/count；App 的完整 group DTO collect
+仍在原显式位置，`planned_group_moves` 的全组／成员扫描仍存在，不声称所有 warm
+命令与投影均为 O(变化量)。
+
+正式 Session 基线曾真实接受重复变量名与接口名，并改变作者 root、cursor、history
+和 revision。修复后相同三项名称契约通过：两个同 namespace 重复名拒绝且状态原子
+不变，合法 rename／UndoRedo 保持原 case／显著空格及 namespace 语义。新增三项领域
+集合用例覆盖 32／256／1024 当前合法规模的 payload 共享、顺序、精确身份、完整 canonical、
+跨 graph 的 group 与历史；原 embedded group-only 0.1→0.125 回归完整保留。
+
+独立工作树测试为 Blueprint 全库 116 passed、UI 104 passed／2 ignored；三项名称与
+三项声明集合在真实 Chrome 各通过三例。Main 融合后再次通过 Native BP/UI/App
+all-targets、Wasm 领域／App caller checks、Blueprint 全库 116、Chrome 精确 3＋3 及
+workspace fmt。UI 生产源码未改，本次组合不无故重跑其全库或旧 Core 374 项。
+
+融合十一份文件中，十份逐字节等于原冻结 B 候选；App 仅五处 getter hunk。独立审查
+将这五处在内存逆转后，整份 App 文件精确等于 `845d2c60`，其余二十四份 P3 源锁与
+codec 摘要保持，已提交的回执调度／分页修复没有覆盖丢失。未增加 format、capability、
+结构 delta、正式容量或 Preview 优化。
+
+精确候选为本机 `candidate-p2-members-r1/`，独立 Native bundle
+`dev.cell.large-document-p2-members.r1`。三个 release 默认 features 构包完成，最终源锁
+十一项加三十项保护内容全部匹配。签名主程序 137,909,360 字节，SHA 为
+`12756c0076b542d24a2984da268fc230f2a3eaabc0d5d3d8e50b550e3dd7fdab`，
+UUID `B8244483-B0E4-365B-BE2F-12D2A03486D1`，deep／strict 签名检查通过。
+Web Wasm 78,399,884 字节，SHA 为
+`dadd7418ed0bdb28dbfa8ecfaf8bad6efd31dac39f392051a4a3f646409e0690`；
+CLI 同源镜像与完整 profile／环境另由 manifest 绑定。
+
+实际使用正式 prepare/apply 创建共同 seed：两个 Number 变量、两个 graph=None 的
+未完成 Function 接口、两个各含一个真实 Float 的 collapsed group。七个 seed 命令保存、
+ACK、正常退出后冻结同 ID 的 Native/Web 副本；seed 不冒充后续 GUI 编辑。graph=None
+是合法的 NotReady 作者状态，本项不 Run；GUI 新建函数会创建图并进入既有 fallback，
+没有拿它冒充目标字段路径。
+
+两端各完成一次变量名称＋默认值确认、一次接口名称确认、一次 group header 拖动，
+实际 author cursor 1／2／3，再经真实工具栏 Undo／Redo 至 4／5。Draft 更新不推进
+cursor，Undo／Redo 只针对最后 group move；名称的完整双向语义另由正式 Session 回归
+证明。正常 AutoSave 未停用，保存并正常退出／新 Page 冷开后，本端 final/cold 原始字节
+一致。实际 `.bp` Inline 的正向 GUI 不能扩大为 Library、UI、Scene 各宿主全 GUI 覆盖。
+
+Native final/cold 为 6,729 字节，SHA
+`a7de47cb49bb7de74327659eeb4544489331af380a5255de2eb01dc0e41ab4be`；
+Web final/cold 为 6,732 字节，SHA
+`5bc1408f68e3241f4ccc1645f9e019adec9d8dbc5129869ae9c4932e5fb9fad3`。
+两端从 seed 的完整解析树各仅七个叶子变化：同一变量名／默认值、接口名、指定 Float
+与 group 的四个坐标；其它 ID、数组顺序、group 和声明不变。Native 与 Web 的实际
+world-space drag delta 分别约为 f32 (41.196014, 20.598007) 与 (51.28204, 25.64103)，
+跨端完整树只差四个坐标，没有归一化浮点数或声称不同输入的正文逐字节等价。
+首次坐标未命中／fast drag 只选中而无 Command 的尝试保留，不计为接受。
+
+重复名证据明确分层：Native GUI 变量尝试有 dispatch/consume、作者未推进、Draft
+保留并可正常 Cancel；接口只有未提交 Draft。Web 两个正确目标确认均未推进作者
+cursor，但没有留存明确 Rejected code／具体可见反馈，不能以 disabled 或空 cursor
+代替终态。早期 CUA 旧 ID／输入保护事件与可能的部分自有动作保留；用户明确没有
+手工操作，不归因具体外部操作者，也没有据此猜修产品。
+
+额外在 Native final 的独立副本、精确包与新 Session 上执行两个 fresh-context／fresh-request
+正式 CLI 碰撞：变量和接口都在 prepare 阶段返回 `invalid_request`，原因为
+`declaration name is already used in this namespace`，没有 apply。每步前后正式 connected
+`source=author` 包中的完整 `PackageAsset.document` 均与 Native final 同字节，status、
+context、cursor、revision、dirty 不变。这不是 Saved-only 或分页替身；内部 opaque root
+与完整 history 长度没有由该接口暴露，严格 root/history 不变性仍单列为前述 Session
+用例的证据，不能伪称本次 CLI 观察到了它们。
+
+独立终审为 `COLLECTION_AND_NAME_ADMISSION_DATA_READY_WITH_UI_FEEDBACK_UNVERIFIED`，
+集合与正式名称准入范围内无阻断；原实际配方中的“两种 GUI 可见 duplicate failure”
+没有静默改成通过，以下待验行继续属于后续联合验收。各自 Native 会话正常 exit 0，
+自有 Chrome、server 与 caffeinate 已回收。原课件／旧验收包与源锁保护内容保持。
+
+- [ ] P2.5 声明表单 GUI 可见拒绝反馈：以正确原 member／完整 Ref，单次确认后观察
+  匹配原请求的终态／code 或 Workbench 错误，并核 Draft、可编辑资格与不变后态。
+  当前缺的是这项观察，尚未证明存在产品缺陷；CLI 与 Chrome Session 结果不替代它。
+
+本机入口为 `p2-members/final-evidence-index-r1.json`、`final-runtime-result-r1.json`、
+`independent-final-runtime-review-r1.json`、`root-native-web-data-review-r2.json`，以及
+`runtime/p2-members-native-cli-rejections/result.json`。本项不声明 P2.2 结构写入、领域
+冷态 tombstone／ordinal 恢复、P2.3 可见切片、P3 新 writer 或整个 P2 完成。
 
 ## 前置证据与限制
 

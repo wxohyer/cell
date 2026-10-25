@@ -112,9 +112,9 @@ fn whole_group_move_undo_redo_keeps_card_and_nodes_in_one_sparse_delta() {
                 SemanticChange::PropertyChanged { property, .. } if property.as_str() == "behavior.group_presentation")))));
         let current =
             project_working_graph(&session.state().working_copies[&asset].bytes, target).unwrap();
-        assert_eq!(current.groups()[&id].position, [75., 100.]);
+        assert_eq!(current.group(id).unwrap().position, [75., 100.]);
         assert_eq!(
-            before.groups()[&id].position,
+            before.group(id).unwrap().position,
             [50., 60.],
             "old immutable lease must not change"
         );
@@ -126,7 +126,7 @@ fn whole_group_move_undo_redo_keeps_card_and_nodes_in_one_sparse_delta() {
         accept(&mut session, &principal, ProjectCommand::Undo).await;
         let undone =
             project_working_graph(&session.state().working_copies[&asset].bytes, target).unwrap();
-        assert_eq!(undone.groups()[&id], group);
+        assert_eq!(undone.group(id), Some(&group));
         for (id, position) in members.iter().zip(&before_positions) {
             assert_eq!(undone.node_presentation(*id).unwrap().position, *position);
         }
@@ -134,7 +134,8 @@ fn whole_group_move_undo_redo_keeps_card_and_nodes_in_one_sparse_delta() {
         assert_eq!(
             project_working_graph(&session.state().working_copies[&asset].bytes, target)
                 .unwrap()
-                .groups()[&id]
+                .group(id)
+                .unwrap()
                 .position,
             [75., 100.]
         );

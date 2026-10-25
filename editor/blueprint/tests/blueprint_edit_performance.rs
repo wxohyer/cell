@@ -640,7 +640,7 @@ impl Fixture {
         assert!(!image.document.bytes.is_materialized());
         if operation == 3 {
             let definition = project_working_definition(&image.document.bytes).unwrap();
-            black_box(&definition.variables()[0].name);
+            black_box(&definition.variable(self.variable).unwrap().name);
         } else {
             let graph = project_working_graph(&image.document.bytes, self.target).unwrap();
             if operation == 2 || operation == 4 {

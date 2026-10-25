@@ -449,16 +449,20 @@ impl EmbeddedWorking {
             return (owner == self.asset.into_raw() && self.definitions.contains_key(&definition))
                 .then_some(definition);
         }
-        self.definitions.iter().find_map(|(id, body)| {
-            (body.variables.iter().any(|variable| {
-                behavior::member_ref(self.asset.into_raw(), *id, "variables", variable.id)
-                    == *reference
-            }) || body.interfaces.iter().any(|interface| {
-                behavior::member_ref(self.asset.into_raw(), *id, "interfaces", interface.id)
-                    == *reference
-            }))
-            .then_some(*id)
-        })
+        match declaration_target(self.asset, reference).ok()? {
+            DeclarationTarget::Variable(definition, id) => self
+                .definitions
+                .get(&definition)?
+                .variables
+                .get(&id)
+                .map(|_| definition),
+            DeclarationTarget::Interface(definition, id) => self
+                .definitions
+                .get(&definition)?
+                .interfaces
+                .get(&id)
+                .map(|_| definition),
+        }
     }
 }
 impl ProjectDomainWorkingState for EmbeddedWorking {

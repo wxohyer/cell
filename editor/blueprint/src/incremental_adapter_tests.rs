@@ -329,9 +329,12 @@ fn unchanged_member_form_payload_renames_and_sets_scalar_default_without_graph_c
         with_variable.clone(),
     ))
     .unwrap();
-    assert_eq!(variable_lease.variables()[0].name, "counter_next");
     assert_eq!(
-        variable_lease.variables()[0].default,
+        variable_lease.variable(variable.id).unwrap().name,
+        "counter_next"
+    );
+    assert_eq!(
+        variable_lease.variable(variable.id).unwrap().default,
         AuthorValue::Number(42.)
     );
     request.target =
@@ -420,8 +423,14 @@ fn unchanged_member_form_payload_renames_and_sets_scalar_default_without_graph_c
     let changed_lease =
         project_working_definition(&ProjectDocumentBytes::from_working_state(changed.clone()))
             .unwrap();
-    assert_eq!(changed_lease.interfaces()[0].name, "compute_next");
-    assert_eq!(changed_lease.interfaces()[0].inputs, interface.inputs);
+    assert_eq!(
+        changed_lease.interface(interface.id).unwrap().name,
+        "compute_next"
+    );
+    assert_eq!(
+        changed_lease.interface(interface.id).unwrap().inputs,
+        interface.inputs
+    );
     let restored_interface = changed.transition(&interface_delta.delta, true).unwrap();
     let restored = restored_interface
         .transition(&var_delta.delta, true)

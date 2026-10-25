@@ -154,6 +154,12 @@ impl Document {
 use blueprint_definition::author_collections::{
     CollectionEditStats, MemberBudget, OrderedAuthorMembers, PersistentAuthorMap,
 };
+#[path = "declaration_members.rs"]
+mod declaration_members;
+use declaration_members::{DeclarationMembers, DeclarationTarget, declaration_target};
+type GroupTables =
+    PersistentAuthorMap<GraphId, PersistentAuthorMap<PresentationId, CollapsedGroup>>;
+
 type NodeKey = (GraphId, NodeId);
 type NodeTables = PersistentAuthorMap<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>;
 
@@ -190,9 +196,9 @@ struct Working {
     schema: &'static str,
     text_bytes: usize,
     encoded_upper_bound: usize,
-    variables: Arc<Vec<VariableDeclaration>>,
-    interfaces: Arc<Vec<InterfaceDeclaration>>,
-    groups: Arc<Vec<Arc<BTreeMap<PresentationId, CollapsedGroup>>>>,
+    variables: DeclarationMembers<VariableDeclaration>,
+    interfaces: DeclarationMembers<InterfaceDeclaration>,
+    groups: GroupTables,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -421,17 +427,20 @@ fn open(
     if canonical.len() > MAX_BODY_BYTES {
         return Err(invalid("typed document exceeds byte budget"));
     }
+    let variables = DeclarationMembers::from_values(&document.definition().variables)?;
+    let interfaces = DeclarationMembers::from_values(&document.definition().interfaces)?;
+    let mut groups = GroupTables::default();
+    for graph in &document.definition().graphs {
+        let mut entries = PersistentAuthorMap::default();
+        for (id, group) in &graph.data.presentation.groups {
+            entries = entries.inserted(*id, group.clone()).0;
+        }
+        groups = groups.inserted(graph.id, entries).0;
+    }
     Ok(Arc::new(Working {
-        groups: Arc::new(
-            document
-                .definition()
-                .graphs
-                .iter()
-                .map(|graph| Arc::new(graph.data.presentation.groups.clone()))
-                .collect(),
-        ),
-        variables: Arc::new(document.definition().variables.clone()),
-        interfaces: Arc::new(document.definition().interfaces.clone()),
+        groups,
+        variables,
+        interfaces,
         encoded_upper_bound: canonical.len(),
         text_bytes,
         schema,
@@ -455,16 +464,86 @@ impl Working {
     /// Shared exact original-byte fast-path predicate for standalone and embedded
     /// hosts. Called only at explicit encoding boundaries, never to read a slice.
     fn is_original(&self) -> bool {
+        let definition = self.base.document.definition();
         self.changed_nodes.is_empty()
-            && self
-                .groups
-                .iter()
-                .zip(&self.base.document.definition().graphs)
-                .all(|(groups, graph)| groups.as_ref() == &graph.data.presentation.groups)
-            && self.variables.as_ref() == &self.base.document.definition().variables
-            && self.interfaces.as_ref() == &self.base.document.definition().interfaces
+            && self.groups.len() == definition.graphs.len()
+            && definition.graphs.iter().all(|graph| {
+                self.groups.get(&graph.id).is_some_and(|groups| {
+                    groups.len() == graph.data.presentation.groups.len()
+                        && groups.iter().eq(graph.data.presentation.groups.iter())
+                })
+            })
+            && self.variables.iter().eq(definition.variables.iter())
+            && self.interfaces.iter().eq(definition.interfaces.iter())
     }
-
+    fn variable_from_ref(
+        &self,
+        target: &SemanticRef,
+    ) -> Result<(VariableId, &VariableDeclaration), ProjectCommandError> {
+        let DeclarationTarget::Variable(definition, id) =
+            declaration_target(self.base.asset, target)?
+        else {
+            return Err(invalid("variable Ref kind differs"));
+        };
+        if definition != self.base.document.definition().id {
+            return Err(invalid("variable definition differs"));
+        }
+        self.variables
+            .get(&id)
+            .map(|value| (id, value))
+            .ok_or_else(|| invalid("current variable identity missing"))
+    }
+    fn interface_from_ref(
+        &self,
+        target: &SemanticRef,
+    ) -> Result<(blueprint_definition::ExportId, &InterfaceDeclaration), ProjectCommandError> {
+        let DeclarationTarget::Interface(definition, id) =
+            declaration_target(self.base.asset, target)?
+        else {
+            return Err(invalid("interface Ref kind differs"));
+        };
+        if definition != self.base.document.definition().id {
+            return Err(invalid("interface definition differs"));
+        }
+        self.interfaces
+            .get(&id)
+            .map(|value| (id, value))
+            .ok_or_else(|| invalid("current interface identity missing"))
+    }
+    fn group_table(
+        &self,
+        graph_index: usize,
+    ) -> &PersistentAuthorMap<PresentationId, CollapsedGroup> {
+        let id = self.base.document.definition().graphs[graph_index].id;
+        self.groups.get(&id).expect("validated graph group table")
+    }
+    fn replace_group(
+        &mut self,
+        graph_index: usize,
+        id: PresentationId,
+        group: CollapsedGroup,
+    ) -> Result<CollectionEditStats, ProjectCommandError> {
+        let graph = self.base.document.definition().graphs[graph_index].id;
+        let (members, a) = self.group_table(graph_index).inserted(id, group);
+        let (groups, b) = self.groups.inserted(graph, members);
+        self.groups = groups;
+        a.checked_add(b)
+            .map_err(|_| invalid("group collection work count overflow"))
+    }
+    fn write_current_members(&self, definition: &mut BlueprintDefinition) {
+        // Explicit full DTO construction for canonical encode/materialize only.
+        definition.variables = self.variables.iter().cloned().collect();
+        definition.interfaces = self.interfaces.iter().cloned().collect();
+        for graph in &mut definition.graphs {
+            graph.data.presentation.groups = self
+                .groups
+                .get(&graph.id)
+                .expect("validated graph group table")
+                .iter()
+                .map(|(id, group)| (*id, group.clone()))
+                .collect();
+        }
+    }
     fn base_image(&self, key: NodeKey) -> &NodeImage {
         self.base
             .initial_nodes
@@ -842,15 +921,18 @@ impl Working {
             } else {
                 &movement.before
             };
-            if state.groups[graph_index].get(&movement.id) != Some(before) {
+            if state.group_table(graph_index).get(&movement.id) != Some(before) {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::RevisionConflict,
                     "group presentation changed before the move",
                 ));
             }
             if reverse {
-                Arc::make_mut(&mut Arc::make_mut(&mut original.groups)[graph_index])
-                    .insert(movement.id, movement.before.clone());
+                let work =
+                    original.replace_group(graph_index, movement.id, movement.before.clone())?;
+                collection_work = collection_work
+                    .checked_add(work)
+                    .map_err(|_| invalid("collection work count overflow"))?;
             }
         }
         let expected_groups = original.planned_group_moves(graph_index, &batch.moves, false)?;
@@ -880,8 +962,10 @@ impl Working {
                 .and_then(|bytes| bytes.checked_add(json_len(after)))
                 .filter(|bytes| *bytes <= MAX_BODY_BYTES)
                 .ok_or_else(|| invalid("group translation exceeds document budget"))?;
-            Arc::make_mut(&mut Arc::make_mut(&mut state.groups)[graph_index])
-                .insert(movement.id, after.clone());
+            let work = state.replace_group(graph_index, movement.id, after.clone())?;
+            collection_work = collection_work
+                .checked_add(work)
+                .map_err(|_| invalid("collection work count overflow"))?;
         }
         state.collection_edit_stats = collection_work;
         Ok(state)
@@ -927,7 +1011,7 @@ impl Working {
             ));
             seen.insert(node);
         }
-        for (id, group) in self.groups[graph_index].iter() {
+        for (id, group) in self.group_table(graph_index).iter() {
             if !group.members.is_empty() && group.members.iter().all(|member| seen.contains(member))
             {
                 sparse.presentation.groups.insert(*id, group.clone());
@@ -947,7 +1031,10 @@ impl Working {
         organization::apply_member_move(&mut sparse, &positions).map_err(invalid)?;
         let mut changes = Vec::new();
         for (id, mut after) in sparse.presentation.groups {
-            let before = &self.groups[graph_index][&id];
+            let before = self
+                .group_table(graph_index)
+                .get(&id)
+                .expect("selected current group");
             after.parent = before.parent;
             // Retain unchanged whole-group images too: they prove that replay
             // did not omit a card at a floating-point rounding boundary.
@@ -1006,7 +1093,7 @@ impl Working {
             .iter()
             .position(|candidate| candidate.id == graph)
             .ok_or_else(|| invalid("organization graph missing"))?;
-        if !self.groups[graph_index].is_empty() {
+        if !self.group_table(graph_index).is_empty() {
             return Ok(None);
         }
         let mut current = self.base.document.definition().graphs[graph_index]
@@ -1357,19 +1444,7 @@ impl Working {
                 {
                     return Err(invalid("member delta cannot change type or default shape"));
                 }
-                let index = self
-                    .variables
-                    .iter()
-                    .position(|variable| {
-                        behavior::member_ref(
-                            self.base.asset.into_raw(),
-                            self.base.document.definition().id,
-                            "variables",
-                            variable.id,
-                        ) == delta.target
-                    })
-                    .ok_or_else(|| invalid("complete owning variable reference required"))?;
-                let variable = &self.variables[index];
+                let (id, variable) = self.variable_from_ref(&delta.target)?;
                 if &variable.name != before_name
                     || &variable.data_type != before_type
                     || before_default
@@ -1405,11 +1480,14 @@ impl Working {
                 }
                 let old_size = json_len(before_name) + before_default.as_ref().map_or(0, json_len);
                 let new_size = json_len(after_name) + after_default.as_ref().map_or(0, json_len);
-                let variable = &mut Arc::make_mut(&mut state.variables)[index];
-                variable.name.clone_from(after_name);
+                let mut replacement = variable.clone();
+                replacement.name.clone_from(after_name);
                 if let Some(value) = after_default {
-                    variable.default.clone_from(value);
+                    replacement.default.clone_from(value);
                 }
+                let (members, work) = self.variables.replace_exact(&id, variable, replacement)?;
+                state.variables = members;
+                state.collection_edit_stats = work;
                 (old_size, new_size)
             }
             (
@@ -1417,27 +1495,18 @@ impl Working {
                 MemberFields::Interface { name: before_name },
                 MemberFields::Interface { name: after_name },
             ) => {
-                let index = self
-                    .interfaces
-                    .iter()
-                    .position(|interface| {
-                        behavior::member_ref(
-                            self.base.asset.into_raw(),
-                            self.base.document.definition().id,
-                            "interfaces",
-                            interface.id,
-                        ) == delta.target
-                    })
-                    .ok_or_else(|| invalid("complete owning interface reference required"))?;
-                if &self.interfaces[index].name != before_name {
+                let (id, interface) = self.interface_from_ref(&delta.target)?;
+                if &interface.name != before_name {
                     return Err(invalid("interface delta old value differs"));
                 }
                 if after_name.trim().is_empty() || after_name.len() > 1024 {
                     return Err(invalid("invalid interface name"));
                 }
-                Arc::make_mut(&mut state.interfaces)[index]
-                    .name
-                    .clone_from(after_name);
+                let mut replacement = interface.clone();
+                replacement.name.clone_from(after_name);
+                let (members, work) = self.interfaces.replace_exact(&id, interface, replacement)?;
+                state.interfaces = members;
+                state.collection_edit_stats = work;
                 (json_len(before_name), json_len(after_name))
             }
             _ => return Err(invalid("member delta target/field kind differs")),
@@ -1460,16 +1529,12 @@ impl Working {
         // Function signatures also own entry/return/call-site pins. They are a
         // multi-node command, not an isolated declaration-field delta.
         if request.operation.as_str() == "behavior.interface_set"
-            && self.interfaces.iter().any(|interface| {
-                interface.kind == InterfaceKind::Function
-                    && interface.graph.is_some()
-                    && behavior::member_ref(
-                        asset.into_raw(),
-                        self.base.document.definition().id,
-                        "interfaces",
-                        interface.id,
-                    ) == request.target
-            })
+            && self
+                .interface_from_ref(&request.target)
+                .ok()
+                .is_some_and(|(_, interface)| {
+                    interface.kind == InterfaceKind::Function && interface.graph.is_some()
+                })
         {
             return Ok(None);
         }
@@ -1511,18 +1576,7 @@ impl Working {
             }
         };
         let (member, before, after) = if request.operation.as_str() == "behavior.variable_set" {
-            let variable = self
-                .variables
-                .iter()
-                .find(|variable| {
-                    behavior::member_ref(
-                        asset.into_raw(),
-                        self.base.document.definition().id,
-                        "variables",
-                        variable.id,
-                    ) == request.target
-                })
-                .ok_or_else(|| invalid("complete owning variable target required"))?;
+            let (_, variable) = self.variable_from_ref(&request.target)?;
             if let Some(value) = request.arguments.get(&name("behavior.type"))
                 && public_interface::parse_pin_type_semantic(value)? != variable.data_type
             {
@@ -1578,18 +1632,7 @@ impl Working {
                 },
             )
         } else {
-            let interface = self
-                .interfaces
-                .iter()
-                .find(|interface| {
-                    behavior::member_ref(
-                        asset.into_raw(),
-                        self.base.document.definition().id,
-                        "interfaces",
-                        interface.id,
-                    ) == request.target
-                })
-                .ok_or_else(|| invalid("complete owning interface target required"))?;
+            let (_, interface) = self.interface_from_ref(&request.target)?;
             if let Some(kind) = text("behavior.kind")? {
                 let expected = match interface.kind {
                     InterfaceKind::Property => "property",
@@ -2318,11 +2361,7 @@ impl ProjectDomainWorkingState for Working {
         }
         count_encode();
         self.base.document.with_definition(|definition| {
-            definition.variables = self.variables.as_ref().clone();
-            definition.interfaces = self.interfaces.as_ref().clone();
-            for (graph, groups) in definition.graphs.iter_mut().zip(self.groups.iter()) {
-                graph.data.presentation.groups = groups.as_ref().clone();
-            }
+            self.write_current_members(definition);
             self.apply_node_images(definition);
         })
     }
@@ -2403,8 +2442,9 @@ pub fn project_working_graph(
 }
 
 impl BlueprintWorkingDefinition {
-    /// Branch/path work of the latest transition (summed for move batches).
-    /// Declaration/group legacy container clones are not included in this metric.
+    /// Branch/path work of the latest transition (summed for move batches),
+    /// including declaration/name roots and reverse-validation group scratch.
+    /// This does not count scans, payload bytes, allocator traffic or live memory.
     pub fn collection_edit_stats(&self) -> CollectionEditStats {
         self.state.collection_edit_stats
     }
@@ -2421,10 +2461,10 @@ impl BlueprintWorkingDefinition {
         self.state.interfaces.len()
     }
     pub fn variable(&self, id: blueprint_definition::VariableId) -> Option<&VariableDeclaration> {
-        self.variables_iter().find(|value| value.id == id)
+        self.state.variables.get(&id)
     }
     pub fn interface(&self, id: blueprint_definition::ExportId) -> Option<&InterfaceDeclaration> {
-        self.interfaces_iter().find(|value| value.id == id)
+        self.state.interfaces.get(&id)
     }
     /// Borrow the immutable import snapshot for local field views/replay.
     pub fn library_imports(&self) -> &[blueprint_definition::LibraryImport] {
@@ -2472,12 +2512,6 @@ impl BlueprintWorkingDefinition {
                 graph: graph.id,
             })
     }
-    pub fn variables(&self) -> &[VariableDeclaration] {
-        self.state.variables.as_ref()
-    }
-    pub fn interfaces(&self) -> &[InterfaceDeclaration] {
-        self.state.interfaces.as_ref()
-    }
     pub fn bindings(&self) -> &[BindingDeclaration] {
         &self.state.base.document.definition().bindings
     }
@@ -2488,11 +2522,7 @@ impl BlueprintWorkingDefinition {
     /// complete definition; warm projection delivery should use graph leases.
     pub fn materialize(&self) -> BlueprintDefinition {
         let mut definition = self.state.base.document.definition().clone();
-        definition.variables = self.state.variables.as_ref().clone();
-        definition.interfaces = self.state.interfaces.as_ref().clone();
-        for (graph, groups) in definition.graphs.iter_mut().zip(self.state.groups.iter()) {
-            graph.data.presentation.groups = groups.as_ref().clone();
-        }
+        self.state.write_current_members(&mut definition);
         self.state.apply_node_images(&mut definition);
         definition
     }
@@ -2571,21 +2601,19 @@ impl BlueprintWorkingGraph {
         &self,
     ) -> impl Clone + ExactSizeIterator<Item = (blueprint_definition::PresentationId, &CollapsedGroup)>
     {
-        self.state.groups[self.graph_index]
+        self.state
+            .group_table(self.graph_index)
             .iter()
             .map(|(id, group)| (*id, group))
     }
     pub fn group(&self, id: blueprint_definition::PresentationId) -> Option<&CollapsedGroup> {
-        self.state.groups[self.graph_index].get(&id)
+        self.state.group_table(self.graph_index).get(&id)
     }
     pub fn connections(&self) -> &[ConnectionData] {
         &self.data().connections
     }
     pub fn comments(&self) -> &BTreeMap<blueprint_definition::PresentationId, CommentBox> {
         &self.data().presentation.comments
-    }
-    pub fn groups(&self) -> &BTreeMap<blueprint_definition::PresentationId, CollapsedGroup> {
-        self.state.groups[self.graph_index].as_ref()
     }
     pub fn group_pins(
         &self,
@@ -2778,3 +2806,11 @@ mod library_incremental_tests;
 #[cfg(test)]
 #[path = "p2_collections_tests.rs"]
 mod p2_collections_tests;
+
+#[cfg(all(test, feature = "memory-first-authoring"))]
+#[path = "p2_member_name_tests.rs"]
+mod p2_member_name_tests;
+
+#[cfg(test)]
+#[path = "p2_declaration_collection_tests.rs"]
+mod p2_declaration_collection_tests;

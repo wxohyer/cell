@@ -1053,10 +1053,7 @@ where
             return self.failure(&request, error);
         }
         let forward = change.forward_changes().to_vec();
-        match self
-            .commit_change_set(&request.principal, change, ids, forward)
-            .await
-        {
+        match self.commit_change_set(&request, change, ids, forward).await {
             Ok((revision, changes, history)) => self.applied(&request, revision, changes, history),
             Err(error) => self.failure(&request, error),
         }
@@ -1269,12 +1266,7 @@ where
         }
         let changes = prepared.change.forward_changes().to_vec();
         match self
-            .commit_change_set(
-                &request.principal,
-                prepared.change,
-                prepared.next_ids,
-                changes,
-            )
+            .commit_change_set(request, prepared.change, prepared.next_ids, changes)
             .await
         {
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
@@ -1635,7 +1627,7 @@ where
         change_set.inject_failure_after(applied_operations);
         let changes = change_set.forward_changes().to_vec();
         match self
-            .commit_change_set(&request.principal, change_set, next_ids, changes)
+            .commit_change_set(request, change_set, next_ids, changes)
             .await
         {
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
@@ -1731,13 +1723,22 @@ where
 
     async fn commit_change_set(
         &mut self,
-        principal: &PrincipalContext,
+        request: &ProjectCommandRequest,
         change_set: ProjectChangeSet,
         next_ids: G,
         changes: Vec<ProjectChange>,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         self.validate_change_documents(&change_set).await?;
+        let principal = &request.principal;
+        let change_set = change_set.with_fresh_entry_producer(
+            crate::entry_origin::EntryProducer::from_validated_request(
+                self.state.catalog.project_id,
+                request,
+                crate::entry_origin::ProducerKind::DurableCommand,
+                None,
+            ),
+        )?;
         let new_objects = change_set.new_objects();
         let staged_objects = change_set.staged_objects.clone();
         let external = change_set.external_inputs.clone();
@@ -2532,3 +2533,7 @@ pub enum ProjectResourceSessionError {
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "p1_receipt_qa_tests.rs"]
 mod p1_receipt_qa_tests;
+
+#[cfg(all(test, feature = "memory-first-authoring"))]
+#[path = "entry_origin_session_tests.rs"]
+mod entry_origin_session_tests;

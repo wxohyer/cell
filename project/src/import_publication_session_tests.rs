@@ -141,8 +141,20 @@ fn explicit_original_writer_recovery_finishes_real_pending_head_without_replayin
                 "project.metadata",
                 Default::default(),
             );
+            // White-box metadata-publication context for an already assembled
+            // candidate. This does not claim public prepare admission or prove
+            // origin association; the separate Session tests cover that path.
+            let settings_request = ProjectCommandRequest {
+                command_id: ids.generate(),
+                expected_revision: session.revision(),
+                principal: principal.clone(),
+                label: "Saved".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::SaveSettings,
+            };
             session
-                .commit_change_set(&principal, change, ids.clone(), vec![])
+                .commit_change_set(&settings_request, change, ids.clone(), vec![])
                 .await
                 .unwrap();
             assert!(session.history_state().can_undo);
@@ -171,8 +183,20 @@ fn explicit_original_writer_recovery_finishes_real_pending_head_without_replayin
             );
             session.storage.writes.store(0, Ordering::SeqCst);
             session.storage.fail_at.store(boundary, Ordering::SeqCst);
+            // The fault test directly commits its prebuilt candidate. Name its
+            // original fixture intent without inventing a Manifest baseline or
+            // treating this context as a public Command/producer-origin proof.
+            let interrupted_request = ProjectCommandRequest {
+                command_id: ids.generate(),
+                expected_revision: session.revision(),
+                principal: principal.clone(),
+                label: "Interrupted".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::SaveSettings,
+            };
             let result = session
-                .commit_change_set(&principal, change, ids.clone(), vec![])
+                .commit_change_set(&interrupted_request, change, ids.clone(), vec![])
                 .await;
             session.storage.fail_at.store(0, Ordering::SeqCst);
             if result.is_ok() || !session.recovery_required() {
@@ -353,8 +377,24 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
                 .unwrap()
                 .contains(&hash.to_string())
         );
+        // White-box imported-graph candidate: the blobs/roles above are already
+        // assembled. This private kernel test is not public sealed-import
+        // admission and is not evidence of an externally validated producer.
+        let import_request = ProjectCommandRequest {
+            command_id: ids.generate(),
+            expected_revision: session.revision(),
+            principal: principal.clone(),
+            label: "import".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::ImportResourceGraph {
+                destination: crate::ProjectEntryRef::Project {
+                    id: session.state.catalog.project_id,
+                },
+            },
+        };
         session
-            .commit_change_set(&principal, change, ids.clone(), vec![])
+            .commit_change_set(&import_request, change, ids.clone(), vec![])
             .await
             .unwrap();
         assert_eq!(session.revision.value(), 1);

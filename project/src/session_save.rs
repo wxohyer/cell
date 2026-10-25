@@ -1437,6 +1437,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // The existing history/version contract includes an UndoSave checkpoint.
         let mut checked = self.state.clone();
         if !checkpoint.operations().is_empty() {
+            // Snapshot request/cursor are the original SaveFlight inputs, not
+            // an effective alias or a later history-move request.
+            checkpoint = checkpoint.with_fresh_entry_producer(
+                crate::entry_origin::EntryProducer::from_validated_request(
+                    self.state.catalog.project_id,
+                    request,
+                    crate::entry_origin::ProducerKind::ExplicitSaveCheckpoint,
+                    Some(self.edit_cursor().into()),
+                ),
+            )?;
             self.history
                 .prepare_execute(&mut checked, checkpoint.clone())
                 .map_err(history_error)?;
@@ -1517,7 +1527,10 @@ fn copy_asset(operation: &crate::ProjectResourceOperation) -> Option<AssetId> {
     }
 }
 
-fn tail_change(edit: &SavedTailEdit, state: &ProjectResourceState) -> ProjectChangeSet {
+fn tail_change(
+    edit: &SavedTailEdit,
+    state: &ProjectResourceState,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
     let mut record = edit.change.recovery_record();
     let mut before_dirty = BTreeMap::new();
     let mut after_dirty = BTreeMap::new();
@@ -1581,7 +1594,10 @@ fn tail_change(edit: &SavedTailEdit, state: &ProjectResourceState) -> ProjectCha
             }
         }
     }
+    // Process-local contextual copy only. The current tail/move CID must NOT
+    // replace the original entry producer, even in Redo-as-Execute fallback.
     ProjectChangeSet::from_recovery_record(&state.catalog, record)
+        .with_contextual_origin_from(&edit.change)
 }
 
 type SaveReplay = (
@@ -1635,12 +1651,12 @@ fn replay_save_tail(
         let before = state.clone();
         let (change, move_direction, implicit_checkpoint_undo) = match edit.kind {
             TailKind::Checkpoint => {
-                let mut change = tail_change(edit, &state);
+                let mut change = tail_change(edit, &state)?;
                 change.apply(&mut state).map_err(operation_error)?;
                 (change, None, false)
             }
             TailKind::Execute => {
-                let change = tail_change(edit, &state);
+                let change = tail_change(edit, &state)?;
                 let execution = history
                     .prepare_execute(&mut state, change.clone())
                     .map_err(history_error)?;
@@ -1689,7 +1705,7 @@ fn replay_save_tail(
             TailKind::Redo => {
                 // Save cleared a frozen Redo branch, but this Redo was accepted
                 // before publication. Preserve its identity as a suffix execution.
-                let change = tail_change(edit, &state);
+                let change = tail_change(edit, &state)?;
                 let execution = history
                     .prepare_execute(&mut state, change.clone())
                     .map_err(history_error)?;

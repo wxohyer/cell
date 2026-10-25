@@ -15,6 +15,7 @@ pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProj
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
+mod entry_origin;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]

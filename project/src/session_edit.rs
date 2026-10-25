@@ -468,6 +468,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         }
+        // Capture ORIGINAL coordinates before session_edit_command may produce
+        // a save-alias Cow with an effective expected publication revision.
+        // This association is not an accepted receipt; no-op/move never binds it.
+        let original_producer = crate::entry_origin::EntryProducer::from_validated_request(
+            self.state.catalog.project_id,
+            &request.command,
+            crate::entry_origin::ProducerKind::SessionCommand,
+            Some(request.expected.into()),
+        );
         let command = match self.session_edit_command(command, request.expected) {
             Ok(command) => command,
             Err(error) => return self.edit_failure(command, error),
@@ -647,7 +656,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
             ProjectCommand::ApplySemanticAction { .. } if prepared.is_none() => {
-                if let Some(change) = incremental {
+                if let Some(mut change) = incremental {
+                    change.change = match change
+                        .change
+                        .with_fresh_entry_producer(original_producer.clone())
+                    {
+                        Ok(change) => change,
+                        Err(error) => return self.edit_failure(command, error),
+                    };
                     let next_epoch = match self.state_epoch.checked_add(1) {
                         Some(epoch) => epoch,
                         None => {
@@ -717,6 +733,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             return self.edit_failure(command, error);
                         }
                     }
+                    let change = match change.with_fresh_entry_producer(original_producer.clone()) {
+                        Ok(change) => change,
+                        Err(error) => return self.edit_failure(command, error),
+                    };
                     let changes = change.forward_changes().to_vec();
                     let mut candidate = self.state.clone();
                     let prepared = match self.history.prepare_execute(&mut candidate, change) {
@@ -1043,6 +1063,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     }
                 };
                 let no_history = matches!(command.command, ProjectCommand::CreateCheckpoint { .. });
+                change = match change.with_fresh_entry_producer(original_producer.clone()) {
+                    Ok(change) => change,
+                    Err(error) => return self.edit_failure(command, error),
+                };
                 let changes = change.forward_changes().to_vec();
                 if import.is_some()
                     && let Err(error) = super::asset_query::bounded_json(

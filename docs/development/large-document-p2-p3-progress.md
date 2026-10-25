@@ -17,8 +17,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 `3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
 八项验证并提交 `b26bed07`；P3.2a 纯字节前缀 reader 已通过源审及同组 Native／Chrome
 十四项验证并提交 `5a194474`；恢复记录对象 IO 已通过真实 Native 文件／Chrome IDB
-同组十项验证并提交 `ba90877c`；真实 ProjectSession 的 entry producer-origin 接缝实现中，
-仍未接入生产 WAL。
+同组十项验证并提交 `ba90877c`；P3.1c 真实 ProjectSession 的 entry producer-origin
+接缝已通过独立源审及 Native／Chrome 验证，仍未接入生产 WAL。
 整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
@@ -35,7 +35,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 - P2：在现有 owning root／effect／lease 合同后演进稳定 ID 持久集合、顺序、删除状态与
   索引，接入结构 delta、可见图切片及有界调度；GUI／CLI／Agent 继续共用 Project Command。
 - P3：共享不可变历史条目与栈根，以 BodyRef／checkpoint／WAL 引用消除跨 epoch seed
-  重复；沿用唯一 ProjectSession、保存 tail、UndoSave、Unknown 与显式迁移内核。
+  重复；沿用唯一 ProjectSession、保存 tail、UndoSave 与 Unknown 契约，项目持久布局
+  按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
 - 按本次用户指定，本对话所有子智能体最高采用 Astra／high，不使用更高推理档位。
@@ -55,7 +56,7 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
 | P3.0 历史根与 codec 合同 | P3.0a／P3.0b-1a 已提交；按最新范围统一新格式，原型 wire 可替换 | 不可变身份、严格新 codec、预算、未知格式拒绝及坏样本；不要求旧 reader 兼容门 |
-| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；生产 entry-origin 接缝实现中，持久 entry/effect 根后续 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；生产 entry-origin 接缝本片交付，持久 entry/effect 根后续 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
 | P3.2 引用 WAL 与连续恢复 | P3.2a 已提交 5a194474；recovery 投影对象 IO 已提交 ba90877c；生产引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
 | P3.3 保存交错与新格式重开 | 尚未实现；旧兼容迁移要求取消 | Preserve／manual save／tail、新格式原子发布与重开、失败恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
@@ -80,8 +81,9 @@ P3.0a 固定纯对象 codec，不接当前 writer／recovery，也不把未来 c
 新 checkpoint／frame 不复制全文或历史 seed。codec 的局部结构校验不证明引用闭包存在、
 领域语义、权限或耐久；这些门随 resolver、历史、WAL 和迁移接线逐项完成。
 
-当前迁移仅支持 v1 到 P1 的 UI capability，并拒绝已升级项目再次迁移。P3 后续必须通过
-现有生命周期内核增加确切 v2 到 v2 能力升级及旧 P1 reader 拒绝，不能只添加能力常量。
+历史实现中的迁移仅支持 v1 到 P1 的 UI capability，并拒绝已升级项目再次迁移。
+原计划要求 P3 增加 v2 到 v2 能力升级和旧 P1 reader 拒绝；该要求现已由 ADR-0035
+取消，保留此处仅用于追溯此前交付。
 
 ## 首批验证记录
 
@@ -546,6 +548,45 @@ Native 使用任务目录、新 backend 挂回同目录；Web 使用 task-owned 
 该层证明实际对象 put／去重／读回，不证明 Head compare-and-swap 发布、语义 effect／
 closure／ledger、WAL writer／RecoverySynced、保存／能力迁移或真实 Unknown／kill／冷开。
 旧生产 CELLRCB1／Preserve rebase 仍存在，P3.3／P3.4 继续保持待验。
+
+## P3.1c 生产条目来源绑定
+
+本片沿真实 ProjectSession 新条目接受、durable commit、Undo／Redo 和 SaveFlight
+保留原 command producer 关联；没有创建第二条历史，也未接新的持久 WAL。
+详情见[历史条目生产来源](../../project/docs/entry-producer-origin.md)。
+
+来源位于 ProjectChangeSet wrapper，与共享 payload Arc 分开；原始 CID、principal、
+expected revision／cursor 在 save-alias 改写前捕获。新条目正式绑定一次，移动不覆盖
+creator，非空显式 Save checkpoint 使用 Save CID，Preserve 不新增叶。保存 tail 的
+进程内重构只继承确切原条目关联；普通恢复记录仍为 unproven，不能凭逻辑 ID 伪造。
+成功 merge 标记为固定大小 MergedUnproven；超预算合并 scratch 被丢弃时，原快照和
+独立条目仍保持来源。该关联是历史元数据，不是 payload 封印、当前权限或成功回执。
+
+独立测试使用实际 Session Command／prepare／apply／accept 与真实接受的 SaveFlight
+尾部，未手工填造 tail，也没有用独立 toy history 代替。r5 Native 十项与真实 Chrome
+同组九项通过；Native 额外 Head gate 在实际委托写入点阻塞并接受后续编辑及 Undo／Redo。
+共享用例覆盖 fresh 多入口、no-op／seqMAX／dry-run／stale／失败、creator 与 move CID
+区分、UndoSave／AutoSave／Redo、save alias 原始基线、checkpoint crossing 和 merge。
+当前恢复与实际 scoped Settings retained 读回验证完整历史 ID 顺序、正文仍 dirty、已保存
+metadata 和 unproven 来源；这些是当前内存接缝事实，不恢复未来旧项目兼容要求。
+
+新增来源接口不单独编码正文；payload Arc、encoder trap／counter 和 recovery 投影核对
+均通过。瞬态 CreateCheckpoint 的私有 creator 只经源码接点、实际回执／状态／叶数量
+联合核对，未增加 getter 或宣称直接运行观察到该字段。
+
+首轮旧测试调用签名未适配导致编译失败；随后新夹具误将 CID 等同 logical ID、未修改
+Settings 却期待持久 Applied，以及测试模块路径拼写错误分别被编译／运行发现。修正
+仅涉及独立测试上下文和夹具，保留来源拒绝、Applied 要求及所有原始失败日志；正式
+Core 六份从首个 SourceReady 起未改变。最终候选八份加保护二十三份按 SHA 冻结。
+
+广覆盖 Native feature lib 为 403 passed／0 failed／1 ignored／8 filtered；明确排除七项
+向旧绝对路径输出的 read-admission 用例和一项旧格式 SIGKILL 专项，避免操作任务目录外
+材料，不称无保留全库通过。受影响 import、生命周期和 save-tail 已在实际执行组内。
+对象传输再次通过实际 Native 文件十项与真实 Chrome IDB 同组十项；IDB 新连接不等于
+浏览器冷开。默认 Native／Wasm lib、feature-on Native all-targets 与 workspace fmt 均通过。
+此片不替代新格式创建／引用 WAL／无保存重开／故障或真实 GUI 验收。预览优化继续暂停。
+任务根的 `p3-entry-origin/source-ready-r5.json`、`source-review-r5.json`、各版原始日志
+与最终 QA／集成报告构成本片证据；Main 使用同一精确源码，不伪称第二次测试执行。
 
 ## 前置证据与限制
 

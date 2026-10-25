@@ -38,6 +38,34 @@ flush 完成前普通打开仍拒绝。显式恢复候选仅可跳过已验证�
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
 
+P3.0a 另登记 8 个 **codec-only / 未接线**固定角色对象：`EntryRecord`、`EffectRecord`、
+`StackNode`、`HistoryRoot`、`AuthorRootSet`、`PublicationContext`、`RootDescriptor` 和
+`WalFrameV2`。其 owner 为 [history_objects.rs](../../project/src/history_objects.rs)，
+真实 wire 使用必填的 `header.role / header.schema_version / header.project`，没有
+`schema_id` 字段；登记的 `cell.project.history.*` 是逻辑 family ID。对象版本为 1，
+只有独立的 WAL frame 为 2；新 codec 不改变现行项目能力列表、迁移、History、保存或恢复路径。
+引用中的 forward/reverse effect、Diff、授权、Catalog/Session/Settings 与 result-index
+角色只作声明，本模块尚未实现这些 payload 的 codec 或 resolver。
+
+机器登记的 `nested_header` 核对实际顶层类型、必填 `header: ObjectHeader`、共享 Header
+的 `u32` 版本与类型化 role 字段，拒绝这些字段通过 Serde default/skip/flatten/rename
+改变 wire；共享 `ObjectHeader` 由所属 family 覆盖，不能再排除为内部 DTO。
+`object!` 的真实类型/角色绑定、role enum 的 snake_case、确切版本常量及版本分派作保守
+词法 presence 核对；注释或字符串不能补足绑定。此检查不证明 Rust 类型/数据流或宏展开语义，
+行为拒绝仍由独立 Native/Chrome 的同组 codec 用例验证。直接版本字段的原有检查保持不变；
+新增 nested wrapper 与内部 BodyRef enum 只在显式登记的 nested-header owner 内增加覆盖。
+ObjectRef、DomainSchema、BodyRef、PublishedBaseline、ClosureAccounting 和
+ValidationProvenance 各自登记非独立信封理由，后四者显式列出实际 nested version 字段。
+
+P3.0a 控制 DTO 的 JSON 上限为 1 MiB；512 MiB 仅为参照现有恢复对象量级的引用声明安全
+上限，不提升正式作者容量，也不证明领域正文或闭包预算。`encode/decode` 在解析或完整
+shape walk 前执行有界编码或 bytes/depth/lexical items/work/string 准入；
+`validate_shape` 本身只作局部 shape 检查，`references` 是每个 Vec 的 fanout 上限。
+对象存在性、完整来源/授权、栈闭包和计费重算仍由后续 resolver 负责，不能把小 ref 当作
+小闭包。WAL 仅提供 `CELLWAL2` 单完整帧的 LE 长度与 CRC 校验，不代表连续前缀恢复或耐久。
+实际 Serde inventory 只有 `encode/to_writer`、`decode/from_slice`、
+`decode_wal_frame/from_slice`；`encode_wal_frame` 复用 `encode`，无直接 Serde 调用。
+
 C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
 规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner
 与指定 `producer_function` 由 AST 核对真实 dict 的确切整数版本字面量；不扫描发现其它 Python

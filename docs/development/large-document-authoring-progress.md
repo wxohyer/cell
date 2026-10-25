@@ -1,6 +1,9 @@
 # 大文档作者与存储重构实施记录
 
-状态：P0 已提交 `ee81cc35`；P1 正在实施，当前进度见 [P1 实施记录](large-document-p1-progress.md)。以下保留 P0 的交付与观测范围。
+状态：P0 已提交 `ee81cc35`；P1 已完成本阶段验收，见 [P1 实施记录](large-document-p1-progress.md)。
+2026-10-25 起继续已批准的 [P2／P3 实施](large-document-p2-p3-progress.md)：P3.0a 未接线
+codec 子阶段已完成验证，P2.1a 继续真实 App 验收；整个 P2／P3 尚未完成。
+以下保留 P0 的历史交付与观测范围。
 日期：2026-10-23。实施基线 `e2bb9cbd`，分支 `codex/large-document-p0`。
 
 用户已批准 [P0–P6 计划](large-document-authoring-implementation-plan.md)，先完成 P0。

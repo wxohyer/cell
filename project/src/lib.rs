@@ -21,6 +21,8 @@ mod explorer_projection;
 mod external;
 mod external_plan;
 mod history;
+/// Unwired P3.0a immutable history codecs; not a supported persistence path.
+pub mod history_objects;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionEdit;
 #[cfg(feature = "memory-first-authoring")]

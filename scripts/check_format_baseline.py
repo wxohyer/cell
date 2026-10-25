@@ -22,14 +22,22 @@ VERSION_FIELD = re.compile(r'\b(?:schema_version|schema|format_version|version|p
 
 P1_ENVELOPES = {"cell-project", "cell.project_head"}
 P1_CAPABILITY = "cell.project.ui-author-delta.v1"
+P3_WAL_FAMILY = "cell.project.history.wal_frame"
+P3_CODEC_OWNER = "project/src/history_objects.rs"
 
 
 def registry_version_policy(row):
-    """Keep creation default v1; only two project envelopes accept both versions."""
+    """Keep creation default v1; independent exact families retain their own version."""
     version = row.get('schema_version')
-    expected = 2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal'} else 1
+    expected = 2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal', P3_WAL_FAMILY} else 1
     if type(version) is not int or version != expected:
         return False
+    if row['schema_id'] == P3_WAL_FAMILY:
+        if (row.get('owner') != P3_CODEC_OWNER or row.get('type') != 'WalFrameV2'
+                or row.get('version_constant') != 'WAL_SCHEMA_VERSION'
+                or row.get('constant_source') != P3_CODEC_OWNER
+                or row.get('wire_role') != 'wal_frame' or not row.get('nested_header')):
+            return False
     if row['schema_id'] in P1_ENVELOPES:
         return (row.get('supported_versions') == [1, 2]
                 and all(type(v) is int for v in row.get('supported_versions', []))
@@ -353,6 +361,172 @@ def current_structs(path: Path):
     return versioned_structs(path.read_text())
 
 
+def all_production_types(source):
+    """Named production struct/enum declarations, including unversioned wrappers.
+
+    This complements (and does not replace) the existing direct-header inventory.
+    Token delimiter pairs avoid stopping at a variant/field's inner braces.
+    """
+    source = production_rust_source(source)
+    tokens = _rust_tokens(source)
+    groups = _rust_groups(tokens)
+    found = {}
+    for at, token in enumerate(tokens):
+        if token[0] != 'identifier' or token[1] not in ('struct', 'enum'):
+            continue
+        if at + 1 >= len(tokens) or tokens[at + 1][0] != 'identifier':
+            continue  # e.g. a macro metavariable, not a concrete declaration
+        name = tokens[at + 1][1]
+        body_at = at + 2
+        while body_at < len(tokens):
+            value = tokens[body_at][1]
+            if value == '<':
+                body_at = _rust_angle_end(tokens, body_at, groups) + 1
+            elif value == '{':
+                break
+            elif value in ('(', ';', '='):
+                body_at = len(tokens)  # tuple/unit declaration, not a header
+            else:
+                body_at += 1
+        if body_at >= len(tokens):
+            continue
+        first = at
+        before = at - 1
+        if before >= 0 and tokens[before][1] == ')':
+            before = groups[before] - 1  # restricted pub visibility
+        if before >= 0 and tokens[before][1] == 'pub':
+            first = before
+            before -= 1
+        while before >= 0 and tokens[before][1] == ']':
+            opening = groups[before]
+            if opening == 0 or tokens[opening - 1][1] != '#':
+                break
+            first = opening - 1
+            before = first - 1
+        record = dict(kind=token[1], body=source[tokens[body_at][3]:tokens[groups[body_at]][2]],
+                      attributes=source[tokens[first][2]:token[2]])
+        # Duplicate concrete names need manual disambiguation; never silently
+        # choose one for this narrow nested-header declaration check.
+        if name in found:
+            found[name] = None
+        else:
+            found[name] = record
+    return found
+
+
+def _syntax_words(source):
+    """Comments/literals cannot fabricate macro/role binding presence."""
+    words = ' '.join(value if kind != 'literal' else '__literal__'
+                     for kind, value, _, _ in _rust_tokens(production_rust_source(source)))
+    return words.replace(': :', '::').replace('- >', '->').replace('= >', '=>')
+
+
+def exact_serde_attribute(attributes, name, literal):
+    """One actual attribute with an exact string literal; comments/strings cannot substitute."""
+    tokens = _rust_tokens(attributes)
+    groups = _rust_groups(tokens)
+    matches = []
+    at = 0
+    while at + 1 < len(tokens):
+        if tokens[at][1] == '#' and tokens[at + 1][1] == '[':
+            end = groups[at + 1]
+            content = tokens[at + 2:end]
+            if content and content[0][1] == 'serde' and any(
+                    token[0] == 'identifier' and token[1] == name for token in content):
+                matches.append(content)
+            at = end + 1
+        else:
+            at += 1
+    expected = ['serde', '(', name, '=', json.dumps(literal), ')']
+    return (len(matches) == 1 and [token[1] for token in matches[0]] == expected
+            and matches[0][4][0] == 'literal')
+
+
+def nested_header_errors(source, row):
+    """Conservative declaration presence checks, not Rust type/data-flow proof."""
+    errors = []
+    def require(condition, message):
+        if not condition: errors.append(message)
+    nested = row.get('nested_header')
+    fields = {'field', 'type', 'version_field', 'role_field', 'role_type', 'role_variant', 'binding_macro'}
+    if not isinstance(nested, dict) or set(nested) != fields or not all(
+            isinstance(v, str) and re.fullmatch(r'[A-Za-z_]\w*', v) for v in nested.values()):
+        return ['invalid nested_header declaration']
+    require(isinstance(row.get('type'), str) and bool(row.get('type')), 'nested envelope requires actual top-level type')
+    require(row.get('identity_mode') == 'fixed_role' and row.get('identity_field') is None,
+            'nested role family must use fixed_role without a fabricated wire identity')
+    require(row.get('version_field') == nested['field'] + '.' + nested['version_field'], 'nested version path drift')
+    types = all_production_types(source)
+    top = types.get(row.get('type'))
+    header = types.get(nested['type'])
+    role = types.get(nested['role_type'])
+    def mandatory(record, name, wire_type):
+        if record is None or record['kind'] != 'struct':
+            return False
+        forbidden = r'\b(?:default|skip|skip_deserializing|flatten|rename|rename_all|alias)\b'
+        if re.search(r'#\[\s*serde\([^]]*' + forbidden, record['attributes']):
+            return False
+        # Inspect an actual field token, not a comment/string containing its name.
+        tokens = _rust_tokens(record['body'])
+        groups = _rust_groups(tokens)
+        at = 0
+        while at < len(tokens):
+            attrs = []
+            while at + 1 < len(tokens) and tokens[at][1] == '#' and tokens[at + 1][1] == '[':
+                end = groups[at + 1]
+                attrs.extend(tokens[at:end + 1])
+                at = end + 1
+            if at < len(tokens) and tokens[at][1] == 'pub':
+                at += 1
+                if at < len(tokens) and tokens[at][1] == '(':
+                    at = groups[at] + 1
+            if at + 2 < len(tokens) and tokens[at][0] == 'identifier' and tokens[at + 1][1] == ':':
+                if tokens[at][1] == name:
+                    attr_words = ' '.join(t[1] for t in attrs)
+                    return (tokens[at + 2][1] == wire_type
+                            and tokens[at + 2][0] == 'identifier'
+                            and (at + 3 == len(tokens) or tokens[at + 3][1] == ',')
+                            and re.search(forbidden, attr_words) is None)
+            # Skip the rest of this field, with attributes/type groups intact.
+            while at < len(tokens) and tokens[at][1] != ',':
+                if tokens[at][1] in ('(', '[', '{'):
+                    at = groups[at] + 1
+                else:
+                    at += 1
+            at += 1
+        return False
+    require(mandatory(top, nested['field'], nested['type']), 'missing mandatory top-level nested header/type or Serde default/skip')
+    require(mandatory(header, nested['version_field'], 'u32'), 'nested version must be mandatory u32 without Serde default/skip')
+    require(mandatory(header, nested['role_field'], nested['role_type']), 'nested role must be mandatory typed role without Serde default/skip')
+    variant = nested['role_variant']
+    wire_role = re.sub(r'(?<!^)(?=[A-Z])', '_', variant).lower()
+    require(row.get('wire_role') == wire_role, 'nested wire role spelling drift')
+    require(role is not None and role['kind'] == 'enum'
+            and re.search(r'\b' + re.escape(variant) + r'\s*,', _syntax_words(role['body'])) is not None
+            and exact_serde_attribute(role['attributes'], 'rename_all', 'snake_case')
+            and re.search(r'\bserde\s*\([^)]*\b(?:rename|rename_all|alias)\b', role['body']) is None,
+            'nested typed role enum/variant/snake_case mapping missing')
+    words = _syntax_words(source)
+    binding = (r'\b' + re.escape(nested['binding_macro']) + r'\s*!\s*\(\s*'
+               + re.escape(str(row.get('type'))) + r'\s*,\s*' + re.escape(variant) + r'\s*,')
+    require(len(re.findall(binding, words)) == 1, 'missing or duplicate exact top-level role macro binding')
+    # The actual macro must bind the trait role and validate that role. This is
+    # deliberately presence-only; the independent codec cases prove behavior.
+    macro = re.escape(nested['binding_macro'])
+    require(re.search(r'\bmacro_rules\s*!\s*' + macro + r'\b', words) is not None
+            and re.search(r'const\s+ROLE\s*:\s*' + re.escape(nested['role_type'])
+                          + r'\s*=\s*' + re.escape(nested['role_type']) + r'\s*::\s*\$\s*role\s*;', words) is not None
+            and re.search(r'self\s*\.\s*' + re.escape(nested['field'])
+                          + r'\s*\.\s*validate\s*\(\s*Self\s*::\s*ROLE\s*\)', words) is not None,
+            'nested role trait/validation macro presence missing')
+    if row.get('owner') == P3_CODEC_OWNER:
+        require(re.search(r'pub\s+const\s+fn\s+schema_version\s*\(\s*self\s*\)\s*->\s*u32\s*\{\s*match\s+self\s*\{\s*Self\s*::\s*WalFrame\s*=>\s*WAL_SCHEMA_VERSION\s*,\s*_\s*=>\s*OBJECT_SCHEMA_VERSION\s*,?\s*\}', words) is not None,
+                'P3 role version dispatch drift')
+        require(row.get('version_constant') == ('WAL_SCHEMA_VERSION' if variant == 'WalFrame' else 'OBJECT_SCHEMA_VERSION'),
+                'P3 role version constant drift')
+    return errors
+
+
 def explicit_wire_field(body, name, wire_type):
     type_pattern = r"&\s*(?:'[A-Za-z_]\w*\s+)?str" if wire_type == '&str' else re.escape(wire_type)
     field = re.search(
@@ -467,6 +641,13 @@ def check(root=ROOT, registry_path=REGISTRY):
         except ValueError as error:
             errors.append(f'Rust header scan failed: {path.relative_to(root)}: {error}')
             return {}
+    @lru_cache(maxsize=None)
+    def all_types(path):
+        try:
+            return all_production_types(path.read_text())
+        except ValueError as error:
+            errors.append(f'Rust nested type scan failed: {path.relative_to(root)}: {error}')
+            return {}
     require(registry.get('schema_id') == 'cell.format_registry' and registry.get('schema_version') == 1, 'registry identity/version drift')
     formats = registry['formats']
     ids = [row['schema_id'] for row in formats]
@@ -485,7 +666,16 @@ def check(root=ROOT, registry_path=REGISTRY):
         version = row['schema_version']
         require(registry_version_policy(row), f'{key}: invalid strict registry version/capability policy')
         typ = row.get('type')
-        if typ:
+        if row.get('nested_header') is not None:
+            for message in nested_header_errors(source, row):
+                require(False, f'{key}: {message}')
+            nested = row.get('nested_header')
+            if isinstance(nested, dict):
+                if all_types(path).get(typ) is not None:
+                    covered.add((row['owner'], typ))
+                if all_types(path).get(nested.get('type')) is not None:
+                    covered.add((row['owner'], nested['type']))
+        elif typ:
             body = headers(path).get(typ)
             require(body is not None, f'{key}: missing version-bearing type {typ}')
             if body is not None:
@@ -541,10 +731,23 @@ def check(root=ROOT, registry_path=REGISTRY):
                     require(explicit_wire_field(body, row['identity_field'], identity_type), f'{key}: related codec identity must be explicit {identity_type}: {related}')
                 covered.add((related['owner'], related['type']))
         for codec in row.get('codec_sources', []): require((root/codec).is_file(), f'{key}: missing codec {codec}')
-    exclusions={(v['owner'],v['type']):v['reason'] for v in registry.get('non_envelope_version_types', [])}
+    exclusion_rows = registry.get('non_envelope_version_types', [])
+    exclusions={(v['owner'],v['type']):v['reason'] for v in exclusion_rows}
+    require(len(exclusions) == len(exclusion_rows), 'duplicate non-envelope review')
+    for item in exclusion_rows:
+        if 'version_fields' in item:
+            record = all_types(root / item['owner']).get(item['type'])
+            fields = item['version_fields']
+            require(isinstance(fields, list) and bool(fields) and len(fields) == len(set(fields))
+                    and all(isinstance(field, str) and re.fullmatch(r'[A-Za-z_]\w*', field) for field in fields),
+                    f'invalid explicit nested DTO version fields: {item["owner"]}::{item["type"]}')
+            require(record is not None and all(explicit_wire_field(record['body'], field, 'u32') for field in fields),
+                    f'stale explicit nested DTO version fields: {item["owner"]}::{item["type"]}')
     for (owner,typ),reason in exclusions.items():
         require(bool(reason.strip()), f'unexplained non-envelope version type: {owner}::{typ}')
-        require(typ in headers(root/owner), f'stale non-envelope review: {owner}::{typ}')
+        explicit = any(item['owner'] == owner and item['type'] == typ and 'version_fields' in item for item in exclusion_rows)
+        require(typ in headers(root/owner) or (explicit and all_types(root/owner).get(typ) is not None),
+                f'stale non-envelope review: {owner}::{typ}')
         require((owner,typ) not in covered, f'envelope cannot also be excluded as internal DTO: {owner}::{typ}')
     audit={(v['owner'],v['format']) for v in registry.get('codec_entrypoint_audit', [])}
     for row in formats: require((row['owner'],row['schema_id']) in audit, f'missing serialization-boundary review: {row["schema_id"]}')
@@ -568,6 +771,22 @@ def check(root=ROOT, registry_path=REGISTRY):
         for typ in headers(path):
             require((rel,typ) in covered or (rel,typ) in exclusions,
                     f'unregistered versioned header/possible envelope: {rel}::{typ}')
+        nested_header_types = {row['nested_header']['type'] for row in formats
+                               if row['owner'] == rel and isinstance(row.get('nested_header'), dict)
+                               and isinstance(row['nested_header'].get('type'), str)}
+        # Only explicit nested-header owners receive this additional inventory;
+        # existing direct envelopes and other Rust enums retain their old scope.
+        if nested_header_types:
+            for typ, record in all_types(path).items():
+                if record is None:
+                    continue
+                nested_candidate = record['kind'] == 'struct' and any(
+                    re.search(r'\bheader\s*:[^,;]*\b' + re.escape(header) + r'\b', record['body'])
+                    for header in nested_header_types)
+                internal_version = re.search(r'\b(?:[A-Za-z_]\w*_version|version)\s*:\s*u32\b', record['body'])
+                if nested_candidate or internal_version:
+                    require((rel,typ) in covered or (rel,typ) in exclusions,
+                            f'unregistered nested header/enum version DTO: {rel}::{typ}')
     reviewed={(v['owner'],v['function'],v['serde_call']):v['count'] for v in registry.get('serialization_boundary_audit',[])}
     require(len(reviewed) == len(registry.get('serialization_boundary_audit',[])), 'duplicate serialization-boundary review')
     observed={}
@@ -612,7 +831,15 @@ def negative_checks():
            ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs'])),
            ('unregistered versioned header',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.blueprint_breakpoints'])),
            ('unreviewed internal versioned DTO',lambda d:d['non_envelope_version_types'].pop()),
-           ('duplicate serialization review',lambda d:d['serialization_boundary_audit'].append(dict(d['serialization_boundary_audit'][0])))]
+           ('duplicate serialization review',lambda d:d['serialization_boundary_audit'].append(dict(d['serialization_boundary_audit'][0]))),
+           ('missing nested family',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.project.history.entry'])),
+           ('missing actual nested type',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project.history.entry').update(type=None)),
+           ('wrong nested wire role',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project.history.entry').update(wire_role='effect')),
+           ('nested WAL version drift',lambda d:next(v for v in d['formats'] if v['schema_id']==P3_WAL_FAMILY).update(schema_version=1)),
+           ('nested WAL fake constant',lambda d:next(v for v in d['formats'] if v['schema_id']==P3_WAL_FAMILY).update(version_constant='OBJECT_SCHEMA_VERSION')),
+           ('missing nested serializer audit',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if not (v['owner']==P3_CODEC_OWNER and v['function']=='encode')])),
+           ('unreviewed nested BodyRef DTO',lambda d:d.update(non_envelope_version_types=[v for v in d['non_envelope_version_types'] if not (v['owner']==P3_CODEC_OWNER and v['type']=='BodyRef')])),
+           ('shared header cannot be excluded',lambda d:d['non_envelope_version_types'].append(dict(owner=P3_CODEC_OWNER,type='ObjectHeader',reason='invalid duplicate exclusion')))]
     for label,mutate in cases:
         changed=json.loads(json.dumps(current));mutate(changed)
         with tempfile.TemporaryDirectory() as directory:
@@ -713,6 +940,84 @@ def header_inventory_self_test():
             raise AssertionError(f'explicit schema field check failed: {body}')
     print(f'Header inventory checks passed: {len(cases)} envelope/DTO/production cases and {len(fields)} explicit-field cases.')
 
+def nested_header_self_test():
+    source = r'''#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryRecord { pub header: ObjectHeader, pub payload: Vec<u8> }
+#[serde(deny_unknown_fields)]
+pub struct ObjectHeader { pub role: ObjectRole, pub schema_version: u32, pub project: ProjectId }
+#[serde(rename_all = "snake_case")]
+pub enum ObjectRole { Entry, WalFrame, }
+impl ObjectRole {
+    pub const fn schema_version(self) -> u32 {
+        match self { Self::WalFrame => WAL_SCHEMA_VERSION, _ => OBJECT_SCHEMA_VERSION, }
+    }
+}
+macro_rules! object {
+    ($type:ident, $role:ident) => {
+        impl HistoryObject for $type {
+            const ROLE: ObjectRole = ObjectRole::$role;
+            fn validate_shape(&self) { self.header.validate(Self::ROLE); }
+        }
+    };
+}
+object!(EntryRecord, Entry, this, limits, { Ok(()) });
+'''
+    row = dict(schema_id='cell.project.history.entry', schema_version=1, owner=P3_CODEC_OWNER,
+               type='EntryRecord', version_field='header.schema_version', identity_field=None,
+               identity_mode='fixed_role', wire_role='entry', version_constant='OBJECT_SCHEMA_VERSION',
+               nested_header=dict(field='header', type='ObjectHeader', version_field='schema_version',
+                                  role_field='role', role_type='ObjectRole', role_variant='Entry', binding_macro='object'))
+    assert not nested_header_errors(source, row)
+    cases = [
+        ('missing top type', source.replace('struct EntryRecord', 'struct MissingEntry')),
+        ('missing nested header field', source.replace('pub header: ObjectHeader,', '')),
+        ('wrong nested header type', source.replace('pub header: ObjectHeader,', 'pub header: OtherHeader,')),
+        ('optional nested header', source.replace('pub header: ObjectHeader,', 'pub header: Option<ObjectHeader>,')),
+        ('missing nested header type', source.replace('struct ObjectHeader', 'struct MissingHeader')),
+        ('top field default', source.replace('pub header:', '#[serde(default)] pub header:')),
+        ('top container default', source.replace('pub struct EntryRecord', '#[serde(default)] pub struct EntryRecord')),
+        ('top field skip', source.replace('pub header:', '#[serde(skip)] pub header:')),
+        ('top field flatten', source.replace('pub header:', '#[serde(flatten)] pub header:')),
+        ('top field rename', source.replace('pub header:', '#[serde(rename="other")] pub header:')),
+        ('nested missing version', source.replace('pub schema_version: u32,', '')),
+        ('nested wrong version type', source.replace('pub schema_version: u32,', 'pub schema_version: u64,')),
+        ('nested default version', source.replace('pub schema_version:', '#[serde(default)] pub schema_version:')),
+        ('nested renamed version', source.replace('pub schema_version:', '#[serde(rename="schema")] pub schema_version:')),
+        ('nested skipped version', source.replace('pub schema_version:', '#[serde(skip_deserializing)] pub schema_version:')),
+        ('nested missing role', source.replace('pub role: ObjectRole,', '')),
+        ('nested wrong role type', source.replace('pub role: ObjectRole,', 'pub role: String,')),
+        ('nested default role', source.replace('pub role:', '#[serde(default)] pub role:')),
+        ('nested flattened role', source.replace('pub role:', '#[serde(flatten)] pub role:')),
+        ('nested renamed role', source.replace('pub role:', '#[serde(rename="kind")] pub role:')),
+        ('role enum mapping drift', source.replace('rename_all = "snake_case"', 'rename_all = "camelCase"')),
+        ('comment cannot replace role mapping attribute', source.replace('#[serde(rename_all = "snake_case")]', '// #[serde(rename_all = "snake_case")]')),
+        ('comment cannot override actual role mapping', source.replace('#[serde(rename_all = "snake_case")]', '#[serde(rename_all = "UPPERCASE")]\n// #[serde(rename_all = "snake_case")]')),
+        ('role variant rename', source.replace('enum ObjectRole { Entry,', 'enum ObjectRole { #[serde(rename="other")] Entry,')),
+        ('comment cannot declare variant', source.replace('enum ObjectRole { Entry,', 'enum ObjectRole { /* Entry, */')),
+        ('wrong role binding', source.replace('object!(EntryRecord, Entry,', 'object!(EntryRecord, WalFrame,')),
+        ('comment cannot bind role', source.replace('object!(EntryRecord, Entry, this, limits, { Ok(()) });', '// object!(EntryRecord, Entry, this, limits, { Ok(()) });')),
+        ('literal cannot bind role', source.replace('object!(EntryRecord, Entry, this, limits, { Ok(()) });', 'const FAKE: &str = "object!(EntryRecord, Entry, this, limits, { Ok(()) });";')),
+        ('role trait binding missing', source.replace('const ROLE: ObjectRole = ObjectRole::$role;', 'const OTHER: ObjectRole = ObjectRole::$role;')),
+        ('role validation missing', source.replace('self.header.validate(Self::ROLE)', 'self.header.validate(Other::ROLE)')),
+        ('role version dispatch drift', source.replace('WalFrame => WAL_SCHEMA_VERSION', 'WalFrame => OBJECT_SCHEMA_VERSION')),
+    ]
+    for label, candidate in cases:
+        if not nested_header_errors(candidate, row):
+            raise AssertionError(f'nested-header source mutation accepted: {label}')
+    for mutate in [lambda d:d.update(type=None), lambda d:d.update(identity_field='schema_id'),
+                   lambda d:d.update(version_field='schema_version'), lambda d:d.update(wire_role='other'),
+                   lambda d:d['nested_header'].update(role_variant='Missing')]:
+        candidate = json.loads(json.dumps(row)); mutate(candidate)
+        assert nested_header_errors(source, candidate)
+    all_types = all_production_types(source + '\n#[cfg(test)] struct Fixture { header: ObjectHeader }')
+    assert all_types['EntryRecord']['kind'] == 'struct' and all_types['ObjectRole']['kind'] == 'enum'
+    assert 'Fixture' not in all_types
+    # The original direct-header discovery remains independent and unchanged.
+    assert 'ObjectHeader' in versioned_structs(source) and 'EntryRecord' not in versioned_structs(source)
+    print(f'Nested header checks passed: {len(cases)} source mutations, 5 registry shape cases and production/direct-inventory assertions.')
+
+
 def python_producer_self_test():
     cases = [
         ('single quotes', "def publish_install():\n    manifest = {'schema_version': 1}\n", True),
@@ -787,6 +1092,7 @@ def main():
     if args.self_test:
         source_filter_self_test()
         header_inventory_self_test()
+        nested_header_self_test()
         python_producer_self_test()
         negative_checks()
     print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; schema identity, current version and automation inventory agree.')

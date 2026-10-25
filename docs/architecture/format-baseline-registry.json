@@ -1684,6 +1684,214 @@
         "scripts/read_scale_benchmark.py"
       ],
       "decode_policy": "QA-only actual Python dict keyword producer with exact identity constant and integer version literal; plan lists controlled isolated experiment configs, summary aggregates original reports. No author/session format, publication authority or capacity claim; no new author storage writes."
+    },
+    {
+      "schema_id": "cell.project.history.entry",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "EntryRecord",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "entry",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "Entry",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.effect",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "EffectRecord",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "effect",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "Effect",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.stack_node",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "StackNode",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "stack_node",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "StackNode",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.history_root",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "HistoryRoot",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "history_root",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "HistoryRoot",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.author_root_set",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "AuthorRootSet",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "author_root_set",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "AuthorRootSet",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.publication_context",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "PublicationContext",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "publication_context",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "PublicationContext",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.root_descriptor",
+      "schema_version": 1,
+      "owner": "project/src/history_objects.rs",
+      "type": "RootDescriptor",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "root_descriptor",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "RootDescriptor",
+        "binding_macro": "object"
+      },
+      "version_constant": "OBJECT_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.wal_frame",
+      "schema_version": 2,
+      "owner": "project/src/history_objects.rs",
+      "type": "WalFrameV2",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "wal_frame",
+      "nested_header": {
+        "field": "header",
+        "type": "ObjectHeader",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "ObjectRole",
+        "role_variant": "WalFrame",
+        "binding_macro": "object"
+      },
+      "version_constant": "WAL_SCHEMA_VERSION",
+      "constant_source": "project/src/history_objects.rs",
+      "codec_sources": [
+        "project/src/history_objects.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1787,6 +1995,49 @@
       "owner": "editor/ui/src/owning_working.rs",
       "type": "PlotSafeBlueprintEffect",
       "reason": "Nested strict discriminator cell.ui.plot-safe-blueprint-effect.v1 wraps a scalar embedded Blueprint delta, carries exact asset/target pair, and is persisted only under cell.project.ui-author-delta.v1. No independent schema_version field or standalone document; owning decoder rejects unknown fields and mismatched inner owner/target."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "ObjectRef",
+      "reason": "Nested immutable object reference declaration with role/schema/project/SHA/length, not an independently decoded envelope or validated closure."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "DomainSchema",
+      "reason": "Nested owning domain codec/version declaration, not a standalone codec or authority to accept domain bytes."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "BodyRef",
+      "reason": "Nested closed legacy_blob-only body reference enum. Version describes the reference contract, not the referenced complete legacy body schema or a standalone object.",
+      "version_fields": [
+        "schema_version"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "PublishedBaseline",
+      "reason": "Nested exact legacy published Head source identity. Version belongs to the existing Head codec; no P3 object header or independent payload codec.",
+      "version_fields": [
+        "head_schema_version"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "ClosureAccounting",
+      "reason": "Nested untrusted per-retention-account declaration. Policy version and arithmetic shape do not grant quota credit; resolver must recompute complete logical closure.",
+      "version_fields": [
+        "policy_version"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "type": "ValidationProvenance",
+      "reason": "Nested untrusted schema/validator/policy/dependency provenance declaration; not a trusted stamp or standalone persistence envelope.",
+      "version_fields": [
+        "validator_version",
+        "policy_version"
+      ]
     }
   ],
   "codec_entrypoint_audit": [
@@ -2395,6 +2646,46 @@
       "owner": "perf/src/allocation/diagnostics.rs",
       "format": "cell.qa.read-scale.report",
       "policy": "Nested opt-in allocation diagnostic Serialize DTOs, no version header or independent format family. Existing Report carries optional provenance, numeric phase snapshots and bounded real-stack details; no mode fields added to Config; Native environment/Web query choose diagnostics. No author authority or query semantics change. No free serde_json entrypoint in this owner."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.entry",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.effect",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.stack_node",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.history_root",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.author_root_set",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.publication_context",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.root_descriptor",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "format": "cell.project.history.wal_frame",
+      "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
     }
   ],
   "serialization_boundary_audit": [
@@ -6857,6 +7148,50 @@
       "review": "Feature-gated read-scale QA uses bounded validated experiment configuration or serializes the completed diagnostic report outside sample windows; existing Provider/Session owns all author writes; no new author format.",
       "families": [
         "cell.qa.read-scale.report"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Actual P3.0a pure codec boundary only: bounded logical control DTO JSON and exact byte identity/local shape. encode_wal_frame calls encode and has no direct Serde call; framing CRC/magic/length are checked by decode_wal_frame. No storage, history/save/recovery activation, payload resolver, authorization or capacity extension.",
+      "families": [
+        "cell.project.history.entry",
+        "cell.project.history.effect",
+        "cell.project.history.stack_node",
+        "cell.project.history.history_root",
+        "cell.project.history.author_root_set",
+        "cell.project.history.publication_context",
+        "cell.project.history.root_descriptor",
+        "cell.project.history.wal_frame"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Actual P3.0a pure codec boundary only: bounded logical control DTO JSON and exact byte identity/local shape. encode_wal_frame calls encode and has no direct Serde call; framing CRC/magic/length are checked by decode_wal_frame. No storage, history/save/recovery activation, payload resolver, authorization or capacity extension.",
+      "families": [
+        "cell.project.history.entry",
+        "cell.project.history.effect",
+        "cell.project.history.stack_node",
+        "cell.project.history.history_root",
+        "cell.project.history.author_root_set",
+        "cell.project.history.publication_context",
+        "cell.project.history.root_descriptor",
+        "cell.project.history.wal_frame"
+      ]
+    },
+    {
+      "owner": "project/src/history_objects.rs",
+      "function": "decode_wal_frame",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Actual P3.0a pure codec boundary only: bounded logical control DTO JSON and exact byte identity/local shape. encode_wal_frame calls encode and has no direct Serde call; framing CRC/magic/length are checked by decode_wal_frame. No storage, history/save/recovery activation, payload resolver, authorization or capacity extension.",
+      "families": [
+        "cell.project.history.wal_frame"
       ]
     }
   ]

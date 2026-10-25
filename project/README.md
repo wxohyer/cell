@@ -7,6 +7,10 @@ P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只�
 执行；普通作者接受不隐式迁移。新 UI delta 只在已升级项目中进入历史/恢复，未升级项目保留
 登记的完整正文兼容路径。实施与独立验收状态仍以[阶段记录](../docs/development/large-document-authoring-progress.md)为准。
 
+P3.0a 的 [历史对象与单帧 WAL codec](docs/history-objects-codec.md) 提供严格、受预算的
+纯对象合同和 exact-byte 身份校验。该模块尚未接入生产历史／保存／恢复，也未开放新的
+history/WAL capability；codec 测试不代表项目已具备 P3 运行支持。
+
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。

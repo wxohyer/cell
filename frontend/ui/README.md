@@ -322,3 +322,10 @@ MathFormula 的相应文字；Plot 参数复用注册工厂的纯配置解析。
 作者 Plot 预览只持 Widget 配置、曲线展示与声明来源选择目录，不缓存或求值 Blueprint 函数正文；
 字面量修改可以复用这个声明目录。实际运行通过共享 author-input freezer 从当前 Project 来源
 重新准备和编译，不读取这里的 attachment 展示缓存；已经冻结的运行保持其原运行来源。
+
+## Inspector 精确失效的实施约束
+
+后续属性投影遵守[行级失效契约](../../docs/architecture/editor-projection-invalidation.md)：
+普通单属性确认只处理该行及实际依赖行；已显示最终接受值时只确认回执，保留焦点／光标／
+IME，不按全局 revision 重查或可变访问全部行。字段结构与选择改变才局部 reconcile。
+该契约已完成只读源码审计，仍待实现和 Native／Web 验收，不改变暂停中的 PreviewDocumentSync。

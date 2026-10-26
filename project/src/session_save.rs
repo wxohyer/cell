@@ -56,7 +56,7 @@ struct SaveAlias {
 fn save_aliases() -> &'static Mutex<BTreeMap<ProjectEditSessionId, VecDeque<SaveAlias>>> {
     SAVE_ALIASES.get_or_init(Default::default)
 }
-fn record_save_alias(
+pub(super) fn record_save_alias(
     project: db::ProjectId,
     before: ProjectRevision,
     after: ProjectRevision,
@@ -154,14 +154,16 @@ struct FrozenAuthor {
 /// Reusing the *same* request after an uncertain result reconciles, never republishes.
 pub struct FrozenSessionSave {
     author: Option<FrozenAuthor>,
-    flight: Arc<Mutex<SaveFlight>>,
+    flight: Option<Arc<Mutex<SaveFlight>>>,
+    reference: Option<super::reference_save::FrozenReferenceSave>,
     finished: bool,
     reviewed_ready: bool,
 }
 
 /// Publication outcome rooted independently of the live Session until installation.
 pub struct CompletedSessionSave {
-    flight: Arc<Mutex<SaveFlight>>,
+    flight: Option<Arc<Mutex<SaveFlight>>>,
+    reference: Option<super::reference_save::CompletedReferenceSave>,
 }
 
 struct PreparedSessionSave {
@@ -182,8 +184,11 @@ struct PreparedSessionSave {
 
 impl Drop for FrozenSessionSave {
     fn drop(&mut self) {
+        if self.reference.is_some() {
+            return;
+        }
         if !self.finished {
-            let mut flight = self.flight.lock().expect("save flight lock");
+            let mut flight = self.legacy_flight().lock().expect("save flight lock");
             if flight.phase == SavePhase::Preparing {
                 flight.outcome = Some(Err(ProjectCommandError::new(
                     ProjectErrorCode::Cancelled,
@@ -198,9 +203,28 @@ impl Drop for FrozenSessionSave {
 }
 
 impl FrozenSessionSave {
+    fn legacy_flight(&self) -> &Arc<Mutex<SaveFlight>> {
+        self.flight.as_ref().expect("legacy-only save helper")
+    }
+    pub(super) fn for_reference(value: super::reference_save::FrozenReferenceSave) -> Self {
+        Self {
+            author: None,
+            flight: None,
+            reference: Some(value),
+            finished: false,
+            reviewed_ready: false,
+        }
+    }
     pub async fn publish<S: AsyncStorage>(mut self, storage: &S) -> CompletedSessionSave {
+        if let Some(reference) = self.reference.take() {
+            self.finished = true;
+            return CompletedSessionSave {
+                flight: None,
+                reference: Some(reference.publish(storage).await),
+            };
+        }
         let (request, cursor) = {
-            let flight = self.flight.lock().expect("save flight lock");
+            let flight = self.legacy_flight().lock().expect("save flight lock");
             (flight.request.clone(), flight.cursor)
         };
         let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
@@ -209,7 +233,7 @@ impl FrozenSessionSave {
         );
         if self.reviewed_ready {
             let prepared = self
-                .flight
+                .legacy_flight()
                 .lock()
                 .expect("save flight lock")
                 .prepared
@@ -219,6 +243,7 @@ impl FrozenSessionSave {
                 .await;
         } else if let Some(author) = self.author.take() {
             let snapshot = ProjectResourceSession {
+                reference: None,
                 storage: crate::staging::BorrowedStorage(storage),
                 ids: author.ids,
                 state: author.state,
@@ -259,7 +284,7 @@ impl FrozenSessionSave {
                 Ok(prepared) => {
                     let prepared = Arc::new(prepared);
                     {
-                        let mut flight = self.flight.lock().expect("save flight lock");
+                        let mut flight = self.legacy_flight().lock().expect("save flight lock");
                         flight.prepared = Some(prepared.clone());
                         flight.phase = SavePhase::Publishing;
                     }
@@ -272,7 +297,8 @@ impl FrozenSessionSave {
         }
         self.finished = true;
         CompletedSessionSave {
-            flight: self.flight.clone(),
+            flight: Some(self.legacy_flight().clone()),
+            reference: None,
         }
     }
 
@@ -309,7 +335,12 @@ impl FrozenSessionSave {
             let mut author = prepared.author.clone();
             author.catalog.project_manifest_hash = prepared.candidate.catalog.project_manifest_hash;
             author.catalog.updated_at = prepared.candidate.catalog.updated_at;
-            let seq = self.flight.lock().expect("save flight lock").cursor.seq;
+            let seq = self
+                .legacy_flight()
+                .lock()
+                .expect("save flight lock")
+                .cursor
+                .seq;
             match crate::session_refs::persist_retained(
                 storage,
                 crate::session_refs::RetainedAuthorInput {
@@ -322,7 +353,7 @@ impl FrozenSessionSave {
                     accepted_ids: &prepared.accepted_ids,
                 },
                 |hash| {
-                    self.flight
+                    self.legacy_flight()
                         .lock()
                         .expect("save flight lock")
                         .retention_objects
@@ -375,7 +406,7 @@ impl FrozenSessionSave {
         if let Err(error) =
             crate::session_recovery::discard_published_segments(storage, session).await
         {
-            let mut flight = self.flight.lock().expect("save flight lock");
+            let mut flight = self.legacy_flight().lock().expect("save flight lock");
             let discard = matches!(
                 flight.request.command,
                 ProjectCommand::DiscardAllSessionEdits
@@ -406,7 +437,7 @@ impl FrozenSessionSave {
         outcome: Result<crate::ProjectPublicationReceipt, ProjectCommandError>,
         uncertain: bool,
     ) {
-        let mut flight = self.flight.lock().expect("save flight lock");
+        let mut flight = self.legacy_flight().lock().expect("save flight lock");
         flight.outcome = Some(outcome);
         flight.phase = if uncertain {
             SavePhase::Uncertain
@@ -417,7 +448,7 @@ impl FrozenSessionSave {
 
     async fn reconcile<S: AsyncStorage>(&self, storage: &S) {
         let prepared = {
-            let mut flight = self.flight.lock().expect("save flight lock");
+            let mut flight = self.legacy_flight().lock().expect("save flight lock");
             if flight.phase == SavePhase::Complete {
                 return;
             }
@@ -479,7 +510,12 @@ impl FrozenSessionSave {
         }.await;
         let uncertain = result.is_err() && !old_confirmed;
         if result.is_ok() {
-            let session = self.flight.lock().expect("save flight lock").cursor.session;
+            let session = self
+                .legacy_flight()
+                .lock()
+                .expect("save flight lock")
+                .cursor
+                .session;
             self.cleanup(storage, session).await;
         }
         self.set_outcome(result, uncertain);
@@ -652,6 +688,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     pub fn session_save_needs_reconciliation(&self) -> bool {
+        if let Some(reference) = &self.reference {
+            return reference
+                .lane
+                .lock()
+                .map(|lane| lane.needs_reconciliation())
+                .unwrap_or(true);
+        }
         saves()
             .lock()
             .expect("save registry lock")
@@ -678,6 +721,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     pub fn session_save_in_progress(&self) -> bool {
+        if let Some(reference) = &self.reference {
+            return reference
+                .lane
+                .lock()
+                .map(|lane| lane.save.is_some())
+                .unwrap_or(true);
+        }
         saves()
             .lock()
             .expect("save registry lock")
@@ -729,6 +779,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         expected: ProjectEditCursor,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<Option<FrozenSessionSave>, Box<ProjectSessionSaveResult>> {
+        if self.reference.is_some() {
+            let plan = self
+                .reference_save_review(request, expected, history_policy)
+                .map_err(|error| Box::new(self.save_failure(request, error)))?;
+            return self.freeze_prepared_session_save(plan).map(Some);
+        }
         let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
             crate::diagnostics::ProjectPerformanceStage::SaveFreeze,
             Some(request.command_id),
@@ -792,8 +848,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 pending.phase = SavePhase::Reconciling;
             }
             return Ok(Some(FrozenSessionSave {
+                reference: None,
                 author: None,
-                flight: flight.clone(),
+                flight: Some(flight.clone()),
                 finished: false,
                 reviewed_ready: false,
             }));
@@ -941,8 +998,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }));
         registry.insert(self.edit_session, flight.clone());
         Ok(Some(FrozenSessionSave {
+            reference: None,
             author: Some(author),
-            flight,
+            flight: Some(flight),
             finished: false,
             reviewed_ready: false,
         }))
@@ -1128,10 +1186,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     pub fn complete_session_save(
         &mut self,
-        completed: CompletedSessionSave,
+        mut completed: CompletedSessionSave,
     ) -> ProjectSessionSaveResult {
+        if let Some(reference) = completed.reference.take() {
+            return self.complete_reference_save(reference);
+        }
         let (request, cursor, prepared, outcome, uncertain, diagnostics, tail, _performance) = {
-            let flight = completed.flight.lock().expect("save flight lock");
+            let flight = completed
+                .flight
+                .as_ref()
+                .expect("legacy completed save")
+                .lock()
+                .expect("save flight lock");
             let performance = crate::diagnostics::ProjectPerformanceSpan::start(
                 crate::diagnostics::ProjectPerformanceStage::SaveComplete,
                 Some(flight.request.command_id),

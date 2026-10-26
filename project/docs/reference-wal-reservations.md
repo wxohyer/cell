@@ -1,0 +1,90 @@
+# 受限引用项目与 WAL 预留（P3-R1a）
+
+状态：2026-10-26，受限 Blueprint scalar-pair 纵切面已完成本片独立源码审查、Native/真实
+Chrome 功能与实际 GUI/冷开验收；最终提交见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
+继续约束后续工作。
+
+## 范围
+
+同一 ProjectSession/Command/OperationHistory 拥有作者、历史与保存解释。当前正式验证
+profile 为 `cell.blueprint.scalar-pair.v1`，两个独立 Blueprint，固定成员/空groups，主要
+producer `blueprint.nodes_move` 与其 Undo/Redo、Save 选择 replay/ResultOnly。
+
+本片同时提交此前尚未提交的新格式 Core、领域 producer/template、Host/CLI 消费与独立
+测试的完整依赖，共102份Rust；不能描述成只改一个WAL文件。新格式采用单一基线，未知
+格式拒绝，旧项目不转换或自动重写。只有本表列出的能力得到本片验收，普通项目/资产/
+目录/设置/UI/Scene和复杂依赖的能力收口仍属于P3-R4。
+
+## 接受与预留
+
+R1a仍在接受前编码必要小对象，保即时Entry/Terminal/StateRoot/WalFrame坐标及现wire。
+这避免先改变所有结果/Save N/source消费者。多索引及StateRoot的全面延后/LiveSource仍是
+后续R1b，不由本片冒称完成。
+
+- `WalReservation`从受控ObjectBatch的完整typed refs计逻辑预留，包含frame自身；以
+  project/role/version/digest/length校验冲突，不以owning buffer数量代替WAL引用费用。
+- owning payload与新持有metadata分轴归因，metadata包括batch模型、外层Arc、refs slice、
+  队列节点等；合计受原64MiB待写上限约束。共享对象可保守重复收费，不暗开另一64MiB池。
+- BTree/Vec/Arc/weak登记使用明确保守模型；外部author/history根和共享projection cache
+  不在每个票据内展开。该模型不是RSS/分配器精确用量，也不声称全部Session驻留已计量。
+- ControlReservation根据已确认canonical HEAD和封闭shape计数，并预留实际CP/Plan/HEAD
+  发布费用。控制额从同一job预算锁定，reconcile/persist固定收费共享常量。
+
+Prepare保存的语义候选/EntryArc/CID可以跨普通ACK保持有效；apply真正安装之前必须按
+当前pending map重核新增payload总量。不能把prepare时的去重结果用在ACK移除对象之后。
+预算不够时先不安装作者/history/IDs，也不把未接受维护误缓存成终态Rejected。
+
+## 原作业、确认前缀与公共 flush
+
+精确累计WAL union在原FrozenFlush/job中完成，避免每次作者接受遍历累计quota树。
+作业More/Ready跨步保留同一来源、票据和总预算；Web通过TaskHost窄适配的宏任务让出，
+Native沿已有后台线程。它不是新增writer或通用Worker，也不由async签名推导响应达标。
+
+ACK以WAL/event ordinal核销原冻结前缀N，保留M>N的tail；no-op作者cursor不变但其事件
+序号仍独立。重复ACK先核owning lane/project/epoch与真实已确认ordinal，同epoch同步水位
+单调合入已验证回执，不能用请求target伪造成功或跨Session/epoch做max。
+
+普通job最多513refs，包括frame；公共flush固定调用时的Session/epoch/目标ordinal，分批
+消费真实publication plans直到原目标已确认，不追赶后来tail。最多257job界与capture时
+256pending事件对应。每个新plan有自己的控制预留；同plan More/Unknown重入仍用原预算。
+低于请求冻结点的partial ACK不能直接作为公共flush成功返回。
+
+coverage-only恢复checkpoint保留已验证StateRoot/表示/历史/结果及最新Save proof，只
+覆盖WAL前缀；不顺带全文materialize/reanchor、Image裁剪或结果退休。无新作者编辑时的
+维护可以消费原checkpoint工作。它不同于手动Save的可撤销历史checkpoint。
+
+## 失败、取消与 Saved
+
+投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。
+原plan显式续接时，publication子预算不足只从同job父预算原余量原子划拨缺额；不创建fresh
+Cold或清除累计收费。真正耗尽时保持Unknown及保护根；显式独立查询额度合同后续收口。
+
+logical Saved与physical PublishedCommit分开。手动Save新增独立checkpoint但不推进
+作者cursor；UndoSave后AutoSavePreserve可产生新physical pin，RedoSave仍恢复原manual
+selected pin。公开Saved读取依logical overlay，不能把CAS物理Catalog.current_revision
+强等于StateRoot.saved的选定revision。冷开分别验证两条链。
+
+## 本片证据与限制
+
+任务目录 `cell-large-document-p2-p3-20261025/p3-revised-r1a/` 保存逐版原始失败与最终收据：
+
+| 范围 | 最终结果 |
+| --- | --- |
+| Native局部 | pending/projection6、retained5、allowance2通过；新ACK两例已包含在6中 |
+| Native/Chrome正式链 | 同loop4通过：空创建、fullpair、32edit一次publicflush、1000混合自然维护；Native另2因果负例通过 |
+| 1000 | 800edit/100Undo/100Redo；Native实际48positive CP；两端完整作者/Saved及800entry creatorCID/logicalID/digest顺序核验与freshProvider通过 |
+| 实际应用 | Native CUA、Chrome隔离headed Playwright；Draft取消/确认/UndoRedo/manualSave/UndoSaveRedoSave/B不变通过；Native另验AutoSavePreserve插入；两端新PID冷开通过 |
+| 补充响应 | Chrome1000中104次稀疏rAF observer响应，仅证明观察窗口事件循环响应，不是P95/逐步yield/GUI延迟 |
+
+`qa-final-ack-r4/`、`qa-native-web-final-r4/`和`gui-acceptance-r4/overall-receipt.json`
+绑定同一冻结候选。源码/配置111项与6工具以及签名Native/CLI/WebWasm在GUI前后匹配；
+后续仅检查工具的静态profile更新不改变Rust/运行产物，原运行证据继续适用。
+
+Native工具原子drag不能中途Esc，该子项NOTRUN；Native文字Draft取消和Web held-drag取消
+分别PASS。Web鼠标File/Recent未呈picker不标PASS，真实Ctrl+O picker重开路径PASS。
+观察器的物理/逻辑pin误判、字典key及Node realm错误保留原件，不记作Core失败。
+
+KnownFailed与Projecting阶段取消两动态分支明确保留为P3-R3补门；本片不声称全故障/
+全取消、同项目epochrotation或完整Port并发通过。R2 canonical作者入库/精确Saved锚点/
+raw-512重定标尚待实现。UI按行、容量、GC和Preview优化均不在本片。

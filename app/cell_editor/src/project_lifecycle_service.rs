@@ -9,17 +9,49 @@ use cell_project::{
 
 /// Registration only: creation has already published its complete empty baseline.
 pub async fn initialize_new_editor_project(session: &dyn ProjectSessionPort) -> Result<(), String> {
+    initialize_created_editor_project(session, None).await
+}
+fn validate_created_catalog(
+    catalog: &db::ResourceCatalog,
+    profile: Option<&str>,
+) -> Result<(), String> {
+    if catalog.schema_version != 1 || !catalog.retired_assets.is_empty() {
+        return Err("新项目不是当前资源目录基线".into());
+    }
+    match profile {
+        None if catalog.assets.is_empty() => Ok(()),
+        Some(crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE) => {
+            let specs = crate::session_api::blueprint_scalar_pair_template()
+                .map_err(|error| error.to_string())?
+                .asset_specs();
+            if catalog.assets.len() != specs.len()
+                || specs.iter().any(|spec| {
+                    !catalog.assets.values().any(|asset| {
+                        asset.path == spec.path
+                            && asset.kind == spec.kind
+                            && asset.display_name == spec.display_name
+                            && asset.current_revision.is_some()
+                    })
+                })
+            {
+                return Err("新 Blueprint 模板目录与明确的创建 profile 不一致".into());
+            }
+            Ok(())
+        }
+        _ => Err("新项目初始化只接受空基线或明确创建的受信任 Blueprint profile".into()),
+    }
+}
+async fn initialize_created_editor_project(
+    session: &dyn ProjectSessionPort,
+    profile: Option<&str>,
+) -> Result<(), String> {
     crate::session_api::configure_product_session(session).map_err(|error| error.to_string())?;
     let catalog = session
         .current_catalog()
         .map_err(|error| error.to_string())?;
-    if catalog.schema_version != 1 {
-        return Err("新项目不是当前格式基线".into());
-    }
-    if !catalog.assets.is_empty() || !catalog.retired_assets.is_empty() {
-        return Err("新项目初始化收到非空资源目录".into());
-    }
-    Ok(())
+    // Core already generated, validated and froze each template body ONCE in
+    // the original transaction. This Host check never calls create_document again.
+    validate_created_catalog(&catalog, profile)
 }
 
 /// Execute one original create request. Unknown is returned with its original
@@ -28,46 +60,49 @@ pub async fn execute_create(
     provider: &dyn ProjectStoreProvider,
     request: ProjectLifecycleRequest,
 ) -> ProjectLifecycleResult {
-    if let ProjectLifecycleCommand::Create(create) = &request.command {
-        if let Some(ProjectLocator::DesktopPath(path)) = &create.locator {
-            if path.to_str().is_none()
-                || !path.is_absolute()
-                || !path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cell"))
-            {
-                return ProjectLifecycleResult {
-                    command_id: request.command_id,
-                    outcome: ProjectLifecycleOutcome::Rejected(
-                        ProjectStoreError::provider_with_code(
-                            ProjectStoreErrorCode::InvalidLocator,
-                            "create editor project",
-                            "create requires an absolute UTF-8 .cell project path",
-                        ),
-                    ),
-                };
-            }
+    let (create, profile) = match &request.command {
+        ProjectLifecycleCommand::Create(create) => (create, None),
+        ProjectLifecycleCommand::CreateWithProfile {
+            request: create,
+            profile,
+        } if profile == crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE => {
+            (create, Some(profile.clone()))
         }
-    }
-    let locator = match &request.command {
-        ProjectLifecycleCommand::Create(create) => create.locator.clone(),
         _ => {
             return ProjectLifecycleResult {
                 command_id: request.command_id,
                 outcome: ProjectLifecycleOutcome::Rejected(ProjectStoreError::provider_with_code(
-                    ProjectStoreErrorCode::InvalidRequest,
+                    ProjectStoreErrorCode::Unsupported,
                     "create editor project",
-                    "this product entry accepts one explicit Create command",
+                    "this product entry accepts empty Create or its explicitly selected trusted Blueprint profile",
                 )),
             };
         }
     };
+    if let Some(ProjectLocator::DesktopPath(path)) = &create.locator {
+        if path.to_str().is_none()
+            || !path.is_absolute()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cell"))
+        {
+            return ProjectLifecycleResult {
+                command_id: request.command_id,
+                outcome: ProjectLifecycleOutcome::Rejected(ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidLocator,
+                    "create editor project",
+                    "create requires an absolute UTF-8 .cell project path",
+                )),
+            };
+        }
+    }
+    let locator = create.locator.clone();
     let mut result = ProjectLifecycleCommands::trusted_local(provider)
         .execute(request)
         .await;
     result.outcome = match result.outcome {
         ProjectLifecycleOutcome::Created(session) => {
-            match initialize_new_editor_project(session.as_ref()).await {
+            match initialize_created_editor_project(session.as_ref(), profile.as_deref()).await {
                 Ok(()) => ProjectLifecycleOutcome::Created(session),
                 Err(error) => {
                     // The Core creation receipt is conclusive. A registration failure
@@ -101,10 +136,41 @@ pub async fn create_closed(
     provider: &dyn ProjectStoreProvider,
     create: ProjectCreateRequest,
 ) -> serde_json::Value {
+    create_closed_with_profile(provider, create, None).await
+}
+
+/// Same readonly recovery coordinates as the connected Host error projection.
+/// Keep the original outcome/correlation distinct from the kernel plan/CID.
+fn closed_creation_error(error: &ProjectStoreError, code: serde_json::Value) -> serde_json::Value {
+    let mut value = serde_json::json!({"code":code,"message":error.to_string()});
+    if let Some(context) = error.creation_recovery() {
+        match serde_json::to_value(context) {
+            Ok(context) => {
+                value["creation_recovery"] = context;
+            }
+            Err(export_error) => {
+                // Export failure cannot turn an original Unknown/NeedsOpen into
+                // Rejected or a retry permission. Preserve the original fields.
+                value["creation_recovery_export_error"] = serde_json::json!({"code":"context_serialization_failed","message":export_error.to_string()});
+            }
+        }
+    }
+    value
+}
+
+pub async fn create_closed_with_profile(
+    provider: &dyn ProjectStoreProvider,
+    create: ProjectCreateRequest,
+    profile: Option<String>,
+) -> serde_json::Value {
     let locator = create.locator.clone();
-    let result = execute_create(provider, ProjectLifecycleRequest::create(create)).await;
+    let request = match &profile {
+        Some(profile) => ProjectLifecycleRequest::create_with_profile(create, profile.clone()),
+        None => ProjectLifecycleRequest::create(create),
+    };
+    let result = execute_create(provider, request).await;
     let command = result.command_id;
-    match result.outcome {
+    let mut value = match result.outcome {
         ProjectLifecycleOutcome::Migrated(proof) => {
             serde_json::json!({"status":"migrated","command_id":command,"proof":proof,"closed_terminal":true,"retry_safe":false})
         }
@@ -118,19 +184,104 @@ pub async fn create_closed(
         ProjectLifecycleOutcome::CreatedNeedsOpen { record, error } => serde_json::json!({
             "status":"created_needs_open","command_id":command,"record":record,
             "closed_terminal":true,"retry_safe":false,
-            "provider_error_code":error.code(),"error":{"code":"created_needs_open","message":error.to_string()}}),
+            "provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("created_needs_open"))}),
         ProjectLifecycleOutcome::Rejected(error) => serde_json::json!({
             "status":"rejected","command_id":command,"closed_terminal":true,"retry_safe":false,
-            "error":{"code":error.code(),"message":error.to_string()}}),
+            "error":closed_creation_error(&error,serde_json::json!(error.code()))}),
         ProjectLifecycleOutcome::Unknown(error) => serde_json::json!({
             "status":"unknown","command_id":command,"closed_terminal":true,"retry_safe":false,
-            "provider_error_code":error.code(),"error":{"code":"unknown","message":error.to_string()}}),
+            "provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("unknown"))}),
+    };
+    if let Some(profile) = profile {
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "creation_profile".into(),
+                serde_json::Value::String(profile),
+            );
+        }
     }
+    value
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn closed_create_error_without_recovery_context_preserves_original_presentation() {
+        let provider = |code| {
+            ProjectStoreError::provider_with_code(
+                code,
+                "original create",
+                "original provider detail",
+            )
+        };
+        for (code, error) in [
+            (
+                serde_json::json!("unknown"),
+                ProjectStoreError::OutcomeUnknown(Box::new(provider(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                ))),
+            ),
+            (
+                serde_json::json!("created_needs_open"),
+                provider(ProjectStoreErrorCode::StorageUnavailable),
+            ),
+            (
+                serde_json::json!(ProjectStoreErrorCode::AlreadyExists),
+                provider(ProjectStoreErrorCode::AlreadyExists),
+            ),
+        ] {
+            assert!(error.creation_recovery().is_none());
+            let value = closed_creation_error(&error, code.clone());
+            assert_eq!(
+                value,
+                serde_json::json!({"code":code,"message":error.to_string()})
+            );
+            assert!(value.get("creation_recovery").is_none());
+            assert!(value.get("creation_recovery_export_error").is_none());
+        }
+    }
+    #[test]
+    fn nonempty_created_catalog_requires_the_explicit_trusted_profile() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(9831);
+        let mut catalog = db::ResourceCatalog::new(ids.generate(), "Pair");
+        assert!(validate_created_catalog(&catalog, None).is_ok());
+        let profile = Some(crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE);
+        assert!(validate_created_catalog(&catalog, profile).is_err());
+        for spec in crate::session_api::blueprint_scalar_pair_template()
+            .unwrap()
+            .asset_specs()
+        {
+            let id = ids.generate();
+            catalog.assets.insert(
+                id,
+                db::AssetRecord {
+                    id,
+                    kind: spec.kind,
+                    path: spec.path,
+                    display_name: spec.display_name,
+                    tags: Default::default(),
+                    current_revision: Some(ids.generate()),
+                    created_at: catalog.created_at,
+                    updated_at: catalog.updated_at,
+                },
+            );
+        }
+        assert!(validate_created_catalog(&catalog, profile).is_ok());
+        assert!(validate_created_catalog(&catalog, None).is_err());
+        assert!(validate_created_catalog(&catalog, Some("unregistered.profile")).is_err());
+        let id = *catalog.assets.keys().next().unwrap();
+        let original = catalog.assets[&id].clone();
+        catalog.assets.get_mut(&id).unwrap().current_revision = None;
+        assert!(validate_created_catalog(&catalog, profile).is_err());
+        catalog.assets.insert(id, original.clone());
+        catalog.assets.get_mut(&id).unwrap().display_name.push('X');
+        assert!(validate_created_catalog(&catalog, profile).is_err());
+        catalog.assets.insert(id, original.clone());
+        catalog.retired_assets.insert(id, original);
+        assert!(validate_created_catalog(&catalog, profile).is_err());
+    }
     #[test]
     fn closed_create_releases_original_writer_and_preserves_no_clobber() {
         pollster::block_on(async {
@@ -138,6 +289,7 @@ mod tests {
             let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
                 dir.path().join("state"),
             );
+            crate::session_api::configure_product_provider(&provider).unwrap();
             let locator = ProjectLocator::DesktopPath(dir.path().join("Created.cell"));
             let request = ProjectCreateRequest {
                 name: "Created".into(),

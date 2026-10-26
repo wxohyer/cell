@@ -163,6 +163,15 @@ impl<O> Sequence<O> {
     pub(super) fn is_empty(&self) -> bool {
         self.root.is_none()
     }
+    pub(super) fn last_arc(&self) -> Option<Arc<Entry<O>>> {
+        let mut current = self.root.as_ref()?;
+        loop {
+            match current.as_ref() {
+                Node::Leaf(entry) => return Some(entry.clone()),
+                Node::Branch { right, .. } => current = right,
+            }
+        }
+    }
     pub(super) fn last(&self) -> Option<&Entry<O>> {
         let mut current = self.root.as_deref()?;
         loop {
@@ -303,3 +312,125 @@ impl<O> std::iter::FusedIterator for HistoryIter<'_, O> {}
 #[cfg(test)]
 #[path = "persistent_sequence_tests.rs"]
 mod tests;
+
+/// Opaque process-local weak identity. It is neither a persistent entry ID nor
+/// a ChangeSetId; keeping this key never keeps an operation payload alive.
+pub struct WeakHistoryNode<O>(std::sync::Weak<Node<O>>);
+pub struct WeakHistoryEntry<O>(std::sync::Weak<Entry<O>>);
+macro_rules! weak_identity {
+    ($name:ident) => {
+        impl<O> Clone for $name<O> {
+            fn clone(&self) -> Self {
+                Self(self.0.clone())
+            }
+        }
+        impl<O> PartialEq for $name<O> {
+            fn eq(&self, other: &Self) -> bool {
+                self.0.ptr_eq(&other.0)
+            }
+        }
+        impl<O> Eq for $name<O> {}
+        impl<O> std::hash::Hash for $name<O> {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                std::hash::Hash::hash(&self.0.as_ptr(), state);
+            }
+        }
+        impl<O> $name<O> {
+            pub fn is_alive(&self) -> bool {
+                self.0.strong_count() != 0
+            }
+        }
+    };
+}
+weak_identity!(WeakHistoryNode);
+weak_identity!(WeakHistoryEntry);
+
+/// Borrowed immutable view. The owning OperationHistory snapshot keeps every
+/// reference valid; callers explicitly budget traversal and cache misses.
+pub struct HistoryNodeView<'a, O>(&'a Arc<Node<O>>);
+impl<O> Copy for HistoryNodeView<'_, O> {}
+impl<O> Clone for HistoryNodeView<'_, O> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+pub enum HistoryNodeParts<'a, O> {
+    Leaf {
+        operation: &'a O,
+        entry: WeakHistoryEntry<O>,
+        charge: usize,
+    },
+    Branch {
+        left: HistoryNodeView<'a, O>,
+        right: HistoryNodeView<'a, O>,
+    },
+}
+impl<'a, O> HistoryNodeView<'a, O> {
+    pub fn weak_key(self) -> WeakHistoryNode<O> {
+        WeakHistoryNode(Arc::downgrade(self.0))
+    }
+    pub fn count(self) -> u128 {
+        self.0.count()
+    }
+    pub fn charge(self) -> u128 {
+        self.0.charge()
+    }
+    pub fn height(self) -> u32 {
+        self.0.height()
+    }
+    pub fn parts(self) -> HistoryNodeParts<'a, O> {
+        match self.0.as_ref() {
+            Node::Leaf(e) => HistoryNodeParts::Leaf {
+                operation: &e.operation,
+                entry: WeakHistoryEntry(Arc::downgrade(e)),
+                charge: e.charge,
+            },
+            Node::Branch { left, right, .. } => HistoryNodeParts::Branch {
+                left: HistoryNodeView(left),
+                right: HistoryNodeView(right),
+            },
+        }
+    }
+}
+impl<O> Sequence<O> {
+    pub(super) fn root_view(&self) -> Option<HistoryNodeView<'_, O>> {
+        self.root.as_ref().map(HistoryNodeView)
+    }
+}
+
+/// Owned validated structural import. This preserves a verified persistent
+/// sequence's exact shape; it carries no persistent identity or author proof.
+pub struct HistoryTree<O>(Arc<Node<O>>);
+#[derive(Debug, thiserror::Error)]
+#[error("invalid imported history tree: {0}")]
+pub struct HistoryTreeError(pub &'static str);
+impl<O> HistoryTree<O> {
+    pub fn leaf<T>(operation: O) -> Self
+    where
+        O: super::ReversibleOperation<T>,
+    {
+        let charge = operation.estimated_bytes();
+        Self(node(Node::Leaf(Arc::new(Entry { operation, charge }))))
+    }
+    pub fn branch(left: Self, right: Self) -> Result<Self, HistoryTreeError> {
+        if left.0.height().abs_diff(right.0.height()) > 1 {
+            return Err(HistoryTreeError("unbalanced children"));
+        }
+        if left
+            .0
+            .count()
+            .checked_add(right.0.count())
+            .is_none_or(|n| n > usize::MAX as u128)
+        {
+            return Err(HistoryTreeError("count overflow"));
+        }
+        Ok(Self(branch(left.0, right.0)))
+    }
+}
+impl<O> Sequence<O> {
+    pub(super) fn from_tree(tree: Option<HistoryTree<O>>) -> Self {
+        Self {
+            root: tree.map(|n| n.0),
+        }
+    }
+}

@@ -13,7 +13,7 @@ pub use operation_history::{
     OperationHistoryError, ReversibleOperation,
 };
 pub use project_layout::{
-    ARCHIVE_EXTENSION, PACKAGE_EXTENSION, PROJECT_FORMAT, PROJECT_FORMAT_VERSION,
+    ARCHIVE_EXTENSION, PACKAGE_EXTENSION, PROJECT_FORMAT, PROJECT_FORMAT_VERSION, ProjectBootstrap,
     ProjectContainerKind, ProjectLayout, ProjectLayoutError, ProjectManifest, WORKSPACE_EXTENSION,
 };
 #[cfg(not(target_arch = "wasm32"))]

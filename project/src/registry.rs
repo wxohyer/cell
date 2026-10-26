@@ -28,6 +28,16 @@ impl DesktopProjectSessionRegistry {
         access_mode: ProjectAccessMode,
         admission: Option<crate::ProjectReadAdmissionHandle>,
     ) -> Result<Arc<DesktopProjectSession>, DesktopProjectOpenError> {
+        self.open_with_domains(root, access_mode, admission, Vec::new())
+            .await
+    }
+    pub(crate) async fn open_with_domains(
+        &self,
+        root: impl AsRef<Path>,
+        access_mode: ProjectAccessMode,
+        admission: Option<crate::ProjectReadAdmissionHandle>,
+        domains: Vec<Arc<dyn crate::ProjectDomainAdapter>>,
+    ) -> Result<Arc<DesktopProjectSession>, DesktopProjectOpenError> {
         if admission.is_some() && access_mode != ProjectAccessMode::ReadOnly {
             return Err(crate::ProjectReadAdmissionError::Unavailable.into());
         }
@@ -36,10 +46,11 @@ impl DesktopProjectSessionRegistry {
             check_admission(&session, admission.as_ref())?;
             return reuse_session(session, access_mode);
         }
-        let candidate = DesktopProjectSession::open_with_read_admission(
+        let candidate = DesktopProjectSession::open_with_domains(
             &canonical,
             access_mode,
             admission.clone(),
+            domains,
         )
         .await?;
         if let Some(scope) = &admission {

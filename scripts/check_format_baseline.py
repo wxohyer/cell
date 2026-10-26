@@ -1171,6 +1171,384 @@ def python_named_wire_producers_match(source, row):
     return True
 
 
+# New-mode only. Closed current source profile, not Rust type/dataflow proof.
+_EPH_PARENT = 'project/src/reference_format.rs'
+_EPH_SCHEMA = 'project/src/reference_format/schema.rs'
+_EPH_CODEC = 'project/src/reference_format/codec.rs'
+_EPH_SOURCES = frozenset({_EPH_PARENT, _EPH_SCHEMA, _EPH_CODEC})
+_EPH_MODULES = frozenset(['codec', 'control_reservation', 'creation', 'flush', 'history', 'history_ledger', 'index', 'load', 'publication', 'quota_set', 'result_budget', 'retained_reservation', 'runtime', 'wal_budget', 'wal_projection', 'wal_reservation', 'save_replay', 'save_witness', 'schema'])
+_EPH_SAVE_POLICY_IMPL = ['#', '[', 'cfg', '(', 'feature', '=', '"memory-first-authoring"', ')', ']', 'impl', 'From', '<', 'crate', ':', ':', 'ProjectSessionSaveHistory', '>', 'for', 'SavePolicy', '{', 'fn', 'from', '(', 'value', ':', 'crate', ':', ':', 'ProjectSessionSaveHistory', ')', '-', '>', 'Self', '{', 'match', 'value', '{', 'crate', ':', ':', 'ProjectSessionSaveHistory', ':', ':', 'Checkpoint', '=', '>', 'Self', ':', ':', 'Checkpoint', ',', 'crate', ':', ':', 'ProjectSessionSaveHistory', ':', ':', 'Preserve', '=', '>', 'Self', ':', ':', 'Preserve', ',', '}', '}', '}']
+_EPH_PROTECTED = frozenset({'Envelope','Role','ObjectRef','VERSION','require','Serialize','Deserialize','ProjectId','Ok','Err','Clone','Copy','Debug','Default','Eq','PartialEq','Ord','PartialOrd'})
+# Only the reviewed existing methods below are token-shaped. A code change here
+# requires a fresh source review/profile update; whitespace/comments do not.
+_EPH_METHOD_PROFILE = {'require': {'head': ['fn', 'require', '(', 'ok', ':', 'bool', ',', 'text', ':', '&', 'str', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'body': ['if', 'ok', '{', 'Ok', '(', '(', ')', ')', '}', 'else', '{', 'Err', '(', 'invalid', '(', 'text', ')', ')', '}']}, 'ObjectRef.check': {'head': ['fn', 'check', '(', '&', 'self', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'body': ['require', '(', 'self', '.', 'project', '=', '=', 'project', '&', '&', 'self', '.', 'role', '=', '=', 'role', '&', '&', 'self', '.', 'version', '=', '=', 'VERSION', ',', '"object reference project/role/version"', ',', ')', '?', ';', 'require', '(', 'self', '.', 'length', '>', '0', '&', '&', 'self', '.', 'length', '<', '=', 'role', '.', 'cap', '(', ')', ',', '"object reference length"', ',', ')']}, 'ObjectBatch.put': {'head': ['fn', 'put', '<', 'T', ':', 'Serialize', '>', '(', '&', 'mut', 'self', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'value', ':', '&', 'T', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'ObjectRef', '>'], 'body': ['require', '(', 'role', '!', '=', 'Role', ':', ':', 'RawBody', ',', '"raw body needs byte path"', ')', '?', ';', 'let', 'envelope', '=', 'Envelope', '{', 'role', ',', 'version', ':', 'VERSION', ',', 'project', ',', 'payload', ':', 'value', ',', '}', ';', 'let', 'bytes', '=', 'encode', '(', '&', 'envelope', ',', 'role', '.', 'cap', '(', ')', ',', 'b', ')', '?', ';', 'b', '.', 'work', '(', 'bytes', '.', 'len', '(', ')', 'as', 'u64', ')', '?', ';', 'let', 'reference', '=', 'ObjectRef', '{', 'role', ',', 'version', ':', 'VERSION', ',', 'project', ',', 'digest', ':', 'BlobId', ':', ':', 'for_bytes', '(', '&', 'bytes', ')', ',', 'length', ':', 'bytes', '.', 'len', '(', ')', 'as', 'u64', ',', '}', ';', 'self', '.', 'objects', '.', 'entry', '(', 'reference', '.', 'digest', ')', '.', 'or_insert_with', '(', '|', '|', 'Arc', ':', ':', 'from', '(', 'bytes', ')', ')', ';', 'self', '.', 'refs', '.', 'insert', '(', '(', 'reference', '.', 'role', ',', 'reference', '.', 'digest', ')', ',', 'reference', '.', 'clone', '(', ')', ')', ';', 'Ok', '(', 'reference', ')']}, 'ObjectBatch.raw': {'head': ['fn', 'raw', '(', '&', 'mut', 'self', ',', 'project', ':', 'ProjectId', ',', 'bytes', ':', 'Arc', '<', '[', 'u8', ']', '>', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'ObjectRef', '>'], 'body': ['require', '(', '!', 'bytes', '.', 'is_empty', '(', ')', '&', '&', 'bytes', '.', 'len', '(', ')', 'as', 'u64', '<', '=', 'Role', ':', ':', 'RawBody', '.', 'cap', '(', ')', ',', '"raw body size"', ',', ')', '?', ';', 'b', '.', 'work', '(', 'bytes', '.', 'len', '(', ')', 'as', 'u64', ')', '?', ';', 'let', 'digest', '=', 'BlobId', ':', ':', 'for_bytes', '(', '&', 'bytes', ')', ';', 'if', '!', 'self', '.', 'objects', '.', 'contains_key', '(', '&', 'digest', ')', '{', 'b', '.', 'stage', '(', 'bytes', '.', 'len', '(', ')', 'as', 'u64', ')', '?', ';', '}', 'let', 'length', '=', 'bytes', '.', 'len', '(', ')', 'as', 'u64', ';', 'self', '.', 'objects', '.', 'entry', '(', 'digest', ')', '.', 'or_insert', '(', 'bytes', ')', ';', 'let', 'reference', '=', 'ObjectRef', '{', 'role', ':', 'Role', ':', ':', 'RawBody', ',', 'version', ':', 'VERSION', ',', 'project', ',', 'digest', ',', 'length', ',', '}', ';', 'self', '.', 'refs', '.', 'insert', '(', '(', 'reference', '.', 'role', ',', 'reference', '.', 'digest', ')', ',', 'reference', '.', 'clone', '(', ')', ')', ';', 'Ok', '(', 'reference', ')']}, 'read_raw': {'head': ['fn', 'read_raw', '<', 'S', ':', 'AsyncStorage', '>', '(', 'storage', ':', '&', 'S', ',', 'reference', ':', '&', 'ObjectRef', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'Vec', '<', 'u8', '>', '>'], 'body': ['reference', '.', 'check', '(', 'project', ',', 'role', ')', '?', ';', 'b', '.', 'visit', '(', ')', '?', ';', 'b', '.', 'io', '(', 'reference', '.', 'length', ')', '?', ';', 'b', '.', 'stage', '(', 'reference', '.', 'length', ')', '?', ';', 'b', '.', 'work', '(', 'reference', '.', 'length', ')', '?', ';', 'let', 'path', '=', 'crate', ':', ':', 'publication', ':', ':', 'resource_object_path', '(', 'reference', '.', 'digest', ')', '.', 'map_err', '(', 'io', ')', '?', ';', 'let', 'metadata', '=', 'storage', '.', 'metadata_async', '(', '&', 'path', ')', '.', 'await', '.', 'map_err', '(', 'io', ')', '?', ';', 'require', '(', '!', 'metadata', '.', 'is_directory', '&', '&', 'metadata', '.', 'len', '=', '=', 'reference', '.', 'length', ',', '"CAS logical length"', ',', ')', '?', ';', 'let', 'bytes', '=', 'storage', '.', 'read_async', '(', '&', 'path', ',', '&', 'OperationContext', ':', ':', 'default', '(', ')', '.', 'with_budget', '(', 'reference', '.', 'length', ')', ',', ')', '.', 'await', '.', 'map_err', '(', 'io', ')', '?', ';', 'require', '(', 'bytes', '.', 'len', '(', ')', 'as', 'u64', '=', '=', 'reference', '.', 'length', '&', '&', 'BlobId', ':', ':', 'for_bytes', '(', '&', 'bytes', ')', '=', '=', 'reference', '.', 'digest', ',', '"CAS original byte identity"', ',', ')', '?', ';', 'Ok', '(', 'bytes', ')']}, 'read': {'head': ['fn', 'read', '<', 'S', ':', 'AsyncStorage', ',', 'T', ':', 'DeserializeOwned', '+', 'Serialize', '>', '(', 'storage', ':', '&', 'S', ',', 'reference', ':', '&', 'ObjectRef', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'T', '>'], 'body': ['require', '(', 'role', '!', '=', 'Role', ':', ':', 'RawBody', ',', '"raw body cannot be decoded as typed envelope"', ',', ')', '?', ';', 'let', 'bytes', '=', 'read_raw', '(', 'storage', ',', 'reference', ',', 'project', ',', 'role', ',', 'b', ')', '.', 'await', '?', ';', 'let', 'envelope', ':', 'Envelope', '<', 'T', '>', '=', 'decode', '(', '&', 'bytes', ',', 'role', ',', 'b', ')', '?', ';', 'require', '(', 'envelope', '.', 'role', '=', '=', 'role', '&', '&', 'envelope', '.', 'version', '=', '=', 'VERSION', '&', '&', 'envelope', '.', 'project', '=', '=', 'project', ',', '"object envelope identity"', ',', ')', '?', ';', 'Ok', '(', 'envelope', '.', 'payload', ')']}, 'derive_image': {'head': ['fn', 'derive_image', '(', 'project', ':', 'db', ':', ':', 'ProjectId', ',', 'request', ':', '&', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'binding', ':', 'db', ':', ':', 'BlobId', ',', 'owner', ':', 'db', ':', ':', 'AssetId', ',', 'before', ':', 'ImageId', ',', ')', '-', '>', 'ImageId'], 'body': ['cell_id', ':', ':', 'NamespacedIdGenerator', ':', ':', 'new', '(', 'project', '.', 'into_raw', '(', ')', ')', '.', 'derive', '(', 'format', '!', '(', '"reference-image/1/{}/{}/{}/{}"', ',', 'request', '.', 'command_id', ',', 'binding', ',', 'owner', ',', 'before', ')', ')']}, 'derive_change': {'head': ['fn', 'derive_change', '(', 'project', ':', 'db', ':', ':', 'ProjectId', ',', 'request', ':', '&', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'binding', ':', 'db', ':', ':', 'BlobId', ',', 'owner', ':', 'db', ':', ':', 'AssetId', ',', 'before', ':', 'ImageId', ',', ')', '-', '>', 'db', ':', ':', 'ChangeSetId'], 'body': ['cell_id', ':', ':', 'NamespacedIdGenerator', ':', ':', 'new', '(', 'project', '.', 'into_raw', '(', ')', ')', '.', 'derive', '(', 'format', '!', '(', '"reference-change/1/{}/{}/{}/{}"', ',', 'request', '.', 'command_id', ',', 'binding', ',', 'owner', ',', 'before', ')', ')']}, 'Budget.visit': {'head': ['fn', 'visit', '(', '&', 'mut', 'self', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'body': ['let', 'index', '=', 'self', '.', 'phase', 'as', 'usize', ';', 'self', '.', 'visit_attempts', '[', 'index', ']', '=', 'self', '.', 'visit_attempts', '[', 'index', ']', '.', 'checked_add', '(', '1', ')', '.', 'ok_or_else', '(', '|', '|', 'budget', '(', '"visit attribution overflow"', ')', ')', '?', ';', 'match', 'Self', ':', ':', 'take', '(', '&', 'mut', 'self', '.', 'visits', ',', '1', ',', '"object visits / NeedsCold"', ')', '{', 'Ok', '(', '(', ')', ')', '=', '>', '{', 'self', '.', 'visit_charged', '=', 'self', '.', 'visit_charged', '.', 'checked_add', '(', '1', ')', '.', 'ok_or_else', '(', '|', '|', 'budget', '(', '"visit attribution overflow"', ')', ')', '?', ';', 'Ok', '(', '(', ')', ')', '}', 'Err', '(', '_', ')', '=', '>', '{', 'self', '.', 'visit_exhausted', '=', 'true', ';', 'Err', '(', 'budget', '(', 'format', '!', '(', '"object visits / NeedsCold; charged={}; failed_phase={:?}; attempts[Other,Domain,HistoryProjection,HistoryLedger,FactEncode,ResultIndex,StateIndex,WalIndex]={:?}"', ',', 'self', '.', 'visit_charged', ',', 'self', '.', 'phase', ',', 'self', '.', 'visit_attempts', ')', ')', ')', '}', '}']}, 'Budget.maintenance_slice': {'head': ['fn', 'maintenance_slice', '<', 'T', '>', '(', '&', 'mut', 'self', ',', 'run', ':', 'impl', 'FnOnce', '(', '&', 'mut', 'Self', ')', '-', '>', 'Result', '<', 'T', '>', ',', ')', '-', '>', 'Result', '<', '(', 'T', ',', '(', 'u64', ',', 'u64', ',', 'u64', ')', ')', '>'], 'body': ['const', 'V', ':', 'u64', '=', 'MAINTENANCE_SLICE_VISITS', ';', 'const', 'W', ':', 'u64', '=', 'MAINTENANCE_SLICE_WORK', ';', 'const', 'S', ':', 'u64', '=', 'MAINTENANCE_SLICE_STAGE', ';', 'if', 'self', '.', 'visits', '<', 'V', '|', '|', 'self', '.', 'work', '<', 'W', '|', '|', 'self', '.', 'staged', '<', 'S', '{', 'return', 'Err', '(', 'budget', '(', '"maintenance job budget exhausted"', ')', ')', ';', '}', 'self', '.', 'visits', '-', '=', 'V', ';', 'self', '.', 'work', '-', '=', 'W', ';', 'self', '.', 'staged', '-', '=', 'S', ';', 'let', 'mut', 'slice', '=', 'Self', '{', 'phase', ':', 'VisitPhase', ':', ':', 'WalIndex', ',', 'visit_attempts', ':', '[', '0', ';', '8', ']', ',', 'visit_charged', ':', '0', ',', 'visit_exhausted', ':', 'false', ',', 'visits', ':', 'V', ',', 'work', ':', 'W', ',', 'staged', ':', 'S', ',', 'logical_io', ':', '0', ',', 'resident', ':', '0', ',', '}', ';', 'let', 'result', '=', 'run', '(', '&', 'mut', 'slice', ')', ';', 'let', 'used', '=', '(', 'V', '-', 'slice', '.', 'visits', ',', 'W', '-', 'slice', '.', 'work', ',', 'S', '-', 'slice', '.', 'staged', ')', ';', 'self', '.', 'visits', '+', '=', 'slice', '.', 'visits', ';', 'self', '.', 'work', '+', '=', 'slice', '.', 'work', ';', 'self', '.', 'staged', '+', '=', 'slice', '.', 'staged', ';', 'self', '.', 'visit_charged', '=', 'self', '.', 'visit_charged', '.', 'checked_add', '(', 'used', '.', '0', ')', '.', 'ok_or_else', '(', '|', '|', 'budget', '(', '"maintenance visit accounting"', ')', ')', '?', ';', 'self', '.', 'visit_attempts', '[', 'VisitPhase', ':', ':', 'WalIndex', 'as', 'usize', ']', '=', 'self', '.', 'visit_attempts', '[', 'VisitPhase', ':', ':', 'WalIndex', 'as', 'usize', ']', '.', 'checked_add', '(', 'slice', '.', 'visit_attempts', '[', 'VisitPhase', ':', ':', 'WalIndex', 'as', 'usize', ']', ')', '.', 'ok_or_else', '(', '|', '|', 'budget', '(', '"maintenance visit accounting"', ')', ')', '?', ';', 'result', '.', 'map', '(', '|', 'value', '|', '(', 'value', ',', 'used', ')', ')']}}
+# Authored literals, never learned from the source being checked. Updating this
+# profile is a manual source-review action, not part of checking or CI.
+_EPH_DECLARATION_PROFILE = {'project/src/reference_format.rs': [{'kind': 'mod', 'head': ['mod', 'codec', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'control_reservation', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'control_reservation', ':', ':', 'ControlReservation', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'creation', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'creation', ':', ':', '{', 'CreationRegistry', ',', 'RegisteredTemplate', ',', 'populate', 'as', 'populate_template', '}', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'flush', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'history', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'history_ledger', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'flush', ':', ':', '{', 'FrozenFlush', ',', 'PreparedFlush', ',', 'notify_lane', ',', 'read_mixed', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'history_ledger', ':', ':', 'HistoryLedger', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'index', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'load', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'publication', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'quota_set', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'quota_set', ':', ':', 'QuotaSet', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'result_budget', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'retained_reservation', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'runtime', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'wal_budget', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'wal_projection', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'wal_reservation', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'load', ':', ':', 'open', 'as', 'load', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'result_budget', ':', ':', 'admit', 'as', 'admit_result_details', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'wal_budget', ':', ':', 'admit', 'as', 'admit_wal_refs', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'wal_projection', ':', ':', '{', 'ProjectionStep', ',', 'WalProjectionJob', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'wal_reservation', ':', ':', '{', 'PendingReservations', ',', 'WalReservation', '}', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'save_replay', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'save_witness', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'save_replay', ':', ':', '{', 'SaveReplayKind', ',', 'interpret_effect', 'as', 'interpret_save_effect', ',', 'step', 'as', 'replay_save_step', ',', '}', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'schema', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'codec', ':', ':', '{', 'Budget', ',', 'ObjectBatch', ',', 'VisitPhase', ',', 'decode', ',', 'encode', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'flush', ':', ':', 'Lane', 'as', 'PublicationLane', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'history', ':', ':', '{', 'HistoryProjection', ',', 'StoredEntry', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'index', ':', ':', 'Index', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'publication', ':', ':', '{', 'ConfirmedHead', ',', 'PreparedPublication', ',', 'PublicationFence', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'publication', ':', ':', '{', 'ProjectExclusiveBackendWriter', ',', 'ProjectReferenceWriterGuard', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'runtime', ':', ':', '{', 'PreparedEvent', ',', 'Runtime', ',', 'adapter', ',', 'descriptor', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'schema', ':', ':', '*', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'crate', ':', ':', '{', 'ProjectCommandError', ',', 'ProjectErrorCode', '}', ';'], 'attributes': []}, {'kind': 'type', 'head': ['type', 'Result', '<', 'T', '>', '=', 'std', ':', ':', 'result', ':', ':', 'Result', '<', 'T', ',', 'ProjectCommandError', '>', ';'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'invalid', '(', 'text', ':', 'impl', 'Into', '<', 'String', '>', ')', '-', '>', 'ProjectCommandError'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'budget', '(', 'text', ':', 'impl', 'Into', '<', 'String', '>', ')', '-', '>', 'ProjectCommandError'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'io', '(', 'error', ':', 'impl', 'std', ':', ':', 'fmt', ':', ':', 'Display', ')', '-', '>', 'ProjectCommandError'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'require', '(', 'ok', ':', 'bool', ',', 'text', ':', '&', 'str', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'descriptor_matches', '(', 'actual', ':', '&', 'CodecIdentity', ',', 'expected', ':', '&', 'CodecIdentity', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'author_binding', '(', 'request', ':', '&', 'crate', ':', ':', 'ProjectSessionEditRequest', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'db', ':', ':', 'BlobId', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'derive_image', '(', 'project', ':', 'db', ':', ':', 'ProjectId', ',', 'request', ':', '&', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'binding', ':', 'db', ':', ':', 'BlobId', ',', 'owner', ':', 'db', ':', ':', 'AssetId', ',', 'before', ':', 'ImageId', ',', ')', '-', '>', 'ImageId'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'derive_change', '(', 'project', ':', 'db', ':', ':', 'ProjectId', ',', 'request', ':', '&', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'binding', ':', 'db', ':', ':', 'BlobId', ',', 'owner', ':', 'db', ':', ':', 'AssetId', ',', 'before', ':', 'ImageId', ',', ')', '-', '>', 'db', ':', ':', 'ChangeSetId'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'save_binding', '(', 'request', ':', '&', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'expected', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'history', ':', 'SavePolicy', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'db', ':', ':', 'BlobId', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'frozen_save_binding', '(', 'input', ':', 'db', ':', ':', 'BlobId', ',', 'source', ':', '&', 'ObjectRef', ',', 'owners', ':', '&', '[', 'db', ':', ':', 'AssetId', ']', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'db', ':', ':', 'BlobId', '>'], 'attributes': []}], 'project/src/reference_format/schema.rs': [{'kind': 'use', 'head': ['use', 'super', ':', ':', '*', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'db', ':', ':', '{', 'AssetId', ',', 'AssetRevisionId', ',', 'BlobId', ',', 'ChangeSetId', ',', 'ProjectId', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'serde', ':', ':', '{', 'Deserialize', ',', 'Serialize', '}', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'FORMAT', ':', '&', 'str', '=', '"cell-project-refs"', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'VERSION', ':', 'u32', '=', '1', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'CONTROL_BYTES', ':', 'u64', '=', '1', '0', '2', '4', '*', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'DATA_BYTES', ':', 'u64', '=', '6', '4', '*', '1', '0', '2', '4', '*', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'HISTORY_BYTES', ':', 'u64', '=', '6', '4', '*', '1', '0', '2', '4', '*', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'HISTORY_COUNT', ':', 'u64', '=', '1', '0', '0', '0', ';'], 'attributes': []}, {'kind': 'mod', 'head': ['mod', 'image_identity'], 'attributes': [], 'body': ['use', 'std', ':', ':', 'result', ':', ':', 'Result', ';', 'cell_id', ':', ':', 'define_id', '!', '(', 'pub', 'struct', 'ImageId', '(', '"authorimage"', ')', ')', ';']}, {'kind': 'use', 'head': ['use', 'image_identity', ':', ':', 'ImageId', ';'], 'attributes': []}, {'kind': 'enum', 'head': ['enum', 'Role'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Copy', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Ord', ',', 'PartialOrd', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ')', ']'], 'body': ['RawBody', ',', 'Catalog', ',', 'Settings', ',', 'PublishedCommit', ',', 'Image', ',', 'IndexNode', ',', 'AuthorOwner', ',', 'SavedOwner', ',', 'HistoryEntry', ',', 'Effect', ',', 'Delta', ',', 'Diff', ',', 'Request', ',', 'HistoryNode', ',', 'HistoryRoot', ',', 'TerminalResult', ',', 'StateRoot', ',', 'WalFrame', ',', 'Checkpoint', ',', 'PublicationPlan', ',']}, {'kind': 'impl', 'head': ['impl', 'Role'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'cap', '(', 'self', ')', '-', '>', 'u64'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'ObjectRef'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'role', ':', 'Role', ',', 'pub', 'version', ':', 'u32', ',', 'pub', 'project', ':', 'ProjectId', ',', 'pub', 'digest', ':', 'BlobId', ',', 'pub', 'length', ':', 'u64', ',']}, {'kind': 'impl', 'head': ['impl', 'ObjectRef'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'check', '(', '&', 'self', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'Envelope', '<', 'T', '>'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'role', ':', 'Role', ',', 'pub', 'version', ':', 'u32', ',', 'pub', 'project', ':', 'ProjectId', ',', 'pub', 'payload', ':', 'T', ',']}, {'kind': 'type', 'head': ['type', 'Bootstrap', '=', 'db', ':', ':', 'ProjectBootstrap', ';'], 'attributes': []}, {'kind': 'enum', 'head': ['enum', 'Phase'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ')', ']'], 'body': ['Ready', ',', 'Intent', ',']}, {'kind': 'struct', 'head': ['struct', 'HeadView'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'published_commit', ':', 'ObjectRef', ',', 'pub', 'checkpoint', ':', 'ObjectRef', ',', 'pub', 'wal_epoch', ':', 'crate', ':', ':', 'ProjectEditSessionId', ',', 'pub', 'covered_sequence', ':', 'u64', ',', 'pub', 'covered_frame_id', ':', 'Option', '<', 'BlobId', '>', ',', 'pub', 'last_sequence', ':', 'u64', ',', 'pub', 'wal_tip', ':', 'Option', '<', 'ObjectRef', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'Head'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'format', ':', 'String', ',', 'pub', 'version', ':', 'u32', ',', 'pub', 'project', ':', 'ProjectId', ',', 'pub', 'phase', ':', 'Phase', ',', 'pub', 'storage_generation', ':', 'u64', ',', 'pub', 'root_view', ':', 'HeadView', ',', 'pub', 'pending_plan', ':', 'Option', '<', 'ObjectRef', '>', ',']}, {'kind': 'impl', 'head': ['impl', 'Head'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'validate', '(', '&', 'self', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'IndexRoot'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'tree', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'count', ':', 'u64', ',']}, {'kind': 'enum', 'head': ['enum', 'IndexNode'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Leaf', '{', 'entries', ':', 'Vec', '<', '(', 'String', ',', 'ObjectRef', ')', '>', ',', '}', ',', 'Branch', '{', 'left', ':', 'ObjectRef', ',', 'right', ':', 'ObjectRef', ',', 'split_key', ':', 'String', ',', 'min_key', ':', 'String', ',', 'max_key', ':', 'String', ',', 'count', ':', 'u64', ',', 'height', ':', 'u32', ',', '}', ',']}, {'kind': 'struct', 'head': ['struct', 'CodecIdentity'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'domain', ':', 'String', ',', 'pub', 'canonical_codec', ':', 'String', ',', 'pub', 'canonical_version', ':', 'u32', ',', 'pub', 'working_schema', ':', 'String', ',', 'pub', 'delta_version', ':', 'u32', ',']}, {'kind': 'enum', 'head': ['enum', 'Representation'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Full', '{', 'body', ':', 'ObjectRef', ',', 'semantic_digest', ':', 'BlobId', ',', '}', ',', 'Delta', '{', 'base', ':', 'ImageId', ',', 'delta', ':', 'ObjectRef', ',', 'reverse', ':', 'bool', ',', '}', ',']}, {'kind': 'struct', 'head': ['struct', 'Image'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'author_revision', ':', 'u64', ',', 'pub', 'id', ':', 'ImageId', ',', 'pub', 'owner', ':', 'AssetId', ',', 'pub', 'codec', ':', 'CodecIdentity', ',', 'pub', 'representation', ':', 'Representation', ',']}, {'kind': 'struct', 'head': ['struct', 'AuthorOwner'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'owner', ':', 'AssetId', ',', 'pub', 'image', ':', 'ImageId', ',', 'pub', 'revision', ':', 'u64', ',']}, {'kind': 'struct', 'head': ['struct', 'SavedOwner'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'author_revision', ':', 'u64', ',', 'pub', 'owner', ':', 'AssetId', ',', 'pub', 'image', ':', 'ImageId', ',', 'pub', 'revision', ':', 'AssetRevisionId', ',', 'pub', 'updated_at', ':', 'chrono', ':', ':', 'DateTime', '<', 'chrono', ':', ':', 'Utc', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'PublishedCommit'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'parent', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'publication_generation', ':', 'u64', ',', 'pub', 'catalog', ':', 'ObjectRef', ',', 'pub', 'settings', ':', 'ObjectRef', ',', 'pub', 'owners', ':', 'IndexRoot', ',', 'pub', 'principal', ':', 'cell_permission', ':', ':', 'PrincipalContext', ',', 'pub', 'at', ':', 'chrono', ':', ':', 'DateTime', '<', 'chrono', ':', ':', 'Utc', '>', ',']}, {'kind': 'enum', 'head': ['enum', 'Effect'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Domain', '{', 'owner', ':', 'AssetId', ',', 'before', ':', 'ImageId', ',', 'after', ':', 'ImageId', ',', 'before_revision', ':', 'u64', ',', 'after_revision', ':', 'u64', ',', 'saved_image_at_creation', ':', 'ImageId', ',', 'codec', ':', 'CodecIdentity', ',', 'delta', ':', 'ObjectRef', ',', 'forward_diff', ':', 'ObjectRef', ',', 'reverse_diff', ':', 'ObjectRef', ',', '}', ',', 'SavedSelection', '{', 'owners', ':', 'Vec', '<', 'SelectionChange', '>', ',', 'frozen_owners', ':', 'Vec', '<', 'AuthorOwner', '>', ',', 'frozen_saved', ':', 'Vec', '<', 'SavedOwner', '>', ',', 'witness', ':', 'FrozenSaveWitness', ',', '}', ',']}, {'kind': 'struct', 'head': ['struct', 'SelectionChange'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'owner', ':', 'AssetId', ',', 'pub', 'before', ':', 'SavedOwner', ',', 'pub', 'after', ':', 'SavedOwner', ',']}, {'kind': 'enum', 'head': ['enum', 'SavePolicy'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Copy', ',', 'Debug', ',', 'Eq', ',', 'PartialEq', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ')', ']'], 'body': ['Checkpoint', ',', 'Preserve', ',']}, {'kind': 'impl', 'head': ['impl', 'From', '<', 'crate', ':', ':', 'ProjectSessionSaveHistory', '>', 'for', 'SavePolicy'], 'attributes': ['#', '[', 'cfg', '(', 'feature', '=', '"memory-first-authoring"', ')', ']'], 'members': [{'kind': 'fn', 'head': ['fn', 'from', '(', 'value', ':', 'crate', ':', ':', 'ProjectSessionSaveHistory', ')', '-', '>', 'Self'], 'attributes': []}]}, {'kind': 'enum', 'head': ['enum', 'RequestData'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Author', '{', 'value', ':', 'crate', ':', ':', 'ProjectSessionEditRequest', ',', '}', ',', 'Save', '{', 'value', ':', 'crate', ':', ':', 'ProjectCommandRequest', ',', 'expected', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'history', ':', 'SavePolicy', ',', '}', ',']}, {'kind': 'enum', 'head': ['enum', 'RequestDataBorrowed', '<', "'a", '>'], 'attributes': ['#', '[', 'derive', '(', 'Serialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ')', ']'], 'body': ['Author', '{', 'value', ':', '&', "'a", 'crate', ':', ':', 'ProjectSessionEditRequest', ',', '}', ',', 'Save', '{', 'value', ':', '&', "'a", 'crate', ':', ':', 'ProjectCommandRequest', ',', 'expected', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'history', ':', 'SavePolicy', ',', '}', ',']}, {'kind': 'enum', 'head': ['enum', 'TerminalOutcome'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Author', '{', 'status', ':', 'crate', ':', ':', 'ProjectSessionEditStatus', ',', '}', ',', 'Publication', '{', 'status', ':', 'crate', ':', ':', 'ProjectCommandStatus', ',', 'saved_through', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', '}', ',']}, {'kind': 'struct', 'head': ['struct', 'FrozenSaveWitness'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'source', ':', 'ObjectRef', ',', 'pub', 'header', ':', 'StateRoot', ',', 'pub', 'author', ':', 'Vec', '<', 'IndexMembership', '>', ',', 'pub', 'saved', ':', 'Vec', '<', 'IndexMembership', '>', ',', 'pub', 'images', ':', 'Vec', '<', 'IndexMembership', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'IndexMembership'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'key', ':', 'String', ',', 'pub', 'value', ':', 'ObjectRef', ',', 'pub', 'path', ':', 'Vec', '<', 'ObjectRef', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'SaveCompletion'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'original', ':', 'ObjectRef', ',', 'pub', 'frozen_state', ':', 'ObjectRef', ',', 'pub', 'frozen_binding', ':', 'BlobId', ',', 'pub', 'frozen_cursor', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'frozen_sequence', ':', 'u64', ',', 'pub', 'frozen_previous', ':', 'Option', '<', 'BlobId', '>', ',', 'pub', 'through_state', ':', 'ObjectRef', ',', 'pub', 'history', ':', 'SavePolicy', ',', 'pub', 'selected', ':', 'Vec', '<', 'SelectionChange', '>', ',', 'pub', 'records', ':', 'Vec', '<', 'db', ':', ':', 'AssetRevision', '>', ',', 'pub', 'checkpoint_entry', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'tail', ':', 'Vec', '<', 'ObjectRef', '>', ',', 'pub', 'published_commit', ':', 'ObjectRef', ',']}, {'kind': 'enum', 'head': ['enum', 'Origin'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Single', '{', 'request', ':', 'ObjectRef', '}', ',', 'CompositeUnproven', ',']}, {'kind': 'struct', 'head': ['struct', 'Entry'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'logical_id', ':', 'ChangeSetId', ',', 'pub', 'label', ':', 'String', ',', 'pub', 'origin', ':', 'Origin', ',', 'pub', 'effect', ':', 'ObjectRef', ',', 'pub', 'forward_requirements', ':', 'Vec', '<', 'crate', ':', ':', 'AuthorizationRequirement', '>', ',', 'pub', 'reverse_requirements', ':', 'Vec', '<', 'crate', ':', ':', 'AuthorizationRequirement', '>', ',', 'pub', 'charge', ':', 'u64', ',']}, {'kind': 'enum', 'head': ['enum', 'HistoryNode'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ',', 'tag', '=', '"kind"', ',', 'deny_unknown_fields', ')', ']'], 'body': ['Leaf', '{', 'entry', ':', 'ObjectRef', ',', '}', ',', 'Branch', '{', 'left', ':', 'ObjectRef', ',', 'right', ':', 'ObjectRef', ',', 'count', ':', 'u64', ',', 'charge', ':', 'u64', ',', 'height', ':', 'u32', ',', '}', ',']}, {'kind': 'struct', 'head': ['struct', 'HistoryRoot'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'undo', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'redo', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'undo_count', ':', 'u64', ',', 'pub', 'redo_count', ':', 'u64', ',', 'pub', 'charged_bytes', ':', 'u64', ',', 'pub', 'publication_context', ':', 'ObjectRef', ',']}, {'kind': 'struct', 'head': ['struct', 'TerminalResult'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'wal_sequence', ':', 'u64', ',', 'pub', 'snapshot_owners', ':', 'Vec', '<', 'AuthorOwner', '>', ',', 'pub', 'snapshot_saved', ':', 'Vec', '<', 'SavedOwner', '>', ',', 'pub', 'snapshot_catalog', ':', 'ObjectRef', ',', 'pub', 'snapshot_settings', ':', 'ObjectRef', ',', 'pub', 'request', ':', 'ObjectRef', ',', 'pub', 'command_id', ':', 'crate', ':', ':', 'ProjectCommandId', ',', 'pub', 'binding', ':', 'BlobId', ',', 'pub', 'outcome', ':', 'TerminalOutcome', ',', 'pub', 'published_revision', ':', 'crate', ':', ':', 'ProjectRevision', ',', 'pub', 'from', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'to', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'history_summary', ':', 'crate', ':', ':', 'ProjectHistoryState', ',', 'pub', 'actual_diff', ':', 'ObjectRef', ',', 'pub', 'changed_images', ':', 'Vec', '<', '(', 'AssetId', ',', 'ImageId', ')', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'StateRoot'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'expired_result_snapshots_through', ':', 'u64', ',', 'pub', 'author', ':', 'IndexRoot', ',', 'pub', 'saved', ':', 'IndexRoot', ',', 'pub', 'images', ':', 'IndexRoot', ',', 'pub', 'results', ':', 'IndexRoot', ',', 'pub', 'history', ':', 'ObjectRef', ',', 'pub', 'catalog', ':', 'ObjectRef', ',', 'pub', 'settings', ':', 'ObjectRef', ',', 'pub', 'cursor', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'saved_through', ':', 'crate', ':', ':', 'ProjectEditCursor', ',']}, {'kind': 'enum', 'head': ['enum', 'WalKind'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'rename_all', '=', '"snake_case"', ')', ']'], 'body': ['Execute', ',', 'Undo', ',', 'Redo', ',', 'Save', ',', 'ResultOnly', ',']}, {'kind': 'struct', 'head': ['struct', 'WalFrame'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'save', ':', 'Option', '<', 'SaveCompletion', '>', ',', 'pub', 'source', ':', 'ObjectRef', ',', 'pub', 'entry', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'new_objects', ':', 'Vec', '<', 'ObjectRef', '>', ',', 'pub', 'epoch', ':', 'crate', ':', ':', 'ProjectEditSessionId', ',', 'pub', 'sequence', ':', 'u64', ',', 'pub', 'previous', ':', 'Option', '<', 'BlobId', '>', ',', 'pub', 'command_id', ':', 'crate', ':', ':', 'ProjectCommandId', ',', 'pub', 'binding', ':', 'BlobId', ',', 'pub', 'kind', ':', 'WalKind', ',', 'pub', 'from', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'to', ':', 'crate', ':', ':', 'ProjectEditCursor', ',', 'pub', 'state', ':', 'ObjectRef', ',', 'pub', 'terminal', ':', 'ObjectRef', ',']}, {'kind': 'struct', 'head': ['struct', 'Checkpoint'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'save_proof', ':', 'Option', '<', 'ObjectRef', '>', ',', 'pub', 'source_state_digest', ':', 'BlobId', ',', 'pub', 'reanchored', ':', 'Vec', '<', '(', 'ImageId', ',', 'BlobId', ',', 'ObjectRef', ')', '>', ',', 'pub', 'state', ':', 'ObjectRef', ',', 'pub', 'epoch', ':', 'crate', ':', ':', 'ProjectEditSessionId', ',', 'pub', 'covered_sequence', ':', 'u64', ',', 'pub', 'covered_frame_id', ':', 'Option', '<', 'BlobId', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'PublicationPlan'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ',', 'Serialize', ',', 'Deserialize', ')', ']', '#', '[', 'serde', '(', 'deny_unknown_fields', ')', ']'], 'body': ['pub', 'operation', ':', 'crate', ':', ':', 'ProjectCommandId', ',', 'pub', 'source', ':', 'Option', '<', 'Vec', '<', 'u8', '>', '>', ',', 'pub', 'source_digest', ':', 'Option', '<', 'BlobId', '>', ',', 'pub', 'final_head', ':', 'Vec', '<', 'u8', '>', ',', 'pub', 'final_digest', ':', 'BlobId', ',', 'pub', 'roots', ':', 'Vec', '<', 'ObjectRef', '>', ',']}, {'kind': 'struct', 'head': ['struct', 'SavedReceipt'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Debug', ')', ']'], 'body': ['pub', 'command', ':', 'crate', ':', ':', 'ProjectCommandResult', ',', 'pub', 'saved_through', ':', 'crate', ':', ':', 'ProjectEditCursor', ',']}], 'project/src/reference_format/codec.rs': [{'kind': 'use', 'head': ['use', 'super', ':', ':', '*', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'cell_storage', ':', ':', '{', 'AsyncStorage', ',', 'OperationContext', ',', 'StorageError', ',', 'StorageScheme', ',', 'VirtualPath', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'db', ':', ':', '{', 'BlobId', ',', 'ProjectId', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'serde', ':', ':', '{', 'Serialize', ',', 'de', ':', ':', 'DeserializeOwned', '}', ';'], 'attributes': []}, {'kind': 'use', 'head': ['use', 'std', ':', ':', '{', 'collections', ':', ':', 'BTreeMap', ',', 'io', ':', ':', 'Write', ',', 'sync', ':', ':', 'Arc', '}', ';'], 'attributes': []}, {'kind': 'enum', 'head': ['enum', 'VisitPhase'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Copy', ',', 'Debug', ')', ']', '#', '[', 'repr', '(', 'usize', ')', ']'], 'body': ['Other', ',', 'Domain', ',', 'HistoryProjection', ',', 'HistoryLedger', ',', 'FactEncode', ',', 'ResultIndex', ',', 'StateIndex', ',', 'WalIndex', ',']}, {'kind': 'const', 'head': ['const', 'MAINTENANCE_SLICE_VISITS', ':', 'u64', '=', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'MAINTENANCE_SLICE_WORK', ':', 'u64', '=', '1', '0', '2', '4', '*', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'const', 'head': ['const', 'MAINTENANCE_SLICE_STAGE', ':', 'u64', '=', '1', '0', '2', '4', '*', '1', '0', '2', '4', ';'], 'attributes': []}, {'kind': 'struct', 'head': ['struct', 'Budget'], 'attributes': [], 'body': ['phase', ':', 'VisitPhase', ',', 'visit_attempts', ':', '[', 'u64', ';', '8', ']', ',', 'visit_charged', ':', 'u64', ',', 'visit_exhausted', ':', 'bool', ',', 'visits', ':', 'u64', ',', 'logical_io', ':', 'u64', ',', 'work', ':', 'u64', ',', 'staged', ':', 'u64', ',', 'resident', ':', 'u64', ',']}, {'kind': 'impl', 'head': ['impl', 'Budget'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'cold', '(', ')', '-', '>', 'Self'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'hot', '(', ')', '-', '>', 'Self'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'take', '(', 'axis', ':', '&', 'mut', 'u64', ',', 'n', ':', 'u64', ',', 'label', ':', '&', 'str', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'phase', '(', '&', 'mut', 'self', ',', 'phase', ':', 'VisitPhase', ')'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'visit', '(', '&', 'mut', 'self', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'maintenance_slice', '<', 'T', '>', '(', '&', 'mut', 'self', ',', 'run', ':', 'impl', 'FnOnce', '(', '&', 'mut', 'Self', ')', '-', '>', 'Result', '<', 'T', '>', ',', ')', '-', '>', 'Result', '<', '(', 'T', ',', '(', 'u64', ',', 'u64', ',', 'u64', ')', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'take_allowance', '(', '&', 'mut', 'self', ',', 'visits', ':', 'u64', ',', 'io', ':', 'u64', ',', 'work', ':', 'u64', ',', 'stage', ':', 'u64', ',', 'resident', ':', 'u64', ',', ')', '-', '>', 'Result', '<', 'Self', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'require_projection_room', '(', '&', 'self', ',', 'visits', ':', 'u64', ',', 'work', ':', 'u64', ',', 'stage', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'fund_from', '(', '&', 'mut', 'self', ',', 'owner', ':', '&', 'mut', 'Self', ',', 'visits', ':', 'u64', ',', 'io', ':', 'u64', ',', 'work', ':', 'u64', ',', 'stage', ':', 'u64', ',', 'resident', ':', 'u64', ',', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'require_remaining', '(', '&', 'self', ',', 'io', ':', 'u64', ',', 'work', ':', 'u64', ',', 'stage', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'visit_exhausted', '(', '&', 'self', ')', '-', '>', 'bool'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'io', '(', '&', 'mut', 'self', ',', 'n', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'work', '(', '&', 'mut', 'self', ',', 'n', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'stage', '(', '&', 'mut', 'self', ',', 'n', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'resident', '(', '&', 'mut', 'self', ',', 'n', ':', 'u64', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'Count'], 'attributes': [], 'body': ['count', ':', 'u64', ',', 'cap', ':', 'u64', ',']}, {'kind': 'impl', 'head': ['impl', 'Write', 'for', 'Count'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'write', '(', '&', 'mut', 'self', ',', 'data', ':', '&', '[', 'u8', ']', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', 'usize', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'flush', '(', '&', 'mut', 'self', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'Buffer'], 'attributes': [], 'body': ['bytes', ':', 'Vec', '<', 'u8', '>', ',', 'cap', ':', 'usize', ',']}, {'kind': 'impl', 'head': ['impl', 'Write', 'for', 'Buffer'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'write', '(', '&', 'mut', 'self', ',', 'data', ':', '&', '[', 'u8', ']', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', 'usize', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'flush', '(', '&', 'mut', 'self', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'struct', 'head': ['struct', 'Compare', '<', "'a", '>'], 'attributes': [], 'body': ['bytes', ':', '&', "'a", '[', 'u8', ']', ',', 'at', ':', 'usize', ',']}, {'kind': 'impl', 'head': ['impl', 'Write', 'for', 'Compare', '<', "'_", '>'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'write', '(', '&', 'mut', 'self', ',', 'data', ':', '&', '[', 'u8', ']', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', 'usize', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'flush', '(', '&', 'mut', 'self', ')', '-', '>', 'std', ':', ':', 'io', ':', ':', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'fn', 'head': ['fn', 'profile', '(', 'role', ':', 'Role', ')', '-', '>', '(', 'u16', ',', 'u64', ',', 'usize', ')'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'encode', '<', 'T', ':', 'Serialize', '+', '?', 'Sized', '>', '(', 'value', ':', '&', 'T', ',', 'cap', ':', 'u64', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'Vec', '<', 'u8', '>', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'decode', '<', 'T', ':', 'DeserializeOwned', '+', 'Serialize', '>', '(', 'bytes', ':', '&', '[', 'u8', ']', ',', 'role', ':', 'Role', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'T', '>'], 'attributes': []}, {'kind': 'struct', 'head': ['struct', 'ObjectBatch'], 'attributes': ['#', '[', 'derive', '(', 'Clone', ',', 'Default', ')', ']'], 'body': ['pub', '(', 'crate', ')', 'ledger_facts', ':', 'Vec', '<', '(', 'history_ledger', ':', ':', 'Key', ',', 'history_ledger', ':', ':', 'Fact', ')', '>', ',', 'pub', 'objects', ':', 'BTreeMap', '<', 'BlobId', ',', 'Arc', '<', '[', 'u8', ']', '>', '>', ',', 'pub', 'refs', ':', 'BTreeMap', '<', '(', 'Role', ',', 'BlobId', ')', ',', 'ObjectRef', '>', ',', 'pub', '(', 'super', ')', 'index_nodes', ':', 'Vec', '<', '(', 'std', ':', ':', 'sync', ':', ':', 'Weak', '<', 'super', ':', ':', 'index', ':', ':', 'Node', '>', ',', 'ObjectRef', ')', '>', ',', 'pub', '(', 'super', ')', 'history_nodes', ':', 'Vec', '<', '(', 'Arc', '<', 'std', ':', ':', 'sync', ':', ':', 'Mutex', '<', 'std', ':', ':', 'collections', ':', ':', 'HashMap', '<', 'db', ':', ':', 'operation_history', ':', ':', 'WeakHistoryNode', '<', 'crate', ':', ':', 'ProjectChangeSet', '>', ',', 'ObjectRef', ',', '>', ',', '>', ',', '>', ',', 'db', ':', ':', 'operation_history', ':', ':', 'WeakHistoryNode', '<', 'crate', ':', ':', 'ProjectChangeSet', '>', ',', 'ObjectRef', ',', ')', '>', ',']}, {'kind': 'impl', 'head': ['impl', 'ObjectBatch'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'raw', '(', '&', 'mut', 'self', ',', 'project', ':', 'ProjectId', ',', 'bytes', ':', 'Arc', '<', '[', 'u8', ']', '>', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'ObjectRef', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'put', '<', 'T', ':', 'Serialize', '>', '(', '&', 'mut', 'self', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'value', ':', '&', 'T', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'ObjectRef', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'persist', '<', 'S', ':', 'AsyncStorage', '>', '(', '&', 'self', ',', 'storage', ':', '&', 'S', ',', 'b', ':', '&', 'mut', 'Budget', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}]}, {'kind': 'fn', 'head': ['fn', 'read_raw', '<', 'S', ':', 'AsyncStorage', '>', '(', 'storage', ':', '&', 'S', ',', 'reference', ':', '&', 'ObjectRef', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'Vec', '<', 'u8', '>', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'read', '<', 'S', ':', 'AsyncStorage', ',', 'T', ':', 'DeserializeOwned', '+', 'Serialize', '>', '(', 'storage', ':', '&', 'S', ',', 'reference', ':', '&', 'ObjectRef', ',', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', 'T', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'head_bytes', '<', 'S', ':', 'AsyncStorage', '>', '(', 'storage', ':', '&', 'S', ')', '-', '>', 'Result', '<', 'Option', '<', 'Vec', '<', 'u8', '>', '>', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'expected_reference', '<', 'T', ':', 'Serialize', '>', '(', 'project', ':', 'ProjectId', ',', 'role', ':', 'Role', ',', 'expected', ':', '&', 'T', ',', 'original', ':', '&', 'ObjectRef', ',', 'b', ':', '&', 'mut', 'Budget', ',', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'fn', 'head': ['fn', 'verify_bootstrap', '<', 'S', ':', 'AsyncStorage', '>', '(', 'storage', ':', '&', 'S', ',', 'project', ':', 'ProjectId', ',', 'context', ':', '&', 'OperationContext', ',', ')', '-', '>', 'Result', '<', '(', ')', '>'], 'attributes': []}, {'kind': 'impl', 'head': ['impl', 'ObjectBatch'], 'attributes': [], 'members': [{'kind': 'fn', 'head': ['fn', 'merge', '(', '&', 'mut', 'self', ',', 'other', ':', 'Self', ')'], 'attributes': []}]}]}
+_EPH_BOUND_NAMES = frozenset(['Arc', 'AssetId', 'AssetRevision', 'AssetRevisionId', 'AsyncStorage', 'Author', 'AuthorOwner', 'AuthorizationRequirement', 'BTreeMap', 'BlobId', 'Bootstrap', 'BorrowedStorage', 'Branch', 'Budget', 'BudgetExceeded', 'Buffer', 'CONTROL_BYTES', 'Catalog', 'ChangeSetId', 'Checkpoint', 'Clone', 'CodecIdentity', 'Compare', 'CompositeUnproven', 'ConfirmedHead', 'ControlReservation', 'Copy', 'Count', 'CreationRegistry', 'DATA_BYTES', 'DateTime', 'Debug', 'Default', 'Delta', 'Deserialize', 'DeserializeOwned', 'Diff', 'Display', 'Domain', 'Effect', 'Entry', 'Envelope', 'Eq', 'Err', 'Error', 'Execute', 'FORMAT', 'Fact', 'FactEncode', 'FnOnce', 'From', 'FrozenFlush', 'FrozenSaveWitness', 'Full', 'HISTORY_BYTES', 'HISTORY_COUNT', 'HashMap', 'Head', 'HeadView', 'HistoryEntry', 'HistoryLedger', 'HistoryNode', 'HistoryProjection', 'HistoryRoot', 'Image', 'ImageId', 'Index', 'IndexMembership', 'IndexNode', 'IndexRoot', 'Intent', 'Into', 'InvalidRequest', 'Key', 'Lane', 'Leaf', 'MAINTENANCE_SLICE_STAGE', 'MAINTENANCE_SLICE_VISITS', 'MAINTENANCE_SLICE_WORK', 'Mutex', 'NamespacedIdGenerator', 'Node', 'None', 'NotFound', 'ObjectBatch', 'ObjectRef', 'Ok', 'OperationContext', 'OperationFailed', 'Option', 'Ord', 'Origin', 'Other', 'PROJECT_HEAD_PATH', 'PartialEq', 'PartialOrd', 'PendingReservations', 'Phase', 'PreparedEvent', 'PreparedFlush', 'PreparedPublication', 'Preserve', 'PrincipalContext', 'Project', 'ProjectBootstrap', 'ProjectChangeSet', 'ProjectCommandError', 'ProjectCommandId', 'ProjectCommandRequest', 'ProjectCommandResult', 'ProjectCommandStatus', 'ProjectEditCursor', 'ProjectEditSessionId', 'ProjectErrorCode', 'ProjectExclusiveBackendWriter', 'ProjectHistoryState', 'ProjectId', 'ProjectPublisher', 'ProjectReferenceWriterGuard', 'ProjectRevision', 'ProjectSessionEditRequest', 'ProjectSessionEditStatus', 'ProjectSessionSaveHistory', 'ProjectionStep', 'Publication', 'PublicationFence', 'PublicationLane', 'PublicationPlan', 'PublishedCommit', 'QuotaSet', 'RawBody', 'Ready', 'Redo', 'RegisteredTemplate', 'Representation', 'Request', 'RequestData', 'RequestDataBorrowed', 'Result', 'ResultIndex', 'ResultOnly', 'Role', 'Runtime', 'S', 'Save', 'SaveCompletion', 'SavePolicy', 'SaveReplayKind', 'SavedOwner', 'SavedReceipt', 'SavedSelection', 'SelectionChange', 'Self', 'Serialize', 'Settings', 'Single', 'Sized', 'Some', 'StateIndex', 'StateRoot', 'StorageError', 'StorageScheme', 'StoredEntry', 'String', 'T', 'TerminalOutcome', 'TerminalResult', 'TransportJsonLimits', 'Undo', 'Utc', 'V', 'VERSION', 'Vec', 'VirtualPath', 'VisitPhase', 'W', 'WalFrame', 'WalIndex', 'WalKind', 'WalProjectionJob', 'WalReservation', 'Weak', 'WeakHistoryNode', 'Write', '_', '_000', '_000_000', 'actual', 'actual_diff', 'adapter', 'admit', 'admit_result_details', 'admit_wal_refs', 'after', 'after_revision', 'all', 'as', 'as_ref', 'as_slice', 'async', 'at', 'audit_native_json', 'audit_work', 'author', 'author_binding', 'author_revision', 'await', 'axis', 'b', 'base', 'before', 'before_revision', 'binding', 'body', 'bool', 'budget', 'bytes', 'cache', 'canonical_codec', 'canonical_version', 'cap', 'catalog', 'cell_id', 'cell_permission', 'cell_storage', 'cfg', 'changed_images', 'charge', 'charged_bytes', 'check', 'checked_add', 'checked_mul', 'checked_sub', 'checkpoint', 'checkpoint_entry', 'chrono', 'clone', 'codec', 'cold', 'collections', 'command', 'command_id', 'compare', 'confirm', 'const', 'contains_key', 'context', 'control_reservation', 'count', 'covered_frame_id', 'covered_sequence', 'crate', 'creation', 'cursor', 'data', 'db', 'de', 'decode', 'default', 'define_id', 'delta', 'delta_version', 'deny_unknown_fields', 'depth', 'derive', 'derive_change', 'derive_image', 'descriptor', 'descriptor_matches', 'digest', 'domain', 'e', 'effect', 'else', 'encode', 'end', 'entries', 'entry', 'enum', 'envelope', 'epoch', 'error', 'expected', 'expected_objects', 'expected_reference', 'expired_result_snapshots_through', 'extend', 'extend_from_slice', 'extra', 'false', 'feature', 'filter', 'final_digest', 'final_head', 'flush', 'fmt', 'fn', 'for', 'for_bytes', 'format', 'forward_diff', 'forward_requirements', 'from', 'from_slice', 'frozen_binding', 'frozen_cursor', 'frozen_owners', 'frozen_previous', 'frozen_save_binding', 'frozen_saved', 'frozen_sequence', 'frozen_state', 'fund_from', 'get', 'head_bytes', 'header', 'height', 'history', 'history_ledger', 'history_nodes', 'history_payloads', 'history_summary', 'hot', 'id', 'if', 'image', 'image_identity', 'images', 'impl', 'in', 'index', 'index_nodes', 'input', 'insert', 'interpret_effect', 'interpret_save_effect', 'into_raw', 'invalid', 'io', 'is_directory', 'is_empty', 'is_some', 'items', 'key', 'kind', 'label', 'last_sequence', 'ledger_facts', 'left', 'len', 'length', 'let', 'lexical', 'lexical_work', 'load', 'lock', 'logical_id', 'logical_io', 'm', 'maintenance_slice', 'map', 'map_err', 'match', 'max_key', 'merge', 'metadata', 'metadata_async', 'min', 'min_key', 'mod', 'mut', 'n', 'new', 'new_objects', 'node', 'notify_lane', 'objects', 'ok', 'ok_or_else', 'open', 'operation', 'operation_history', 'or_insert', 'or_insert_with', 'origin', 'original', 'other', 'outcome', 'output', 'owner', 'owners', 'parent', 'parse_and_compare', 'path', 'payload', 'pending_plan', 'persist', 'phase', 'plan', 'populate', 'populate_template', 'preflight_transport_lexical_work', 'previous', 'principal', 'profile', 'project', 'pub', 'publication', 'publication_context', 'publication_generation', 'published_commit', 'published_revision', 'publisher', 'put', 'quota_set', 'raw', 'read', 'read_async', 'read_mixed', 'read_raw', 'reanchored', 'records', 'recovery_record_transport', 'redo', 'redo_count', 'reference', 'refs', 'rename_all', 'replay_save_step', 'repr', 'representation', 'request', 'require', 'require_projection_room', 'require_remaining', 'resident', 'resource_object_path', 'result', 'result_budget', 'results', 'retained_reservation', 'return', 'reverse', 'reverse_diff', 'reverse_requirements', 'revision', 'right', 'role', 'root_view', 'roots', 'run', 'runtime', 'saturating_add', 'saturating_sub', 'save', 'save_binding', 'save_proof', 'save_replay', 'save_witness', 'saved', 'saved_image_at_creation', 'saved_through', 'schema', 'selected', 'self', 'semantic_digest', 'sequence', 'serde', 'serde_json', 'settings', 'slice', 'snapshot_catalog', 'snapshot_owners', 'snapshot_saved', 'snapshot_settings', 'source', 'source_digest', 'source_state_digest', 'split_key', 'stage', 'staged', 'staging', 'state', 'status', 'std', 'step', 'storage', 'storage_generation', 'store_resource_object_bounded', 'str', 'string_bytes', 'struct', 'super', 'sync', 'tag', 'tail', 'take', 'take_allowance', 'terminal', 'text', 'through_state', 'tip', 'to', 'to_string', 'to_writer', 'tree', 'true', 'try_from', 'try_reserve_exact', 'type', 'u16', 'u32', 'u64', 'u8', 'undo', 'undo_count', 'updated_at', 'upgrade', 'use', 'used', 'usize', 'validate', 'value', 'verify_bootstrap', 'version', 'visit', 'visit_attempts', 'visit_charged', 'visit_exhausted', 'visits', 'w', 'wal_budget', 'wal_epoch', 'wal_projection', 'wal_reservation', 'wal_sequence', 'wal_tip', 'windows', 'with_budget', 'witness', 'work', 'working_schema', 'write'])
+
+
+_EPH_VISIT_PHASE_REPR = ['#', '[', 'repr', '(', 'usize', ')', ']', 'pub', '(', 'crate', ')', 'enum', 'VisitPhase', '{', 'Other', ',', 'Domain', ',', 'HistoryProjection', ',', 'HistoryLedger', ',', 'FactEncode', ',', 'ResultIndex', ',', 'StateIndex', ',', 'WalIndex', ',', '}']
+
+def _eph_tokens(source):
+    return _token_values(_rust_tokens(source))
+
+
+def _eph_direct_items(text, source_path):
+    # Actual-source profile: one isolated ImageId module; two whole-token-fixed
+    # ID helpers. No suffix stripping and no general macro-name whitelist.
+    source = _explicit_production_source(text)
+    tokens = _rust_tokens(source); groups = _rust_groups(tokens)
+    image_module = _eph_tokens('mod image_identity { use std::result::Result; cell_id::define_id!(pub struct ImageId("authorimage")); }')
+    at = 0; ordinal = 0; image_count = 0; helpers = set(); allowed_bangs = set()
+    while at < len(tokens):
+        beginning = at
+        while _token_values(tokens[at:at+2]) == ['#','[']:
+            at = groups[at+1]+1
+        end = _rust_item_end(tokens, at, groups)
+        if end is None:
+            raise ValueError('unsupported complete top-level item/path')
+        words = _token_values(tokens[beginning:end+1])
+        if words == image_module:
+            if source_path != _EPH_SCHEMA or ordinal != 9 or image_count:
+                raise ValueError('ImageId module must be the sole reviewed schema item at ordinal 9')
+            image_count += 1
+            allowed_bangs.add(beginning + words.index('!'))
+        else:
+            records = _direct_rust_items(source[tokens[beginning][2]:tokens[end][3]])
+            if len(records) != 1:
+                raise ValueError('unsupported top-level item multiplicity')
+            record = records[0]
+            if (source_path == _EPH_PARENT and record['kind'] == 'fn'
+                    and record['name'] in {'derive_image','derive_change'}):
+                name = record['name']; expected = _EPH_METHOD_PROFILE[name]
+                if (name in helpers or record['attributes'].strip()
+                        or _token_values(record['head']) != expected['head']
+                        or _eph_tokens(record['body']) != expected['body']):
+                    raise ValueError('reviewed complete ID helper token shape drift: '+name)
+                bangs = [i for i in range(beginning,end+1) if tokens[i][1] == '!']
+                if len(bangs) != 1 or tokens[bangs[0]-1][1] != 'format':
+                    raise ValueError('reviewed ID helper macro multiplicity/path')
+                helpers.add(name); allowed_bangs.add(bangs[0])
+            if (source_path == _EPH_CODEC and record['kind'] == 'impl'
+                    and _token_values(record['head']) == ['impl', 'Budget']):
+                # The one diagnostic format! is accepted only with the complete
+                # reviewed Budget.visit method. Other Budget macros still fail.
+                visit = _eph_method([record], 'Budget', 'visit')
+                expected = _EPH_METHOD_PROFILE['Budget.visit']
+                if (visit['attributes'].strip()
+                        or _token_values(visit['head']) != expected['head']
+                        or _eph_tokens(visit['body']) != expected['body']):
+                    raise ValueError('reviewed Budget.visit token shape drift')
+                bangs = [i for i in range(beginning,end+1) if tokens[i][1] == '!']
+                if len(bangs) != 1 or tokens[bangs[0]-1][1] != 'format':
+                    raise ValueError('unreviewed Budget macro invocation')
+                allowed_bangs.add(bangs[0])
+        at = end+1; ordinal += 1
+    if image_count != (1 if source_path == _EPH_SCHEMA else 0):
+        raise ValueError('missing or misplaced isolated ImageId module')
+    if helpers != ({'derive_image','derive_change'} if source_path == _EPH_PARENT else set()):
+        raise ValueError('missing reviewed ID helper')
+    # Validate the complete original stream; only the three exact invocation
+    # sites above are permitted. Nothing is erased, including nested source.
+    for index, token in enumerate(tokens):
+        if (token[1] == '!' and index > 0 and tokens[index-1][0] == 'identifier'
+                and index+1 < len(tokens) and tokens[index+1][1] in ('(','[','{')
+                and index not in allowed_bangs):
+            raise ValueError('unsupported macro invocation outside exact reviewed source scope')
+    return _direct_rust_items(source)
+
+
+def _eph_one(items, kind, name):
+    found = [item for item in items if item['kind'] == kind and item['name'] == name]
+    if len(found) != 1:
+        raise ValueError('expected one direct '+kind+' '+name)
+    return found[0]
+
+
+def _eph_method(items, owner, name):
+    # Both reviewed ObjectBatch impl blocks remain closed by the declaration
+    # profile. A method must occur exactly once across this exact owner inventory.
+    impls = [item for item in items if item['kind']=='impl'
+             and _token_values(item['head'])==['impl',owner]]
+    expected_count = {'ObjectRef': 1, 'ObjectBatch': 2, 'Budget': 1}.get(owner)
+    if expected_count is None or len(impls) != expected_count:
+        raise ValueError('unexpected reviewed direct impl inventory for '+owner)
+    members = [member for item in impls for member in _direct_rust_items(item['body'])]
+    return _eph_one(members, 'fn', name)
+
+
+def _eph_attributes(attributes, serde_shape):
+    tokens=_rust_tokens(attributes);groups=_rust_groups(tokens);at=0
+    allowed={'Clone','Copy','Debug','Default','Eq','PartialEq','Ord','PartialOrd','Serialize','Deserialize'}
+    while at<len(tokens):
+        if _token_values(tokens[at:at+2])!=['#','[']:
+            return False
+        end=groups[at+1];words=_token_values(tokens[at+2:end])
+        if words[:2]==['derive','(']:
+            if any(t[0]=='identifier' and t[1] not in allowed for t in tokens[at+3:end]):
+                return False
+        elif words!=serde_shape:
+            return False
+        at=end+1
+    return _strict_serde_declaration(attributes,serde_shape)
+
+
+def _eph_declaration_shape(item):
+    shape = {'kind': item['kind'], 'head': _token_values(item['head']),
+             'attributes': _eph_tokens(item['attributes'])}
+    if item['kind'] in {'struct', 'enum'} or (item['kind'] == 'mod' and item['braced']):
+        # Payload/header field changes require an explicit reviewed profile diff.
+        shape['body'] = _eph_tokens(item['body'])
+    if item['kind'] == 'impl':
+        # Close generic/trait/inherent impl owners AND their member inventory.
+        # An added impl Envelope<T>, including a constructor spelling Self, is
+        # rejected before any assumption about its construction syntax.
+        members = _direct_rust_items(item['body'])
+        if any(member['kind'] != 'fn' for member in members):
+            raise ValueError('unsupported impl member declaration')
+        shape['members'] = [_eph_declaration_shape(member) for member in members]
+    if item['kind'] == 'fn':
+        # Inner items can introduce globally applicable impls even inside a
+        # function. Current reviewed functions contain none. Close all such
+        # declarations rather than guessing lexical shadowing/dataflow.
+        forbidden = {'const','static','fn','use','type','mod','extern','struct',
+                     'enum','trait','union','impl','macro','macro_rules'}
+        if any(kind == 'identifier' and value in forbidden
+               for kind,value,*_ in _rust_tokens(item['body'])):
+            # Only this full reviewed method owns the three local slice constants.
+            # No arbitrary const/type/use/function/impl declaration is admitted.
+            expected = _EPH_METHOD_PROFILE['Budget.maintenance_slice']
+            if (item['attributes'].strip()
+                    or _token_values(item['head']) != expected['head']
+                    or _eph_tokens(item['body']) != expected['body']):
+                raise ValueError('unsupported nested declaration in function')
+    return shape
+
+
+def _eph_inert_string_constant(item):
+    # Preserve the existing scanner's literal-decoy positive test. Only a
+    # direct, unreferenced &str literal with no attributes can be ignored.
+    # Its name must be absent from ALL reviewed identifiers (incl import roots).
+    tokens = item['head']; words = _token_values(tokens)
+    return (item['kind'] == 'const' and not item['attributes'].strip()
+            and len(words) == 8 and words[0] == 'const'
+            and tokens[1][0] == 'identifier' and words[1] not in _EPH_BOUND_NAMES
+            and words[2:6] == [':','&','str','=']
+            and tokens[6][0] == 'literal' and words[6].startswith(('"','r"','r#'))
+            and words[7] == ';')
+
+
+def _eph_reviewed_save_policy_cfg(tokens, groups, at, source_path):
+    # One exact feature-gated conversion item, at direct schema scope only.
+    # No arbitrary cfg, conditional header, field, method or module opt-in.
+    expected = _EPH_SAVE_POLICY_IMPL
+    return (source_path == _EPH_SCHEMA
+            and _token_values(tokens[at:at+len(expected)]) == expected
+            and not any(opening < at < closing
+                        for opening, closing in groups.items() if opening < closing))
+
+
+def _eph_reviewed_visit_phase_repr(tokens, groups, at, source_path):
+    # One complete direct codec enum; no conditional/wire-header repr opt-in.
+    expected = _EPH_VISIT_PHASE_REPR
+    return (source_path == _EPH_CODEC
+            and _token_values(tokens[at:at+len(expected)]) == expected
+            and not any(opening < at < closing
+                        for opening, closing in groups.items() if opening < closing))
+
+
+@lru_cache(maxsize=8)
+def _eph_source_profile(parent, schema, codec):
+    """Pure complete-source-string cache; no file/path/check-result caching."""
+    errors=[];variants=[];texts={_EPH_PARENT:parent,_EPH_SCHEMA:schema,_EPH_CODEC:codec}
+    def need(ok,message):
+        if not ok:errors.append('enum parameter header: '+message)
+    try:
+        records={path:_eph_direct_items(text,path) for path,text in texts.items()}
+        for path,text in texts.items():
+            actual = [_eph_declaration_shape(item) for item in records[path]
+                      if not _eph_inert_string_constant(item)]
+            need(actual == _EPH_DECLARATION_PROFILE[path],
+                 'closed declaration/import/impl inventory drift: '+path)
+            production=_explicit_production_source(text)
+            tokens=_rust_tokens(production);groups=_rust_groups(tokens)
+            modules=[]; guard_declarations=0; version_declarations=0; constructors={'Envelope':0,'ObjectRef':0}
+            for at,t in enumerate(tokens):
+                if t[0]!='identifier':continue
+                value=t[1]
+                following=tokens[at+1][1] if at+1<len(tokens) else ''
+                if value in constructors:
+                    if following=='{' and (at==0 or tokens[at-1][1] not in {'struct','impl'}):
+                        constructors[value]+=1
+                    need(_token_values(tokens[at+1:at+4])!=[':',':','<'],'unsupported protected turbofish construction')
+                if value=='unsafe':need(False,'unsupported unsafe source edge')
+                if value=='fn' and following=='require':
+                    guard_declarations+=1
+                    need(path==_EPH_PARENT,'shadowed require helper: '+path)
+                if value in ('const','static') and following=='VERSION':
+                    version_declarations+=1
+                    need(path==_EPH_SCHEMA and value=='const','shadowed VERSION: '+path)
+                if value=='mod':
+                    words=_token_values(tokens[at:at+3])
+                    need((path==_EPH_PARENT and len(words)==3 and words[1] in _EPH_MODULES and words[2]==';') or (path==_EPH_SCHEMA and words==['mod','image_identity','{']),
+                         'unsupported production module edge: '+path)
+                    modules.append(words[1] if len(words)>1 else '?')
+                if value in ('macro','macro_rules'):
+                    need(False,'unsupported production macro definition: '+path)
+                # Macro full path/scope/uniqueness was validated against the
+                # original stream by _eph_direct_items before any token erasure.
+                if value=='type':
+                    end=_rust_item_end(tokens,at,groups)
+                    if end is not None:
+                        need(not _EPH_PROTECTED.intersection(_token_values(tokens[at:end+1])),
+                             'protected declaration alias: '+path)
+            need(constructors==({'Envelope':1,'ObjectRef':2} if path==_EPH_CODEC else {'Envelope':0,'ObjectRef':0}),'protected constructor inventory: '+path)
+            need(guard_declarations==(1 if path==_EPH_PARENT else 0),'require helper multiplicity')
+            need(version_declarations==(1 if path==_EPH_SCHEMA else 0),'VERSION multiplicity')
+            for ai in range(len(tokens)-2):
+                if tokens[ai][1]!='#':continue
+                bi=ai+2 if tokens[ai+1][1]=='!' else ai+1
+                if tokens[bi][1]!='[':continue
+                words=_token_values(tokens[bi+1:groups[bi]])
+                need((bool(words) and words[0] in {'derive','serde'})
+                     or _eph_reviewed_save_policy_cfg(tokens, groups, ai, path)
+                     or _eph_reviewed_visit_phase_repr(tokens, groups, ai, path),
+                     'unsupported production attribute: '+path)
+                if words and words[0]=='derive':
+                    allowed={'Clone','Copy','Debug','Default','Eq','PartialEq','Ord','PartialOrd','Serialize','Deserialize'}
+                    need(all(t[0]!='identifier' or t[1] in allowed for t in tokens[bi+2:groups[bi]]),
+                         'unreviewed derive macro: '+path)
+            if path==_EPH_PARENT:
+                need(len(modules)==len(_EPH_MODULES) and set(modules)==_EPH_MODULES,
+                     'parent module closure drift')
+            for item in records[path]:
+                words=_token_values(item['head'])
+                if item['kind']=='mod':need(not item['attributes'].strip(),'conditional/path module edge')
+                if item['kind']=='use':
+                    if '*' in words:
+                        allowed=(path in {_EPH_SCHEMA,_EPH_CODEC} and words==['use','super',':',':','*',';']) or (path==_EPH_PARENT and words==['use','schema',':',':','*',';'])
+                        need(allowed,'unreviewed glob import: '+path)
+                    elif _EPH_PROTECTED.intersection(words):
+                        need((path==_EPH_SCHEMA and words==_eph_tokens('use serde::{Deserialize,Serialize};')) or (path==_EPH_CODEC and words==_eph_tokens('use serde::{Serialize,de::DeserializeOwned};')) or (path==_EPH_SCHEMA and words==_eph_tokens('use db::{AssetId,AssetRevisionId,BlobId,ChangeSetId,ProjectId};')) or (path==_EPH_CODEC and words==_eph_tokens('use db::{BlobId,ProjectId};')),
+                             'protected import/rebinding: '+path)
+        schema_items=records[_EPH_SCHEMA]
+        role=_eph_one(schema_items,'enum','Role')
+        envelope=_eph_one(schema_items,'struct','Envelope')
+        reference=_eph_one(schema_items,'struct','ObjectRef')
+        need(_token_values(role['head'])==['enum','Role'],'Role header shape')
+        need(_eph_attributes(role['attributes'],['serde','(','rename_all','=','"snake_case"',')']),
+             'Role must use exact snake_case Serde with actual derives')
+        rt=_rust_tokens(role['body'])
+        need(len(rt)%2==0 and bool(rt) and all(rt[i][0]=='identifier' and rt[i+1][1]==',' for i in range(0,len(rt)-1,2)),
+             'Role must be a closed direct unit-variant enum')
+        if len(rt)%2==0 and rt:
+            variants=[rt[i][1] for i in range(0,len(rt),2)]
+        need(len(variants)==len(set(variants)) and variants.count('RawBody')==1,'Role/raw exception inventory')
+        need(all(re.fullmatch(r'(?:[A-Z][a-z0-9]+)+',v) for v in variants),'unsupported Role naming rule')
+        need(_token_values(envelope['head'])==['struct','Envelope','<','T','>'],'exact Envelope<T> declaration')
+        for record,name in [(envelope,'Envelope'),(reference,'ObjectRef')]:
+            need(_eph_attributes(record['attributes'],['serde','(','deny_unknown_fields',')']),name+' strict Serde attributes')
+        for name,typ in [('role','Role'),('version','u32'),('project','ProjectId'),('payload','T')]:
+            need(_mandatory_direct_field(envelope,name,typ),'mandatory direct Envelope field '+name)
+        need(_eph_tokens(envelope['body'])==_eph_tokens('pub role:Role,pub version:u32,pub project:ProjectId,pub payload:T,'),
+             'Envelope field inventory must be exact')
+        for name,typ in [('role','Role'),('version','u32'),('project','ProjectId'),('digest','BlobId'),('length','u64')]:
+            need(_mandatory_direct_field(reference,name,typ),'mandatory ObjectRef field '+name)
+        version=_eph_one(schema_items,'const','VERSION')
+        need(not version['attributes'].strip() and _token_values(version['head'])==_eph_tokens('const VERSION:u32=1;'),
+             'actual direct VERSION1 constant')
+        # Duplicate/hidden protected type declarations cannot supply this binding.
+        for name in ['Envelope','Role','ObjectRef']:
+            for path,text in texts.items():
+                all_types=all_production_types(text)
+                need((name in all_types and all_types[name] is not None) if path==_EPH_SCHEMA else name not in all_types,
+                     'duplicate/hidden protected type '+name+': '+path)
+        selected={'require':_eph_one(records[_EPH_PARENT],'fn','require'),
+                  'ObjectRef.check':_eph_method(schema_items,'ObjectRef','check'),
+                  'ObjectBatch.put':_eph_method(records[_EPH_CODEC],'ObjectBatch','put'),
+                  'ObjectBatch.raw':_eph_method(records[_EPH_CODEC],'ObjectBatch','raw'),
+                  'read_raw':_eph_one(records[_EPH_CODEC],'fn','read_raw'),
+                  'read':_eph_one(records[_EPH_CODEC],'fn','read'),
+                  'derive_image':_eph_one(records[_EPH_PARENT],'fn','derive_image'),
+                  'derive_change':_eph_one(records[_EPH_PARENT],'fn','derive_change'),
+                  'Budget.visit':_eph_method(records[_EPH_CODEC],'Budget','visit'),
+                  'Budget.maintenance_slice':_eph_method(records[_EPH_CODEC],'Budget','maintenance_slice')}
+        for name,item in selected.items():
+            expected=_EPH_METHOD_PROFILE[name]
+            need(not item['attributes'].strip() and _token_values(item['head'])==expected['head']
+                 and _eph_tokens(item['body'])==expected['body'],
+                 'reviewed parameter/construction/guard token shape drift: '+name)
+    except (ValueError,KeyError,IndexError,TypeError) as e:
+        errors.append('enum parameter source profile failed closed: '+str(e))
+    return tuple(errors),tuple(variants)
+
+
+def _eph_load(root):
+    texts=[]
+    for path in [_EPH_PARENT,_EPH_SCHEMA,_EPH_CODEC]:
+        file=root/path
+        file.resolve().relative_to(root.resolve())
+        texts.append(file.read_text())
+    return _eph_source_profile(*texts)
+
+
+def enum_parameter_header_errors(root, row):
+    errors=[]
+    def need(ok,message):
+        if not ok:errors.append('enum parameter header: '+message)
+    b=row.get('enum_parameter_header')
+    keys={'mode','role_source','role_type','role_variant','raw_variant','codec_source','guard_source','writer','reader','reference_validator','raw_reader','raw_writer'}
+    if not isinstance(b,dict) or set(b)!=keys:
+        return ['enum parameter header: invalid closed metadata shape']
+    fixed={'mode':'reference-enum-parameter-v1','role_source':_EPH_SCHEMA,'role_type':'Role','raw_variant':'RawBody',
+           'codec_source':_EPH_CODEC,'guard_source':_EPH_PARENT,'writer':'ObjectBatch.put','reader':'read',
+           'reference_validator':'ObjectRef.check','raw_reader':'read_raw','raw_writer':'ObjectBatch.raw'}
+    need(all(b.get(k)==v for k,v in fixed.items()),'source/selector metadata escape')
+    allowed={'schema_id','schema_version','owner','type','identity_mode','identity_field','wire_role','version_field',
+             'version_constant','constant_source','codec_sources','enum_parameter_header','status','decode_policy'}
+    need(set(row)<=allowed,'unsupported row metadata / competing binding')
+    need(row.get('owner')==_EPH_SCHEMA and row.get('type')=='Envelope','only reviewed new Envelope owner may opt in')
+    need(row.get('identity_mode')=='fixed_role' and row.get('identity_field') is None,'no fabricated wire identity')
+    need(row.get('version_field')=='version' and row.get('version_constant')=='VERSION'
+         and row.get('constant_source')==_EPH_SCHEMA and type(row.get('schema_version')) is int and row['schema_version']==1,
+         'exact version declaration binding')
+    paths=row.get('codec_sources')
+    need(isinstance(paths,list) and len(paths)==3 and all(isinstance(p,str) for p in paths) and set(paths)==_EPH_SOURCES,'exact reviewed three sources required')
+    try:source_errors,variants=_eph_load(root)
+    except (OSError,ValueError,KeyError,IndexError,TypeError) as e:
+        return errors+['enum parameter source read failed closed: '+str(e)]
+    errors.extend(source_errors)
+    variant=b.get('role_variant')
+    need(isinstance(variant,str) and variant in variants and variant!='RawBody','unknown/unregistered typed Role')
+    if isinstance(variant,str):
+        wire=re.sub(r'(?<!^)(?=[A-Z])','_',variant).lower()
+        need(row.get('wire_role')==wire and row.get('schema_id')=='cell.project.reference.'+wire,
+             'Role variant/wire/family mismatch')
+    return errors
+
+
+def enum_parameter_header_inventory_errors(root, rows, registry=None):
+    if not rows and not (root/_EPH_SCHEMA).is_file():return []
+    if not rows:return ['enum parameter header: new Envelope source needs typed-role inventory']
+    errors=[]
+    for row in rows:errors.extend(enum_parameter_header_errors(root,row))
+    try:source_errors,variants=_eph_load(root)
+    except (OSError,ValueError,KeyError,IndexError,TypeError) as e:
+        return errors+['enum parameter inventory source failed: '+str(e)]
+    errors.extend(source_errors)
+    declared=[r.get('enum_parameter_header',{}).get('role_variant') for r in rows if isinstance(r.get('enum_parameter_header'),dict)]
+    if not all(isinstance(v,str) for v in declared):
+        return list(dict.fromkeys(errors+['enum parameter header: invalid role variant metadata']))
+    wanted=set(variants)-{'RawBody'}
+    if len(declared)!=len(set(declared)) or set(declared)!=wanted:
+        errors.append('enum parameter header: every typed Role must have exactly one family; RawBody is bytes-only')
+    if registry is not None:
+        if any(x.get('owner')==_EPH_SCHEMA and x.get('type')=='Envelope' for x in registry.get('non_envelope_version_types',[])):
+            errors.append('enum parameter header: Envelope cannot be hidden as a non-envelope DTO')
+    return list(dict.fromkeys(errors))
+
+
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
@@ -1200,6 +1578,8 @@ def check(root=ROOT, registry_path=REGISTRY):
     require('validate_envelope_capabilities' in envelope_source and 'values.len() == 1' in envelope_source, 'P1 closed capability validator missing')
     covered = set()
     explicit_approved_rows = []
+    enum_rows = [row for row in formats if row.get('enum_parameter_header') is not None]
+    errors.extend(enum_parameter_header_inventory_errors(root, enum_rows, registry))
     for row in formats:
         key = row['schema_id']
         path = root / row['owner']
@@ -1209,7 +1589,12 @@ def check(root=ROOT, registry_path=REGISTRY):
         version = row['schema_version']
         require(registry_version_policy(row), f'{key}: invalid strict registry version/capability policy')
         typ = row.get('type')
-        if row.get('explicit_header_binding') is not None:
+        if row.get('enum_parameter_header') is not None:
+            binding_errors = enum_parameter_header_errors(root, row)
+            errors.extend(f'{key}: {message}' for message in binding_errors)
+            if binding_errors: continue
+            covered.add((row['owner'], typ))
+        elif row.get('explicit_header_binding') is not None:
             try:
                 binding_errors = explicit_header_binding_errors(root,row)
             except (ValueError,KeyError,IndexError,TypeError) as error:
@@ -1323,6 +1708,20 @@ def check(root=ROOT, registry_path=REGISTRY):
         require((owner,typ) not in covered, f'envelope cannot also be excluded as internal DTO: {owner}::{typ}')
         require((owner,typ) not in explicit_inventory['codec_types'], f'codec impl cannot be excluded as non-envelope DTO: {owner}::{typ}')
     audit={(v['owner'],v['format']) for v in registry.get('codec_entrypoint_audit', [])}
+    registered_families = set(ids)
+    for item in registry.get('codec_entrypoint_audit', []):
+        require(item.get('format') in registered_families,
+                f'unknown codec-entrypoint format reference: {item.get("format")}')
+    for item in registry.get('serialization_boundary_audit', []):
+        references = item.get('families', [])
+        valid_references = (isinstance(references, list)
+                            and all(isinstance(value, str) for value in references)
+                            and len(references) == len(set(references)))
+        require(valid_references, 'invalid serialization-boundary family references')
+        if valid_references:
+            for family in references:
+                require(family in registered_families,
+                        f'unknown serialization-boundary format reference: {family}')
     for row in formats: require((row['owner'],row['schema_id']) in audit, f'missing serialization-boundary review: {row["schema_id"]}')
     # Arena experiments remain excluded except explicit registered format owners
     # and codec helpers. Their new current envelopes receive the same checks;
@@ -1410,9 +1809,9 @@ def negative_checks():
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
            ('non-current author version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.blueprint_program').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.blueprint_program') + 1)),
            ('Prefab version mismatch',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.prefab') + 1)),
-           ('unknown envelope version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(supported_versions=[1,2,3])),
+           ('unknown reference bootstrap version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project-refs').update(schema_version=2)),
            ('unknown required capability',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project_head').update(capability_sets={'1':None,'2':['cell.future']})),
-           ('silent v2 creation default',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project').update(default_write_version=2)),
+           ('silent reference creation default',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project-refs').update(default_write_version=2)),
            ('foreign schema dual-version opt-in',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(supported_versions=[1,2])),
            ('runtime UI downgrade',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=1)),
            ('runtime UI future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=3)),
@@ -1430,7 +1829,9 @@ def negative_checks():
            ('nested WAL fake constant',lambda d:next(v for v in d['formats'] if v['schema_id']==P3_WAL_FAMILY).update(version_constant='OBJECT_SCHEMA_VERSION')),
            ('missing nested serializer audit',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if not (v['owner']==P3_CODEC_OWNER and v['function']=='encode')])),
            ('unreviewed nested BodyRef DTO',lambda d:d.update(non_envelope_version_types=[v for v in d['non_envelope_version_types'] if not (v['owner']==P3_CODEC_OWNER and v['type']=='BodyRef')])),
-           ('shared header cannot be excluded',lambda d:d['non_envelope_version_types'].append(dict(owner=P3_CODEC_OWNER,type='ObjectHeader',reason='invalid duplicate exclusion')))]
+           ('shared header cannot be excluded',lambda d:d['non_envelope_version_types'].append(dict(owner=P3_CODEC_OWNER,type='ObjectHeader',reason='invalid duplicate exclusion'))),
+           ('dangling codec family reference',lambda d:d['codec_entrypoint_audit'][0].update(format='cell.unregistered_codec_family')),
+           ('dangling serialization family reference',lambda d:d['serialization_boundary_audit'][0].update(families=['cell.unregistered_boundary_family']))]
     for label,mutate in cases:
         changed=json.loads(json.dumps(current));mutate(changed)
         with tempfile.TemporaryDirectory() as directory:
@@ -1693,6 +2094,20 @@ def explicit_header_binding_self_test(root=ROOT, registry_path=REGISTRY):
             raise AssertionError('explicit header source inventory tests failed')
 
 
+def enum_parameter_profile_self_test(root=ROOT, registry_path=REGISTRY):
+    """Run fixed-profile source tests against current actual repository sources."""
+    import importlib.util
+    import types
+    path = root / 'scripts/tests/format_enum_parameter/run_tests.py'
+    spec = importlib.util.spec_from_file_location('_cell_enum_parameter_suite', path)
+    suite = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(suite)
+    result = suite.run(root=root, registry_path=registry_path,
+                       checker=types.SimpleNamespace(**globals()))
+    if result['status'] != 'PASS':
+        raise AssertionError('enum parameter source profile tests failed')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()
     errors,count,types=check()
@@ -1705,6 +2120,7 @@ def main():
         python_producer_self_test()
         negative_checks()
         explicit_header_binding_self_test()
+        enum_parameter_profile_self_test()
     print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; schema identity, current version and automation inventory agree.')
     return 0
 if __name__=='__main__':raise SystemExit(main())

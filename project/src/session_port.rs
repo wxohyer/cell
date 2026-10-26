@@ -839,6 +839,30 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
+    /// Scope and history policy are one reviewed command binding. Providers
+    /// without explicit Preserve support must reject it, never widen the scope.
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save_scoped_with_history(
+        &self,
+        command_id: crate::ProjectCommandId,
+        scope: crate::ProjectSessionSaveScope,
+        history: crate::ProjectSessionSaveHistory,
+        label: String,
+        revision: crate::ProjectRevision,
+        cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        if history == crate::ProjectSessionSaveHistory::Checkpoint {
+            self.prepare_session_save_scoped(command_id, scope, label, revision, cursor)
+        } else {
+            Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "prepare scoped save with history",
+                    "provider has no scoped Preserve publication",
+                ))
+            })
+        }
+    }
     /// Explicit publication scope. Settings never aliases an absent document.
     #[cfg(feature = "memory-first-authoring")]
     fn prepare_session_save_scoped(
@@ -1107,6 +1131,7 @@ pub(crate) fn recovery_port_error(
 ) -> ProjectSessionPortError {
     use crate::session_recovery::RecoveryLogError;
     let code = match &error {
+        RecoveryLogError::Reference(error) => project_error_code(error.code),
         RecoveryLogError::Budget => ProjectSessionErrorCode::BudgetExceeded,
         RecoveryLogError::Precondition | RecoveryLogError::Sequence => {
             ProjectSessionErrorCode::RevisionConflict

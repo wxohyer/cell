@@ -128,52 +128,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "project settings revision changed",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|e| {
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, e.to_string())
-        })?;
-        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-            &self.storage,
-        ));
-        let head = publisher
-            .head()
-            .await
-            .map_err(command_error)?
-            .ok_or_else(|| command_error("managed Head missing"))?;
-        let (manifest, manifest_hash) = read_manifest(&self.storage, query.project).await?;
-        let mut settings = current_settings(&self.state);
-        // Old projects have no accepted metadata yet. Display their existing informational
-        // fields, but never replace the authoritative main entry with a stale opening Manifest.
-        if self.state.catalog.project_metadata.is_none() {
-            settings.author = manifest.author.clone();
-            settings.description = manifest.description.clone();
-            settings.version = manifest.version.clone();
-            settings.icon = manifest.icon.clone();
-            settings.raytracing_enabled = manifest.raytracing_enabled;
+        if let Some(reference) = &self.reference {
+            self.read_authority_receipt().await.map_err(|e| {
+                ProjectCommandError::new(ProjectErrorCode::RevisionConflict, e.to_string())
+            })?;
+            let settings = current_settings(&self.state);
+            self.authorize_settings_main(principal, settings.main)?;
+            // Public API retains the historical field name; the identity is the
+            // actual selected Settings object, never the identity-only bootstrap.
+            return Ok(ProjectSettingsView {
+                project: query.project,
+                revision: self.revision,
+                settings,
+                read_only: self.access_mode != ProjectAccessMode::Writable,
+                manifest_hash: reference.settings.digest,
+                external_settings: None,
+            });
         }
-        let disk_settings = manifest.settings();
-        self.authorize_settings_main(principal, settings.main)?;
-        self.authorize_settings_main(principal, disk_settings.main)?;
-        let baseline = self.published_state.as_ref().unwrap_or(&self.state);
-        let external_settings = (disk_settings != current_settings(baseline)
-            || baseline
-                .catalog
-                .project_manifest_hash
-                .is_some_and(|hash| hash != manifest_hash))
-        .then_some(disk_settings);
-        if publisher.head().await.map_err(command_error)? != Some(head.clone()) {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RevisionConflict,
-                "Head changed during settings query",
-            ));
-        }
-        Ok(ProjectSettingsView {
-            project: query.project,
-            revision: self.revision,
-            settings,
-            read_only: self.access_mode != ProjectAccessMode::Writable,
-            manifest_hash,
-            external_settings,
-        })
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "settings query requires reference authority",
+        ))
     }
 
     pub(super) async fn prepare_settings_change(

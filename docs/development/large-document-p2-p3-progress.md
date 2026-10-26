@@ -11,6 +11,56 @@ R0 将 Main 的代码候选统一为 A18 Core／B13 Host／最新独立测试；
 这次集中使用原冻结字节，不把复制或旧收据转记为新版本通过。R0 设计提交与后续实现
 提交分开；当前长链预算与 canonical/Saved 实现仍须按新阶段完成。
 
+R0 已独立提交 `bb5760a6dd5268800daea33327bc70880700693b`。九份批准文档经独立
+差异审、check_docs 与 diff 检查；同一 Main 候选的原 App pointer→接受→手动保存→Open
+自动用例实际一项通过，修正后的历史/作者 cursor 断言均执行。该用例无 OS 窗口，不算
+真实 GUI 或 P3-R1 完成；103 项源码/配置与另六项工具 SHA 前后相同。
+
+## P3-R1a 当前有限实施边界
+
+R1a 先保留即时 Entry/Terminal/StateRoot/WalFrame 坐标与原 wire，将 WAL 累计配额的
+精确派生去重移入原发布作业；不是全面后台投影完成。作者接受前按本事件完整 typed
+refs（含 frame）求逻辑预留，owning bytes/共享驻留另计。未证明跨事件去重前不减费；
+worker 计算实际 union 后，只按 WAL/event ordinal 核销冻结前缀，保留 tail 和原 CID。
+
+普通覆盖 checkpoint 可保留已验证表示，不顺带执行全文重锚、Image 裁剪或结果退休。
+Checkpoint/Plan/HEAD 控制开销仍须预留；Save 正文/重锚预留和 canonical/Saved anchor
+属于后续 R2，不能由 coverage-only CP 冒称关闭。正式维护触发策略与旧红灯分别记录。
+
+额度不足时先进入未接受的维护流程，不缓存最终 Rejected 后再重复同一 CID；原 job
+结束后复核原基线和权限，源改变则 Conflict。IO 期间不持 actor 锁。Unknown/失败不撤销
+既有 Accepted，不清预留或重发作者命令。Web 分步通过现 TaskHost 窄适配真正让出，
+总预算与原票据跨步累计；不把 spawn_local 或立即自唤醒当作后台 CPU。
+
+P3-R1a 本片实现与既定验收已收口，本片提交以Git历史及最终收据为准。完整模块边界与限制见
+[受限引用项目与WAL预留](../../project/docs/reference-wal-reservations.md)。它仍保即时
+Entry/Terminal/StateRoot/WalFrame坐标，不等于全面持久投影延后或整个P3完成。
+
+最终r4同源结果：Native pending6、retained5、allowance2通过；Native正式loop4与
+因果admission2、Chrome真实IDB同loop4通过。1000=800edit/100Undo/100Redo，无中途QA
+flush/Save，最终一次publicflush覆盖；Native观察48个正恢复CP，两端完整800entry
+creatorCID/logicalID/digest顺序、Saved/作者/非目标与freshProvider通过。测试耗时包含
+完整oracle与并行负载，不是产品P95。
+
+实际Native CUA与隔离Chrome Playwright已完成支持profile的Draft取消、拖动确认、
+Undo/Redo、manual checkpoint、UndoSave/RedoSave与B不变；Native另验AutoSavePreserve插入，正常
+退出后新PID冷开、Chrome页面reload和真正browser新PID冷开均保持完整状态。Native
+中途dragEsc未运行，与Native文字取消及Web真held-drag取消分别记录；Web真实Ctrl+O
+picker打开原项目通过，鼠标File/Recent未呈picker不标通过。
+
+原9/131/151预算红灯、原Unknown续接额度失败、prepared跨ACK计费B1与迟到ACK水位B2
+均保留；修复以对应实际定向/长链回归验证。Artifact observer曾混淆physical Catalog
+和logical Saved，已按当前source角色分开核验，原误判/key/realm错误不记Core失败。
+KnownFailed/Projecting取消两动态项按独立退出判定列P3-R3必补，不冒称当前通过。
+
+最终证据位于任务 `p3-revised-r1a/` 的 `qa-final-ack-r4/`、`qa-native-web-final-r4/`、
+`gui-acceptance-r4/overall-receipt.json`、各次source-review及formal-static-applied-r1。
+102Rust/9config/6tools绑定当前候选；静态七文件patch仅更新源形状检查，registry/wire与
+102Rust/三项运行产物不变，复用原运行证据。最终文档/静态与Git提交结果另登记。
+
+P4/P5只并行完成前置合同草稿；P6只读核验工具已独立提交789366cc，不是产品P6完成。
+下一步按用户顺序继续P3热路径后续/保存恢复收敛，再UI行级更新；Preview优化继续暂停。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与

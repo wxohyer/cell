@@ -134,15 +134,26 @@ impl Automation {
                             )
                             .ok()
                                 == ctx.session.as_ref().map(|s| s.manifest().project_id)
-                            && matches!(value["status"].as_str(), Some("created" | "opened")) =>
+                            && matches!(value["status"].as_str(), Some("created" | "opened"))
+                            && lifecycle_proves_installed_target(&value) =>
                     {
                         // A rebind authorizes only this transition's minimal metadata.
                         (
                             ctx.session_generation,
-                            Ok(
-                                json!({"sequence":sequence,"session_generation":ctx.session_generation,"project":value["project"],"status":value["status"]}),
-                            ),
+                            Ok(lifecycle_terminal_metadata(&value)),
                         )
+                    }
+                    Ok(value)
+                        if value["sequence"].as_u64() == Some(sequence)
+                            && value["source_session_generation"].as_u64() == Some(origin)
+                            && (matches!(
+                                value["status"].as_str(),
+                                Some("unknown" | "created_needs_open" | "rejected" | "created")
+                            ) || crate::automation::lifecycle_protocol::HostLifecycleOutcome::is_queued_terminal(&value)) =>
+                    {
+                        // These are original lifecycle facts, NOT proof of an
+                        // installed target Session or a grant for the new context.
+                        (origin, Ok(lifecycle_terminal_metadata(&value)))
                     }
                     Err(error)
                         if matches!(
@@ -176,6 +187,47 @@ impl Automation {
             );
         }
     }
+}
+
+/// Existing Open metadata keeps its original strict proof above. A new Core
+/// Create receipt additionally proves THIS target was installed successfully;
+/// a late Created for another target must not authorize the current project.
+fn lifecycle_proves_installed_target(value: &Value) -> bool {
+    value.get("core_outcome").is_none()
+        || (value["identity_matches"] == true
+            && value["core_outcome"]["status"] == "created"
+            && value["record"]["project_id"] == value["project"]
+            && value["activation"]["error"].is_null())
+}
+
+/// Whitelist only this lifecycle's original request/outcome metadata. Never
+/// transfer arbitrary old project payloads when a Native grant changes context.
+fn lifecycle_terminal_metadata(value: &Value) -> Value {
+    let mut result = json!({"sequence":value["sequence"],"session_generation":value["session_generation"],"project":value["project"],"status":value["status"]});
+    for field in [
+        "command_id",
+        "original_request",
+        "original_intent",
+        "core_outcome",
+        "identity_matches",
+        "source_session_generation",
+        "retry_safe",
+        "record",
+        "error",
+        "activation",
+        "current_project",
+        "lifecycle",
+        "outcome_class",
+        "host_outcome",
+        "message",
+        "returned_session_record",
+        "target_installed",
+    ] {
+        if let Some(value) = value.get(field) {
+            result[field] = value.clone();
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -298,5 +350,43 @@ mod tests {
                 .contains("must not be retained")
         );
         assert!(app.acknowledge(&id, 1).is_err());
+    }
+    #[test]
+    fn lifecycle_metadata_keeps_original_outcomes_but_never_old_author_payload() {
+        for status in [
+            "created",
+            "opened",
+            "unknown",
+            "created_needs_open",
+            "rejected",
+        ] {
+            let value = json!({"sequence":7,"session_generation":3,"project":null,"status":status,
+                "source_session_generation":2,"command_id":"original",
+                "original_request":{"target":"original"},"core_outcome":{"status":status},
+                "record":{"name":"target"},"retry_safe":false,
+                "private_old_payload":{"author_body":"must not cross grants"}});
+            let minimal = lifecycle_terminal_metadata(&value);
+            assert_eq!(minimal["status"], status);
+            assert_eq!(minimal["command_id"], "original");
+            assert_eq!(minimal["original_request"], value["original_request"]);
+            assert_eq!(minimal["core_outcome"], value["core_outcome"]);
+            assert!(minimal.get("private_old_payload").is_none());
+            assert_eq!(lifecycle_terminal_metadata(&value), minimal);
+        }
+    }
+    #[test]
+    fn a_late_created_target_never_proves_an_unrelated_installed_context() {
+        let value = json!({"project":"actual-current","identity_matches":true,
+            "record":{"project_id":"created-target"},"core_outcome":{"status":"created"},
+            "activation":{"error":null}});
+        assert!(!lifecycle_proves_installed_target(&value));
+        let mut same = value.clone();
+        same["record"]["project_id"] = same["project"].clone();
+        assert!(lifecycle_proves_installed_target(&same));
+        same["activation"]["error"] = json!({"kind":"stale_source"});
+        assert!(!lifecycle_proves_installed_target(&same));
+        same["activation"]["error"] = Value::Null;
+        same["core_outcome"]["status"] = json!("created_needs_open");
+        assert!(!lifecycle_proves_installed_target(&same));
     }
 }

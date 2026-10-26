@@ -1025,16 +1025,6 @@ impl ProjectSessionCommandPort for WebProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
         Box::pin(async move {
-            let mut resource = self
-                .writable_resource()
-                .map_err(|error| web_port_error("accept session edit", error))?;
-            if self.generation.has_external_generation(resource.revision()) {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::ExternalConflict,
-                    "accept session edit",
-                    "external project generation changed",
-                ));
-            }
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
@@ -1047,7 +1037,10 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 },
                 expected: expected_edit,
             };
-            Ok(resource.accept_in_session(&request).await)
+            let result = self
+                .accept_reference_port(&request, "accept session edit")
+                .await?;
+            Ok(result)
         })
     }
 
@@ -1061,16 +1054,6 @@ impl ProjectSessionCommandPort for WebProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
         Box::pin(async move {
-            let mut resource = self
-                .writable_resource()
-                .map_err(|error| web_port_error("accept session edit", error))?;
-            if self.generation.has_external_generation(resource.revision()) {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::ExternalConflict,
-                    "accept session edit",
-                    "external project generation changed",
-                ));
-            }
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
@@ -1083,7 +1066,11 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 },
                 expected: expected_edit,
             };
-            Ok(resource.accept_in_session_receipt(&request).await)
+            let result = self
+                .accept_reference_port(&request, "accept session edit")
+                .await?;
+            let mut resource = self.import_resource("accept session edit receipt", false)?;
+            Ok(resource.compact_session_edit_result(result))
         })
     }
 
@@ -1119,29 +1106,20 @@ impl ProjectSessionCommandPort for WebProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionEdit> {
         Box::pin(async move {
-            let resource = self.import_resource("prepare session edit", true)?;
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
-                    command,
-                    label,
                     expected_revision: expected_published_revision,
                     principal: self.principal.clone(),
+                    label,
                     merge_key: None,
                     dry_run: false,
+                    command,
                 },
                 expected: expected_edit,
             };
-            resource
-                .prepare_session_edit(&request)
+            self.prepare_reference_port(&request, "prepare session edit")
                 .await
-                .map_err(|error| {
-                    ProjectSessionPortError::from_command(
-                        "prepare session edit",
-                        error.code,
-                        error.message,
-                    )
-                })
         })
     }
 
@@ -1158,7 +1136,10 @@ impl ProjectSessionCommandPort for WebProjectSession {
                     "review principal differs from this provider",
                 ));
             }
+            self.maintain_reference_plan(&plan, "apply prepared session edit")
+                .await?;
             let mut resource = self.import_resource("apply prepared session edit", true)?;
+            resource.require_reference_acceptance_available("apply prepared session edit")?;
             Ok(resource.apply_prepared_session_edit(plan).await)
         })
     }
@@ -1176,7 +1157,10 @@ impl ProjectSessionCommandPort for WebProjectSession {
                     "review principal differs from this provider",
                 ));
             }
+            self.maintain_reference_plan(&plan, "apply prepared session edit")
+                .await?;
             let mut resource = self.import_resource("apply prepared session edit", true)?;
+            resource.require_reference_acceptance_available("apply prepared session edit")?;
             let result = resource.apply_prepared_session_edit(plan).await;
             Ok(resource.compact_session_edit_result(result))
         })
@@ -1212,6 +1196,25 @@ impl ProjectSessionCommandPort for WebProjectSession {
         expected_published_revision: ProjectRevision,
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        self.prepare_session_save_scoped_with_history(
+            command_id,
+            scope,
+            crate::ProjectSessionSaveHistory::Checkpoint,
+            label,
+            expected_published_revision,
+            expected_edit,
+        )
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save_scoped_with_history(
+        &self,
+        command_id: crate::ProjectCommandId,
+        scope: crate::ProjectSessionSaveScope,
+        history: crate::ProjectSessionSaveHistory,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
         Box::pin(async move {
             let resource = self.import_resource("prepare session save", false)?;
             if !resource.session_save_needs_reconciliation()
@@ -1242,7 +1245,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 },
             };
             resource
-                .prepare_session_save(&request, expected_edit)
+                .prepare_session_save_with_history(&request, expected_edit, history)
                 .await
                 .map_err(|e| {
                     ProjectSessionPortError::from_command("prepare session save", e.code, e.message)
@@ -1516,35 +1519,62 @@ impl ProjectSessionCommandPort for WebProjectSession {
     #[cfg(feature = "memory-first-authoring")]
     fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
         Box::pin(async move {
-            let (snapshot, already_synced) = {
+            let (target, mut snapshot, already_synced) = {
                 let resource = self
                     .writable_resource()
                     .map_err(|error| web_port_error("flush session recovery", error))?;
-                (
-                    resource.freeze_recovery_batch().map_err(|error| {
-                        crate::session_port::recovery_port_error("flush session recovery", error)
-                    })?,
-                    resource.recovery_synced_seq(),
-                )
+                let target = resource.recovery_flush_target();
+                let snapshot =
+                    resource
+                        .freeze_recovery_batch_through(&target)
+                        .map_err(|error| {
+                            crate::session_port::recovery_port_error(
+                                "flush session recovery",
+                                error,
+                            )
+                        })?;
+                (target, snapshot, resource.recovery_synced_seq())
             };
-            let Some(snapshot) = snapshot else {
+            if snapshot.is_none() {
                 return Ok(already_synced);
-            };
-            let prepared = snapshot.prepare().map_err(|error| {
-                crate::session_port::recovery_port_error("flush session recovery", error)
-            })?;
+            }
             let storage = WebStorage::open(&self.database).await.map_err(|error| {
                 crate::session_port::recovery_port_error("flush session recovery", error.into())
             })?;
-            prepared.persist(&storage).await.map_err(|error| {
-                crate::session_port::recovery_port_error("flush session recovery", error)
-            })?;
-            self.writable_resource()
-                .map_err(|error| web_port_error("flush session recovery", error))?
-                .ack_recovery_batch(prepared)
-                .map_err(|error| {
+            for _ in 0..=256 {
+                let batch = snapshot.take().ok_or_else(|| {
+                    crate::session_port::recovery_port_error(
+                        "flush session recovery",
+                        crate::session_recovery::RecoveryLogError::Precondition,
+                    )
+                })?;
+                let prepared = batch.prepare().map_err(|error| {
                     crate::session_port::recovery_port_error("flush session recovery", error)
-                })
+                })?;
+                prepared.persist(&storage).await.map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })?;
+                let mut resource = self
+                    .writable_resource()
+                    .map_err(|error| web_port_error("flush session recovery", error))?;
+                let through = resource.ack_recovery_batch(prepared).map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })?;
+                if resource.recovery_flush_reached(&target).map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })? {
+                    return Ok(through);
+                }
+                snapshot = resource
+                    .freeze_recovery_batch_through(&target)
+                    .map_err(|error| {
+                        crate::session_port::recovery_port_error("flush session recovery", error)
+                    })?;
+            }
+            Err(crate::session_port::recovery_port_error(
+                "flush session recovery",
+                crate::session_recovery::RecoveryLogError::Budget,
+            ))
         })
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -1816,6 +1846,9 @@ impl ProjectSessionExternalPort for WebProjectSession {
 
 fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSessionPortError {
     let code = match &error {
+        WebProjectError::CreationUnknown { .. } | WebProjectError::CreationNeedsOpen { .. } => {
+            ProjectSessionErrorCode::RecoveryRequired
+        }
         WebProjectError::Storage(error) => {
             return crate::session_port::storage_port_error(operation, error);
         }
@@ -1824,7 +1857,8 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
         | WebProjectError::ResourceOperation(_)
         | WebProjectError::Permission(_) => ProjectSessionErrorCode::Internal,
         WebProjectError::ResourceSession(error) => match error {
-            ProjectResourceSessionError::Command(error) => {
+            ProjectResourceSessionError::Command(error)
+            | ProjectResourceSessionError::CreationPublication { error, .. } => {
                 return ProjectSessionPortError::from_command(
                     operation,
                     error.code,
@@ -1989,7 +2023,7 @@ pub struct WebProjectSession {
     resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
     generation: WebProjectGenerationChannel,
-    _lease: Option<WebProjectWriteLease>,
+    _lease: Option<Rc<WebProjectWriteLease>>,
 }
 
 impl WebProjectSession {
@@ -2129,34 +2163,92 @@ impl WebProjectSession {
         Ok(resource)
     }
     async fn create(project: ProjectId, name: &str) -> Result<Self, WebProjectError> {
+        Self::create_with_profile(project, name, None, Vec::new()).await
+    }
+    async fn create_with_profile(
+        project: ProjectId,
+        name: &str,
+        template: Option<crate::reference_format::RegisteredTemplate>,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Self, WebProjectError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(WebProjectError::InvalidProjectName);
         }
-        let lease = WebProjectWriteLease::acquire(project).await?;
+        let lease = Rc::new(WebProjectWriteLease::acquire(project).await?);
         let manifest = ProjectManifest::new(project, name);
+        let settings = manifest.settings();
         let storage = WebHybridStorage::open(&project_database_name(project)).await?;
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
-        storage
-            .write_atomic_async(
-                &manifest_path()?,
-                &manifest_bytes,
-                &OperationContext::default(),
-            )
-            .await?;
-
         let principal = local_principal(project, "web");
         let mut catalog = ResourceCatalog::new(project, name);
+        catalog.project_metadata = Some(settings.metadata());
         bootstrap_local_permissions(&mut catalog, &principal, "web")?;
-        let state = ProjectResourceState::new(catalog, manifest.entrypoints.clone())?;
-        let resource = ProjectResourceSession::create_with_system_ids(
+        let mut state = ProjectResourceState::new(catalog, manifest.entrypoints.clone())?;
+        let mut ids = SystemIdGenerator;
+        crate::reference_format::populate_template(
+            &mut state,
+            template.as_ref(),
+            &domains,
+            &principal,
+            &mut ids,
+        )
+        .map_err(ProjectResourceSessionError::Command)?;
+        let resource = ProjectResourceSession::create_with_domains(
             storage,
             state,
-            ProjectAccessMode::Writable,
+            settings,
+            ids,
+            db::HistoryLimits::default(),
+            domains,
+            principal.clone(),
+            crate::ProjectReferenceWriterGuard::web(lease.clone()),
         )
-        .await?;
-        let generation = WebProjectGenerationChannel::open(project)
-            .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+        .await
+        .map_err(|error| {
+            if let ProjectResourceSessionError::CreationPublication { recovery, .. } = &error {
+                WebProjectError::CreationUnknown {
+                    context: crate::ProjectCreationRecoveryContext {
+                        publication: recovery.clone(),
+                        stage: crate::ProjectCreationRecoveryStage::HeadPublication,
+                        rename_confirmed: false,
+                        target: crate::ProjectStoreRecord {
+                            project_id: project,
+                            name: name.into(),
+                            locator: crate::ProjectLocator::BrowserProject(project),
+                        },
+                        retained_locator: Some(crate::ProjectLocator::BrowserProject(project)),
+                        browser_database: Some(project_database_name(project)),
+                        index_registered: false,
+                    },
+                    error: Box::new(WebProjectError::ResourceSession(error)),
+                }
+            } else {
+                WebProjectError::ResourceSession(error)
+            }
+        })?;
+        let publication = resource.creation_publication_context().ok_or_else(|| {
+            WebProjectError::Browser(
+                "confirmed creation omitted original publication context".into(),
+            )
+        })?;
+        let generation = WebProjectGenerationChannel::open(project).map_err(|e| {
+            WebProjectError::CreationNeedsOpen {
+                context: crate::ProjectCreationRecoveryContext {
+                    publication: publication.clone(),
+                    stage: crate::ProjectCreationRecoveryStage::BrowserNotification,
+                    rename_confirmed: false,
+                    target: crate::ProjectStoreRecord {
+                        project_id: project,
+                        name: name.into(),
+                        locator: crate::ProjectLocator::BrowserProject(project),
+                    },
+                    retained_locator: Some(crate::ProjectLocator::BrowserProject(project)),
+                    browser_database: Some(project_database_name(project)),
+                    index_registered: false,
+                },
+                error: Box::new(WebProjectError::Browser(js_message(e))),
+            }
+        })?;
         Ok(Self {
             manifest,
             #[cfg(feature = "memory-first-authoring")]
@@ -2168,101 +2260,96 @@ impl WebProjectSession {
             _lease: Some(lease),
         })
     }
-
     async fn open(
         project: ProjectId,
         access_mode: ProjectAccessMode,
         database: &str,
     ) -> Result<Self, WebProjectError> {
-        let preflight_storage = WebHybridStorage::open(database).await?;
-        let before_manifest = preflight_storage
-            .read_async(&manifest_path()?, &OperationContext::default())
-            .await?;
-        let manifest: ProjectManifest = serde_json::from_slice(&before_manifest)?;
-        manifest.validate()?;
-        crate::managed::preflight(&preflight_storage)
-            .await
-            .map_err(ProjectResourceSessionError::from)?;
+        Self::open_with_domains(project, access_mode, database, Vec::new()).await
+    }
+    async fn open_with_domains(
+        project: ProjectId,
+        access_mode: ProjectAccessMode,
+        database: &str,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Self, WebProjectError> {
+        let before = WebHybridStorage::open(database).await?;
+        let context = OperationContext::default().with_budget(1024 * 1024);
+        let before_bootstrap = before.read_async(&manifest_path()?, &context).await?;
+        let bootstrap: db::ProjectBootstrap = serde_json::from_slice(&before_bootstrap)?;
+        bootstrap.validate()?;
+        if bootstrap.project != project {
+            return Err(WebProjectError::ProjectIdentityMismatch {
+                requested: project,
+                stored: bootstrap.project,
+            });
+        }
         let head_path = VirtualPath::new(
             StorageScheme::Project,
             crate::publication::PROJECT_HEAD_PATH,
         )?;
-        let before_head = preflight_storage
-            .read_async(&head_path, &OperationContext::default())
-            .await?;
+        let before_head = before.read_async(&head_path, &context).await?;
         let lease = match access_mode {
             ProjectAccessMode::ReadOnly => None,
             ProjectAccessMode::Writable => Some(WebProjectWriteLease::acquire(project).await?),
         };
-        if preflight_storage
-            .read_async(&manifest_path()?, &OperationContext::default())
-            .await?
-            != before_manifest
-            || preflight_storage
-                .read_async(&head_path, &OperationContext::default())
-                .await?
-                != before_head
+        if before.read_async(&manifest_path()?, &context).await? != before_bootstrap
+            || before.read_async(&head_path, &context).await? != before_head
         {
             return Err(WebProjectError::Browser(
-                "project changed while acquiring writer lease".into(),
+                "project changed while acquiring writer guard".into(),
             ));
         }
-        Self::open_with_lease(project, access_mode, database, lease).await
+        Self::open_with_lease_and_domains(project, access_mode, database, lease, domains).await
     }
-
     async fn open_with_lease(
         project: ProjectId,
         access_mode: ProjectAccessMode,
         database: &str,
         lease: Option<WebProjectWriteLease>,
     ) -> Result<Self, WebProjectError> {
+        Self::open_with_lease_and_domains(project, access_mode, database, lease, Vec::new()).await
+    }
+    async fn open_with_lease_and_domains(
+        project: ProjectId,
+        access_mode: ProjectAccessMode,
+        database: &str,
+        lease: Option<WebProjectWriteLease>,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Self, WebProjectError> {
+        let lease = lease.map(Rc::new);
         let storage = WebHybridStorage::open(database).await?;
-        let bytes = storage
-            .read_async(&manifest_path()?, &OperationContext::default())
-            .await?;
-        let mut manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
-        manifest.validate()?;
-        crate::managed::preflight(&storage)
-            .await
-            .map_err(ProjectResourceSessionError::from)?;
-        if manifest.project_id != project {
+        let resource = ProjectResourceSession::open_with_domains(
+            storage,
+            access_mode,
+            SystemIdGenerator,
+            db::HistoryLimits::default(),
+            domains,
+            lease
+                .as_ref()
+                .map(|l| crate::ProjectReferenceWriterGuard::web(l.clone())),
+        )
+        .await?;
+        if resource.state().catalog.project_id != project {
             return Err(WebProjectError::ProjectIdentityMismatch {
                 requested: project,
-                stored: manifest.project_id,
+                stored: resource.state().catalog.project_id,
             });
         }
-        // This lease was acquired by open/import before entering this method.
-        // Confirm the visible terminal proof before ResourceSession can run any
-        // ordinary recovery writes, and before moving storage into that Session.
-        if access_mode == ProjectAccessMode::Writable {
-            crate::format_migration::confirm_ordinary_open(&storage, &mut || Ok(()))
-                .await
-                .map_err(ProjectResourceSessionError::from)?;
-        }
-        let principal = local_principal(project, "web");
-        let mut resource =
-            ProjectResourceSession::open_with_system_ids(storage, access_mode).await?;
-        manifest = serde_json::from_slice(
-            &resource
-                .storage()
-                .read_async(&manifest_path()?, &OperationContext::default())
-                .await?,
-        )?;
-        manifest.validate()?;
-        if access_mode == ProjectAccessMode::Writable {
-            let mut catalog = resource.state().catalog.clone();
-            bootstrap_local_permissions(&mut catalog, &principal, "web")?;
-            resource
-                .replace_policies_from_trusted_host(catalog.policies)
-                .await?;
-        }
+        let settings = resource
+            .reference_settings()
+            .ok_or_else(|| WebProjectError::Browser("verified project settings missing".into()))?;
+        let mut manifest = ProjectManifest::new(project, &settings.name);
+        manifest.apply_settings(&settings);
+        manifest.created_at = resource.state().catalog.created_at;
+        manifest.updated_at = resource.state().catalog.updated_at;
         let generation = WebProjectGenerationChannel::open(project)
-            .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+            .map_err(|e| WebProjectError::Browser(js_message(e)))?;
         Ok(Self {
             manifest,
             #[cfg(feature = "memory-first-authoring")]
-            database: database.to_owned(),
-            principal,
+            database: database.into(),
+            principal: local_principal(project, "web"),
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
             generation,
@@ -2494,10 +2581,48 @@ impl WebProjectSessionRegistry {
         &self,
         name: &str,
     ) -> Result<Rc<WebProjectSession>, WebProjectError> {
-        let mut ids = SystemIdGenerator;
-        let project = ids.generate::<ProjectId>();
-        let session = Rc::new(WebProjectSession::create(project, name).await?);
-        self.index.upsert(session.manifest()).await?;
+        self.create_project_with_profile(name, None, Vec::new())
+            .await
+    }
+    pub(crate) async fn create_project_with_profile(
+        &self,
+        name: &str,
+        template: Option<crate::reference_format::RegisteredTemplate>,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Rc<WebProjectSession>, WebProjectError> {
+        let project = SystemIdGenerator.generate::<ProjectId>();
+        let session = Rc::new(
+            WebProjectSession::create_with_profile(project, name, template, domains).await?,
+        );
+        let publication = session
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .creation_publication_context()
+            .ok_or_else(|| {
+                WebProjectError::Browser(
+                    "confirmed creation omitted original publication context".into(),
+                )
+            })?;
+        self.index
+            .upsert(session.manifest())
+            .await
+            .map_err(|error| WebProjectError::CreationNeedsOpen {
+                context: crate::ProjectCreationRecoveryContext {
+                    publication,
+                    stage: crate::ProjectCreationRecoveryStage::BrowserIndex,
+                    rename_confirmed: false,
+                    target: crate::ProjectStoreRecord {
+                        project_id: project,
+                        name: session.manifest().name.clone(),
+                        locator: crate::ProjectLocator::BrowserProject(project),
+                    },
+                    retained_locator: Some(crate::ProjectLocator::BrowserProject(project)),
+                    browser_database: Some(project_database_name(project)),
+                    index_registered: false,
+                },
+                error: Box::new(error),
+            })?;
         self.sessions
             .borrow_mut()
             .insert(project, Rc::downgrade(&session));
@@ -2608,6 +2733,15 @@ impl WebProjectSessionRegistry {
         project: ProjectId,
         access_mode: ProjectAccessMode,
     ) -> Result<Rc<WebProjectSession>, WebProjectError> {
+        self.open_project_with_domains(project, access_mode, Vec::new())
+            .await
+    }
+    pub(crate) async fn open_project_with_domains(
+        &self,
+        project: ProjectId,
+        access_mode: ProjectAccessMode,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Rc<WebProjectSession>, WebProjectError> {
         if let Some(session) = self.current(project) {
             if access_mode == ProjectAccessMode::Writable
                 && session.access_mode()? == ProjectAccessMode::ReadOnly
@@ -2627,7 +2761,9 @@ impl WebProjectSessionRegistry {
             .get(&project)
             .cloned()
             .unwrap_or_else(|| project_database_name(project));
-        let session = Rc::new(WebProjectSession::open(project, access_mode, &database).await?);
+        let session = Rc::new(
+            WebProjectSession::open_with_domains(project, access_mode, &database, domains).await?,
+        );
         self.index.upsert(session.manifest()).await?;
         let mut sessions = self.sessions.borrow_mut();
         if let Some(existing) = sessions.get(&project).and_then(Weak::upgrade) {
@@ -2706,6 +2842,16 @@ fn web_entry_key(entry: &ProjectEntryRef) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum WebProjectError {
+    #[error("original browser creation result is unknown: {error}")]
+    CreationUnknown {
+        context: crate::ProjectCreationRecoveryContext,
+        error: Box<WebProjectError>,
+    },
+    #[error("browser project was published but requires opening/index completion: {error}")]
+    CreationNeedsOpen {
+        context: crate::ProjectCreationRecoveryContext,
+        error: Box<WebProjectError>,
+    },
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
@@ -2756,3 +2902,146 @@ pub enum WebProjectError {
 #[cfg(test)]
 #[path = "prepared_outcome_web_tests.rs"]
 mod prepared_outcome_web_tests;
+
+#[cfg(feature = "memory-first-authoring")]
+impl WebProjectSession {
+    async fn run_reference_maintenance(
+        &self,
+        ticket: &crate::history::ReferenceMaintenanceTicket,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<(), ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let wait = {
+                let resource = self.import_resource(operation, false)?;
+                resource
+                    .validate_reference_maintenance(ticket, request)
+                    .map_err(|e| {
+                        ProjectSessionPortError::from_command(operation, e.code, e.message)
+                    })?;
+                if !resource.reference_maintenance_needed().map_err(|e| {
+                    ProjectSessionPortError::from_command(operation, e.code, e.message)
+                })? {
+                    return Ok(());
+                }
+                resource
+                    .reference_runtime()
+                    .ok_or_else(|| {
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Unsupported,
+                            operation,
+                            "reference maintenance unavailable",
+                        )
+                    })?
+                    .wait_save_lane()
+                    .map_err(|e| {
+                        ProjectSessionPortError::from_command(operation, e.code, e.message)
+                    })?
+            };
+            wait.await
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?;
+            self.flush_session_recovery().await?;
+            let resource = self.import_resource(operation, false)?;
+            resource
+                .validate_reference_maintenance(ticket, request)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?;
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "maintenance prefix did not retire within bounded queue",
+        ))
+    }
+    async fn prepare_reference_port(
+        &self,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let step = {
+                let mut resource = self.import_resource(operation, true)?;
+                resource.reference_prepare_step(request).map_err(|e| {
+                    ProjectSessionPortError::from_command(operation, e.code, e.message)
+                })?
+            };
+            match step {
+                crate::history::ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                    self.run_reference_maintenance(&ticket, request, operation)
+                        .await?;
+                    if let Some(plan) = prepared {
+                        return Ok(plan);
+                    }
+                }
+            }
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "maintenance preparation bound",
+        ))
+    }
+    async fn accept_reference_port(
+        &self,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<crate::ProjectSessionEditResult, ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let step = {
+                let mut resource = self.import_resource(operation, true)?;
+                if let Some(result) = resource.reference_cached_edit(request) {
+                    return Ok(result);
+                }
+                match resource.reference_prepare_step(request) {
+                    Ok(step) => step,
+                    Err(error) => {
+                        return Ok(resource.reference_failure_result(&request.command, error));
+                    }
+                }
+            };
+            match step {
+                crate::history::ReferencePrepareStep::Ready(plan) => {
+                    self.maintain_reference_plan(&plan, operation).await?;
+                    let mut resource = self.import_resource(operation, true)?;
+                    return Ok(resource.apply_prepared_session_edit(plan).await);
+                }
+                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                    self.run_reference_maintenance(&ticket, request, operation)
+                        .await?;
+                    if let Some(plan) = prepared {
+                        let mut resource = self.import_resource(operation, true)?;
+                        return Ok(resource.apply_prepared_session_edit(plan).await);
+                    }
+                }
+            }
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "bounded preterminal maintenance did not complete",
+        ))
+    }
+    async fn maintain_reference_plan(
+        &self,
+        plan: &crate::ProjectPreparedSessionEdit,
+        operation: &'static str,
+    ) -> Result<(), ProjectSessionPortError> {
+        let Some(request) = plan.reference_request() else {
+            return Ok(());
+        };
+        let ticket = {
+            let resource = self.import_resource(operation, false)?;
+            if !resource
+                .reference_maintenance_needed()
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
+            {
+                return Ok(());
+            }
+            resource
+                .capture_reference_maintenance(request)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
+        };
+        self.run_reference_maintenance(&ticket, request, operation)
+            .await
+    }
+}

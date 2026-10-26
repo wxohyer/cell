@@ -1163,6 +1163,15 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainDeltaResult, ProjectCommandError> {
+        self.prepare_moves_with_noop(asset, revision, request)
+            .map(|(prepared, _)| prepared)
+    }
+    fn prepare_moves_with_noop(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(ProjectDomainDeltaResult, bool), ProjectCommandError> {
         if request.expected_revision != Some(revision) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -1311,7 +1320,7 @@ impl Working {
                     after.position[1],
                 ),
             ] {
-                if before != after {
+                if before.to_bits() != after.to_bits() {
                     let change = |before, after| SemanticChange::PropertyChanged {
                         target: target.clone(),
                         property: name(key),
@@ -1322,7 +1331,7 @@ impl Working {
                     reverse_diff.changes.push(change(after, before));
                 }
             }
-            if image.presentation.as_ref() != Some(&after) {
+            if !exact_json_eq(&image.presentation, &Some(after.clone())) {
                 let before = SemanticValue::Text(
                     serde_json::to_string(&image.presentation).expect("typed presentation"),
                 );
@@ -1399,11 +1408,24 @@ impl Working {
             return Err(invalid("move batch delta/diff budget exceeded"));
         }
         self.apply_moves(&batch, false)?;
-        Ok(ProjectDomainDeltaResult {
-            delta: json(&batch)?,
-            diff,
-            reverse_diff,
-        })
+        // Only the reviewed fixed-membership, empty-group case is a proof.
+        // None -> Some is an authored presentation even at identical x/y.
+        let unchanged = self.group_table(graph_index).is_empty()
+            && batch.groups.is_empty()
+            && batch.moves.iter().all(|movement| {
+                movement
+                    .before
+                    .as_ref()
+                    .is_some_and(|before| exact_json_eq(before, &movement.after))
+            });
+        Ok((
+            ProjectDomainDeltaResult {
+                delta: json(&batch)?,
+                diff,
+                reverse_diff,
+            },
+            unchanged,
+        ))
     }
 }
 
@@ -2062,6 +2084,28 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.nodes_move" {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            // The move parser below bounds both lists before traversing them;
+            // admit exactly its two named arguments rather than serializing an
+            // arbitrary caller-supplied argument tree to validate this proof.
+            if request.arguments.len() != 2
+                || !request.arguments.contains_key(&name("blueprint.nodes"))
+                || !request.arguments.contains_key(&name("blueprint.positions"))
+            {
+                return Err(invalid("move no-op arguments differ"));
+            }
+            let (verified, unchanged) = self.prepare_moves_with_noop(asset, revision, request)?;
+            // Equality first bounds the compared JSON to the freshly prepared
+            // shape/fields. Exact wire equality then distinguishes signed zero;
+            // numeric Value equality or an empty Diff alone is insufficient.
+            return Ok(unchanged
+                && verified.diff.changes.is_empty()
+                && verified.reverse_diff.changes.is_empty()
+                && exact_json_eq(&verified.delta, &prepared.delta));
+        }
         if crate::function_library::is_override_request(request) {
             if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
                 return Ok(false);

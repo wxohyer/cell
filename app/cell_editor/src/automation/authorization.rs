@@ -13,7 +13,10 @@ pub(crate) fn authorize_host_operation(
         // Personal configuration is not author content, and does not require a writer lease.
         return project_scope.is_some() && requirements.is_empty() && (readonly || writes_granted);
     }
-    if matches!(operation, "project.create" | "project.open") {
+    if matches!(
+        operation,
+        "project.create" | "project.create_with_profile" | "project.open"
+    ) {
         // Provider lifecycle access is independent of the currently open project's
         // writer lease. Its own terminal receipt must survive opening read-only.
         return writes_granted && requirements.is_empty();

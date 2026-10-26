@@ -1,0 +1,958 @@
+//! Session-owned reference metadata. Author body values remain exclusively in
+//! ProjectResourceState and its ONE OperationHistory<ProjectChangeSet>.
+use super::*;
+use crate::{
+    ProjectDomainAdapter, ProjectResourceState, ProjectSessionEditRequest, ProjectSessionEditResult,
+};
+use cell_id::{IdGenerator, IdGeneratorExt};
+use cell_storage::AsyncStorage;
+use db::{AssetId, BlobId, OperationHistory, ProjectId};
+use std::{collections::BTreeMap, sync::Arc};
+
+pub(crate) struct Runtime {
+    pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
+    pub project: ProjectId,
+    pub head: publication::ConfirmedHead,
+    pub fence: Option<PublicationFence>,
+    pub author: Index,
+    pub saved: Index,
+    pub images: Index,
+    pub results: Index,
+    pub result_ledger: QuotaSet,
+    pub history_ledger: HistoryLedger,
+    /// Exact union of the confirmed, uncovered prefix only.
+    pub wal_ledger: QuotaSet,
+    pub pending_reservations: PendingReservations,
+    pub control_reservation: ControlReservation,
+    pub maintenance_requested: bool,
+    pub history_baseline: BTreeMap<AssetId, ObjectRef>,
+    pub saved_results: BTreeMap<crate::ProjectCommandId, (BlobId, SavedReceipt)>,
+    pub owners: BTreeMap<AssetId, AuthorOwner>,
+    pub selections: BTreeMap<AssetId, SavedOwner>,
+    pub physical_selections: BTreeMap<AssetId, SavedOwner>,
+    pub expired_result_snapshots_through: u64,
+    pub lane: Arc<std::sync::Mutex<super::flush::Lane>>,
+    pub catalog: ObjectRef,
+    pub settings: ObjectRef,
+    pub sequence: u64,
+    pub saved_through: crate::ProjectEditCursor,
+    pub latest_frame: Option<ObjectRef>,
+    pub pending: ObjectBatch,
+    pub pending_count: u64,
+    pub pending_bytes: u64,
+    pub source_history: history::HistoryProjection,
+    pub state_root: ObjectRef,
+    pub unknown: Option<Arc<publication::PreparedPublication>>,
+}
+pub(crate) fn descriptor(adapter: &dyn ProjectDomainAdapter) -> Result<CodecIdentity> {
+    let d = adapter.persistence_descriptor().ok_or_else(|| {
+        crate::ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain has no reference persistence profile",
+        )
+    })?;
+    require(
+        d.canonical_version > 0
+            && d.delta_version > 0
+            && !d.canonical_codec.is_empty()
+            && !d.working_schema.is_empty()
+            && d.max_body_bytes > 0
+            && d.max_body_bytes <= 512 << 20
+            && d.max_delta_bytes > 0
+            && d.max_delta_bytes <= DATA_BYTES
+            && d.max_paired_diff_bytes > 0
+            && d.max_paired_diff_bytes <= DATA_BYTES,
+        "domain persistence descriptor",
+    )?;
+    Ok(CodecIdentity {
+        domain: adapter.domain().to_string(),
+        canonical_codec: d.canonical_codec.into(),
+        canonical_version: d.canonical_version,
+        working_schema: d.working_schema.into(),
+        delta_version: d.delta_version,
+    })
+}
+pub(crate) fn adapter<'a>(
+    state: &ProjectResourceState,
+    owner: AssetId,
+    domains: &'a [Arc<dyn ProjectDomainAdapter>],
+) -> Result<&'a Arc<dyn ProjectDomainAdapter>> {
+    let record = state
+        .catalog
+        .assets
+        .get(&owner)
+        .ok_or_else(|| invalid("image owner missing"))?;
+    let mut matching = domains.iter().filter(|d| d.supports(&record.kind));
+    let found = matching
+        .next()
+        .ok_or_else(|| invalid("persistent domain is not registered before open"))?;
+    require(matching.next().is_none(), "ambiguous persistent domain")?;
+    Ok(found)
+}
+impl Runtime {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn initialize<S: AsyncStorage, G: IdGenerator + Clone>(
+        storage: &S,
+        state: &mut ProjectResourceState,
+        settings: &db::ProjectSettings,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        ids: &mut G,
+        cursor: crate::ProjectEditCursor,
+        principal: &cell_permission::PrincipalContext,
+        fence: PublicationFence,
+        history: &OperationHistory<crate::ProjectChangeSet>,
+    ) -> std::result::Result<Self, crate::creation_recovery::InitializationError> {
+        fence.check(state.catalog.project_id)?;
+        let bootstrap_path =
+            cell_storage::VirtualPath::new(cell_storage::StorageScheme::Project, "project.json")
+                .map_err(io)?;
+        let bootstrap = Bootstrap::new(state.catalog.project_id);
+        let bootstrap_bytes = encode(&bootstrap, CONTROL_BYTES, &mut Budget::cold())?;
+        match storage.metadata_async(&bootstrap_path).await {
+            Ok(meta) => {
+                require(
+                    !meta.is_directory && meta.len <= CONTROL_BYTES,
+                    "project bootstrap size",
+                )?;
+                let actual = storage
+                    .read_async(
+                        &bootstrap_path,
+                        &cell_storage::OperationContext::default().with_budget(CONTROL_BYTES),
+                    )
+                    .await
+                    .map_err(io)?;
+                require(
+                    actual == bootstrap_bytes,
+                    "creation cannot overwrite existing/legacy project bootstrap",
+                )?;
+            }
+            Err(cell_storage::StorageError::NotFound(_)) => {}
+            Err(error) => return Err(io(error).into()),
+        }
+        require(
+            codec::head_bytes(storage).await?.is_none(),
+            "cannot initialize over existing HEAD",
+        )?;
+        require(
+            state.catalog.assets.len() <= 2
+                && state.catalog.retired_assets.is_empty()
+                && state.tombstones.is_empty()
+                && state.catalog.dependencies.is_empty(),
+            "unsupported initial owner topology",
+        )?;
+        require(
+            state.working_copies.len() == state.catalog.assets.len(),
+            "initial complete resident images required",
+        )?;
+        state.validate().map_err(io)?;
+        settings.validate().map_err(io)?;
+        let project = state.catalog.project_id;
+        let mut b = Budget::cold();
+        let mut objects = ObjectBatch::default();
+        let mut images = Index::default();
+        let mut author = Index::default();
+        let mut saved = Index::default();
+        let mut owners = BTreeMap::new();
+        let mut selections = BTreeMap::new();
+        let mut history_baseline = BTreeMap::new();
+        let mut candidate = state.clone();
+        let mut next_ids = ids.clone();
+        for (&owner, copy) in &state.working_copies {
+            let domain = adapter(state, owner, domains)?;
+            let codec = descriptor(domain.as_ref())?;
+            let d = domain
+                .persistence_descriptor()
+                .ok_or_else(|| invalid("descriptor disappeared"))?;
+            require(
+                copy.domain == codec.domain && !copy.dirty,
+                "initial author/saved binding",
+            )?;
+            let bytes = copy.bytes.materialize(d.max_body_bytes as usize)?;
+            domain.validate_document(bytes)?;
+            let canonical = domain.canonical_image_bytes(owner, bytes)?;
+            require(
+                canonical.len() as u64 <= d.max_body_bytes,
+                "canonical body budget",
+            )?;
+            b.work(canonical.len() as u64)?;
+            let semantic_digest = BlobId::for_bytes(&canonical);
+            let body = objects.raw(project, Arc::from(bytes), &mut b)?;
+            let reducer = domain
+                .open_working_state(owner, bytes)?
+                .ok_or_else(|| invalid("initial typed reducer unavailable"))?;
+            require(
+                reducer.schema() == codec.working_schema,
+                "initial working schema",
+            )?;
+            require(
+                reducer.referenced_assets().is_empty(),
+                "initial scalar profile has external references",
+            )?;
+            candidate
+                .working_copies
+                .get_mut(&owner)
+                .ok_or_else(|| invalid("owner disappeared"))?
+                .bytes = crate::ProjectDocumentBytes::with_baseline(reducer, bytes.to_vec());
+            let image_id = cell_id::NamespacedIdGenerator::new(project.into_raw())
+                .derive::<ImageId>(format!("reference-baseline-image/1/{owner}"));
+            let image = Image {
+                author_revision: copy.revision,
+                id: image_id,
+                owner,
+                codec,
+                representation: Representation::Full {
+                    body,
+                    semantic_digest,
+                },
+            };
+            let image_ref = objects.put(project, Role::Image, &image, &mut b)?;
+            objects.ledger_image(&image_ref, &image);
+            if let Representation::Full { body, .. } = &image.representation {
+                history_baseline.insert(owner, body.clone());
+            }
+            images = images.put(image_id.to_string(), image_ref, &mut b)?;
+            let slot = AuthorOwner {
+                owner,
+                image: image_id,
+                revision: copy.revision,
+            };
+            let slot_ref = objects.put(project, Role::AuthorOwner, &slot, &mut b)?;
+            author = author.put(owner.to_string(), slot_ref, &mut b)?;
+            owners.insert(owner, slot);
+            let record = &state.catalog.assets[&owner];
+            let selection = SavedOwner {
+                author_revision: copy.revision,
+                owner,
+                image: image_id,
+                revision: record
+                    .current_revision
+                    .ok_or_else(|| invalid("initial saved revision"))?,
+                updated_at: record.updated_at,
+            };
+            let selection_ref = objects.put(project, Role::SavedOwner, &selection, &mut b)?;
+            saved = saved.put(owner.to_string(), selection_ref, &mut b)?;
+            selections.insert(owner, selection);
+        }
+        let catalog = objects.put(project, Role::Catalog, &state.catalog, &mut b)?;
+        let settings_ref = objects.put(project, Role::Settings, settings, &mut b)?;
+        let published = PublishedCommit {
+            parent: None,
+            publication_generation: 1,
+            catalog: catalog.clone(),
+            settings: settings_ref.clone(),
+            owners: saved.project(project, &mut objects, &mut b)?,
+            principal: principal.clone(),
+            at: chrono::Utc::now(),
+        };
+        let published_ref = objects.put(project, Role::PublishedCommit, &published, &mut b)?;
+        let mut source_history = history::HistoryProjection::default();
+        let history_ref = source_history.project(
+            history,
+            project,
+            published_ref.clone(),
+            &mut objects,
+            &mut b,
+        )?;
+        let root = StateRoot {
+            expired_result_snapshots_through: 0,
+            author: author.project(project, &mut objects, &mut b)?,
+            saved: saved.project(project, &mut objects, &mut b)?,
+            images: images.project(project, &mut objects, &mut b)?,
+            results: Index::default().project(project, &mut objects, &mut b)?,
+            history: history_ref,
+            catalog: catalog.clone(),
+            settings: settings_ref.clone(),
+            cursor,
+            saved_through: cursor,
+        };
+        let history_ledger = HistoryLedger::default().transition(
+            project,
+            objects.ledger_plan(&mut b)?,
+            root.history.clone(),
+            &history_baseline.values().cloned().collect::<Vec<_>>(),
+            &mut b,
+        )?;
+        let state_root = objects.put(project, Role::StateRoot, &root, &mut b)?;
+        let checkpoint = objects.put(
+            project,
+            Role::Checkpoint,
+            &Checkpoint {
+                save_proof: None,
+                source_state_digest: state_root.digest,
+                reanchored: Vec::new(),
+                state: state_root.clone(),
+                epoch: cursor.session,
+                covered_sequence: 0,
+                covered_frame_id: None,
+            },
+            &mut b,
+        )?;
+        let head = Head {
+            format: FORMAT.into(),
+            version: VERSION,
+            project,
+            phase: Phase::Ready,
+            storage_generation: 2,
+            root_view: HeadView {
+                published_commit: published_ref,
+                checkpoint,
+                wal_epoch: cursor.session,
+                covered_sequence: 0,
+                covered_frame_id: None,
+                last_sequence: 0,
+                wal_tip: None,
+            },
+            pending_plan: None,
+        };
+        let publication = publication::PreparedPublication::prepare(
+            project,
+            None,
+            head,
+            next_ids.generate(),
+            vec![state_root.clone()],
+            objects,
+            &mut b,
+        )?;
+        // Before the first potentially visible publication, prove future
+        // canonical control records can be encoded and budgeted.
+        let control_reservation = publication.control_reservation(&state_root, &mut b)?;
+        fence.check(project)?;
+        if matches!(
+            storage.metadata_async(&bootstrap_path).await,
+            Err(cell_storage::StorageError::NotFound(_))
+        ) {
+            storage
+                .write_atomic_async(
+                    &bootstrap_path,
+                    &bootstrap_bytes,
+                    &cell_storage::OperationContext::default().with_budget(CONTROL_BYTES),
+                )
+                .await
+                .map_err(io)?;
+        }
+        let confirmed = publication
+            .persist(storage, &fence, &mut b)
+            .await
+            .map_err(|command| {
+                let recovery = (command.code == crate::ProjectErrorCode::RecoveryRequired)
+                    .then(|| publication.recovery_context());
+                crate::creation_recovery::InitializationError { command, recovery }
+            })?;
+        *state = candidate;
+        *ids = next_ids;
+
+        Ok(Self {
+            control_reservation,
+            maintenance_requested: false,
+            creation_publication: Some(publication.recovery_context()),
+            project,
+            head: confirmed,
+            fence: Some(fence),
+            author,
+            saved,
+            images,
+            results: Index::default(),
+            result_ledger: QuotaSet::default(),
+            history_ledger,
+            wal_ledger: QuotaSet::default(),
+            pending_reservations: PendingReservations::default(),
+            history_baseline,
+            saved_results: BTreeMap::new(),
+            owners,
+            physical_selections: selections.clone(),
+            expired_result_snapshots_through: 0,
+            lane: Arc::new(std::sync::Mutex::new(super::flush::Lane::default())),
+            selections,
+            catalog,
+            settings: settings_ref,
+            sequence: 0,
+            saved_through: cursor,
+            latest_frame: None,
+            pending: ObjectBatch::default(),
+            pending_count: 0,
+            pending_bytes: 0,
+            source_history,
+            state_root,
+            unknown: None,
+        })
+    }
+    pub(crate) fn ensure_accept(&self) -> Result<()> {
+        self.lane
+            .lock()
+            .map_err(|_| invalid("publication lane poisoned"))?
+            .acceptance_gate()?;
+        self.fence
+            .as_ref()
+            .ok_or_else(|| invalid("read-only session has no writer guard"))?
+            .check(self.project)?;
+        require(
+            self.unknown.is_none(),
+            "original publication outcome unknown",
+        )?;
+        Ok(())
+    }
+    pub(crate) fn wal_upper(&self) -> Result<u128> {
+        self.wal_ledger
+            .logical_bytes()
+            .checked_add(self.pending_reservations.logical as u128)
+            .ok_or_else(|| budget("WAL reserved union upper bound"))
+    }
+    pub(crate) fn maintenance_required(&self) -> Result<bool> {
+        Ok(self.maintenance_requested
+            || self
+                .sequence
+                .checked_sub(self.head.head.root_view.covered_sequence)
+                .ok_or_else(|| invalid("WAL sequence coverage"))?
+                >= 256
+            || self.wal_upper()? >= 8 << 20)
+    }
+    pub(crate) fn reserve_event(&self, value: &WalReservation) -> Result<PendingReservations> {
+        self.control_reservation
+            .validate_generation(&self.head.head, self.pending_reservations.count)?;
+        require(
+            self.sequence.checked_add(1) == Some(value.sequence),
+            "reservation original event ordinal",
+        )?;
+        if self
+            .wal_upper()?
+            .checked_add(value.logical as u128)
+            .is_none_or(|n| n > 64 << 20)
+        {
+            return Err(budget(
+                "pending WAL capacity requires maintenance before acceptance",
+            ));
+        }
+        self.pending_reservations.append(value.clone())
+    }
+    fn ensure_event_reservation(&self, value: &WalReservation) -> Result<()> {
+        self.control_reservation
+            .validate_generation(&self.head.head, self.pending_reservations.count)?;
+        if self
+            .wal_upper()?
+            .checked_add(value.logical as u128)
+            .is_none_or(|n| n > 64 << 20)
+            || self.pending_reservations.count >= 256
+            || self
+                .pending_reservations
+                .resident
+                .checked_add(value.resident)
+                .and_then(|n| n.checked_add(self.pending_reservations.metadata))
+                .and_then(|n| n.checked_add(value.metadata))
+                .is_none_or(|n| n > 64 << 20)
+        {
+            return Err(budget(
+                "pending WAL capacity requires maintenance before acceptance",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn install_reservations(&mut self, next: PendingReservations) {
+        self.pending_reservations = next;
+    }
+    pub(crate) fn reserve_prepared_event(
+        &self,
+        event: &PreparedEvent,
+    ) -> Result<(PendingReservations, u64)> {
+        let reservations = self.reserve_event(&event.reservation)?;
+        // An ordinary ACK preserves the author source but can remove objects
+        // reused by this already-prepared event. Measure against CURRENT pending
+        // before any author/history installation, never a prepare-time delta.
+        Ok((reservations, self.pending_payload_after(&event.objects)?))
+    }
+    fn pending_payload_after(&self, objects: &ObjectBatch) -> Result<u64> {
+        let additional = objects
+            .objects
+            .iter()
+            .filter(|(key, _)| !self.pending.objects.contains_key(key))
+            .try_fold(0u64, |sum, (_, bytes)| {
+                sum.checked_add(bytes.len() as u64)
+                    .ok_or_else(|| budget("pending objects overflow"))
+            })?;
+        self.pending_bytes
+            .checked_add(additional)
+            .filter(|n| *n <= 64 << 20)
+            .ok_or_else(|| budget("uncovered pending object budget"))
+    }
+    /// Stage an exact accepted result and its new object paths BEFORE installing
+    /// the author/history candidate. No body materialization occurs here.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn event(
+        &self,
+        request: &ProjectSessionEditRequest,
+        result: &ProjectSessionEditResult,
+        kind: WalKind,
+        history: &OperationHistory<crate::ProjectChangeSet>,
+        author: Index,
+        images: Index,
+        owners: BTreeMap<AssetId, AuthorOwner>,
+        objects: ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<PreparedEvent> {
+        self.event_with_saved(
+            request,
+            result,
+            kind,
+            history,
+            author,
+            images,
+            owners,
+            self.saved.clone(),
+            self.selections.clone(),
+            objects,
+            b,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn event_with_saved(
+        &self,
+        request: &ProjectSessionEditRequest,
+        result: &ProjectSessionEditResult,
+        kind: WalKind,
+        history: &OperationHistory<crate::ProjectChangeSet>,
+        author: Index,
+        images: Index,
+        owners: BTreeMap<AssetId, AuthorOwner>,
+        saved: Index,
+        selections: BTreeMap<AssetId, SavedOwner>,
+        mut objects: ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<PreparedEvent> {
+        self.ensure_accept()?;
+        let sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| budget("WAL sequence exhausted"))?;
+        let binding = author_binding(request, b)?;
+        b.phase(VisitPhase::HistoryProjection);
+        let history_ref = self.source_history.project(
+            history,
+            self.project,
+            self.head.head.root_view.published_commit.clone(),
+            &mut objects,
+            b,
+        )?;
+        b.phase(VisitPhase::HistoryLedger);
+        let history_ledger = self.history_ledger.propose(
+            self.project,
+            objects.ledger_plan(b)?,
+            history_ref.clone(),
+            &self.history_baseline.values().cloned().collect::<Vec<_>>(),
+            b,
+        )?;
+        b.phase(VisitPhase::FactEncode);
+        let diff = objects.put(self.project, Role::Diff, &result.changes, b)?;
+        let original_request = objects.put(
+            self.project,
+            Role::Request,
+            &RequestDataBorrowed::Author { value: request },
+            b,
+        )?;
+        let terminal = TerminalResult {
+            wal_sequence: sequence,
+            snapshot_owners: owners.values().cloned().collect(),
+            snapshot_saved: selections.values().cloned().collect(),
+            snapshot_catalog: self.catalog.clone(),
+            snapshot_settings: self.settings.clone(),
+            request: original_request.clone(),
+            command_id: request.command.command_id,
+            binding,
+            outcome: TerminalOutcome::Author {
+                status: result.status,
+            },
+            published_revision: result.published_revision,
+            from: result.from,
+            to: result.to,
+            history_summary: result.history.clone(),
+            actual_diff: diff.clone(),
+            changed_images: owners
+                .iter()
+                .filter(|(k, v)| self.owners.get(k).is_none_or(|old| old.image != v.image))
+                .map(|(k, v)| (*k, v.image))
+                .collect(),
+        };
+        let terminal_ref = objects.put(self.project, Role::TerminalResult, &terminal, b)?;
+        require(
+            self.results.len() < 4096,
+            "settled result details require compaction/backpressure",
+        )?;
+        b.phase(VisitPhase::ResultIndex);
+        let result_ledger = admit_result_details(
+            &self.result_ledger,
+            self.project,
+            &[original_request, diff, terminal_ref.clone()],
+            b,
+        )?;
+        let results = self.results.put(
+            request.command.command_id.to_string(),
+            terminal_ref.clone(),
+            b,
+        )?;
+        b.phase(VisitPhase::StateIndex);
+        let root = StateRoot {
+            expired_result_snapshots_through: self.expired_result_snapshots_through,
+            author: author.project(self.project, &mut objects, b)?,
+            saved: saved.project(self.project, &mut objects, b)?,
+            images: images.project(self.project, &mut objects, b)?,
+            results: results.project(self.project, &mut objects, b)?,
+            history: history_ref,
+            catalog: self.catalog.clone(),
+            settings: self.settings.clone(),
+            cursor: result.to,
+            saved_through: self.saved_through,
+        };
+        let state_root = objects.put(self.project, Role::StateRoot, &root, b)?;
+        let moved_entry = match kind {
+            WalKind::Execute | WalKind::Redo => history.next_undo(),
+            WalKind::Undo => history.next_redo(),
+            _ => None,
+        }
+        .and_then(|operation| operation.reference_entry())
+        .map(|entry| entry.reference.clone());
+        require(objects.refs.len() <= 512, "WAL new-object fanout")?;
+        let frame = WalFrame {
+            save: None,
+            source: self.state_root.clone(),
+            entry: moved_entry,
+            new_objects: objects.refs.values().cloned().collect(),
+            epoch: result.to.session,
+            sequence,
+            previous: self.latest_frame.as_ref().map(|r| r.digest).or(self
+                .head
+                .head
+                .root_view
+                .covered_frame_id),
+            command_id: request.command.command_id,
+            binding,
+            kind,
+            from: result.from,
+            to: result.to,
+            state: state_root.clone(),
+            terminal: terminal_ref,
+        };
+        let frame_ref = objects.put(self.project, Role::WalFrame, &frame, b)?;
+        let reservation = WalReservation::from_batch(
+            self.project,
+            sequence,
+            &objects,
+            state_root.clone(),
+            frame_ref.clone(),
+            result.to,
+            b,
+        )?;
+        self.ensure_event_reservation(&reservation)?;
+        self.pending_payload_after(&objects)?;
+        Ok(PreparedEvent {
+            author,
+            images,
+            results,
+            result_ledger,
+            history_ledger,
+            reservation,
+            saved,
+            selections,
+            owners,
+            objects,
+            frame: frame_ref,
+            state_root,
+            sequence,
+        })
+    }
+    pub(crate) fn install(&mut self, event: PreparedEvent, pending_bytes: u64) {
+        self.author = event.author;
+        self.images = event.images;
+        self.results = event.results;
+        self.result_ledger = event.result_ledger;
+        self.history_ledger = event.history_ledger;
+        self.saved = event.saved;
+        self.selections = event.selections;
+        self.owners = event.owners;
+        self.pending.ledger_facts.extend(event.objects.ledger_facts);
+        self.pending.objects.extend(event.objects.objects);
+        self.pending.refs.extend(event.objects.refs);
+        self.pending.index_nodes.extend(event.objects.index_nodes);
+        self.pending
+            .history_nodes
+            .extend(event.objects.history_nodes);
+        self.latest_frame = Some(event.frame);
+        self.sequence = event.sequence;
+        self.state_root = event.state_root;
+        self.pending_count += 1;
+        self.pending_bytes = pending_bytes;
+    }
+}
+pub(crate) struct PreparedEvent {
+    pub(crate) author: Index,
+    pub(crate) images: Index,
+    pub(crate) results: Index,
+    pub(crate) result_ledger: QuotaSet,
+    pub(crate) history_ledger: HistoryLedger,
+    pub(crate) reservation: WalReservation,
+    pub(crate) saved: Index,
+    pub(crate) selections: BTreeMap<AssetId, SavedOwner>,
+    pub(crate) owners: BTreeMap<AssetId, AuthorOwner>,
+    pub(crate) objects: ObjectBatch,
+    pub(crate) frame: ObjectRef,
+    pub(crate) state_root: ObjectRef,
+    pub(crate) sequence: u64,
+}
+
+pub(crate) struct DomainStage {
+    pub change: crate::ProjectChangeSet,
+    pub author: Index,
+    pub images: Index,
+    pub owners: BTreeMap<AssetId, AuthorOwner>,
+    pub objects: ObjectBatch,
+}
+impl Runtime {
+    pub(crate) fn stage_domain<G: IdGenerator + Clone>(
+        &self,
+        state: &ProjectResourceState,
+        request: &ProjectSessionEditRequest,
+        change: crate::ProjectChangeSet,
+        domain: &dyn ProjectDomainAdapter,
+        _ids: &mut G,
+        b: &mut Budget,
+    ) -> Result<DomainStage> {
+        b.phase(VisitPhase::Domain);
+        use db::ReversibleOperation;
+        self.ensure_accept()?;
+        let crate::ProjectCommand::ApplySemanticAction {
+            asset,
+            request: action,
+        } = &request.command.command
+        else {
+            return Err(invalid("domain event request"));
+        };
+        let limits = domain
+            .persistence_descriptor()
+            .ok_or_else(|| invalid("domain descriptor"))?;
+        require(
+            limits.operations.contains(&action.operation.as_str()),
+            "unsupported persistent action",
+        )?;
+        let [
+            crate::ProjectResourceOperation::ApplyDomainDelta {
+                asset: operation_owner,
+                schema,
+                before,
+                after,
+                delta,
+                reversed: false,
+            },
+        ] = change.operations()
+        else {
+            return Err(invalid(
+                "persistent action must be one normalized domain delta",
+            ));
+        };
+        require(asset == operation_owner, "effect owner mismatch")?;
+        let codec = descriptor(domain)?;
+        require(
+            *schema == codec.working_schema
+                && before.domain == codec.domain
+                && after.domain == codec.domain,
+            "delta working codec",
+        )?;
+        let current = self
+            .owners
+            .get(asset)
+            .ok_or_else(|| invalid("current image owner"))?;
+        let selection = self
+            .selections
+            .get(asset)
+            .ok_or_else(|| invalid("saved owner selection"))?;
+        require(
+            current.revision == before.revision
+                && state.working_copies.get(asset).is_some_and(|copy| {
+                    copy.revision == before.revision
+                        && copy.dirty == (current.image != selection.image)
+                }),
+            "domain source image metadata",
+        )?;
+        require(
+            after.revision
+                == before
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| budget("author revision"))?,
+            "domain next revision",
+        )?;
+        domain.validate_persisted_delta(*asset, schema, delta)?;
+        let mut objects = ObjectBatch::default();
+        let delta_ref = objects.put(self.project, Role::Delta, delta, b)?;
+        require(
+            delta_ref.length <= limits.max_delta_bytes,
+            "domain delta byte budget",
+        )?;
+        let forward = objects.put(self.project, Role::Diff, &change.forward_changes(), b)?;
+        let reverse = objects.put(self.project, Role::Diff, &change.reverse_changes(), b)?;
+        require(
+            forward
+                .length
+                .checked_add(reverse.length)
+                .is_some_and(|n| n <= limits.max_paired_diff_bytes),
+            "paired domain diff budget",
+        )?;
+        let binding = author_binding(request, b)?;
+        require(
+            change.id
+                == derive_change(
+                    self.project,
+                    &request.command,
+                    binding,
+                    *asset,
+                    current.image,
+                ),
+            "logical change original binding",
+        )?;
+        let image_id = derive_image(
+            self.project,
+            &request.command,
+            binding,
+            *asset,
+            current.image,
+        );
+        require(
+            self.images.get(&image_id.to_string(), b)?.is_none(),
+            "immutable image key already bound",
+        )?;
+        let image = Image {
+            author_revision: after.revision,
+            id: image_id,
+            owner: *asset,
+            codec: codec.clone(),
+            representation: Representation::Delta {
+                base: current.image,
+                delta: delta_ref.clone(),
+                reverse: false,
+            },
+        };
+        let image_ref = objects.put(self.project, Role::Image, &image, b)?;
+        objects.ledger_image(&image_ref, &image);
+        let images = self.images.put(image_id.to_string(), image_ref, b)?;
+        let next = AuthorOwner {
+            owner: *asset,
+            image: image_id,
+            revision: after.revision,
+        };
+        let slot_ref = objects.put(self.project, Role::AuthorOwner, &next, b)?;
+        let author = self.author.put(asset.to_string(), slot_ref, b)?;
+        let mut owners = self.owners.clone();
+        owners.insert(*asset, next);
+        let request_ref = objects.put(
+            self.project,
+            Role::Request,
+            &RequestDataBorrowed::Author { value: request },
+            b,
+        )?;
+        let effect = Effect::Domain {
+            owner: *asset,
+            before: current.image,
+            after: image_id,
+            before_revision: before.revision,
+            after_revision: after.revision,
+            saved_image_at_creation: selection.image,
+            codec,
+            delta: delta_ref,
+            forward_diff: forward,
+            reverse_diff: reverse,
+        };
+        let effect_ref = objects.put(self.project, Role::Effect, &effect, b)?;
+        let charge = change.estimated_bytes() as u64;
+        let entry = Entry {
+            logical_id: change.id,
+            label: change.label.clone(),
+            origin: Origin::Single {
+                request: request_ref.clone(),
+            },
+            effect: effect_ref,
+            forward_requirements: change.authorization_requirements(false).to_vec(),
+            reverse_requirements: change.authorization_requirements(true).to_vec(),
+            charge,
+        };
+        let entry_ref = objects.put(self.project, Role::HistoryEntry, &entry, b)?;
+        objects.ledger_entry(&entry_ref, &entry, &effect);
+        let change = change.with_reference_entry(history::StoredEntry {
+            reference: entry_ref,
+            effect,
+            request: request_ref,
+        });
+        Ok(DomainStage {
+            change,
+            author,
+            images,
+            owners,
+            objects,
+        })
+    }
+}
+
+impl Runtime {
+    /// A read borrows the owning RAM source while its own serialized publication
+    /// may expose Intent/final bytes. Foreign HEAD changes are never accepted.
+    pub(crate) async fn verify_read_source<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        context: &cell_storage::OperationContext,
+    ) -> Result<()> {
+        context.check(0).map_err(io)?;
+        codec::verify_bootstrap(storage, self.project, context).await?;
+        let actual = codec::head_bytes(storage)
+            .await?
+            .ok_or_else(|| invalid("project HEAD missing"))?;
+        context.check(0).map_err(io)?;
+        if actual.as_slice() == self.head.bytes.as_ref() {
+            return Ok(());
+        }
+        let lane = self
+            .lane
+            .lock()
+            .map_err(|_| invalid("publication lane poisoned"))?;
+        require(
+            lane.owns_transition(self.head.bytes.as_ref(), &actual)?,
+            "project HEAD changed outside this owning publication lane",
+        )
+    }
+    pub(crate) async fn validate_saved_binding<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        owner: db::AssetId,
+        revision: db::AssetRevisionId,
+        blob: db::BlobId,
+        length: u64,
+        domain: &dyn crate::ProjectDomainAdapter,
+    ) -> Result<()> {
+        let selected = self
+            .selections
+            .get(&owner)
+            .ok_or_else(|| invalid("saved owner selection missing"))?;
+        // Historical exact-version reads are independently owner/hash/domain
+        // validated; they never substitute the current selected revision.
+        if revision != selected.revision {
+            return Ok(());
+        }
+        let mut b = Budget::cold();
+        let r = self
+            .images
+            .get(&selected.image.to_string(), &mut b)?
+            .ok_or_else(|| invalid("selected image missing"))?;
+        let image: Image = codec::read(storage, r, self.project, Role::Image, &mut b).await?;
+        require(
+            image.owner == owner
+                && image.id == selected.image
+                && image.author_revision == selected.author_revision,
+            "selected saved image owner/revision",
+        )?;
+        descriptor_matches(&descriptor(domain)?, &image.codec)?;
+        let Representation::Full { body, .. } = image.representation else {
+            return Err(invalid(
+                "selected saved image is not a validated Full representation",
+            ));
+        };
+        body.check(self.project, Role::RawBody)?;
+        require(
+            body.digest == blob && body.length == length,
+            "saved selection/revision exact body binding",
+        )
+    }
+}

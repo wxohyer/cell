@@ -9,8 +9,36 @@ use thiserror::Error;
 
 use crate::{AssetId, ProjectId};
 
-pub const PROJECT_FORMAT: &str = "cell-project";
+pub const PROJECT_FORMAT: &str = "cell-project-refs";
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
+
+/// Sole on-disk project bootstrap. Settings live in the HEAD-selected CAS graph.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectBootstrap {
+    pub format: String,
+    pub version: u32,
+    pub project: ProjectId,
+}
+impl ProjectBootstrap {
+    pub fn new(project: ProjectId) -> Self {
+        Self {
+            format: PROJECT_FORMAT.into(),
+            version: PROJECT_FORMAT_VERSION,
+            project,
+        }
+    }
+    pub fn validate(&self) -> Result<(), ProjectLayoutError> {
+        if self.format != PROJECT_FORMAT || self.version != PROJECT_FORMAT_VERSION {
+            return Err(ProjectLayoutError::UnsupportedFormat(format!(
+                "{}/{}",
+                self.format, self.version
+            )));
+        }
+        Ok(())
+    }
+}
+
 pub const WORKSPACE_EXTENSION: &str = "cell";
 pub const ARCHIVE_EXTENSION: &str = "cellarchive";
 pub const PACKAGE_EXTENSION: &str = "cellpack";
@@ -185,9 +213,7 @@ impl ProjectManifest {
         if self.format != PROJECT_FORMAT {
             return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
         }
-        if self.format_version != PROJECT_FORMAT_VERSION
-            && self.format_version != PROJECT_CAPABILITY_FORMAT_VERSION
-        {
+        if self.format_version != PROJECT_FORMAT_VERSION {
             return Err(ProjectLayoutError::UnsupportedVersion {
                 expected: PROJECT_FORMAT_VERSION,
                 actual: self.format_version,
@@ -396,9 +422,22 @@ impl ProjectWorkspace {
             require_directory(&layout.resource_storage_root().join(relative))?;
         }
 
-        let manifest =
-            serde_json::from_slice::<ProjectManifest>(&reader(&layout.manifest_path())?)?;
-        manifest.validate()?;
+        let bytes = reader(&layout.manifest_path())?;
+        if bytes.len() > 64 * 1024 {
+            return Err(ProjectLayoutError::Io(std::io::Error::other(
+                "project bootstrap exceeds budget",
+            )));
+        }
+        let bootstrap: ProjectBootstrap = serde_json::from_slice(&bytes)?;
+        bootstrap.validate()?;
+        if serde_json::to_vec(&bootstrap)? != bytes {
+            return Err(ProjectLayoutError::Io(std::io::Error::other(
+                "project bootstrap is not canonical",
+            )));
+        }
+        // A layout view carries identity only. Project loads actual settings from
+        // the same validated HEAD before exposing a Session to the Host.
+        let manifest = ProjectManifest::new(bootstrap.project, "Project");
         Ok(Self { layout, manifest })
     }
 
@@ -421,25 +460,66 @@ impl StagedProjectWorkspace {
         &self.manifest
     }
 
+    /// Retain an unresolved creation directory for exact outcome reconciliation.
+    /// Never discard an Intent/candidate merely because its caller lost an ACK.
+    /// Preserve even when the creation guard still has strong owners. This
+    /// only changes cleanup ownership; it does not publish or claim success.
+    pub fn preserve_on_drop(&mut self) -> PathBuf {
+        self.directory.disable_cleanup(true);
+        self.directory.path().to_owned()
+    }
+
+    pub fn preserve(self) -> PathBuf {
+        self.directory.keep()
+    }
+
     pub fn publish(self) -> Result<ProjectWorkspace, ProjectLayoutError> {
         if self.destination.root().exists() {
             return Err(ProjectLayoutError::AlreadyExists(
                 self.destination.root().to_owned(),
             ));
         }
-        sync_workspace(&self.staged_layout)?;
-        if let Err(error) = publish_directory(self.directory.path(), self.destination.root()) {
-            if self.destination.root().exists() {
+        let mut this = self;
+        if let Err(error) = sync_workspace(&this.staged_layout) {
+            let retained = this.preserve_on_drop();
+            return Err(ProjectLayoutError::PublicationUncertain {
+                phase: WorkspacePublicationPhase::StagingSync,
+                rename_confirmed: false,
+                retained,
+                destination: this.destination.root().to_owned(),
+                error: Box::new(error),
+            });
+        }
+        if let Err(error) = publish_directory(this.directory.path(), this.destination.root()) {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
                 return Err(ProjectLayoutError::AlreadyExists(
-                    self.destination.root().to_owned(),
+                    this.destination.root().to_owned(),
                 ));
             }
-            return Err(error.into());
+            let retained = this.preserve_on_drop();
+            return Err(ProjectLayoutError::PublicationUncertain {
+                phase: WorkspacePublicationPhase::Rename,
+                rename_confirmed: false,
+                retained,
+                destination: this.destination.root().to_owned(),
+                error: Box::new(error.into()),
+            });
         }
-        sync_parent(self.destination.root())?;
+        if let Err(error) = sync_parent(this.destination.root()) {
+            // The rename returned success; no root.exists heuristic converts
+            // an unacknowledged parent barrier into Created.
+            this.directory.disable_cleanup(true);
+            return Err(ProjectLayoutError::PublicationUncertain {
+                phase: WorkspacePublicationPhase::ParentSync,
+                rename_confirmed: true,
+                retained: this.destination.root().to_owned(),
+                destination: this.destination.root().to_owned(),
+                error: Box::new(error),
+            });
+        }
         Ok(ProjectWorkspace {
-            layout: self.destination,
-            manifest: self.manifest,
+            layout: this.destination,
+            manifest: this.manifest,
         })
     }
 }
@@ -489,8 +569,25 @@ fn publish_directory(_from: &Path, _to: &Path) -> std::io::Result<()> {
     ))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspacePublicationPhase {
+    StagingSync,
+    Rename,
+    ParentSync,
+}
+
 #[derive(Debug, Error)]
 pub enum ProjectLayoutError {
+    #[error(
+        "workspace publication requires reconciliation ({phase:?}, rename confirmed={rename_confirmed}): {error}"
+    )]
+    PublicationUncertain {
+        phase: WorkspacePublicationPhase,
+        rename_confirmed: bool,
+        retained: PathBuf,
+        destination: PathBuf,
+        error: Box<ProjectLayoutError>,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("project manifest JSON error: {0}")]
@@ -541,8 +638,7 @@ fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLay
         fs::create_dir_all(internal.join(relative))?;
     }
 
-    let mut json = serde_json::to_vec_pretty(manifest)?;
-    json.push(b'\n');
+    let json = serde_json::to_vec(&ProjectBootstrap::new(manifest.project_id))?;
     fs::write(root.join(MANIFEST_FILE), json)?;
     Ok(())
 }

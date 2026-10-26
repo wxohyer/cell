@@ -40,6 +40,9 @@ mod import_publication_session_tests;
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "recovery_split_tests.rs"]
 mod recovery_split_tests;
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "reference_pending_projection_tests.rs"]
+mod reference_pending_projection_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "relation_publication_tests.rs"]
 mod relation_publication_tests;
@@ -84,6 +87,23 @@ pub use session_receipt::{
     ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
     ProjectSessionResultBytePage,
 };
+#[path = "reference_lifecycle.rs"]
+mod reference_lifecycle;
+pub(crate) use reference_lifecycle::ReferenceReadAuthority;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_maintenance.rs"]
+pub(crate) mod reference_maintenance;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_save.rs"]
+pub(crate) mod reference_save;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_selection.rs"]
+mod reference_selection;
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrepareStep};
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_session.rs"]
+mod reference_session;
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]
@@ -134,6 +154,7 @@ struct DomainReferenceChange {
 }
 
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
+    reference: Option<crate::reference_format::Runtime>,
     storage: S,
     ids: G,
     state: ProjectResourceState,
@@ -226,37 +247,15 @@ where
     S: AsyncStorage,
     G: IdGenerator + Clone,
 {
-    pub async fn create(
+    fn unpublished(
         storage: S,
-        mut state: ProjectResourceState,
+        state: ProjectResourceState,
         access_mode: ProjectAccessMode,
         ids: G,
         limits: HistoryLimits,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        if access_mode != ProjectAccessMode::Writable {
-            return Err(ProjectResourceSessionError::Command(
-                ProjectCommandError::new(
-                    ProjectErrorCode::PermissionDenied,
-                    "creating persistent state requires writable access",
-                ),
-            ));
-        }
-        let manifest_path = cell_storage::VirtualPath::new(StorageScheme::Project, "project.json")?;
-        match storage.metadata_async(&manifest_path).await {
-            Ok(_) => {
-                let (manifest, manifest_hash) =
-                    settings::read_manifest(&storage, state.catalog.project_id)
-                        .await
-                        .map_err(ProjectResourceSessionError::Command)?;
-                state.catalog.project_metadata = Some(manifest.settings().metadata());
-                state.catalog.project_manifest_hash = Some(manifest_hash);
-            }
-            Err(cell_storage::StorageError::NotFound(_)) => {}
-            Err(error) => return Err(error.into()),
-        }
-        state.validate()?;
-        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        let mut session = Self {
+    ) -> Self {
+        Self {
+            reference: None,
             storage,
             ids,
             state,
@@ -298,116 +297,38 @@ where
             domain_adapters: Vec::new(),
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
-        };
-        initialize_resource_state(&session.storage, session.revision, &session.state).await?;
-        session.last_publication = Some(session.authoritative_receipt(None).await?.0);
-        Ok(session)
+        }
     }
 
-    pub async fn open(
-        storage: S,
-        access_mode: ProjectAccessMode,
-        ids: G,
-        limits: HistoryLimits,
+    /// Writable storage requires the actual owning writer capability and the
+    /// domain registry before decoding. Use create_with_domains/open_with_domains.
+    pub async fn create(
+        _storage: S,
+        _state: ProjectResourceState,
+        _access_mode: ProjectAccessMode,
+        _ids: G,
+        _limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
-        crate::managed::preflight(&storage).await?;
-        if access_mode == ProjectAccessMode::Writable {
-            require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-            recover_resource_state(&storage).await?;
-        }
-        let (stored, loaded_head_image) = crate::managed::load_with_head_image(&storage).await?;
-        stored.state.validate()?;
-        let restored_history = if let Some(root) = &stored.retained {
-            OperationHistory::from_entries::<ProjectResourceState>(
-                root.undo
-                    .iter()
-                    .cloned()
-                    .map(|r| ProjectChangeSet::from_recovery_record(&stored.state.catalog, r))
-                    .collect(),
-                root.redo
-                    .iter()
-                    .cloned()
-                    .map(|r| ProjectChangeSet::from_recovery_record(&stored.state.catalog, r))
-                    .collect(),
-                limits,
-            )
-            .map_err(history_error)?
-        } else {
-            OperationHistory::new(limits)
-        };
-        let required_capabilities =
-            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&storage))
-                .head()
-                .await?
-                .and_then(|head| head.required_capabilities)
-                .unwrap_or_default();
-        let mut session = Self {
-            storage,
-            ids,
-            state: stored.state,
-            revision: stored.revision,
-            author_lease_lifecycle: Arc::new(()),
-            state_epoch: 0,
-            required_capabilities,
-            #[cfg(feature = "memory-first-authoring")]
-            review_allocation_epoch: 0,
-            entrypoint_policy_generation: 0,
-            entrypoint_policies: Default::default(),
-            edit_session: {
-                if let Some(root) = &stored.retained {
-                    root.session
-                } else {
-                    SystemIdGenerator.generate()
-                }
-            },
-            edit_seq: stored.retained.as_ref().map_or(0, |r| r.seq),
-            saved_through_seq: stored.retained.as_ref().map_or(0, |r| r.saved_through),
-            published_state: stored.published_state,
-            #[cfg(feature = "memory-first-authoring")]
-            edit_receipts: BTreeMap::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            edit_receipt_order: VecDeque::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            edit_delivery_refs: BTreeMap::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            accepted_edit_ids: stored
-                .retained
-                .as_ref()
-                .map_or_else(BTreeSet::new, |r| r.accepted_ids.clone()),
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_log: None,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_pending: Vec::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_disabled: false,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_synced_seq: 0,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_restore_source: None,
-            history: restored_history,
-            access_mode,
-            recovery_required: false,
-            prepared_outcomes: Default::default(),
-            prepared_publication_fault: None,
-            domain_adapters: Vec::new(),
-            last_publication: None,
-            imports: import_staging::ImportRegistry::default(),
-        };
-        let receipt = session.authoritative_receipt(None).await?.0;
-        if access_mode == ProjectAccessMode::ReadOnly
-            && receipt.head_storage_image != Some(loaded_head_image)
-        {
-            return Err(crate::ProjectCommitError::RecoveryRequired {
-                path: crate::publication::PROJECT_HEAD_PATH.into(),
-                message: "Head changed while opening read-only authority".into(),
-            }
-            .into());
-        }
-        session.last_publication = Some(receipt);
-        Ok(session)
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "explicit owning writer guard and domain registry required; use create_with_domains",
+        )
+        .into())
+    }
+    pub async fn open(
+        _storage: S,
+        _access_mode: ProjectAccessMode,
+        _ids: G,
+        _limits: HistoryLimits,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "explicit domain registry required; use open_with_domains",
+        )
+        .into())
     }
 
-    pub(crate) async fn authoritative_receipt(
+    pub(crate) async fn legacy_authoritative_receipt(
         &self,
         candidate: Option<(&ProjectResourceState, ProjectRevision)>,
     ) -> Result<
@@ -500,7 +421,11 @@ where
 
     /// Last published resource metadata. Accepted author changes remain separate.
     pub(crate) fn saved_publication_state(&self) -> &ProjectResourceState {
-        self.published_state.as_ref().unwrap_or(&self.state)
+        if self.reference.is_some() {
+            &self.state
+        } else {
+            self.published_state.as_ref().unwrap_or(&self.state)
+        }
     }
 
     pub fn storage(&self) -> &S {
@@ -566,6 +491,7 @@ where
         &mut self,
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
+        self.require_reference_configuration_idle()?;
         #[cfg(feature = "memory-first-authoring")]
         if self.session_discard_pending() {
             return Err(ProjectCommandError::new(
@@ -591,6 +517,7 @@ where
         &mut self,
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
+        self.require_reference_configuration_idle()?;
         #[cfg(feature = "memory-first-authoring")]
         if self.session_discard_pending() {
             return Err(ProjectCommandError::new(
@@ -634,6 +561,14 @@ where
         &mut self,
         policies: cell_permission::PolicySet,
     ) -> Result<(), ProjectResourceSessionError> {
+        self.require_reference_configuration_idle()?;
+        if self.reference.is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "policy replacement requires a registered reference-format producer",
+            )
+            .into());
+        }
         if self.recovery_required || self.access_mode != ProjectAccessMode::Writable {
             return Err(ProjectResourceSessionError::Command(
                 ProjectCommandError::new(
@@ -680,6 +615,10 @@ where
         &mut self,
         expected_revision: ProjectRevision,
     ) -> Result<(), ProjectResourceSessionError> {
+        if self.reference.is_some() {
+            return Err(ProjectCommandError::new(ProjectErrorCode::Unsupported,
+            "reference publication reconciles its original plan and never resets accepted history").into());
+        }
         if self.access_mode != ProjectAccessMode::Writable {
             return Err(ProjectResourceSessionError::Command(
                 ProjectCommandError::new(
@@ -722,7 +661,7 @@ where
         // All fallible/awaiting work uses a candidate. Cancellation cannot install
         // a partial in-memory authority or clear earlier accepted history.
         let (mut receipt, installed_head) = self
-            .authoritative_receipt(Some((&stored.state, stored.revision)))
+            .legacy_authoritative_receipt(Some((&stored.state, stored.revision)))
             .await?;
         for asset in self.state.catalog.assets.values() {
             receipt
@@ -772,7 +711,7 @@ where
                 "recover before domain document read",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         let document = crate::domain_query::read_document(
@@ -783,7 +722,7 @@ where
             asset,
         )
         .await?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(document)
@@ -800,7 +739,7 @@ where
                 "recover before domain query",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         let view = crate::domain_query::query_at_head(
@@ -816,7 +755,7 @@ where
                 .and_then(|receipt| receipt.head_storage_image),
         )
         .await?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
@@ -836,7 +775,7 @@ where
             ));
         }
         crate::external_plan::authorize(&self.state, principal, "asset.view", Some(request.asset))?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
@@ -857,7 +796,7 @@ where
                 .and_then(|receipt| receipt.head_storage_image),
         )
         .await?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
@@ -876,7 +815,7 @@ where
                 "recover before projected domain query",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         let view = crate::domain_query::query_projected_at_head(
@@ -894,7 +833,7 @@ where
             projection,
         )
         .await?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
@@ -914,7 +853,7 @@ where
             ));
         }
         crate::external_plan::authorize(&self.state, principal, "asset.view", Some(request.asset))?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
@@ -936,7 +875,7 @@ where
             projection,
         )
         .await?;
-        self.authoritative_receipt(None).await.map_err(|error| {
+        self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
@@ -1064,6 +1003,12 @@ where
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<crate::PreparedProjectCommand<G>, ProjectCommandError> {
+        if self.reference.is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "reference author commands require the exact edit-cursor prepare_session_edit API; Save uses scoped publication",
+            ));
+        }
         if self.has_unpublished_edits() {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -1278,6 +1223,9 @@ where
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        if self.reference.is_some() {
+            return self.prepare_reference_intent(request);
+        }
         self.validate_request(request)?;
         if matches!(request.command, ProjectCommand::Undo | ProjectCommand::Redo) {
             return Err(ProjectCommandError::new(
@@ -1302,6 +1250,21 @@ where
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        if self.reference.is_some() {
+            if request.dry_run {
+                return match self.prepare_reference_intent(request) {
+                    Ok(_) => self.validated(request),
+                    Err(error) => self.failure(request, error),
+                };
+            }
+            return self.failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "reference project writes require cursor-bound author or scoped Save commands",
+                ),
+            );
+        }
         if let Some(previous) = self.prepared_outcomes.noop_result(request) {
             return match previous {
                 Ok((receipt, _)) => receipt,
@@ -2512,6 +2475,11 @@ mod read_admission_error_tests {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectResourceSessionError {
+    #[error("creation publication result is unknown: {error}")]
+    CreationPublication {
+        error: ProjectCommandError,
+        recovery: crate::ProjectReferencePublicationRecovery,
+    },
     #[error(transparent)]
     Command(#[from] ProjectCommandError),
     #[error(transparent)]

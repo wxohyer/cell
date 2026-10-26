@@ -18,6 +18,7 @@ pub struct ProjectDependencyImpact {
 pub struct ProjectChangeSet {
     data: Arc<ProjectChangeSetData>,
     origin: crate::entry_origin::EntryOrigin,
+    reference_entry: Option<Arc<crate::reference_format::StoredEntry>>,
 }
 
 /// Immutable per-entry payload, shared by Session history snapshots. Only a
@@ -60,6 +61,7 @@ impl ProjectChangeSet {
     fn constructed(data: ProjectChangeSetData) -> Self {
         Self {
             data: Arc::new(data),
+            reference_entry: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::Constructed,
             ),
@@ -68,10 +70,52 @@ impl ProjectChangeSet {
     fn recovered(data: ProjectChangeSetData) -> Self {
         Self {
             data: Arc::new(data),
+            reference_entry: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::RecoveryRecord,
             ),
         }
+    }
+    pub(crate) fn from_reference_selection(
+        id: ChangeSetId,
+        label: &str,
+        owners: Vec<AssetId>,
+        forward: Vec<ProjectChange>,
+        reverse: Vec<ProjectChange>,
+        requirements: Vec<crate::AuthorizationRequirement>,
+    ) -> Self {
+        Self::constructed(ProjectChangeSetData {
+            id,
+            label: label.into(),
+            merge_key: None,
+            affected_assets: owners.clone(),
+            dependency_impact: ProjectDependencyImpact {
+                affected_assets: owners,
+                blocking_dependents: Vec::new(),
+            },
+            operations: ChangeSet::new(id, label),
+            forward_changes: forward,
+            reverse_changes: reverse,
+            capability: "project.domain.commit".into(),
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            forward_requirements: requirements.clone(),
+            reverse_requirements: requirements,
+            external_inputs: None,
+            relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
+        })
+    }
+    pub(crate) fn reference_entry(&self) -> Option<&Arc<crate::reference_format::StoredEntry>> {
+        self.reference_entry.as_ref()
+    }
+    pub(crate) fn with_reference_entry(
+        mut self,
+        entry: crate::reference_format::StoredEntry,
+    ) -> Self {
+        self.reference_entry = Some(Arc::new(entry));
+        self
     }
     pub(crate) fn entry_origin(&self) -> &crate::entry_origin::EntryOrigin {
         &self.origin
@@ -1012,10 +1056,36 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
     type Error = ChangeSetError<ProjectResourceOperationError>;
 
     fn apply(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        if self.reference_entry.as_ref().is_some_and(|e| {
+            matches!(
+                e.effect,
+                crate::reference_format::Effect::SavedSelection { .. }
+            )
+        }) {
+            return Err(ChangeSetError::Apply {
+                error: ProjectResourceOperationError::StateMismatch(
+                    "Saved selection requires the source-bound reference interpreter".into(),
+                ),
+                rollback_error: None,
+            });
+        }
         self.operations.apply(target)
     }
 
     fn revert(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        if self.reference_entry.as_ref().is_some_and(|e| {
+            matches!(
+                e.effect,
+                crate::reference_format::Effect::SavedSelection { .. }
+            )
+        }) {
+            return Err(ChangeSetError::Revert {
+                error: ProjectResourceOperationError::StateMismatch(
+                    "Saved selection requires the source-bound reference interpreter".into(),
+                ),
+                restore_error: None,
+            });
+        }
         self.operations.revert(target)
     }
 

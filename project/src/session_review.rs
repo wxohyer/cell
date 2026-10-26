@@ -18,10 +18,27 @@ pub struct ProjectPreparedSessionEdit<G = SystemIdGenerator> {
     typed_bases: BTreeMap<db::AssetId, crate::ProjectWorkingCopy>,
     /// Only produced by the authorized working-state no-op proof, never decoded.
     no_op: bool,
-    prepared: crate::PreparedProjectCommand<G>,
+    body: SessionReviewBody<G>,
 }
 
+enum SessionReviewBody<G> {
+    Legacy(crate::PreparedProjectCommand<G>),
+    Reference(super::reference_session::ReferenceReview<G>),
+}
 impl<G> ProjectPreparedSessionEdit<G> {
+    fn request(&self) -> &ProjectCommandRequest {
+        match &self.body {
+            SessionReviewBody::Legacy(plan) => &plan.request,
+            SessionReviewBody::Reference(plan) => &plan.request.command,
+        }
+    }
+
+    pub(crate) fn reference_request(&self) -> Option<&ProjectSessionEditRequest> {
+        match &self.body {
+            SessionReviewBody::Reference(plan) => Some(&plan.request),
+            _ => None,
+        }
+    }
     pub fn project(&self) -> db::ProjectId {
         self.project
     }
@@ -29,7 +46,7 @@ impl<G> ProjectPreparedSessionEdit<G> {
         self.expected
     }
     pub fn expected_published_revision(&self) -> ProjectRevision {
-        self.prepared.request.expected_revision
+        self.request().expected_revision
     }
     pub fn preview(&self) -> &crate::ProjectCommandPreview {
         &self.preview
@@ -38,7 +55,7 @@ impl<G> ProjectPreparedSessionEdit<G> {
         &self.requirements
     }
     pub(crate) fn principal(&self) -> &PrincipalContext {
-        &self.prepared.request.principal
+        &self.request().principal
     }
 }
 
@@ -55,6 +72,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
     ) -> ProjectResourceSession<crate::staging::BorrowedStorage<'_, S>, G> {
         ProjectResourceSession {
+            reference: None,
             storage: crate::staging::BorrowedStorage(&self.storage),
             ids: self.ids.clone(),
             state: self.state.clone(),
@@ -124,6 +142,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
         request: &ProjectSessionEditRequest,
     ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
+        if self.reference.is_some() {
+            let prepared = self.prepare_reference_edit(request)?;
+            return Ok(ProjectPreparedSessionEdit {
+                project: self.state.catalog.project_id,
+                expected: request.expected,
+                preview: prepared.preview.clone(),
+                requirements: prepared.requirements.clone(),
+                allocation_epoch: self.review_allocation_epoch,
+                policy_generation: self.entrypoint_policy_generation,
+                typed_bases: Default::default(),
+                no_op: false,
+                body: SessionReviewBody::Reference(prepared),
+            });
+        }
         let command = &request.command;
         self.validate_request(command)?;
         self.check_review_body_budget(&self.state)?;
@@ -175,6 +207,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // Cold typed initialization and reducer execution are isolated from the live
         // session. The original allocator is cloned, never advanced by preparation.
         let mut snapshot = ProjectResourceSession {
+            reference: None,
             storage: crate::staging::BorrowedStorage(&self.storage),
             ids: self.ids.clone(),
             state: self.state.clone(),
@@ -447,7 +480,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy_generation: self.entrypoint_policy_generation,
             typed_bases,
             no_op,
-            prepared: crate::PreparedProjectCommand {
+            body: SessionReviewBody::Legacy(crate::PreparedProjectCommand {
                 outcome_ticket: self
                     .prepared_outcomes
                     .ticket(self.state.catalog.project_id, command),
@@ -458,22 +491,69 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 state_epoch: self.state_epoch,
                 adapter_count: self.domain_adapters.len(),
                 import: None,
-            },
+            }),
         })
     }
 
     /// Consumes the exact reviewed candidate; no command preparation or ID allocation.
+    pub(crate) fn reference_prepare_step(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+    ) -> Result<super::ReferencePrepareStep<G>, ProjectCommandError> {
+        use super::ReferencePrepareStep;
+        if self.reference_maintenance_needed()? {
+            return Ok(ReferencePrepareStep::Maintenance {
+                ticket: self.capture_reference_maintenance(request)?,
+                prepared: None,
+            });
+        }
+        let mut budget = crate::reference_format::Budget::hot();
+        match self.prepare_reference_edit_budget(request, &mut budget) {
+            Ok(prepared) => Ok(ReferencePrepareStep::Ready(ProjectPreparedSessionEdit {
+                project: self.state.catalog.project_id,
+                expected: request.expected,
+                preview: prepared.preview.clone(),
+                requirements: prepared.requirements.clone(),
+                allocation_epoch: self.review_allocation_epoch,
+                policy_generation: self.entrypoint_policy_generation,
+                typed_bases: Default::default(),
+                no_op: false,
+                body: SessionReviewBody::Reference(prepared),
+            })),
+            Err(error)
+                if error.code == ProjectErrorCode::BudgetExceeded
+                    && budget.visit_exhausted()
+                    && self
+                        .reference
+                        .as_ref()
+                        .is_some_and(|runtime| runtime.pending_count > 0) =>
+            {
+                let ticket = self.capture_reference_maintenance(request)?;
+                self.request_reference_maintenance()?;
+                Ok(ReferencePrepareStep::Maintenance {
+                    ticket,
+                    prepared: None,
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
     pub async fn apply_prepared_session_edit(
         &mut self,
         plan: ProjectPreparedSessionEdit<G>,
     ) -> ProjectSessionEditResult {
-        let command = &plan.prepared.request;
+        let prepared = match plan.body {
+            SessionReviewBody::Reference(prepared) => return self.apply_reference_edit(prepared),
+            SessionReviewBody::Legacy(prepared) => prepared,
+        };
+        let command = &prepared.request;
         if plan.project != self.state.catalog.project_id
             || plan.expected != self.edit_cursor()
             || plan.allocation_epoch != self.review_allocation_epoch
             || plan.policy_generation != self.entrypoint_policy_generation
-            || plan.prepared.state_epoch != self.state_epoch
-            || plan.prepared.adapter_count != self.domain_adapters.len()
+            || prepared.state_epoch != self.state_epoch
+            || prepared.adapter_count != self.domain_adapters.len()
         {
             return self.edit_failure(command, ProjectCommandError::new(ProjectErrorCode::RevisionConflict,
                 "reviewed project/session/cursor, author state, policy, adapters or reserved IDs changed"));
@@ -490,14 +570,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             _ => None,
         };
         if let Err(error) = if let Some(undo) = history_undo {
-            self.authorize_history_change_set(&command.principal, &plan.prepared.change, undo)
+            self.authorize_history_change_set(&command.principal, &prepared.change, undo)
         } else {
-            self.authorize_change_set(&command.principal, &plan.prepared.change, false)
+            self.authorize_change_set(&command.principal, &prepared.change, false)
         } {
             return self.edit_failure(command, error);
         }
         if history_undo.is_none()
-            && let Err(error) = self.validate_change_documents(&plan.prepared.change).await
+            && let Err(error) = self.validate_change_documents(&prepared.change).await
         {
             return self.edit_failure(command, error);
         }
@@ -507,7 +587,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         self.accept_in_session_with_plan(
             &request,
-            Some(plan.prepared),
+            Some(prepared),
             true,
             Some(plan.typed_bases),
             plan.no_op,

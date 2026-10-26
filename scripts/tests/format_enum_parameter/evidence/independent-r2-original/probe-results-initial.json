@@ -1,0 +1,60 @@
+{
+  "original_json_sha256": "d69fee904ca0885d8bfbd840bbff611d27f284ce1ee27a096d08c2d121a01311",
+  "cases": [
+    {
+      "case": "original_baseline",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "original_codec_const_guard_shadow",
+      "errors": [
+        "enum parameter header: closed declaration/import/impl inventory drift: project/src/reference_format/codec.rs"
+      ],
+      "accepted": false
+    },
+    {
+      "case": "original_schema_const_guard_shadow",
+      "errors": [
+        "enum parameter header: closed declaration/import/impl inventory drift: project/src/reference_format/schema.rs"
+      ],
+      "accepted": false
+    },
+    {
+      "case": "original_db_import_root_alias",
+      "errors": [
+        "enum parameter header: closed declaration/import/impl inventory drift: project/src/reference_format/schema.rs"
+      ],
+      "accepted": false
+    },
+    {
+      "case": "original_self_envelope_constructor",
+      "errors": [
+        "enum parameter header: closed declaration/import/impl inventory drift: project/src/reference_format/schema.rs"
+      ],
+      "accepted": false
+    },
+    {
+      "case": "new_static_guard_shadow",
+      "errors": [
+        "enum parameter header: closed declaration/import/impl inventory drift: project/src/reference_format/codec.rs"
+      ],
+      "accepted": false
+    },
+    {
+      "case": "new_nested_macro_crate",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "new_nested_macro_super",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "new_nested_macro_unprefixed",
+      "errors": [],
+      "accepted": true
+    }
+  ]
+}

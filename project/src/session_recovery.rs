@@ -777,6 +777,8 @@ pub struct RecoveryCandidate {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RecoveryLogError {
+    #[error("reference recovery: {0}")]
+    Reference(crate::ProjectCommandError),
     #[error("recovery frame exceeds budget")]
     Budget,
     #[error("recovery precondition differs from current author state")]
@@ -1168,4 +1170,59 @@ pub(crate) async fn preflight<S: AsyncStorage>(storage: &S) -> Result<(), Recove
         }
     }
     Ok(())
+}
+
+/// Production dispatch keeps the new reference protocol separate from the
+/// retained legacy codec fixtures; no new-format Session writes a legacy log.
+#[cfg(feature = "memory-first-authoring")]
+#[derive(Clone, Debug)]
+pub(crate) enum SessionRecoverySnapshot {
+    Reference(crate::reference_format::FrozenFlush),
+    Legacy(RecoveryBatchSnapshot),
+}
+/// One public flush request's fixed owning prefix. WAL ordinal is independent
+/// of author cursor: an accepted no-op must also be durably acknowledged.
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) struct RecoveryFlushTarget {
+    pub(crate) binding: std::sync::Weak<()>,
+    pub(crate) cursor: crate::ProjectEditCursor,
+    pub(crate) reference: Option<(ProjectId, ProjectEditSessionId, u64)>,
+}
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) enum SessionPreparedRecovery {
+    Reference(crate::reference_format::PreparedFlush),
+    Legacy(PreparedRecoveryBatch),
+}
+#[cfg(feature = "memory-first-authoring")]
+impl From<PreparedRecoveryBatch> for SessionPreparedRecovery {
+    fn from(value: PreparedRecoveryBatch) -> Self {
+        Self::Legacy(value)
+    }
+}
+#[cfg(feature = "memory-first-authoring")]
+impl SessionRecoverySnapshot {
+    pub(crate) fn prepare(self) -> Result<SessionPreparedRecovery, RecoveryLogError> {
+        match self {
+            Self::Reference(snapshot) => snapshot
+                .prepare()
+                .map(SessionPreparedRecovery::Reference)
+                .map_err(RecoveryLogError::Reference),
+            Self::Legacy(snapshot) => snapshot.prepare().map(SessionPreparedRecovery::Legacy),
+        }
+    }
+}
+#[cfg(feature = "memory-first-authoring")]
+impl SessionPreparedRecovery {
+    pub(crate) async fn persist<S: AsyncStorage>(
+        &self,
+        storage: &S,
+    ) -> Result<(), RecoveryLogError> {
+        match self {
+            Self::Reference(batch) => batch
+                .persist(storage)
+                .await
+                .map_err(RecoveryLogError::Reference),
+            Self::Legacy(batch) => batch.persist(storage).await,
+        }
+    }
 }

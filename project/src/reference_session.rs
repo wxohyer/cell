@@ -1,0 +1,676 @@
+//! The reference producer is the ordinary ProjectSession prepare/apply path.
+//! Prepared values own immutable candidates, never another mutable Session.
+use super::*;
+use crate::ProjectResourceOperation;
+use crate::reference_format as refs;
+
+pub(super) struct ReferenceReview<G> {
+    pub(super) request: ProjectSessionEditRequest,
+    pub(super) preview: crate::ProjectCommandPreview,
+    pub(super) requirements: Vec<crate::AuthorizationRequirement>,
+    source: refs::ObjectRef,
+    epoch: u64,
+    allocation: u64,
+    policy: u64,
+    history: OperationHistory<ProjectChangeSet>,
+    candidate: Option<ProjectResourceState>,
+    next: Next,
+    event: refs::PreparedEvent,
+    result: ProjectSessionEditResult,
+    next_ids: G,
+    next_epoch: Option<u64>,
+}
+enum Next {
+    Execute(db::operation_history::PreparedHistoryExecution<ProjectChangeSet>),
+    Move(OperationHistory<ProjectChangeSet>),
+    Noop,
+}
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(super) async fn reference_accept(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+    ) -> ProjectSessionEditResult {
+        if let Some((original, result, _)) = self.edit_receipts.get(&request.command.command_id) {
+            return if original == request {
+                result.clone()
+            } else {
+                self.edit_failure(
+                    &request.command,
+                    refs::invalid("command ID reused with different original input"),
+                )
+            };
+        }
+        match self.prepare_reference_edit(request) {
+            Ok(prepared) => self.apply_reference_edit(prepared),
+            Err(error) => self.edit_failure(&request.command, error),
+        }
+    }
+    pub(super) fn prepare_reference_edit(
+        &self,
+        request: &ProjectSessionEditRequest,
+    ) -> Result<ReferenceReview<G>, ProjectCommandError> {
+        self.prepare_reference_edit_budget(request, &mut refs::Budget::hot())
+    }
+    pub(super) fn prepare_reference_edit_budget(
+        &self,
+        request: &ProjectSessionEditRequest,
+        mut b: &mut refs::Budget,
+    ) -> Result<ReferenceReview<G>, ProjectCommandError> {
+        if self.accepted_edit_ids.contains(&request.command.command_id) {
+            return Err(refs::invalid(
+                "CID already accepted; query its original result",
+            ));
+        }
+        if request.expected != self.edit_cursor() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "session edit cursor changed",
+            ));
+        }
+        let effective = self.session_edit_command(&request.command, request.expected)?;
+        let command = effective.as_ref();
+        self.validate_request(command)?;
+        if command.dry_run || command.merge_key.is_some() {
+            return Err(refs::invalid(
+                "ordinary author prepare requires non-dry unmerged input",
+            ));
+        }
+        let reference = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("reference session missing"))?;
+        reference.ensure_accept()?;
+        if reference
+            .results
+            .get(
+                &request.command.command_id.to_string(),
+                &mut refs::Budget::hot(),
+            )?
+            .is_some()
+        {
+            return Err(refs::invalid(
+                "CID already belongs to an immutable settled result",
+            ));
+        }
+
+        let mut ids = self.ids.clone();
+        let from = self.edit_cursor();
+        let mut interpretation = None;
+        let (
+            candidate,
+            mut next,
+            author,
+            images,
+            owners,
+            objects,
+            changes,
+            requirements,
+            kind,
+            next_epoch,
+            next_seq,
+        ) = match &command.command {
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: action,
+            } => {
+                self.authorize_requirement(
+                    &command.principal,
+                    &crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "project.domain.edit",
+                        *asset,
+                    ),
+                )?;
+                let adapter = self.adapter_for(*asset)?;
+                let profile = adapter.persistence_descriptor().ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "domain has no persistent reference profile",
+                    )
+                })?;
+                if !profile.operations.contains(&action.operation.as_str())
+                    || !adapter.supports_incremental_action(action)
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "action has no persistent reference producer",
+                    ));
+                }
+                let copy = self
+                    .state
+                    .working_copies
+                    .get(asset)
+                    .ok_or_else(|| refs::invalid("author copy missing"))?;
+                let body = copy
+                    .bytes
+                    .working_state()
+                    .filter(|s| s.schema() == profile.working_schema)
+                    .ok_or_else(|| refs::invalid("resident domain reducer unavailable"))?;
+                crate::transaction::validate_domain_reference_list(
+                    &self.state,
+                    &command.principal,
+                    body.referenced_assets(),
+                )?;
+                let applied = body
+                    .prepare_action(*asset, copy.revision, action)?
+                    .ok_or_else(|| {
+                        ProjectCommandError::new(
+                            ProjectErrorCode::Unsupported,
+                            "unsupported typed action",
+                        )
+                    })?;
+                let noop = adapter.supports_noop_action(action)
+                    && crate::domain::verified_noop_action(
+                        body.as_ref(),
+                        *asset,
+                        copy.revision,
+                        action,
+                        &applied,
+                    )?;
+                if noop {
+                    (
+                        None,
+                        Next::Noop,
+                        reference.author.clone(),
+                        reference.images.clone(),
+                        reference.owners.clone(),
+                        refs::ObjectBatch::default(),
+                        Vec::new(),
+                        vec![crate::AuthorizationRequirement::asset(
+                            &self.state.catalog,
+                            "project.domain.edit",
+                            *asset,
+                        )],
+                        refs::WalKind::ResultOnly,
+                        None,
+                        self.edit_seq,
+                    )
+                } else {
+                    let next_seq = self
+                        .edit_seq
+                        .checked_add(1)
+                        .ok_or_else(|| refs::budget("edit sequence exhausted"))?;
+                    let next_epoch = self
+                        .state_epoch
+                        .checked_add(1)
+                        .ok_or_else(|| refs::budget("state epoch exhausted"))?;
+                    let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
+                    let after = crate::session_recovery::RecoveryCopyMeta {
+                        domain: copy.domain.clone(),
+                        revision: copy
+                            .revision
+                            .checked_add(1)
+                            .ok_or_else(|| refs::budget("author revision exhausted"))?,
+                        dirty: true,
+                    };
+                    let operation = ProjectResourceOperation::ApplyDomainDelta {
+                        asset: *asset,
+                        schema: profile.working_schema.into(),
+                        before,
+                        after,
+                        delta: applied.delta.clone(),
+                        reversed: false,
+                    };
+                    let binding = refs::author_binding(request, &mut b)?;
+                    let before_image = reference
+                        .owners
+                        .get(asset)
+                        .ok_or_else(|| refs::invalid("source image missing"))?
+                        .image;
+                    let logical_id = refs::derive_change(
+                        reference.project,
+                        &request.command,
+                        binding,
+                        *asset,
+                        before_image,
+                    );
+                    let change = ProjectChangeSet::from_domain_delta(
+                        logical_id,
+                        &command.label,
+                        &self.state.catalog,
+                        operation,
+                        *asset,
+                        applied,
+                    )
+                    .with_source_reads(
+                        &self.state.catalog,
+                        body.referenced_assets().iter().map(|r| r.asset),
+                    );
+                    self.authorize_change_set(&command.principal, &change, false)?;
+                    let producer = crate::entry_origin::EntryProducer::from_validated_request(
+                        self.state.catalog.project_id,
+                        &request.command,
+                        crate::entry_origin::ProducerKind::SessionCommand,
+                        Some(request.expected.into()),
+                    );
+                    let change = change.with_fresh_entry_producer(producer)?;
+                    let stage = reference.stage_domain(
+                        &self.state,
+                        request,
+                        change,
+                        adapter.as_ref(),
+                        &mut ids,
+                        &mut b,
+                    )?;
+                    let changes = stage.change.forward_changes().to_vec();
+                    let requirements = stage.change.authorization_requirements(false).to_vec();
+                    let mut candidate = self.state.clone();
+                    // The real operation invokes transition exactly once. Apply
+                    // consumes this candidate and never reruns the reducer.
+                    let plan = self
+                        .history
+                        .prepare_execute(&mut candidate, stage.change)
+                        .map_err(history_error)?;
+                    (
+                        Some(candidate),
+                        Next::Execute(plan),
+                        stage.author,
+                        stage.images,
+                        stage.owners,
+                        stage.objects,
+                        changes,
+                        requirements,
+                        refs::WalKind::Execute,
+                        Some(next_epoch),
+                        next_seq,
+                    )
+                }
+            }
+            ProjectCommand::Undo | ProjectCommand::Redo => {
+                let undo = matches!(command.command, ProjectCommand::Undo);
+                let step = if undo {
+                    self.history.next_undo()
+                } else {
+                    self.history.next_redo()
+                }
+                .ok_or_else(|| refs::invalid("nothing to undo/redo"))?;
+                self.authorize_history_change_set(&command.principal, step, undo)?;
+                let stored = step
+                    .reference_entry()
+                    .ok_or_else(|| refs::invalid("mixed/unproven history entry"))?;
+                let mut candidate = self.state.clone();
+                let mut owners = reference.owners.clone();
+                let mut author = reference.author.clone();
+                let mut objects = refs::ObjectBatch::default();
+                let changes = match &stored.effect {
+                    refs::Effect::Domain {
+                        owner,
+                        before,
+                        after,
+                        before_revision,
+                        after_revision,
+                        codec,
+                        ..
+                    } => {
+                        let (source, target, source_revision, target_revision) = if undo {
+                            (after, before, after_revision, before_revision)
+                        } else {
+                            (before, after, before_revision, after_revision)
+                        };
+                        let actual = owners
+                            .get(owner)
+                            .ok_or_else(|| refs::invalid("replay owner missing"))?;
+                        refs::require(
+                            actual.image == *source && actual.revision == *source_revision,
+                            "replay source semantic image",
+                        )?;
+                        let [ProjectResourceOperation::ApplyDomainDelta { delta, .. }] =
+                            step.operations()
+                        else {
+                            return Err(refs::invalid("normalized replay payload"));
+                        };
+                        let copy = candidate
+                            .working_copies
+                            .get_mut(owner)
+                            .ok_or_else(|| refs::invalid("replay author copy missing"))?;
+                        let body = copy
+                            .bytes
+                            .working_state()
+                            .filter(|s| s.schema() == codec.working_schema)
+                            .ok_or_else(|| refs::invalid("replay reducer schema"))?;
+                        let adapter = self.adapter_for(*owner)?;
+                        refs::descriptor_matches(&refs::descriptor(adapter.as_ref())?, codec)?;
+                        adapter.validate_persisted_delta(*owner, &codec.working_schema, delta)?;
+                        let next = body.transition(delta, undo)?;
+                        let dirty = *target
+                            != reference
+                                .selections
+                                .get(owner)
+                                .ok_or_else(|| refs::invalid("saved selection missing"))?
+                                .image;
+                        copy.bytes = crate::ProjectDocumentBytes::from_working_state(next);
+                        copy.revision = *target_revision;
+                        copy.dirty = dirty;
+                        let slot = refs::AuthorOwner {
+                            owner: *owner,
+                            image: *target,
+                            revision: *target_revision,
+                        };
+                        let r = objects.put(
+                            reference.project,
+                            refs::Role::AuthorOwner,
+                            &slot,
+                            &mut b,
+                        )?;
+                        author = author.put(owner.to_string(), r, &mut b)?;
+                        owners.insert(*owner, slot);
+                        let mut actual = if undo {
+                            step.reverse_changes().to_vec()
+                        } else {
+                            step.forward_changes().to_vec()
+                        };
+                        for c in &mut actual {
+                            if let ProjectChange::WorkingCopyChanged { asset, dirty: flag } = c {
+                                if asset == owner {
+                                    *flag = dirty;
+                                }
+                            }
+                        }
+                        actual
+                    }
+                    refs::Effect::SavedSelection { .. } => {
+                        for required in step.authorization_requirements(undo) {
+                            self.authorize_requirement(&command.principal, required)?;
+                        }
+                        let patch = super::reference_selection::SelectionReplay::prepare(
+                            reference,
+                            &self.state,
+                            step,
+                            undo,
+                            &mut objects,
+                            &mut b,
+                        )?;
+                        refs::require(
+                            patch.matches(&self.state),
+                            "selection prepare actual source",
+                        )?;
+                        interpretation = Some((patch.saved.clone(), patch.selections.clone()));
+                        let changes = patch.changes.clone();
+                        patch.install(&mut candidate);
+                        changes
+                    }
+                };
+                let mut next_history = self.history.clone();
+                if undo {
+                    refs::require(
+                        next_history.commit_undo::<ProjectResourceState>(),
+                        "undo original leaf",
+                    )?;
+                } else {
+                    refs::require(
+                        next_history.commit_redo::<ProjectResourceState>(),
+                        "redo original leaf",
+                    )?;
+                }
+                (
+                    Some(candidate),
+                    Next::Move(next_history),
+                    author,
+                    reference.images.clone(),
+                    owners,
+                    objects,
+                    changes,
+                    step.requirements_for_history(&self.state.catalog, undo),
+                    if undo {
+                        refs::WalKind::Undo
+                    } else {
+                        refs::WalKind::Redo
+                    },
+                    Some(
+                        self.state_epoch
+                            .checked_add(1)
+                            .ok_or_else(|| refs::budget("state epoch exhausted"))?,
+                    ),
+                    self.edit_seq
+                        .checked_add(1)
+                        .ok_or_else(|| refs::budget("edit sequence exhausted"))?,
+                )
+            }
+            _ => {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "no reference-format producer; rejected before acceptance",
+                ));
+            }
+        };
+        let mut next_history = match &next {
+            Next::Execute(plan) => plan.candidate_history(),
+            Next::Move(history) => history.clone(),
+            Next::Noop => self.history.clone(),
+        };
+        let mut result = ProjectSessionEditResult {
+            command_id: request.command.command_id,
+            status: ProjectSessionEditStatus::AcceptedInSession,
+            published_revision: self.revision,
+            from,
+            to: ProjectEditCursor {
+                session: from.session,
+                seq: next_seq,
+            },
+            changes: changes.clone(),
+            history: history_state(&next_history),
+            diagnostics: Vec::new(),
+        };
+        let event = loop {
+            let event = if let Some((saved, selections)) = &interpretation {
+                reference.event_with_saved(
+                    request,
+                    &result,
+                    kind.clone(),
+                    &next_history,
+                    author.clone(),
+                    images.clone(),
+                    owners.clone(),
+                    saved.clone(),
+                    selections.clone(),
+                    objects.clone(),
+                    &mut b,
+                )?
+            } else {
+                reference.event(
+                    request,
+                    &result,
+                    kind.clone(),
+                    &next_history,
+                    author.clone(),
+                    images.clone(),
+                    owners.clone(),
+                    objects.clone(),
+                    &mut b,
+                )?
+            };
+            // Reserve metadata headroom for reversible stack moves. Payload /
+            // Image representation costs remain the actual derived closure.
+            let reserve = if matches!(next, Next::Execute(_)) {
+                64 * 1024
+            } else {
+                0
+            };
+            if event
+                .history_ledger
+                .logical_bytes()
+                .checked_add(reserve)
+                .is_some_and(|n| n <= refs::HISTORY_BYTES as u128)
+            {
+                break event;
+            }
+            let trimmed = match &mut next {
+                Next::Execute(prepared) => prepared.trim_oldest_undo_for_admission(),
+                _ => false,
+            };
+            if !trimmed {
+                return Err(refs::budget(
+                    "single operation / protected history closure exceeds admission",
+                ));
+            }
+            if let Next::Execute(prepared) = &next {
+                next_history = prepared.candidate_history();
+                result.history = history_state(&next_history);
+            }
+        };
+        let affected_assets = changes
+            .iter()
+            .filter_map(|c| match c {
+                ProjectChange::Semantic { asset, .. }
+                | ProjectChange::WorkingCopyChanged { asset, .. } => Some(*asset),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let preview = crate::ProjectCommandPreview {
+            command_id: request.command.command_id,
+            expected_revision: request.command.expected_revision,
+            changes,
+            affected_assets,
+            semantic_mapping: Vec::new(),
+            imported_assets: Default::default(),
+        };
+        Ok(ReferenceReview {
+            request: request.clone(),
+            preview,
+            requirements,
+            source: reference.state_root.clone(),
+            epoch: self.state_epoch,
+            allocation: self.review_allocation_epoch,
+            policy: self.entrypoint_policy_generation,
+            history: self.history.clone(),
+            candidate,
+            next,
+            event,
+            result,
+            next_ids: ids,
+            next_epoch,
+        })
+    }
+    pub(super) fn apply_reference_edit(
+        &mut self,
+        plan: ReferenceReview<G>,
+    ) -> ProjectSessionEditResult {
+        let check = (|| {
+            if self.state_epoch != plan.epoch
+                || self.review_allocation_epoch != plan.allocation
+                || self.entrypoint_policy_generation != plan.policy
+                || !self.history.shares_root_with(&plan.history)
+                || self.edit_cursor() != plan.request.expected
+                || self
+                    .reference
+                    .as_ref()
+                    .is_none_or(|r| r.state_root != plan.source)
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "prepared command source/interpretation/history changed",
+                ));
+            }
+            let effective =
+                self.session_edit_command(&plan.request.command, plan.request.expected)?;
+            self.validate_request(effective.as_ref())?;
+            self.reference
+                .as_ref()
+                .ok_or_else(|| refs::invalid("reference session missing"))?
+                .ensure_accept()?;
+            if let Next::Execute(prepared) = &plan.next {
+                require_history_source(&self.history, prepared)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = check {
+            return self.edit_failure(&plan.request.command, error);
+        }
+        let lane_handle = self
+            .reference
+            .as_ref()
+            .expect("checked reference source")
+            .lane
+            .clone();
+        let lane = match lane_handle.lock() {
+            Ok(lane) => lane,
+            Err(_) => {
+                return self.edit_failure(
+                    &plan.request.command,
+                    refs::invalid("publication lane poisoned"),
+                );
+            }
+        };
+        if let Err(error) = lane.acceptance_gate() {
+            return self.edit_failure(&plan.request.command, error);
+        }
+        let (reserved, pending_bytes) = match self
+            .reference
+            .as_ref()
+            .expect("checked reference source")
+            .reserve_prepared_event(&plan.event)
+        {
+            Ok(reserved) => reserved,
+            Err(error) => return self.edit_failure(&plan.request.command, error),
+        };
+        let history_after = match &plan.next {
+            Next::Execute(next) => next.candidate_history(),
+            Next::Move(next) => next.clone(),
+            Next::Noop => self.history.clone(),
+        };
+        let (tail_kind, entry) = match &plan.next {
+            Next::Execute(next) => (
+                super::reference_save::AcceptedTailKind::Execute,
+                Some(next.entry_lease()),
+            ),
+            Next::Move(_) => {
+                if matches!(plan.request.command.command, ProjectCommand::Undo) {
+                    (
+                        super::reference_save::AcceptedTailKind::Undo,
+                        self.history.next_undo_entry(),
+                    )
+                } else {
+                    (
+                        super::reference_save::AcceptedTailKind::Redo,
+                        self.history.next_redo_entry(),
+                    )
+                }
+            }
+            Next::Noop => (super::reference_save::AcceptedTailKind::Noop, None),
+        };
+        let original_save_flight = lane.save.clone();
+        let tail_ticket = if let Some(flight) = &original_save_flight {
+            match flight.before_accept(
+                self,
+                plan.candidate.as_ref().unwrap_or(&self.state),
+                &history_after,
+                &plan.event,
+                &plan.result,
+                plan.next_epoch.unwrap_or(self.state_epoch),
+                tail_kind,
+                entry,
+            ) {
+                Ok(ticket) => Some(ticket),
+                Err(error) => return self.edit_failure(&plan.request.command, error),
+            }
+        } else {
+            None
+        };
+        if let Some(candidate) = plan.candidate {
+            self.state = candidate;
+        }
+        match plan.next {
+            Next::Execute(prepared) => self
+                .history
+                .commit_prepared::<ProjectResourceState>(prepared),
+            Next::Move(history) => self.history = history,
+            Next::Noop => {}
+        }
+        if let Some(epoch) = plan.next_epoch {
+            self.state_epoch = epoch;
+            self.edit_seq = plan.result.to.seq;
+            self.ids = plan.next_ids;
+        }
+        let runtime = self.reference.as_mut().expect("checked reference source");
+        runtime.install_reservations(reserved);
+        runtime.install(plan.event, pending_bytes);
+        if let Some(ticket) = tail_ticket {
+            ticket.commit();
+        }
+        drop(lane);
+        self.remember_edit_receipt(&plan.request, &plan.result);
+        plan.result
+    }
+}

@@ -83,12 +83,8 @@ where
         }
         crate::external_plan::authorize(self.state(), principal, "project.view", None)
             .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
-        self.authoritative_receipt(None).await.map_err(|_| {
-            error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "saved publication Head changed",
-            )
-        })?;
+        self.verify_read_authority(&OperationContext::default())
+            .await?;
         let state = self.saved_publication_state();
         Ok(ProjectSavedPublicationSnapshot {
             project_revision: self.revision(),
@@ -218,14 +214,28 @@ where
                     "session has no verified Head",
                 )
             })?;
-        verify_head(self.storage(), expected_head, context).await?;
+        self.verify_read_authority(context).await?;
 
-        let hex = reference.blob.hex();
-        let path = VirtualPath::new(
-            StorageScheme::Project,
-            format!(".cell/objects/{}/{hex}", &hex[..2]),
-        )
-        .map_err(storage_error)?;
+        if request.role == "content"
+            && let Some(runtime) = self.reference_runtime()
+        {
+            let adapter = self
+                .adapter_for(request.asset)
+                .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+            runtime
+                .validate_saved_binding(
+                    self.storage(),
+                    request.asset,
+                    request.revision,
+                    reference.blob,
+                    reference.len,
+                    adapter.as_ref(),
+                )
+                .await
+                .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+        }
+        let path =
+            crate::publication::resource_object_path(reference.blob).map_err(storage_error)?;
         let metadata = self
             .storage()
             .metadata_async(&path)
@@ -260,7 +270,7 @@ where
                 .await
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }
-        verify_head(self.storage(), expected_head, context).await?;
+        self.verify_read_authority(context).await?;
         context.check(bytes.len() as u64).map_err(storage_error)?;
         Ok(ProjectResourceBlob {
             project: request.project,
@@ -291,24 +301,28 @@ pub(crate) async fn verify_head<S: AsyncStorage>(
         .await
         .map_err(storage_error)?;
     bounded.check(bytes.len() as u64).map_err(storage_error)?;
-    // The publication receipt hashes the parsed Head's canonical encoding, as does open().
-    // Accept equivalent JSON formatting while still binding every Head identity and hash.
-    let head: crate::publication::ProjectHead = serde_json::from_slice(&bytes).map_err(|_| {
+    let mut budget = crate::reference_format::Budget::cold();
+    let head: crate::reference_format::Head = crate::reference_format::decode(
+        &bytes,
+        crate::reference_format::Role::PublicationPlan,
+        &mut budget,
+    )
+    .map_err(|_| {
         error(
             ProjectSessionErrorCode::StorageUnavailable,
-            "project Head is not valid metadata",
+            "project reference HEAD is invalid",
         )
     })?;
-    let canonical = serde_json::to_vec(&head).map_err(|_| {
+    head.validate().map_err(|_| {
         error(
-            ProjectSessionErrorCode::Internal,
-            "project Head could not be verified",
+            ProjectSessionErrorCode::StorageUnavailable,
+            "project reference HEAD violates its contract",
         )
     })?;
-    if BlobId::for_bytes(&canonical) != expected {
+    if BlobId::for_bytes(&bytes) != expected {
         return Err(error(
             ProjectSessionErrorCode::RevisionConflict,
-            "project Head changed; reload before reading the resource snapshot",
+            "project HEAD changed; reload the resource snapshot",
         ));
     }
     Ok(())

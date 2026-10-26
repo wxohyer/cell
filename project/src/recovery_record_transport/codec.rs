@@ -20,14 +20,22 @@ struct Audit {
     strings: u64,
     items: u64,
     depth: u16,
+    work_limit: u64,
+    work_used: u64,
 }
 impl Audit {
+    fn work(&mut self, n: u64) -> Result<()> {
+        self.work_used = add(self.work_used, n)?;
+        bounded(self.work_used <= self.work_limit, "native work")
+    }
     fn item(&mut self) -> Result<()> {
+        self.work(1)?;
         bounded(self.items < self.max_items, "native items")?;
         self.items += 1;
         Ok(())
     }
     fn text(&mut self, s: &str) -> Result<()> {
+        self.work(s.len() as u64)?;
         self.strings = add(self.strings, s.len() as u64)?;
         bounded(self.strings <= self.cap, "native strings")
     }
@@ -288,7 +296,7 @@ impl Write for Compare<'_> {
 fn json<T: Serialize + ?Sized, W: Write>(v: &T, w: &mut W) -> Result<()> {
     serde_json::to_writer(w, v).map_err(|_| TransportError::Codec)
 }
-fn audit<T: Serialize + ?Sized>(v: &T, cap: u64, depth: u16, items: u64) -> Result<()> {
+pub(super) fn audit<T: Serialize + ?Sized>(v: &T, cap: u64, depth: u16, items: u64) -> Result<()> {
     v.serialize(&mut Audit {
         cap,
         max_items: items,
@@ -296,7 +304,29 @@ fn audit<T: Serialize + ?Sized>(v: &T, cap: u64, depth: u16, items: u64) -> Resu
         strings: 0,
         items: 0,
         depth: 0,
+        work_limit: add(cap, items)?,
+        work_used: 0,
     })
+}
+pub(super) fn audit_work<T: Serialize + ?Sized>(
+    v: &T,
+    cap: u64,
+    depth: u16,
+    items: u64,
+    work: u64,
+) -> Result<u64> {
+    let mut audit = Audit {
+        cap,
+        max_items: items,
+        max_depth: depth,
+        strings: 0,
+        items: 0,
+        depth: 0,
+        work_limit: work,
+        work_used: 0,
+    };
+    v.serialize(&mut audit)?;
+    Ok(audit.work_used)
 }
 fn lexical(bytes: &[u8], cap: u64, limits: TransportLimits, control: bool) -> Result<()> {
     let result = if control {

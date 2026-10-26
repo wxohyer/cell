@@ -282,8 +282,32 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         Ok(&[])
     }
 
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
+            canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
+            working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
+            delta_version: 1,
+            operations: &["blueprint.nodes_move"],
+            max_body_bytes: 32 * 1024 * 1024,
+            max_delta_bytes: 4 * 1024 * 1024,
+            max_paired_diff_bytes: 8 * 1024 * 1024,
+        })
+    }
+    /// Explicit cold canonicalization, never the original-byte fast path.
+    /// Program bytes contain no owning Asset field. Core must bind these exact
+    /// bytes to its typed image/body reference and source; full delta refs bind
+    /// the owner during editing. A Namespaced ID is not ownership evidence.
+    fn canonical_image_bytes(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        crate::encode_program(&crate::decode_program(bytes)?)
+    }
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str() == "blueprint.library_error_mode"
+        request.operation.as_str() == "blueprint.nodes_move"
+            || request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)
             || crate::function_library::is_override_request(request)
     }

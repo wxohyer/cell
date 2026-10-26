@@ -129,7 +129,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         let name = args.name.clone().ok_or_else(|| {
             BridgeError::new("invalid_request", "standalone create requires --name NAME")
         })?;
-        return transport.local_create(name);
+        return transport.local_create_with_profile(name, args.creation_profile.clone());
     }
     if args.command == Command::ResourcePackageExport && args.project.is_some() {
         if args.source != args::ProjectSource::Saved {

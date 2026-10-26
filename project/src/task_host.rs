@@ -627,3 +627,41 @@ mod tests {
         receiver.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 }
+
+/// Yield one bounded maintenance continuation. Never retries a Command/write.
+/// Browser scheduling stays in this narrow Host, not reference-format logic.
+pub(crate) async fn yield_maintenance_turn() -> Result<(), crate::ProjectCommandError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::yield_now();
+        Ok(())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let promise = js_sys::Promise::new(&mut |resolve, reject| {
+            if let Some(window) = web_sys::window() {
+                if let Err(error) =
+                    window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0)
+                {
+                    let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
+                }
+            } else {
+                let _ = reject.call1(
+                    &wasm_bindgen::JsValue::UNDEFINED,
+                    &wasm_bindgen::JsValue::from_str(
+                        "maintenance requires a browser Window macrotask",
+                    ),
+                );
+            }
+        });
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|_| {
+                crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::Unsupported,
+                    "maintenance host turn unavailable",
+                )
+            })?;
+        Ok(())
+    }
+}

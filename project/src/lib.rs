@@ -5,11 +5,18 @@
 mod access;
 mod change_set;
 mod command;
+mod creation_recovery;
+pub use creation_recovery::{
+    ProjectCreationRecoveryContext, ProjectCreationRecoveryStage,
+    ProjectReferencePublicationRecovery,
+};
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 pub mod diagnostics;
 mod diff;
 mod domain;
+mod reference_format;
+pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};
 mod domain_extraction;
@@ -160,7 +167,7 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainWorkingState, ProjectImportBlobValidator,
+    ProjectDomainPersistenceDescriptor, ProjectDomainWorkingState, ProjectImportBlobValidator,
 };
 pub use domain_extraction::*;
 pub use domain_query::{
@@ -240,10 +247,10 @@ pub(crate) use staging::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{
-    EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectLocator, ProjectStoreCapabilities,
-    ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture, ProjectStoreProvider,
-    ProjectStoreProviderHandle, ProjectStoreRecord, RemoteProjectGateway,
-    RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
+    EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectCreationTemplate, ProjectLocator,
+    ProjectStoreCapabilities, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture,
+    ProjectStoreProvider, ProjectStoreProviderHandle, ProjectStoreRecord, ProjectTemplateAsset,
+    RemoteProjectGateway, RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};

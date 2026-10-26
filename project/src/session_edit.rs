@@ -161,6 +161,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     pub fn has_unpublished_edits(&self) -> bool {
+        if let Some(reference) = &self.reference {
+            return reference.owners.iter().any(|(owner, current)| {
+                reference
+                    .selections
+                    .get(owner)
+                    .is_none_or(|saved| saved.image != current.image)
+            });
+        }
         self.published_state.is_some()
     }
 
@@ -191,6 +199,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 Code::RevisionConflict,
                 "publication query author cursor changed",
             ));
+        }
+        if let Some(reference) = &self.reference {
+            let lane = reference
+                .lane
+                .lock()
+                .map_err(|_| error(Code::FaultedSession, "publication lane poisoned"))?;
+            return Ok(!self.recovery_required
+                && !self.has_unpublished_edits()
+                && !self.has_dirty_author_copies()
+                && reference.pending_count == 0
+                && !lane.occupied()
+                && !lane.uncertain());
         }
         Ok(!self.recovery_required
             && !self.has_unpublished_edits()
@@ -410,6 +430,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         reviewed_bases: Option<BTreeMap<db::AssetId, crate::ProjectWorkingCopy>>,
         verified_noop: bool,
     ) -> ProjectSessionEditResult {
+        if self.reference.is_some() {
+            if prepared.is_some() {
+                return self.edit_failure(
+                    &request.command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "legacy prepared plan is not a reference-format source proof",
+                    ),
+                );
+            }
+            return self.reference_accept(request).await;
+        }
         let command = &request.command;
         let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
             crate::diagnostics::ProjectPerformanceStage::Accept,
@@ -1282,7 +1314,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    fn remember_edit_receipt(
+    pub(super) fn remember_edit_receipt(
         &mut self,
         request: &ProjectSessionEditRequest,
         receipt: &ProjectSessionEditResult,
@@ -1661,18 +1693,108 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     #[cfg(feature = "memory-first-authoring")]
     pub async fn flush_recovery(&mut self) -> Result<u64, RecoveryLogError> {
-        let Some(snapshot) = self.freeze_recovery_batch()? else {
-            return Ok(self.recovery_synced_seq);
-        };
-        let prepared = snapshot.prepare()?;
-        prepared.persist(&self.storage).await?;
-        self.ack_recovery_batch(prepared)
+        let target = self.recovery_flush_target();
+        let mut snapshot = self.freeze_recovery_batch_through(&target)?;
+        for _ in 0..=256 {
+            let Some(batch) = snapshot else {
+                if self.recovery_flush_reached(&target)? {
+                    return Ok(self.recovery_synced_seq);
+                }
+                return Err(RecoveryLogError::Precondition);
+            };
+            let prepared = batch.prepare()?;
+            prepared.persist(&self.storage).await?;
+            let through = self.ack_recovery_batch(prepared)?;
+            if self.recovery_flush_reached(&target)? {
+                return Ok(through);
+            }
+            snapshot = self.freeze_recovery_batch_through(&target)?;
+        }
+        Err(RecoveryLogError::Budget)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn recovery_flush_target(&self) -> crate::session_recovery::RecoveryFlushTarget {
+        crate::session_recovery::RecoveryFlushTarget {
+            binding: self.prepared_outcomes.source_binding(),
+            cursor: self.edit_cursor(),
+            reference: self.reference.as_ref().map(|runtime| {
+                (
+                    runtime.project,
+                    runtime.head.head.root_view.wal_epoch,
+                    runtime.sequence,
+                )
+            }),
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn recovery_flush_reached(
+        &self,
+        target: &crate::session_recovery::RecoveryFlushTarget,
+    ) -> Result<bool, RecoveryLogError> {
+        if !target
+            .binding
+            .ptr_eq(&self.prepared_outcomes.source_binding())
+            || target.cursor.session != self.edit_session
+        {
+            return Err(RecoveryLogError::Precondition);
+        }
+        match (&self.reference, target.reference) {
+            (Some(runtime), Some((project, epoch, sequence)))
+                if runtime.project == project && runtime.head.head.root_view.wal_epoch == epoch =>
+            {
+                Ok(runtime.head.head.root_view.last_sequence >= sequence)
+            }
+            (None, None) => Ok(self.recovery_synced_seq >= target.cursor.seq),
+            _ => Err(RecoveryLogError::Precondition),
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn freeze_recovery_batch_through(
+        &self,
+        target: &crate::session_recovery::RecoveryFlushTarget,
+    ) -> Result<Option<crate::session_recovery::SessionRecoverySnapshot>, RecoveryLogError> {
+        let reached = self.recovery_flush_reached(target)?;
+        let snapshot =
+            self.freeze_recovery_batch_limit(target.reference.map(|(_, _, sequence)| sequence))?;
+        if snapshot.is_none() && !reached {
+            return Err(RecoveryLogError::Precondition);
+        }
+        Ok(snapshot)
     }
 
     /// Freeze shared images while holding the Session lock; patching and encoding
     /// can then run on a separate worker while later EditSeq values are accepted.
     #[cfg(feature = "memory-first-authoring")]
     pub(crate) fn freeze_recovery_batch(
+        &self,
+    ) -> Result<Option<crate::session_recovery::SessionRecoverySnapshot>, RecoveryLogError> {
+        self.freeze_recovery_batch_limit(None)
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn freeze_recovery_batch_limit(
+        &self,
+        through_limit: Option<u64>,
+    ) -> Result<Option<crate::session_recovery::SessionRecoverySnapshot>, RecoveryLogError> {
+        if let Some(reference) = &self.reference {
+            return reference
+                .freeze_flush(
+                    &self.state,
+                    &self.history,
+                    &self.domain_adapters,
+                    self.edit_cursor(),
+                    through_limit,
+                )
+                .map(|snapshot| {
+                    snapshot.map(crate::session_recovery::SessionRecoverySnapshot::Reference)
+                })
+                .map_err(RecoveryLogError::Reference);
+        }
+        self.freeze_legacy_recovery_batch()
+            .map(|s| s.map(crate::session_recovery::SessionRecoverySnapshot::Legacy))
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn freeze_legacy_recovery_batch(
         &self,
     ) -> Result<Option<RecoveryBatchSnapshot>, RecoveryLogError> {
         let mut performance = crate::diagnostics::ProjectPerformanceSpan::start(
@@ -1704,7 +1826,39 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     /// Acknowledge only the frozen prefix; later accepted edits stay pending.
     #[cfg(feature = "memory-first-authoring")]
-    pub(crate) fn ack_recovery_batch(
+    pub(crate) fn ack_recovery_batch<P: Into<crate::session_recovery::SessionPreparedRecovery>>(
+        &mut self,
+        prepared: P,
+    ) -> Result<u64, RecoveryLogError> {
+        match prepared.into() {
+            crate::session_recovery::SessionPreparedRecovery::Reference(prepared) => {
+                let reference = self
+                    .reference
+                    .as_mut()
+                    .ok_or(RecoveryLogError::Precondition)?;
+                if reference.project != self.state.catalog.project_id
+                    || reference.head.head.root_view.wal_epoch != self.edit_session
+                {
+                    return Err(RecoveryLogError::Precondition);
+                }
+                let through = reference
+                    .ack_flush(prepared)
+                    .map_err(RecoveryLogError::Reference)?;
+                // Another observer may already have installed later jobs from
+                // this same epoch before this observer consumes an old ACK.
+                // Join only the validated confirmation, never the request's
+                // target or a cursor from a different owning Session/epoch.
+                self.recovery_synced_seq = self.recovery_synced_seq.max(through);
+                self.last_publication = Some(self.reference_publication_receipt());
+                Ok(self.recovery_synced_seq)
+            }
+            crate::session_recovery::SessionPreparedRecovery::Legacy(prepared) => {
+                self.ack_legacy_recovery_batch(prepared)
+            }
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn ack_legacy_recovery_batch(
         &mut self,
         prepared: PreparedRecoveryBatch,
     ) -> Result<u64, RecoveryLogError> {

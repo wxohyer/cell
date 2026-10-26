@@ -1,5 +1,12 @@
 # cell_project
 
+P3-R1a 的[受限引用项目与WAL预留](docs/reference-wal-reservations.md)接入正式
+ProjectSession路径：接受前完整typed-ref及驻留预留，原worker精确WAL记账，原ordinal
+前缀ACK、固定目标public flush和coverage checkpoint。限定Blueprint scalar-pair的
+Native/真实Chrome功能链、实际GUI与新进程冷开已验；normal-project、R1b全面投影延后、
+R2 canonical/Saved anchor及UI行优化仍待后续。下列较早codec/内存阶段说明保留其当时
+边界，不能替代本片证据。新策略以[ADR-0036](../docs/adr/0036-canonical-author-documents-and-staged-persistence.md)为准。
+
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
 P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只读 lease、增量 delta 能力门与

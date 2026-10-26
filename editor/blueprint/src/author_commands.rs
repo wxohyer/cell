@@ -291,18 +291,23 @@ impl BlueprintAuthorPlan {
                 (graph_ref(), "blueprint.node_create", "创建蓝图节点")
             }
             BlueprintEditKind::Move { node, position } => {
-                if !position_valid(position) {
-                    return Err(invalid("节点位置无效"));
-                }
-                arguments.insert(
-                    name("blueprint.position_x"),
-                    SemanticValue::Number(position.x as f64),
-                );
-                arguments.insert(
-                    name("blueprint.position_y"),
-                    SemanticValue::Number(position.y as f64),
-                );
-                (node_ref(node), "blueprint.node_move", "移动蓝图节点")
+                // One confirmed move uses the same graph-qualified Command as
+                // a frozen selection of one. Author before/source/permission
+                // checks remain in the normal owning Adapter/Project prepare.
+                return Self::from_kind_for_graph(
+                    asset,
+                    graph,
+                    document,
+                    BlueprintEditKind::MoveMany {
+                        positions: vec![(node, position)],
+                    },
+                )
+                .map(|plan| {
+                    plan.map(|mut plan| {
+                        plan.label = "移动蓝图节点";
+                        plan
+                    })
+                });
             }
             BlueprintEditKind::MoveMany { positions } => {
                 if positions.is_empty()

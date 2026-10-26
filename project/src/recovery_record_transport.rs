@@ -4,6 +4,19 @@
 //! remain declarations. All13 operations, including fault-hook data, are inert.
 #![allow(dead_code)]
 mod codec;
+// Shared mechanical native-value audit; no transport/author admission is conferred.
+pub(crate) fn audit_native_json<T: serde::Serialize + ?Sized>(
+    value: &T,
+    cap: u64,
+    depth: u16,
+    items: u64,
+    work: u64,
+) -> std::result::Result<u64, crate::ProjectCommandError> {
+    codec::audit_work(value, cap, depth, items, work).map_err(|e| {
+        crate::ProjectCommandError::new(crate::ProjectErrorCode::BudgetExceeded, e.to_string())
+    })
+}
+
 mod io;
 #[cfg(test)]
 mod tests;

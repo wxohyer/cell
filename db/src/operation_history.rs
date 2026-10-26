@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 #[path = "operation_history/persistent_sequence.rs"]
 mod persistent_sequence;
-pub use persistent_sequence::HistoryIter;
 use persistent_sequence::{Entry, Sequence};
+pub use persistent_sequence::{
+    HistoryIter, HistoryNodeParts, HistoryNodeView, HistoryTree, HistoryTreeError,
+    WeakHistoryEntry, WeakHistoryNode,
+};
 
 use crate::ChangeSetId;
 
@@ -115,12 +118,53 @@ impl<O> fmt::Debug for OperationHistory<O> {
 
 /// Already-applied isolated candidate and a fully constructed next history root.
 /// The source root is an identity, including empty histories (no None/None ABA).
+/// Owning access to the actual immutable entry, independent of stack nodes.
+pub struct HistoryEntryLease<O>(Arc<Entry<O>>);
+impl<O> Clone for HistoryEntryLease<O> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<O> HistoryEntryLease<O> {
+    pub fn operation(&self) -> &O {
+        &self.0.operation
+    }
+}
+
 pub struct PreparedHistoryExecution<O> {
     source: Arc<HistoryState<O>>,
     next: Arc<HistoryState<O>>,
     entry: Arc<Entry<O>>,
 }
 impl<O> PreparedHistoryExecution<O> {
+    pub fn entry_lease(&self) -> HistoryEntryLease<O> {
+        HistoryEntryLease(self.entry.clone())
+    }
+
+    /// Owning O(1) candidate root for pre-acceptance projection. Committing still
+    /// requires the original source root to match.
+    pub fn candidate_history(&self) -> OperationHistory<O> {
+        OperationHistory {
+            root: self.next.clone(),
+        }
+    }
+    /// Additional verified closure accounting may trim an oldest undo prefix
+    /// BEFORE acceptance. Keep this plan's original source and accepted EntryArc;
+    /// never trim the new entry itself or discard a redo branch implicitly.
+    pub fn trim_oldest_undo_for_admission(&mut self) -> bool {
+        if self.next.undo.count() <= 1 || self.next.redo.count() != 0 {
+            return false;
+        }
+        let Some((undo, _)) = self.next.undo.pop_front() else {
+            return false;
+        };
+        self.next = Arc::new(HistoryState {
+            undo,
+            redo: self.next.redo.clone(),
+            limits: self.next.limits,
+        });
+        true
+    }
     /// The exact accepted operation; prohibit merging for per-command recovery.
     pub fn operation_for_acceptance(&self) -> &O {
         &self.entry.operation
@@ -191,6 +235,43 @@ impl<O> Default for OperationHistory<O> {
     }
 }
 impl<O> OperationHistory<O> {
+    /// Install already validated exact tree shapes without replay or trimming.
+    /// Semantic/source validation remains the importing owner's responsibility.
+    pub fn from_trees<T>(
+        undo: Option<HistoryTree<O>>,
+        redo: Option<HistoryTree<O>>,
+        limits: HistoryLimits,
+    ) -> Result<Self, HistoryTreeError>
+    where
+        O: ReversibleOperation<T>,
+    {
+        let undo = Sequence::from_tree(undo);
+        let redo = Sequence::from_tree(redo);
+        let count = undo
+            .count()
+            .checked_add(redo.count())
+            .ok_or(HistoryTreeError("count overflow"))?;
+        let charge = undo
+            .charge()
+            .checked_add(redo.charge())
+            .ok_or(HistoryTreeError("charge overflow"))?;
+        if count > limits.max_operations() as u128 || charge > limits.max_bytes() as u128 {
+            return Err(HistoryTreeError("combined root budget"));
+        }
+        Ok(Self {
+            root: Arc::new(HistoryState { undo, redo, limits }),
+        })
+    }
+
+    pub fn root_views(
+        &self,
+    ) -> (
+        Option<HistoryNodeView<'_, O>>,
+        Option<HistoryNodeView<'_, O>>,
+    ) {
+        (self.root.undo.root_view(), self.root.redo.root_view())
+    }
+
     pub fn new(limits: HistoryLimits) -> Self {
         Self {
             root: Arc::new(HistoryState {
@@ -298,6 +379,60 @@ impl<O> OperationHistory<O> {
             };
             *undo = remaining;
         }
+    }
+    pub fn next_undo_entry(&self) -> Option<HistoryEntryLease<O>> {
+        self.root.undo.last_arc().map(HistoryEntryLease)
+    }
+    pub fn next_redo_entry(&self) -> Option<HistoryEntryLease<O>> {
+        self.root.redo.last_arc().map(HistoryEntryLease)
+    }
+    /// Records an effect already applied to an isolated, validated candidate.
+    /// This performs no target mutation/reducer call and no merge. The semantic
+    /// owner must bind its candidate/source before committing the returned plan.
+    pub fn prepare_record<T>(
+        &self,
+        operation: O,
+    ) -> Result<PreparedHistoryExecution<O>, OperationHistoryError<O::Error>>
+    where
+        O: ReversibleOperation<T>,
+    {
+        let charge = operation.estimated_bytes();
+        self.prepare_record_entry::<T>(Arc::new(Entry { operation, charge }))
+    }
+    /// Reuses the original entry allocation for an already accepted suffix.
+    pub fn prepare_record_existing<T>(
+        &self,
+        entry: &HistoryEntryLease<O>,
+    ) -> Result<PreparedHistoryExecution<O>, OperationHistoryError<O::Error>>
+    where
+        O: ReversibleOperation<T>,
+    {
+        self.prepare_record_entry::<T>(entry.0.clone())
+    }
+    fn prepare_record_entry<T>(
+        &self,
+        entry: Arc<Entry<O>>,
+    ) -> Result<PreparedHistoryExecution<O>, OperationHistoryError<O::Error>>
+    where
+        O: ReversibleOperation<T>,
+    {
+        if entry.charge > self.root.limits.max_bytes {
+            return Err(OperationHistoryError::OperationTooLarge {
+                estimated: entry.charge,
+                limit: self.root.limits.max_bytes,
+            });
+        }
+        let mut undo = self.root.undo.push_back(entry.clone());
+        Self::trim(&mut undo, self.root.limits);
+        Ok(PreparedHistoryExecution {
+            source: self.root.clone(),
+            next: Arc::new(HistoryState {
+                undo,
+                redo: Sequence::default(),
+                limits: self.root.limits,
+            }),
+            entry,
+        })
     }
     pub fn prepare_execute<T>(
         &self,
@@ -876,4 +1011,96 @@ fn shared_source_identity_distinguishes_empty_aba() {
     assert!(!history.shares_root_with(&old));
     assert_eq!(history.undo_len(), 0);
     assert_eq!(history.redo_len(), 0);
+}
+
+#[cfg(test)]
+mod entry_lease_tests {
+    use super::*;
+    #[derive(Clone)]
+    struct Add(i32);
+    impl ReversibleOperation<i32> for Add {
+        type Error = std::convert::Infallible;
+        fn apply(&mut self, target: &mut i32) -> Result<(), Self::Error> {
+            *target += self.0;
+            Ok(())
+        }
+        fn revert(&mut self, target: &mut i32) -> Result<(), Self::Error> {
+            *target -= self.0;
+            Ok(())
+        }
+        fn estimated_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+    }
+    #[test]
+    fn original_entry_lease_survives_prepared_moves_and_suffix_recording() {
+        let mut history = OperationHistory::new(HistoryLimits::default());
+        let mut target = 0;
+        history.execute(&mut target, Add(3)).unwrap();
+        let original = history.next_undo_entry().unwrap();
+        let retained = history.clone();
+        assert!(history.prepare_undo(&mut target).unwrap());
+        assert_eq!(target, 0);
+        assert!(history.commit_undo::<i32>());
+        assert!(Arc::ptr_eq(
+            &original.0,
+            &history.next_redo_entry().unwrap().0
+        ));
+        assert!(history.prepare_redo(&mut target).unwrap());
+        assert_eq!(target, 3);
+        assert!(history.commit_redo::<i32>());
+        assert!(Arc::ptr_eq(
+            &original.0,
+            &history.next_undo_entry().unwrap().0
+        ));
+        let mut suffix = OperationHistory::new(HistoryLimits::default());
+        let prepared = suffix.prepare_record_existing::<i32>(&original).unwrap();
+        assert!(suffix.matches_prepared(&prepared));
+        suffix.commit_prepared::<i32>(prepared);
+        assert!(Arc::ptr_eq(
+            &original.0,
+            &suffix.next_undo_entry().unwrap().0
+        ));
+        assert_eq!(retained.undo_len(), 1);
+        assert_eq!(retained.redo_len(), 0);
+        assert!(Arc::ptr_eq(
+            &original.0,
+            &retained.next_undo_entry().unwrap().0
+        ));
+    }
+    #[test]
+    fn closure_trim_keeps_original_prepare_source_and_new_entry_arc() {
+        let mut history = OperationHistory::default();
+        let mut target = 0;
+        history.execute(&mut target, Add(1)).unwrap();
+        history.execute(&mut target, Add(2)).unwrap();
+        let retained = history.clone();
+        let old_top = history.next_undo_entry().unwrap();
+        let mut prepared = history.prepare_execute(&mut target, Add(9)).unwrap();
+        let accepted = prepared.entry_lease();
+        assert_eq!(target, 12);
+        assert!(prepared.trim_oldest_undo_for_admission());
+        assert!(history.matches_prepared(&prepared));
+        assert_eq!(prepared.candidate_history().undo_len(), 2);
+        assert_eq!(target, 12, "accounting trim must not replay the operation");
+        assert!(Arc::ptr_eq(
+            &accepted.0,
+            &prepared.candidate_history().next_undo_entry().unwrap().0
+        ));
+        history.commit_prepared::<i32>(prepared);
+        assert_eq!(history.undo_len(), 2);
+        assert!(Arc::ptr_eq(
+            &accepted.0,
+            &history.next_undo_entry().unwrap().0
+        ));
+        assert_eq!(retained.undo_len(), 2);
+        assert!(Arc::ptr_eq(
+            &old_top.0,
+            &retained.next_undo_entry().unwrap().0
+        ));
+        let mut protected = history.prepare_record::<i32>(Add(20)).unwrap();
+        while protected.trim_oldest_undo_for_admission() {}
+        assert_eq!(protected.candidate_history().undo_len(), 1);
+        assert!(!protected.trim_oldest_undo_for_admission());
+    }
 }

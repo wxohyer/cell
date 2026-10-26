@@ -950,7 +950,11 @@ mod delegation_tests {
     #[test]
     fn provider_lifecycle_grant_survives_readonly_project_without_expanding_author_access() {
         let scope: ScopePath = "project/p1".parse().unwrap();
-        for operation in ["project.create", "project.open"] {
+        for operation in [
+            "project.create",
+            "project.create_with_profile",
+            "project.open",
+        ] {
             assert!(authorize_host_operation(operation, &[], None, true, false));
             assert!(authorize_host_operation(
                 operation,

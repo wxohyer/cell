@@ -185,10 +185,12 @@ pub mod status {
 pub mod widgets {
     use super::IconRef;
     pub const ANCHOR_PANEL: IconRef = IconRef::from_static("cell/widgets/anchor-panel");
+    pub const BORDER_BEAM: IconRef = IconRef::from_static("cell/widgets/border-beam");
     pub const BUTTON: IconRef = IconRef::from_static("cell/widgets/button");
     pub const CANVAS: IconRef = IconRef::from_static("cell/widgets/canvas");
     pub const CHECKBOX: IconRef = IconRef::from_static("cell/widgets/checkbox");
     pub const CLOCK: IconRef = IconRef::from_static("cell/widgets/clock");
+    pub const COLOR_PICKER: IconRef = IconRef::from_static("cell/widgets/color-picker");
     pub const DOCK_PANEL: IconRef = IconRef::from_static("cell/widgets/dock-panel");
     pub const FRAME: IconRef = IconRef::from_static("cell/widgets/frame");
     pub const GRID_PANEL: IconRef = IconRef::from_static("cell/widgets/grid-panel");
@@ -197,6 +199,7 @@ pub mod widgets {
     pub const LABEL: IconRef = IconRef::from_static("cell/widgets/label");
     pub const OVERLAY_PANEL: IconRef = IconRef::from_static("cell/widgets/overlay-panel");
     pub const PANEL: IconRef = IconRef::from_static("cell/widgets/panel");
+    pub const PROGRESS_BAR: IconRef = IconRef::from_static("cell/widgets/progress-bar");
     pub const SCROLL_VIEW: IconRef = IconRef::from_static("cell/widgets/scroll-view");
     pub const SIZE_BOX: IconRef = IconRef::from_static("cell/widgets/size-box");
     pub const SLIDER: IconRef = IconRef::from_static("cell/widgets/slider");
@@ -1476,6 +1479,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/widgets/anchor-panel.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/anchor-panel.svg")
             }
+            // sha256: 509b155232a2477986c89d34ac423684b503761dc8df76de0c118dd60148eb62
+            "assets/widgets/border-beam.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/border-beam.svg")
+            }
             // sha256: a3ea397242f161e91e02e39b58c1adc2d79e8325f97149c2d90f4eefe7ce5c6e
             "assets/widgets/button.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/button.svg")
@@ -1490,6 +1497,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: 45e531137365e977faa6be68bf84688ca15dde0ecfef623c9118231be45e5ac9
             "assets/widgets/clock.svg" => include_bytes!("../packs/cell/assets/widgets/clock.svg"),
+            // sha256: 40da4aea63df284520cfb54dc419e2b39b37be43ebbd65773a15b857a7b69356
+            "assets/widgets/color-picker.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/color-picker.svg")
+            }
             // sha256: 63d203676335df796bc55f1b699ac81b2801072def3d0e4cf76169eed4981343
             "assets/widgets/dock-panel.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/dock-panel.svg")
@@ -1514,6 +1525,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: e5812ce554d637e405cbcdf5a0fdea46c0f8fa0cca62036d6978994e6b6db1b0
             "assets/widgets/panel.svg" => include_bytes!("../packs/cell/assets/widgets/panel.svg"),
+            // sha256: ed92db21c66773b108a81cd886d5b496e91c5aab715dd9f0aba6cf6fb54a24d4
+            "assets/widgets/progress-bar.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/progress-bar.svg")
+            }
             // sha256: d7bcf51cc6ac6fd248845909dbcd80c7dfab055d70f21230b69cfc9938c15c72
             "assets/widgets/scroll-view.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/scroll-view.svg")
@@ -1542,6 +1557,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/widgets/variants/16/anchor-panel.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/variants/16/anchor-panel.svg")
             }
+            // sha256: 4a4a6c6aa2700f5af43568ed3137348d51cff0dfdfe79a00970e11959c65d336
+            "assets/widgets/variants/16/border-beam.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/border-beam.svg")
+            }
             // sha256: af3786386a2b1cc39f61ca3fcbcccdf59a9713c0d71989dfe0c806a29cc87e21
             "assets/widgets/variants/16/button.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/variants/16/button.svg")
@@ -1557,6 +1576,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 6ddd34546f34217b6dce4b300fa5a5efa6525884bc7277bff9e1d018dfa368c4
             "assets/widgets/variants/16/clock.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/variants/16/clock.svg")
+            }
+            // sha256: d3adf3361deda1ffb24a0e043a764c06bf8affc4a55e26c39656463f4bd83603
+            "assets/widgets/variants/16/color-picker.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/color-picker.svg")
             }
             // sha256: 0c4333f487465f9d472e2090c2432b949c4a5aa8b9d4e817ffae700b6d1e97c6
             "assets/widgets/variants/16/dock-panel.svg" => {
@@ -1589,6 +1612,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: c89f9aff12e377ff7f6bf4ee38a045c0181e9f20c2b27c8ed88303b914fdc74f
             "assets/widgets/variants/16/panel.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/variants/16/panel.svg")
+            }
+            // sha256: c9ee52d00546a35f6be76df64c3dd23b4edbfa4bb53136dc97bf38fd823a283c
+            "assets/widgets/variants/16/progress-bar.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/progress-bar.svg")
             }
             // sha256: be36c3dc577708ca8dc7749c5811bd68fd45467b53ab8ae2b8cc64a7d8706fbb
             "assets/widgets/variants/16/scroll-view.svg" => {

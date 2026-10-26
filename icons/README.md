@@ -74,6 +74,14 @@ Frame 与 FrameContainer 复用 Frame；Canvas 与横纵 Box 的别名保留同�
 Grid 用不等分格线，UniformGrid 用等分格线；ScrollView 以独立滚动轨道区别通用容器。
 未知扩展控件保留各入口原有后备图标。
 
+## 可创作反馈控件图标
+
+UI 前端为全部正式可创作 tag 使用可解析的嵌入图标。BorderBeam、ColorPicker、ProgressBar
+分别使用 `cell/widgets/border-beam`、`cell/widgets/color-picker`、`cell/widgets/progress-bar`，
+对应 `builtin::widgets::{BORDER_BEAM,COLOR_PICKER,PROGRESS_BAR}`。均为 Cell-owned 原创
+symbolic SVG，提供24px默认与16px光学源；未知扩展 tag 仍使用原节点后备，不借用错误语义图标。
+工厂注册/可创作发现和图标映射共同验证，新增正式 tag 后不能只绕过完整覆盖测试。
+
 ## Blueprint 重构图标
 
 [Blueprint 重构图标 v1](../design/products/cell-blueprint-refactor/README.md)提供完整常量映射与深浅主题评审页。

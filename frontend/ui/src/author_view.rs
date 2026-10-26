@@ -1799,6 +1799,9 @@ pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
         "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
         "Label" | "Text" | "Typography" | "MathFormula" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
+        "BorderBeam" => builtin::widgets::BORDER_BEAM,
+        "ColorPicker" => builtin::widgets::COLOR_PICKER,
+        "ProgressBar" => builtin::widgets::PROGRESS_BAR,
         "TextInput" => builtin::widgets::TEXT_INPUT,
         "TimePicker" => builtin::widgets::CLOCK,
         "InputNumber" => builtin::widgets::INPUT_NUMBER,
@@ -3948,11 +3951,26 @@ mod tests {
             author_widget_icon("HBox"),
             author_widget_icon("HorizontalBox")
         );
+        for (tag, icon) in [
+            ("BorderBeam", builtin::widgets::BORDER_BEAM),
+            ("ColorPicker", builtin::widgets::COLOR_PICKER),
+            ("ProgressBar", builtin::widgets::PROGRESS_BAR),
+        ] {
+            assert_eq!(author_widget_icon(tag), icon);
+        }
+        let mut icon_registry = cell_icons::IconRegistry::default();
+        icon_registry
+            .register_pack(builtin::pack().unwrap())
+            .unwrap();
         for tag in ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new()) {
             assert_ne!(
                 author_widget_icon(&tag),
                 builtin::editor::NODE,
                 "{tag} is authorable"
+            );
+            assert!(
+                icon_registry.get(&author_widget_icon(&tag)).is_some(),
+                "{tag} must resolve in the actual embedded icon pack"
             );
         }
         assert_eq!(

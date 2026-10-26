@@ -5723,6 +5723,102 @@
         18
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/border-beam",
+      "category": "widgets",
+      "tags": [
+        "border",
+        "beam",
+        "decoration"
+      ],
+      "description": "Decorative border beam",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/border-beam.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/border-beam.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/color-picker",
+      "category": "widgets",
+      "tags": [
+        "color",
+        "palette",
+        "picker"
+      ],
+      "description": "Color picker palette",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/color-picker.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/color-picker.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/progress-bar",
+      "category": "widgets",
+      "tags": [
+        "progress",
+        "status",
+        "bar"
+      ],
+      "description": "Read-only progress indicator",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/progress-bar.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/progress-bar.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
     }
   ],
   "aliases": {

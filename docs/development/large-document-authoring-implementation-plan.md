@@ -163,6 +163,14 @@ P3交付typed依赖语义和保留政策接口；P4交付可观察的reader根�
 → P5真实删除 → P6-final**。P5根政策设计从R0/P3开始，reader接线随P4完成，不能到删除前才补。
 低风险独立文档/审计可并行；共享Core只执行当前包。若依赖迫使调序，先更新任务图再写代码。
 
+2026-10-26 用户进一步要求检查 P4/P5/P6 可提前启动项。允许不争用 Core 的前置并行：
+P4 [根读取合同](../architecture/document-root-read-contract.md)与
+[消费者清单](p4-document-reader-checklist.md)、P5
+[对象生存期合同](../architecture/project-object-liveness-contract.md)、P6
+[只读候选核验工具](acceptance-candidate-verifier.md)。P6 工具已独立提交 `789366cc`，
+只证明其输入核验工具行为，不证明产品 P6 完成。前置合同不启用新 ABI/wire、分页发布、
+容量或删除；P3-R1a 仍是唯一活跃 Core 实施包，P4/P5 生产接线等待既定前置。
+
 以下情况立即回到当前包设计，不再叠补丁：同一成本失败只后移位置；新增wire/强根/保存语义
 却没有更新合同；普通操作只有降低样例或扩大预算才过；读取者尚未受保护就准备删除。
 测试oracle与已批准语义矛盾时，先给来源证明再修期待，保原红灯；不删除关键断言凑通过。

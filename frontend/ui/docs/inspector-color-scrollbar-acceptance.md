@@ -36,3 +36,20 @@ R3 的 300 px 布局回归、构建及 wasm 检查通过。读取 R3 应用的 c
 详细日志、包身份、截图及已保留的 QA 项目位于本机
 `/Volumes/App/codex/inspector-colorpicker-20261026/`；入口为 `verification-status.json`。
 旧 QA 项目曾出现来源未明的额外作者修改，已保留，未覆盖或强制退出。
+
+## 组合控件回归补验
+
+随后扩大到 `eui_components` 全库，发现资源列表与 Explorer 的两条滚动条拖动测试仍按
+overlay 坐标点击；在预留滚动条空间时，该点位于内容行内，导致建立资源拖拽候选而不滚动。
+两项已在首提交 `cd5ed4e8` 的隔离源码中原样复现；没有发现生产事件路由或捕获缺失。
+
+跟进补丁只修测试：分别覆盖 overlay 与预留空间两种模式，按真实轨道计算位置，并先断言
+该点由滚动条捕获，再检查每次移动推进滚动量、资源拖拽为空、布局次数为零。此补丁独立于
+后续 AlignmentStrip 重构，不更改运行代码。
+修正后的两条筛选测试均通过，日志为
+`/Volumes/App/codex/alignment-segmented-20261026/logs/components-scrollbar-final.log`。
+
+最终 Alignment QA 包还补验了颜色行实际视觉：RGB 完整显示，源/重置在第二行，末尾属性
+未被滚动条遮挡；弹层直接显示色板，无顶部清空圆钮与标题空白。Escape 不增加作者游标或
+发布版本。证据保存在 `/Volumes/App/codex/alignment-segmented-20261026/screenshots/`，
+这份新包的验收不改变上述 R3 首轮读取受阻的历史记录。

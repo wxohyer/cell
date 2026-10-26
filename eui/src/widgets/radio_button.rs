@@ -216,11 +216,43 @@ impl Widget for RadioButton {
                 CheckedState::False
             }),
             selected: Some(self.selected),
+            actions: if self.enabled {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
             ..WidgetSemantics::default()
         }
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != crate::UiEventPhase::Target {
+            return;
+        }
+        let escape =
+            matches!(&event.kind, crate::UiEventKind::Key(key) if key.key == crate::UiKey::Escape);
+        let blurred = matches!(&event.kind, crate::UiEventKind::Focus(focus) if focus.kind == crate::UiFocusEventKind::Out);
+        if escape && !self.interaction.pressed() {
+            return;
+        }
+        if escape || blurred {
+            let focused = !blurred && self.interaction.focused();
+            let focus_visible = focused && self.interaction.focus_visible();
+            let pressed = self.interaction.pressed();
+            let changed = self.interaction.reset();
+            self.interaction.set_focused(focused, focus_visible);
+            self.dirty |= changed;
+            if pressed {
+                ctx.release_pointer();
+            }
+            if changed {
+                ctx.request_paint();
+            }
+            if escape && pressed {
+                ctx.stop_propagation();
+            }
+            return;
+        }
         if self
             .interaction
             .handle_event(self.bounds, self.enabled, ctx, event)

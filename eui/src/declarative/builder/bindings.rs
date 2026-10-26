@@ -699,7 +699,24 @@ pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
 
 /// 组合排版文字投影与文本编辑动作回收，不替代作品提交。
 pub(super) fn typography_binding() -> WidgetBindingAdapter {
-    WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
+    WidgetBindingAdapter::new(
+        apply_typography_binding,
+        typography_binding_value_from_action,
+    )
+}
+
+fn typography_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Text && action.kind == crate::UiActionKind::Cancelled {
+        return match &action.value {
+            crate::UiActionValue::Text(value) => Some(UiValue::Text(value.clone())),
+            _ => None,
+        };
+    }
+    standard_binding_value_from_action(widget, property, action)
 }
 
 /// 登记按钮文案绑定；激活动作不作为文案模型值。
@@ -773,12 +790,28 @@ fn color_picker_binding_value_from_action(
     standard_binding_value_from_action(widget, property, action)
 }
 
-/// 登记数值投影与标准数值动作回收，不把程序赋值当作用户 Enter。
+/// 登记数值投影与取消后的恢复值回收，不把程序赋值或取消当作用户 Enter。
 pub(super) fn input_number_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_input_number_binding,
-        standard_binding_value_from_action,
+        input_number_binding_value_from_action,
     )
+}
+
+fn input_number_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Value && action.kind == crate::UiActionKind::EditCancelled {
+        return match action.value {
+            crate::UiActionValue::Number(value) if value.is_finite() => {
+                Some(UiValue::Number(value))
+            }
+            _ => None,
+        };
+    }
+    standard_binding_value_from_action(widget, property, action)
 }
 
 /// 组合标量／Range 投影与取消后值回收，维持模型和恢复后的控件一致。

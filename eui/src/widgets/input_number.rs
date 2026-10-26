@@ -1185,7 +1185,12 @@ impl Widget for InputNumber {
             ctx.release_pointer();
             ctx.set_cursor_icon(crate::CursorIcon::Default);
             if had_edit || self.focused {
-                ctx.emit_action(crate::UiActionKind::EditCancelled);
+                // 取消回执携带已恢复的规范值，绑定可按相同有序回执回收模型，
+                // 避免下一次宿主投影重新安装已丢弃的拖动预览。
+                ctx.emit_action_value(
+                    crate::UiActionKind::EditCancelled,
+                    crate::UiActionValue::Number(self.value),
+                );
                 ctx.stop_propagation();
             }
             return;

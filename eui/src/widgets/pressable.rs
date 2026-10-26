@@ -5,8 +5,8 @@ use math::{Rect, Vec2};
 use super::{
     focus::FocusOrigin,
     widget::{
-        EventContext, EventState, PointerEventKind, UiEvent, UiEventKind, UiEventPhase,
-        UiFocusEventKind, UiKey,
+        EventContext, EventState, PointerButton, PointerEventKind, UiEvent, UiEventKind,
+        UiEventPhase, UiFocusEventKind, UiKey,
     },
 };
 
@@ -124,6 +124,11 @@ impl PressableState {
                 PressableResponse::None
             }
             UiEventKind::Pointer(pointer) => {
+                // 主按压只能由同一按钮身份完成；次键不能建立或完成主激活。
+                // 若 Scene 切换了捕获按钮，原按压先收到自己的 Primary Cancel。
+                if pointer.button != PointerButton::Primary {
+                    return PressableResponse::None;
+                }
                 let inside = rect_contains(bounds, pointer.position);
                 match pointer.kind {
                     PointerEventKind::Enter | PointerEventKind::Move => {

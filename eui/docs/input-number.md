@@ -52,6 +52,10 @@ InputNumber 是基础 EUI Widget，Native 和 Web 共享相同的归一化指针
 拖动过程只发送预览，松手只确认一次。`Submitted` 保持为显式 Enter 行为。
 剪贴板异步回执校验 widget 和 edit revision，选区改变后旧回执失效。
 
+用户取消通过 `EditCancelled(Number(restored_value))` 携带已恢复的编辑段起点。
+声明式数值绑定按有序回执同步该恢复值，后续模型回投不会让已取消预览再次出现。
+取消不附加 `ValueChanged`、`EditConfirmed` 或 `Submitted`；程序化 `cancel_edit` 仍静默。
+
 作品编辑的消费者仍须使用 Project Draft 和一次 Command 确认；Widget 不拥有作品历史。
 `set_value` 保留宿主按序重放数值回调的兼容行为，作者身份／基线退役通过 `cancel_edit` 显式终止旧段。
 

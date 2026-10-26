@@ -56,3 +56,14 @@ LRU 不保证该场景更快。部分条目更新的工作集可保留其它热�
 `TextLine` 保留同一次 Skrifa／Harfrust 逻辑布局产生的 `baseline`、`ascent`、`descent`
 和 `advance_width`。数学布局使用这些数据对齐字形，不从墨迹框或行高估算基线。
 原有 caret、selection 和行边界语义保持；新增 advance 不替换原编辑边界的取整规则。
+
+
+## 有编辑段的数值与排版绑定取消
+
+InputNumber 用户取消发出带恢复 Number 的 `EditCancelled`；Typography 行内编辑取消
+保持原 `Cancelled(Text(original))` 协议。各自的绑定适配器按有序回执把恢复值同步回
+ViewModel，正常 `apply_bindings` 不会重新引入已取消预览。新编辑仍可正常确认一次。
+
+取消不是 `Submitted`，也不附加 `ValueChanged` 或确认动作；程序 setter 与静默取消
+仍不模拟用户行为。TextInput 的普通即时文本编辑和 IME 提交继续遵守其自身合同，
+不能据此把所有文本变化改成编辑段草稿。

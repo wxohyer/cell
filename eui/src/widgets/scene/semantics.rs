@@ -330,7 +330,10 @@ fn translate_virtual(
     node.enabled &= enabled;
     node.focused &= owner_focused && node.enabled;
     for child in &mut node.children {
-        translate_virtual(child, translation, node.enabled, owner_focused);
+        // 虚拟层级表达语义关系，不是保留 Widget 的输入祖先链。
+        // 条目禁用是否传递由 owner 的条目模型决定；这里只统一施加真实 owner
+        // 及其结构祖先的硬门禁，避免禁用 Tree 父条目改变启用子条目的能力。
+        translate_virtual(child, translation, enabled, owner_focused);
     }
 }
 

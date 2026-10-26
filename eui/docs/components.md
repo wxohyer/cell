@@ -205,6 +205,8 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 统一 `UiAction` 流返回 `Expanded`/`Collapsed`，`UiActionValue::Expansion` 包含本次 key 和
 完整 `active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
 `icon-mode` 支持 `fill` 或 `stroke`。
+每个可用标题具有稳定虚拟语义身份，可 Focus/Activate/Expand/Collapse；方向键和
+Home/End 移动标题焦点，Enter/Space 操作当前标题，禁用标题被跳过。
 
 Collapse 和 TreeView 的展开指示器以标题文字的可视中心为基准；展开和收起的箭头使用相同的
 光学中心，避免在不同字体、行高或展开状态下显得上下偏移。
@@ -289,6 +291,9 @@ Scene 中的 Inspector 让真实子 Widget 参与焦点、IME、Overlay 和 Sema
 `ListView` 用于稳定顺序的单选列表。每个 `ListItem` 提供稳定 key、主文字、可选辅助文字和
 disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从统一 `UiAction`
 流返回 `SelectionChanged` 与稳定 selection key。
+根 `disabled` 进入统一输入、焦点与语义门禁。方向键和 Home/End 只移动可用条目的
+键盘焦点，Enter/Space 才确认选择并产生 `Activated`；程序 `set_selected` 保持静默。
+条目语义与物理输入使用同一可用性策略。
 
 ## TreeView
 
@@ -306,6 +311,8 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 `Activated`。次键点击先选择目标，再输出 `ContextRequested`；应用负责打开菜单，TreeView 不
 拥有文件或业务命令。选择和 Action 在节点声明 key 时使用 `UiSelectionKey::Text`，否则回退到
 运行时 UUID。
+TreeNode 的 `enabled` 仅限制该项，展开后的启用子项仍可通过指针、键盘和辅助技术操作；
+真实控件 owner 或结构祖先禁用仍统一阻断输入。
 
 ## TabView 页面宿主模式
 
@@ -313,6 +320,14 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 `tab-bar="hidden"` 后，页签栏不再绘制或参与命中，当前页面填满内容区域；这适合由
 Activity Bar、Navigation Rail 或业务路由驱动的保状态页面容器。没有 `key` 的旧用法仍保留
 随机 `TabId`，Selection Action 在存在 key 时输出 `UiSelectionKey::Text`。
+页签使用手动激活：方向键与 Home/End 移动焦点并跳过禁用页，Enter/Space 确认。
+`Tab disabled="true"` 只限制用户激活该页签，不隐式禁用已显示的内容；宿主仍可用
+`set_active` / `set_active_key` 静默投影已有活动页。`TabView disabled="true"` 则禁用整个容器。
+
+ListView/TabView 的 Descriptor 分别登记真实动作；ListView 为 Highlighted、
+SelectionChanged、Activated，TabView 为 SelectionChanged、CloseRequested。
+不登记不存在的标准值绑定；Menu 的静态模式/选择配置及 TreeNode 子数据各有自己的工厂，
+不再复用 `items/selected/mode/disabled/bind` 伪通用属性集合。
 
 `TabPage` 还提供 Pinned/Preview 标记：Pinned 页签隐藏关闭入口并由上层容器固定在左侧；
 Preview 用于“每组一个”的临时打开策略。`take_page` / `insert_page` 会保留 TabId、key、标题、

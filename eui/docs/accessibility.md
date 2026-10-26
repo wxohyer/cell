@@ -1,12 +1,15 @@
 # 无障碍语义与动作
 
 `UiScene::semantics_tree()` 提供可见节点的角色、名称、值、状态、屏幕逻辑坐标、
-焦点和可执行动作。祖先禁用状态向下生效，隐藏节点不进入快照；活动 Modal 只保留
+焦点和可执行动作。真实 Widget 及其结构祖先的禁用状态向下生效，隐藏节点不进入快照；活动 Modal 只保留
 模态分支及祖先容器，背景动作被拒绝。滚动容器的位移累计到后代边界。
 
 自绘条目由 `Widget::semantics_children()` 声明：`id` 是稳定条目身份，`owner` 是
 执行其动作的保留树 Widget。Tree 使用 TreeNode ID，Tab 使用 TabId，Menu 使用
 以 owner 与 key 派生的 UUID。折叠、隐藏和再展开不改变条目的语义身份。
+虚拟层级只表达语义关系，条目是否继承父条目禁用由 owner 的同一输入策略决定。
+TreeNode 的 `enabled` 作用于本项，启用子项不会仅因父项禁用而失去辅助动作；
+真实 Tree owner 或结构祖先禁用时，全部后代仍不可执行动作。
 
 `UiRuntime::perform_semantics_action` 将请求送入正常有序事务。宿主跨来源合并时使用
 `perform_semantics_action_after_input(request, event_count)`，在收集后续窗口事件之前
@@ -18,9 +21,12 @@
 | 控件 | 动作 |
 | --- | --- |
 | Button | Focus、Activate（复用 Enter 路由） |
+| RadioButton | Focus、Activate；选中项重复激活幂等，禁用项拒绝 |
 | TextInput | Focus、SetValue、SetTextSelection；readonly 禁止 SetValue |
 | TreeView | 稳定层级条目、Focus/选择、Activate、Expand、Collapse |
-| TabView | 稳定页签、Focus/选择、Activate；隐藏条带不暴露页签 |
+| ListView | 稳定条目、Focus、Activate；焦点与选择独立，激活才确认 |
+| TabView | 稳定页签、Focus、Activate；手动激活，隐藏条带不暴露页签 |
+| Collapse | 稳定标题、Focus、Activate、Expand、Collapse |
 | Menu | 可见菜单条目、Focus、Activate、Expand、Collapse |
 | ContextMenu | 当前打开代次的 MenuItem、Focus、Activate；关闭、重开或禁用拒绝旧目标 |
 | ProjectBrowser AssetView | 资源 ListItem、Focus、Activate、ShowContextMenu；显示模式共用身份，来源/项目根/generation隔离 |

@@ -135,6 +135,8 @@ pub struct SemanticsNode {
     pub owner: WidgetId,
     pub clips_children: bool,
     pub bounds: Rect,
+    /// 虚拟条目的可用性由其 owner 按业务策略计算；Scene 仍统一施加真实 owner
+    /// 及结构祖先的禁用门禁。语义父条目本身禁用，不会自动覆盖独立子条目的策略。
     pub enabled: bool,
     pub focused: bool,
     pub semantics: WidgetSemantics,

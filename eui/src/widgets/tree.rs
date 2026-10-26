@@ -1066,13 +1066,14 @@ impl Widget for TreeView {
             tree: &TreeView,
             rows: &std::collections::HashMap<Option<TreeNodeId>, Vec<&RowInfo>>,
             parent: Option<TreeNodeId>,
-            enabled: bool,
+            _enabled: bool,
         ) -> Vec<crate::SemanticsNode> {
             rows.get(&parent)
                 .into_iter()
                 .flat_map(|rows| rows.iter())
                 .map(|row| {
-                    let enabled = enabled && row.enabled;
+                    // 节点禁用仅作用自身，与指针/键盘行模型一致；整个 Widget 的禁用由 Scene 施加。
+                    let enabled = row.enabled;
                     let mut actions = vec![
                         crate::SemanticsActionKind::Focus,
                         crate::SemanticsActionKind::Activate,

@@ -367,6 +367,8 @@ pub struct Collapse {
     hovered: Option<usize>,
     pressed: Option<usize>,
     focus_visible: bool,
+    focused: bool,
+    focused_header: Option<String>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -403,6 +405,8 @@ impl Collapse {
             hovered: None,
             pressed: None,
             focus_visible: false,
+            focused: false,
+            focused_header: None,
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -443,6 +447,7 @@ impl Collapse {
         self.items.clear();
         self.hovered = None;
         self.pressed = None;
+        self.focused_header = None;
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -464,6 +469,20 @@ impl Collapse {
             .filter(|item| item.expanded)
             .map(|item| item.key.as_str())
             .collect()
+    }
+
+    /// 当前标题焦点的稳定 key，与展开集合独立。
+    pub fn focused_header(&self) -> Option<&str> {
+        self.focused_header_index()
+            .map(|index| self.items[index].key.as_str())
+    }
+
+    fn focused_header_index(&self) -> Option<usize> {
+        self.focused_header.as_ref().and_then(|key| {
+            self.items
+                .iter()
+                .position(|item| &item.key == key && item.trigger != CollapseTrigger::Disabled)
+        })
     }
 
     /// 静默同步展开集合；手风琴模式只取首个请求 key，无状态变化时不失效。
@@ -566,6 +585,17 @@ impl Collapse {
 
     /// 推进标题命中与按压状态，只有实际切换条目时返回展开事件。
     pub fn update_interaction(&mut self, interaction: EventState) -> Option<CollapseEvent> {
+        if self.focused != interaction.focus {
+            self.focused = interaction.focus;
+            self.dirty = true;
+        }
+        if interaction.focus && self.focused_header_index().is_none() {
+            self.focused_header = self
+                .items
+                .iter()
+                .find(|item| item.trigger != CollapseTrigger::Disabled)
+                .map(|item| item.key.clone());
+        }
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
@@ -584,6 +614,9 @@ impl Collapse {
         if let Some(pointer) = interaction.pointer {
             if pointer.pressed {
                 self.pressed = new_hover;
+                if let Some(index) = new_hover {
+                    self.focused_header = Some(self.items[index].key.clone());
+                }
                 self.dirty = true;
             }
             if pointer.released {
@@ -598,13 +631,48 @@ impl Collapse {
             self.dirty = true;
         }
 
-        if interaction.activate && interaction.focus {
-            let index = self.hovered.or_else(|| {
-                self.items
+        if interaction.focus {
+            if let Some(edit) = &interaction.text_edit {
+                let choices = self
+                    .items
                     .iter()
-                    .position(|item| item.trigger != CollapseTrigger::Disabled)
-            });
-            if let Some(index) = index {
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        (item.trigger != CollapseTrigger::Disabled).then_some(index)
+                    })
+                    .collect::<Vec<_>>();
+                let current = self
+                    .focused_header_index()
+                    .and_then(|index| choices.iter().position(|i| *i == index));
+                let forward = edit.move_down.max(edit.move_right);
+                let backward = edit.move_up.max(edit.move_left);
+                let next = if edit.move_to_start {
+                    choices.first().copied()
+                } else if edit.move_to_end {
+                    choices.last().copied()
+                } else if forward > 0 && !choices.is_empty() {
+                    Some(choices[current.map_or(0, |i| (i + forward) % choices.len())])
+                } else if backward > 0 && !choices.is_empty() {
+                    Some(
+                        choices[current.map_or(choices.len() - 1, |i| {
+                            (i + choices.len() - backward % choices.len()) % choices.len()
+                        })],
+                    )
+                } else {
+                    None
+                };
+                if let Some(index) = next {
+                    self.focused_header = Some(self.items[index].key.clone());
+                    self.dirty = true;
+                }
+            }
+            if (interaction.activate
+                || interaction
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.submit))
+                && let Some(index) = self.focused_header_index()
+            {
                 return Some(self.toggle_index(index));
             }
         }
@@ -818,12 +886,164 @@ impl Widget for Collapse {
         self.id
     }
 
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
+        use super::widget::{PointerEventKind, UiEventKind, UiEventPhase, UiKey};
+        let handled_key = if let UiEventKind::Key(key) = &event.kind {
+            if ctx.phase() != UiEventPhase::Target
+                || !ctx.is_focused()
+                || key.modifiers.shift
+                || key.modifiers.control
+                || key.modifiers.alt
+                || key.modifiers.command
+            {
+                return;
+            }
+            self.is_focusable()
+                && matches!(
+                    key.key,
+                    UiKey::ArrowLeft
+                        | UiKey::ArrowRight
+                        | UiKey::ArrowUp
+                        | UiKey::ArrowDown
+                        | UiKey::Home
+                        | UiKey::End
+                        | UiKey::Enter
+                        | UiKey::Space
+                )
+        } else {
+            false
+        };
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                _ => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+            if handled_key {
+                ctx.stop_propagation();
+            }
+        }
+    }
+
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Group,
             expanded: Some(!self.active_keys().is_empty()),
             ..WidgetSemantics::default()
         }
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.items
+            .iter()
+            .map(|item| {
+                let enabled = item.trigger != CollapseTrigger::Disabled;
+                crate::SemanticsNode {
+                    id: crate::virtual_semantics_id(
+                        self.id,
+                        &format!("collapse-header:{}", item.key),
+                    ),
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: item.header_bounds,
+                    enabled,
+                    focused: self.focused
+                        && self.focused_header.as_deref() == Some(item.key.as_str()),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Button,
+                        label: Some(item.label.clone()),
+                        expanded: Some(item.expanded),
+                        actions: if enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                                if item.expanded {
+                                    crate::SemanticsActionKind::Collapse
+                                } else {
+                                    crate::SemanticsActionKind::Expand
+                                },
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let index = self.items.iter().position(|item| {
+            item.trigger != CollapseTrigger::Disabled
+                && crate::virtual_semantics_id(self.id, &format!("collapse-header:{}", item.key))
+                    == target
+        })?;
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus
+                | crate::SemanticsAction::Activate
+                | crate::SemanticsAction::Expand
+                | crate::SemanticsAction::Collapse
+        ) {
+            return None;
+        }
+        self.focused = true;
+        self.focused_header = Some(self.items[index].key.clone());
+        self.focus_visible = true;
+        self.dirty = true;
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate::default());
+        }
+        let expanded = match action {
+            crate::SemanticsAction::Expand => true,
+            crate::SemanticsAction::Collapse => false,
+            _ => !self.items[index].expanded,
+        };
+        if self.items[index].expanded == expanded {
+            return Some(WidgetUpdate::default());
+        }
+        self.set_index_expanded(index, expanded);
+        Some(WidgetUpdate {
+            layout_requested: true,
+            actions: vec![
+                UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Expansion {
+                    key: self.items[index].key.clone(),
+                    active_keys: self
+                        .items
+                        .iter()
+                        .filter(|item| item.expanded)
+                        .map(|item| item.key.clone())
+                        .collect(),
+                }),
+            ],
+            ..Default::default()
+        })
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
@@ -987,7 +1207,7 @@ impl Widget for Collapse {
                 renderer.render_widget(extra.as_ref());
             }
 
-            if self.focus_visible && self.hovered.or(Some(0)) == Some(index) {
+            if self.focus_visible && self.focused_header_index() == Some(index) {
                 let inset = 2.0;
                 renderer.draw_rounded_rect(
                     Rect::from_min_max(

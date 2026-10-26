@@ -795,7 +795,6 @@ impl WidgetFactoryRegistry {
             "disabled",
             "bind",
         ];
-        let keyed_properties = &["items", "selected", "mode", "disabled", "bind"];
 
         builtin!(
             "ApplicationLayerHost",
@@ -1488,14 +1487,13 @@ impl WidgetFactoryRegistry {
             &[Highlighted, SelectionChanged, Dismissed],
             KeyedMultiple
         );
-        let keyed_actions = &[Activated, SelectionChanged, Expanded, Collapsed];
         builtin!(
             "Menu",
             None,
             None,
             build_menu,
-            keyed_properties,
-            keyed_actions,
+            &["mode", "selectable", "selected-key"],
+            &[Activated, SelectionChanged, Expanded, Collapsed],
             KeyedMultiple
         );
         builtin!(
@@ -1503,8 +1501,8 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_list_view,
-            keyed_properties,
-            keyed_actions,
+            &["selected", "disabled"],
+            &[Highlighted, SelectionChanged, Activated],
             KeyedMultiple
         );
         builtin!(
@@ -1512,7 +1510,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_tree_view,
-            keyed_properties,
+            &[],
             &[
                 Activated,
                 ContextRequested,
@@ -1586,8 +1584,8 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_tab_view,
-            keyed_properties,
-            keyed_actions,
+            &["selected", "selected-key", "tab-bar", "disabled"],
+            &[SelectionChanged, crate::UiActionKind::CloseRequested],
             KeyedMultiple
         );
         builtin!(

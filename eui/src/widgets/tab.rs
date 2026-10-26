@@ -64,6 +64,7 @@ pub struct TabPage {
     closable: bool,
     pinned: bool,
     preview: bool,
+    enabled: bool,
     content: WidgetRef,
 }
 
@@ -83,8 +84,21 @@ impl TabPage {
             closable: false,
             pinned: false,
             preview: false,
+            enabled: true,
             content,
         }
+    }
+
+    /// 只控制页签导航入口；通过 TabView 的可变页面入口修改以使展示失效。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 
     pub fn id(&self) -> TabId {
@@ -362,6 +376,12 @@ pub struct TabView {
     id: WidgetId,
     pages: Vec<TabPage>,
     active: Option<usize>,
+    enabled: bool,
+    focused: bool,
+    focus_visible: bool,
+    focused_tab: Option<TabId>,
+    reveal_focused_tab: bool,
+    pointer_down: bool,
     style: TabStyle,
     tab_bar_visibility: TabBarVisibility,
     bounds: Rect,
@@ -404,6 +424,12 @@ impl TabView {
             id: Uuid::new_v4(),
             pages: Vec::new(),
             active: None,
+            enabled: true,
+            focused: false,
+            focus_visible: false,
+            focused_tab: None,
+            reveal_focused_tab: false,
+            pointer_down: false,
             style,
             tab_bar_visibility: TabBarVisibility::Visible,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -459,7 +485,7 @@ impl TabView {
     /// 接管页面并返回稳定 ID；首个页面成为活动页，清理页签按压并请求 Layout，不产生 Selected。
     pub fn push_page(&mut self, page: TabPage) -> TabId {
         let id = page.id();
-        if self.active.is_none() {
+        if self.active.is_none() && page.enabled {
             self.active = Some(self.pages.len());
             self.reveal_active_tab = true;
         }
@@ -479,8 +505,11 @@ impl TabView {
         {
             self.active = Some(active + 1);
         }
+        let enabled = page.enabled;
         self.pages.insert(index, page);
-        self.active = Some(index);
+        if enabled {
+            self.active = Some(index);
+        }
         self.reveal_active_tab = true;
         self.reset_transient_tab_state();
         self.dirty = true;
@@ -529,6 +558,43 @@ impl TabView {
         self.active.map(|index| self.pages[index].id())
     }
 
+    /// 静默切换整组可用性；禁用取消捕获候选与键盘焦点，保留活动页及页面对象。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.focused = false;
+            self.focus_visible = false;
+            self.focused_tab = None;
+            self.reset_transient_tab_state();
+            self.dirty = true;
+        }
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    /// 页签焦点独立于活动页，Enter/Space 显式激活。
+    pub fn focused_tab(&self) -> Option<TabId> {
+        self.focused_index().map(|index| self.pages[index].id)
+    }
+    fn focused_index(&self) -> Option<usize> {
+        self.focused_tab.and_then(|id| {
+            self.pages
+                .iter()
+                .position(|page| page.id == id && page.enabled)
+        })
+    }
+    fn focus_tab_index(&mut self, index: usize) {
+        self.focused_tab = Some(self.pages[index].id);
+        self.dirty = true;
+        if self.layouts.get(index).is_none_or(|layout| {
+            layout.bounds.min.x < self.tab_bar_bounds.min.x
+                || layout.bounds.max.x > self.tab_bar_bounds.max.x
+        }) {
+            self.reveal_focused_tab = true;
+            self.layout_dirty = true;
+        }
+    }
+
     /// 返回当前活动页面的应用 key。
     pub fn active_key(&self) -> Option<&str> {
         self.active.and_then(|index| self.pages[index].key())
@@ -572,11 +638,13 @@ impl TabView {
             let page = self.pages.remove(index);
             if let Some(active) = self.active {
                 if active == index {
-                    if self.pages.is_empty() {
-                        self.active = None;
-                    } else if index >= self.pages.len() {
-                        self.active = Some(self.pages.len() - 1);
-                    }
+                    self.active = self
+                        .pages
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, page)| page.enabled)
+                        .min_by_key(|(candidate, _)| candidate.abs_diff(index))
+                        .map(|(candidate, _)| candidate);
                 } else if active > index {
                     self.active = Some(active - 1);
                 }
@@ -623,6 +691,7 @@ impl TabView {
     }
 
     fn reset_transient_tab_state(&mut self) {
+        self.pointer_down = false;
         self.hovered_tab = None;
         self.pressed_tab = None;
         self.hovered_close = None;
@@ -658,14 +727,79 @@ impl TabView {
 
     pub fn update_interaction(&mut self, interaction: EventState) -> TabEvent {
         let mut event = TabEvent::None;
-        if self.tab_bar_visibility == TabBarVisibility::Hidden {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden || !self.enabled {
             return event;
         }
+        if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
+            self.focused = interaction.focus;
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
+        if self.focused && self.focused_index().is_none() {
+            self.focused_tab = self
+                .active
+                .and_then(|i| self.pages.get(i))
+                .filter(|page| page.enabled)
+                .or_else(|| self.pages.iter().find(|page| page.enabled))
+                .map(|page| page.id);
+        }
+        if self.focused {
+            if let Some(edit) = &interaction.text_edit {
+                let choices = self
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, page)| page.enabled.then_some(i))
+                    .collect::<Vec<_>>();
+                let current = self
+                    .focused_index()
+                    .and_then(|index| choices.iter().position(|i| *i == index));
+                let forward = edit.move_right.max(edit.move_down);
+                let backward = edit.move_left.max(edit.move_up);
+                let next = if edit.move_to_start {
+                    choices.first().copied()
+                } else if edit.move_to_end {
+                    choices.last().copied()
+                } else if forward > 0 && !choices.is_empty() {
+                    Some(choices[current.map_or(0, |i| (i + forward) % choices.len())])
+                } else if backward > 0 && !choices.is_empty() {
+                    Some(
+                        choices[current.map_or(choices.len() - 1, |i| {
+                            (i + choices.len() - backward % choices.len()) % choices.len()
+                        })],
+                    )
+                } else {
+                    None
+                };
+                if let Some(index) = next {
+                    self.focus_tab_index(index);
+                }
+            }
+            if (interaction.activate
+                || interaction
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.submit))
+                && let Some(index) = self.focused_index()
+                && self.active != Some(index)
+            {
+                self.active = Some(index);
+                self.reveal_active_tab = true;
+                self.layout_dirty = true;
+                self.dirty = true;
+                event = TabEvent::Selected(self.pages[index].id);
+            }
+        }
         if let Some(pointer) = interaction.pointer {
-            let hovered_tab = self.tab_at(pointer.position).map(|(index, _)| index);
-            let hovered_close = self
-                .close_button_at(pointer.position)
-                .and_then(|id| self.pages.iter().position(|page| page.id() == id));
+            let hovered_tab = self
+                .tab_at(pointer.position)
+                .map(|(index, _)| index)
+                .filter(|index| self.pages[*index].enabled);
+            let hovered_close = self.close_button_at(pointer.position).and_then(|id| {
+                self.pages
+                    .iter()
+                    .position(|page| page.id() == id && page.enabled)
+            });
 
             if hovered_close != self.hovered_close {
                 self.hovered_close = hovered_close;
@@ -676,17 +810,20 @@ impl TabView {
                 self.dirty = true;
             }
 
-            if pointer.pressed {
+            if pointer.pressed && !self.pointer_down {
+                self.pointer_down = true;
                 if let Some(index) = hovered_close {
                     self.pressed_close = Some(index);
                     self.dirty = true;
                 } else if let Some(index) = hovered_tab {
                     self.pressed_tab = Some(index);
+                    self.focused_tab = Some(self.pages[index].id);
                     self.dirty = true;
                 }
             }
 
             if pointer.released {
+                self.pointer_down = false;
                 if let Some(index) = self.pressed_close.take() {
                     if hovered_close == Some(index) {
                         event = TabEvent::CloseRequested(self.pages[index].id());
@@ -703,6 +840,7 @@ impl TabView {
                 }
             }
         } else {
+            self.pointer_down = false;
             if self.hovered_tab.is_some() || self.hovered_close.is_some() {
                 self.hovered_tab = None;
                 self.hovered_close = None;
@@ -765,16 +903,20 @@ impl Widget for TabView {
                     owner: self.id,
                     clips_children: false,
                     bounds,
-                    enabled: true,
-                    focused: self.active == Some(index),
+                    enabled: self.enabled && page.enabled,
+                    focused: self.focused && self.focused_tab == Some(page.id),
                     semantics: WidgetSemantics {
                         role: SemanticsRole::Tab,
                         label: Some(page.title.clone()),
                         selected: Some(self.active == Some(index)),
-                        actions: vec![
-                            crate::SemanticsActionKind::Focus,
-                            crate::SemanticsActionKind::Activate,
-                        ],
+                        actions: if self.enabled && page.enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
                         ..Default::default()
                     },
                     children: Vec::new(),
@@ -787,7 +929,8 @@ impl Widget for TabView {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if self.tab_bar_visibility == TabBarVisibility::Hidden
+        if !self.enabled
+            || self.tab_bar_visibility == TabBarVisibility::Hidden
             || !matches!(
                 action,
                 crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
@@ -798,8 +941,18 @@ impl Widget for TabView {
         let id = self
             .pages
             .iter()
-            .find(|page| page.id().as_uuid() == target)?
+            .find(|page| page.id().as_uuid() == target && page.enabled)?
             .id();
+        let index = self.pages.iter().position(|page| page.id == id)?;
+        self.focused = true;
+        self.focus_visible = true;
+        self.focus_tab_index(index);
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate {
+                layout_requested: self.layout_dirty,
+                ..Default::default()
+            });
+        }
         let previous = self.active;
         self.set_active(id);
         self.reveal_active_tab = true;
@@ -834,11 +987,19 @@ impl Widget for TabView {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = TabView::update_interaction(self, interaction);
-        self.event_update(event)
+        let mut output = self.event_update(event);
+        output.layout_requested |= self.layout_dirty;
+        output
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
+            && self.tab_bar_visibility == TabBarVisibility::Visible
+            && self.pages.iter().any(|page| page.enabled)
     }
 
     fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
@@ -850,6 +1011,51 @@ impl Widget for TabView {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
+        {
+            self.reset_transient_tab_state();
+            self.dirty = true;
+            ctx.release_pointer();
+            ctx.request_paint();
+            return;
+        }
+        if !self.enabled {
+            return;
+        }
+        if matches!(&event.kind, UiEventKind::Key(key) if key.key == super::widget::UiKey::Escape) {
+            self.reset_transient_tab_state();
+            self.dirty = true;
+            ctx.release_pointer();
+            ctx.request_paint();
+            return;
+        }
+
+        let handled_key = if let UiEventKind::Key(key) = &event.kind {
+            if ctx.phase() != UiEventPhase::Target
+                || !ctx.is_focused()
+                || key.modifiers.shift
+                || key.modifiers.control
+                || key.modifiers.alt
+                || key.modifiers.command
+            {
+                return;
+            }
+            self.tab_bar_visibility == TabBarVisibility::Visible
+                && self.pages.iter().any(|page| page.enabled)
+                && matches!(
+                    key.key,
+                    super::widget::UiKey::ArrowLeft
+                        | super::widget::UiKey::ArrowRight
+                        | super::widget::UiKey::ArrowUp
+                        | super::widget::UiKey::ArrowDown
+                        | super::widget::UiKey::Home
+                        | super::widget::UiKey::End
+                        | super::widget::UiKey::Enter
+                        | super::widget::UiKey::Space
+                )
+        } else {
+            false
+        };
         if let UiEventKind::Wheel(wheel) = &event.kind {
             if ctx.phase() == UiEventPhase::Target && self.accepts_wheel_input_at(wheel.position) {
                 // 水平页签栏也接收普通鼠标滚轮。
@@ -883,6 +1089,9 @@ impl Widget for TabView {
         {
             let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
+            if handled_key {
+                ctx.stop_propagation();
+            }
         }
     }
 
@@ -1003,8 +1212,13 @@ impl Widget for TabView {
             + self.style.tab_spacing * tab_widths.len().saturating_sub(1) as f32;
         self.tab_scroll.max_scroll = (total_width - viewport_width).max(0.0);
         self.tab_scroll.clamp_offset();
-        if (self.reveal_active_tab || bar_width_changed)
-            && let Some(active) = self.active.filter(|index| *index < tab_widths.len())
+        if (self.reveal_active_tab || self.reveal_focused_tab || bar_width_changed)
+            && let Some(active) = (if self.reveal_focused_tab {
+                self.focused_index()
+            } else {
+                self.active
+            })
+            .filter(|index| *index < tab_widths.len())
         {
             let start = tab_widths.iter().take(active).sum::<f32>()
                 + self.style.tab_spacing * active as f32;
@@ -1016,6 +1230,7 @@ impl Widget for TabView {
             }
         }
         self.reveal_active_tab = false;
+        self.reveal_focused_tab = false;
         cursor_x = self.tab_bar_bounds.min.x - self.tab_scroll.offset;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
             let tab_width = tab_widths[index];
@@ -1182,12 +1397,32 @@ impl Widget for TabView {
                 text_color = self.style.hover_text_color;
             }
 
+            if !self.enabled || !page.enabled {
+                text_color = super::visual::multiply_alpha(text_color, 0.45);
+            }
+
             renderer.draw_rounded_rect(
                 layout.bounds,
                 self.style.tab_corner_radii,
                 Some(color),
                 None,
             );
+
+            if self.focus_visible
+                && self.focused
+                && self.focused_tab == Some(page.id)
+                && page.enabled
+            {
+                renderer.draw_rounded_rect(
+                    Rect::from_min_max(
+                        layout.bounds.min + Vec2::splat(2.),
+                        layout.bounds.max - Vec2::splat(2.),
+                    ),
+                    self.style.tab_corner_radii,
+                    None,
+                    Some(StrokeStyle::new(self.style.active_text_color, 1.5)),
+                );
+            }
 
             if page.pinned {
                 renderer.draw_rect(

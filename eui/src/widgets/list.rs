@@ -69,6 +69,8 @@ pub struct ListViewEvent {
     pub hovered: Option<ListItemId>,
     pub selection_changed: bool,
     pub hover_changed: bool,
+    pub activated: Option<ListItemId>,
+    pub highlighted: Option<ListItemId>,
 }
 
 /// 垂直排列的列表控件，支持选择、高亮与禁用项。
@@ -84,6 +86,10 @@ pub struct ListView {
     hovered: Option<usize>,
     selected: Option<usize>,
     pressed: bool,
+    pressed_item: Option<ListItemId>,
+    enabled: bool,
+    focused: bool,
+    focused_item: Option<ListItemId>,
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
@@ -121,6 +127,10 @@ impl ListView {
             hovered: None,
             selected: None,
             pressed: false,
+            pressed_item: None,
+            enabled: true,
+            focused: false,
+            focused_item: None,
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
@@ -161,6 +171,9 @@ impl ListView {
         self.secondary_origins.clear();
         self.hovered = None;
         self.selected = None;
+        self.focused_item = None;
+        self.pressed_item = None;
+        self.pressed = false;
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -194,6 +207,37 @@ impl ListView {
         self.hovered.map(|index| self.items[index].id)
     }
 
+    /// 静默设置整组可用性；禁用时取消按压和焦点候选，保留已确认选择。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.pressed = false;
+            self.pressed_item = None;
+            self.hovered = None;
+            self.focused = false;
+            self.focus_visible = false;
+            self.focused_item = None;
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// 键盘条目焦点与已确认选择独立；方向键只移动此身份，Enter/Space 才确认。
+    pub fn focused_item(&self) -> Option<ListItemId> {
+        self.focus_index().map(|index| self.items[index].id)
+    }
+
+    fn focus_index(&self) -> Option<usize> {
+        self.focused_item.and_then(|id| {
+            self.items
+                .iter()
+                .position(|item| item.id == id && item.enabled)
+        })
+    }
+
     /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ListViewStyle {
         &self.style
@@ -223,82 +267,126 @@ impl ListView {
     /// 按指针输入推进列表高亮、按压和滚动，返回本次条目事件。
     pub fn update_interaction(&mut self, interaction: EventState) -> ListViewEvent {
         let mut event = ListViewEvent::default();
-        let mut hovered_changed = false;
-        let mut selection_changed = false;
-
-        if self.focus_visible != interaction.focus_visible {
+        if !self.enabled {
+            return event;
+        }
+        let focused = interaction.focus;
+        if self.focused != focused || self.focus_visible != interaction.focus_visible {
+            self.focused = focused;
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
-
-        if let Some(pointer) = interaction.pointer {
-            if rect_contains(self.bounds, pointer.position) {
-                let new_hover = self
-                    .item_bounds
-                    .iter()
-                    .position(|rect| rect_contains(*rect, pointer.position));
-                if self.hovered != new_hover {
-                    self.hovered = new_hover;
-                    self.dirty = true;
-                    hovered_changed = true;
-                }
-
-                if pointer.pressed {
-                    self.pressed = self.hovered.is_some();
-                }
-
-                if pointer.released
-                    && let Some(index) = self.hovered
-                    && self
-                        .items
-                        .get(index)
-                        .map(|item| item.enabled)
-                        .unwrap_or(false)
-                    && self.selected != Some(index)
-                {
-                    self.selected = Some(index);
-                    self.dirty = true;
-                    selection_changed = true;
-                }
-                if pointer.released {
-                    self.pressed = false;
-                }
-            } else if self.hovered.is_some() {
-                self.hovered = None;
-                self.dirty = true;
-                hovered_changed = true;
-                self.pressed = false;
-            }
-        } else if self.hovered.is_some() {
-            self.hovered = None;
-            self.dirty = true;
-            hovered_changed = true;
+        if !focused && interaction.pointer.is_none() {
             self.pressed = false;
+            self.pressed_item = None;
+        } else if self.focus_index().is_none() {
+            self.focused_item = self
+                .selected
+                .and_then(|i| self.items.get(i))
+                .filter(|item| item.enabled)
+                .or_else(|| self.items.iter().find(|item| item.enabled))
+                .map(|item| item.id);
         }
-
-        if interaction.activate
-            && interaction.focus
-            && let Some(index) = self.selected.or(self.hovered)
-            && self
-                .items
-                .get(index)
-                .map(|item| item.enabled)
-                .unwrap_or(false)
-            && self.selected != Some(index)
-        {
-            self.selected = Some(index);
+        let previous_hover = self.hovered;
+        if let Some(pointer) = interaction.pointer {
+            self.hovered = rect_contains(self.bounds, pointer.position)
+                .then(|| {
+                    self.item_bounds
+                        .iter()
+                        .position(|rect| rect_contains(*rect, pointer.position))
+                })
+                .flatten();
+            if pointer.pressed && !self.pressed {
+                self.pressed = true;
+                self.pressed_item = self
+                    .hovered
+                    .and_then(|i| self.items.get(i))
+                    .filter(|item| item.enabled)
+                    .map(|item| item.id);
+                if self.pressed_item.is_some() {
+                    self.focused_item = self.pressed_item;
+                }
+            }
+            if pointer.released {
+                if let Some(index) = self.hovered.filter(|&i| {
+                    self.items[i].enabled && self.pressed_item == Some(self.items[i].id)
+                }) {
+                    if self.selected != Some(index) {
+                        self.selected = Some(index);
+                        event.selected = Some(self.items[index].id);
+                        event.selection_changed = true;
+                    }
+                }
+                self.pressed = false;
+                self.pressed_item = None;
+            }
+        } else {
+            self.hovered = None;
+            self.pressed = false;
+            self.pressed_item = None;
+        }
+        if previous_hover != self.hovered {
+            event.hover_changed = true;
+            event.hovered = self.hovered.map(|i| self.items[i].id);
             self.dirty = true;
-            selection_changed = true;
         }
-
-        if hovered_changed {
-            event.hovered = self.hovered.map(|index| self.items[index].id);
+        if focused {
+            if let Some(edit) = &interaction.text_edit {
+                let choices = self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| item.enabled.then_some(i))
+                    .collect::<Vec<_>>();
+                let current = self
+                    .focus_index()
+                    .and_then(|i| choices.iter().position(|choice| *choice == i));
+                let next = if edit.move_to_start {
+                    choices.first().copied()
+                } else if edit.move_to_end {
+                    choices.last().copied()
+                } else if edit.move_down > 0 {
+                    choices
+                        .get(current.map_or(0, |i| {
+                            i.saturating_add(edit.move_down)
+                                .min(choices.len().saturating_sub(1))
+                        }))
+                        .copied()
+                } else if edit.move_up > 0 {
+                    choices
+                        .get(current.map_or(choices.len().saturating_sub(1), |i| {
+                            i.saturating_sub(edit.move_up)
+                        }))
+                        .copied()
+                } else {
+                    None
+                };
+                if let Some(index) = next {
+                    self.focused_item = Some(self.items[index].id);
+                    event.highlighted = self.focused_item;
+                    self.dirty = true;
+                }
+            }
+            if interaction.activate
+                || interaction
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.submit)
+            {
+                if let Some(index) = self.focus_index() {
+                    event.activated = Some(self.items[index].id);
+                    if self.selected != Some(index) {
+                        self.selected = Some(index);
+                        event.selection_changed = true;
+                        event.selected = event.activated;
+                    }
+                    self.dirty = true;
+                }
+            }
         }
-        if selection_changed {
-            event.selected = self.selected.map(|index| self.items[index].id);
+        if event.selection_changed {
+            self.dirty = true;
         }
-        event.hover_changed = hovered_changed;
-        event.selection_changed = selection_changed;
         event
     }
 
@@ -388,6 +476,142 @@ impl Widget for ListView {
         }
     }
 
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
+        use super::widget::{PointerButton, PointerEventKind, UiEventKind, UiEventPhase, UiKey};
+        if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
+            || matches!(&event.kind, UiEventKind::Key(key) if key.key == UiKey::Escape)
+        {
+            self.pressed = false;
+            self.pressed_item = None;
+            self.hovered = None;
+            self.dirty = true;
+            ctx.release_pointer();
+            ctx.request_paint();
+            return;
+        }
+        if !self.enabled || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        let handled_key = if let UiEventKind::Key(key) = &event.kind {
+            if key.modifiers.shift
+                || key.modifiers.control
+                || key.modifiers.alt
+                || key.modifiers.command
+            {
+                return;
+            }
+            ctx.is_focused()
+                && self.items.iter().any(|item| item.enabled)
+                && matches!(
+                    key.key,
+                    UiKey::ArrowUp
+                        | UiKey::ArrowDown
+                        | UiKey::Home
+                        | UiKey::End
+                        | UiKey::Enter
+                        | UiKey::Space
+                )
+        } else {
+            false
+        };
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            if pointer.button == PointerButton::Primary {
+                if pointer.kind == PointerEventKind::Down {
+                    ctx.capture_pointer();
+                }
+                if pointer.kind == PointerEventKind::Up {
+                    ctx.release_pointer();
+                }
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+            if handled_key {
+                ctx.stop_propagation();
+            }
+        }
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                Some(crate::SemanticsNode {
+                    id: item.id,
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: *self.item_bounds.get(index)?,
+                    enabled: self.enabled && item.enabled,
+                    focused: self.focused && self.focused_item == Some(item.id),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::ListItem,
+                        label: Some(item.label.clone()),
+                        description: item.secondary.clone(),
+                        selected: Some(self.selected == Some(index)),
+                        actions: if self.enabled && item.enabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.enabled {
+            return None;
+        }
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.id == target && item.enabled)?;
+        if !matches!(
+            action,
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+        ) {
+            return None;
+        }
+        self.focused = true;
+        self.focused_item = Some(target);
+        self.dirty = true;
+        if *action == crate::SemanticsAction::Focus {
+            return Some(WidgetUpdate::default());
+        }
+        let mut event = ListViewEvent {
+            activated: Some(target),
+            ..Default::default()
+        };
+        if self.selected != Some(index) {
+            self.selected = Some(index);
+            event.selection_changed = true;
+            event.selected = Some(target);
+        }
+        Some(self.event_update(event))
+    }
+
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
@@ -401,48 +625,11 @@ impl Widget for ListView {
     ) -> WidgetUpdate {
         let event = ListView::update_interaction(self, interaction);
         self.advance_motion(delta_seconds, motion_theme);
-        let mut output = WidgetUpdate::default();
-        if event.hover_changed {
-            let value = event
-                .hovered
-                .and_then(|id| {
-                    self.items
-                        .iter()
-                        .position(|item| item.id == id)
-                        .map(|index| (id, index))
-                })
-                .map_or(UiActionValue::None, |(id, index)| UiActionValue::Item {
-                    index,
-                    id,
-                    key: Some(self.items[index].key.clone()),
-                });
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Highlighted).with_value(value));
-        }
-        if event.selection_changed {
-            let value = event
-                .selected
-                .and_then(|id| {
-                    self.items
-                        .iter()
-                        .position(|item| item.id == id)
-                        .map(|index| (id, index))
-                })
-                .map_or(UiActionValue::None, |(id, index)| UiActionValue::Item {
-                    index,
-                    id,
-                    key: Some(self.items[index].key.clone()),
-                });
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(value));
-        }
-        output
+        self.event_update(event)
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled && self.items.iter().any(|item| item.enabled)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -467,9 +654,14 @@ impl Widget for ListView {
 
     fn render(&self, renderer: &mut Renderer) {
         if self.motion.focus() > 0.0 {
+            let focus_bounds = self
+                .focus_index()
+                .and_then(|index| self.item_bounds.get(index))
+                .copied()
+                .unwrap_or(self.bounds);
             let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
             renderer.draw_rounded_rect_aa(
-                expand_rect(self.bounds, extent),
+                expand_rect(focus_bounds, extent),
                 expand_radii(self.style.corner_radii, extent),
                 None,
                 Some(StrokeStyle::new(
@@ -537,7 +729,7 @@ impl Widget for ListView {
                     );
                 }
                 let origin = self.text_origins.get(index).copied().unwrap_or(rect.min);
-                let text_color = if item.enabled {
+                let text_color = if self.enabled && item.enabled {
                     self.style.text_color
                 } else {
                     self.style.disabled_text_color
@@ -627,6 +819,53 @@ pub struct ListViewStyle {
     pub focus_ring_width: f32,
     pub focus_ring_gap: f32,
     pub min_width: f32,
+}
+
+impl ListView {
+    fn event_update(&self, event: ListViewEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate::default();
+        for (kind, id, emit) in [
+            (
+                UiActionKind::Highlighted,
+                event.hovered,
+                event.hover_changed,
+            ),
+            (
+                UiActionKind::Highlighted,
+                event.highlighted,
+                event.highlighted.is_some(),
+            ),
+            (
+                UiActionKind::SelectionChanged,
+                event.selected,
+                event.selection_changed,
+            ),
+            (
+                UiActionKind::Activated,
+                event.activated,
+                event.activated.is_some(),
+            ),
+        ] {
+            if emit {
+                let value = id
+                    .and_then(|id| {
+                        self.items
+                            .iter()
+                            .position(|item| item.id == id)
+                            .map(|index| UiActionValue::Item {
+                                index,
+                                id,
+                                key: Some(self.items[index].key.clone()),
+                            })
+                    })
+                    .unwrap_or(UiActionValue::None);
+                output
+                    .actions
+                    .push(UiAction::new(self.id, kind).with_value(value));
+            }
+        }
+        output
+    }
 }
 
 impl ListViewStyle {

@@ -7,7 +7,10 @@
 ## 公共协议
 
 - 输入只通过 `Widget::handle_event` 接收路由后的 `UiEvent`；应用输出只使用 `UiAction`。
-- 程序化 setter 静默更新状态；只有用户交互产生 Action。
+- 程序化值／状态 setter 静默更新，不伪造用户编辑、选择或确认 Action。
+- `Message` 的到期、容量淘汰和显式销毁允许排队一次有明确原因的 `Closed` 生命周期通知
+  （`Expired` / `Evicted` / `Destroyed`），负载保持真实 Message 身份；宿主按原因处理，
+  不能把它解释成用户提交。该例外不扩展到普通值 setter。
 - `WidgetState` 是可见性、enabled、命中、焦点策略、语义与失效级别的统一快照。
 - 禁用或隐藏的 Widget 不参与命中和焦点，并结束捕获、拖动、编辑与临时浮层状态。
 - 浮层只通过 `OverlayDescriptor` 注册；关闭由 Overlay Manager 根据策略提交。
@@ -19,6 +22,8 @@
   retained 遍历中，组合控件不得再次递归普通子节点。
 - 声明式 Descriptor 只能公开构建器实际消费的属性、绑定、Action 和 child policy。
 - 视觉状态只请求 Paint；尺寸、字体、子树或内容流变化才请求 Layout。
+- 虚拟语义条目的可用性由所属控件按同一输入策略计算；语义父条目的禁用不隐式改变
+  独立子条目的能力。真实 Widget owner 及结构祖先的禁用始终阻断全部后代动作。
 
 ## 组件完整性
 

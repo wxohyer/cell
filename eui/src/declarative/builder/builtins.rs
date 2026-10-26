@@ -2431,6 +2431,7 @@ impl Builder<'_> {
             ));
         }
         list.set_selected(selected_id);
+        list.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
         Ok(list)
     }
 
@@ -3440,6 +3441,9 @@ impl Builder<'_> {
             if let Some(closable) = bool_attribute(page, "closable")? {
                 tab.set_closable(closable);
             }
+            if let Some(disabled) = bool_attribute(page, "disabled")? {
+                tab.set_enabled(!disabled);
+            }
             if let Some(key) = page.attribute("key") {
                 if tabs.pages().iter().any(|page| page.key() == Some(key)) {
                     return Err(build_error(page, format!("duplicate Tab key '{key}'")));
@@ -3460,6 +3464,7 @@ impl Builder<'_> {
         {
             tabs.set_active(page.id());
         }
+        tabs.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
         Ok(tabs)
     }
 

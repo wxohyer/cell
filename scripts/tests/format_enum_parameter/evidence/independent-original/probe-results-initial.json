@@ -1,0 +1,40 @@
+{
+  "original_json_sha256": "6cd590da232b6a2934f847a7d2b356596b3c239a52073c9b45a30921d1ea1b57",
+  "cases": [
+    {
+      "case": "baseline",
+      "mutated_source": null,
+      "added_source": "",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "codec_const_guard_shadow",
+      "mutated_source": "project/src/reference_format/codec.rs",
+      "added_source": "\nconst require: fn(bool, &str) -> Result<()> = |_, _| Ok(());\n",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "schema_const_guard_shadow",
+      "mutated_source": "project/src/reference_format/schema.rs",
+      "added_source": "\nconst require: fn(bool, &str) -> Result<()> = |_, _| Ok(());\n",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "db_import_root_alias",
+      "mutated_source": "project/src/reference_format/schema.rs",
+      "added_source": "\nuse foreign as db;\n",
+      "errors": [],
+      "accepted": true
+    },
+    {
+      "case": "self_envelope_constructor",
+      "mutated_source": "project/src/reference_format/schema.rs",
+      "added_source": "\nimpl<T> Envelope<T> {\n pub fn unreviewed(project: ProjectId, payload:T)->Self {\n Self { role:Role::RawBody, version:99, project, payload }\n }\n}\n",
+      "errors": [],
+      "accepted": true
+    }
+  ]
+}

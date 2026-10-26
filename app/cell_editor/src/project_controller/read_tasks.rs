@@ -159,7 +159,7 @@ impl super::ProjectController {
         self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
             || self.scene.refresh_requested
-            || self.ui_author.refresh_requested
+            || self.ui_refresh_needed()
             || self.blueprint_refresh_needed()
     }
     pub(super) fn background_read_in_flight(&self) -> bool {

@@ -23,6 +23,25 @@ pub struct ProjectCreateRequest {
     pub locator: Option<ProjectLocator>,
 }
 
+/// Trusted Host factory. Core assigns asset identities inside the formal
+/// create transaction; external seed JSON is not accepted by this interface.
+#[derive(Clone, Debug)]
+pub struct ProjectTemplateAsset {
+    pub kind: db::AssetKind,
+    pub path: db::AssetPath,
+    pub display_name: String,
+}
+pub trait ProjectCreationTemplate: Send + Sync {
+    fn profile_id(&self) -> &'static str;
+    fn asset_specs(&self) -> Vec<ProjectTemplateAsset>;
+    fn domain_adapters(&self) -> Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>;
+    fn create_document(
+        &self,
+        index: usize,
+        asset: db::AssetId,
+    ) -> Result<Vec<u8>, crate::ProjectCommandError>;
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectStoreRecord {
     pub project_id: ProjectId,
@@ -44,6 +63,11 @@ pub type ProjectStoreFuture<'a, T> =
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {
+    #[error("original project creation needs reconciliation: {error}")]
+    CreationRecovery {
+        context: crate::ProjectCreationRecoveryContext,
+        error: Box<ProjectStoreError>,
+    },
     /// Publication succeeded. The caller must retain this receipt and open, never retry Create.
     #[error("工程已创建但暂未打开：{record:?}；{error}")]
     PublishedNeedsOpen {
@@ -98,9 +122,22 @@ impl ProjectStoreError {
         }
     }
 
+    /// Original plan/target coordinates survive outer Unknown/NeedsOpen
+    /// wrappers. This data does not authorize a retry or prove publication.
+    pub fn creation_recovery(&self) -> Option<&crate::ProjectCreationRecoveryContext> {
+        match self {
+            Self::CreationRecovery { context, .. } => Some(context),
+            Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => {
+                error.creation_recovery()
+            }
+            _ => None,
+        }
+    }
     pub const fn code(&self) -> ProjectStoreErrorCode {
         match self {
-            Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => error.code(),
+            Self::PublishedNeedsOpen { error, .. }
+            | Self::OutcomeUnknown(error)
+            | Self::CreationRecovery { error, .. } => error.code(),
             Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
             Self::ReadAdmission(
                 crate::ProjectReadAdmissionError::BudgetExceeded
@@ -197,6 +234,34 @@ pub trait ProjectStoreProvider {
         &self,
         request: ProjectCreateRequest,
     ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
+
+    fn register_domain_adapters(
+        &self,
+        _domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+    ) -> Result<(), ProjectStoreError> {
+        Err(ProjectStoreError::Unsupported {
+            operation: "register project domains",
+        })
+    }
+    fn register_creation_template(
+        &self,
+        _template: std::sync::Arc<dyn ProjectCreationTemplate>,
+    ) -> Result<(), ProjectStoreError> {
+        Err(ProjectStoreError::Unsupported {
+            operation: "register creation template",
+        })
+    }
+    fn create_project_with_profile(
+        &self,
+        _request: ProjectCreateRequest,
+        _profile: String,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "create project with profile",
+            })
+        })
+    }
 
     fn import_project(
         &self,
@@ -433,6 +498,7 @@ mod desktop {
         user_state_storage: OnceLock<Arc<DesktopFsStorage>>,
         read_admission: Option<crate::ProjectReadAdmissionHandle>,
         migration_domains: std::sync::RwLock<crate::ProjectMigrationDomainRegistry>,
+        creation: crate::reference_format::CreationRegistry,
     }
 
     impl DesktopProjectStoreProvider {
@@ -451,6 +517,7 @@ mod desktop {
                 user_state_storage: OnceLock::new(),
                 read_admission,
                 migration_domains: Default::default(),
+                creation: Default::default(),
             }
         }
         /// Known inline provider/registry plus conservative caller Arc controls.
@@ -478,6 +545,7 @@ mod desktop {
                 user_state_storage: OnceLock::new(),
                 read_admission: None,
                 migration_domains: Default::default(),
+                creation: Default::default(),
             }
         }
 
@@ -500,6 +568,15 @@ mod desktop {
             request: ProjectCreateRequest,
             fail_at: Option<DesktopProjectCreatePhase>,
         ) -> Result<ProjectSessionHandle, ProjectStoreError> {
+            self.create_project_transaction_profile(request, fail_at, None)
+                .await
+        }
+        async fn create_project_transaction_profile(
+            &self,
+            request: ProjectCreateRequest,
+            fail_at: Option<DesktopProjectCreatePhase>,
+            profile: Option<String>,
+        ) -> Result<ProjectSessionHandle, ProjectStoreError> {
             let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
                 return Err(ProjectStoreError::Unsupported {
                     operation: "create without a desktop path",
@@ -513,85 +590,15 @@ mod desktop {
                     message: "project name cannot be empty".into(),
                 });
             }
+            let template = self.creation.resolve(profile.as_deref())?;
+            let domains = self.creation.domains()?;
             let mut ids = SystemIdGenerator;
             let project = ids.generate();
-            let staging = ProjectWorkspace::stage(&root, ProjectManifest::new(project, name))
+            let manifest = ProjectManifest::new(project, name);
+            let settings = manifest.settings();
+            let staging = ProjectWorkspace::stage(&root, manifest)
                 .map_err(|error| desktop_layout_error("stage workspace", error))?;
             inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterWorkspace)?;
-
-            let storage = DesktopFsStorage::builder()
-                .mount(
-                    StorageScheme::Project,
-                    staging.layout().resource_storage_root(),
-                )
-                .build()
-                .map_err(|error| {
-                    ProjectStoreError::provider_with_code(
-                        ProjectStoreErrorCode::StorageUnavailable,
-                        "mount staged project storage",
-                        error,
-                    )
-                })?;
-            let repository = ResourceRepository::create(
-                storage,
-                ProjectCreationIds::new(project.into_raw()),
-                name,
-            )
-            .await
-            .map_err(|error| resource_store_error("create staged resource catalog", error))?;
-            if repository.catalog().project_id != project
-                || repository.catalog().project_name != name
-            {
-                return Err(ProjectStoreError::Provider {
-                    code: ProjectStoreErrorCode::Internal,
-                    operation: "validate staged resource catalog",
-                    message: "resource catalog identity does not match project manifest".into(),
-                });
-            }
-            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterCatalog)?;
-
-            let storage = repository.into_storage();
-            storage.flush(StorageScheme::Project).map_err(|error| {
-                ProjectStoreError::provider_with_code(
-                    ProjectStoreErrorCode::StorageUnavailable,
-                    "flush staged project storage",
-                    error,
-                )
-            })?;
-            let reopened = ResourceRepository::open(storage, SystemIdGenerator)
-                .await
-                .map_err(|error| resource_store_error("reopen staged resource catalog", error))?;
-            if reopened.catalog().project_id != project || reopened.catalog().project_name != name {
-                return Err(ProjectStoreError::Provider {
-                    code: ProjectStoreErrorCode::Internal,
-                    operation: "validate reopened resource catalog",
-                    message: "reopened resource catalog identity does not match project manifest"
-                        .into(),
-                });
-            }
-            reopened
-                .storage()
-                .flush(StorageScheme::Project)
-                .map_err(|error| {
-                    ProjectStoreError::provider_with_code(
-                        ProjectStoreErrorCode::StorageUnavailable,
-                        "flush validated project storage",
-                        error,
-                    )
-                })?;
-            let initial_state = crate::ProjectResourceState::new(
-                reopened.catalog().clone(),
-                staging.manifest().entrypoints.clone(),
-            )
-            .map_err(|error| {
-                ProjectStoreError::provider_with_code(
-                    ProjectStoreErrorCode::InvalidRequest,
-                    "validate initial project settings",
-                    error,
-                )
-            })?;
-            drop(reopened);
-            // Publish the complete current baseline before exposing this new workspace.
             let root_storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, staging.layout().root())
                 .build()
@@ -602,26 +609,172 @@ mod desktop {
                         error,
                     )
                 })?;
-            drop(
-                crate::ProjectResourceSession::create_with_system_ids(
-                    root_storage,
-                    initial_state,
-                    ProjectAccessMode::Writable,
-                )
-                .await
-                .map_err(|error| {
+            let principal = crate::host::local_principal(project, "desktop");
+            let mut catalog = db::ResourceCatalog::new(project, name);
+            catalog.project_metadata = Some(settings.metadata());
+            crate::host::bootstrap_local_permissions(&mut catalog, &principal, "desktop").map_err(
+                |error| {
                     ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::PermissionDenied,
+                        "bootstrap local owner",
+                        error,
+                    )
+                },
+            )?;
+            let mut initial_state = crate::ProjectResourceState::new(catalog, Default::default())
+                .map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest,
+                    "initial project state",
+                    error,
+                )
+            })?;
+            crate::reference_format::populate_template(
+                &mut initial_state,
+                template.as_ref(),
+                &domains,
+                &principal,
+                &mut ids,
+            )
+            .map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest,
+                    "trusted creation template",
+                    error,
+                )
+            })?;
+            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterCatalog)?;
+            let staging_owner = Arc::new(std::sync::Mutex::new(staging));
+            let guard =
+                crate::ProjectReferenceWriterGuard::unpublished_workspace(staging_owner.clone());
+            let created = crate::ProjectResourceSession::create_with_domains(
+                root_storage,
+                initial_state,
+                settings,
+                ids,
+                db::HistoryLimits::default(),
+                domains,
+                principal,
+                guard,
+            )
+            .await;
+            let publication = match created {
+                Ok(session) => {
+                    let context = session.creation_publication_context().ok_or_else(|| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Internal,
+                            "creation publication context",
+                            "confirmed initialization omitted original plan",
+                        )
+                    })?;
+                    drop(session);
+                    context
+                }
+                Err(error) => {
+                    if let crate::ProjectResourceSessionError::CreationPublication {
+                        recovery,
+                        ..
+                    } = &error
+                    {
+                        // Disable TempDir cleanup under the actual owned guard,
+                        // even if another strong owner or poisoning prevents unwrap.
+                        let retained = staging_owner
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .preserve_on_drop();
+                        let context = crate::ProjectCreationRecoveryContext {
+                            publication: recovery.clone(),
+                            stage: crate::ProjectCreationRecoveryStage::HeadPublication,
+                            rename_confirmed: false,
+                            target: ProjectStoreRecord {
+                                project_id: project,
+                                name: name.to_owned(),
+                                locator: ProjectLocator::DesktopPath(root.clone()),
+                            },
+                            retained_locator: Some(ProjectLocator::DesktopPath(retained)),
+                            browser_database: None,
+                            index_registered: false,
+                        };
+                        return Err(ProjectStoreError::OutcomeUnknown(Box::new(
+                            ProjectStoreError::CreationRecovery {
+                                context,
+                                error: Box::new(ProjectStoreError::provider_with_code(
+                                    ProjectStoreErrorCode::StorageUnavailable,
+                                    "reconcile original project creation",
+                                    error,
+                                )),
+                            },
+                        )));
+                    }
+                    return Err(ProjectStoreError::provider_with_code(
                         ProjectStoreErrorCode::StorageUnavailable,
                         "initialize new project authority",
                         error,
+                    ));
+                }
+            };
+            let staging = Arc::try_unwrap(staging_owner)
+                .map_err(|_| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::Internal,
+                        "finish creation ownership",
+                        "outstanding creation guard",
                     )
-                })?,
-            );
+                })?
+                .into_inner()
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::Internal,
+                        "finish creation ownership",
+                        error,
+                    )
+                })?;
             inject_create_failure(fail_at, DesktopProjectCreatePhase::BeforePublish)?;
 
-            let workspace = staging
-                .publish()
-                .map_err(|error| desktop_layout_error("publish workspace", error))?;
+            let workspace = staging.publish().map_err(|error| {
+                if let ProjectLayoutError::PublicationUncertain {
+                    phase,
+                    rename_confirmed,
+                    retained,
+                    destination,
+                    ..
+                } = &error
+                {
+                    let stage = match phase {
+                        db::project_layout::WorkspacePublicationPhase::StagingSync => {
+                            crate::ProjectCreationRecoveryStage::WorkspaceStagingSync
+                        }
+                        db::project_layout::WorkspacePublicationPhase::Rename => {
+                            crate::ProjectCreationRecoveryStage::WorkspaceRename
+                        }
+                        db::project_layout::WorkspacePublicationPhase::ParentSync => {
+                            crate::ProjectCreationRecoveryStage::WorkspaceParentSync
+                        }
+                    };
+                    ProjectStoreError::OutcomeUnknown(Box::new(
+                        ProjectStoreError::CreationRecovery {
+                            context: crate::ProjectCreationRecoveryContext {
+                                publication: publication.clone(),
+                                stage,
+                                rename_confirmed: *rename_confirmed,
+                                target: ProjectStoreRecord {
+                                    project_id: project,
+                                    name: name.to_owned(),
+                                    locator: ProjectLocator::DesktopPath(destination.clone()),
+                                },
+                                retained_locator: Some(ProjectLocator::DesktopPath(
+                                    retained.clone(),
+                                )),
+                                browser_database: None,
+                                index_registered: false,
+                            },
+                            error: Box::new(desktop_layout_error("publish workspace", error)),
+                        },
+                    ))
+                } else {
+                    desktop_layout_error("publish workspace", error)
+                }
+            })?;
             debug_assert_eq!(workspace.manifest().project_id, project);
             let record = ProjectStoreRecord {
                 project_id: project,
@@ -672,6 +825,19 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn register_domain_adapters(
+            &self,
+            domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+        ) -> Result<(), ProjectStoreError> {
+            self.creation.register_domains(domains)
+        }
+        fn register_creation_template(
+            &self,
+            template: std::sync::Arc<dyn ProjectCreationTemplate>,
+        ) -> Result<(), ProjectStoreError> {
+            self.creation.register_template(template)
+        }
+
         fn configure_migration_domain_registry(
             &self,
             registry: crate::ProjectMigrationDomainRegistry,
@@ -870,6 +1036,13 @@ mod desktop {
             })
         }
 
+        fn create_project_with_profile(
+            &self,
+            request: ProjectCreateRequest,
+            profile: String,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(self.create_project_transaction_profile(request, None, Some(profile)))
+        }
         fn create_project(
             &self,
             request: ProjectCreateRequest,
@@ -888,7 +1061,7 @@ mod desktop {
                 };
                 let session = self
                     .registry
-                    .open(root, access_mode)
+                    .open_with_domains(root, access_mode, None, self.creation.domains()?)
                     .await
                     .map_err(|error| desktop_open_error("open project", error))?;
                 let session: ProjectSessionHandle = session;
@@ -926,7 +1099,7 @@ mod desktop {
                 };
                 let session = self
                     .registry
-                    .open_with_read_admission(root, access_mode, Some(retained))
+                    .open_with_domains(root, access_mode, Some(retained), self.creation.domains()?)
                     .await
                     .map_err(|error| desktop_open_error("open admitted project", error))?;
                 let session: ProjectSessionHandle = session;
@@ -1125,7 +1298,9 @@ mod desktop {
             ProjectLayoutError::MissingRequiredPath(_) => ProjectStoreErrorCode::NotFound,
             ProjectLayoutError::UnsupportedFormat(_)
             | ProjectLayoutError::UnsupportedVersion { .. } => ProjectStoreErrorCode::Unsupported,
-            ProjectLayoutError::Io(_) | ProjectLayoutError::ExpectedDirectory(_) => {
+            ProjectLayoutError::Io(_)
+            | ProjectLayoutError::ExpectedDirectory(_)
+            | ProjectLayoutError::PublicationUncertain { .. } => {
                 ProjectStoreErrorCode::StorageUnavailable
             }
         }
@@ -1674,6 +1849,7 @@ mod web {
     pub struct WebProjectStoreProvider {
         registry: WebProjectSessionRegistry,
         migration_domains: std::cell::RefCell<crate::ProjectMigrationDomainRegistry>,
+        creation: crate::reference_format::CreationRegistry,
     }
 
     impl WebProjectStoreProvider {
@@ -1683,11 +1859,25 @@ mod web {
                     .await
                     .map_err(|error| web_store_error("open browser project index", error))?,
                 migration_domains: Default::default(),
+                creation: Default::default(),
             })
         }
     }
 
     impl ProjectStoreProvider for WebProjectStoreProvider {
+        fn register_domain_adapters(
+            &self,
+            domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+        ) -> Result<(), ProjectStoreError> {
+            self.creation.register_domains(domains)
+        }
+        fn register_creation_template(
+            &self,
+            template: std::sync::Arc<dyn ProjectCreationTemplate>,
+        ) -> Result<(), ProjectStoreError> {
+            self.creation.register_template(template)
+        }
+
         fn configure_migration_domain_registry(
             &self,
             registry: crate::ProjectMigrationDomainRegistry,
@@ -1890,6 +2080,27 @@ mod web {
             })
         }
 
+        fn create_project_with_profile(
+            &self,
+            request: ProjectCreateRequest,
+            profile: String,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                if request.locator.is_some() {
+                    return Err(ProjectStoreError::Unsupported {
+                        operation: "create browser project at explicit locator",
+                    });
+                }
+                let template = self.creation.resolve(Some(&profile))?;
+                let session = self
+                    .registry
+                    .create_project_with_profile(&request.name, template, self.creation.domains()?)
+                    .await
+                    .map_err(|e| web_store_error("create project", e))?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            })
+        }
         fn create_project(
             &self,
             request: ProjectCreateRequest,
@@ -1902,7 +2113,7 @@ mod web {
                 }
                 let session = self
                     .registry
-                    .create_project(&request.name)
+                    .create_project_with_profile(&request.name, None, self.creation.domains()?)
                     .await
                     .map_err(|error| web_store_error("create project", error))?;
                 let session: ProjectSessionHandle = session;
@@ -1921,7 +2132,7 @@ mod web {
                 };
                 let session = self
                     .registry
-                    .open_project(project, access_mode)
+                    .open_project_with_domains(project, access_mode, self.creation.domains()?)
                     .await
                     .map_err(|error| web_store_error("open project", error))?;
                 let session: ProjectSessionHandle = session;
@@ -2014,7 +2225,30 @@ mod web {
     }
 
     fn web_store_error(operation: &'static str, error: WebProjectError) -> ProjectStoreError {
+        let error = match error {
+            WebProjectError::CreationUnknown { context, error } => {
+                return ProjectStoreError::OutcomeUnknown(Box::new(
+                    ProjectStoreError::CreationRecovery {
+                        context,
+                        error: Box::new(web_store_error(operation, *error)),
+                    },
+                ));
+            }
+            WebProjectError::CreationNeedsOpen { context, error } => {
+                return ProjectStoreError::PublishedNeedsOpen {
+                    record: context.target().clone(),
+                    error: Box::new(ProjectStoreError::CreationRecovery {
+                        context,
+                        error: Box::new(web_store_error(operation, *error)),
+                    }),
+                };
+            }
+            other => other,
+        };
         let code = match &error {
+            WebProjectError::CreationUnknown { .. } | WebProjectError::CreationNeedsOpen { .. } => {
+                ProjectStoreErrorCode::StorageUnavailable
+            }
             WebProjectError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
             WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => {
                 ProjectStoreErrorCode::LeaseBusy

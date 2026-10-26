@@ -7,7 +7,6 @@ mod lifecycle_guard;
 mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
-#[cfg(not(target_arch = "wasm32"))]
 mod lifecycle;
 #[cfg(feature = "memory-authoring-test")]
 mod production_authoring;
@@ -148,7 +147,6 @@ pub struct ProjectController {
     external_command_pending: bool,
     recovery_pending: bool,
     author_interaction_active: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
     format_migration: format_migration::FormatMigrationControllerState,
     provider: Option<ProjectStoreProviderHandle>,
@@ -418,10 +416,13 @@ enum ProjectTaskEvent {
         cursor: cell_project::ProjectEditCursor,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
-    #[cfg(not(target_arch = "wasm32"))]
     LifecycleCompleted {
         sequence: u64,
         event: Box<ProjectTaskEvent>,
+        core_receipt: Option<lifecycle::LifecycleCoreReceipt>,
+        host_outcome: Option<crate::automation::lifecycle_protocol::HostLifecycleOutcome>,
+        original_intent: crate::automation::ProjectIntent,
+        original_request: Option<cell_project::ProjectLifecycleRequest>,
     },
     PackageExported {
         project: ProjectId,
@@ -654,7 +655,7 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
-            crate::session_api::configure_product_migration_provider(provider.as_ref())
+            crate::session_api::configure_product_provider(provider.as_ref())
                 .expect("fresh native provider accepts the formal product domain assembly");
             let mut controller = Self {
                 package_export: None,
@@ -749,6 +750,7 @@ impl ProjectController {
                 external_command_pending: false,
                 recovery_pending: false,
                 author_interaction_active: false,
+                lifecycle: Default::default(),
                 format_migration: Default::default(),
                 provider: None,
                 recent_projects: Default::default(),
@@ -1171,7 +1173,7 @@ impl ProjectController {
             || self.recipe_previews.is_pending()
             || self.scene.refresh_requested
             || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
-            || self.ui_author.refresh_requested
+            || self.ui_refresh_needed()
             || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
             || self.breakpoint_background_pending()
@@ -3990,6 +3992,18 @@ impl ProjectController {
         )));
     }
 
+    /// Dedicated new-format lifecycle fixtures. Keep the old broad fixture's
+    /// provider behavior unchanged; configure the real product before open.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_product_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
+        let provider = DesktopProjectStoreProvider::with_user_state_root(root);
+        crate::session_api::configure_product_provider(&provider)
+            .expect("fresh dedicated test provider accepts product domains/template");
+        self.provider = Some(Arc::new(provider));
+        self.recent_projects.enabled_for_test = true;
+        self.refresh_recent_projects(None);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn dispatch_task<Factory, F>(
         &mut self,
@@ -4166,13 +4180,60 @@ impl ProjectController {
                     self.apply_task_event(*event)
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
+            ProjectTaskEvent::LifecycleCompleted {
+                sequence,
+                event,
+                core_receipt,
+                host_outcome,
+                original_intent,
+                original_request,
+            } => {
                 if self.lifecycle.active != Some(sequence) {
+                    // Retain late facts without installing an old Session or
+                    // disturbing the currently active lifecycle flight.
+                    let returned = match &*event {
+                        ProjectTaskEvent::ProjectOpened { session, .. } => Some((
+                            lifecycle::returned_session_record(session, &original_intent),
+                            self.session.as_ref().is_some_and(|current| {
+                                ProjectSessionHandle::ptr_eq(current, session)
+                            }),
+                        )),
+                        _ => None,
+                    };
+                    let host_outcome = host_outcome.or_else(|| {
+                        (core_receipt.is_none() && returned.is_some()).then(||
+                            crate::automation::lifecycle_protocol::HostLifecycleOutcome::ActivationFailed {
+                                error:serde_json::json!({"kind":"stale_source","message":"late original session result not installed by this retired sequence"})
+                            })
+                    });
+                    let completion = lifecycle::ProjectLifecycleCompletion {
+                        sequence,
+                        project: self.current_project_id(),
+                        generation: self.session_binding_generation,
+                        error: Some(ProjectControllerErrorCode::StaleSource),
+                        status: "原生命周期结果已退役，未替换当前会话".into(),
+                        original_intent: Some(original_intent),
+                        original_request,
+                        core_receipt,
+                        host_outcome,
+                        returned_session_record: returned
+                            .as_ref()
+                            .map(|(record, _)| record.clone()),
+                        target_installed: returned.map(|(_, installed)| installed),
+                    };
+                    self.lifecycle.retain(completion);
                     return controller_error(
                         ProjectControllerErrorCode::Internal,
                         "项目生命周期回执已退役，未替换当前会话",
                     );
+                }
+                self.lifecycle.core_receipt = core_receipt;
+                self.lifecycle.host_outcome = host_outcome;
+                self.lifecycle.activation_started =
+                    matches!(&*event, ProjectTaskEvent::ProjectOpened { .. });
+                if let ProjectTaskEvent::ProjectOpened { session, .. } = &*event {
+                    self.lifecycle
+                        .observe_returned_session(session, &original_intent);
                 }
                 #[cfg(feature = "memory-authoring-test")]
                 let result = self.apply_authoring_task_event(*event);
@@ -4891,7 +4952,6 @@ impl ProjectController {
                 (message, ProjectControllerErrorCode::Internal)
             }
         };
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(sequence) = self.lifecycle.active {
             self.complete_automation_lifecycle(sequence, Some(error_code), message.clone());
         }
@@ -5038,7 +5098,13 @@ impl ProjectController {
         #[cfg(feature = "memory-authoring-test")]
         let recovery_project = self.current_project_id();
         #[cfg(feature = "memory-authoring-test")]
-        if let Some(error) = self.session_recovery.tick(recovery_project) {
+        let recovery_publication_pending =
+            self.session_save_pending() || self.external_command_pending;
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(error) = self
+            .session_recovery
+            .tick_with_publication(recovery_project, recovery_publication_pending)
+        {
             self.browser_state_warnings.push_back(controller_error(
                 ProjectControllerErrorCode::Internal,
                 format!("恢复日志同步失败：{error}"),
@@ -5222,7 +5288,7 @@ impl ProjectController {
                 Ok(provider) => {
                     let provider = web_provider_handle(provider);
                     if let Err(error) =
-                        crate::session_api::configure_product_migration_provider(provider.as_ref())
+                        crate::session_api::configure_product_provider(provider.as_ref())
                     {
                         return ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error));
                     }

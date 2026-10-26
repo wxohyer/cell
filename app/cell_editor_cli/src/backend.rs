@@ -171,6 +171,14 @@ pub trait Transport {
             "this transport has no trusted standalone create adapter",
         ))
     }
+    fn local_create_with_profile(&mut self, name: String, profile: Option<String>) -> Reply {
+        match profile {
+            None => self.local_create(name),
+            Some(_) => Err(BridgeError::unsupported(
+                "this transport has no explicit creation-profile lifecycle adapter",
+            )),
+        }
+    }
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply;
     fn wait_operation(&mut self, instance: &Instance, operation: &str, timeout_ms: u64) -> Reply;
 }
@@ -210,5 +218,46 @@ impl Transport for NativeTransport {
 
     fn wait_operation(&mut self, instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
         automation::mcp::wait_operation(instance, operation, timeout_ms)
+    }
+}
+
+#[cfg(test)]
+mod creation_profile_tests {
+    use super::*;
+    #[derive(Default)]
+    struct EmptyCreateOnly(usize);
+    impl Transport for EmptyCreateOnly {
+        fn instances(&mut self) -> Result<Vec<Instance>, BridgeError> {
+            unreachable!()
+        }
+        fn select_instance(&mut self, _: Option<&str>) -> Result<Instance, BridgeError> {
+            unreachable!()
+        }
+        fn request(&mut self, _: &Instance, _: ReadRequest) -> Reply {
+            unreachable!()
+        }
+        fn wait_operation(&mut self, _: &Instance, _: &str, _: u64) -> Reply {
+            unreachable!()
+        }
+        fn local_create(&mut self, name: String) -> Reply {
+            self.0 += 1;
+            Ok(serde_json::json!({"name":name}))
+        }
+    }
+    #[test]
+    fn explicit_profile_cannot_silently_fall_back_to_empty_create() {
+        let mut transport = EmptyCreateOnly::default();
+        let error = transport
+            .local_create_with_profile("Pair".into(), Some("registered.v1".into()))
+            .unwrap_err();
+        assert_eq!(error.code, "unsupported");
+        assert_eq!(transport.0, 0);
+        assert_eq!(
+            transport
+                .local_create_with_profile("Empty".into(), None)
+                .unwrap()["name"],
+            "Empty"
+        );
+        assert_eq!(transport.0, 1);
     }
 }

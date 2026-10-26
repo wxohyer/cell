@@ -48,22 +48,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         {
             return Ok(Default::default());
         }
-        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-            &self.storage,
-        ));
-        let head = publisher
-            .head()
-            .await
-            .map_err(|error| persistence_error(error.into()))?;
-        if head
-            .as_ref()
-            .is_none_or(|head| head.generation != self.revision.value())
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RevisionConflict,
-                "Head changed before domain relation validation",
-            ));
-        }
+        let authority = self.read_authority_receipt().await.map_err(|e| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, e.to_string())
+        })?;
         let evidence = crate::domain_relations::validate_candidate(
             &self.storage,
             candidate,
@@ -90,15 +77,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             })
             .collect();
         crate::domain_relations::verify_stored_objects(&self.storage, &existing, context).await?;
-        if publisher
-            .head()
-            .await
-            .map_err(|error| persistence_error(error.into()))?
-            != head
-        {
+        let after = self.read_authority_receipt().await.map_err(|e| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, e.to_string())
+        })?;
+        if !authority.same_source(&after) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
-                "Head changed during domain relation validation",
+                "source changed during domain relation validation",
             ));
         }
         Ok(evidence)

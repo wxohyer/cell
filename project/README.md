@@ -1,5 +1,12 @@
 # cell_project
 
+P3-R1a 的[受限引用项目与WAL预留](docs/reference-wal-reservations.md)接入正式
+ProjectSession路径：接受前完整typed-ref及驻留预留，原worker精确WAL记账，原ordinal
+前缀ACK、固定目标public flush和coverage checkpoint。限定Blueprint scalar-pair的
+Native/真实Chrome功能链、实际GUI与新进程冷开已验；normal-project、R1b全面投影延后、
+R2 canonical/Saved anchor及UI行优化仍待后续。下列较早codec/内存阶段说明保留其当时
+边界，不能替代本片证据。新策略以[ADR-0036](../docs/adr/0036-canonical-author-documents-and-staged-persistence.md)为准。
+
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
 P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只读 lease、增量 delta 能力门与
@@ -10,6 +17,31 @@ P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只�
 P3.0a 的 [历史对象与单帧 WAL codec](docs/history-objects-codec.md) 提供严格、受预算的
 纯对象合同和 exact-byte 身份校验。该模块尚未接入生产历史／保存／恢复，也未开放新的
 history/WAL capability；codec 测试不代表项目已具备 P3 运行支持。
+
+P3.0b-1a 的[历史 payload codec](docs/history-payloads-codec.md)增加独立的 entry origin、
+binary sequence node/root 与双向授权需求载荷，以及受共享预算约束的冷路径结构校验。
+该纯包仍未接入生产 Session／WAL／迁移；结构校验不代表完整 effect 闭包、当前授权或作者根准入。
+
+P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、review
+和 save-tail 的 O(1) 根捕获，保留显式的旧 seed 编码与 Preserve rebase 成本。App 对已接受
+Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability
+和正式恢复 wire 不因此变化，实际运行门按阶段记录单列。
+
+P3.1b 的[保存选择与可逆历史内存内核](docs/normalized-history-memory.md)已完成限定范围的
+源码审查与 Native／真实 Chrome 同组八项验证，保留原 command binding，区分 owner 保存
+选择与全局发布事实；当前尚未接入生产 Session。
+
+P3.2a 的[Sequence WAL 连续前缀读取](docs/history-sequence-wal.md)已通过独立源审及
+Native／真实 Chrome 同组十四项验证，复用 CELLWAL2 封装；返回的 prefix facts 不表示
+作者恢复、checkpoint 耐久或安装准入，当前未接生产 writer。
+
+[恢复记录对象传输](docs/recovery-record-object-transport.md)已通过独立源审和真实 Native
+文件／Chrome IDB 同组十项验证，完成 publication CAS 写入／去重／限额读回；它只保留
+现有 recovery 投影与正文精确字节，不自动安装作者状态，也未接生产 WAL。
+
+[历史条目生产来源](docs/entry-producer-origin.md)已接入真实 ProjectSession 的新条目接受、
+move 和 SaveFlight 路径，通过 Native 十项及真实 Chrome 同组九项验证，保留原 creator
+关联；它仍不是持久 origin、hash seal 或接受凭据。
 
 `cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /

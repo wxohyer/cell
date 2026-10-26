@@ -17,32 +17,6 @@
       ]
     },
     {
-      "schema_id": "cell-project",
-      "schema_version": 1,
-      "owner": "db/src/project_layout.rs",
-      "type": "ProjectManifest",
-      "version_field": "format_version",
-      "identity_field": "format",
-      "identity_mode": "wire_field",
-      "version_constant": "PROJECT_FORMAT_VERSION",
-      "constant_source": "db/src/project_layout.rs",
-      "identity_constant": "PROJECT_FORMAT",
-      "codec_sources": [
-        "db/src/project_layout.rs"
-      ],
-      "supported_versions": [
-        1,
-        2
-      ],
-      "default_write_version": 1,
-      "capability_sets": {
-        "1": null,
-        "2": [
-          "cell.project.ui-author-delta.v1"
-        ]
-      }
-    },
-    {
       "schema_id": "cell.resource_catalog",
       "schema_version": 1,
       "owner": "db/src/resource.rs",
@@ -1892,10 +1866,863 @@
       ],
       "status": "codec_only_unwired",
       "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+    },
+    {
+      "schema_id": "cell.project.history.entry_with_origin",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/origin.rs",
+      "type": "EntryWithOriginV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "entry_with_origin",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "EntryWithOrigin",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/origin.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/origin.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.sequence_node",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "HistorySequenceNodeV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "history_sequence_node",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "HistorySequenceNode",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/sequence.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/sequence.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.sequence_root",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "HistorySequenceRootV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "history_sequence_root",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "HistorySequenceRoot",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/sequence.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/sequence.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.authorization_requirements",
+      "schema_version": 1,
+      "owner": "project/src/history_payloads/auth.rs",
+      "type": "AuthorizationRequirementsPayloadV1",
+      "version_field": "header.schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "authorization_requirements",
+      "explicit_header_binding": {
+        "mode": "explicit_trait",
+        "field": "header",
+        "type": "PayloadHeaderV1",
+        "header_source": "project/src/history_payloads.rs",
+        "version_field": "schema_version",
+        "role_field": "role",
+        "role_type": "PayloadRoleV1",
+        "role_source": "project/src/history_payloads.rs",
+        "role_variant": "AuthorizationRequirements",
+        "trait": "PayloadObjectV1",
+        "trait_source": "project/src/history_payloads.rs",
+        "impl_source": "project/src/history_payloads/auth.rs",
+        "validate_method": "validate_local"
+      },
+      "version_constant": "PAYLOAD_SCHEMA_VERSION",
+      "constant_source": "project/src/history_payloads.rs",
+      "codec_sources": [
+        "project/src/history_payloads.rs",
+        "project/src/history_payloads/bounded.rs",
+        "project/src/history_payloads/auth.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
+    },
+    {
+      "schema_id": "cell.project.history.sequence-wal-frame",
+      "schema_version": 1,
+      "owner": "project/src/history_sequence_wal.rs",
+      "type": "SequenceWalPayloadV1",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "sequence_wal_frame",
+      "version_constant": "SEQUENCE_WAL_SCHEMA_VERSION",
+      "constant_source": "project/src/history_sequence_wal.rs",
+      "codec_sources": [
+        "project/src/history_sequence_wal.rs"
+      ],
+      "status": "codec_only_unwired",
+      "decode_policy": "P3.2a byte-only CELLWAL2 prefix reader. Mandatory direct role/schema_version/project/profile; one-role sequence_wal_frame and sequence_refs_v1. Strict new/old decoder separation; original payload digest/20-byte framing/CRC, bounded lexical and object-only unique-key/reference discovery before typed Vec decoding. Private conditional prefix facts, structural fences only, independent WAL/cursor coordinates; no current authorization, closure, ledger, author installation, durable checkpoint, writer, migration or capability support."
+    },
+    {
+      "schema_id": "cell.project.history.recovery_record_manifest",
+      "schema_version": 1,
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "RecoveryRecordTransportManifestV1",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "recovery_record_manifest",
+      "version_constant": "MANIFEST_VERSION",
+      "constant_source": "project/src/recovery_record_transport.rs",
+      "codec_sources": [
+        "project/src/recovery_record_transport.rs",
+        "project/src/recovery_record_transport/codec.rs",
+        "project/src/recovery_record_transport/io.rs"
+      ],
+      "status": "transport_only_unwired",
+      "decode_policy": "Opaque formal RecoveryHistoryRecord projection transport only, canonical_recovery_projection_v1 profile. Mandatory role/schema_version/project/profile; independent small-manifest and larger-data budgets; exact original logical SHA/length before bounded lexical/object/occurrence preflight, typed decode and bounded canonical serialization comparison. Raw body bytes are opaque and exact in private publication CAS. No current canonical/domain/typed-state/auth/closure/history-ledger/author-install or active WAL/capability/migration proof."
+    },
+    {
+      "schema_id": "cell.project.history.recovery_record_data",
+      "schema_version": 1,
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "RecoveryRecordDataObjectV1",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "wire_role": "recovery_record_data",
+      "version_constant": "DATA_VERSION",
+      "constant_source": "project/src/recovery_record_transport.rs",
+      "codec_sources": [
+        "project/src/recovery_record_transport.rs",
+        "project/src/recovery_record_transport/codec.rs",
+        "project/src/recovery_record_transport/io.rs"
+      ],
+      "status": "transport_only_unwired",
+      "decode_policy": "Opaque formal RecoveryHistoryRecord projection transport only, canonical_recovery_projection_v1 profile. Mandatory role/schema_version/project/profile; independent small-manifest and larger-data budgets; exact original logical SHA/length before bounded lexical/object/occurrence preflight, typed decode and bounded canonical serialization comparison. Raw body bytes are opaque and exact in private publication CAS. No current canonical/domain/typed-state/auth/closure/history-ledger/author-install or active WAL/capability/migration proof."
+    },
+    {
+      "schema_id": "cell.project.reference.catalog",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "catalog",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Catalog",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.settings",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "settings",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Settings",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.published_commit",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "published_commit",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "PublishedCommit",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.image",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "image",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Image",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.index_node",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "index_node",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "IndexNode",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.author_owner",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "author_owner",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "AuthorOwner",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.saved_owner",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "saved_owner",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "SavedOwner",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.history_entry",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "history_entry",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "HistoryEntry",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.effect",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "effect",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Effect",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.delta",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "delta",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Delta",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.diff",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "diff",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Diff",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.request",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "request",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Request",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.history_node",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "history_node",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "HistoryNode",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.history_root",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "history_root",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "HistoryRoot",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.terminal_result",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "terminal_result",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "TerminalResult",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.state_root",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "state_root",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "StateRoot",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.wal_frame",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "wal_frame",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "WalFrame",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.checkpoint",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "checkpoint",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Checkpoint",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.publication_plan",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "publication_plan",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "PublicationPlan",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "schema_id": "cell-project-refs",
+      "schema_version": 1,
+      "owner": "db/src/project_layout.rs",
+      "type": "ProjectBootstrap",
+      "version_field": "version",
+      "identity_field": "format",
+      "version_constant": "PROJECT_FORMAT_VERSION",
+      "constant_source": "db/src/project_layout.rs",
+      "related_types": [
+        {
+          "owner": "project/src/reference_format/schema.rs",
+          "type": "Head",
+          "identity_type": "String"
+        }
+      ],
+      "codec_sources": [
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "status": "reference_format_work_in_progress"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
   "non_envelope_version_types": [
+    {
+      "owner": "project/src/history_payloads.rs",
+      "type": "PayloadObjectRefV1",
+      "reason": "Nested role/schema/project/original SHA/length declaration, not a standalone payload codec or validated resolver authority."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "type": "DeclaredHistoryAccountingV1",
+      "version_fields": [
+        "policy_version"
+      ],
+      "reason": "Nested untrusted accounting declaration; policy_version/local arithmetic does not prove a full ledger, quota credit or admitted live-baseline deduction."
+    },
     {
       "owner": "blueprint/src/program.rs",
       "type": "HostOperationSpec",
@@ -2038,6 +2865,38 @@
         "validator_version",
         "policy_version"
       ]
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "TransportDataRefV1",
+      "reason": "Nested private-publication namespace/role/schema/project/profile/kind/logical hash/length reference declaration; fetched data still verifies exact bytes and expected binding. Not a standalone data envelope or semantic admission credential."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "type": "TransportBytesRefV1",
+      "version_fields": [
+        "reference_version"
+      ],
+      "reason": "Embedded opaque raw-body reference version, publication_cas namespace/logical hash/length only. No canonical author schema, owner permission or typed-state identity proof; manifest/profile owns its interpretation."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "ObjectRef",
+      "reason": "Typed/raw reference declaration, not standalone Envelope; expected role/version/project/length checked by ObjectRef.check."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "CodecIdentity",
+      "version_fields": [
+        "canonical_version",
+        "delta_version"
+      ],
+      "reason": "Domain codec axes in Image/Effect payload, not generic Envelope header."
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "type": "ProjectManifest",
+      "reason": "Metadata-shaped model used by current reference-session API projections and residual managed/import/migration parsing code. It is not the sole reference project.json file writer (ProjectBootstrap); this review does not claim all residual readers are removed or that legacy project import is supported. No fake retired schema identity is introduced."
     }
   ],
   "codec_entrypoint_audit": [
@@ -2045,11 +2904,6 @@
       "owner": "app/cell_editor/src/debug_breakpoints.rs",
       "format": "cell.blueprint_breakpoints",
       "policy": "bounded_decode_then_validate_identity_version_project_and_records; project_user_state_only_not_author_state"
-    },
-    {
-      "owner": "db/src/project_layout.rs",
-      "format": "cell-project",
-      "policy": "fixed_role_decode_and_validate"
     },
     {
       "owner": "db/src/resource.rs",
@@ -2686,6 +3540,141 @@
       "owner": "project/src/history_objects.rs",
       "format": "cell.project.history.wal_frame",
       "policy": "P3.0a unwired pure HistoryObject encode/decode; actual fixed role is header.role, registry schema_id is logical only. Shared ObjectHeader, exact role macro binding, independently checked role/version/project and exact logical byte identity. Referenced forward/reverse effect, Diff, authorization, catalog/session/settings/result-index roles are declarations, not implemented payload codecs/resolvers. Independent Native and Chrome nine-case suite is separate from declaration check."
+    },
+    {
+      "owner": "project/src/history_payloads/origin.rs",
+      "format": "cell.project.history.entry_with_origin",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "format": "cell.project.history.sequence_node",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/sequence.rs",
+      "format": "cell.project.history.sequence_root",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_payloads/auth.rs",
+      "format": "cell.project.history.authorization_requirements",
+      "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
+    },
+    {
+      "owner": "project/src/history_sequence_wal.rs",
+      "format": "cell.project.history.sequence-wal-frame",
+      "policy": "P3.2a pure exact frame decoder and borrowed-byte prefix scanner share one budgeted decode_complete path. Actual free Serde call is decode_complete/from_slice. shape::preflight uses the associated serde_json::Deserializer::from_slice stream with a duplicate-key/object-only/ref-count visitor; this is not an extra free function call. Shared history_payloads lexical bridge preserves its old scanner and limits. CRC/hash/lexical/preflight/typed passes reserve deterministic work before execution; no unchecked proof or author admission from typed DTOs."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "format": "cell.project.history.recovery_record_manifest",
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
+    },
+    {
+      "owner": "project/src/recovery_record_transport.rs",
+      "format": "cell.project.history.recovery_record_data",
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.catalog",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.settings",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.published_commit",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.image",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.index_node",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.author_owner",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.saved_owner",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.history_entry",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.effect",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.delta",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.diff",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.request",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.history_node",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.history_root",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.terminal_result",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.state_root",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.wal_frame",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.checkpoint",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.publication_plan",
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "format": "cell-project-refs",
+      "purpose": "New sole project bootstrap/Head owner; independent typed role envelope v1, original-byte identity/source checked. Implementation WIP, no Save/fault readiness implied."
     }
   ],
   "serialization_boundary_audit": [
@@ -3408,21 +4397,22 @@
     {
       "owner": "db/src/project_layout.rs",
       "function": "materialize",
-      "serde_call": "serde_json::to_vec_pretty",
+      "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "review": "Actual sole ProjectBootstrap write/read under reference baseline; metadata projection and obsolete cell-project family are not file authority.",
       "families": [
-        "cell-project"
-      ]
+        "cell-project-refs"
+      ],
+      "purpose": "Actual new sole ProjectBootstrap serialization, not the metadata projection."
     },
     {
       "owner": "db/src/project_layout.rs",
       "function": "open_with_manifest_reader",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "review": "Actual sole ProjectBootstrap write/read under reference baseline; metadata projection and obsolete cell-project family are not file authority.",
       "families": [
-        "cell-project"
+        "cell-project-refs"
       ]
     },
     {
@@ -4493,19 +5483,21 @@
     },
     {
       "owner": "project/src/history.rs",
-      "function": "authoritative_receipt",
+      "function": "legacy_authoritative_receipt",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "nested_dto_or_third_party",
-      "families": []
+      "families": [],
+      "purpose": "Historical/legacy helper only; reference sessions use actual new authority witness and reject legacy reset path."
     },
     {
       "owner": "project/src/history.rs",
-      "function": "authoritative_receipt",
+      "function": "legacy_authoritative_receipt",
       "serde_call": "serde_json::to_vec",
       "count": 1,
       "review": "nested_dto_or_third_party",
-      "families": []
+      "families": [],
+      "purpose": "Historical/legacy helper only; reference sessions use actual new authority witness and reject legacy reset path."
     },
     {
       "owner": "project/src/history.rs",
@@ -4829,22 +5821,6 @@
       ]
     },
     {
-      "owner": "project/src/resource_read.rs",
-      "function": "verify_head",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "project/src/resource_read.rs",
-      "function": "verify_head",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
       "owner": "project/src/retention.rs",
       "function": "project_retention_report",
       "serde_call": "serde_json::from_slice",
@@ -5028,33 +6004,14 @@
     },
     {
       "owner": "project/src/web_session.rs",
-      "function": "create",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.web_project_index"
-      ]
-    },
-    {
-      "owner": "project/src/web_session.rs",
-      "function": "open",
+      "function": "open_with_domains",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "review": "Actual strict ProjectBootstrap decode before domain-aware Web open; index format is not this payload.",
       "families": [
-        "cell.web_project_index"
-      ]
-    },
-    {
-      "owner": "project/src/web_session.rs",
-      "function": "open_with_lease",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.web_project_index"
-      ]
+        "cell-project-refs"
+      ],
+      "purpose": "Actual new bootstrap decode before domain-aware open; exact format/version/source checks."
     },
     {
       "owner": "project/src/web_session.rs",
@@ -6044,8 +7001,8 @@
       "owner": "app/cell_editor/src/headless.rs",
       "function": "open",
       "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "nested_dto_error_code; maps only ProjectStoreErrorCode to its stable serialized code in BridgeError after the formal writable Provider open; no Store, Catalog, recovery material or permission data is serialized",
+      "count": 2,
+      "review": "Exact stable error-code serialization for trusted pre-open domain setup and formal provider open; no author bytes/grants are serialized; additional call introduced by explicit domain-before-open rule.",
       "families": [
         "cell.automation_reply"
       ]
@@ -6520,9 +7477,8 @@
       "function": "validate_envelope_pair",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "shared Manifest/Head envelope and project identity pair validation before ordinary author open",
+      "review": "shared Manifest/Head envelope and project identity pair validation before ordinary author open Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head"
       ]
     },
@@ -6667,9 +7623,8 @@
       "function": "lookup_intent",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -6689,9 +7644,8 @@
       "function": "plan_with_domains",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -6703,9 +7657,8 @@
       "function": "query",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_format_migration_proof"
@@ -6716,9 +7669,8 @@
       "function": "execute_with_domains",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -6738,9 +7690,8 @@
       "function": "validate_recovery_with_domains",
       "serde_call": "serde_json::from_slice",
       "count": 6,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -6760,9 +7711,8 @@
       "function": "validate_session_rewrite",
       "serde_call": "serde_json::from_slice",
       "count": 4,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_format_migration_proof"
@@ -6773,9 +7723,8 @@
       "function": "validate_session_rewrite",
       "serde_call": "serde_json::from_value",
       "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_format_migration_proof"
@@ -6786,9 +7735,8 @@
       "function": "validate_session_rewrite",
       "serde_call": "serde_json::to_value",
       "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
+      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_format_migration_proof"
@@ -7039,9 +7987,8 @@
       "function": "terminal_result",
       "serde_call": "serde_json::from_slice",
       "count": 3,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -7053,9 +8000,8 @@
       "function": "decode_migration_journal",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -7067,9 +8013,8 @@
       "function": "confirm_result",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan",
+      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
       "families": [
-        "cell-project",
         "cell.project_head",
         "cell.project_ui_author_delta_migration_journal",
         "cell.project_ui_author_delta_migration_terminal",
@@ -7193,6 +8138,112 @@
       "families": [
         "cell.project.history.wal_frame"
       ]
+    },
+    {
+      "owner": "project/src/history_payloads.rs",
+      "function": "encode_payload",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Associated streaming Deserializer preflight and compile_fail rustdoc are not free calls.",
+      "families": [
+        "cell.project.history.entry_with_origin",
+        "cell.project.history.sequence_node",
+        "cell.project.history.sequence_root",
+        "cell.project.history.authorization_requirements"
+      ]
+    },
+    {
+      "owner": "project/src/history_payloads.rs",
+      "function": "decode_preflighted",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Associated streaming Deserializer preflight and compile_fail rustdoc are not free calls.",
+      "families": [
+        "cell.project.history.entry_with_origin",
+        "cell.project.history.sequence_node",
+        "cell.project.history.sequence_root",
+        "cell.project.history.authorization_requirements"
+      ]
+    },
+    {
+      "owner": "project/src/history_sequence_wal.rs",
+      "function": "decode_complete",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "purpose": "Strict SequenceWalPayloadV1 only after frame extent/CRC/shared bounded lexical and unique-key/object-only/aggregate reference preflight. Exact API/scanner share this one typed decode; conditional facts, no author restoration or storage writes."
+    },
+    {
+      "owner": "project/src/recovery_record_transport/codec.rs",
+      "function": "json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "purpose": "One shared bounded JSON encoder path used by finite/size audit followed by bounded count, output writer or canonical compare; not an unbounded to_vec. Transport manifest/data only."
+    },
+    {
+      "owner": "project/src/recovery_record_transport/codec.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "purpose": "Typed transport decode after actual Publisher logical identity, validated role budget, shared lexical and streaming duplicate/index/occurrence preflight. Canonical re-encoding only rejects unsupported representations; no author install."
+    },
+    {
+      "owner": "project/src/reference_format/codec.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_writer",
+      "count": 2,
+      "purpose": "Actual free Serde call only; declaration binding is not behavior/admission proof."
+    },
+    {
+      "owner": "project/src/reference_format/codec.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "purpose": "Actual free Serde call only; declaration binding is not behavior/admission proof."
+    },
+    {
+      "owner": "project/src/reference_format/codec.rs",
+      "function": "decode",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "purpose": "Actual free Serde call only; declaration binding is not behavior/admission proof."
+    },
+    {
+      "owner": "app/cell_editor/src/ui/browser_lifecycle.rs",
+      "function": "publish",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "purpose": "Two bounded serializations of actual lifecycle reply and observation-error diagnostic; queue/ticket/phase/grant contracts are Host owned.",
+      "families": [],
+      "review": "nested_dto_or_third_party; bounded Host lifecycle transport values, not standalone automation RequestEnvelope/ResponseEnvelope codecs. Actual reply/observation/input purpose stated separately; no new author format or grant."
+    },
+    {
+      "owner": "app/cell_editor/src/ui/browser_lifecycle.rs",
+      "function": "advance",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "purpose": "Bounded parse of exact typed browser lifecycle request text before the shared App author/generation/Run gate; no raw seed/Principal/Adapter input.",
+      "families": [],
+      "review": "nested_dto_or_third_party; bounded Host lifecycle transport values, not standalone automation RequestEnvelope/ResponseEnvelope codecs. Actual reply/observation/input purpose stated separately; no new author format or grant."
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "function": "open_with_manifest_reader",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "purpose": "Exact observed production boundary after reference-format/typed Host integration; data validation/permissions remain owning runtime contract, no broad directory exclusion.",
+      "families": [
+        "cell-project-refs"
+      ],
+      "review": "Exact canonical bootstrap byte comparison after decoding identity; not rich metadata serialization."
+    },
+    {
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "function": "closed_creation_error",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Serialize the typed ProjectCreationRecoveryContext into a lifecycle error-context value; retained staging/reconciliation context only, not a new document envelope or author grant. Actual error wrapper and transport policy remain Host-owned."
     }
   ]
 }

@@ -284,7 +284,7 @@ pub(crate) struct PendingRecoveryFrame {
     )>,
     operations: Vec<ProjectResourceOperation>,
     history: Option<RecoveryHistoryEffect>,
-    history_seed: Option<(Vec<crate::ProjectChangeSet>, Vec<crate::ProjectChangeSet>)>,
+    history_seed: Option<db::OperationHistory<crate::ProjectChangeSet>>,
 }
 
 /// Cheap immutable capture taken while the ProjectSession lock is held.
@@ -430,7 +430,7 @@ impl PendingRecoveryFrame {
     }
     pub(crate) fn with_history_seed(
         mut self,
-        seed: Option<(Vec<crate::ProjectChangeSet>, Vec<crate::ProjectChangeSet>)>,
+        seed: Option<db::OperationHistory<crate::ProjectChangeSet>>,
     ) -> Self {
         self.history_seed = seed;
         self
@@ -541,22 +541,24 @@ impl PendingRecoveryFrame {
                 .collect::<Result<_, _>>()?,
             operations: self.operations.clone(),
             history: self.history.clone(),
-            history_seed: self.history_seed.as_ref().map(|(undo, redo)| {
+            // Explicit legacy wire boundary: capture is O(1), this existing seed
+            // still materializes every retained entry during flush.
+            history_seed: self.history_seed.as_ref().map(|history| {
                 let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
                     crate::diagnostics::ProjectPerformanceStage::HistorySeedEncode,
                     Some(self.command_id),
                 );
                 span.set_work(crate::diagnostics::ProjectPerformanceWork {
-                    items: (undo.len() + redo.len()) as u64,
+                    items: (history.undo_len() + history.redo_len()) as u64,
                     ..Default::default()
                 });
                 RecoveryHistorySeed {
-                    undo: undo
-                        .iter()
+                    undo: history
+                        .iter_undo()
                         .map(crate::ProjectChangeSet::recovery_record)
                         .collect(),
-                    redo: redo
-                        .iter()
+                    redo: history
+                        .iter_redo()
                         .map(crate::ProjectChangeSet::recovery_record)
                         .collect(),
                 }
@@ -775,6 +777,8 @@ pub struct RecoveryCandidate {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RecoveryLogError {
+    #[error("reference recovery: {0}")]
+    Reference(crate::ProjectCommandError),
     #[error("recovery frame exceeds budget")]
     Budget,
     #[error("recovery precondition differs from current author state")]
@@ -1166,4 +1170,59 @@ pub(crate) async fn preflight<S: AsyncStorage>(storage: &S) -> Result<(), Recove
         }
     }
     Ok(())
+}
+
+/// Production dispatch keeps the new reference protocol separate from the
+/// retained legacy codec fixtures; no new-format Session writes a legacy log.
+#[cfg(feature = "memory-first-authoring")]
+#[derive(Clone, Debug)]
+pub(crate) enum SessionRecoverySnapshot {
+    Reference(crate::reference_format::FrozenFlush),
+    Legacy(RecoveryBatchSnapshot),
+}
+/// One public flush request's fixed owning prefix. WAL ordinal is independent
+/// of author cursor: an accepted no-op must also be durably acknowledged.
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) struct RecoveryFlushTarget {
+    pub(crate) binding: std::sync::Weak<()>,
+    pub(crate) cursor: crate::ProjectEditCursor,
+    pub(crate) reference: Option<(ProjectId, ProjectEditSessionId, u64)>,
+}
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) enum SessionPreparedRecovery {
+    Reference(crate::reference_format::PreparedFlush),
+    Legacy(PreparedRecoveryBatch),
+}
+#[cfg(feature = "memory-first-authoring")]
+impl From<PreparedRecoveryBatch> for SessionPreparedRecovery {
+    fn from(value: PreparedRecoveryBatch) -> Self {
+        Self::Legacy(value)
+    }
+}
+#[cfg(feature = "memory-first-authoring")]
+impl SessionRecoverySnapshot {
+    pub(crate) fn prepare(self) -> Result<SessionPreparedRecovery, RecoveryLogError> {
+        match self {
+            Self::Reference(snapshot) => snapshot
+                .prepare()
+                .map(SessionPreparedRecovery::Reference)
+                .map_err(RecoveryLogError::Reference),
+            Self::Legacy(snapshot) => snapshot.prepare().map(SessionPreparedRecovery::Legacy),
+        }
+    }
+}
+#[cfg(feature = "memory-first-authoring")]
+impl SessionPreparedRecovery {
+    pub(crate) async fn persist<S: AsyncStorage>(
+        &self,
+        storage: &S,
+    ) -> Result<(), RecoveryLogError> {
+        match self {
+            Self::Reference(batch) => batch
+                .persist(storage)
+                .await
+                .map_err(RecoveryLogError::Reference),
+            Self::Legacy(batch) => batch.persist(storage).await,
+        }
+    }
 }

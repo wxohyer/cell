@@ -1,0 +1,139 @@
+//! The sole reference-state project format. Persistent declarations are not
+//! semantic proof: the owning Session validates domain endpoints before install.
+mod codec;
+mod control_reservation;
+pub(crate) use control_reservation::ControlReservation;
+mod creation;
+pub(crate) use creation::{CreationRegistry, RegisteredTemplate, populate as populate_template};
+mod flush;
+mod history;
+mod history_ledger;
+pub(crate) use flush::{FrozenFlush, PreparedFlush, notify_lane, read_mixed};
+pub(crate) use history_ledger::HistoryLedger;
+mod index;
+mod load;
+mod publication;
+mod quota_set;
+pub(crate) use quota_set::QuotaSet;
+mod result_budget;
+#[cfg(test)]
+mod result_budget_tests;
+mod retained_reservation;
+mod runtime;
+mod wal_budget;
+mod wal_projection;
+mod wal_reservation;
+pub(crate) use load::open as load;
+pub(crate) use result_budget::admit as admit_result_details;
+pub(crate) use wal_budget::admit as admit_wal_refs;
+pub(crate) use wal_projection::{ProjectionStep, WalProjectionJob};
+pub(crate) use wal_reservation::{PendingReservations, WalReservation};
+mod save_replay;
+mod save_witness;
+pub(crate) use save_replay::{
+    SaveReplayKind, interpret_effect as interpret_save_effect, step as replay_save_step,
+};
+mod schema;
+
+pub(crate) use codec::{Budget, ObjectBatch, VisitPhase, decode, encode};
+pub(crate) use flush::Lane as PublicationLane;
+pub(crate) use history::{HistoryProjection, StoredEntry};
+pub(crate) use index::Index;
+pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
+pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
+pub(crate) use runtime::{PreparedEvent, Runtime, adapter, descriptor};
+pub(crate) use schema::*;
+
+use crate::{ProjectCommandError, ProjectErrorCode};
+type Result<T> = std::result::Result<T, ProjectCommandError>;
+pub(crate) fn invalid(text: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, text)
+}
+pub(crate) fn budget(text: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, text)
+}
+pub(crate) fn io(error: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+}
+pub(crate) fn require(ok: bool, text: &str) -> Result<()> {
+    if ok { Ok(()) } else { Err(invalid(text)) }
+}
+
+pub(crate) fn descriptor_matches(actual: &CodecIdentity, expected: &CodecIdentity) -> Result<()> {
+    require(actual == expected, "registered persistent codec mismatch")
+}
+
+/// Domain-separated logical IDs bind original input and an actual source image.
+/// They never prove payload/authorization; the resolver still validates both.
+pub(crate) fn author_binding(
+    request: &crate::ProjectSessionEditRequest,
+    b: &mut Budget,
+) -> Result<db::BlobId> {
+    let bytes = encode(
+        &RequestDataBorrowed::Author { value: request },
+        Role::Request.cap(),
+        b,
+    )?;
+    b.work(bytes.len() as u64)?;
+    Ok(db::BlobId::for_bytes(&bytes))
+}
+pub(crate) fn derive_image(
+    project: db::ProjectId,
+    request: &crate::ProjectCommandRequest,
+    binding: db::BlobId,
+    owner: db::AssetId,
+    before: ImageId,
+) -> ImageId {
+    cell_id::NamespacedIdGenerator::new(project.into_raw()).derive(format!(
+        "reference-image/1/{}/{}/{}/{}",
+        request.command_id, binding, owner, before
+    ))
+}
+pub(crate) fn derive_change(
+    project: db::ProjectId,
+    request: &crate::ProjectCommandRequest,
+    binding: db::BlobId,
+    owner: db::AssetId,
+    before: ImageId,
+) -> db::ChangeSetId {
+    cell_id::NamespacedIdGenerator::new(project.into_raw()).derive(format!(
+        "reference-change/1/{}/{}/{}/{}",
+        request.command_id, binding, owner, before
+    ))
+}
+
+pub(crate) fn save_binding(
+    request: &crate::ProjectCommandRequest,
+    expected: crate::ProjectEditCursor,
+    history: SavePolicy,
+    b: &mut Budget,
+) -> Result<db::BlobId> {
+    let bytes = encode(
+        &RequestDataBorrowed::Save {
+            value: request,
+            expected,
+            history,
+        },
+        Role::Request.cap(),
+        b,
+    )?;
+    b.work(bytes.len() as u64)?;
+    Ok(db::BlobId::for_bytes(&bytes))
+}
+
+/// A source-bound Save identity, distinct from the input-only result dedup key.
+pub(crate) fn frozen_save_binding(
+    input: db::BlobId,
+    source: &ObjectRef,
+    owners: &[db::AssetId],
+    b: &mut Budget,
+) -> Result<db::BlobId> {
+    source.check(source.project, Role::StateRoot)?;
+    require(
+        owners.len() <= 2 && owners.windows(2).all(|w| w[0] < w[1]),
+        "frozen Save K",
+    )?;
+    let bytes = encode(&("frozen-save/1", input, source, owners), CONTROL_BYTES, b)?;
+    b.work(bytes.len() as u64)?;
+    Ok(db::BlobId::for_bytes(&bytes))
+}

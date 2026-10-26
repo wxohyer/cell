@@ -15,7 +15,11 @@ pub struct ProjectDependencyImpact {
 }
 
 #[derive(Clone, Debug)]
-pub struct ProjectChangeSet(Arc<ProjectChangeSetData>);
+pub struct ProjectChangeSet {
+    data: Arc<ProjectChangeSetData>,
+    origin: crate::entry_origin::EntryOrigin,
+    reference_entry: Option<Arc<crate::reference_format::StoredEntry>>,
+}
 
 /// Immutable per-entry payload, shared by Session history snapshots. Only a
 /// single explicitly mutated entry takes a copy; freezing a recovery seed never
@@ -44,16 +48,120 @@ pub struct ProjectChangeSetData {
 impl std::ops::Deref for ProjectChangeSet {
     type Target = ProjectChangeSetData;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.data
     }
 }
 impl std::ops::DerefMut for ProjectChangeSet {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.data)
     }
 }
 
 impl ProjectChangeSet {
+    fn constructed(data: ProjectChangeSetData) -> Self {
+        Self {
+            data: Arc::new(data),
+            reference_entry: None,
+            origin: crate::entry_origin::EntryOrigin::Unproven(
+                crate::entry_origin::UnprovenReason::Constructed,
+            ),
+        }
+    }
+    fn recovered(data: ProjectChangeSetData) -> Self {
+        Self {
+            data: Arc::new(data),
+            reference_entry: None,
+            origin: crate::entry_origin::EntryOrigin::Unproven(
+                crate::entry_origin::UnprovenReason::RecoveryRecord,
+            ),
+        }
+    }
+    pub(crate) fn from_reference_selection(
+        id: ChangeSetId,
+        label: &str,
+        owners: Vec<AssetId>,
+        forward: Vec<ProjectChange>,
+        reverse: Vec<ProjectChange>,
+        requirements: Vec<crate::AuthorizationRequirement>,
+    ) -> Self {
+        Self::constructed(ProjectChangeSetData {
+            id,
+            label: label.into(),
+            merge_key: None,
+            affected_assets: owners.clone(),
+            dependency_impact: ProjectDependencyImpact {
+                affected_assets: owners,
+                blocking_dependents: Vec::new(),
+            },
+            operations: ChangeSet::new(id, label),
+            forward_changes: forward,
+            reverse_changes: reverse,
+            capability: "project.domain.commit".into(),
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            forward_requirements: requirements.clone(),
+            reverse_requirements: requirements,
+            external_inputs: None,
+            relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
+        })
+    }
+    pub(crate) fn reference_entry(&self) -> Option<&Arc<crate::reference_format::StoredEntry>> {
+        self.reference_entry.as_ref()
+    }
+    pub(crate) fn with_reference_entry(
+        mut self,
+        entry: crate::reference_format::StoredEntry,
+    ) -> Self {
+        self.reference_entry = Some(Arc::new(entry));
+        self
+    }
+    pub(crate) fn entry_origin(&self) -> &crate::entry_origin::EntryOrigin {
+        &self.origin
+    }
+    pub(crate) fn with_fresh_entry_producer(
+        mut self,
+        producer: Arc<crate::entry_origin::EntryProducer>,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        if self.origin
+            != crate::entry_origin::EntryOrigin::Unproven(
+                crate::entry_origin::UnprovenReason::Constructed,
+            )
+        {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "fresh producer cannot overwrite bound, merged or recovered origin",
+            ));
+        }
+        self.origin = crate::entry_origin::EntryOrigin::Single(producer);
+        Ok(self)
+    }
+    /// Sole production caller is in-process tail_change, rebuilding a record
+    /// from its exact source entry. Equal logical ID is only a sanity check,
+    /// never sufficient provenance for an ordinary legacy reader/import.
+    pub(crate) fn with_contextual_origin_from(
+        mut self,
+        source: &Self,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        if self.id != source.id
+            || self.origin
+                != crate::entry_origin::EntryOrigin::Unproven(
+                    crate::entry_origin::UnprovenReason::RecoveryRecord,
+                )
+        {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "contextual origin requires same in-process recovery source",
+            ));
+        }
+        self.origin = source.origin.clone();
+        Ok(self)
+    }
+    #[cfg(test)]
+    pub(crate) fn shares_payload_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
     /// Rebase save-only metadata while preserving the original command identity,
     /// payloads, mappings and permission requirements. No author effect is replayed.
     pub(crate) fn rebase_publication_metadata(
@@ -171,7 +279,7 @@ impl ProjectChangeSet {
             operations.push(operation);
         }
         next.operations = operations;
-        let next_data = Arc::make_mut(&mut next.0);
+        let next_data = Arc::make_mut(&mut next.data);
         for (changes, flags) in [
             (&mut next_data.forward_changes, &dirty_after),
             (&mut next_data.reverse_changes, &dirty_before),
@@ -205,6 +313,32 @@ impl ProjectChangeSet {
             }
         }
         next
+    }
+
+    /// O(1) owning capture of the formal recovery projection, not full ChangeSetData.
+    pub(crate) fn freeze_recovery_projection(
+        &self,
+    ) -> crate::recovery_record_transport::FrozenRecoveryProjectionV1 {
+        crate::recovery_record_transport::FrozenRecoveryProjectionV1::new(self.clone())
+    }
+    pub(crate) fn recovery_projection_parts(
+        &self,
+    ) -> crate::recovery_record_transport::RecoveryProjectionPartsV1<'_> {
+        crate::recovery_record_transport::RecoveryProjectionPartsV1 {
+            id: self.id,
+            label: &self.label,
+            merge_key: self.merge_key.as_deref(),
+            affected: &self.affected_assets,
+            operations: self.operations(),
+            forward: &self.forward_changes,
+            reverse: &self.reverse_changes,
+            capability: &self.capability,
+            forward_requirements: &self.forward_requirements,
+            reverse_requirements: &self.reverse_requirements,
+            staged: self.staged_objects.as_ref(),
+            new_objects: self.new_objects.as_ref(),
+            relation: &self.relation_evidence.objects,
+        }
     }
 
     pub(crate) fn recovery_record(&self) -> crate::session_recovery::RecoveryHistoryRecord {
@@ -268,7 +402,7 @@ impl ProjectChangeSet {
             objects: record.objects.clone(),
             ..Default::default()
         };
-        Self(Arc::new(ProjectChangeSetData {
+        Self::recovered(ProjectChangeSetData {
             id: record.id,
             label: record.label,
             merge_key: record.merge_key,
@@ -289,7 +423,7 @@ impl ProjectChangeSet {
             relation_evidence,
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }))
+        })
     }
     pub(crate) fn from_domain_delta(
         id: ChangeSetId,
@@ -323,7 +457,7 @@ impl ProjectChangeSet {
         let mut operations = ChangeSet::new(id, label);
         operations.push(operation);
         let capability = "project.domain.edit";
-        Self(Arc::new(ProjectChangeSetData {
+        Self::constructed(ProjectChangeSetData {
             id,
             label: label.into(),
             merge_key: None,
@@ -354,7 +488,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }))
+        })
     }
 
     /// Internal review material for an authorized, domain-proven no-op. It has
@@ -367,7 +501,7 @@ impl ProjectChangeSet {
     ) -> Self {
         let required =
             crate::AuthorizationRequirement::asset(catalog, "project.domain.edit", asset);
-        Self(Arc::new(ProjectChangeSetData {
+        Self::constructed(ProjectChangeSetData {
             id,
             label: label.into(),
             merge_key: None,
@@ -388,7 +522,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: true,
-        }))
+        })
     }
 
     pub(crate) fn is_verified_domain_noop(&self) -> bool {
@@ -460,7 +594,7 @@ impl ProjectChangeSet {
         let reverse_requirements =
             crate::authorization::requirements(catalog, operations.operations(), &capability, true);
         let affected_assets = dependency_impact.affected_assets.clone();
-        Self(Arc::new(ProjectChangeSetData {
+        Self::constructed(ProjectChangeSetData {
             id,
             label,
             merge_key,
@@ -478,7 +612,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -682,7 +816,7 @@ impl ProjectChangeSet {
             true,
         );
         let affected_assets = dependency_impact.affected_assets.clone();
-        Self(Arc::new(ProjectChangeSetData {
+        Self::constructed(ProjectChangeSetData {
             id,
             label,
             merge_key,
@@ -700,7 +834,7 @@ impl ProjectChangeSet {
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
-        }))
+        })
     }
 
     pub fn authorization_requirements(&self, reverse: bool) -> &[crate::AuthorizationRequirement] {
@@ -922,15 +1056,41 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
     type Error = ChangeSetError<ProjectResourceOperationError>;
 
     fn apply(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        if self.reference_entry.as_ref().is_some_and(|e| {
+            matches!(
+                e.effect,
+                crate::reference_format::Effect::SavedSelection { .. }
+            )
+        }) {
+            return Err(ChangeSetError::Apply {
+                error: ProjectResourceOperationError::StateMismatch(
+                    "Saved selection requires the source-bound reference interpreter".into(),
+                ),
+                rollback_error: None,
+            });
+        }
         self.operations.apply(target)
     }
 
     fn revert(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        if self.reference_entry.as_ref().is_some_and(|e| {
+            matches!(
+                e.effect,
+                crate::reference_format::Effect::SavedSelection { .. }
+            )
+        }) {
+            return Err(ChangeSetError::Revert {
+                error: ProjectResourceOperationError::StateMismatch(
+                    "Saved selection requires the source-bound reference interpreter".into(),
+                ),
+                restore_error: None,
+            });
+        }
         self.operations.revert(target)
     }
 
     fn estimated_bytes(&self) -> usize {
-        self.operations.estimated_bytes()
+        (self.operations.estimated_bytes()
             + self
                 .semantic_mapping
                 .iter()
@@ -982,7 +1142,8 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
                         + requirement.scope.to_string().len()
                         + std::mem::size_of::<crate::AuthorizationRequirement>()
                 })
-                .sum::<usize>()
+                .sum::<usize>())
+        .saturating_add(crate::entry_origin::EntryOrigin::charge())
     }
 
     fn merge_key(&self) -> Option<&str> {
@@ -999,6 +1160,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
         }
         self.forward_changes.clone_from(&newer.forward_changes);
         self.relation_evidence.clone_from(&newer.relation_evidence);
+        self.origin = crate::entry_origin::EntryOrigin::MergedUnproven;
         true
     }
 }

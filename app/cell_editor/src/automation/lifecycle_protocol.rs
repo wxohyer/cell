@@ -11,12 +11,117 @@ pub enum ProjectIntent {
         locator: cell_project::ProjectLocator,
         expected_session_generation: u64,
     },
+    CreateWithProfile {
+        name: String,
+        profile: String,
+        #[serde(deserialize_with = "strict_optional_locator")]
+        locator: Option<cell_project::ProjectLocator>,
+        expected_session_generation: u64,
+    },
     Open {
         #[serde(deserialize_with = "strict_locator")]
         locator: cell_project::ProjectLocator,
         access: cell_project::ProjectAccessMode,
         expected_session_generation: u64,
     },
+}
+/// Actual Host operation facts, distinct from Core publication outcomes and
+/// from an observer failing to look up an already accepted receipt.
+#[derive(Clone)]
+pub(crate) enum HostLifecycleOutcome {
+    AuthorGuardRejected { error: Value },
+    ProviderOpenFailed { error: Value },
+    AdmissionRejected { error: BridgeError },
+    ActivationFailed { error: Value },
+    ActivationUnknown { error: Value },
+}
+impl HostLifecycleOutcome {
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Self::AuthorGuardRejected { error } => {
+                json!({"status":"host_rejected","outcome_class":"host_completion","retry_safe":false,
+                "host_outcome":{"kind":"author_guard_rejected","phase":"author_state_guard","app_accepted":true,"host_task_dispatched":true,"core_create_dispatched":false,"provider_open_dispatched":false,"provider_session_returned":false,"error":error}})
+            }
+            Self::ProviderOpenFailed { error } => {
+                json!({"status":"open_failed","outcome_class":"host_completion","retry_safe":false,
+                "host_outcome":{"kind":"provider_open_failed","phase":"provider_open","app_accepted":true,"host_task_dispatched":true,"core_create_dispatched":false,"provider_open_dispatched":true,"provider_session_returned":false,"error":error}})
+            }
+            Self::ActivationFailed { error } => {
+                json!({"status":"activation_failed","outcome_class":"host_completion","retry_safe":false,
+                "host_outcome":{"kind":"activation_failed","phase":"session_activation","app_accepted":true,"host_task_dispatched":true,"core_create_dispatched":false,"provider_open_dispatched":true,"provider_session_returned":true,"error":error}})
+            }
+            Self::ActivationUnknown { error } => {
+                json!({"status":"unknown","outcome_class":"host_completion","retry_safe":false,
+                "host_outcome":{"kind":"activation_unknown","phase":"session_activation","app_accepted":true,"host_task_dispatched":true,"core_create_dispatched":false,"provider_open_dispatched":true,"provider_session_returned":true,"error":error}})
+            }
+            Self::AdmissionRejected { error } => {
+                json!({"status":"admission_rejected","outcome_class":"host_completion","retry_safe":false,
+                "host_outcome":{"kind":"admission_rejected","phase":"ui_admission","app_accepted":false,"host_task_dispatched":false,"core_create_dispatched":false,"provider_open_dispatched":false,"provider_session_returned":false,"error":error}})
+            }
+        }
+    }
+    pub(crate) fn completion_value(
+        &self,
+        sequence: u64,
+        intent: Option<&ProjectIntent>,
+        request: Option<&cell_project::ProjectLifecycleRequest>,
+        current: Option<db::ProjectId>,
+        generation: u64,
+        message: &str,
+    ) -> Value {
+        let mut value = self.value();
+        // No accepted sequence or Core identity exists for initial admission.
+        if matches!(self, Self::AdmissionRejected { .. }) {
+            return value;
+        }
+        value["sequence"] = json!(sequence);
+        value["project"] = json!(current);
+        value["current_project"] = json!(current);
+        value["session_generation"] = json!(generation);
+        value["source_session_generation"] = json!(intent.map(|intent| intent.generation()));
+        value["command_id"] = json!(request.map(|request| request.command_id));
+        value["original_intent"] = json!(intent);
+        value["original_request"] = json!(request);
+        value["message"] = json!(message);
+        value["returned_session_record"] = Value::Null;
+        value["target_installed"] = Value::Null;
+        value
+    }
+    /// Only real queued operation failures can settle an accepted Pending.
+    /// Initial admission failures are not retroactive facts for another flight.
+    pub(crate) fn is_queued_terminal(value: &Value) -> bool {
+        let fact = &value["host_outcome"];
+        value["outcome_class"] == "host_completion"
+            && value.get("core_outcome").is_none()
+            && fact["app_accepted"] == true
+            && fact["host_task_dispatched"] == true
+            && fact["core_create_dispatched"] == false
+            && ((fact["kind"] == "author_guard_rejected"
+                && fact["phase"] == "author_state_guard"
+                && fact["provider_open_dispatched"] == false
+                && fact["provider_session_returned"] == false)
+                || (fact["kind"] == "provider_open_failed"
+                    && fact["phase"] == "provider_open"
+                    && fact["provider_open_dispatched"] == true
+                    && fact["provider_session_returned"] == false)
+                || (fact["kind"] == "activation_failed"
+                    && fact["phase"] == "session_activation"
+                    && fact["provider_open_dispatched"] == true
+                    && fact["provider_session_returned"] == true))
+    }
+    pub(crate) fn is_queued_unknown(value: &Value) -> bool {
+        let fact = &value["host_outcome"];
+        value["outcome_class"] == "host_completion"
+            && value.get("core_outcome").is_none()
+            && value["status"] == "unknown"
+            && fact["kind"] == "activation_unknown"
+            && fact["phase"] == "session_activation"
+            && fact["app_accepted"] == true
+            && fact["host_task_dispatched"] == true
+            && fact["core_create_dispatched"] == false
+            && fact["provider_open_dispatched"] == true
+            && fact["provider_session_returned"] == true
+    }
 }
 fn strict_locator<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -31,16 +136,32 @@ fn strict_locator<'de, D: serde::Deserializer<'de>>(
     }
     serde_json::from_value(value).map_err(|_| serde::de::Error::custom("invalid provider locator"))
 }
+fn strict_optional_locator<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<cell_project::ProjectLocator>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    strict_locator(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
 impl ProjectIntent {
     pub fn operation(&self) -> &'static str {
         match self {
             Self::Create { .. } => "project.create",
+            Self::CreateWithProfile { .. } => "project.create_with_profile",
             Self::Open { .. } => "project.open",
         }
     }
     pub fn generation(&self) -> u64 {
         match self {
             Self::Create {
+                expected_session_generation,
+                ..
+            }
+            | Self::CreateWithProfile {
                 expected_session_generation,
                 ..
             }
@@ -52,7 +173,7 @@ impl ProjectIntent {
     }
     pub fn validate(&self) -> Result<(), BridgeError> {
         let locator = match self {
-            Self::Create { name, locator, .. } => {
+            Self::Create { name, .. } | Self::CreateWithProfile { name, .. } => {
                 if name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control)
                 {
                     return Err(BridgeError::new(
@@ -60,9 +181,29 @@ impl ProjectIntent {
                         "project name must contain 1..255 valid bytes",
                     ));
                 }
-                locator
+                if let Self::CreateWithProfile { profile, .. } = self {
+                    if profile.is_empty()
+                        || profile.len() > 128
+                        || !profile
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                    {
+                        return Err(BridgeError::new(
+                            "invalid_request",
+                            "invalid registered creation profile ID",
+                        ));
+                    }
+                }
+                match self {
+                    Self::Create { locator, .. } => Some(locator),
+                    Self::CreateWithProfile { locator, .. } => locator.as_ref(),
+                    _ => unreachable!(),
+                }
             }
-            Self::Open { locator, .. } => locator,
+            Self::Open { locator, .. } => Some(locator),
+        };
+        let Some(locator) = locator else {
+            return Ok(());
         };
         match locator {
             cell_project::ProjectLocator::DesktopPath(path) => {
@@ -112,6 +253,14 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
             ),
         ),
         (
+            "project.create_with_profile",
+            "Create and open using an explicitly registered trusted Host template. Core allocates all Project/Asset IDs. locator is explicitly null for Web provider creation or an exact Native locator. Original generation, policy, author-state guards, task and Unknown receipt rules are identical to project.create; no caller bodies, adapters or raw seeds.",
+            object(
+                json!({"name":{"type":"string","minLength":1,"maxLength":255},"profile":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._-]+$"},"locator":{"oneOf":[{"type":"null"},locator.clone()]},"expected_session_generation":{"type":"integer","minimum":0}}),
+                &["name", "profile", "locator", "expected_session_generation"],
+            ),
+        ),
+        (
             "project.open",
             "Open an exact provider project locator in this window, preserving the sole Session authority. Exact original session_generation required; rejects pending/draft/unsaved author state and active Run. Expected lifecycle completion may transfer only its own minimal receipt to the new grant; reattach after the session changes.",
             object(
@@ -150,6 +299,48 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_profile_create_keeps_strict_inputs_and_provider_locator_boundary() {
+        let args = json!({"name":"Pair", "profile":crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE,
+            "locator":null, "expected_session_generation":7});
+        let request = tool_request("project.create_with_profile", args.clone()).unwrap();
+        let Request::Project { intent } = request else {
+            panic!("expected typed lifecycle");
+        };
+        assert_eq!(intent.operation(), "project.create_with_profile");
+        assert_eq!(intent.generation(), 7);
+        assert!(matches!(
+            intent,
+            ProjectIntent::CreateWithProfile { locator: None, .. }
+        ));
+        let mut native = args.clone();
+        native["locator"] = json!({"kind":"desktop_path","value":std::env::current_dir().unwrap().join("Pair.cell")});
+        tool_request("project.create_with_profile", native.clone()).unwrap();
+        native["locator"]["extra"] = json!(true);
+        assert!(tool_request("project.create_with_profile", native).is_err());
+        for field in ["profile", "locator", "expected_session_generation"] {
+            let mut missing = args.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                tool_request("project.create_with_profile", missing).is_err(),
+                "{field}"
+            );
+        }
+        for field in ["principal", "adapters", "seed", "asset_id", "intent"] {
+            let mut extra = args.clone();
+            extra[field] = json!("caller-controlled");
+            assert!(
+                tool_request("project.create_with_profile", extra).is_err(),
+                "{field}"
+            );
+        }
+        for profile in ["", "bad/profile", " leading", "非ASCII"] {
+            let mut invalid = args.clone();
+            invalid["profile"] = json!(profile);
+            assert!(tool_request("project.create_with_profile", invalid).is_err());
+        }
+        assert!(tool_request("project.create", args).is_err());
+    }
     #[test]
     fn explicit_generation_and_provider_locators_are_required_without_impersonation() {
         let root = std::env::current_dir().unwrap();

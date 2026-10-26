@@ -1,15 +1,92 @@
 # P2 作者结构与 P3 共享历史实施记录
 
+2026-10-26 已恢复：用户认可 P2–P6 修订方案，明确作者文档统一规范编码入库，先收口
+P3 热路径、保存和恢复，再完成 UI 属性面板按行更新；各阶段测试、实际运行验收、文档
+同步后独立提交。预览优化继续暂停。批准合同见
+[ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)，执行见
+[总体设计](../architecture/large-document-authoring-and-storage-design.md)和
+[实施计划](large-document-authoring-implementation-plan.md)。
+
+R0 将 Main 的代码候选统一为 A18 Core／B13 Host／最新独立测试；private 只读保留。
+这次集中使用原冻结字节，不把复制或旧收据转记为新版本通过。R0 设计提交与后续实现
+提交分开；当前长链预算与 canonical/Saved 实现仍须按新阶段完成。
+
+R0 已独立提交 `bb5760a6dd5268800daea33327bc70880700693b`。九份批准文档经独立
+差异审、check_docs 与 diff 检查；同一 Main 候选的原 App pointer→接受→手动保存→Open
+自动用例实际一项通过，修正后的历史/作者 cursor 断言均执行。该用例无 OS 窗口，不算
+真实 GUI 或 P3-R1 完成；103 项源码/配置与另六项工具 SHA 前后相同。
+
+## P3-R1a 当前有限实施边界
+
+R1a 先保留即时 Entry/Terminal/StateRoot/WalFrame 坐标与原 wire，将 WAL 累计配额的
+精确派生去重移入原发布作业；不是全面后台投影完成。作者接受前按本事件完整 typed
+refs（含 frame）求逻辑预留，owning bytes/共享驻留另计。未证明跨事件去重前不减费；
+worker 计算实际 union 后，只按 WAL/event ordinal 核销冻结前缀，保留 tail 和原 CID。
+
+普通覆盖 checkpoint 可保留已验证表示，不顺带执行全文重锚、Image 裁剪或结果退休。
+Checkpoint/Plan/HEAD 控制开销仍须预留；Save 正文/重锚预留和 canonical/Saved anchor
+属于后续 R2，不能由 coverage-only CP 冒称关闭。正式维护触发策略与旧红灯分别记录。
+
+额度不足时先进入未接受的维护流程，不缓存最终 Rejected 后再重复同一 CID；原 job
+结束后复核原基线和权限，源改变则 Conflict。IO 期间不持 actor 锁。Unknown/失败不撤销
+既有 Accepted，不清预留或重发作者命令。Web 分步通过现 TaskHost 窄适配真正让出，
+总预算与原票据跨步累计；不把 spawn_local 或立即自唤醒当作后台 CPU。
+
+P3-R1a 本片实现与既定验收已收口，本片提交以Git历史及最终收据为准。完整模块边界与限制见
+[受限引用项目与WAL预留](../../project/docs/reference-wal-reservations.md)。它仍保即时
+Entry/Terminal/StateRoot/WalFrame坐标，不等于全面持久投影延后或整个P3完成。
+
+最终r4同源结果：Native pending6、retained5、allowance2通过；Native正式loop4与
+因果admission2、Chrome真实IDB同loop4通过。1000=800edit/100Undo/100Redo，无中途QA
+flush/Save，最终一次publicflush覆盖；Native观察48个正恢复CP，两端完整800entry
+creatorCID/logicalID/digest顺序、Saved/作者/非目标与freshProvider通过。测试耗时包含
+完整oracle与并行负载，不是产品P95。
+
+实际Native CUA与隔离Chrome Playwright已完成支持profile的Draft取消、拖动确认、
+Undo/Redo、manual checkpoint、UndoSave/RedoSave与B不变；Native另验AutoSavePreserve插入，正常
+退出后新PID冷开、Chrome页面reload和真正browser新PID冷开均保持完整状态。Native
+中途dragEsc未运行，与Native文字取消及Web真held-drag取消分别记录；Web真实Ctrl+O
+picker打开原项目通过，鼠标File/Recent未呈picker不标通过。
+
+原9/131/151预算红灯、原Unknown续接额度失败、prepared跨ACK计费B1与迟到ACK水位B2
+均保留；修复以对应实际定向/长链回归验证。Artifact observer曾混淆physical Catalog
+和logical Saved，已按当前source角色分开核验，原误判/key/realm错误不记Core失败。
+KnownFailed/Projecting取消两动态项按独立退出判定列P3-R3必补，不冒称当前通过。
+
+最终证据位于任务 `p3-revised-r1a/` 的 `qa-final-ack-r4/`、`qa-native-web-final-r4/`、
+`gui-acceptance-r4/overall-receipt.json`、各次source-review及formal-static-applied-r1。
+102Rust/9config/6tools绑定当前候选；静态七文件patch仅更新源形状检查，registry/wire与
+102Rust/三项运行产物不变，复用原运行证据。最终文档/静态与Git提交结果另登记。
+
+P4/P5只并行完成前置合同草稿；P6只读核验工具已独立提交789366cc，不是产品P6完成。
+下一步按用户顺序继续P3热路径后续/保存恢复收敛，再UI行级更新；Preview优化继续暂停。
+
+2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
+按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
+旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与
+以下历史验收事实保留，尚未接线的 prototype wire 可直接替换，不为保兼容另建平行系统。
+唯一 ProjectSession／Command、Native／Web 一致性、完整 Diff、预算、Unknown／迟到结果、
+保存／新格式重开和故障验收仍有效；预览优化保持暂停，原作品不自动改写。
+
 状态：2026-10-25，用户确认继续已批准的大文档 P2／P3 主线。P3.0a 已独立提交
 `8a2b204bb38e6b2cab9bbeb11953e13b5054257d`。P2.1a 的源码审查、相关测试、实际
-Native/Web 作者／历史／保存／冷开与独立数据复核已通过，本次提交独立交付 P2.1a。
-P3.1a 在隔离工作树继续验证，尚未合入；整个 P2／P3 尚未完成。
+Native/Web 作者／历史／保存／冷开与独立数据复核已通过，已独立提交 `f484d403`。
+P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构包及双端真实应用验收
+均通过，联合独立终审为 DATA_READY，已独立提交 `845d2c60`。P2.1b 的声明／组集合与
+正式名称准入已完成本项验证并提交 `42c54d31`；GUI 可见拒绝反馈保留为 P2.5 未验行，
+没有由 CLI 结果替代。P3.0b-1a 的四类 payload codec 与冷路径结构校验已独立提交
+`3f5e3f71`。P3.1b resident 内存 replay／保存选择已通过独立源审及同组 Native／Chrome
+八项验证并提交 `b26bed07`；P3.2a 纯字节前缀 reader 已通过源审及同组 Native／Chrome
+十四项验证并提交 `5a194474`；恢复记录对象 IO 已通过真实 Native 文件／Chrome IDB
+同组十项验证并提交 `ba90877c`；P3.1c 真实 ProjectSession 的 entry producer-origin
+接缝已通过独立源审及 Native／Chrome 验证，仍未接入生产 WAL。
+整个 P2／P3 尚未完成。
 
 实施起点为 `7568364d1674bbd7c1d516f582857c127b1d5685`，当前分支
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
 `89f962df` 和 `7568364d`，不是 P2／P3 的替代交付。
 
-依据：[已批准实施计划](large-document-authoring-implementation-plan.md)、
+依据：[实施计划（修订已批准）](large-document-authoring-implementation-plan.md)、
 [P0 冻结合同](../architecture/large-document-p0-contracts.md)、
 [ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)和
 [P1 实施记录](large-document-p1-progress.md)。
@@ -19,7 +96,8 @@ P3.1a 在隔离工作树继续验证，尚未合入；整个 P2／P3 尚未完�
 - P2：在现有 owning root／effect／lease 合同后演进稳定 ID 持久集合、顺序、删除状态与
   索引，接入结构 delta、可见图切片及有界调度；GUI／CLI／Agent 继续共用 Project Command。
 - P3：共享不可变历史条目与栈根，以 BodyRef／checkpoint／WAL 引用消除跨 epoch seed
-  重复；沿用唯一 ProjectSession、保存 tail、UndoSave、Unknown 与显式迁移内核。
+  重复；沿用唯一 ProjectSession、保存 tail、UndoSave 与 Unknown 契约，项目持久布局
+  按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
 - 按本次用户指定，本对话所有子智能体最高采用 Astra／high，不使用更高推理档位。
@@ -29,19 +107,24 @@ P3.1a 在隔离工作树继续验证，尚未合入；整个 P2／P3 尚未完�
 - 正式容量保持现有限制，5k／10k 及新大正文能力待 P4。原课件与历史不迁移、不删除；
   实际演练使用 `/Volumes/App/codex/cell-large-document-p2-p3-20261025` 内隔离副本。
 
+2026-10-26 补充硬约束：UI 属性编辑按[属性投影精确失效契约](../architecture/editor-projection-invalidation.md)
+只查询／更新实际变化与依赖行；已显示最终接受值的输入只 ACK，不 set 值或重建整面板。
+完整 Diff、Project 权威、迟到结果与 Draft 契约不变，预览优化仍暂停。当前只读源码审计已完成，
+行级机制尚未实现／验收，不把既有整面板缓存或 Widget 复用冒称完成。
+
 ## 分项推进与门禁
 
 | 工作包 | 当前状态 | 本项退出要求 |
 | --- | --- | --- |
-| P2.1 持久集合与分页内存结构 | P2.1a r6 全部本项门通过，本次独立交付；声明／组／边后续迁移 | 真实 owning root 接入、稳定身份／顺序／删除语义、结构共享计数、canonical 等价及调用方回归 |
+| P2.1 持久集合与分页内存结构 | P2.1a 已提交 f484d403；P2.1b 集合／正式名称准入本次交付；边／locals 后续，GUI 拒绝反馈转 P2.5 待验 | 真实 owning root 接入、稳定身份／顺序／删除语义、结构共享计数、canonical 等价及调用方回归 |
 | P2.2 结构 delta | 尚未实现 | 节点／边增删与批量闭包、完整 Diff／Undo、原子失败与来源校验 |
 | P2.3 可见图切片与索引 | 尚未实现 | 可见集合、mesh／hit 同版本、局部失效及真实交互 |
 | P2.4 有界调度与显式物化 | 尚未实现 | 取消／迟到结果、预算／缓存上限、Native／Web 共用语义 |
 | P2.5 联合验收 | 尚未执行 | GUI／CLI 等价、Draft／取消、结构历史、切图、保存与重开、双端运行 |
-| P3.0 历史根与 codec 合同 | P3.0a 未接线 codec 已提交 8a2b204b；capability 升级另行接入 | 不可变身份、严格 codec、预算、能力升级／旧 reader 拒绝及坏样本 |
-| P3.1 共享条目与栈根 | 隔离候选 P3.1a 源审与首轮定向测试通过，公开契约 Chrome／融合实际门待完成；尚未合入 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
-| P3.2 引用 WAL 与连续恢复 | 尚未实现 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
-| P3.3 保存交错与迁移 | 尚未实现 | Preserve／manual save／tail、旧恢复迁移或安全拒绝、半态恢复 |
+| P3.0 历史根与 codec 合同 | P3.0a／P3.0b-1a 已提交；按最新范围统一新格式，原型 wire 可替换 | 不可变身份、严格新 codec、预算、未知格式拒绝及坏样本；不要求旧 reader 兼容门 |
+| P3.1 共享条目与栈根 | P3.1a 已提交 845d2c60；P3.1b 已提交 b26bed07；生产 entry-origin 接缝本片交付，持久 entry/effect 根后续 | Undo／Redo／checkpoint 语义等价，根克隆不枚举全部历史 |
+| P3.2 引用 WAL 与连续恢复 | P3.2a 已提交 5a194474；recovery 投影对象 IO 已提交 ba90877c；生产引用写入／可信恢复仍未接线 | 有界 frame、checkpoint 耐久、连续 prefix、背压与损坏处理 |
+| P3.3 保存交错与新格式重开 | 尚未实现；旧兼容迁移要求取消 | Preserve／manual save／tail、新格式原子发布与重开、失败恢复 |
 | P3.4 联合验收 | 尚未执行 | 1000 混合操作、每次／每 10 次保存、flush 故障、kill／重开及双端运行 |
 
 实现、协议审查、测试、编译、实际运行、视觉和生成物分别登记。每个可独立验证的实现边界
@@ -64,8 +147,9 @@ P3.0a 固定纯对象 codec，不接当前 writer／recovery，也不把未来 c
 新 checkpoint／frame 不复制全文或历史 seed。codec 的局部结构校验不证明引用闭包存在、
 领域语义、权限或耐久；这些门随 resolver、历史、WAL 和迁移接线逐项完成。
 
-当前迁移仅支持 v1 到 P1 的 UI capability，并拒绝已升级项目再次迁移。P3 后续必须通过
-现有生命周期内核增加确切 v2 到 v2 能力升级及旧 P1 reader 拒绝，不能只添加能力常量。
+历史实现中的迁移仅支持 v1 到 P1 的 UI capability，并拒绝已升级项目再次迁移。
+原计划要求 P3 增加 v2 到 v2 能力升级和旧 P1 reader 拒绝；该要求现已由 ADR-0035
+取消，保留此处仅用于追溯此前交付。
 
 ## 首批验证记录
 
@@ -146,6 +230,498 @@ Web 的实际路径保留以下限制，不回写成理想化流程：
 证据在本机根的 `candidate-p2a-r6/`、`runtime/{native,web}/runtime-result.json`、
 `p2a-final-qa-handoff.json`、`p2a-independent-runtime-review.json` 和
 `p2-r6-test-delta-result.json`。本项不声明 P2.1b／P2.2–P2.4 或 P3 生产接线已完成。
+
+## P3.1a 共享内存历史根交付
+
+内存合同见[共享历史根](../../project/docs/shared-history-roots.md)。`OperationHistory`
+改为单一不可变共享根，包含 Undo／Redo 与 limits；clone、首 epoch、review 和 save-tail
+的 seed 捕获只保留根句柄。AVL 条目共享冻结 operation，路径更新不复制无关 payload，
+显式备份视图保持原顺序。接受前核确切 source root，接受后的 commit 仅安装已准备根。
+稳定计费、Clone 语义隔离以及失败 scratch 的合同均经独立源码审查。
+
+本项保留旧 `CELLRCB1`、`RecoveryHistorySeed` Vec 编码、完整恢复比较及 Preserve
+publication-metadata rebase；相应全量工作仍存在。最后一个根释放也可能析构大量退休
+正文。因此 O(1) 根捕获不代表 WAL 放大、所有历史操作或整窗性能已经解决。
+
+隔离 Core 验证为 db 45 passed，Project 374 passed／1 ignored／8 明确 filtered；
+八项旧硬编码输出路径用例未执行，不称为全量未过滤通过。新增十二项 Native 用例覆盖
+泛型历史、私有 AVL 与 Core seed／late-tail；公开七项契约在 Native 与真实 Chrome
+各通过一次，是相同七例的跨平台验证。P1 Core integration 五例和既有 Chrome 调用方
+五例通过；融合后的 Native App／CLI all-targets 与 App Wasm lib／bins 检查通过。
+
+融合 scoped-save 回归发现两个基线已有的 App 交付问题。清洁 `f484d403` 与融合候选
+都能复现：Core 已接受回执，但完整 Reference 分页槽没有进入后台 read-work 判定；
+同 Session 切视图还可能丢失应消费的项目 metadata。结果是 Core cursor 已到 18，
+UI 仍停在 11、dirty 与保存资格陈旧。窄修将真实 pending 槽接回原分页／Busy 退避，
+同 Session 继续消费必要 metadata 后跳过旧投影，不同 Session 退休而不污染新项目。
+Scene Save 仍使用已获资格的冻结 cursor，没有填 live cursor 或自动重发 Conflict。
+
+原 embedded-UI 与 Scene scoped-save 用例均保留全部历史、Saved、dirty 与冷开断言，
+修复后完整执行至结尾通过。新增两项真实 Reference 生命周期回归在 Native 通过，覆盖
+同 Session 的 Busy／分段／完成以及不同 Session 的零读取退休；没有宣称完整 App
+该测试 target 已在 Chrome 执行。旧 scoped observer 还适配了真实 `Blueprint::HistoryReceipt`
+变体，原事件仅重入队一次，原断言未删除；这不代替生产交付修复。
+
+测试输出也改为受本次 QA 的 TMPDIR 控制。此前四份可确证属于本次运行的 fixture 已按
+逐文件 hash 迁入任务根，并保留原路径软链接；未知临时路径和旧项目未猜测删除。
+首次正式 Native 构包因 ENOSPC 失败，原日志保留。仅清理本次任务的 incremental 缓存后，
+在新 retry 目录按相同源码重新构包，失败尝试未覆盖成通过。
+
+最终冻结为二十一份改动源码及四份未改 codec 的二十五项 SHA，纯格式调整经独立复核。
+精确 Native release 签名主程序 SHA 为
+`0741b2fc3de8f7c40fc02f90b0f43495acd534da904efa6dfacaf3a12388ca9d`，
+UUID `59FE7FE1-11A5-386F-974A-76E145DAF5FB`，深度严格签名检查通过。
+Web `cell_editor-bdd63c218e8d40e1_bg.wasm` 为 78,336,112 字节，SHA 为
+`32fe44b1ab56c769e89c747741317ed14563b225b469905d260516e6bea78f6e`。
+CLI release 同源构建通过。三份构建前后来源核验一致。
+
+Native/Web 本项实际门已完成，未扩大为整个 P3 收口。Native 正常 idle AutoSave 的 Preserve
+同步 Saved／Recovery 至 cursor 1，保存后继续编辑接受 cursor 2；一次较慢的切 tab
+期间 AutoSave 再次完成，该次只按 Preserve 记录，不计作手动 Checkpoint。
+随后 GUI 确认 `P3-MANUAL-FINAL` 并立即执行文档 Save，接受到 cursor 3、发布 PR24；
+正式 CLI UndoSave 到 4，回执为保存 pin 回退、dirty true、Undo 3／Redo 1，正文仍为
+Final。中间一次正常 AutoSave 发布 PR25／saved-through 4 后，CLI RedoSave 到 5，
+恢复 manual pin、dirty false、Undo 4／Redo 0，正文仍为 Final。独立审查核实此链路，
+不称为纯 GUI 历史操作或没有 Save 交错。
+
+后续 Blueprint Float 2→3 与 Main `P3-SCOPE-FINAL` 分别接受到 cursor 6／7；最终
+作者／Saved／Recovery 均为 7，PR28、fully-published。切 tab 期间正常 AutoSave 先行，
+scope snapshot 已完全发布，不能据此声称这段实机窗口覆盖了“两域同时 dirty 的局部
+保存隔离”；该完整语义由上述原始 scoped-save 回归承担。最终 ProjectSave 的正式
+回执是 PR28→28、空 changes 的 validated no-op，不计为额外手动 Checkpoint。
+
+主代理完整解析两份最终 Saved，保留字段类型、数组次序与 f64 bits；Main 2,173,829
+字节 SHA `476c57c54ebac7d13bc40ab9bfa3957d9ae3adcfa321d9a6d8a79e116a5657ed`，
+仅指定 text 改变；Blueprint 3,389 字节 SHA
+`10cc87d28740934a3fbf7e52bbc88cec9348019c6f6db5cb18a5606cde84bc48`，
+仅指定 Float 2.0→3.0。已复看最终 UI 与新进程的 Main／Blueprint 三图；冷态分别显示
+`P3-SCOPE-FINAL` 和 3，两份 Saved／Cold 原始字节完全相同。作者进程 PID49015 与
+冷开新进程 PID51014 均正常 exit 0，后者使用同一二进制、新 Session、PR28／cursor 0
+且 fully-published。关闭前 CUA guard 记录一次选中项变化，公开 AX 复读为“重置参数”；
+没有观察到作者操作，来源不归因，作为证明完成后的视图变化保留。
+
+退出后完整 authoring 日志含七次接受及对应 cursor 1…7 的恢复回执。命令 capture 与
+UI observer dropped 均为 0；host frame detail 则 dropped 11,871、detail_complete=false，
+不能写成全局无丢失，也不从此日志推导性能分位或帧完整性结论。
+
+Web 完成正式导入、Preserve 保存后继续编辑、GUI 手动 Save、GUI UndoSave／RedoSave、
+两域字段编辑与最终保存，原 Session 实际接受 cursor 1…7。首次 Preserve 与手动 Save
+的完整正文分别与 Native 对应步骤相同。最终 Head 为 PR29，仅保留原 UI capability；
+发布时序不同，不要求两端 Head／Revision ID 相同。
+
+Web 这次存在一项明确保留的截图环境失败：第一次 Undo 短批在点击后的截图等待超过
+30 秒，随后同 Page 截图与一次有界底层截图也未及时返回。作者动作暂停后，独立只读
+Runtime 与原 epoch 4 snapshot 证明唯一 accept CID
+`01a17216-a022-7521-99d8-847a43ce5433`、receipt 4 和 Recovery ACK 4，因而将原作者
+结果由 Unknown 结算为 Accepted，没有重发 Undo。随后核实专用 Chrome 窗口已最小化，
+而 DOM 仍报告 visible／focus、字体 loaded。只恢复该确切窗口至 normal 并 bring-to-front
+后，fresh CDP 截图正常返回。来源不归因具体操作者，也不将恢复后的 PNG 称为原 Undo
+时刻截图；原 30 秒失败和时间记录缺口均保留。
+
+同 Page 的 Playwright 截图有串行队列，原 helper 还可能在迟到完成后停止 capture。
+余下步骤因此沿原 epoch 4 继续，使用独立 snapshot 与 fresh CDP 图，不重新 start/reset；
+Redo 5、Blueprint 6、UI 7 各只新增一次 accept，并各有 receipt／ACK，旧记录前缀保持。
+较晚的进程采样只说明被采窗口主要等待，target→renderer PID 未证明；仍不把此次
+最小化恢复事实扩大为所有等待层的唯一根因或产品性能结论。
+
+完整最终 Saved／ACK 后关闭旧 Page，再创建新 Page／Wasm，使用同一 origin/profile
+正式重新打开项目。冷态 Inspector 分别为 `P3-SCOPE-FINAL` 和 3；不是只读取原实例内存。
+Native final、Native cold、Web final、Web cold 两域正文分别逐字节相同，字节数与 SHA
+如上。主代理复看六张最终／冷态原图；Web 旧图物理像素 1280×720、新 Page 图为
+2560×1440，CSS viewport／DPR 原始记录保留，不称为逐像素等价，也不称为重启浏览器
+进程或清空磁盘缓存。专用 Chrome 正常关闭，自有 server／caffeinate 已按身份回收。
+
+本机证据入口为 `p3-history/`、`candidate-p3-history-r2-retry1/`、`logs/` 与
+`runtime/{p3-native,p3-web}/`，位于上述任务根。最终入口为
+`p3-history/final-runtime-evidence-index-r4.json` 和两端 `runtime-result.json`；r4 补齐此前
+已执行的 Scene／UI scoped EOF、Reference 生命周期、Busy／分页、最终调用方与 fmt
+闭环链接，r3 与早期失败保持。独立终审
+`p3-history/independent-final-runtime-review-r3.json` 结论为 DATA_READY，无剩余阻断。
+主代理的
+完整源锁／四份原字节复核为 `root-final-source-and-raw-review-r3.json`。
+下一份持久 WAL／能力迁移分解与隔离纯 payload 候选均未纳入本次实际包，尚未激活新
+capability、entry writer、对象闭包 resolver 或 WAL 恢复。
+
+## P2.1b 声明／组集合与正式名称准入交付
+
+以 `845d2c6038e7caa847199f294a2e720d17ad7639` 为融合基线，变量与接口改为
+`OrderedAuthorMembers`，保留原业务顺序；名称索引按 kind 分开，使用精确原字符串，
+trim 仅判空。group 采用 GraphId／PresentationId 两级持久 map。完整 member Ref
+核对 Asset、Definition、kind 与 typed ID；嵌入定义按确切身份定位，不再广扫全部声明。
+移除旧连续容器 getter 后，调用方改用 iter/get/count；App 的完整 group DTO collect
+仍在原显式位置，`planned_group_moves` 的全组／成员扫描仍存在，不声称所有 warm
+命令与投影均为 O(变化量)。
+
+正式 Session 基线曾真实接受重复变量名与接口名，并改变作者 root、cursor、history
+和 revision。修复后相同三项名称契约通过：两个同 namespace 重复名拒绝且状态原子
+不变，合法 rename／UndoRedo 保持原 case／显著空格及 namespace 语义。新增三项领域
+集合用例覆盖 32／256／1024 当前合法规模的 payload 共享、顺序、精确身份、完整 canonical、
+跨 graph 的 group 与历史；原 embedded group-only 0.1→0.125 回归完整保留。
+
+独立工作树测试为 Blueprint 全库 116 passed、UI 104 passed／2 ignored；三项名称与
+三项声明集合在真实 Chrome 各通过三例。Main 融合后再次通过 Native BP/UI/App
+all-targets、Wasm 领域／App caller checks、Blueprint 全库 116、Chrome 精确 3＋3 及
+workspace fmt。UI 生产源码未改，本次组合不无故重跑其全库或旧 Core 374 项。
+
+融合十一份文件中，十份逐字节等于原冻结 B 候选；App 仅五处 getter hunk。独立审查
+将这五处在内存逆转后，整份 App 文件精确等于 `845d2c60`，其余二十四份 P3 源锁与
+codec 摘要保持，已提交的回执调度／分页修复没有覆盖丢失。未增加 format、capability、
+结构 delta、正式容量或 Preview 优化。
+
+精确候选为本机 `candidate-p2-members-r1/`，独立 Native bundle
+`dev.cell.large-document-p2-members.r1`。三个 release 默认 features 构包完成，最终源锁
+十一项加三十项保护内容全部匹配。签名主程序 137,909,360 字节，SHA 为
+`12756c0076b542d24a2984da268fc230f2a3eaabc0d5d3d8e50b550e3dd7fdab`，
+UUID `B8244483-B0E4-365B-BE2F-12D2A03486D1`，deep／strict 签名检查通过。
+Web Wasm 78,399,884 字节，SHA 为
+`dadd7418ed0bdb28dbfa8ecfaf8bad6efd31dac39f392051a4a3f646409e0690`；
+CLI 同源镜像与完整 profile／环境另由 manifest 绑定。
+
+实际使用正式 prepare/apply 创建共同 seed：两个 Number 变量、两个 graph=None 的
+未完成 Function 接口、两个各含一个真实 Float 的 collapsed group。七个 seed 命令保存、
+ACK、正常退出后冻结同 ID 的 Native/Web 副本；seed 不冒充后续 GUI 编辑。graph=None
+是合法的 NotReady 作者状态，本项不 Run；GUI 新建函数会创建图并进入既有 fallback，
+没有拿它冒充目标字段路径。
+
+两端各完成一次变量名称＋默认值确认、一次接口名称确认、一次 group header 拖动，
+实际 author cursor 1／2／3，再经真实工具栏 Undo／Redo 至 4／5。Draft 更新不推进
+cursor，Undo／Redo 只针对最后 group move；名称的完整双向语义另由正式 Session 回归
+证明。正常 AutoSave 未停用，保存并正常退出／新 Page 冷开后，本端 final/cold 原始字节
+一致。实际 `.bp` Inline 的正向 GUI 不能扩大为 Library、UI、Scene 各宿主全 GUI 覆盖。
+
+Native final/cold 为 6,729 字节，SHA
+`a7de47cb49bb7de74327659eeb4544489331af380a5255de2eb01dc0e41ab4be`；
+Web final/cold 为 6,732 字节，SHA
+`5bc1408f68e3241f4ccc1645f9e019adec9d8dbc5129869ae9c4932e5fb9fad3`。
+两端从 seed 的完整解析树各仅七个叶子变化：同一变量名／默认值、接口名、指定 Float
+与 group 的四个坐标；其它 ID、数组顺序、group 和声明不变。Native 与 Web 的实际
+world-space drag delta 分别约为 f32 (41.196014, 20.598007) 与 (51.28204, 25.64103)，
+跨端完整树只差四个坐标，没有归一化浮点数或声称不同输入的正文逐字节等价。
+首次坐标未命中／fast drag 只选中而无 Command 的尝试保留，不计为接受。
+
+重复名证据明确分层：Native GUI 变量尝试有 dispatch/consume、作者未推进、Draft
+保留并可正常 Cancel；接口只有未提交 Draft。Web 两个正确目标确认均未推进作者
+cursor，但没有留存明确 Rejected code／具体可见反馈，不能以 disabled 或空 cursor
+代替终态。早期 CUA 旧 ID／输入保护事件与可能的部分自有动作保留；用户明确没有
+手工操作，不归因具体外部操作者，也没有据此猜修产品。
+
+额外在 Native final 的独立副本、精确包与新 Session 上执行两个 fresh-context／fresh-request
+正式 CLI 碰撞：变量和接口都在 prepare 阶段返回 `invalid_request`，原因为
+`declaration name is already used in this namespace`，没有 apply。每步前后正式 connected
+`source=author` 包中的完整 `PackageAsset.document` 均与 Native final 同字节，status、
+context、cursor、revision、dirty 不变。这不是 Saved-only 或分页替身；内部 opaque root
+与完整 history 长度没有由该接口暴露，严格 root/history 不变性仍单列为前述 Session
+用例的证据，不能伪称本次 CLI 观察到了它们。
+
+独立终审为 `COLLECTION_AND_NAME_ADMISSION_DATA_READY_WITH_UI_FEEDBACK_UNVERIFIED`，
+集合与正式名称准入范围内无阻断；原实际配方中的“两种 GUI 可见 duplicate failure”
+没有静默改成通过，以下待验行继续属于后续联合验收。各自 Native 会话正常 exit 0，
+自有 Chrome、server 与 caffeinate 已回收。原课件／旧验收包与源锁保护内容保持。
+
+- [ ] P2.5 声明表单 GUI 可见拒绝反馈：以正确原 member／完整 Ref，单次确认后观察
+  匹配原请求的终态／code 或 Workbench 错误，并核 Draft、可编辑资格与不变后态。
+  当前缺的是这项观察，尚未证明存在产品缺陷；CLI 与 Chrome Session 结果不替代它。
+
+本机入口为 `p2-members/final-evidence-index-r1.json`、`final-runtime-result-r1.json`、
+`independent-final-runtime-review-r1.json`、`root-native-web-data-review-r2.json`，以及
+`runtime/p2-members-native-cli-rejections/result.json`。本项不声明 P2.2 结构写入、领域
+冷态 tombstone／ordinal 恢复、P2.3 可见切片、P3 新 writer 或整个 P2 完成。
+
+## P3.0b-1a 四类 payload 与有界冷路径结构校验
+
+本包在 `42c54d31` 后独立集成，实际合同见[历史 payload codec](../../project/docs/history-payloads-codec.md)。
+新增 EntryWithOrigin、binary sequence node/root 与双向 AuthorizationRequirements 四类独立
+codec。KnownCommand 与 LegacyUnproven 分开，缺失原 command 证据不生造 CID；授权需求按
+既有 CapabilityId／ScopePath 的 typed Ord 严格有序且唯一，不按显示路径文本排序。
+原 P3.0a 对象、旧 typed ref 和 RootDescriptor 的 v1 解释保持。
+
+冷路径 verifier 绑定 exact Project／root／两个 head，即使空栈也读取 root 并核对身份。
+它重算 count／height／AVL、拒绝重复 active entry，并对两个栈共享 object、logical bytes、
+lexical work 与深度预算。review 首轮发现 aggregate work 仅在整对象扫描后计费，r2 改为
+扫描前取 remaining aggregate allowance，在逐 token 消耗时拒绝；新增反例能区分提前拒绝与
+旧实现的扫描后拒绝，也覆盖 late-malformed 输入。原失败版本及复核结果保留。
+
+返回的结构凭据字段私有且不可 Deserialize。它只证明 sequence 结构并列出未解析的
+effect/context 强根，不证明完整 closure、64 MiB ledger、当前权限、作者 lineage 或
+可安装根。每对象 1 MiB 是控制对象预算，合计 1000 条是声明和结构上限，均不提高正式容量。
+本包未接入生产 OperationHistory 持久化、ProjectSession writer、WAL、迁移或 capability。
+
+隔离源码 r2 已由独立 QA 实际执行：Native public integration 14 passed，真实 Chrome
+Wasm public integration 同组 14 passed，另有 Native cycle guard 1 passed 和不可 Deserialize
+的 compile-fail rustdoc 1 passed。两平台是同一组十四例；私有 cycle case 验证 ancestry
+保护机制，不声称构造了 SHA 合法的循环内容寻址图。二十四项私有源锁在测试前后相符。
+
+四个新 family 的自然跨文件 Header／Role／显式 trait impl 通过封闭
+`explicit_header_binding` 登记。独立审查先后复现了未覆盖 child source、反向 codec 遗漏和
+nested codec／DTO 排除绕过，修复后重放均拒绝；保留原登记和旧扫描函数。最终 r3 窄审查
+通过，Root 按冻结 SHA 集成七份新文件和 lib 单行 export，再集成检查器、登记与可移植
+self-test 模块；没有用旧私有 lib 覆盖主线后续接缝。
+
+主线独立 QA 再次执行 Native public 十四例与 Chrome 同组十四例，全部通过；
+`cell_project` Native all-targets、Wasm lib／该 public harness 编译及 workspace fmt 均通过。
+另对未启用 `memory-first-authoring` 的默认配置执行 Native／Wasm lib 检查，均通过，
+覆盖新增 module 无条件导出时的默认调用方配置。
+原 Core 十三份源码、旧 codec 三份和新增七份加 lib 单行组成的二十四项源锁在测试前后
+精确一致；私有 cycle 与 rustdoc 结果按同源码继承，未重复整套旧 Core 测试。
+正式格式入口 `--check --self-test` 通过：112 family／113 header type、新十二组测试与
+所有原有 scanner／header／nested／Python／二十六个 registry 负例均实际执行。
+文档检查为 915 Markdown，依赖政策与 diff 检查通过。
+
+本项不需要新增 Editor 构包或 GUI 验收：
+没有生产接线，先前 P3.1a／P2.1b 的实际运行结果也不扩大为本包的 WAL 运行证据。
+本机原始证据位于任务根的 `p3-next/qa-payloads-r2.json`、`payloads-source-review-r2.json`
+和 `registry-work/r3/independent-prototype-review-r3.json`；主线结果为
+`qa-main-payloads-r1.json`、`root-main-payload-integration-r1.json` 与
+`independent-main-payloads-review-r1.json`，正式原始日志见任务根 `logs/p3-main-payload-*-r1.*`
+及 `logs/p3-payload-main-format-selftest-r1.log`。
+
+本包已独立提交 `3f5e3f7105ad86b92368093d70145247e98b8f68`。P3.1 后续首先建立
+[保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核](../../project/docs/normalized-history-memory.md)，
+然后接入引用 WAL、保存迁移及故障门。旧 `CELLRCB1` seed 与 Preserve 全历史 metadata
+rebase 在本次提交后仍存在，P3.2／P3.3／P3.4 不因此改为完成。
+
+## P3.1b resident replay 与保存选择内核
+
+本项基于 `3f5e3f71`，合同与成本界限见[模块说明](../../project/docs/normalized-history-memory.md)。
+它是未接线的私有内存纵切面：实际 `ProjectResourceState` 持有正文，唯一
+`OperationHistory` 持有 Arc 不可变操作，保存解释由 Project 私有 owner map 管理。
+原始完整 Edit／Save 请求、CID、权限来源及 source 坐标保留；semantic request ID、
+ChangeSetId、可重复的作者 u64 revision 和临时正文 wrapper 都不替代该身份。
+
+两类历史效果分开：标量 inverse 恢复记录的 semantic endpoint，保存 checkpoint 只替换
+K owner 的选择，literal dependency pin 保持精确旧值保护。内存用例覆盖 B 先 dirty，
+再 manual SaveA → UndoSaveA → PreserveAutoSaveA → PreserveSaveB → RedoSaveA；
+最后恢复 A 原手动选择，保留 B、全局物理事实和 revision records。这里没有改变生产
+Preserve／SaveAll 准入。完成保存检查原 accepted tail 的连续来源，处理 checkpoint crossing
+和清除 Redo 分支后的 suffix execution，保留原 payload／CID、一次 cursor 边及已接受 body root。
+
+首轮独立源审发现三个具体信任边界：可替换 seed 字段不能证明 factory 来源；source guard
+遗漏 tombstone／完整成员集合；保存重放生成的临时 wrapper 会覆盖已接受 B 的 root。
+这些按源码路径归因，没有伪称旧版已动态复现。修正后 seed 仅工厂构造、scope 每次完整
+校验，tail 先核 endpoint 再复用 current body／root／reducer；只在身份实际不同时更新
+map，no-tail 未选 B 子树的共享有准确指针断言。N7 使用独立完整作者状态 oracle 与现有
+Diff 向量的精确比较，不把公开 `ProjectChange` 声称为所有内部 metadata 的可执行补丁。
+
+原 r2 首轮 Native 编译成功、八函数全部命中，但 0 passed／8 failed，统一为 fixture
+`MissingNamespace("value")`。r3 改用合法 `scalar.*` 请求键和属性名；没有放宽现有校验。
+最终 r3 Native 八例与真实 Chrome 同组八例全部通过；四个原 Native 同步 pollster 用例
+各一例、db 空根 ABA 一例也通过。feature-on Native all-targets、默认 Native／Wasm lib
+和 workspace fmt 均通过。Wasm 的四处 target gate 只排除原同步 Native 测试；保留文件中
+其余 pure cases，不新增公共作者／fixture API 或依赖。db 新增一个只读 O(1) 根身份谓词。
+
+源码锁为九份改动加二十一份受保护源码，实际测试前后三十项 SHA 全部匹配。Root 将九份
+源码按精确字节集成到相同 `3f5e3f71` 主线，只有三份说明／导航另由 Root 更新；不把私有
+候选与主线精确集成说成两次独立用例。格式仍为 112 family／113 header type，本项没有新
+持久 codec、capability 或 active writer。N1 中的 1000 次 resident 内存操作不代替 P3.4 的
+持久化混合序列、每次／每十次保存、flush 故障和 kill／重开矩阵。
+
+当前来源快照、候选克隆与比较仍包括完整 catalog metadata（revision records、policies、
+依赖等），不能只按资产数或 K 计算整次成本。首包限两个已有保存 revision 的 resident
+owner，未打开／无 revision／混合 legacy／结构／Settings 不准入，也不接 manifest producer。
+新内核没有替换生产 `CELLRCB1`、Preserve 全历史 rebase 或物理发布／恢复流程。
+
+本机证据在任务根 `p3-normalized/`：`source-ready-r3.json`、`source-review-r3.json`、
+`qa-r3.json`、`root-main-integration-r1.json` 与 `final-review-r1.json`；原源审、r1／r2 源码
+和 `qa-r2.json`、`logs/normalized-native-eight-r2.raw.log` 全部保留。正式 WAL 后续先实现
+独立的 CELLWAL2 连续前缀 reader；纯 prefix facts 不充当作者恢复或安装凭据。
+
+## P3.2a Sequence WAL 字节前缀读取
+
+本项在 `b26bed07` 后独立交付，源码和界限见[模块说明](../../project/docs/history-sequence-wal.md)。
+新 `SequenceWalPayloadV1` 以 direct role／schema／Project／profile 闭合唯一格式，沿用
+CELLWAL2 二十字节封装与 CRC 范围。previous 链绑定原始 payload digest，单帧 exact API
+与 scanner 共用一次 budgeted decode；没有新 magic、旧 decoder fallback 或 role 目录扩展。
+
+WAL sequence 与作者 cursor 分开，结构 fence 只推进前者、保持作者／history 不变。
+输入 anchor 未认证，fence 不是完整 checkpoint；同一 scan 的 CID 集跨 fence 保留，
+独立 anchored call 则不继承去重知识。坏最终 CRC 始终为 corruption，中间坏帧后不搜索
+magic；此前完整 facts 与从整个未接受帧开始的 remainder 均保留。输出只列条件事实及
+待解析强根，不认证 entry 目标、effect／context、闭包、权限、ledger 或作者安装。
+
+引用 discovery 在 typed Vec 分配前检查实际出现次数，字段顺序可变，fence／execute／
+undo-redo 的基础引用为 2／3／4，再加 new_objects。长度／额度与五次实际 byte pass 的
+保守 work reservation 在昂贵处理前检查；达到帧数上限不额外读 header。原词法算法只
+通过一份 crate-private bridge 复用，旧函数体、budget 和四个 payload 角色不变。
+
+独立源审无阻断。Native default integration 十四例、真实 Chrome 同组十四例全部通过，
+逐函数名一致，是十四个独立用例。包含独立逐位 CRC／手写 framing、三帧每个切断位置、
+完整末帧及中间损坏、raw digest 链、坐标／CID、严格形状、任意字段顺序下的精确引用
+额度、预算优先级、4096 小 fence 与 1 MiB 边界。不可 Deserialize 的 Facts compile-fail
+一例，旧 history codec 九例、旧 payload codec 十四例在 Native 通过；默认 Native／Wasm
+lib、feature-on Native all-targets 与 fmt 均通过。没有重复未改的 normalized 八例或旧全库。
+
+Root 按四份冻结源码精确集成到相同基线 Main，再登记一个真实 fixed-role family 和唯一
+生产 free-call `decode_complete/from_slice`；关联 `Deserializer::from_slice` 流式预检另作
+人工说明，没有假 audit 或扫描器扩展。完整 `--check --self-test` 为 113 family／114
+header type，原全部 self-test 及十二组 explicit-binding 测试通过；旧登记、Serde 审计及
+排除项保留。四项候选加十七项保护文件在实际测试前后二十一项 SHA 精确一致。
+
+本机证据位于任务根 `p3-wal-prefix/`：`source-ready-r1.json`、`source-review-r1.json`、
+`qa-r1.json`、`root-main-integration-r1.json` 和 `final-review-r1.json`；原命令／环境／退出码
+见 `logs/wal-prefix-*-r1.*`，正式格式日志为 `logs/p3-wal-prefix-main-format-selftest-r1.log`。
+这次没有实际 Storage writer、read-range、durable ACK、迁移或 App 交互；后续仍须完整
+resolver／effect／账本、引用写入、保存迁移及 P3.4 故障门，旧 CELLRCB1 生产路径未替换。
+
+## RecoveryRecord 对象 IO 与字节传输
+
+本片在 `5a194474` 后独立交付，完整边界见[对象传输说明](../../project/docs/recovery-record-object-transport.md)。
+它传输现正式 `RecoveryHistoryRecord` 投影，不是全部 `ProjectChangeSetData`；source
+capture 只持有原 Arc，parts 借用原字段，显式 prepare 才编码。十三类 operation 全部作为
+数据保留，Some 正文及 tombstone 内 working copies 提取到独立 private-publication 字节
+引用，None、双向完整 changes／requirements、对象声明及其覆盖顺序不变。domain／working
+schema 只是 label，不新增 Adapter，不恢复 creator CID／typed state，不执行 InjectedFailure。
+
+小 manifest 与 metadata／operations／双向 changes／raw bodies 分开，真实 Publisher CAS
+逐对象 store 后 bounded readback 核 exact logical bytes，manifest 最后写。已有 packet
+复用对象，不产生新 atomic writes；反序列化只还原 byte-backed unclassified record，
+不调用 from_recovery_record／apply／install。可选 parent barrier 默认关闭，Web 只确认
+IndexedDB transaction 和读回、`durable_flush=false`，不冒称 fsync 或作者 ACK。
+
+唯一逻辑字节、对象数、occurrence、work 与 staging 分账；读取 manifest 后先验证全 refs
+及聚合预算，再 fetch child。每个唯一 body 只构造一个不可变句柄，所有引用共享。
+1 MiB 只限制 manifest；大 data 保留独立限额，4 MiB delta／8 MiB paired changes 和
+16 KiB Settings 均实际验证。共享 lexer 仅提取同一 numeric-bound 循环，旧 wrapper 的
+限制与错误不变；transport 默认深度 96、硬限 127，真实 Native／Chrome 验证包裹后的
+127／128 边界，不增加 `unbounded_depth` 或依赖。
+
+首轮实际 Native 在 B 独立测试缺 Arc import 时编译失败、未执行用例，原日志保留。
+独立源审另发现声明 map 在 metadata／work／staging admission 前完整 clone；修正先作
+checked 三表 occurrence／work，再无分配三路 merge 作 bounded count，之后才构造 union。
+零 operation、12,288 输入声明、8,192 unique 的三种低预算门验证构造计数零、无 IO，
+默认正例验证 probe 确实接在真实路径；thread-local 隔离 Native 并行测试。
+
+最终 r2 Native 真实 DesktopFsStorage 十项、真实 Chrome IDB 同组十项通过，逐逻辑名
+一致，不称二十个独立用例。包括完整投影、正文精确二进制、capture／COW、不重复写、
+共享 hydration、早预算、坏 refs／canonical 数据、损坏既有 CAS、委托前后错误及深度。
+Native 使用任务目录、新 backend 挂回同目录；Web 使用 task-owned profile 和同 origin
+新连接。成功 wasm runner 没输出确切随机 DB 名，不补造记录，不称 browser cold。
+
+因共享 lexer 因子化，旧 payload 十四例与 prefix 十四例均分别在 Native／Chrome 通过；
+默认 Native／Wasm lib、feature-on Native all-targets 和 fmt 通过。九份候选加二十份保护
+源码在测试前后二十九项 SHA 精确相同。Core 八份与 B 唯一测试文件分工清晰，publisher
+只增加 object_path 的 crate-private 可见性，函数体不变；无 Storage／Editor／db／Cargo
+或 preview 修改。Root 将同基线九份源码按精确字节集成，不伪称第二次 Main 用例执行。
+
+机器登记新增 manifest／data 两个真实 private fixed-role family 和 transport ref 审核，
+生产 free-call 只有 codec `json/to_writer` 与 `decode/from_slice`；流式关联函数另行说明。
+当前为 115 family／116 header type。正式 self-test 首次暴露旧负例依赖“删除最后一项”
+的位置假设：新增最后一项是显式 reference_version 审核，不是通用 header。修正只让该
+负例明确删除真实可发现的 ObjectRef 审核，不重排条目、不改生产扫描规则；失败原始日志
+及修后完整 self-test 单独保留。
+
+任务根 `p3-record-transport/` 包含 source-ready／source-review／qa 的 r1、r2，原九源
+副本、`root-main-integration-r2.json`、`final-review-r2.json` 和原始日志索引。
+该层证明实际对象 put／去重／读回，不证明 Head compare-and-swap 发布、语义 effect／
+closure／ledger、WAL writer／RecoverySynced、保存／能力迁移或真实 Unknown／kill／冷开。
+旧生产 CELLRCB1／Preserve rebase 仍存在，P3.3／P3.4 继续保持待验。
+
+## P3.1c 生产条目来源绑定
+
+本片沿真实 ProjectSession 新条目接受、durable commit、Undo／Redo 和 SaveFlight
+保留原 command producer 关联；没有创建第二条历史，也未接新的持久 WAL。
+详情见[历史条目生产来源](../../project/docs/entry-producer-origin.md)。
+
+来源位于 ProjectChangeSet wrapper，与共享 payload Arc 分开；原始 CID、principal、
+expected revision／cursor 在 save-alias 改写前捕获。新条目正式绑定一次，移动不覆盖
+creator，非空显式 Save checkpoint 使用 Save CID，Preserve 不新增叶。保存 tail 的
+进程内重构只继承确切原条目关联；普通恢复记录仍为 unproven，不能凭逻辑 ID 伪造。
+成功 merge 标记为固定大小 MergedUnproven；超预算合并 scratch 被丢弃时，原快照和
+独立条目仍保持来源。该关联是历史元数据，不是 payload 封印、当前权限或成功回执。
+
+独立测试使用实际 Session Command／prepare／apply／accept 与真实接受的 SaveFlight
+尾部，未手工填造 tail，也没有用独立 toy history 代替。r5 Native 十项与真实 Chrome
+同组九项通过；Native 额外 Head gate 在实际委托写入点阻塞并接受后续编辑及 Undo／Redo。
+共享用例覆盖 fresh 多入口、no-op／seqMAX／dry-run／stale／失败、creator 与 move CID
+区分、UndoSave／AutoSave／Redo、save alias 原始基线、checkpoint crossing 和 merge。
+当前恢复与实际 scoped Settings retained 读回验证完整历史 ID 顺序、正文仍 dirty、已保存
+metadata 和 unproven 来源；这些是当前内存接缝事实，不恢复未来旧项目兼容要求。
+
+新增来源接口不单独编码正文；payload Arc、encoder trap／counter 和 recovery 投影核对
+均通过。瞬态 CreateCheckpoint 的私有 creator 只经源码接点、实际回执／状态／叶数量
+联合核对，未增加 getter 或宣称直接运行观察到该字段。
+
+首轮旧测试调用签名未适配导致编译失败；随后新夹具误将 CID 等同 logical ID、未修改
+Settings 却期待持久 Applied，以及测试模块路径拼写错误分别被编译／运行发现。修正
+仅涉及独立测试上下文和夹具，保留来源拒绝、Applied 要求及所有原始失败日志；正式
+Core 六份从首个 SourceReady 起未改变。最终候选八份加保护二十三份按 SHA 冻结。
+
+广覆盖 Native feature lib 为 403 passed／0 failed／1 ignored／8 filtered；明确排除七项
+向旧绝对路径输出的 read-admission 用例和一项旧格式 SIGKILL 专项，避免操作任务目录外
+材料，不称无保留全库通过。受影响 import、生命周期和 save-tail 已在实际执行组内。
+对象传输再次通过实际 Native 文件十项与真实 Chrome IDB 同组十项；IDB 新连接不等于
+浏览器冷开。默认 Native／Wasm lib、feature-on Native all-targets 与 workspace fmt 均通过。
+此片不替代新格式创建／引用 WAL／无保存重开／故障或真实 GUI 验收。预览优化继续暂停。
+任务根的 `p3-entry-origin/source-ready-r5.json`、`source-review-r5.json`、各版原始日志
+与最终 QA／集成报告构成本片证据；Main 使用同一精确源码，不伪称第二次测试执行。
+
+## P3 新项目引用格式：实现与验收中
+
+按 [ADR-0035](../adr/0035-single-project-format-baseline.md)，后续项目只设新格式基线，
+不再把旧项目 reader、转换器、双 writer 或迁移握手作为退出门。新布局与预算见
+[项目引用状态格式](../architecture/project-reference-state-format.md)。以下为未提交候选的
+分版本证据，不能与前述已提交阶段混为一项完成结论。
+
+实际 Native 文件与真实 Chrome IDB 已跑通同一条双蓝图正式创建、Command 修改、WAL
+flush、不 Save 释放并重开、Undo／Redo、scoped Checkpoint／Preserve Save、UndoSave／
+RedoSave、再次重开的正向链路。比较包含完整作者与 Saved 正文、保存 pin、history
+summary、cursor、资产身份和未选 owner，并验证关键 Undo／Redo 行为；完整历史 entry ID
+顺序仍须另验。IDB 新连接不等于浏览器冷启动，同一逻辑双端通过不算两个
+独立用例。对应最终正向候选为 Core r11，不把之后的账本修改自动计为已通过。
+
+r11 Native 另通过一项 hash 与长度均有效、重新链接当前对象图的负例：冷开拒绝绕过
+已覆盖 Save proof 的 checkpoint。后续普通 checkpoint 中重绑定 Save terminal／结果
+前缀的 S2b 问题已进入新候选与独立负例，尚待该版本实际执行。
+
+Main r11 的四项真实 Native 保存并发用例均通过：Preparing 期间接受真实 tail、HEAD
+委托前后阻塞时拒绝重入、确认后原请求恢复与双完成安装幂等，以及遗漏 Host 完成后的
+原候选恢复。用例观察的是发布写次数，不是心跳或所有磁盘写入；尚无 Web 异步并发、
+进程 kill、电源故障或真实 GUI 通过结论。
+
+private r13 接入实际闭包账本与跨普通 flush ACK 的 WAL 累积计费。首个 Project
+feature all-targets 编译仅报告缺失 BTreeMap import，原失败保留；r14 只补该 import，
+三项 Project 检查（feature Native all-targets、默认 Native lib、feature Wasm lib）均通过，
+前后 55 源码加 9 配置 SHA 一致，尚未执行新账本的运行门。独立审查另发现 SavedSelection
+冷验证必读的历史 Catalog 没有计入闭包，已要求按实际对象浅强引用计费。未来重锚空间预留、Save-tail
+裁剪、大历史冷缓存、冷 WAL 对象覆盖、结果退役、创建同原 plan 的恢复，以及 Saved
+原始字节 pin 与语义 ImageId 的分离仍须闭合；P3 与 64 MiB 容量门均未完成。
+
+Main Host R10 的三个精确用例实际为二项通过、一项失败：非活动 B 的 dirty／重复创建
+guard 和 Draft／pending Run guard 通过；真实单节点 pointer 拖动在提交后被拒绝为
+`action has no persistent reference producer`，尚未实际接受或保存。修复应落在共享
+Command lowering，不把真实指针用例换成手工 MoveMany 后宣称 GUI 通过。原声明编辑用例
+仍未通过，不隐藏或替换该门。
+
+后续实际记录按候选分别保留：
+
+- A15 的正式双蓝图 full-pair 正向链路再次通过；admission 两例为一项通过、一项失败。
+  新 later-checkpoint 用例在修改准入就被拒绝，尚未执行篡改或 cold causal 断言，不能
+  宣称 S2b 负例通过；512 事件 Saved raw 回归也因此未运行。
+- 只增强原失败断言的诊断后，确认该拒绝发生在 cursor `9→9`，为
+  `BudgetExceeded: object visits / NeedsCold`。A16 保持 Hot 256 不变，增加八个固定阶段
+  的计数；原 exact 场景实测 charged 256，失败阶段 WalIndex，其 181 次 attempts 明显
+  高于 HistoryLedger 的 47 次。两次失败均保留，未靠提高预算、吞错或重试作者动作通过。
+- B11 把单节点 Move 在共享 lowerer 规范为既有 MoveMany 单元素批次，保留完整来源与
+  graph／node 身份，descriptor 和真实指针测试不变。领域目标实际十项通过（原七项加
+  新三项）。App 指针用例越过原 producer 拒绝，随后在 Save／recovery flush 协调处
+  因 `Save owns publication lane; recovery flush is paused` 失败，完整用例仍未通过。
+- 历史 Catalog 真实 CAS 的两项新回归使用正式 Core、合法测试领域和独立角色并集
+  oracle。首轮编译成功，两个运行均因测试领域标识符含非法连字符而失败；仅将常量改成
+  合法的 `qa.catalog_scalar` 后，同两例实际二项通过。验证 distinct／shared Catalog
+  精确字节账、物理 pin 与 B raw 不递归计费、旧 cold 账保持，以及 fresh provider 重开。
+  测试中的 history 对比是 summary／cursor；这些结果不算生产 Blueprint、Chrome、
+  完整 64 MiB 容量或 warm transition 验收。r1 失败及 r3 测试源均保留。
+
+任务目录 `cell-large-document-p2-p3-20261025/p3-new-format/` 中保留逐版 source-frozen、
+原始命令日志与 QA 收据；上述主要证据分别为 `compile-checkpoint-r11/qa-result.json`、
+`main-chrome-save-proof-r1/qa-result.json`、`main-save-concurrency-r2/qa-result.json`、
+`compile-checkpoint-r14/qa-result.json`、`main-host-fixture-r2/qa-result.json`、
+`main-native-core-r15-r1/qa-result.json`、`private-budget-diagnostic-r16-r1/qa-result.json`
+和 `main-single-move-r11-r1/qa-result.json`。
+Catalog 两例的真实结果另见 `main-ledger-real-cas-r2/qa-result.json`；它使用 A15 生产
+源码加受条件编译保护的 test-only mod，不包含私有 A16 预算诊断或 A17 的 WAL 索引修改。
+Inspector 按属性精确投影与行级失效仍是设计门，见
+[投影契约](../architecture/editor-projection-invalidation.md)；尚未改其 Rust 实现。
+PreviewDocumentSync 优化继续暂停。
 
 ## 前置证据与限制
 

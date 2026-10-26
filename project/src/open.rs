@@ -27,7 +27,7 @@ pub struct DesktopProjectSession {
     resource: Mutex<ProjectResourceSession<DesktopFsStorage>>,
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
-    _lease: Option<ProjectWriteLease>,
+    _lease: Option<std::sync::Arc<Mutex<ProjectWriteLease>>>,
     // Last: all native Session owners retire before this same read-scope handle.
     read_admission: Option<crate::ProjectReadAdmissionHandle>,
 }
@@ -812,7 +812,10 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             let lease_unhealthy = self
                 ._lease
                 .as_ref()
-                .and_then(ProjectWriteLease::health_error)
+                .and_then(|lease| match lease.lock() {
+                    Ok(held) => held.health_error(),
+                    Err(_) => Some("writer lease poisoned".into()),
+                })
                 .is_some();
             let external = self
                 .external
@@ -852,7 +855,10 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             let lease_unhealthy = self
                 ._lease
                 .as_ref()
-                .and_then(ProjectWriteLease::health_error)
+                .and_then(|lease| match lease.lock() {
+                    Ok(held) => held.health_error(),
+                    Err(_) => Some("writer lease poisoned".into()),
+                })
                 .is_some();
             let external = self
                 .external
@@ -1036,7 +1042,6 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
         Box::pin(async move {
-            let mut resource = self.import_resource("accept session edit", false)?;
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
@@ -1049,7 +1054,10 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 },
                 expected: expected_edit,
             };
-            Ok(pollster::block_on(resource.accept_in_session(&request)))
+            let result = self
+                .accept_reference_port(&request, "accept session edit")
+                .await?;
+            Ok(result)
         })
     }
 
@@ -1063,7 +1071,6 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
         Box::pin(async move {
-            let mut resource = self.import_resource("accept session edit", false)?;
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
@@ -1076,9 +1083,11 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 },
                 expected: expected_edit,
             };
-            Ok(pollster::block_on(
-                resource.accept_in_session_receipt(&request),
-            ))
+            let result = self
+                .accept_reference_port(&request, "accept session edit")
+                .await?;
+            let mut resource = self.import_resource("accept session edit receipt", false)?;
+            Ok(resource.compact_session_edit_result(result))
         })
     }
 
@@ -1114,26 +1123,20 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionEdit> {
         Box::pin(async move {
-            let resource = self.import_resource("prepare session edit", true)?;
             let request = crate::ProjectSessionEditRequest {
                 command: ProjectCommandRequest {
                     command_id,
-                    command,
-                    label,
                     expected_revision: expected_published_revision,
                     principal: self.principal.clone(),
+                    label,
                     merge_key: None,
                     dry_run: false,
+                    command,
                 },
                 expected: expected_edit,
             };
-            pollster::block_on(resource.prepare_session_edit(&request)).map_err(|error| {
-                ProjectSessionPortError::from_command(
-                    "prepare session edit",
-                    error.code,
-                    error.message,
-                )
-            })
+            self.prepare_reference_port(&request, "prepare session edit")
+                .await
         })
     }
 
@@ -1150,7 +1153,10 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     "review principal differs from this provider",
                 ));
             }
+            self.maintain_reference_plan(&plan, "apply prepared session edit")
+                .await?;
             let mut resource = self.import_resource("apply prepared session edit", true)?;
+            resource.require_reference_acceptance_available("apply prepared session edit")?;
             Ok(pollster::block_on(
                 resource.apply_prepared_session_edit(plan),
             ))
@@ -1170,7 +1176,10 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     "review principal differs from this provider",
                 ));
             }
+            self.maintain_reference_plan(&plan, "apply prepared session edit")
+                .await?;
             let mut resource = self.import_resource("apply prepared session edit", true)?;
+            resource.require_reference_acceptance_available("apply prepared session edit")?;
             let result = pollster::block_on(resource.apply_prepared_session_edit(plan));
             Ok(resource.compact_session_edit_result(result))
         })
@@ -1206,6 +1215,25 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_published_revision: ProjectRevision,
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        self.prepare_session_save_scoped_with_history(
+            command_id,
+            scope,
+            crate::ProjectSessionSaveHistory::Checkpoint,
+            label,
+            expected_published_revision,
+            expected_edit,
+        )
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save_scoped_with_history(
+        &self,
+        command_id: ProjectCommandId,
+        scope: crate::ProjectSessionSaveScope,
+        history: crate::ProjectSessionSaveHistory,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
         Box::pin(async move {
             let resource = self.import_resource("prepare session save", false)?;
             let reconcile = resource.session_save_needs_reconciliation();
@@ -1233,11 +1261,14 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     crate::ProjectSessionSaveScope::Settings => ProjectCommand::SaveSettings,
                 },
             };
-            pollster::block_on(resource.prepare_session_save(&request, expected_edit)).map_err(
-                |e| {
-                    ProjectSessionPortError::from_command("prepare session save", e.code, e.message)
-                },
-            )
+            pollster::block_on(resource.prepare_session_save_with_history(
+                &request,
+                expected_edit,
+                history,
+            ))
+            .map_err(|e| {
+                ProjectSessionPortError::from_command("prepare session save", e.code, e.message)
+            })
         })
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -1522,35 +1553,75 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
     #[cfg(feature = "memory-first-authoring")]
     fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
         Box::pin(async move {
-            let (snapshot, already_synced) = {
+            let (target, mut snapshot, already_synced) = {
                 let resource = self.import_resource("flush session recovery", false)?;
-                (
-                    resource.freeze_recovery_batch().map_err(|error| {
-                        crate::session_port::recovery_port_error("flush session recovery", error)
-                    })?,
-                    resource.recovery_synced_seq(),
-                )
+                let target = resource.recovery_flush_target();
+                let snapshot =
+                    resource
+                        .freeze_recovery_batch_through(&target)
+                        .map_err(|error| {
+                            crate::session_port::recovery_port_error(
+                                "flush session recovery",
+                                error,
+                            )
+                        })?;
+                (target, snapshot, resource.recovery_synced_seq())
             };
-            let Some(snapshot) = snapshot else {
+            if snapshot.is_none() {
                 return Ok(already_synced);
-            };
-            let prepared = snapshot.prepare().map_err(|error| {
-                crate::session_port::recovery_port_error("flush session recovery", error)
-            })?;
+            }
             let storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, &self.root)
                 .build()
                 .map_err(|error| {
                     crate::session_port::recovery_port_error("flush session recovery", error.into())
                 })?;
-            prepared.persist(&storage).await.map_err(|error| {
-                crate::session_port::recovery_port_error("flush session recovery", error)
-            })?;
-            self.import_resource("flush session recovery", false)?
-                .ack_recovery_batch(prepared)
-                .map_err(|error| {
+            // One public request confirms its original WAL ordinal, even when
+            // that prefix requires several <=513-ref jobs. Later tail is not
+            // chased, and each original job owns its budget/plan on failure.
+            for _ in 0..=256 {
+                let batch = snapshot.take().ok_or_else(|| {
+                    crate::session_port::recovery_port_error(
+                        "flush session recovery",
+                        crate::session_recovery::RecoveryLogError::Precondition,
+                    )
+                })?;
+                let prepared = batch.prepare().map_err(|error| {
                     crate::session_port::recovery_port_error("flush session recovery", error)
-                })
+                })?;
+                prepared.persist(&storage).await.map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })?;
+                let mut resource = self.import_resource("flush session recovery", false)?;
+                let through = resource.ack_recovery_batch(prepared).map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })?;
+                if let Some(receipt) = resource.last_publication() {
+                    self.external
+                        .lock()
+                        .map_err(|_| {
+                            desktop_port_error(
+                                "flush session recovery",
+                                DesktopProjectCommandError::Poisoned,
+                            )
+                        })?
+                        .acknowledge(receipt);
+                }
+                if resource.recovery_flush_reached(&target).map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })? {
+                    return Ok(through);
+                }
+                snapshot = resource
+                    .freeze_recovery_batch_through(&target)
+                    .map_err(|error| {
+                        crate::session_port::recovery_port_error("flush session recovery", error)
+                    })?;
+            }
+            Err(crate::session_port::recovery_port_error(
+                "flush session recovery",
+                crate::session_recovery::RecoveryLogError::Budget,
+            ))
         })
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -1817,11 +1888,10 @@ impl ProjectSessionExternalPort for DesktopProjectSession {
                     DesktopProjectCommandError::ReadOnly,
                 ));
             }
-            if let Some(message) = self
-                ._lease
-                .as_ref()
-                .and_then(ProjectWriteLease::health_error)
-            {
+            if let Some(message) = self._lease.as_ref().and_then(|lease| match lease.lock() {
+                Ok(held) => held.health_error(),
+                Err(_) => Some("writer lease poisoned".into()),
+            }) {
                 return Err(desktop_port_error(
                     "recover failed publication and reset history",
                     DesktopProjectCommandError::LeaseUnhealthy(message),
@@ -1900,7 +1970,8 @@ fn desktop_port_error(
         ),
         DesktopProjectCommandError::ResourceSession(error) => {
             let code = match &error {
-                ProjectResourceSessionError::Command(error) => {
+                ProjectResourceSessionError::Command(error)
+                | ProjectResourceSessionError::CreationPublication { error, .. } => {
                     return ProjectSessionPortError::from_command(
                         operation,
                         error.code,
@@ -2042,11 +2113,10 @@ impl DesktopProjectSession {
                     DesktopProjectCommandError::ReadOnly,
                 ));
             }
-            if let Some(message) = self
-                ._lease
-                .as_ref()
-                .and_then(ProjectWriteLease::health_error)
-            {
+            if let Some(message) = self._lease.as_ref().and_then(|lease| match lease.lock() {
+                Ok(held) => held.health_error(),
+                Err(_) => Some("writer lease poisoned".into()),
+            }) {
                 return Err(desktop_port_error(
                     operation,
                     DesktopProjectCommandError::LeaseUnhealthy(message),
@@ -2061,11 +2131,10 @@ impl DesktopProjectSession {
         if self.access_mode == ProjectAccessMode::ReadOnly {
             return Err(DesktopProjectCommandError::ReadOnly);
         }
-        if let Some(message) = self
-            ._lease
-            .as_ref()
-            .and_then(ProjectWriteLease::health_error)
-        {
+        if let Some(message) = self._lease.as_ref().and_then(|lease| match lease.lock() {
+            Ok(held) => held.health_error(),
+            Err(_) => Some("writer lease poisoned".into()),
+        }) {
             return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
         }
         let external = self.poll_external_changes()?;
@@ -2119,22 +2188,24 @@ impl DesktopProjectSession {
         access_mode: ProjectAccessMode,
         read_admission: Option<crate::ProjectReadAdmissionHandle>,
     ) -> Result<Self, DesktopProjectOpenError> {
+        Self::open_with_domains(root, access_mode, read_admission, Vec::new()).await
+    }
+    pub(crate) async fn open_with_domains(
+        root: impl AsRef<Path>,
+        access_mode: ProjectAccessMode,
+        read_admission: Option<crate::ProjectReadAdmissionHandle>,
+        domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+    ) -> Result<Self, DesktopProjectOpenError> {
         if read_admission.is_some() && access_mode != ProjectAccessMode::ReadOnly {
             return Err(crate::ProjectReadAdmissionError::Unavailable.into());
         }
-        let mut workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
+        let workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
         let before_manifest = read_open_image(
             &workspace.layout().manifest_path(),
             crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,
             read_admission.as_ref(),
-            None,
+            Some(64 * 1024),
         )?;
-        let preflight_storage = DesktopFsStorage::builder()
-            .mount_read_only(StorageScheme::Project, workspace.layout().root())
-            .build()?;
-        crate::managed::preflight_with_read_admission(&preflight_storage, read_admission.as_ref())
-            .await
-            .map_err(ProjectResourceSessionError::from)?;
         let before_head = read_open_image(
             &workspace
                 .layout()
@@ -2142,16 +2213,15 @@ impl DesktopProjectSession {
                 .join(crate::publication::PROJECT_HEAD_PATH),
             crate::ProjectReadAdmissionPhase::HeadBytes,
             read_admission.as_ref(),
-            Some(64 * 1024),
+            Some(1024 * 1024),
         )?;
-        let mut lease = match access_mode {
+        let lease = match access_mode {
             ProjectAccessMode::ReadOnly => None,
-            ProjectAccessMode::Writable => Some(ProjectWriteLease::acquire(
-                workspace.layout(),
-                workspace.manifest().project_id,
-            )?),
+            ProjectAccessMode::Writable => Some(std::sync::Arc::new(Mutex::new(
+                ProjectWriteLease::acquire(workspace.layout(), workspace.manifest().project_id)?,
+            ))),
         };
-        let root_storage = match access_mode {
+        let storage = match access_mode {
             ProjectAccessMode::Writable => DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, workspace.layout().root())
                 .build()?,
@@ -2159,16 +2229,11 @@ impl DesktopProjectSession {
                 .mount_read_only(StorageScheme::Project, workspace.layout().root())
                 .build()?,
         };
-        // Revalidate after lease acquisition; replacement cannot become a recovery write.
-        workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
-        crate::managed::preflight_with_read_admission(&root_storage, read_admission.as_ref())
-            .await
-            .map_err(ProjectResourceSessionError::from)?;
         if read_open_image(
             &workspace.layout().manifest_path(),
             crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,
             read_admission.as_ref(),
-            None,
+            Some(64 * 1024),
         )? != before_manifest
             || read_open_image(
                 &workspace
@@ -2177,7 +2242,7 @@ impl DesktopProjectSession {
                     .join(crate::publication::PROJECT_HEAD_PATH),
                 crate::ProjectReadAdmissionPhase::HeadBytes,
                 read_admission.as_ref(),
-                Some(64 * 1024),
+                Some(1024 * 1024),
             )? != before_head
         {
             return Err(
@@ -2188,56 +2253,47 @@ impl DesktopProjectSession {
                 .into(),
             );
         }
-        if access_mode == ProjectAccessMode::Writable {
-            let writer = lease.as_mut().expect("writable open owns lease");
-            crate::format_migration::confirm_ordinary_open(&root_storage, &mut || {
-                writer
-                    .heartbeat()
-                    .map_err(|error| crate::ProjectCommitError::InvalidPlan(error.to_string()))
-            })
-            .await
-            .map_err(ProjectResourceSessionError::from)?;
-            crate::managed::recover(&root_storage)
-                .await
-                .map_err(ProjectResourceSessionError::from)?;
-            workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
-        }
-        let storage = DesktopFsStorage::builder()
-            .mount_read_only(
-                StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
-            .build()?;
-        let repository = ResourceRepository::open_with_system_ids(storage).await?;
-        let catalog_project = repository.catalog().project_id;
-        if workspace.manifest().project_id != catalog_project {
+        let guard = lease
+            .as_ref()
+            .map(|lease| crate::ProjectReferenceWriterGuard::native(lease.clone()));
+        let authority = ProjectResourceSession::open_with_domains(
+            storage,
+            access_mode,
+            SystemIdGenerator,
+            db::HistoryLimits::default(),
+            domains,
+            guard,
+        )
+        .await?;
+        let project = workspace.manifest().project_id;
+        if authority.state().catalog.project_id != project {
             return Err(DesktopProjectOpenError::ProjectIdentityMismatch {
-                manifest: workspace.manifest().project_id,
-                catalog: catalog_project,
+                manifest: project,
+                catalog: authority.state().catalog.project_id,
             });
         }
-        let principal = local_principal(workspace.manifest().project_id, "desktop");
-        let mut authority =
-            ProjectResourceSession::open_with_system_ids(root_storage, access_mode).await?;
-        if access_mode == ProjectAccessMode::Writable {
-            let mut authorized_catalog = authority.state().catalog.clone();
-            bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
-            authority
-                .replace_policies_from_trusted_host(authorized_catalog.policies)
-                .await?;
-        }
+        let settings = authority.reference_settings().ok_or_else(|| {
+            ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "project settings missing",
+            ))
+        })?;
+        let mut manifest = ProjectManifest::new(project, &settings.name);
+        manifest.apply_settings(&settings);
+        manifest.created_at = authority.state().catalog.created_at;
+        manifest.updated_at = authority.state().catalog.updated_at;
         let canonical_root = workspace.layout().root().canonicalize()?;
         let mut external = DesktopProjectWatcher::new(&canonical_root)?;
         external.initialize_from_publication(
             authority
                 .last_publication()
-                .expect("opened resource publication"),
+                .expect("validated reference HEAD"),
         );
         Ok(Self {
             root: canonical_root,
-            manifest: workspace.manifest().clone(),
+            manifest,
             access_mode,
-            principal,
+            principal: local_principal(project, "desktop"),
             resource: Mutex::new(authority),
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
@@ -2375,11 +2431,10 @@ impl DesktopProjectSession {
         if self.access_mode == ProjectAccessMode::ReadOnly {
             return Err(DesktopProjectCommandError::ReadOnly);
         }
-        if let Some(message) = self
-            ._lease
-            .as_ref()
-            .and_then(ProjectWriteLease::health_error)
-        {
+        if let Some(message) = self._lease.as_ref().and_then(|lease| match lease.lock() {
+            Ok(held) => held.health_error(),
+            Err(_) => Some("writer lease poisoned".into()),
+        }) {
             return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
         }
         let command_id = self
@@ -2491,11 +2546,10 @@ impl DesktopProjectSession {
         if self.access_mode == ProjectAccessMode::ReadOnly {
             return Err(DesktopProjectCommandError::ReadOnly);
         }
-        if let Some(message) = self
-            ._lease
-            .as_ref()
-            .and_then(ProjectWriteLease::health_error)
-        {
+        if let Some(message) = self._lease.as_ref().and_then(|lease| match lease.lock() {
+            Ok(held) => held.health_error(),
+            Err(_) => Some("writer lease poisoned".into()),
+        }) {
             return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
         }
         let mut resource = self
@@ -2727,3 +2781,150 @@ mod asset_view_authorization_desktop_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "saved_resource_package_access_tests.rs"]
 mod saved_resource_package_access_tests;
+
+#[cfg(feature = "memory-first-authoring")]
+impl DesktopProjectSession {
+    async fn run_reference_maintenance(
+        &self,
+        ticket: &crate::history::ReferenceMaintenanceTicket,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<(), ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let wait = {
+                let resource = self.import_resource(operation, false)?;
+                resource
+                    .validate_reference_maintenance(ticket, request)
+                    .map_err(|e| {
+                        ProjectSessionPortError::from_command(operation, e.code, e.message)
+                    })?;
+                if !resource.reference_maintenance_needed().map_err(|e| {
+                    ProjectSessionPortError::from_command(operation, e.code, e.message)
+                })? {
+                    return Ok(());
+                }
+                resource
+                    .reference_runtime()
+                    .ok_or_else(|| {
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Unsupported,
+                            operation,
+                            "reference maintenance unavailable",
+                        )
+                    })?
+                    .wait_save_lane()
+                    .map_err(|e| {
+                        ProjectSessionPortError::from_command(operation, e.code, e.message)
+                    })?
+            };
+            wait.await
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?;
+            self.flush_session_recovery().await?;
+            let resource = self.import_resource(operation, false)?;
+            resource
+                .validate_reference_maintenance(ticket, request)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?;
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "maintenance prefix did not retire within bounded queue",
+        ))
+    }
+    async fn prepare_reference_port(
+        &self,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let step = {
+                let mut resource = self.import_resource(operation, true)?;
+                resource.reference_prepare_step(request).map_err(|e| {
+                    ProjectSessionPortError::from_command(operation, e.code, e.message)
+                })?
+            };
+            match step {
+                crate::history::ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                    self.run_reference_maintenance(&ticket, request, operation)
+                        .await?;
+                    if let Some(plan) = prepared {
+                        return Ok(plan);
+                    }
+                }
+            }
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "maintenance preparation bound",
+        ))
+    }
+    async fn accept_reference_port(
+        &self,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+    ) -> Result<crate::ProjectSessionEditResult, ProjectSessionPortError> {
+        for _ in 0..=256 {
+            let step = {
+                let mut resource = self.import_resource(operation, true)?;
+                if let Some(result) = resource.reference_cached_edit(request) {
+                    return Ok(result);
+                }
+                match resource.reference_prepare_step(request) {
+                    Ok(step) => step,
+                    Err(error) => {
+                        return Ok(resource.reference_failure_result(&request.command, error));
+                    }
+                }
+            };
+            match step {
+                crate::history::ReferencePrepareStep::Ready(plan) => {
+                    self.maintain_reference_plan(&plan, operation).await?;
+                    let mut resource = self.import_resource(operation, true)?;
+                    return Ok(pollster::block_on(
+                        resource.apply_prepared_session_edit(plan),
+                    ));
+                }
+                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                    self.run_reference_maintenance(&ticket, request, operation)
+                        .await?;
+                    if let Some(plan) = prepared {
+                        let mut resource = self.import_resource(operation, true)?;
+                        return Ok(pollster::block_on(
+                            resource.apply_prepared_session_edit(plan),
+                        ));
+                    }
+                }
+            }
+        }
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            operation,
+            "bounded preterminal maintenance did not complete",
+        ))
+    }
+    async fn maintain_reference_plan(
+        &self,
+        plan: &crate::ProjectPreparedSessionEdit,
+        operation: &'static str,
+    ) -> Result<(), ProjectSessionPortError> {
+        let Some(request) = plan.reference_request() else {
+            return Ok(());
+        };
+        let ticket = {
+            let resource = self.import_resource(operation, false)?;
+            if !resource
+                .reference_maintenance_needed()
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
+            {
+                return Ok(());
+            }
+            resource
+                .capture_reference_maintenance(request)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
+        };
+        self.run_reference_maintenance(&ticket, request, operation)
+            .await
+    }
+}

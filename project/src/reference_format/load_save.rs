@@ -1,0 +1,500 @@
+//! Latest Save proof: finite verified N -> original accepted tail -> M -> K.
+//! Old entries use path witnesses, so this never follows previous Save proofs.
+use super::*;
+
+pub(super) async fn verify<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    frame: &WalFrame,
+    after: &ValidatedState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    b: &mut Budget,
+) -> Result<()> {
+    let proof = frame
+        .save
+        .as_ref()
+        .ok_or_else(|| invalid("Save completion proof missing"))?;
+    require(
+        matches!(frame.kind, WalKind::Save)
+            && proof.tail.len() <= 256
+            && proof.selected.len() <= 2
+            && !proof.selected.is_empty()
+            && proof.selected.windows(2).all(|w| w[0].owner < w[1].owner)
+            && frame.source == proof.through_state
+            && frame.from == frame.to
+            && frame.from == after.root.cursor
+            && frame.epoch == frame.from.session
+            && proof.frozen_cursor.session == frame.epoch
+            && proof.frozen_cursor.seq <= frame.from.seq
+            && proof
+                .frozen_sequence
+                .checked_add(proof.tail.len() as u64)
+                .and_then(|n| n.checked_add(1))
+                == Some(frame.sequence),
+        "Save finite exact source/range",
+    )?;
+    let published: PublishedCommit = codec::read(
+        storage,
+        &proof.published_commit,
+        project,
+        Role::PublishedCommit,
+        b,
+    )
+    .await?;
+    let parent = published
+        .parent
+        .as_ref()
+        .ok_or_else(|| invalid("Save physical predecessor missing"))?;
+    let previous: PublishedCommit =
+        codec::read(storage, parent, project, Role::PublishedCommit, b).await?;
+    require(
+        previous.publication_generation.checked_add(1) == Some(published.publication_generation),
+        "Save physical generation",
+    )?;
+    let original: RequestData =
+        codec::read(storage, &proof.original, project, Role::Request, b).await?;
+    let RequestData::Save {
+        value: request,
+        expected,
+        history: policy,
+    } = original
+    else {
+        return Err(invalid("Save original request kind"));
+    };
+    require(
+        request.command_id == frame.command_id
+            && expected == proof.frozen_cursor
+            && policy == proof.history
+            && !request.dry_run
+            && request.merge_key.is_none()
+            && request.principal == published.principal
+            && request.expected_revision.value() <= previous.publication_generation,
+        "Save original input/physical producer",
+    )?;
+    let input_binding = save_binding(&request, expected, policy, b)?;
+    require(
+        input_binding == frame.binding,
+        "Save original request digest",
+    )?;
+    let frozen = state(
+        storage,
+        project,
+        &proof.frozen_state,
+        parent,
+        previous.publication_generation,
+        domains,
+        limits,
+        b,
+    )
+    .await?;
+    validate_stack_endpoints(&frozen)?;
+    require(
+        frozen.root.cursor == expected,
+        "Save verified frozen cursor N",
+    )?;
+    let scope = match &request.command {
+        crate::ProjectCommand::SaveAll => None,
+        crate::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
+        _ => return Err(invalid("Save scope profile")),
+    };
+    if let Some(owner) = scope {
+        require(frozen.owners.contains_key(&owner), "Save scope owner")?;
+    }
+    crate::external_plan::authorize(&frozen.state, &request.principal, "project.view", None)?;
+    let mut selected = Vec::new();
+    for (id, author) in &frozen.owners {
+        if scope.is_some_and(|target| target != *id) {
+            continue;
+        }
+        for capability in ["asset.view", "project.domain.commit"] {
+            crate::external_plan::authorize(
+                &frozen.state,
+                &request.principal,
+                capability,
+                Some(*id),
+            )?;
+        }
+        if author.image != frozen.selections[id].image {
+            selected.push(*id);
+        }
+    }
+    require(
+        selected == proof.selected.iter().map(|v| v.owner).collect::<Vec<_>>()
+            && frozen_save_binding(input_binding, &proof.frozen_state, &selected, b)?
+                == proof.frozen_binding,
+        "Save exact original K/source binding",
+    )?;
+    let mut history = frozen.history.clone();
+    let mut owners = frozen.owners.clone();
+    let mut selections = frozen.selections.clone();
+    let checkpoint = match (policy, &proof.checkpoint_entry) {
+        (SavePolicy::Checkpoint, Some(reference)) => {
+            let mut images = Images {
+                storage,
+                project,
+                state: &after.state,
+                domains,
+                index: &after.images,
+                resolved: BTreeMap::new(),
+                ledger: ObjectBatch::default(),
+            };
+            let entry = images.entry(reference, b).await?;
+            let Effect::SavedSelection {
+                owners: edges,
+                witness,
+                ..
+            } = &entry
+                .reference_entry()
+                .ok_or_else(|| invalid("Save checkpoint immutable proof"))?
+                .effect
+            else {
+                return Err(invalid("Save checkpoint effect kind"));
+            };
+            require(
+                witness.source == proof.frozen_state,
+                "Save checkpoint exact frozen source",
+            )?;
+            // An exact typed comparison retains every pin/time/owner field.
+            let a = codec::encode(edges, CONTROL_BYTES, b)?;
+            let c = codec::encode(&proof.selected, CONTROL_BYTES, b)?;
+            require(a == c, "Save checkpoint exact selected edges")?;
+            interpret_save_effect(
+                &entry
+                    .reference_entry()
+                    .ok_or_else(|| invalid("Save checkpoint effect"))?
+                    .effect,
+                false,
+                &mut owners,
+                &mut selections,
+            )?;
+            let plan = history
+                .prepare_record::<ProjectResourceState>(entry.clone())
+                .map_err(io)?;
+            history.commit_prepared::<ProjectResourceState>(plan);
+            Some(entry)
+        }
+        (SavePolicy::Preserve, None) => {
+            for edge in &proof.selected {
+                selections.insert(edge.owner, edge.after.clone());
+            }
+            None
+        }
+        _ => return Err(invalid("Save policy/checkpoint evidence")),
+    };
+    let frozen_owners = frozen.owners.clone();
+    let frozen_saved = frozen.selections.clone();
+    let frozen_copies = frozen.state.working_copies.clone();
+    let mut current = frozen;
+    let mut current_ref = proof.frozen_state.clone();
+    let mut sequence = proof.frozen_sequence;
+    let mut previous_digest = proof.frozen_previous;
+    for reference in &proof.tail {
+        let accepted: WalFrame =
+            codec::read(storage, reference, project, Role::WalFrame, b).await?;
+        require(
+            !matches!(accepted.kind, WalKind::Save)
+                && accepted.save.is_none()
+                && accepted.source == current_ref
+                && accepted.previous == previous_digest
+                && sequence.checked_add(1) == Some(accepted.sequence),
+            "Save original continuous accepted tail",
+        )?;
+        let next = state(
+            storage,
+            project,
+            &accepted.state,
+            parent,
+            previous.publication_generation,
+            domains,
+            limits,
+            b,
+        )
+        .await?;
+        validate_stack_endpoints(&next)?;
+        super::verify_frame(storage, project, &accepted, &current, &next, domains, b).await?;
+        let (kind, target) = match accepted.kind {
+            WalKind::Execute => (SaveReplayKind::Execute, next.history.next_undo_entry()),
+            WalKind::Undo => (SaveReplayKind::Undo, current.history.next_undo_entry()),
+            WalKind::Redo => (SaveReplayKind::Redo, current.history.next_redo_entry()),
+            WalKind::ResultOnly => (SaveReplayKind::Noop, None),
+            WalKind::Save => return Err(invalid("Save inside accepted author tail")),
+        };
+        replay_save_step(
+            kind,
+            target.as_ref(),
+            checkpoint.as_ref(),
+            &mut history,
+            &mut owners,
+            &mut selections,
+        )?;
+        sequence = accepted.sequence;
+        previous_digest = Some(reference.digest);
+        current_ref = accepted.state;
+        current = next;
+    }
+    require(
+        current_ref == proof.through_state
+            && current.root.cursor == frame.from
+            && sequence.checked_add(1) == Some(frame.sequence)
+            && previous_digest == frame.previous,
+        "Save through M exact original tail endpoint",
+    )?;
+    require(
+        same_index(&current.root.author, &after.root.author)
+            && current.owners.len() == after.owners.len()
+            && owners.len() == current.owners.len()
+            && owners
+                .iter()
+                .all(|(id, value)| current.owners.get(id).is_some_and(|v| same_owner(value, v)))
+            && current
+                .owners
+                .iter()
+                .all(|(id, value)| after.owners.get(id).is_some_and(|v| same_owner(value, v)))
+            && selections.len() == after.selections.len()
+            && selections.iter().all(|(id, value)| {
+                after
+                    .selections
+                    .get(id)
+                    .is_some_and(|v| same_saved(value, v))
+            }),
+        "Save replay exact author/Saved interpretation",
+    )?;
+    // Logical image identity alone never licenses rewriting its body. Save
+    // may replace only K's existing representation, whose actual semantics
+    // are compared against verified frozen N below.
+    require(
+        current.images.len() == after.images.len(),
+        "Save image index exact count",
+    )?;
+    let rewritten: BTreeSet<_> = proof
+        .selected
+        .iter()
+        .map(|edge| edge.after.image.to_string())
+        .collect();
+    for (key, reference) in current.images.entries(b)? {
+        if !rewritten.contains(key) {
+            require(
+                after.images.get(key, b)? == Some(reference),
+                "Save changed non-K ImageRef",
+            )?;
+        } else {
+            require(
+                after.images.get(key, b)?.is_some(),
+                "Save removed selected image",
+            )?;
+        }
+    }
+    let mut normalized_saved = current.saved.clone();
+    let mut expected_objects = ObjectBatch::default();
+    for (owner, selection) in &selections {
+        let reference = expected_objects.put(project, Role::SavedOwner, selection, b)?;
+        normalized_saved = normalized_saved.put(owner.to_string(), reference, b)?;
+    }
+    let expected_saved = normalized_saved.project(project, &mut expected_objects, b)?;
+    require(
+        same_index(&expected_saved, &after.root.saved),
+        "Save exact normalized Saved root",
+    )?;
+    let expected_history = HistoryProjection::default().project(
+        &history,
+        project,
+        proof.published_commit.clone(),
+        &mut ObjectBatch::default(),
+        b,
+    )?;
+    require(
+        expected_history == after.root.history,
+        "Save contextual history exact immutable order/entries",
+    )?;
+    require(
+        after.root.saved_through == expected && after.root.settings == current.root.settings,
+        "Save saved-through N/settings",
+    )?;
+    let terminal: TerminalResult =
+        codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
+    require(
+        terminal.request == proof.original
+            && terminal.command_id == frame.command_id
+            && terminal.binding == frame.binding
+            && terminal.wal_sequence == frame.sequence
+            && terminal.from == frame.from
+            && terminal.to == frame.to
+            && terminal.published_revision.value() == published.publication_generation,
+        "Save terminal exact producer/source",
+    )?;
+    require(
+        terminal.snapshot_owners.is_empty()
+            && terminal.snapshot_saved.is_empty()
+            && terminal.snapshot_catalog == after.root.catalog
+            && terminal.snapshot_settings == after.root.settings
+            && terminal.changed_images.is_empty()
+            && terminal.history_summary
+                == crate::ProjectHistoryState {
+                    can_undo: history.can_undo(),
+                    can_redo: history.can_redo(),
+                    undo_len: history.undo_len(),
+                    redo_len: history.redo_len(),
+                },
+        "Save exact result metadata/history",
+    )?;
+    match terminal.outcome {
+        TerminalOutcome::Publication {
+            status: crate::ProjectCommandStatus::Applied,
+            saved_through,
+        } => require(saved_through == expected, "Save terminal saved-through")?,
+        _ => return Err(invalid("Save terminal outcome")),
+    }
+    require(
+        after.results.get(&frame.command_id.to_string(), b)? == Some(&frame.terminal)
+            && after.results.len() == current.results.len() + 1,
+        "Save exact terminal index append",
+    )?;
+    for (key, value) in current.results.entries(b)? {
+        require(
+            after.results.get(key, b)? == Some(value),
+            "Save changed earlier CID result",
+        )?;
+    }
+    let mut changes = Vec::new();
+    for (id, target) in &selections {
+        let before = &current.state.catalog.assets[id];
+        if before.current_revision != Some(target.revision) {
+            changes.push(crate::ProjectChange::AssetRevisionChanged {
+                asset: *id,
+                before: before.current_revision,
+                after: Some(target.revision),
+            });
+        }
+        let dirty = current.owners[id].image != target.image;
+        if current.state.working_copies[id].dirty != dirty {
+            changes.push(crate::ProjectChange::WorkingCopyChanged { asset: *id, dirty });
+        }
+    }
+    codec::expected_reference(project, Role::Diff, &changes, &terminal.actual_diff, b)?;
+    let frozen_at = proof
+        .records
+        .first()
+        .ok_or_else(|| invalid("Save selected record missing"))?
+        .created_at;
+    require(
+        proof.records.iter().all(|r| r.created_at == frozen_at)
+            && published.at == frozen_at.max(current.state.catalog.updated_at),
+        "Save frozen timestamp/current global metadata",
+    )?;
+    let mut catalog: db::ResourceCatalog =
+        codec::read(storage, &previous.catalog, project, Role::Catalog, b).await?;
+    let mut physical = Index::load(storage, &previous.owners, project, b).await?;
+    require(
+        proof.records.len() == proof.selected.len(),
+        "Save exact new revision count",
+    )?;
+    for (edge, record) in proof.selected.iter().zip(&proof.records) {
+        require(
+            frozen_saved
+                .get(&edge.owner)
+                .is_some_and(|v| same_saved(v, &edge.before))
+                && frozen_owners.get(&edge.owner).is_some_and(|v| {
+                    edge.after.image == v.image && edge.after.author_revision == v.revision
+                })
+                && edge.owner == edge.after.owner,
+            "Save selected exact frozen semantic endpoint/before",
+        )?;
+        let adapter = runtime::adapter(&after.state, edge.owner, domains)?;
+        let descriptor = adapter
+            .persistence_descriptor()
+            .ok_or_else(|| invalid("Save domain profile"))?;
+        let source_copy = &frozen_copies[&edge.owner];
+        let after_copy = if after.owners[&edge.owner].image == edge.after.image {
+            after.state.working_copies[&edge.owner].bytes.clone()
+        } else {
+            let mut images = Images {
+                storage,
+                project,
+                state: &after.state,
+                domains,
+                index: &after.images,
+                resolved: BTreeMap::new(),
+                ledger: ObjectBatch::default(),
+            };
+            images.get(edge.after.image, edge.owner, b).await?.body
+        };
+        for body in [&source_copy.bytes, &after_copy] {
+            require(
+                body.size_upper_bound() as u64 <= descriptor.max_body_bytes,
+                "Save selected comparison before allocation",
+            )?;
+            b.stage(
+                (body.size_upper_bound() as u64)
+                    .checked_mul(3)
+                    .ok_or_else(|| budget("Save comparison staging"))?,
+            )?;
+            b.work(
+                (body.size_upper_bound() as u64)
+                    .checked_mul(4)
+                    .ok_or_else(|| budget("Save comparison passes"))?,
+            )?;
+        }
+        let source_bytes = source_copy
+            .bytes
+            .materialize(descriptor.max_body_bytes as usize)?;
+        let target_bytes = after_copy.materialize(descriptor.max_body_bytes as usize)?;
+        require(
+            adapter.canonical_image_bytes(edge.owner, source_bytes)?
+                == adapter.canonical_image_bytes(edge.owner, target_bytes)?,
+            "Save reanchor actual frozen body semantic equality",
+        )?;
+        let namespace = cell_id::NamespacedIdGenerator::new(project.into_raw());
+        require(
+            edge.after.revision
+                == namespace.derive::<db::AssetRevisionId>(format!(
+                    "reference-saved-revision/1/{}/{}/{}/{}",
+                    request.command_id, proof.frozen_binding, edge.owner, edge.after.image
+                )),
+            "Save derived pin",
+        )?;
+        let expected_message = match &request.command {
+            crate::ProjectCommand::CommitWorkingCopy { message, .. } => message.as_str(),
+            _ => request.label.as_str(),
+        };
+        require(
+            record.id == edge.after.revision
+                && record.asset_id == edge.owner
+                && record.parent == Some(edge.before.revision)
+                && record.author == request.principal.principal()
+                && record.created_at == edge.after.updated_at
+                && record.created_at <= published.at
+                && record.message == expected_message
+                && record.blobs.len() == 1
+                && record.blobs[0].role == "content"
+                && !catalog.revisions.contains_key(&record.id),
+            "Save literal revision producer fields",
+        )?;
+        let ref_slot = physical
+            .get(&edge.owner.to_string(), b)?
+            .ok_or_else(|| invalid("Save physical owner"))?;
+        let _: SavedOwner = codec::read(storage, ref_slot, project, Role::SavedOwner, b).await?;
+        let mut batch = ObjectBatch::default();
+        let slot = batch.put(project, Role::SavedOwner, &edge.after, b)?;
+        physical = physical.put(edge.owner.to_string(), slot, b)?;
+        catalog.revisions.insert(record.id, record.clone());
+        let asset = catalog
+            .assets
+            .get_mut(&edge.owner)
+            .ok_or_else(|| invalid("Save catalog selected owner"))?;
+        asset.current_revision = Some(record.id);
+        asset.updated_at = record.created_at;
+    }
+    catalog.updated_at = published.at;
+    codec::expected_reference(project, Role::Catalog, &catalog, &published.catalog, b)?;
+    require(
+        after.root.catalog == published.catalog && published.settings == previous.settings,
+        "Save physical content roots",
+    )?;
+    let expected_physical = physical.project(project, &mut ObjectBatch::default(), b)?;
+    require(
+        same_index(&expected_physical, &published.owners),
+        "Save K-only physical selection",
+    )?;
+    Ok(())
+}

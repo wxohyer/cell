@@ -162,7 +162,7 @@ pub struct ResourcePackageSourceHead {
     project: ProjectId,
     revision: ProjectRevision,
     cursor: Option<ProjectEditCursor>,
-    head: crate::publication::ProjectHead,
+    authority: crate::history::ReferenceReadAuthority,
     image: BlobId,
 }
 #[derive(Clone, Debug)]
@@ -257,7 +257,7 @@ impl ResourcePackageSourceEvidence {
                 context.clone(),
             )
             .await?;
-        if current.head != self.head.head
+        if !current.authority.same_source(&self.head.authority)
             || current.image != self.head.image
             || !current.binding.ptr_eq(&self.head.binding)
         {
@@ -365,7 +365,8 @@ impl ResourcePackageSourceEvidence {
                 context.clone(),
             )
             .await?;
-        if current.head != self.head.head || current.image != self.head.image {
+        if !current.authority.same_source(&self.head.authority) || current.image != self.head.image
+        {
             return Err(error(
                 crate::ProjectSessionErrorCode::RevisionConflict,
                 "resource package Head changed during verification",
@@ -697,8 +698,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before package export",
             ));
         }
-        let (receipt, head) = self
-            .authoritative_receipt(None)
+        let authority = self
+            .read_authority_receipt()
             .await
             .map_err(|_| error(Code::RevisionConflict, "package Head changed"))?;
         check(context, 0)?;
@@ -707,10 +708,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             project,
             revision,
             cursor,
-            head,
-            image: receipt
+            image: authority
+                .receipt
                 .head_storage_image
                 .ok_or_else(|| error(Code::RevisionConflict, "package Head image absent"))?,
+            authority,
         })
     }
     pub fn verify_resource_package_source(

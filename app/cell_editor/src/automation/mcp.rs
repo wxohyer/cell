@@ -356,7 +356,10 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             super::breakpoint_protocol::tool_request(name, args)?,
         );
     }
-    if matches!(name, "project.create" | "project.open") {
+    if matches!(
+        name,
+        "project.create" | "project.create_with_profile" | "project.open"
+    ) {
         return request(
             &instance,
             super::lifecycle_protocol::tool_request(name, args)?,

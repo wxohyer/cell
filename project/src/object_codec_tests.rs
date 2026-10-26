@@ -1,6 +1,7 @@
 use crate::object_codec::{MAX_OBJECT_BYTES, decode, encode};
 use db::BlobId;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn publisher_bounded_read_uses_logical_length() {
     pollster::block_on(async {
@@ -37,6 +38,7 @@ fn publisher_bounded_read_uses_logical_length() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn existing_object_declared_size_cannot_bypass_store_budget() {
     use cell_storage::{OperationContext, Storage};
@@ -73,6 +75,7 @@ fn existing_object_declared_size_cannot_bypass_store_budget() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn compaction_guard_and_atomic_write_failure_preserve_head_and_logical_objects() {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};

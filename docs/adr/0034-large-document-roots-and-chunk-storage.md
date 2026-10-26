@@ -7,6 +7,10 @@
 - 设计：[大文档编辑与存储](../architecture/large-document-authoring-and-storage-design.md)
 - 阶段：[实施计划](../development/large-document-authoring-implementation-plan.md)
 
+2026-10-26 更新：用户取消旧项目格式兼容要求。本 ADR 中的兼容读取、旧恢复转换、双版本
+能力升级及迁移退出要求由 [ADR-0035](0035-single-project-format-baseline.md)替代；共享根、
+唯一作者、预算与故障保护目标继续有效。下文相关旧策略保留为实施过程追溯。
+
 ## 背景
 
 当前部分 typed 命令能局部更新，但普通 UI 属性、完整回执/Inspector、隐式字节物化、跨 epoch

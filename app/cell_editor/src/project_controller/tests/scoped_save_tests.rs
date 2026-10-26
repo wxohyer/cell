@@ -29,12 +29,146 @@ fn read(controller: &ProjectController, asset: AssetId) -> ProjectAuthorDocument
     .unwrap()
 }
 
+fn trace_history_metadata(step: &str, changes: &[cell_project::ProjectChange]) {
+    let summary = changes.iter().filter_map(|change| match change {
+        cell_project::ProjectChange::WorkingCopyChanged { asset, dirty } => {
+            Some(format!("working_copy asset={asset} dirty={dirty}"))
+        }
+        cell_project::ProjectChange::Semantic { asset, before_author_revision, after_author_revision, .. } => {
+            Some(format!("author_revision asset={asset} before={before_author_revision:?} after={after_author_revision:?}"))
+        }
+        cell_project::ProjectChange::AssetRevisionChanged { asset, before, after } => {
+            Some(format!("saved_pin asset={asset} before={before:?} after={after:?}"))
+        }
+        _ => None,
+    }).take(16).collect::<Vec<_>>();
+    eprintln!(
+        "History metadata diagnostic step={step:?} source=original_receipt_inline total_changes={} metadata_first16={summary:?}",
+        changes.len()
+    );
+}
+
+fn trace_ui_reopen_metadata(
+    controller: &ProjectController,
+    session: &cell_project::ProjectSessionHandle,
+    captured: &ProjectAuthorDocument,
+    phase: &str,
+) {
+    let bounded = |text: &str| text.chars().take(160).collect::<String>();
+    // Decode only the already captured Core body for root/name diagnostics; no
+    // new author-document I/O, refresh, command, or mutation is performed here.
+    let layout = ui_editor::UiProjectAdapter::new().decode_layout(&captured.document.bytes);
+    let core_root = layout.as_ref().ok().map(|doc| doc.root);
+    let core_name = layout
+        .as_ref()
+        .ok()
+        .and_then(|doc| doc.nodes.get(&doc.root))
+        .map(|node| bounded(&node.name));
+    eprintln!(
+        "UI reopen diagnostic phase={phase} source=read_author_document_captured expected_asset={} core_project={} core_pub={:?} core_doc_rev={} core_pin={:?} core_dirty={} core_body_root={:?} core_ui_root={core_root:?} core_name={core_name:?} decode_ok={}",
+        captured.asset,
+        captured.project,
+        captured.project_revision,
+        captured.document.revision,
+        captured.saved_revision,
+        captured.document.dirty,
+        captured.document.bytes.root_identity(),
+        layout.is_ok(),
+    );
+    eprintln!(
+        "UI reopen diagnostic phase={phase} source=controller_getters active={:?} graph={:?} ui_session_edits={} ui_refresh_requested={} ui_pending=unavailable_private layout_projection_deferred=unavailable_private task_pending={} operation_pending={} publication_pending={} author_read_requested={} background_read={} binding_matches={} controller_pub={:?} ui_error={:?}",
+        controller.active_document(),
+        controller.blueprint_graph_target(),
+        controller.ui_author.session_edits,
+        controller.ui_author.refresh_requested,
+        controller.tasks.is_pending(),
+        controller.has_pending_operation(),
+        controller.has_pending_publication(),
+        controller.author_read_requested(),
+        controller.background_read_in_flight(),
+        controller
+            .session
+            .as_ref()
+            .is_some_and(|bound| Arc::ptr_eq(bound, session)),
+        controller.document_revision,
+        controller.ui_error().map(bounded),
+    );
+    match session.current_catalog() {
+        Ok(catalog) => eprintln!(
+            "UI reopen diagnostic phase={phase} source=current_catalog asset={} live_saved_pin={:?}",
+            captured.asset,
+            catalog
+                .assets
+                .get(&captured.asset)
+                .and_then(|asset| asset.current_revision)
+        ),
+        Err(error) => eprintln!(
+            "UI reopen diagnostic phase={phase} source=current_catalog code={:?} error={:?}",
+            error.code(),
+            bounded(error.provider_message())
+        ),
+    }
+    match session.edit_cursor() {
+        Ok(cursor) => match session.session_author_image(
+            captured.project,
+            captured.asset,
+            captured.project_revision,
+            cursor,
+            32 * 1024 * 1024,
+        ) {
+            Ok(image) => eprintln!(
+                "UI reopen diagnostic phase={phase} source=session_author_image_live cursor={cursor:?} image_project={} image_asset={} image_pub={:?} image_cursor={:?} image_doc_rev={} image_dirty={} image_body_root={:?}",
+                image.project,
+                image.asset,
+                image.published_revision,
+                image.cursor,
+                image.document.revision,
+                image.document.dirty,
+                image.document.bytes.root_identity(),
+            ),
+            Err(error) => eprintln!(
+                "UI reopen diagnostic phase={phase} source=session_author_image_live cursor={cursor:?} code={:?} error={:?}",
+                error.code(),
+                bounded(error.provider_message())
+            ),
+        },
+        Err(error) => eprintln!(
+            "UI reopen diagnostic phase={phase} source=edit_cursor code={:?} error={:?}",
+            error.code(),
+            bounded(error.provider_message())
+        ),
+    }
+    match controller.ui_snapshot() {
+        Some(view) => {
+            let root = view.document.as_ref().map(|doc| doc.root);
+            let name = view
+                .document
+                .as_ref()
+                .and_then(|doc| doc.nodes.get(&doc.root))
+                .map(|node| bounded(&node.name));
+            eprintln!(
+                "UI reopen diagnostic phase={phase} source=ui_snapshot_existing_projection view_project={} view_asset={} view_pub={:?} view_doc_rev={} view_cursor={:?} view_dirty={} view_ui_root={root:?} view_name={name:?}",
+                view.project,
+                view.asset,
+                view.project_revision,
+                view.document_revision,
+                view.edit_cursor,
+                view.dirty,
+            );
+        }
+        None => eprintln!(
+            "UI reopen diagnostic phase={phase} source=ui_snapshot_existing_projection present=false"
+        ),
+    }
+}
+
 fn fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
-    let artifacts = std::path::Path::new("/Volumes/App/codex/cell-blueprint-refactor/tmp");
-    std::fs::create_dir_all(artifacts).unwrap();
+    // QA controls the generated-output base through TMPDIR; no task/date path.
+    let artifacts = std::env::temp_dir();
+    std::fs::create_dir_all(&artifacts).unwrap();
     let temporary = tempfile::Builder::new()
         .prefix("scoped-save-")
-        .tempdir_in(artifacts)
+        .tempdir_in(&artifacts)
         .unwrap();
     let mut controller = ProjectController::new();
     let opened = controller.create_project(ProjectSelection::NativePath(
@@ -154,6 +288,11 @@ fn history_step(controller: &mut ProjectController, redo: bool, step: &str) {
     let before = session.history_state().unwrap();
     let cursor = session.edit_cursor().unwrap();
     let revision = session.current_explorer_snapshot().unwrap().generation;
+    let pending_before = (
+        controller.tasks.is_pending(),
+        controller.has_pending_operation(),
+        controller.has_pending_publication(),
+    );
     let moved = controller.execute(
         if redo {
             ProjectCommand::Redo
@@ -164,6 +303,11 @@ fn history_step(controller: &mut ProjectController, redo: bool, step: &str) {
         CommandCompletionEffects::default(),
     );
     assert!(moved.error_code.is_none(), "step={step}: {moved:?}");
+    let pending_after_dispatch = (
+        controller.tasks.is_pending(),
+        controller.has_pending_operation(),
+        controller.has_pending_publication(),
+    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let event = loop {
         if let Some(event) = controller.tasks.poll() {
@@ -175,14 +319,142 @@ fn history_step(controller: &mut ProjectController, redo: bool, step: &str) {
         );
         std::thread::yield_now();
     };
-    let ProjectTaskEvent::SessionHistoryCompleted {
-        project,
-        session: source,
-        result,
-        ..
-    } = &event
-    else {
-        panic!("step={step}: expected the actual history receipt");
+    // Diagnostic only: borrow the first actual event without converting,
+    // swallowing or relaxing the original receipt assertion below.
+    fn bounded(text: &str, max_chars: usize) -> String {
+        text.chars().take(max_chars).collect()
+    }
+    let pending_after_poll = (
+        controller.tasks.is_pending(),
+        controller.has_pending_operation(),
+        controller.has_pending_publication(),
+    );
+    eprintln!(
+        "History event diagnostic step={:?} moved_status={:?} pending_tuple=(task,operation,publication) before={pending_before:?} after_dispatch={pending_after_dispatch:?} after_poll={pending_after_poll:?} discriminant={:?}",
+        bounded(step, 80),
+        bounded(&moved.status, 160),
+        std::mem::discriminant(&event),
+    );
+    macro_rules! trace_history_result {
+        ($variant:literal, $project:expr, $source:expr, $label:expr, $result:expr) => {{
+            let project_match = *($project) == session.manifest().project_id;
+            let session_match = Arc::ptr_eq($source, &session);
+            match $result {
+                Ok(receipt) => {
+                    let diagnostics = receipt.diagnostics.iter().take(4).map(|diagnostic| {
+                        (format!("{:?}", diagnostic.code), bounded(&diagnostic.message, 160))
+                    }).collect::<Vec<_>>();
+                    eprintln!(
+                        "History event diagnostic step={:?} variant={} project={} project_match={project_match} session_match={session_match} label={:?} outcome=Ok command_id={} status={:?} published={:?} from={:?} to={:?} history={:?} diagnostics_total={} diagnostics_first4={diagnostics:?}",
+                        bounded(step, 80), $variant, $project, bounded($label, 80),
+                        receipt.command_id, receipt.status, receipt.published_revision,
+                        receipt.from, receipt.to, receipt.history, receipt.diagnostics.len(),
+                    );
+                }
+                Err(error) => eprintln!(
+                    "History event diagnostic step={:?} variant={} project={} project_match={project_match} session_match={session_match} label={:?} outcome=Err code={:?} operation={:?} message={:?}",
+                    bounded(step, 80), $variant, $project, bounded($label, 80),
+                    error.code(), bounded(error.operation(), 80), bounded(error.provider_message(), 160),
+                ),
+            }
+        }};
+    }
+    match &event {
+        ProjectTaskEvent::Blueprint(blueprint_author::BlueprintTaskEvent::HistoryReceipt {
+            project,
+            session: source,
+            label,
+            result,
+            ..
+        }) => {
+            trace_history_result!("Blueprint::HistoryReceipt", project, source, label, result);
+            if step == "RedoSave:full-chain"
+                && let Ok(receipt) = result
+            {
+                match &receipt.changes {
+                    cell_project::ProjectSessionChangeDelivery::Inline { changes } => {
+                        trace_history_metadata(step, changes)
+                    }
+                    cell_project::ProjectSessionChangeDelivery::Reference { reference } => {
+                        eprintln!(
+                            "History metadata diagnostic step={step:?} source=original_receipt_reference command={} total_changes={} digest={} metadata_not_inlined=true no_extra_read=true",
+                            reference.command_id, reference.total_changes, reference.digest,
+                        )
+                    }
+                }
+            }
+        }
+        ProjectTaskEvent::SessionHistoryCompleted {
+            project,
+            session: source,
+            label,
+            result,
+            ..
+        } => {
+            trace_history_result!("SessionHistoryCompleted", project, source, label, result);
+            if step == "RedoSave:full-chain"
+                && let Ok(receipt) = result
+            {
+                trace_history_metadata(step, &receipt.changes);
+            }
+        }
+        ProjectTaskEvent::Blueprint(inner) => eprintln!(
+            "History event diagnostic step={:?} variant=Blueprint::other inner_discriminant={:?}",
+            bounded(step, 80),
+            std::mem::discriminant(inner),
+        ),
+        ProjectTaskEvent::Observed { event: inner, .. } => eprintln!(
+            "History event diagnostic step={:?} variant=Observed inner_discriminant={:?}",
+            bounded(step, 80),
+            std::mem::discriminant(inner.as_ref()),
+        ),
+        _ => eprintln!(
+            "History event diagnostic step={:?} variant=other discriminant={:?}",
+            bounded(step, 80),
+            std::mem::discriminant(&event),
+        ),
+    }
+    // Read-only observation of the two real receipt protocols. Every field
+    // below borrows its original result; the production event stays untouched
+    // and is requeued for the normal controller consumer below.
+    struct BorrowedHistoryObservation<'a> {
+        command_id: &'a cell_project::ProjectCommandId,
+        published_revision: &'a cell_project::ProjectRevision,
+        from: &'a cell_project::ProjectEditCursor,
+        to: &'a cell_project::ProjectEditCursor,
+        history: &'a cell_project::ProjectHistoryState,
+        status: &'a cell_project::ProjectSessionEditStatus,
+        diagnostics: &'a [cell_project::ProjectDiagnostic],
+    }
+    macro_rules! borrow_history_result {
+        ($result:expr) => {
+            ($result)
+                .as_ref()
+                .map(|receipt| BorrowedHistoryObservation {
+                    command_id: &receipt.command_id,
+                    published_revision: &receipt.published_revision,
+                    from: &receipt.from,
+                    to: &receipt.to,
+                    history: &receipt.history,
+                    status: &receipt.status,
+                    diagnostics: &receipt.diagnostics,
+                })
+        };
+    }
+    let (project, source, result) = match &event {
+        ProjectTaskEvent::Blueprint(blueprint_author::BlueprintTaskEvent::HistoryReceipt {
+            project,
+            session: source,
+            result,
+            ..
+        }) => (project, source, borrow_history_result!(result)),
+        ProjectTaskEvent::SessionHistoryCompleted {
+            project,
+            session: source,
+            result,
+            ..
+        } => (project, source, borrow_history_result!(result)),
+        _ => panic!("step={step}: expected the actual history receipt"),
     };
     assert_eq!(*project, session.manifest().project_id);
     assert!(Arc::ptr_eq(source, &session));
@@ -603,7 +875,9 @@ fn scoped_save_case(name: &str, template: ProjectAssetTemplate, event: Option<&s
     assert!(redone.document.dirty);
     assert_eq!(redone.saved_revision, other_before.saved_revision);
     assert_author(&controller, &target_saved, false);
+    trace_ui_reopen_metadata(&controller, &session, &redone, "before-final-open-other");
     open(&mut controller, other);
+    trace_ui_reopen_metadata(&controller, &session, &redone, "after-final-open-other");
     let other_view = controller.ui_snapshot().unwrap();
     assert!(other_view.dirty);
     assert_eq!(other_view.edit_cursor, Some(session.edit_cursor().unwrap()));

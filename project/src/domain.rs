@@ -204,7 +204,40 @@ pub trait ProjectImportBlobValidator: Send {
     fn finish(self: Box<Self>) -> Result<(), ProjectCommandError>;
 }
 
+/// Domain-owned persistent representation contract. Codec, working schema and
+/// delta version are independent axes; this declaration never validates bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectDomainPersistenceDescriptor {
+    pub canonical_codec: &'static str,
+    pub canonical_version: u32,
+    pub working_schema: &'static str,
+    pub delta_version: u32,
+    pub operations: &'static [&'static str],
+    pub max_body_bytes: u64,
+    pub max_delta_bytes: u64,
+    pub max_paired_diff_bytes: u64,
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Closed persistent operation profile. Unsupported domains cannot accept
+    /// author changes in a reference-format session.
+    fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
+        None
+    }
+
+    /// Validate and canonically encode the actual domain image for semantic
+    /// endpoint comparison. Raw storage identity still hashes the original bytes.
+    fn canonical_image_bytes(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain has no canonical persistent image codec",
+        ))
+    }
+
     /// Strict, domain-owned decoder for a persistent delta from a closed project.
     /// Returns the capabilities required by the decoded variant only after its
     /// schema, owner and payload have been validated. Migration compares these

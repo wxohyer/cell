@@ -53,6 +53,13 @@ impl HeadlessHost {
             )
         })?;
         let provider = DesktopProjectStoreProvider::new();
+        crate::session_api::configure_product_provider(&provider).map_err(|error| {
+            let code = serde_json::to_value(error.code())
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "internal".into());
+            BridgeError::new(&code, error.to_string())
+        })?;
         let session = pollster::block_on(provider.open_project(
             ProjectLocator::DesktopPath(canonical_path.clone()),
             ProjectAccessMode::Writable,
@@ -221,12 +228,10 @@ impl HeadlessHost {
             self.request_close();
         }
         self.consume_completed_results();
-        let warning =
-            if self.automation.is_mutating() || self.automation.has_unresolved_project_results() {
-                None
-            } else {
-                self.recovery.tick(Some(project))
-            };
+        let warning = self.recovery.tick_with_publication(
+            Some(project),
+            self.automation.is_mutating() || self.automation.has_unresolved_project_results(),
+        );
         if let Some(error) = self.receipt_error.clone() {
             return Err(error);
         }

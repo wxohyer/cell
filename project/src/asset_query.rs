@@ -144,17 +144,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before local location query",
             ));
         }
-        let (receipt, _) = self
-            .authoritative_receipt(None)
+        let authority = self
+            .read_authority_receipt()
             .await
             .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
-        crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&self.storage))
-            .assert_head_storage_image(receipt.head_storage_image.ok_or_else(|| {
-                error(
-                    ProjectErrorCode::RevisionConflict,
-                    "local location Head image missing",
-                )
-            })?)
+        self.verify_read_authority(&cell_storage::OperationContext::default())
             .await
             .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
         Ok(())
@@ -258,26 +252,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             bounded_json(&entry, ASSET_QUERY_MAX_BYTES)?;
             result.push(entry);
         }
-        let (receipt, _) = self.authoritative_receipt(None).await.map_err(|_| {
+        let authority = self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
             )
         })?;
-        crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&self.storage))
-            .assert_head_storage_image(receipt.head_storage_image.ok_or_else(|| {
-                error(
-                    ProjectErrorCode::RevisionConflict,
-                    "asset metadata Head image missing",
-                )
-            })?)
+        self.verify_read_authority(&cell_storage::OperationContext::default())
             .await
-            .map_err(|_| {
-                error(
-                    ProjectErrorCode::RevisionConflict,
-                    "asset metadata Head changed",
-                )
-            })?;
+            .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
         Ok(result)
     }
     /// Runtime preflight over current Project authority; deliberately no byte/Head I/O.
@@ -441,7 +424,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before asset metadata read",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
@@ -474,7 +457,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             saved_revision: record.current_revision,
         };
         bounded_json(&result, ASSET_QUERY_MAX_BYTES)?;
-        self.authoritative_receipt(None).await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
@@ -547,14 +530,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before asset query",
             ));
         }
-        self.authoritative_receipt(None).await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset query Head changed",
             )
         })?;
         let result = self.asset_page(principal, request, saved)?;
-        self.authoritative_receipt(None).await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset query Head changed",

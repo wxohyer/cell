@@ -312,8 +312,36 @@ transition 共用局部守卫，不靠 Frontend 避开非法修改。
 原冷正文只保留校验 metadata、基线及显式 canonical materialize；Undo 回到原值时仍返回
 原编码快路径。P1 `NodeDelta`/move/member wire、负零与精确旧值规则、正式容量不变。
 
-`collection_edit_stats` 返回最近 transition 的真实集合工作（move 批次累计），
-不包含尚未迁移的声明 Vec/group map clone，也不是内存字节。新增 variable/interface 的
-借用 iter/get 及 connection/group iter/get/count 入口，原 slice/map getter 保持借用，
-不在其中 `collect` 或建立隐藏全文缓存。声明、组、边结构 delta 和消费者切换留待 P2.1b/P2.2，
-本节不表示全部结构编辑或 P2 验收已完成。
+P2.1a 建立了真实节点共享根与借用 iter/get/count 接缝；下面 P2.1b 候选进一步接入
+声明和组表。两者均不是内存字节指标，也不表示结构 delta、全部 P2.1 或 P2 验收已完成。
+
+
+## P2.1b 声明与组表候选
+
+当前候选以 `OrderedAuthorMembers` 保存 variables/interfaces，保持原 Vec 的业务顺序与
+稳定 ID；名称索引按 owning Definition 的变量、接口两个独立 namespace 保存原字符串。
+`trim()` 仅用于判空，长度仍按 UTF-8 字节，大小写、空白和 Unicode 不作新归一。
+完整 member Ref 必须核对 Asset、Definition、kind 和 typed ID，embedded 也从当前 owning
+root 精确定位，不按名字或裸 ID 在其它文档寻找。名称与声明候选同一 transition 更新；
+同 namespace 重名拒绝，原 root、lease、cursor/history 和已确认作者状态由正式 Session 保持。
+
+P2.1b 基线的正式 Session 回归已经观察到原 P1 对 duplicate variable/interface rename
+返回 AcceptedInSession，并改变 root/cursor/history/revision；合法 rename 与 Undo/Redo 的
+canonical 对照通过。此候选用相同冷校验名称规则补局部准入，修复结果和实际 Native/Web
+验收由独立 QA 单列，不以源码完成代替。
+
+组表采用 GraphId/PresentationId 两级持久 map，更新复制受影响搜索路径，单个 group 的
+members payload 仍随真实成员数增长。反向 move 验证使用的临时组路径也计入
+`collection_edit_stats`，不以只统计最后安装的 root 隐去工作。`planned_group_moves` 仍扫描
+组与成员选择闭包；本候选不声称完整 move 为 O(变化量)。
+
+调用方已迁移到 `variable/interface`、`variables_iter/interfaces_iter`、`group/groups_iter`
+等借用入口；旧 `variables()`、`interfaces()`、`groups()` 三个连续容器 getter 已移除，
+没有第二份当前 Vec/map 或 getter 内的 collect/cache。connections/locals 的 backing Vec
+本包不改。App `read_blueprint_graph_slice` 的完整展示 DTO 构建仍显式收集 group，
+不把该路径误称必然 cold-only；其触发频率及切片调度归后续前端工作。
+
+只有显式 encode/materialize/完整展示 DTO 边界构建完整集合；普通字段、历史反向和局部
+receipt 从当前 root 借用。原 P1 MemberDelta/MoveBatch、codec、能力和容量保持，未启用
+声明结构、Node/Edge 增删或 PreviewDocumentSync 优化。候选须通过单独源审、Native/Chrome
+回归及正式应用验收后交付。

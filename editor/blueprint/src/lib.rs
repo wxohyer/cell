@@ -7,7 +7,9 @@
 pub mod author_commands;
 pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 mod codec_work_observation;
+mod creation_template;
 pub use codec_work_observation::{BlueprintCodecWorkCapture, BlueprintCodecWorkSnapshot};
+pub use creation_template::BlueprintCreationTemplate;
 pub mod extraction;
 pub mod organization;
 pub use program_adapter::incremental::{

@@ -1759,7 +1759,14 @@ impl ProjectController {
     }
     pub(super) fn blueprint_refresh_needed(&self) -> bool {
         #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.pending_local_projection.is_some() {
+        if self.blueprint_author.pending_local_projection.is_some()
+            || self.blueprint_author.history_receipt_delivery.is_some()
+            || self.blueprint_author.receipt_delivery.is_some()
+        {
+            // Accepted result delivery is real read work even without an active
+            // Blueprint key (for example project Undo while a plain UI is open).
+            // The existing reader owns paging/backoff and retires old sources;
+            // keep scheduling it until the slot is consumed or retired.
             return true;
         }
         self.blueprint_author.snapshot_qualification.is_some()
@@ -2458,50 +2465,61 @@ impl ProjectController {
                         scene_selection,
                         effects,
                     ),
-                    Ok(receipt) => {
-                        match receipt.into_inline_result() {
-                            Ok(result) => self.apply_session_history(
-                                (project, session),
-                                label,
-                                Ok(result),
-                                None,
-                                scene_selection,
-                                effects,
-                            ),
-                            Err(receipt) => {
-                                self.session_recovery.accepted_receipt(
-                                    project,
-                                    session.clone(),
-                                    &receipt,
-                                );
-                                if self.session.as_ref().is_some_and(|bound| {
-                                    ProjectSessionHandle::ptr_eq(bound, &session)
-                                }) {
-                                    self.model.can_undo = receipt.history.can_undo;
-                                    self.model.can_redo = receipt.history.can_redo;
-                                    self.blueprint_author.error =
-                                        Some("作者编辑已接受，完整变更待读取".into());
-                                    self.mark_session_ui_receipt_pending();
-                                }
-                                self.blueprint_author.history_receipt_delivery =
-                                    Some(HistoryPendingReceipt {
-                                        project,
-                                        session,
-                                        label,
-                                        receipt,
-                                        scene_selection,
-                                        effects,
-                                        bytes: Vec::new(),
-                                        offset: 0,
-                                        due: web_time::Instant::now(),
-                                        retries: 0,
-                                        view: self.active_document(),
-                                        graph: self.blueprint_graph_target(),
-                                    });
-                                outcome("作者结果已返回，完整变更待读取")
+                    Ok(receipt) => match receipt.into_inline_result() {
+                        Ok(result) => self.apply_session_history(
+                            (project, session),
+                            label,
+                            Ok(result),
+                            None,
+                            scene_selection,
+                            effects,
+                        ),
+                        Err(receipt) => {
+                            self.session_recovery.accepted_receipt(
+                                project,
+                                session.clone(),
+                                &receipt,
+                            );
+                            if self
+                                .session
+                                .as_ref()
+                                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session))
+                            {
+                                self.model.can_undo = receipt.history.can_undo;
+                                self.model.can_redo = receipt.history.can_redo;
+                                self.blueprint_author.error =
+                                    Some("作者编辑已接受，完整变更待读取".into());
+                                self.mark_session_ui_receipt_pending();
                             }
+                            self.blueprint_author.history_receipt_delivery =
+                                Some(HistoryPendingReceipt {
+                                    project,
+                                    session,
+                                    label,
+                                    receipt,
+                                    scene_selection,
+                                    effects,
+                                    bytes: Vec::new(),
+                                    offset: 0,
+                                    due: web_time::Instant::now(),
+                                    retries: 0,
+                                    view: self.active_document(),
+                                    graph: self.blueprint_graph_target(),
+                                });
+                            #[cfg(all(test, not(target_arch = "wasm32")))]
+                            if let Some(pending) = &self.blueprint_author.history_receipt_delivery {
+                                eprintln!(
+                                    "HISTORY_REF_DELIVERY_CAPTURE has_slot=true command={} from={:?} to={:?} view={:?} graph={:?}",
+                                    pending.receipt.command_id,
+                                    pending.receipt.from,
+                                    pending.receipt.to,
+                                    pending.view,
+                                    pending.graph,
+                                );
+                            }
+                            outcome("作者结果已返回，完整变更待读取")
                         }
-                    }
+                    },
                 };
             }
             #[cfg(feature = "memory-authoring-test")]
@@ -3565,13 +3583,13 @@ fn read_blueprint_graph_slice(
                 .insert(node.id, presentation.clone());
         }
     }
-    if editor.nodes.len() > 4096 || graph.connections().len() > 16384 {
+    if editor.nodes.len() > 4096 || graph.connection_count() > 16384 {
         return Err(blueprint_failure(
             ProjectSessionErrorCode::BudgetExceeded,
             "Blueprint 超出显示预算",
         ));
     }
-    for edge in graph.connections() {
+    for edge in graph.connections_iter() {
         let Some(from) = editor.node(edge.from_node) else {
             return Ok(None);
         };
@@ -3597,7 +3615,11 @@ fn read_blueprint_graph_slice(
             });
     }
     editor.presentation.comments = graph.comments().clone();
-    editor.presentation.groups = graph.groups().clone();
+    // Explicit display DTO construction stays here; never collect in a lease getter.
+    editor.presentation.groups = graph
+        .groups_iter()
+        .map(|(id, group)| (id, group.clone()))
+        .collect();
     editor.presentation.group_pins = graph.group_pins().clone();
     editor.presentation.routes = graph.routes().clone();
     let mut snapshot = baseline.clone();
@@ -3794,7 +3816,7 @@ fn project_session_blueprint_fields(
                             geometry_only.position = after.group.position;
                             if before.id != after.id
                                 || geometry_only != after.group
-                                || graph.groups().get(&after.id) != Some(&after.group)
+                                || graph.group(after.id) != Some(&after.group)
                             {
                                 return Ok(None);
                             }
@@ -3855,7 +3877,7 @@ fn project_session_blueprint_fields(
         let Some(before) = baseline.document.presentation.groups.get(&group) else {
             return Ok(None);
         };
-        let Some(after) = graph.groups().get(&group) else {
+        let Some(after) = graph.group(group) else {
             return Ok(None);
         };
         group_patches.push(

@@ -2,8 +2,9 @@
 
 状态：P0 已提交 `ee81cc35`；P1 已完成本阶段验收，见 [P1 实施记录](large-document-p1-progress.md)。
 2026-10-25 起继续已批准的 [P2／P3 实施](large-document-p2-p3-progress.md)：P3.0a 未接线
-codec 子阶段已提交，P2.1a 的实际 App 验收与独立复核已完成；P3.1a 隔离候选继续验证，
-整个 P2／P3 尚未完成。
+codec 子阶段与 P2.1a 已分别提交；P3.1a 已完成实际验收与 DATA_READY 独立终审，提交
+`845d2c60`。P2.1b 集合／正式名称准入通过组合回归及实际验收，本次交付；GUI 可见拒绝
+反馈仍在 P2.5 待验，未由 CLI 替代。整个 P2／P3 尚未完成。
 以下保留 P0 的历史交付与观测范围。
 日期：2026-10-23。实施基线 `e2bb9cbd`，分支 `codex/large-document-p0`。
 

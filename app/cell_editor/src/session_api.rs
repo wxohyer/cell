@@ -61,8 +61,53 @@ fn product_domains() -> ProductDomainAssembly {
     }
 }
 
+/// Explicitly selected trusted pair; registration never changes empty Create.
+pub const BLUEPRINT_SCALAR_PAIR_PROFILE: &str = "cell.blueprint.scalar-pair.v1";
+
+pub(crate) fn blueprint_scalar_pair_template()
+-> Result<Arc<dyn cell_project::ProjectCreationTemplate>, cell_project::ProjectStoreError> {
+    let factory = blueprint_editor::BlueprintCreationTemplate::new(
+        BLUEPRINT_SCALAR_PAIR_PROFILE,
+        vec![
+            cell_project::ProjectTemplateAsset {
+                kind: AssetKind::Blueprint,
+                path: db::AssetPath::new("Blueprints/A.bp").expect("static asset path"),
+                display_name: "A".into(),
+            },
+            cell_project::ProjectTemplateAsset {
+                kind: AssetKind::Blueprint,
+                path: db::AssetPath::new("Blueprints/B.bp").expect("static asset path"),
+                display_name: "B".into(),
+            },
+        ],
+    )
+    .map_err(|error| {
+        cell_project::ProjectStoreError::provider_with_code(
+            cell_project::ProjectStoreErrorCode::InvalidRequest,
+            "assemble trusted Blueprint creation template",
+            error,
+        )
+    })?;
+    Ok(Arc::new(factory))
+}
+
+/// Configure actual implementations BEFORE Provider create/open. Live Sessions
+/// keep the original Adapter Arcs chosen by that guarded lifecycle operation.
+pub fn configure_product_provider(
+    provider: &dyn cell_project::ProjectStoreProvider,
+) -> Result<(), cell_project::ProjectStoreError> {
+    provider.register_domain_adapters(product_domains().adapters)?;
+    if provider.capabilities().create {
+        provider.register_creation_template(blueprint_scalar_pair_template()?)?;
+    }
+    Ok(())
+}
+
 /// Configure a trusted Provider for closed-project migration from the same
 /// product domain assembly used by Session registration. No project is opened.
+#[deprecated(
+    note = "historical explicit migration only; new format create/open uses configure_product_provider"
+)]
 pub fn configure_product_migration_provider(
     provider: &dyn cell_project::ProjectStoreProvider,
 ) -> Result<(), cell_project::ProjectStoreError> {
@@ -80,7 +125,8 @@ pub fn configure_product_migration_provider(
 }
 
 /// Install the editor product's one domain/policy table without a Browser or Tab.
-/// Reused local sessions receive the same formal configuration update as GUI.
+/// Existing domain implementations are retained; new-format source bindings
+/// must not be rewritten by post-open UI/CLI assembly.
 /// Unsupported registration is tolerated only for an explicitly read-only
 /// provider, whose domain capability remains owned by that provider.
 pub fn configure_product_session(
@@ -109,7 +155,7 @@ pub fn configure_product_session(
             .iter()
             .any(|name| name == adapter.domain().as_str())
         {
-            session.configure_domain_adapter(adapter)?;
+            continue;
         } else {
             session.register_domain_adapter(adapter)?;
         }
@@ -335,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn headless_product_assembly_uses_all_ten_adapters_and_reconfigures_existing_binding() {
+    fn headless_product_assembly_uses_all_ten_adapters_and_preserves_existing_binding() {
         let port = CapabilityPort::session();
         configure_product_session(&port).unwrap();
         let names = port.names.lock().unwrap().clone();
@@ -377,7 +423,7 @@ mod tests {
         drop(policies);
         configure_product_session(&port).unwrap();
         assert_eq!(*port.names.lock().unwrap(), names);
-        assert_eq!(*port.configured.lock().unwrap(), names);
+        assert!(port.configured.lock().unwrap().is_empty());
     }
 
     #[test]

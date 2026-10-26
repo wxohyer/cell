@@ -869,6 +869,21 @@ impl SessionRecoveryHost {
         warning
     }
 
+    /// The Host must consume the original publication receipt before reopening
+    /// this maintenance lane. Do not poll/drop an older queued recovery result
+    /// while Save is pending: only its actual same-source SavedThrough receipt
+    /// can supersede a covered recovery ticket. Uncovered errors stay errors.
+    pub(crate) fn tick_with_publication(
+        &mut self,
+        current_project: Option<ProjectId>,
+        publication_pending: bool,
+    ) -> Option<String> {
+        if publication_pending {
+            return None;
+        }
+        self.tick(current_project)
+    }
+
     pub(crate) fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {

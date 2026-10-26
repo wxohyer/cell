@@ -263,14 +263,17 @@ fn embedded_group_only_residue_is_canonical_and_undo_restores_original_bytes() {
         current.changed_nodes.is_empty(),
         "both official moves return every node image to its exact cold value"
     );
-    assert_eq!(current.groups[0][&group].position, [0.125, 0.1]);
+    assert_eq!(
+        current.group_table(0).get(&group).unwrap().position,
+        [0.125, 0.1]
+    );
     assert!(
         !current.is_original(),
         "group-only residue must prevent returning stale host bytes"
     );
     assert_eq!(
-        old_lease.graph(target).unwrap().groups()[&group],
-        original_group
+        old_lease.graph(target).unwrap().group(group),
+        Some(&original_group)
     );
     assert_eq!(
         root.encode(),

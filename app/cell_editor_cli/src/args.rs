@@ -22,8 +22,8 @@ pub fn requests_agent_output(arguments: &[OsString]) -> bool {
         match arg.to_str() {
             Some(
                 "--instance" | "--session" | "--project" | "--source" | "--profile" | "--output"
-                | "--name" | "--file" | "--timeout-ms" | "--recipe-asset" | "--out"
-                | "--job-timeout-secs" | "--abi" | "--format" | "--oidn-library",
+                | "--creation-profile" | "--name" | "--file" | "--timeout-ms" | "--recipe-asset"
+                | "--out" | "--job-timeout-secs" | "--abi" | "--format" | "--oidn-library",
             ) => {
                 words.next();
             }
@@ -121,6 +121,7 @@ Options (separate option and value with a space):
   --output PATH              Absolute UTF-8 output; publish .cellapp or package export .cellpack
   --overwrite                Explicitly allow replacement; publish/package export only
   --name NAME                Standalone project create only
+  --creation-profile ID      Optional registered template; closed project create only
   --recipe-asset ID          Saved Recipe selector; original Options codec
   --out NEW_DIRECTORY        Recipe-only new output directory (no overwrite mode)
   --job-timeout-secs N        Recipe job deadline seconds, 1..3600 (default 900)
@@ -259,6 +260,7 @@ pub struct CliArgs {
     pub output: Option<PathBuf>,
     pub overwrite: bool,
     pub name: Option<String>,
+    pub creation_profile: Option<String>,
     pub recipe: Option<RecipeArgs>,
 }
 
@@ -532,6 +534,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut output = None;
     let mut overwrite = false;
     let mut name = None;
+    let mut creation_profile = None;
     let mut recipe_asset = None;
     let mut recipe_out = None;
     let mut recipe_timeout = None;
@@ -619,6 +622,25 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                     return Err(ParseError::invalid("--name may be specified only once"));
                 }
                 name = Some(text_value(&mut args, "--name")?);
+            }
+            Some("--creation-profile") => {
+                if creation_profile.is_some() {
+                    return Err(ParseError::invalid(
+                        "--creation-profile may be specified only once",
+                    ));
+                }
+                let value = text_value(&mut args, "--creation-profile")?;
+                if value.is_empty()
+                    || value.len() > 128
+                    || !value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                {
+                    return Err(ParseError::invalid(
+                        "--creation-profile requires an exact registered ASCII profile ID (1..128 bytes)",
+                    ));
+                }
+                creation_profile = Some(value);
             }
             Some("--profile") => {
                 if profile.is_some() {
@@ -783,6 +805,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                 "run graph-trial requires an explicit headless --session; GUI trial context is unavailable",
             ));
         }
+    }
+    if creation_profile.is_some()
+        && !(matches!(command, Command::ProjectCreate) && project.is_some())
+        && command != Command::Help
+    {
+        return Err(ParseError::invalid(
+            "--creation-profile is only for closed project create --project PATH",
+        ));
     }
     let publication = matches!(command, Command::Validate | Command::Publish);
     if profile.is_some() && !publication && !matches!(command, Command::Help) {
@@ -1005,6 +1035,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         output,
         overwrite,
         name,
+        creation_profile,
         recipe,
     })
 }
@@ -1738,6 +1769,74 @@ mod tests {
             .kind,
             ParseErrorKind::Unavailable
         );
+    }
+
+    #[test]
+    fn creation_profile_is_explicit_closed_lifecycle_syntax() {
+        let args = arguments(&[
+            "project",
+            "create",
+            "--project",
+            "/Volumes/App/codex/Profile.cell",
+            "--name",
+            "Pair",
+            "--creation-profile",
+            "cell.blueprint.scalar-pair.v1",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.creation_profile.as_deref(),
+            Some("cell.blueprint.scalar-pair.v1")
+        );
+        assert_eq!(args.profile, PublicationProfile::default());
+        let empty = arguments(&[
+            "project",
+            "create",
+            "--project",
+            "/Volumes/App/codex/Empty.cell",
+            "--name",
+            "Empty",
+        ])
+        .unwrap();
+        assert_eq!(empty.creation_profile, None);
+        for words in [
+            vec!["project", "info", "--creation-profile", "valid.v1"],
+            vec!["project", "create", "--creation-profile", "valid.v1"],
+            vec![
+                "project",
+                "create",
+                "--project",
+                "P.cell",
+                "--name",
+                "P",
+                "--creation-profile",
+                "bad/profile",
+            ],
+            vec![
+                "project",
+                "create",
+                "--project",
+                "P.cell",
+                "--name",
+                "P",
+                "--creation-profile",
+                "one",
+                "--creation-profile",
+                "two",
+            ],
+            vec![
+                "project",
+                "create",
+                "--project",
+                "P.cell",
+                "--name",
+                "P",
+                "--profile",
+                "native.raster",
+            ],
+        ] {
+            assert!(arguments(&words).is_err(), "{:?}", words);
+        }
     }
 
     #[test]

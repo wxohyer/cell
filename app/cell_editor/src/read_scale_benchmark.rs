@@ -256,8 +256,7 @@ pub(crate) async fn create_fixture(config: &Config) -> Result<Fixture, String> {
         .map_err(|e| e.to_string())?;
     require_applied(&saved)?;
     drop(session);
-    crate::session_api::configure_product_migration_provider(provider.as_ref())
-        .map_err(|e| e.to_string())?;
+    crate::session_api::configure_product_provider(provider.as_ref()).map_err(|e| e.to_string())?;
     let command_id = SystemIdGenerator.generate();
     let plan = provider
         .plan_project_format_migration(locator.clone(), command_id)

@@ -1153,7 +1153,12 @@ fn frozen_save_carries_relation_object_evidence_and_rechecks_source_reads() {
         .unwrap();
     let done = pollster::block_on(frozen.publish(&f.storage));
     {
-        let flight = done.flight.lock().unwrap();
+        let flight = done
+            .flight
+            .as_ref()
+            .expect("legacy publication fixture")
+            .lock()
+            .unwrap();
         let prepared = flight
             .prepared
             .as_ref()

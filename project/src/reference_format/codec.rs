@@ -1,0 +1,658 @@
+use super::*;
+use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
+use db::{BlobId, ProjectId};
+use serde::{Serialize, de::DeserializeOwned};
+use std::{collections::BTreeMap, io::Write, sync::Arc};
+
+/// Fixed, bounded attribution for an exhausted visit allowance. This never
+/// changes admission or refunds a visit; no document/input data is captured.
+#[derive(Clone, Copy, Debug)]
+#[repr(usize)]
+pub(crate) enum VisitPhase {
+    Other,
+    Domain,
+    HistoryProjection,
+    HistoryLedger,
+    FactEncode,
+    ResultIndex,
+    StateIndex,
+    WalIndex,
+}
+pub(crate) const MAINTENANCE_SLICE_VISITS: u64 = 1024;
+pub(crate) const MAINTENANCE_SLICE_WORK: u64 = 1024 * 1024;
+pub(crate) const MAINTENANCE_SLICE_STAGE: u64 = 1024 * 1024;
+/// Independent axes; usage is charged before each read/parse/hash/write pass.
+/// This models controlled work and storage, not allocator RSS or CPU cycles.
+pub(crate) struct Budget {
+    phase: VisitPhase,
+    visit_attempts: [u64; 8],
+    visit_charged: u64,
+    visit_exhausted: bool,
+    visits: u64,
+    logical_io: u64,
+    work: u64,
+    staged: u64,
+    resident: u64,
+}
+impl Budget {
+    pub fn cold() -> Self {
+        Self {
+            phase: VisitPhase::Other,
+            visit_attempts: [0; 8],
+            visit_charged: 0,
+            visit_exhausted: false,
+            visits: 1_000_000,
+            logical_io: 2 << 30,
+            work: 16 << 30,
+            staged: 2 << 30,
+            resident: 256 << 20,
+        }
+    }
+    pub fn hot() -> Self {
+        Self {
+            phase: VisitPhase::Other,
+            visit_attempts: [0; 8],
+            visit_charged: 0,
+            visit_exhausted: false,
+            visits: 256,
+            logical_io: 64 << 20,
+            work: 256 << 20,
+            staged: 64 << 20,
+            resident: 64 << 20,
+        }
+    }
+    fn take(axis: &mut u64, n: u64, label: &str) -> Result<()> {
+        *axis = axis.checked_sub(n).ok_or_else(|| budget(label))?;
+        Ok(())
+    }
+    pub(crate) fn phase(&mut self, phase: VisitPhase) {
+        self.phase = phase;
+    }
+    pub fn visit(&mut self) -> Result<()> {
+        let index = self.phase as usize;
+        self.visit_attempts[index] = self.visit_attempts[index]
+            .checked_add(1)
+            .ok_or_else(|| budget("visit attribution overflow"))?;
+        match Self::take(&mut self.visits, 1, "object visits / NeedsCold") {
+            Ok(()) => {
+                self.visit_charged = self
+                    .visit_charged
+                    .checked_add(1)
+                    .ok_or_else(|| budget("visit attribution overflow"))?;
+                Ok(())
+            }
+            Err(_) => {
+                self.visit_exhausted = true;
+                Err(budget(format!(
+                    "object visits / NeedsCold; charged={}; failed_phase={:?}; attempts[Other,Domain,HistoryProjection,HistoryLedger,FactEncode,ResultIndex,StateIndex,WalIndex]={:?}",
+                    self.visit_charged, self.phase, self.visit_attempts
+                )))
+            }
+        }
+    }
+    /// Borrow a bounded metadata slice from this SAME job budget. Unused
+    /// escrow is returned; actually consumed visits/work/staging are never reset.
+    pub(crate) fn maintenance_slice<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, (u64, u64, u64))> {
+        const V: u64 = MAINTENANCE_SLICE_VISITS;
+        const W: u64 = MAINTENANCE_SLICE_WORK;
+        const S: u64 = MAINTENANCE_SLICE_STAGE;
+        if self.visits < V || self.work < W || self.staged < S {
+            return Err(budget("maintenance job budget exhausted"));
+        }
+        self.visits -= V;
+        self.work -= W;
+        self.staged -= S;
+        let mut slice = Self {
+            phase: VisitPhase::WalIndex,
+            visit_attempts: [0; 8],
+            visit_charged: 0,
+            visit_exhausted: false,
+            visits: V,
+            work: W,
+            staged: S,
+            logical_io: 0,
+            resident: 0,
+        };
+        let result = run(&mut slice);
+        let used = (V - slice.visits, W - slice.work, S - slice.staged);
+        self.visits += slice.visits;
+        self.work += slice.work;
+        self.staged += slice.staged;
+        self.visit_charged = self
+            .visit_charged
+            .checked_add(used.0)
+            .ok_or_else(|| budget("maintenance visit accounting"))?;
+        self.visit_attempts[VisitPhase::WalIndex as usize] = self.visit_attempts
+            [VisitPhase::WalIndex as usize]
+            .checked_add(slice.visit_attempts[VisitPhase::WalIndex as usize])
+            .ok_or_else(|| budget("maintenance visit accounting"))?;
+        result.map(|value| (value, used))
+    }
+    pub(crate) fn take_allowance(
+        &mut self,
+        visits: u64,
+        io: u64,
+        work: u64,
+        stage: u64,
+        resident: u64,
+    ) -> Result<Self> {
+        if self.visits < visits
+            || self.logical_io < io
+            || self.work < work
+            || self.staged < stage
+            || self.resident < resident
+        {
+            return Err(budget("job phase escrow unavailable"));
+        }
+        self.visits -= visits;
+        self.logical_io -= io;
+        self.work -= work;
+        self.staged -= stage;
+        self.resident -= resident;
+        Ok(Self {
+            phase: VisitPhase::Other,
+            visit_attempts: [0; 8],
+            visit_charged: 0,
+            visit_exhausted: false,
+            visits,
+            logical_io: io,
+            work,
+            staged: stage,
+            resident,
+        })
+    }
+    pub(crate) fn require_projection_room(&self, visits: u64, work: u64, stage: u64) -> Result<()> {
+        if self.visits < visits || self.work < work || self.staged < stage {
+            Err(budget("closed projection reservation does not fit job"))
+        } else {
+            Ok(())
+        }
+    }
+    /// Fund only a phase's missing allowance from the SAME owning job. This is
+    /// a transfer of unspent escrow, never a refund/reset of consumed work.
+    /// Check every axis before moving any so failed funding is atomic.
+    pub(crate) fn fund_from(
+        &mut self,
+        owner: &mut Self,
+        visits: u64,
+        io: u64,
+        work: u64,
+        stage: u64,
+        resident: u64,
+    ) -> Result<()> {
+        let extra = owner.take_allowance(
+            visits.saturating_sub(self.visits),
+            io.saturating_sub(self.logical_io),
+            work.saturating_sub(self.work),
+            stage.saturating_sub(self.staged),
+            resident.saturating_sub(self.resident),
+        )?;
+        // Each sum is max(previous, requested), hence cannot overflow.
+        self.visits += extra.visits;
+        self.logical_io += extra.logical_io;
+        self.work += extra.work;
+        self.staged += extra.staged;
+        self.resident += extra.resident;
+        Ok(())
+    }
+    pub(crate) fn require_remaining(&self, io: u64, work: u64, stage: u64) -> Result<()> {
+        if self.logical_io < io || self.work < work || self.staged < stage {
+            Err(budget("publication control floor unavailable"))
+        } else {
+            Ok(())
+        }
+    }
+    pub(crate) fn visit_exhausted(&self) -> bool {
+        self.visit_exhausted
+    }
+    pub fn io(&mut self, n: u64) -> Result<()> {
+        Self::take(&mut self.logical_io, n, "logical IO")
+    }
+    pub fn work(&mut self, n: u64) -> Result<()> {
+        Self::take(&mut self.work, n, "object pass work")
+    }
+    pub fn stage(&mut self, n: u64) -> Result<()> {
+        Self::take(&mut self.staged, n, "staging")
+    }
+    pub fn resident(&mut self, n: u64) -> Result<()> {
+        Self::take(&mut self.resident, n, "decoded resident")
+    }
+}
+struct Count {
+    count: u64,
+    cap: u64,
+}
+impl Write for Count {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.count = self
+            .count
+            .checked_add(data.len() as u64)
+            .filter(|n| *n <= self.cap)
+            .ok_or_else(|| std::io::Error::other("bounded JSON bytes"))?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+struct Buffer {
+    bytes: Vec<u8>,
+    cap: usize,
+}
+impl Write for Buffer {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() > self.cap.saturating_sub(self.bytes.len()) {
+            return Err(std::io::Error::other("bounded JSON changed"));
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+struct Compare<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+impl Write for Compare<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let end = self
+            .at
+            .checked_add(data.len())
+            .ok_or_else(|| std::io::Error::other("JSON comparison"))?;
+        if self.bytes.get(self.at..end) != Some(data) {
+            return Err(std::io::Error::other("noncanonical object bytes"));
+        }
+        self.at = end;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn profile(role: Role) -> (u16, u64, usize) {
+    if role.cap() == CONTROL_BYTES {
+        (32, 100_000, 4096)
+    } else {
+        (96, 16_000_000, role.cap() as usize)
+    }
+}
+pub(crate) fn encode<T: Serialize + ?Sized>(
+    value: &T,
+    cap: u64,
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    require(cap > 0 && cap <= 512 << 20, "JSON encode cap")?;
+    let (depth, items) = if cap == CONTROL_BYTES {
+        (32, 100_000)
+    } else {
+        (96, 16_000_000)
+    };
+    let audit_work =
+        crate::recovery_record_transport::audit_native_json(value, cap, depth, items, b.work)?;
+    b.work(audit_work)?;
+    let mut count = Count {
+        count: 0,
+        cap: cap.min(b.work),
+    };
+    serde_json::to_writer(&mut count, value).map_err(io)?;
+    b.work(count.count)?;
+    b.stage(count.count)?;
+    b.work(count.count)?;
+    let len = usize::try_from(count.count).map_err(|_| budget("allocation length"))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| budget("JSON allocation"))?;
+    let mut output = Buffer { bytes, cap: len };
+    serde_json::to_writer(&mut output, value).map_err(io)?;
+    require(output.bytes.len() == len, "unstable JSON serializer")?;
+    let lexical_work = crate::history_payloads::preflight_transport_lexical_work(
+        &output.bytes,
+        crate::history_payloads::TransportJsonLimits {
+            bytes: cap,
+            depth,
+            items,
+            work: b.work.min(cap.saturating_add(items)),
+            string_bytes: if cap == CONTROL_BYTES {
+                4096
+            } else {
+                cap as usize
+            },
+        },
+    )
+    .map_err(io)?;
+    b.work(lexical_work)?;
+    Ok(output.bytes)
+}
+pub(crate) fn decode<T: DeserializeOwned + Serialize>(
+    bytes: &[u8],
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    let (depth, items, string_bytes) = profile(role);
+    let lexical = crate::history_payloads::preflight_transport_lexical_work(
+        bytes,
+        crate::history_payloads::TransportJsonLimits {
+            bytes: role.cap(),
+            depth,
+            items,
+            work: b.work.min(role.cap().saturating_add(items)),
+            string_bytes,
+        },
+    )
+    .map_err(io)?;
+    b.work(lexical)?;
+    // Reserve each complete pass BEFORE typed parsing or comparison can
+    // allocate/traverse. Lexical admission has already charged its own work.
+    let parse_and_compare = (bytes.len() as u64)
+        .checked_mul(2)
+        .ok_or_else(|| budget("decode pass overflow"))?;
+    b.work(parse_and_compare)?;
+    b.resident(bytes.len() as u64)?;
+    let value: T = serde_json::from_slice(bytes).map_err(io)?;
+    let mut compare = Compare { bytes, at: 0 };
+    serde_json::to_writer(&mut compare, &value).map_err(io)?;
+    require(compare.at == bytes.len(), "noncanonical object suffix")?;
+    Ok(value)
+}
+#[derive(Clone, Default)]
+pub(crate) struct ObjectBatch {
+    pub(crate) ledger_facts: Vec<(history_ledger::Key, history_ledger::Fact)>,
+    pub objects: BTreeMap<BlobId, Arc<[u8]>>,
+    pub refs: BTreeMap<(Role, BlobId), ObjectRef>,
+    pub(super) index_nodes: Vec<(std::sync::Weak<super::index::Node>, ObjectRef)>,
+    pub(super) history_nodes: Vec<(
+        Arc<
+            std::sync::Mutex<
+                std::collections::HashMap<
+                    db::operation_history::WeakHistoryNode<crate::ProjectChangeSet>,
+                    ObjectRef,
+                >,
+            >,
+        >,
+        db::operation_history::WeakHistoryNode<crate::ProjectChangeSet>,
+        ObjectRef,
+    )>,
+}
+impl ObjectBatch {
+    pub fn raw(
+        &mut self,
+        project: ProjectId,
+        bytes: Arc<[u8]>,
+        b: &mut Budget,
+    ) -> Result<ObjectRef> {
+        require(
+            !bytes.is_empty() && bytes.len() as u64 <= Role::RawBody.cap(),
+            "raw body size",
+        )?;
+        b.work(bytes.len() as u64)?;
+        let digest = BlobId::for_bytes(&bytes);
+        if !self.objects.contains_key(&digest) {
+            b.stage(bytes.len() as u64)?;
+        }
+        let length = bytes.len() as u64;
+        self.objects.entry(digest).or_insert(bytes);
+        let reference = ObjectRef {
+            role: Role::RawBody,
+            version: VERSION,
+            project,
+            digest,
+            length,
+        };
+        self.refs
+            .insert((reference.role, reference.digest), reference.clone());
+        Ok(reference)
+    }
+    pub fn put<T: Serialize>(
+        &mut self,
+        project: ProjectId,
+        role: Role,
+        value: &T,
+        b: &mut Budget,
+    ) -> Result<ObjectRef> {
+        require(role != Role::RawBody, "raw body needs byte path")?;
+        let envelope = Envelope {
+            role,
+            version: VERSION,
+            project,
+            payload: value,
+        };
+        let bytes = encode(&envelope, role.cap(), b)?;
+        b.work(bytes.len() as u64)?;
+        let reference = ObjectRef {
+            role,
+            version: VERSION,
+            project,
+            digest: BlobId::for_bytes(&bytes),
+            length: bytes.len() as u64,
+        };
+        self.objects
+            .entry(reference.digest)
+            .or_insert_with(|| Arc::from(bytes));
+        self.refs
+            .insert((reference.role, reference.digest), reference.clone());
+        Ok(reference)
+    }
+    pub async fn persist<S: AsyncStorage>(&self, storage: &S, b: &mut Budget) -> Result<()> {
+        let publisher =
+            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
+        for (digest, bytes) in &self.objects {
+            b.visit()?;
+            // Hash + existing-object verification/write + explicit readback.
+            for _ in 0..3 {
+                b.work(bytes.len() as u64)?;
+            }
+            b.io((bytes.len() as u64)
+                .checked_mul(3)
+                .ok_or_else(|| budget("write IO"))?)?;
+            let context = OperationContext::default().with_budget(bytes.len() as u64);
+            require(
+                publisher
+                    .store_resource_object_bounded(bytes, &context)
+                    .await
+                    .map_err(io)?
+                    == *digest,
+                "stored object digest",
+            )?;
+            let path = crate::publication::resource_object_path(*digest).map_err(io)?;
+            let actual = storage.read_async(&path, &context).await.map_err(io)?;
+            require(actual.as_slice() == bytes.as_ref(), "object readback")?;
+        }
+        for (cache, node, reference) in &self.history_nodes {
+            cache
+                .lock()
+                .map_err(|_| invalid("history projection cache poisoned"))?
+                .insert(node.clone(), reference.clone());
+        }
+        for (node, reference) in &self.index_nodes {
+            if let Some(node) = node.upgrade() {
+                node.confirm(reference.clone());
+            }
+        }
+        Ok(())
+    }
+}
+pub(crate) async fn read_raw<S: AsyncStorage>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    reference.check(project, role)?;
+    b.visit()?;
+    b.io(reference.length)?;
+    b.stage(reference.length)?;
+    b.work(reference.length)?;
+    let path = crate::publication::resource_object_path(reference.digest).map_err(io)?;
+    let metadata = storage.metadata_async(&path).await.map_err(io)?;
+    require(
+        !metadata.is_directory && metadata.len == reference.length,
+        "CAS logical length",
+    )?;
+    let bytes = storage
+        .read_async(
+            &path,
+            &OperationContext::default().with_budget(reference.length),
+        )
+        .await
+        .map_err(io)?;
+    require(
+        bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest,
+        "CAS original byte identity",
+    )?;
+    Ok(bytes)
+}
+pub(crate) async fn read<S: AsyncStorage, T: DeserializeOwned + Serialize>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    require(
+        role != Role::RawBody,
+        "raw body cannot be decoded as typed envelope",
+    )?;
+    let bytes = read_raw(storage, reference, project, role, b).await?;
+    let envelope: Envelope<T> = decode(&bytes, role, b)?;
+    require(
+        envelope.role == role && envelope.version == VERSION && envelope.project == project,
+        "object envelope identity",
+    )?;
+    Ok(envelope.payload)
+}
+pub(super) async fn head_bytes<S: AsyncStorage>(storage: &S) -> Result<Option<Vec<u8>>> {
+    let path = VirtualPath::new(
+        StorageScheme::Project,
+        crate::publication::PROJECT_HEAD_PATH,
+    )
+    .map_err(io)?;
+    match storage.metadata_async(&path).await {
+        Err(StorageError::NotFound(_)) => Ok(None),
+        Err(e) => Err(io(e)),
+        Ok(m) => {
+            require(!m.is_directory && m.len <= CONTROL_BYTES, "HEAD size")?;
+            Ok(Some(
+                storage
+                    .read_async(
+                        &path,
+                        &OperationContext::default().with_budget(CONTROL_BYTES),
+                    )
+                    .await
+                    .map_err(io)?,
+            ))
+        }
+    }
+}
+
+/// Compare a freshly computed expected payload to an already original-byte
+/// verified reference. Never use this as the identity of parsed input bytes.
+pub(crate) fn expected_reference<T: Serialize>(
+    project: ProjectId,
+    role: Role,
+    expected: &T,
+    original: &ObjectRef,
+    b: &mut Budget,
+) -> Result<()> {
+    original.check(project, role)?;
+    let mut expected_objects = ObjectBatch::default();
+    let reference = expected_objects.put(project, role, expected, b)?;
+    require(reference == *original, "wire-exact expected object differs")
+}
+
+pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    context: &OperationContext,
+) -> Result<()> {
+    context.check(0).map_err(io)?;
+    let path = VirtualPath::new(StorageScheme::Project, "project.json").map_err(io)?;
+    let metadata = storage.metadata_async(&path).await.map_err(io)?;
+    require(
+        !metadata.is_directory && metadata.len <= 4096,
+        "project bootstrap metadata",
+    )?;
+    let bytes = storage
+        .read_async(&path, &context.clone().with_budget(4096))
+        .await
+        .map_err(io)?;
+    let expected = encode(&Bootstrap::new(project), CONTROL_BYTES, &mut Budget::cold())?;
+    require(
+        bytes == expected,
+        "project bootstrap identity/source changed",
+    )
+}
+impl ObjectBatch {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.ledger_facts.extend(other.ledger_facts);
+        self.objects.extend(other.objects);
+        self.refs.extend(other.refs);
+        self.index_nodes.extend(other.index_nodes);
+        self.history_nodes.extend(other.history_nodes);
+    }
+}
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::Budget;
+
+    fn axes(b: &Budget) -> (u64, u64, u64, u64, u64) {
+        (b.visits, b.logical_io, b.work, b.staged, b.resident)
+    }
+    fn total(a: &Budget, b: &Budget) -> (u64, u64, u64, u64, u64) {
+        (
+            a.visits + b.visits,
+            a.logical_io + b.logical_io,
+            a.work + b.work,
+            a.staged + b.staged,
+            a.resident + b.resident,
+        )
+    }
+
+    #[test]
+    fn original_job_phase_funding_preserves_cumulative_consumption_on_all_axes() {
+        let mut owner = Budget::hot().take_allowance(10, 10, 10, 10, 10).unwrap();
+        let mut phase = owner.take_allowance(5, 5, 5, 5, 5).unwrap();
+        phase.visit().unwrap();
+        phase.visit().unwrap();
+        phase.io(2).unwrap();
+        phase.work(3).unwrap();
+        phase.stage(1).unwrap();
+        phase.resident(4).unwrap();
+        let remaining = total(&owner, &phase);
+        assert_eq!(remaining, (8, 8, 7, 9, 6));
+        phase.fund_from(&mut owner, 5, 5, 5, 5, 5).unwrap();
+        assert_eq!(axes(&phase), (5, 5, 5, 5, 5));
+        assert_eq!(total(&owner, &phase), remaining);
+        // Funding an already sufficient phase cannot charge/refund any axis.
+        let before = (axes(&owner), axes(&phase));
+        phase.fund_from(&mut owner, 5, 5, 5, 5, 5).unwrap();
+        assert_eq!((axes(&owner), axes(&phase)), before);
+        phase.io(4).unwrap();
+        let before = (axes(&owner), axes(&phase));
+        assert!(phase.fund_from(&mut owner, 5, 5, 6, 5, 5).is_err());
+        assert_eq!((axes(&owner), axes(&phase)), before);
+    }
+
+    #[test]
+    fn repeated_original_plan_queries_exhaust_the_one_owner_without_budget_reset() {
+        let mut owner = Budget::hot().take_allowance(0, 10, 10, 10, 0).unwrap();
+        let mut phase = owner.take_allowance(0, 0, 0, 0, 0).unwrap();
+        for expected in [6, 2] {
+            phase.fund_from(&mut owner, 0, 4, 4, 2, 0).unwrap();
+            phase.io(4).unwrap();
+            phase.work(4).unwrap();
+            phase.stage(2).unwrap();
+            assert_eq!(total(&owner, &phase).1, expected);
+        }
+        let before = (axes(&owner), axes(&phase));
+        assert!(phase.fund_from(&mut owner, 0, 4, 4, 2, 0).is_err());
+        assert_eq!((axes(&owner), axes(&phase)), before);
+    }
+}

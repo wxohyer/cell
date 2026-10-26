@@ -20,6 +20,10 @@ const RECOVER_MIGRATION: &str = "project.lifecycle.recover_format_migration";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
     Create(ProjectCreateRequest),
+    CreateWithProfile {
+        request: ProjectCreateRequest,
+        profile: String,
+    },
     Import(crate::ProjectImportRequest),
     MigrateFormat(crate::ProjectFormatMigrationRequest),
     RecoverFormat(crate::ProjectFormatMigrationRecoveryRequest),
@@ -49,6 +53,12 @@ impl ProjectLifecycleRequest {
         Self {
             command_id: SystemIdGenerator.generate(),
             command: ProjectLifecycleCommand::Import(request),
+        }
+    }
+    pub fn create_with_profile(request: ProjectCreateRequest, profile: String) -> Self {
+        Self {
+            command_id: SystemIdGenerator.generate(),
+            command: ProjectLifecycleCommand::CreateWithProfile { request, profile },
         }
     }
     pub fn create(request: ProjectCreateRequest) -> Self {
@@ -150,7 +160,8 @@ impl<'a> ProjectLifecycleCommands<'a> {
             ))
         };
         let capability = match &request.command {
-            ProjectLifecycleCommand::Create(_) => CREATE,
+            ProjectLifecycleCommand::Create(_)
+            | ProjectLifecycleCommand::CreateWithProfile { .. } => CREATE,
             ProjectLifecycleCommand::Import(_) => IMPORT,
             ProjectLifecycleCommand::MigrateFormat(_) => MIGRATE,
             ProjectLifecycleCommand::RecoverFormat(_) => RECOVER_MIGRATION,
@@ -172,14 +183,16 @@ impl<'a> ProjectLifecycleCommands<'a> {
             )
         } else if matches!(
             &request.command,
-            ProjectLifecycleCommand::Create(_) | ProjectLifecycleCommand::Import(_)
+            ProjectLifecycleCommand::Create(_)
+                | ProjectLifecycleCommand::CreateWithProfile { .. }
+                | ProjectLifecycleCommand::Import(_)
         ) && !self.provider.capabilities().create
         {
             reject(
                 ProjectStoreErrorCode::Unsupported,
                 "provider cannot create projects",
             )
-        } else if matches!(&request.command, ProjectLifecycleCommand::Create(create) if
+        } else if matches!(&request.command, ProjectLifecycleCommand::Create(create) | ProjectLifecycleCommand::CreateWithProfile { request: create, .. } if
             create.name.trim().is_empty()
             || create.name.len() > 255
             || create.name.chars().any(char::is_control))
@@ -203,6 +216,11 @@ impl<'a> ProjectLifecycleCommands<'a> {
             let result = match request.command {
                 ProjectLifecycleCommand::Create(create) => {
                     self.provider.create_project(create).await
+                }
+                ProjectLifecycleCommand::CreateWithProfile { request, profile } => {
+                    self.provider
+                        .create_project_with_profile(request, profile)
+                        .await
                 }
                 ProjectLifecycleCommand::Import(import) => {
                     self.provider.import_project(import).await

@@ -8,12 +8,24 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 pub struct WebProjectWriteLease {
+    project: ProjectId,
     release: Option<Function>,
     _callback: Closure<dyn FnMut(JsValue) -> Promise>,
     _request: Promise,
 }
 
 impl WebProjectWriteLease {
+    pub fn project(&self) -> ProjectId {
+        self.project
+    }
+    pub(crate) fn check_held(&self) -> Result<(), WebProjectLeaseError> {
+        if self.release.is_some() {
+            Ok(())
+        } else {
+            Err(WebProjectLeaseError::AcquireProtocol)
+        }
+    }
+
     pub async fn acquire(project: ProjectId) -> Result<Self, WebProjectLeaseError> {
         Self::acquire_named(project, &format!("cell-baseline-1-project-write:{project}")).await
     }
@@ -92,6 +104,7 @@ impl WebProjectWriteLease {
             .take()
             .ok_or(WebProjectLeaseError::AcquireProtocol)?;
         Ok(Self {
+            project,
             release: Some(release),
             _callback: callback,
             _request: request_promise,

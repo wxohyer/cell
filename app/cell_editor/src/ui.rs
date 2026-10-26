@@ -18,7 +18,6 @@ mod automation_breakpoints;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_debug.rs"]
 mod automation_debug;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_lifecycle.rs"]
 mod automation_lifecycle;
 #[path = "ui/automation_runtime.rs"]
@@ -58,6 +57,9 @@ mod breakpoint_binding;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/breakpoint_binding_tests.rs"]
 mod breakpoint_binding_tests;
+#[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+#[path = "ui/browser_lifecycle.rs"]
+mod browser_lifecycle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
@@ -283,8 +285,9 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
-    #[cfg(not(target_arch = "wasm32"))]
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
+    #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+    browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -692,8 +695,9 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
-            #[cfg(not(target_arch = "wasm32"))]
             automation_lifecycle: Default::default(),
+            #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+            browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge::from_environment(),
             scene_ui,
             scene_create_lease: None,
             scene_parameter_draft: None,
@@ -3752,6 +3756,8 @@ impl EuiApplication for CellEditor {
         Default::default()
     }
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+        self.browser_lifecycle.set_waker(wake.clone());
         #[cfg(feature = "pathtrace")]
         self.editor_documents
             .set_recipe_trace_host_waker(wake.clone());
@@ -4009,6 +4015,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+        if self.browser_lifecycle.needs_frame() {
+            return true;
+        }
         #[cfg(feature = "read-scale-benchmark")]
         if self.read_scale_benchmark.needs_frame() {
             return true;
@@ -4160,6 +4170,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
+        self.pump_browser_lifecycle();
         #[cfg(feature = "allocation-diagnostics")]
         let _allocation_phase =
             crate::allocation_diagnostics::stage(crate::allocation_diagnostics::UI_UPDATE);

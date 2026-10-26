@@ -84,9 +84,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .copied()
             .flatten()
             .ok_or_else(|| error(Code::RecoveryRequired, "session has no verified Head"))?;
-        crate::resource_read::verify_head(&self.storage, expected_head, context)
-            .await
-            .map_err(|e| error(e.code(), e.provider_message()))?;
+        self.verify_read_authority(context).await?;
         let bounded = context.clone().with_budget(
             context
                 .byte_budget
@@ -103,9 +101,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )
         .await
         .map_err(|e| crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
-        crate::resource_read::verify_head(&self.storage, expected_head, context)
-            .await
-            .map_err(|e| error(e.code(), e.provider_message()))?;
+        self.verify_read_authority(context).await?;
         context
             .check(document.bytes.len() as u64)
             .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))?;

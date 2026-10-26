@@ -597,6 +597,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     let prepared = history
                         .prepare_execute(&mut candidate, change)
                         .map_err(|_| RecoveryLogError::Precondition)?;
+                    // Isolated local replay; check source before installing its
+                    // next root. No await or intervening history mutation.
+                    require_history_source(&history, &prepared)
+                        .map_err(|_| RecoveryLogError::Precondition)?;
                     history.commit_prepared::<ProjectResourceState>(prepared);
                 }
                 RecoveryHistoryEffect::Checkpoint { entry } => {

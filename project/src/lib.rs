@@ -5,16 +5,24 @@
 mod access;
 mod change_set;
 mod command;
+mod creation_recovery;
+pub use creation_recovery::{
+    ProjectCreationRecoveryContext, ProjectCreationRecoveryStage,
+    ProjectReferencePublicationRecovery,
+};
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 pub mod diagnostics;
 mod diff;
 mod domain;
+mod reference_format;
+pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
+mod entry_origin;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,6 +31,8 @@ mod external_plan;
 mod history;
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
 pub mod history_objects;
+pub mod history_payloads;
+pub mod history_sequence_wal;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionEdit;
 #[cfg(feature = "memory-first-authoring")]
@@ -91,9 +101,11 @@ pub use read_admission::{
     ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
     ProjectReadAdmissionPhase,
 };
+mod normalized_history;
 mod object_codec;
 mod package_source_read;
 pub mod publication;
+mod recovery_record_transport;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;
@@ -155,7 +167,7 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainWorkingState, ProjectImportBlobValidator,
+    ProjectDomainPersistenceDescriptor, ProjectDomainWorkingState, ProjectImportBlobValidator,
 };
 pub use domain_extraction::*;
 pub use domain_query::{
@@ -235,10 +247,10 @@ pub(crate) use staging::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{
-    EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectLocator, ProjectStoreCapabilities,
-    ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture, ProjectStoreProvider,
-    ProjectStoreProviderHandle, ProjectStoreRecord, RemoteProjectGateway,
-    RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
+    EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectCreationTemplate, ProjectLocator,
+    ProjectStoreCapabilities, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture,
+    ProjectStoreProvider, ProjectStoreProviderHandle, ProjectStoreRecord, ProjectTemplateAsset,
+    RemoteProjectGateway, RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};

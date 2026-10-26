@@ -1,0 +1,835 @@
+//! Recovery flush shares the same publication lane and actual writer guard as
+//! Save. Ordinary flush permits later memory edits; cold checkpoint seals before
+//! any new acceptance and installs only its verified representation metadata.
+use super::*;
+use crate::{
+    ProjectChangeSet, ProjectDocumentBytes, ProjectDomainAdapter, ProjectEditCursor,
+    ProjectResourceState,
+};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_storage::AsyncStorage;
+use db::{AssetId, BlobId, OperationHistory};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Default)]
+pub(crate) struct Lane {
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) save: Option<Arc<crate::history::reference_save::ReferenceSaveFlight>>,
+    flight: Option<Arc<Flight>>,
+    signal: Arc<ProgressSignal>,
+}
+impl Lane {
+    pub(crate) fn acceptance_gate(&self) -> Result<()> {
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(save) = &self.save {
+            return save.acceptance_gate();
+        }
+        if let Some(flight) = &self.flight {
+            let state = flight
+                .status
+                .lock()
+                .map_err(|_| invalid("publication flight poisoned"))?;
+            if flight.sealed || matches!(*state, Status::Unknown) {
+                return Err(crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::OperationFailed,
+                    "publication lane Busy; no command accepted",
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn sealed(&self) -> bool {
+        self.acceptance_gate().is_err()
+    }
+    pub(crate) fn uncertain(&self) -> bool {
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(save) = &self.save {
+            return save.uncertain();
+        }
+        self.flight.as_ref().is_some_and(|f| {
+            f.status
+                .lock()
+                .map(|s| matches!(*s, Status::Unknown))
+                .unwrap_or(true)
+        })
+    }
+}
+enum Status {
+    Pending,
+    Projecting,
+    Writing,
+    KnownFailed,
+    Unknown,
+    Confirmed(publication::ConfirmedHead),
+}
+struct Flight {
+    source: Arc<Snapshot>,
+    sealed: bool,
+    status: Mutex<Status>,
+    plan: Mutex<Option<Arc<publication::PreparedPublication>>>,
+    projection: Mutex<Option<CheckpointProjection>>,
+    job: Mutex<Option<WalProjectionJob>>,
+    acknowledged: std::sync::atomic::AtomicBool,
+    signal: Arc<ProgressSignal>,
+    failure: Mutex<Option<crate::ProjectCommandError>>,
+}
+#[derive(Clone)]
+pub(crate) struct FrozenFlush {
+    source: Arc<Snapshot>,
+    flight: Arc<Flight>,
+    lane: Arc<Mutex<Lane>>,
+}
+struct Snapshot {
+    project: db::ProjectId,
+    head: publication::ConfirmedHead,
+    fence: PublicationFence,
+    pending: PendingReservations,
+    base_wal: QuotaSet,
+    control: ControlReservation,
+    through_sequence: u64,
+    through_cursor: ProjectEditCursor,
+    pending_count: u64,
+    state: ObjectRef,
+    tip: Option<ObjectRef>,
+    images: Index,
+
+    checkpoint: bool,
+    history_ledger: HistoryLedger,
+    expired_through: u64,
+}
+#[derive(Clone)]
+struct CheckpointProjection {
+    history_ledger: HistoryLedger,
+    images: Index,
+    state: ObjectRef,
+    expired_through: u64,
+}
+pub(crate) struct PreparedFlush(FrozenFlush);
+impl std::fmt::Debug for FrozenFlush {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrozenReferenceFlush")
+            .field("through_sequence", &self.source.through_sequence)
+            .field("checkpoint", &self.source.checkpoint)
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Default)]
+struct ProgressSignal {
+    waiters: Mutex<Vec<std::task::Waker>>,
+}
+impl ProgressSignal {
+    fn wake(&self) {
+        let waiters = self
+            .waiters
+            .lock()
+            .map(|mut w| std::mem::take(&mut *w))
+            .unwrap_or_default();
+        for waiter in waiters {
+            waiter.wake();
+        }
+    }
+}
+struct WaitFlight {
+    flight: Arc<Flight>,
+}
+impl std::future::Future for WaitFlight {
+    type Output = Result<()>;
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let mut waiters = match self.flight.signal.waiters.lock() {
+            Ok(w) => w,
+            Err(_) => return std::task::Poll::Ready(Err(invalid("flush wait signal poisoned"))),
+        };
+        let status = match self.flight.status.lock() {
+            Ok(s) => s,
+            Err(_) => return std::task::Poll::Ready(Err(invalid("flush flight poisoned"))),
+        };
+        match &*status {
+            Status::Confirmed(_) => return std::task::Poll::Ready(Ok(())),
+            Status::KnownFailed | Status::Unknown => {
+                let error = self
+                    .flight
+                    .failure
+                    .lock()
+                    .ok()
+                    .and_then(|e| e.clone())
+                    .unwrap_or_else(|| {
+                        invalid("original maintenance was cancelled; reservation retained")
+                    });
+                return std::task::Poll::Ready(Err(error));
+            }
+            _ => {}
+        }
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            if waiters.len() >= 64 {
+                return std::task::Poll::Ready(Err(invalid("maintenance observer bound")));
+            }
+            waiters.push(cx.waker().clone());
+        }
+        std::task::Poll::Pending
+    }
+}
+pub(crate) struct WaitSaveLane {
+    lane: Arc<Mutex<Lane>>,
+    signal: Arc<ProgressSignal>,
+}
+impl std::future::Future for WaitSaveLane {
+    type Output = Result<()>;
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let mut waiters = match self.signal.waiters.lock() {
+            Ok(w) => w,
+            Err(_) => {
+                return std::task::Poll::Ready(Err(invalid("maintenance lane signal poisoned")));
+            }
+        };
+        let lane = match self.lane.lock() {
+            Ok(l) => l,
+            Err(_) => return std::task::Poll::Ready(Err(invalid("maintenance lane poisoned"))),
+        };
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(save) = &lane.save {
+            if save.uncertain() {
+                return std::task::Poll::Ready(Err(crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::RecoveryRequired,
+                    "original Save remains Unknown",
+                )));
+            }
+            if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                if waiters.len() >= 64 {
+                    return std::task::Poll::Ready(Err(invalid("maintenance observer bound")));
+                }
+                waiters.push(cx.waker().clone());
+            }
+            return std::task::Poll::Pending;
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+pub(crate) fn notify_lane(lane: &Arc<Mutex<Lane>>) {
+    let signal = lane.lock().ok().map(|l| l.signal.clone());
+    if let Some(signal) = signal {
+        signal.wake();
+    }
+}
+impl Runtime {
+    pub(crate) fn wait_save_lane(&self) -> Result<WaitSaveLane> {
+        let signal = self
+            .lane
+            .lock()
+            .map_err(|_| invalid("publication lane poisoned"))?
+            .signal
+            .clone();
+        Ok(WaitSaveLane {
+            lane: self.lane.clone(),
+            signal,
+        })
+    }
+    pub(crate) fn freeze_flush(
+        &self,
+        _state: &ProjectResourceState,
+        _history: &OperationHistory<ProjectChangeSet>,
+        _domains: &[Arc<dyn ProjectDomainAdapter>],
+        cursor: ProjectEditCursor,
+        through_limit: Option<u64>,
+    ) -> Result<Option<FrozenFlush>> {
+        let mut lane = self
+            .lane
+            .lock()
+            .map_err(|_| invalid("publication lane poisoned"))?;
+        #[cfg(feature = "memory-first-authoring")]
+        if lane.save.is_some() {
+            return Err(invalid(
+                "Save owns publication lane; recovery flush is paused",
+            ));
+        }
+        if let Some(flight) = &lane.flight {
+            return Ok(Some(FrozenFlush {
+                source: flight.source.clone(),
+                flight: flight.clone(),
+                lane: self.lane.clone(),
+            }));
+        }
+        // A fixed public request may drain several jobs while later edits are
+        // accepted. Coverage seals the whole current source; a partial target
+        // therefore uses ordinary bounded jobs and leaves that later tail.
+        let checkpoint = self.maintenance_required()?
+            && through_limit.is_none_or(|through| through >= self.sequence);
+        if self.pending_count == 0 && !checkpoint {
+            return Ok(None);
+        }
+        let fence = self
+            .fence
+            .clone()
+            .ok_or_else(|| invalid("read-only recovery flush"))?;
+        fence.check(self.project)?;
+        self.control_reservation
+            .validate_generation(&self.head.head, self.pending_count)?;
+        let pending = self
+            .pending_reservations
+            .freeze_prefix(checkpoint, through_limit.unwrap_or(self.sequence))?;
+        if pending.count == 0 && !checkpoint {
+            return Ok(None);
+        }
+        let through_sequence = pending.last().map_or(self.sequence, |r| r.sequence);
+        let through_cursor = pending.last().map_or(cursor, |r| r.cursor);
+        let state = pending
+            .last()
+            .map_or_else(|| self.state_root.clone(), |r| r.state.clone());
+        let tip = pending
+            .last()
+            .map(|r| r.frame.clone())
+            .or_else(|| self.latest_frame.clone())
+            .or_else(|| self.head.head.root_view.wal_tip.clone());
+        let snapshot = Arc::new(Snapshot {
+            project: self.project,
+            head: self.head.clone(),
+            fence,
+            pending_count: pending.count,
+            pending,
+            base_wal: self.wal_ledger.clone(),
+            control: self.control_reservation.clone(),
+            through_sequence,
+            through_cursor,
+            state,
+            tip,
+            images: self.images.clone(),
+            checkpoint,
+            history_ledger: self.history_ledger.clone(),
+            expired_through: self.expired_result_snapshots_through,
+        });
+        let flight = Arc::new(Flight {
+            source: snapshot.clone(),
+            sealed: checkpoint,
+            status: Mutex::new(Status::Pending),
+            plan: Mutex::new(None),
+            projection: Mutex::new(None),
+            job: Mutex::new(None),
+            acknowledged: std::sync::atomic::AtomicBool::new(false),
+            signal: Arc::new(ProgressSignal::default()),
+            failure: Mutex::new(None),
+        });
+        lane.flight = Some(flight.clone());
+        Ok(Some(FrozenFlush {
+            source: snapshot,
+            flight,
+            lane: self.lane.clone(),
+        }))
+    }
+    pub(crate) fn ack_flush(&mut self, prepared: PreparedFlush) -> Result<u64> {
+        let frozen = prepared.0;
+        let source = &frozen.source;
+        require(
+            Arc::ptr_eq(&self.lane, &frozen.lane)
+                && self.project == source.project
+                && self.head.head.project == source.project
+                && source.head.head.project == source.project
+                && self.head.head.root_view.wal_epoch == source.head.head.root_view.wal_epoch
+                && source.through_cursor.session == self.head.head.root_view.wal_epoch,
+            "flush ACK owning Session/project/epoch",
+        )?;
+        if frozen
+            .flight
+            .acknowledged
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            require(
+                self.head.head.root_view.last_sequence >= source.through_sequence
+                    && self.sequence >= source.through_sequence,
+                "duplicate flush ACK requires its confirmed ordinal",
+            )?;
+            return Ok(source.through_cursor.seq);
+        }
+        let confirmed = {
+            let status = frozen
+                .flight
+                .status
+                .lock()
+                .map_err(|_| invalid("publication flight poisoned"))?;
+            match &*status {
+                Status::Confirmed(head) => head.clone(),
+                _ => return Err(invalid("flush has no confirmed exact HEAD")),
+            }
+        };
+        require(
+            self.head.bytes.as_ref() == source.head.bytes.as_ref()
+                && source.through_sequence <= self.sequence
+                && source.pending_count <= self.pending_count,
+            "flush ACK original source/prefix",
+        )?;
+        let output = frozen
+            .flight
+            .job
+            .lock()
+            .map_err(|_| invalid("projection job poisoned"))?;
+        let output = output
+            .as_ref()
+            .ok_or_else(|| invalid("confirmed projection output missing"))?;
+        let mut budget = Budget::cold();
+        let remaining = self
+            .pending_reservations
+            .retire_prefix(&source.pending, &mut budget)?;
+        let exact = output.exact();
+        require(
+            exact.logical_bytes()
+                <= source
+                    .base_wal
+                    .logical_bytes()
+                    .checked_add(source.pending.logical as u128)
+                    .ok_or_else(|| invalid("projection reservation accounting"))?,
+            "projection exceeded frozen reservation",
+        )?;
+        require(
+            confirmed.bytes.len() as u64 <= self.control_reservation.head,
+            "confirmed HEAD exceeds cached canonical shape",
+        )?;
+        let projection = frozen
+            .flight
+            .projection
+            .lock()
+            .map_err(|_| invalid("checkpoint projection poisoned"))?
+            .clone();
+        if source.checkpoint {
+            require(
+                self.sequence == source.through_sequence,
+                "sealed checkpoint cannot have accepted tail",
+            )?;
+            let projection =
+                projection.ok_or_else(|| invalid("checkpoint verified projection missing"))?;
+            self.wal_ledger = QuotaSet::default();
+            self.maintenance_requested = false;
+            self.history_ledger = projection.history_ledger;
+            self.images = projection.images;
+            self.state_root = projection.state;
+            self.expired_result_snapshots_through = projection.expired_through;
+        }
+        let mut removed = 0u64;
+        for digest in output.objects.objects.keys() {
+            if let Some(bytes) = self.pending.objects.remove(digest) {
+                removed += bytes.len() as u64;
+            }
+        }
+        self.pending
+            .refs
+            .retain(|(_, digest), _| !output.objects.objects.contains_key(digest));
+        self.pending
+            .index_nodes
+            .retain(|(_, r)| !output.objects.objects.contains_key(&r.digest));
+        self.pending
+            .history_nodes
+            .retain(|(_, _, r)| !output.objects.objects.contains_key(&r.digest));
+        self.pending_bytes = self
+            .pending_bytes
+            .checked_sub(removed)
+            .ok_or_else(|| invalid("flush pending accounting"))?;
+        let pending_objects = &self.pending.objects;
+        self.pending.ledger_facts.retain(|(_, fact)| {
+            if let Some(reference) = &fact.reference {
+                pending_objects.contains_key(&reference.digest)
+            } else {
+                fact.edges.iter().any(|edge| match edge.key {
+                    history_ledger::Key::Object(_, digest) => pending_objects.contains_key(&digest),
+                    history_ledger::Key::Image(_, _) => false,
+                })
+            }
+        });
+        self.pending_reservations = remaining;
+        if !source.checkpoint {
+            self.wal_ledger = exact;
+        }
+        self.pending_count -= source.pending_count;
+        self.head = confirmed;
+        if self.sequence == source.through_sequence && self.head.head.root_view.wal_tip.is_none() {
+            self.latest_frame = None;
+        }
+        let mut lane = self
+            .lane
+            .lock()
+            .map_err(|_| invalid("publication lane poisoned"))?;
+        require(
+            lane.flight
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &frozen.flight)),
+            "flush ACK flight identity",
+        )?;
+        frozen
+            .flight
+            .acknowledged
+            .store(true, std::sync::atomic::Ordering::Release);
+        lane.flight = None;
+        Ok(source.through_cursor.seq)
+    }
+}
+impl FrozenFlush {
+    pub(crate) fn prepare(self) -> Result<PreparedFlush> {
+        self.source.fence.check(self.source.project)?;
+        Ok(PreparedFlush(self))
+    }
+}
+pub(crate) async fn read_mixed<
+    S: AsyncStorage,
+    T: serde::de::DeserializeOwned + serde::Serialize,
+>(
+    storage: &S,
+    objects: &ObjectBatch,
+    r: &ObjectRef,
+    project: db::ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    r.check(project, role)?;
+    if let Some(bytes) = objects.objects.get(&r.digest) {
+        b.visit()?;
+        b.work(bytes.len() as u64)?;
+        require(
+            bytes.len() as u64 == r.length && BlobId::for_bytes(bytes) == r.digest,
+            "frozen object original bytes",
+        )?;
+        let envelope: Envelope<T> = decode(bytes, role, b)?;
+        require(
+            envelope.project == project && envelope.role == role && envelope.version == VERSION,
+            "frozen object envelope",
+        )?;
+        Ok(envelope.payload)
+    } else {
+        codec::read(storage, r, project, role, b).await
+    }
+}
+async fn checkpoint<S: AsyncStorage>(
+    source: &Snapshot,
+    storage: &S,
+    objects: &mut ObjectBatch,
+    b: &mut Budget,
+) -> Result<(ObjectRef, CheckpointProjection)> {
+    let previous: Checkpoint = read_mixed(
+        storage,
+        objects,
+        &source.head.head.root_view.checkpoint,
+        source.project,
+        Role::Checkpoint,
+        b,
+    )
+    .await?;
+    // Coverage is not representation maintenance or result retirement. Preserve
+    // the exact accepted StateRoot, ImageIds, Saved pins and expiry boundary.
+    let checkpoint = objects.put(
+        source.project,
+        Role::Checkpoint,
+        &Checkpoint {
+            save_proof: previous.save_proof,
+            source_state_digest: source.state.digest,
+            reanchored: Vec::new(),
+            state: source.state.clone(),
+            epoch: source.through_cursor.session,
+            covered_sequence: source.through_sequence,
+            covered_frame_id: source.tip.as_ref().map(|r| r.digest),
+        },
+        b,
+    )?;
+    Ok((
+        checkpoint,
+        CheckpointProjection {
+            images: source.images.clone(),
+            state: source.state.clone(),
+            history_ledger: source.history_ledger.clone(),
+            expired_through: source.expired_through,
+        },
+    ))
+}
+
+struct ReadyJob<'a> {
+    slot: &'a Mutex<Option<WalProjectionJob>>,
+    value: Option<WalProjectionJob>,
+}
+impl std::ops::Deref for ReadyJob<'_> {
+    type Target = WalProjectionJob;
+    fn deref(&self) -> &Self::Target {
+        self.value.as_ref().expect("owning projection job")
+    }
+}
+impl std::ops::DerefMut for ReadyJob<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.value.as_mut().expect("owning projection job")
+    }
+}
+impl Drop for ReadyJob<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.slot.lock() {
+            *slot = self.value.take();
+        }
+    }
+}
+struct Attempt<'a> {
+    flight: &'a Flight,
+    finished: bool,
+    uncertain_before: bool,
+}
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            if let Ok(mut status) = self.flight.status.lock() {
+                let uncertain = self.uncertain_before || matches!(*status, Status::Writing);
+                if let Ok(mut failure) = self.flight.failure.lock() {
+                    *failure = Some(crate::ProjectCommandError::new(
+                        if uncertain {
+                            crate::ProjectErrorCode::RecoveryRequired
+                        } else {
+                            crate::ProjectErrorCode::OperationFailed
+                        },
+                        "original maintenance cancelled; prefix and reservation retained",
+                    ));
+                }
+                *status = if uncertain {
+                    Status::Unknown
+                } else {
+                    Status::KnownFailed
+                };
+            }
+            self.flight.signal.wake();
+        }
+    }
+}
+impl PreparedFlush {
+    pub(crate) async fn persist<S: AsyncStorage>(&self, storage: &S) -> Result<()> {
+        let source = &self.0.source;
+        source.fence.check(source.project)?;
+        let (was_unknown, join) = {
+            let mut status = self
+                .0
+                .flight
+                .status
+                .lock()
+                .map_err(|_| invalid("flush flight poisoned"))?;
+            if matches!(*status, Status::Confirmed(_)) {
+                return Ok(());
+            }
+            let was_unknown = matches!(*status, Status::Unknown);
+            let join = matches!(*status, Status::Writing | Status::Projecting);
+            if !join {
+                *status = Status::Projecting;
+            }
+            (was_unknown, join)
+        };
+        if join {
+            return WaitFlight {
+                flight: self.0.flight.clone(),
+            }
+            .await;
+        }
+        let mut attempt = Attempt {
+            flight: &self.0.flight,
+            finished: false,
+            uncertain_before: was_unknown,
+        };
+        let mut result = self.persist_inner(storage).await;
+        if was_unknown {
+            if let Err(error) = &result {
+                if error.code != crate::ProjectErrorCode::RecoveryRequired {
+                    result = Err(crate::ProjectCommandError::new(
+                        crate::ProjectErrorCode::RecoveryRequired,
+                        format!("original flush remains Unknown: {error}"),
+                    ));
+                }
+            }
+        }
+        if let Err(error) = &result {
+            let mut status = self
+                .0
+                .flight
+                .status
+                .lock()
+                .map_err(|_| invalid("flush flight poisoned"))?;
+            *self
+                .0
+                .flight
+                .failure
+                .lock()
+                .map_err(|_| invalid("flush outcome poisoned"))? = Some(error.clone());
+            *status = if error.code == crate::ProjectErrorCode::RecoveryRequired {
+                Status::Unknown
+            } else {
+                Status::KnownFailed
+            };
+        }
+        attempt.finished = true;
+        self.0.flight.signal.wake();
+        result
+    }
+    async fn persist_inner<S: AsyncStorage>(&self, storage: &S) -> Result<()> {
+        let source = &self.0.source;
+        loop {
+            let step = {
+                let mut slot = self
+                    .0
+                    .flight
+                    .job
+                    .lock()
+                    .map_err(|_| invalid("projection job poisoned"))?;
+                if slot.is_none() {
+                    *slot = Some(WalProjectionJob::new(
+                        source.project,
+                        source.base_wal.clone(),
+                        &source.pending,
+                        source.checkpoint,
+                        &source.control,
+                        Budget::cold(),
+                    )?);
+                }
+                slot.as_mut().expect("projection initialized").step()?
+            };
+            if step == ProjectionStep::Ready {
+                break;
+            }
+            crate::task_host::yield_maintenance_turn().await?;
+        }
+        let value = self
+            .0
+            .flight
+            .job
+            .lock()
+            .map_err(|_| invalid("projection job poisoned"))?
+            .take()
+            .ok_or_else(|| invalid("projection job already owned"))?;
+        let mut job = ReadyJob {
+            slot: &self.0.flight.job,
+            value: Some(value),
+        };
+        let existing = {
+            self.0
+                .flight
+                .plan
+                .lock()
+                .map_err(|_| invalid("flush plan poisoned"))?
+                .clone()
+        };
+        let plan = if let Some(plan) = existing {
+            plan
+        } else {
+            let mut objects = job.objects.clone();
+            let mut head = source.head.head.clone();
+            head.root_view.last_sequence = source.through_sequence;
+            head.root_view.wal_tip = source.tip.clone();
+            let state = if source.checkpoint {
+                let (checkpoint, projection) =
+                    checkpoint(source, storage, &mut objects, &mut job.publication_budget).await?;
+                head.root_view.checkpoint = checkpoint;
+                head.root_view.covered_sequence = source.through_sequence;
+                head.root_view.covered_frame_id = source.tip.as_ref().map(|r| r.digest);
+                head.root_view.wal_tip = None;
+                let state = projection.state.clone();
+                *self
+                    .0
+                    .flight
+                    .projection
+                    .lock()
+                    .map_err(|_| invalid("checkpoint projection poisoned"))? = Some(projection);
+                state
+            } else {
+                source.state.clone()
+            };
+            let plan = Arc::new(publication::PreparedPublication::prepare(
+                source.project,
+                Some(source.head.bytes.to_vec()),
+                head,
+                SystemIdGenerator.generate(),
+                vec![state],
+                objects,
+                &mut job.publication_budget,
+            )?);
+            *self
+                .0
+                .flight
+                .plan
+                .lock()
+                .map_err(|_| invalid("flush plan poisoned"))? = Some(plan.clone());
+            plan
+        };
+        // The original acceptance reserves one successful publication. A later
+        // explicit retry/query reuses the SAME plan and transfers only missing
+        // phase allowance from this SAME job's remaining budget. No consumed
+        // charge is reset, and exhausting that owner leaves Unknown intact.
+        {
+            let job = &mut *job;
+            plan.fund_reconcile(&mut job.budget, &mut job.publication_budget)?;
+        }
+        *self
+            .0
+            .flight
+            .status
+            .lock()
+            .map_err(|_| invalid("flush flight poisoned"))? = Status::Writing;
+        let confirmed = match plan
+            .reconcile(storage, &source.fence, &mut job.publication_budget)
+            .await?
+        {
+            Some(head) => head,
+            None => {
+                {
+                    let job = &mut *job;
+                    plan.fund_persist(&mut job.budget, &mut job.publication_budget)?;
+                }
+                plan.persist(storage, &source.fence, &mut job.publication_budget)
+                    .await?
+            }
+        };
+        drop(job);
+        *self
+            .0
+            .flight
+            .status
+            .lock()
+            .map_err(|_| invalid("flush flight poisoned"))? = Status::Confirmed(confirmed);
+        Ok(())
+    }
+}
+impl Lane {
+    pub(crate) fn owns_transition(&self, source: &[u8], actual: &[u8]) -> Result<bool> {
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(save) = &self.save {
+            return save.owns_transition(source, actual);
+        }
+        let Some(flight) = &self.flight else {
+            return Ok(false);
+        };
+        let plan = flight
+            .plan
+            .lock()
+            .map_err(|_| invalid("publication plan poisoned"))?;
+        Ok(plan
+            .as_ref()
+            .is_some_and(|p| p.source() == Some(source) && p.recognizes_head(actual)))
+    }
+}
+
+impl Lane {
+    pub(crate) fn occupied(&self) -> bool {
+        #[cfg(feature = "memory-first-authoring")]
+        if self.save.is_some() {
+            return true;
+        }
+        self.flight.is_some()
+    }
+}
+
+impl Lane {
+    pub(crate) fn needs_reconciliation(&self) -> bool {
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(save) = &self.save {
+            return save.needs_reconcile();
+        }
+        self.flight.as_ref().is_some_and(|flight| {
+            flight
+                .status
+                .lock()
+                .map(|s| matches!(*s, Status::Unknown | Status::Confirmed(_)))
+                .unwrap_or(true)
+        })
+    }
+}

@@ -36,7 +36,7 @@ struct Binding {
 impl LocalTransport {
     pub fn new(path: impl Into<PathBuf>, source: ProjectSource) -> Self {
         let provider = DesktopProjectStoreProvider::new();
-        cell_editor::session_api::configure_product_migration_provider(&provider)
+        cell_editor::session_api::configure_product_provider(&provider)
             .expect("fresh native provider accepts the formal product domain assembly");
         Self {
             path: path.into(),
@@ -258,13 +258,19 @@ impl Transport for LocalTransport {
     }
 
     fn local_create(&mut self, name: String) -> Reply {
-        let value = pollster::block_on(cell_editor::project_lifecycle_service::create_closed(
-            &self.provider,
-            cell_project::ProjectCreateRequest {
-                name,
-                locator: Some(cell_project::ProjectLocator::DesktopPath(self.path.clone())),
-            },
-        ));
+        self.local_create_with_profile(name, None)
+    }
+    fn local_create_with_profile(&mut self, name: String, profile: Option<String>) -> Reply {
+        let value = pollster::block_on(
+            cell_editor::project_lifecycle_service::create_closed_with_profile(
+                &self.provider,
+                cell_project::ProjectCreateRequest {
+                    name,
+                    locator: Some(cell_project::ProjectLocator::DesktopPath(self.path.clone())),
+                },
+                profile,
+            ),
+        );
         encode_bounded(&value, MAX_RESULT_BYTES)?;
         Ok(value)
     }

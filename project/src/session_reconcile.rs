@@ -161,7 +161,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .ok_or_else(|| error(Code::RecoveryRequired, "installed recovery log is missing"))?;
         let (undo, redo) = self.history.entries_for_backup();
         let (expected_undo, expected_redo) = prepared.history.entries_for_backup();
-        let records = |entries: &[ProjectChangeSet]| {
+        let records = |entries: db::operation_history::HistoryEntries<'_, ProjectChangeSet>| {
             entries
                 .iter()
                 .map(ProjectChangeSet::recovery_record)

@@ -78,7 +78,6 @@ struct DeferredProjectOpen {
     binding: ProjectSessionHandle,
     generation: u64,
     already_open: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     lifecycle_sequence: Option<u64>,
 }
 
@@ -97,7 +96,6 @@ pub(super) struct DeferredSceneSnapshot {
 }
 
 fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent {
-    #[cfg(not(target_arch = "wasm32"))]
     if let ProjectTaskEvent::LifecycleCompleted { event, .. } = event {
         return project_open_event(event);
     }
@@ -214,7 +212,6 @@ impl ProjectController {
         {
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(sequence) = retry
             .deferred_open
             .as_ref()
@@ -995,7 +992,6 @@ impl ProjectController {
                 .deferred_open
                 .take()
                 .filter(|open| {
-                    #[cfg(not(target_arch = "wasm32"))]
                     if (open.generation != self.session_binding_generation
                         || self.session.as_ref().is_none_or(|bound| {
                             !ProjectSessionHandle::ptr_eq(bound, &open.binding)
@@ -1069,7 +1065,6 @@ impl ProjectController {
                     && self.authoring_activation_retry.retries < MAX_ACTIVATION_RETRIES)
                     .then(|| activation_deadline(self.authoring_activation_retry.retries));
                 self.scene.authoring_error = Some(error.clone());
-                #[cfg(not(target_arch = "wasm32"))]
                 if !self.authoring_activation_retry_scheduled()
                     && let Some(open) = self.authoring_activation_retry.deferred_open.as_mut()
                     && open.generation == self.session_binding_generation
@@ -1167,7 +1162,6 @@ impl ProjectController {
         };
         Some(match result {
             Err(error) => {
-                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(sequence) = self
                     .authoring_activation_retry
                     .deferred_open
@@ -1208,10 +1202,9 @@ impl ProjectController {
         })
     }
 
-    /// Bind a transient activation to the accepted Native Open/Create receipt.
+    /// Bind a transient activation to the accepted Host Open/Create receipt.
     /// This is only continuation bookkeeping: session and author authority stay
     /// with the original provider, and each retry consumes the existing frontier.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn defer_automation_lifecycle_activation(&mut self, sequence: u64) -> bool {
         if self.lifecycle.active != Some(sequence) || !self.authoring_activation_retry_scheduled() {
             return false;
@@ -1237,7 +1230,6 @@ impl ProjectController {
         &mut self,
         event: ProjectTaskEvent,
     ) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         if matches!(&event, ProjectTaskEvent::LifecycleCompleted { .. }) {
             // The wrapper consumes its inner ProjectOpened through this same
             // function before deciding whether its original receipt is final.
@@ -1280,7 +1272,6 @@ impl ProjectController {
                 binding,
                 generation: self.session_binding_generation,
                 already_open,
-                #[cfg(not(target_arch = "wasm32"))]
                 lifecycle_sequence: None,
             });
         }
@@ -1291,7 +1282,6 @@ impl ProjectController {
         &mut self,
         open: DeferredProjectOpen,
     ) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         if open
             .lifecycle_sequence
             .is_some_and(|sequence| self.lifecycle.active != Some(sequence))
@@ -1307,7 +1297,6 @@ impl ProjectController {
                 .as_ref()
                 .is_none_or(|current| !ProjectSessionHandle::ptr_eq(current, &open.binding))
         {
-            #[cfg(not(target_arch = "wasm32"))]
             if let Some(sequence) = open.lifecycle_sequence {
                 let result = controller_error(
                     ProjectControllerErrorCode::StaleSource,
@@ -1361,7 +1350,6 @@ impl ProjectController {
             restore_browser_state: true,
             ..Default::default()
         };
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(sequence) = open.lifecycle_sequence {
             self.complete_automation_lifecycle(sequence, result.error_code, result.status.clone());
         }

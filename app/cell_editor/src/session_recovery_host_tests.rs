@@ -77,6 +77,7 @@ struct ProofPort {
     reply: Mutex<ProofReply>,
     proofs: Mutex<Vec<(ProjectId, ProjectEditCursor)>>,
     flushes: AtomicUsize,
+    flush_error: Mutex<Option<ProjectSessionPortError>>,
     gate: Arc<RecoveryGate>,
 }
 
@@ -89,6 +90,7 @@ impl ProofPort {
             reply: Mutex::new(ProofReply::Published(false)),
             proofs: Mutex::new(Vec::new()),
             flushes: AtomicUsize::new(0),
+            flush_error: Mutex::new(None),
             gate: Arc::new(RecoveryGate::ready()),
         }
     }
@@ -208,8 +210,12 @@ impl ProjectSessionCommandPort for ProofPort {
         self.flushes.fetch_add(1, Ordering::SeqCst);
         let gate = self.gate.clone();
         let through = self.cursor.lock().unwrap().seq;
+        let error = self.flush_error.lock().unwrap().clone();
         Box::pin(async move {
             gate.enter();
+            if let Some(error) = error {
+                return Err(error);
+            }
             Ok(through)
         })
     }
@@ -780,4 +786,183 @@ fn busy_restore_observation_keeps_formal_proof_then_retries_only_authority_read(
         0,
         "read classification neither restores again nor publishes"
     );
+}
+
+fn recovery_dirty_ticket_fixture() -> Fixture {
+    let mut f = Fixture::new(1);
+    f.host.projects[0].scheduler =
+        SessionAutosaveScheduler::from_clean_cursor(AutosavePolicy::default(), 0);
+    assert!(f.host.projects[0].scheduler.accepted(1, 0));
+    f
+}
+fn recovery_completion_signal(f: &Fixture) -> std::sync::mpsc::Receiver<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    f.host.projects[0]
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    receiver
+}
+#[test]
+fn publication_pending_preserves_queued_recovery_until_exact_saved_prefix_then_recovers_tail() {
+    // Formal-port ordering fixture, not a second publisher/backend or an
+    // assertion that this stub performs actual Core Save/barrier IO.
+    let mut f = recovery_dirty_ticket_fixture();
+    let frozen = f.cursor;
+    *f.port.flush_error.lock().unwrap() = Some(ProjectSessionPortError::new(
+        ProjectSessionErrorCode::InvalidRequest,
+        "flush original recovery",
+        "arbitrary queued result; never parsed as a pause",
+    ));
+    f.port.gate.hold();
+    let release = ReleaseGate(f.port.gate.clone());
+    let completion = recovery_completion_signal(&f);
+    assert!(f.host.tick_after_for_test(300).is_none());
+    f.port.gate.wait_entered();
+    assert_eq!(f.host.projects[0].pending_through, Some(frozen.seq));
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), true)
+            .is_none()
+    );
+    // Tail acceptance is independent of the publication consumer gate.
+    let tail = ProjectEditCursor { seq: 2, ..f.cursor };
+    *f.port.cursor.lock().unwrap() = tail;
+    f.host
+        .accepted(f.project, f.source.clone(), &accepted(frozen, tail));
+    drop(release);
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(f.host.projects[0].tasks.is_pending()); // Completed, not consumed.
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), true)
+            .is_none()
+    );
+    assert!(f.host.projects[0].tasks.is_pending());
+    assert_eq!(f.host.projects[0].pending_through, Some(1));
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 0);
+    // This trusted boundary simulates consumption of the exact original
+    // source's formal Save receipt. A label or merely larger integer is not used.
+    f.host.published(f.project, &f.source, frozen);
+    // The old task already captured its error. A newly due tail task must use
+    // the next actual port reply even if OS scheduling spans the250ms timer.
+    *f.port.flush_error.lock().unwrap() = None;
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), false)
+            .is_none()
+    );
+    let state = &f.host.projects[0];
+    assert_ne!(state.pending_through, Some(1));
+    let tail_already_pending = state.pending_through == Some(2);
+    assert_eq!(state.tasks.is_pending(), tail_already_pending);
+    assert_eq!(state.scheduler.saved_through_seq(), 1);
+    assert_eq!(state.scheduler.recovery_synced_seq(), 1);
+    assert_eq!(state.scheduler.latest_edit_seq(), 2);
+    assert!(state.last_error.is_none());
+    assert!(
+        f.host.has_work(),
+        "unpublished/unrecovered tail is not cleared by Save1"
+    );
+    let due = f.host.projects[0].now_ms() + AutosavePolicy::default().recovery_flush_ms + 1;
+    if !tail_already_pending {
+        assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+        assert!(f.host.tick_after_for_test(due).is_none());
+    }
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(f.host.tick_after_for_test(due + 1).is_none());
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 2);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 2);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 1);
+    assert!(
+        f.host.has_work(),
+        "recovered tail2 is still dirty relative to SavedThrough1"
+    );
+}
+#[test]
+fn publication_pending_does_not_start_new_recovery_or_advance_any_frontier() {
+    let mut f = recovery_dirty_ticket_fixture();
+    f.host.projects[0].started = Instant::now() - Duration::from_secs(1);
+    let completion = recovery_completion_signal(&f);
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), true)
+            .is_none()
+    );
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 0);
+    assert!(!f.host.projects[0].tasks.is_pending());
+    assert_eq!(f.host.projects[0].pending_through, None);
+    assert_eq!(f.host.projects[0].scheduler.latest_edit_seq(), 1);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 0);
+    assert!(f.host.has_work());
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), false)
+            .is_none()
+    );
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), false)
+            .is_none()
+    );
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 1);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+}
+#[test]
+fn publication_pending_keeps_uncovered_fault_and_wrong_source_or_epoch_cannot_cover_it() {
+    let mut f = recovery_dirty_ticket_fixture();
+    *f.port.flush_error.lock().unwrap() = Some(ProjectSessionPortError::new(
+        ProjectSessionErrorCode::InvalidRequest,
+        "flush original recovery",
+        "genuine uncovered original fault",
+    ));
+    let completion = recovery_completion_signal(&f);
+    assert!(f.host.tick_after_for_test(300).is_none());
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        f.host
+            .tick_with_publication(Some(f.project), true)
+            .is_none()
+    );
+    assert!(f.host.projects[0].tasks.is_pending());
+    let same_project_other_source: ProjectSessionHandle = Arc::new(ProofPort::new(
+        db::ProjectManifest::new(f.project, "another exact source"),
+        f.cursor,
+    ));
+    let larger = ProjectEditCursor {
+        seq: 999,
+        ..f.cursor
+    };
+    f.host
+        .published(f.project, &same_project_other_source, larger);
+    let wrong_epoch = ProjectEditCursor {
+        session: cell_id::SystemIdGenerator.generate(),
+        seq: 999,
+    };
+    f.host.published(f.project, &f.source, wrong_epoch);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 0);
+    let fault = f
+        .host
+        .tick_with_publication(Some(f.project), false)
+        .expect("uncovered failure must surface");
+    assert!(fault.contains("genuine uncovered original fault")); // Assertion only; never classification.
+    assert_eq!(
+        f.host.projects[0].last_error.as_deref(),
+        Some(fault.as_str())
+    );
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.latest_edit_seq(), 1);
+    assert!(
+        f.host.has_work(),
+        "uncovered work/fault is retained, never acknowledged by a Save label"
+    );
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
 }

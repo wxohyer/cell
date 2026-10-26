@@ -1,0 +1,390 @@
+//! Guarded single-format lifecycle in the existing resource Session.
+use super::*;
+use crate::reference_format as refs;
+/// In-process evidence for the actual current reference authority. It is not a
+/// disk envelope, a writer capability, or a synthetic legacy Head.
+#[derive(Clone, Debug)]
+pub(crate) struct ReferenceReadAuthority {
+    pub(crate) receipt: crate::ProjectPublicationReceipt,
+    head: refs::Head,
+    state: refs::ObjectRef,
+    revision: ProjectRevision,
+    cursor: ProjectEditCursor,
+    epoch: u64,
+}
+impl ReferenceReadAuthority {
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.head == other.head
+            && self.state == other.state
+            && self.revision == other.revision
+            && self.cursor == other.cursor
+            && self.epoch == other.epoch
+            && self.receipt.head_storage_image == other.receipt.head_storage_image
+    }
+}
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_with_domains(
+        storage: S,
+        mut state: ProjectResourceState,
+        settings: db::ProjectSettings,
+        ids: G,
+        limits: HistoryLimits,
+        domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+        principal: PrincipalContext,
+        guard: crate::ProjectReferenceWriterGuard,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
+        settings
+            .validate()
+            .map_err(|e| ProjectResourceSessionError::Command(refs::invalid(e)))?;
+        if state.catalog.project_name != settings.name {
+            return Err(refs::invalid("creation settings/name mismatch").into());
+        }
+        if state.catalog.project_metadata.is_none() {
+            state.catalog.project_metadata = Some(settings.metadata());
+        }
+
+        let mut session =
+            Self::unpublished(storage, state, ProjectAccessMode::Writable, ids, limits);
+        session.domain_adapters = domains;
+        let cursor = session.edit_cursor();
+        let reference = refs::Runtime::initialize(
+            &session.storage,
+            &mut session.state,
+            &settings,
+            &session.domain_adapters,
+            &mut session.ids,
+            cursor,
+            &principal,
+            guard,
+            &session.history,
+        )
+        .await
+        .map_err(|failure| match failure.recovery {
+            Some(recovery) => ProjectResourceSessionError::CreationPublication {
+                error: failure.command,
+                recovery,
+            },
+            None => ProjectResourceSessionError::Command(failure.command),
+        })?;
+        session.revision = ProjectRevision::new(1);
+        session.published_state = Some(session.state.clone());
+        session.reference = Some(reference);
+        session.last_publication = Some(session.reference_publication_receipt());
+        Ok(session)
+    }
+    pub(crate) fn creation_publication_context(
+        &self,
+    ) -> Option<crate::ProjectReferencePublicationRecovery> {
+        self.reference
+            .as_ref()
+            .and_then(|runtime| runtime.creation_publication.clone())
+    }
+    pub async fn open_with_domains(
+        storage: S,
+        access_mode: ProjectAccessMode,
+        ids: G,
+        limits: HistoryLimits,
+        domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+        guard: Option<crate::ProjectReferenceWriterGuard>,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        let loaded = refs::load(&storage, access_mode, &domains, limits, guard)
+            .await
+            .map_err(ProjectResourceSessionError::Command)?;
+        let mut session = Self::unpublished(storage, loaded.state, access_mode, ids, limits);
+        session.domain_adapters = domains;
+        session.history = loaded.history;
+        session.revision = loaded.revision;
+        session.edit_session = loaded.cursor.session;
+        session.edit_seq = loaded.cursor.seq;
+        session.saved_through_seq = loaded.saved_through.seq;
+        #[cfg(feature = "memory-first-authoring")]
+        {
+            session.recovery_synced_seq = loaded.cursor.seq;
+        }
+        session.published_state = Some(loaded.published);
+        session.reference = Some(loaded.runtime);
+        #[cfg(feature = "memory-first-authoring")]
+        for (request, result) in loaded.receipts {
+            // A recovered historical receipt never captures today's body under
+            // its old cursor. Exact retained snapshots are loaded explicitly.
+            let command_id = request.command.command_id;
+            session.accepted_edit_ids.insert(command_id);
+            session
+                .edit_receipts
+                .insert(command_id, (request, result, None));
+            session.edit_receipt_order.push_back(command_id);
+        }
+        session.last_publication = Some(session.reference_publication_receipt());
+        Ok(session)
+    }
+    pub(crate) async fn read_authority_receipt(
+        &self,
+    ) -> Result<ReferenceReadAuthority, ProjectResourceSessionError> {
+        let reference = self.reference.as_ref().ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "read requires a managed reference-format authority",
+            )
+        })?;
+        self.verify_read_authority(&cell_storage::OperationContext::default())
+            .await
+            .map_err(|error| {
+                ProjectResourceSessionError::Command(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    error.to_string(),
+                ))
+            })?;
+        Ok(ReferenceReadAuthority {
+            receipt: self.reference_publication_receipt(),
+            head: reference.head.head.clone(),
+            state: reference.state_root.clone(),
+            revision: self.revision,
+            cursor: self.edit_cursor(),
+            epoch: self.state_epoch,
+        })
+    }
+    pub(crate) fn reference_runtime(&self) -> Option<&refs::Runtime> {
+        self.reference.as_ref()
+    }
+    pub(crate) async fn verify_read_authority(
+        &self,
+        context: &cell_storage::OperationContext,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        if let Some(reference) = &self.reference {
+            return reference
+                .verify_read_source(&self.storage, context)
+                .await
+                .map_err(|e| {
+                    crate::ProjectSessionPortError::from_command(
+                        "verify project read source",
+                        if e.code == ProjectErrorCode::InvalidRequest {
+                            ProjectErrorCode::RevisionConflict
+                        } else {
+                            e.code
+                        },
+                        e.message,
+                    )
+                });
+        }
+        let expected = self
+            .last_publication
+            .as_ref()
+            .and_then(|p| p.head_storage_image)
+            .ok_or_else(|| {
+                crate::ProjectSessionPortError::new(
+                    crate::ProjectSessionErrorCode::RecoveryRequired,
+                    "verify project read source",
+                    "no verified HEAD",
+                )
+            })?;
+        crate::resource_read::verify_head(&self.storage, expected, context).await
+    }
+    pub(crate) fn require_reference_configuration_idle(&self) -> Result<(), ProjectCommandError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if let Some(reference) = &self.reference {
+            if reference
+                .lane
+                .lock()
+                .map_err(|_| refs::invalid("publication lane poisoned"))?
+                .save
+                .is_some()
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::OperationFailed,
+                    "Save Busy; configuration remains unchanged",
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn require_reference_acceptance_available(
+        &self,
+        operation: &'static str,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        if self
+            .reference
+            .as_ref()
+            .is_some_and(|r| r.lane.lock().map(|lane| lane.sealed()).unwrap_or(true))
+        {
+            return Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Busy,
+                operation,
+                "publication lane is sealed; command has not been accepted",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn reference_settings(&self) -> Option<db::ProjectSettings> {
+        self.reference.as_ref()?;
+        let metadata = self.state.catalog.project_metadata.as_ref()?;
+        Some(db::ProjectSettings {
+            name: self.state.catalog.project_name.clone(),
+            author: metadata.author.clone(),
+            description: metadata.description.clone(),
+            version: metadata.version.clone(),
+            icon: metadata.icon.clone(),
+            raytracing_enabled: metadata.raytracing_enabled,
+            main: self.state.entrypoints.get("main").copied(),
+        })
+    }
+    pub(super) fn reference_publication_receipt(&self) -> crate::ProjectPublicationReceipt {
+        let mut receipt = crate::ProjectPublicationReceipt::default();
+        if let Some(reference) = &self.reference {
+            let hash = db::BlobId::for_bytes(&reference.head.bytes);
+            receipt.head_storage_image = Some(hash);
+            // The bootstrap is immutable identity, not the editable settings document.
+            if let Ok(bytes) = refs::encode(
+                &db::ProjectBootstrap::new(reference.project),
+                refs::CONTROL_BYTES,
+                &mut refs::Budget::cold(),
+            ) {
+                receipt
+                    .paths
+                    .insert("project.json".into(), Some(db::BlobId::for_bytes(&bytes)));
+            }
+
+            receipt
+                .paths
+                .insert(crate::publication::PROJECT_HEAD_PATH.into(), Some(hash));
+        }
+        receipt
+    }
+}
+
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// Validation-only lower Command entry. It never reserves an accepted CID,
+    /// installs roots, advances IDs/cursors, stages CAS objects or writes WAL.
+    pub(crate) fn prepare_reference_intent(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        self.validate_request(request)?;
+        let ProjectCommand::ApplySemanticAction {
+            asset,
+            request: action,
+        } = &request.command
+        else {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "reference preview supports the registered scalar producer",
+            ));
+        };
+        self.authorize_requirement(
+            &request.principal,
+            &crate::AuthorizationRequirement::asset(
+                &self.state.catalog,
+                "project.domain.edit",
+                *asset,
+            ),
+        )?;
+        let adapter = self.adapter_for(*asset)?;
+        let profile = adapter.persistence_descriptor().ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "persistent domain profile missing",
+            )
+        })?;
+        if !profile.operations.contains(&action.operation.as_str())
+            || adapter.requires_local_identity_allocation(action)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "producer is outside reference scalar profile",
+            ));
+        }
+        let copy = self
+            .state
+            .working_copies
+            .get(asset)
+            .ok_or_else(|| refs::invalid("author copy missing"))?;
+        let body = copy
+            .bytes
+            .working_state()
+            .filter(|s| s.schema() == profile.working_schema)
+            .ok_or_else(|| refs::invalid("resident reducer unavailable"))?;
+        let mut input = action.clone();
+        input.dry_run = false;
+        let applied = body
+            .prepare_action(*asset, copy.revision, &input)?
+            .ok_or_else(|| {
+                ProjectCommandError::new(ProjectErrorCode::Unsupported, "domain action unsupported")
+            })?;
+        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
+        let mut budget = refs::Budget::hot();
+        let delta = refs::encode(&applied.delta, profile.max_delta_bytes, &mut budget)?;
+        let forward = refs::encode(&applied.diff, profile.max_paired_diff_bytes, &mut budget)?;
+        let reverse = refs::encode(
+            &applied.reverse_diff,
+            profile.max_paired_diff_bytes,
+            &mut budget,
+        )?;
+        refs::require(
+            forward
+                .len()
+                .checked_add(reverse.len())
+                .is_some_and(|n| n as u64 <= profile.max_paired_diff_bytes),
+            "paired Diff budget",
+        )?;
+        let current = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("reference authority absent"))?;
+        let before = current
+            .owners
+            .get(asset)
+            .ok_or_else(|| refs::invalid("source image absent"))?
+            .image;
+        let original = ProjectSessionEditRequest {
+            command: request.clone(),
+            expected: self.edit_cursor(),
+        };
+        let binding = refs::author_binding(&original, &mut budget)?;
+        let id = refs::derive_change(current.project, request, binding, *asset, before);
+        if adapter.supports_noop_action(&input)
+            && crate::domain::verified_noop_action(
+                body.as_ref(),
+                *asset,
+                copy.revision,
+                &input,
+                &applied,
+            )?
+        {
+            return Ok(ProjectChangeSet::from_verified_domain_noop(
+                id,
+                &request.label,
+                &self.state.catalog,
+                *asset,
+            ));
+        }
+        let next = body.transition(&applied.delta, false)?;
+        refs::require(
+            next.referenced_assets() == body.referenced_assets(),
+            "scalar preview changed source topology",
+        )?;
+        let after = crate::session_recovery::RecoveryCopyMeta {
+            domain: copy.domain.clone(),
+            revision: copy
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| refs::budget("author revision"))?,
+            dirty: true,
+        };
+        Ok(ProjectChangeSet::from_domain_delta(
+            id,
+            &request.label,
+            &self.state.catalog,
+            crate::ProjectResourceOperation::ApplyDomainDelta {
+                asset: *asset,
+                schema: profile.working_schema.into(),
+                before: crate::session_recovery::RecoveryCopyMeta::from(copy),
+                after,
+                delta: applied.delta.clone(),
+                reversed: false,
+            },
+            *asset,
+            applied,
+        ))
+    }
+}

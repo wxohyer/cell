@@ -1,5 +1,9 @@
 # Cell 当前格式基线
 
+2026-10-26 决策更新：后续项目格式按 [ADR-0035](../adr/0035-single-project-format-baseline.md)
+采用新单一基线，不要求旧项目兼容或迁移。新布局尚未接线时，本文以下内容仍描述当前
+代码及已交付原型，不把计划视为新的 reader／writer 支持。
+
 2026-10-13 的完整作者模型仍以版本 1 为基线，格式登记自身仍为版本 1。
 Program、Library、UI、Scene、Prefab 等作者正文保持其当前完整模型；版本数字不恢复更早布局。
 格式由所属 schema 身份或固定角色、版本和完整正文识别，不使用 `format_generation`。
@@ -65,6 +69,54 @@ shape walk 前执行有界编码或 bytes/depth/lexical items/work/string 准入
 小闭包。WAL 仅提供 `CELLWAL2` 单完整帧的 LE 长度与 CRC 校验，不代表连续前缀恢复或耐久。
 实际 Serde inventory 只有 `encode/to_writer`、`decode/from_slice`、
 `decode_wal_frame/from_slice`；`encode_wal_frame` 复用 `encode`，无直接 Serde 调用。
+
+P3.0b-1a 的[历史 payload codec](../../project/docs/history-payloads-codec.md)另登记四个
+未接线 family：`EntryWithOriginV1`、`HistorySequenceNodeV1`、`HistorySequenceRootV1`
+和 `AuthorizationRequirementsPayloadV1`。它们使用独立的 `PayloadHeaderV1`、role/ref
+与严格 decoder；原 Entry／StackNode／HistoryRoot／RootDescriptor 的 v1 解释不变。
+该包交付时登记合计 112 个 family、113 个实际 envelope／codec header type；这些数量不表示
+生产 writer 已支持新增格式。两栈合计 1000 条与 64 MiB 仍需后续完整 resolver 的实际计费。
+
+四个 family 采用封闭的 `explicit_header_binding`：固定 parent 与四个实际 child source，
+核对跨文件共享 Header／Role、真实 trait impl、ROLE 与局部 header 校验。反向 inventory
+同时检查 codec impl 与任意字段名的共享 Header，不能通过内部 DTO 排除项隐藏 codec。
+未审阅的生产 module edge、嵌套 codec、别名及宏等语法保守拒绝；test-only、注释与字符串
+不补足实际绑定。此机制不解析 Rust 类型、宏展开、控制流或授权语义，支持范围外的源码
+需先审阅后更新封闭配置。原 108 个 family 的登记、审计与旧扫描规则保持。
+
+新模块仅有 `encode_payload/to_writer` 与 `decode_preflighted/from_slice` 两个实际 Serde
+free-call；bounded decoder 的关联函数流式预检另作人工边界说明。正式 `--self-test` 在原
+测试之后加载可移植的 `scripts/check_format_explicit_bindings_tests.py`，检查跨文件绑定、
+反向遗漏与 nested codec／DTO 绕过。冷路径 verifier 只证明精确 root/head 绑定与 sequence
+结构，未解析 effect/context 强根，不构造完整历史 closure、预算 ledger 或作者准入凭据。
+
+P3.2a 的[Sequence WAL 前缀读取](../../project/docs/history-sequence-wal.md)新增独立
+`cell.project.history.sequence-wal-frame` family。唯一 `SequenceWalPayloadV1` 直接携带
+mandatory `role/schema_version/project/profile`，role 为 `sequence_wal_frame`，schema 为 1，
+profile 为 `sequence_refs_v1`；物理容器仍为 CELLWAL2。该包交付时登记合计 113 family／114
+header type。原 ObjectRole／四类 PayloadRole 与旧 WalFrame 的版本解释不变，新旧 decoder
+相互拒绝。本项复用现有 direct fixed-role 检查，不增加宏、虚构 identity 或扫描器模式。
+
+exact frame 与 prefix scanner 共享一次 budgeted decode。真实 Serde free-call 只有
+`decode_complete/from_slice`；shape 预检的关联 `Deserializer::from_slice` 负责 unique-key／
+object-only 与聚合 reference 额度，另作人工边界说明。词法桥只在 crate 内暴露原算法及
+limits 检查，旧 codec 行为不变。prefix facts 仍为未解析／未认证的声明；即使完整扫描，
+也不证明实际栈转换、闭包、授权、ledger、作者安装或 checkpoint 耐久。此 family 为
+codec-only，未启用 writer、能力迁移或正式容量变化。
+
+[恢复记录对象传输](../../project/docs/recovery-record-object-transport.md)另登记
+`cell.project.history.recovery_record_manifest` 与 `cell.project.history.recovery_record_data`
+两个私有 fixed-role family，schema 均为 1，profile 为 `canonical_recovery_projection_v1`。
+它们独立于旧 Effect／Entry／WAL，实际只传输既有 RecoveryHistoryRecord 投影的十三种
+operation、完整 changes／声明及 raw body；不证明 canonical author schema、typed state、
+权限或安装。当前共 115 family／116 header type，transport refs 明确 private publication
+namespace，另作非独立信封说明，不能与 resource CAS 路径或已准入 BodyRef 混用。
+
+实际 free-call 为 codec 的 `json/to_writer`、`decode/from_slice`；关联 Deserializer 的
+unique-key／operation／body-index discovery 另作人工说明。原 hash／length 先验，bounded
+canonical 比较仅拒绝不支持的 transport 表示，raw body 保持原字节。大 data 采用独立
+bytes／items／depth／string／work profile；共用词法循环的原控制 wrapper 与硬限不变。
+该层有真实 put／去重／readback，但没有 Head 发布、作者 ACK 或生产恢复接线。
 
 C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
 规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner

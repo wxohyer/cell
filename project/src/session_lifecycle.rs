@@ -225,6 +225,35 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "lifecycle query baseline changed",
             ));
         }
+        if let Some(reference) = &self.reference {
+            let lane = reference
+                .lane
+                .lock()
+                .map_err(|_| fail(Code::FaultedSession, "publication lane poisoned"))?;
+            let unpublished = self.has_unpublished_edits() || self.has_dirty_author_copies();
+            return Ok(ProjectSessionLifecycleStatus {
+                project,
+                published_revision: self.revision,
+                cursor: expected,
+                saved_through: ProjectEditCursor {
+                    session: expected.session,
+                    seq: self.saved_through_seq,
+                },
+                recovery_synced: ProjectEditCursor {
+                    session: expected.session,
+                    seq: self.recovery_synced_seq,
+                },
+                unpublished,
+                fully_published: !unpublished
+                    && !self.recovery_required
+                    && reference.pending_count == 0
+                    && !lane.occupied()
+                    && !lane.uncertain(),
+                save_in_flight: lane.save.is_some(),
+                publication_uncertain: lane.uncertain(),
+                recovery_required: self.recovery_required,
+            });
+        }
         let registry = saves().lock().expect("save registry lock");
         let (save_in_flight, publication_uncertain) = registry
             .get(&self.edit_session)

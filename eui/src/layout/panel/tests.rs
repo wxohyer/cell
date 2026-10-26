@@ -137,6 +137,7 @@ fn panel_overlay_fills_parent_without_consuming_flow_space() {
 #[test]
 fn overflowing_panel_keeps_a_stable_overlay_viewport() {
     let mut panel = Panel::new();
+    panel.style_mut().scrollbar.overlay = true;
     panel.set_padding(0.0);
     panel.set_spacing(0.0);
     for index in 0..32 {
@@ -147,6 +148,38 @@ fn overflowing_panel_keeps_a_stable_overlay_viewport() {
 
     assert!(panel.vertical_scroll_range() > 0.0);
     assert_eq!(panel.viewport_rect().size(), Vec2::new(300.0, 120.0));
+}
+
+#[test]
+fn default_panel_reserves_scrollbar_space_outside_property_rows() {
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    for index in 0..12 {
+        panel.push(Button::new(format!("属性 {index}")));
+    }
+    panel.layout(Vec2::ZERO, Vec2::new(300.0, 120.0));
+
+    assert!(!panel.style().scrollbar.overlay);
+    assert!(panel.vertical_scroll_range() > 0.0);
+    let viewport = panel.viewport_rect();
+    let gutter = panel.style().scrollbar.padding + panel.style().scrollbar.thickness;
+    assert_eq!(viewport.width(), 300.0 - gutter);
+    assert_eq!(viewport.height(), 120.0);
+    for row in panel.children() {
+        assert!(row.bounds().max.x <= viewport.max.x);
+    }
+    panel.set_vertical_scroll_offset(f32::MAX);
+    let last = panel.children().last().unwrap().bounds();
+    assert!((last.max.y + panel.children_translation().y - viewport.max.y).abs() < 0.001);
+
+    panel.layout(Vec2::ZERO, Vec2::new(300.0, 120.0));
+    assert_eq!(panel.viewport_rect(), viewport);
+    panel.clear();
+    panel.push(Button::new("唯一属性"));
+    panel.layout(Vec2::ZERO, Vec2::new(300.0, 120.0));
+    assert_eq!(panel.viewport_rect().size(), Vec2::new(300.0, 120.0));
+    assert_eq!(panel.scroll_offset(), Vec2::ZERO);
 }
 
 #[test]

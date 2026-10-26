@@ -819,7 +819,8 @@ mod tests {
         assert_eq!(flattened, expected);
 
         let mut palette = UiWidgetPalette::new(views.state.clone());
-        for (width, columns) in [(260., 2), (210., 1)] {
+        // 竖向轨道预留后以真实内容宽度决定列数，不能用容器外宽推断双列。
+        for (width, columns) in [(280., 2), (260., 1), (210., 1)] {
             palette.layout(Vec2::ZERO, Vec2::new(width, 500.));
             let collapse = palette
                 .scroll
@@ -834,6 +835,13 @@ mod tests {
                 .as_any()
                 .downcast_ref::<PaletteRows>()
                 .unwrap();
+            let viewport = palette.scroll.viewport_rect();
+            assert!(rows.bounds.max.x <= viewport.max.x);
+            assert!(
+                rows.rows
+                    .iter()
+                    .all(|row| row.bounds.max.x <= viewport.max.x)
+            );
             assert_eq!(rows.rows[0].bounds.size(), Vec2::new(116., 40.));
             assert_eq!(
                 rows.preferred_size().y,

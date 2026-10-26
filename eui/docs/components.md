@@ -318,8 +318,13 @@ SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range�
 分隔线，`splitter-highlight-size` 控制 hover/active 时以原边界为中心覆盖的 sash 宽度，
 `splitter-hit-extend` 只向中心内容区扩展透明拖拽区域，不侵入相邻面板的滚动条与内容。
 默认值对应 VS Code 的 4 px 静态 sash 槽、同宽蓝色激活态和中间三个分离的圆点手柄；
-hover 与 active 颜色分别由对应 splitter 属性控制。`Panel` 与 `ScrollView` 的滚动条默认以 overlay 方式绘制，
-不改变 viewport 尺寸；仅在指针进入所属滚动容器或正在拖拽时显示。
+hover 与 active 颜色分别由对应 splitter 属性控制。
+
+`Panel` 与 `ScrollView` 默认为实际溢出的滚动轴预留轨道空间，竖条不覆盖行尾控件，横条不覆盖末行。
+无溢出时不保留空槽；出现一条滚动条后，内容按缩小的 viewport 重新测量，必要时再出现另一轴。
+布局、裁剪、命中与滚动范围使用同一内容 viewport。轨道只在指针进入容器或正在拖拽时显示，
+但悬停显隐不反复增减预留空间。确实需要覆盖效果的 Rust 调用方可显式设置
+`style.scrollbar.overlay = true`；常规属性面板使用默认非覆盖行为。
 
 ## Modal、Popover 与 Popconfirm
 

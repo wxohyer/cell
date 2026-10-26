@@ -1,28 +1,16 @@
-//! 仅供展示的颜色候选值；作者修改沿用属性面板现有的版本绑定提交路径。
-//! 拾色器拖动完成只结束局部交互，不代表作者修改已确认。
+//! UI 颜色属性直接复用 EUI 的组合触发器与锚定弹层。
+//! 原生控件只管理颜色候选；确认动作仍进入属性面板的版本绑定命令路径。
 use super::*;
-use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
+use editor_ui_shared::color_editor::{ColorEditController, ColorSourceFormat};
 use math::{Color32, Vec2};
 
-/// 颜色模态编辑的本地候选，冻结字段和租约，并保留调色板取消基线及分派状态。
+/// 一次原生颜色交互的精确来源与版本；候选不写作者，已发送请求由原回执路径消费。
 pub(super) struct ColorDraft {
     key: FieldRowKey<Target>,
     lease: UiInspectorLease,
+    picker: WidgetId,
     editor: ColorEditController,
-    palette_baseline: Option<ColorEditController>,
     dispatching: bool,
-    close_requested: bool,
-}
-impl std::ops::Deref for ColorDraft {
-    type Target = ColorEditController;
-    fn deref(&self) -> &Self::Target {
-        &self.editor
-    }
-}
-impl std::ops::DerefMut for ColorDraft {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.editor
-    }
 }
 
 pub(super) enum ColorAction {
@@ -36,10 +24,10 @@ fn literal_color(value: &str, theme: &eui::Theme) -> Option<Color32> {
 }
 
 pub(super) fn equivalent_color_values(a: &str, b: &str) -> bool {
-    // token 保留精确作者源码；颜色字面值通过 RGBA 字节比较。
     if a.trim() == b.trim() {
         return true;
     }
+    // token 保留作者来源，不把颜色相同解释为来源相同。
     if a.trim().starts_with("token(") || b.trim().starts_with("token(") {
         return false;
     }
@@ -59,41 +47,64 @@ impl UiInspectorRows {
         self.rows.row(key)?.id(name)
     }
 
-    fn color_set_text(
+    fn color_source_visible(
         &mut self,
         ui: &mut DeclarativeUi,
         key: &FieldRowKey<Target>,
-        name: &str,
-        value: &str,
+        visible: bool,
     ) {
-        if let Some(id) = self.color_id(key, name) {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
-                        input.set_text_silent(value);
-                        input.clear_error();
-                    } else if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
-                        label.set_text(value);
-                    }
+        if let Some(id) = self.color_id(key, "ui-color-source-editor") {
+            let state = if visible {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            };
+            if ui
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| widget.visibility())
+                != Some(state)
+            {
+                self.presentation = None;
+                ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(state);
                 });
+            }
         }
     }
 
-    fn color_controls(
+    /// 只恢复可丢弃的控件候选；不撤销或补发任何项目请求。
+    fn restore_color_picker(
         &mut self,
         ui: &mut DeclarativeUi,
-        draft: &ColorDraft,
-        except: Option<WidgetId>,
+        key: &FieldRowKey<Target>,
+        close: bool,
     ) {
-        let controls = ColorEditorControls {
-            palette: self.color_id(&draft.key, "ui-color-palette"),
-            source: self.color_id(&draft.key, "ui-color-hex"),
-            channels: ["ui-color-r", "ui-color-g", "ui-color-b", "ui-color-a"]
-                .map(|name| self.color_id(&draft.key, name)),
-            error: self.color_id(&draft.key, "ui-color-error"),
-        };
-        controls.sync(ui, &draft.editor, except);
+        self.presentation = None;
+        let value = self
+            .projected_values
+            .get(key)
+            .and_then(|source| literal_color(source, &ui.theme()));
+        if let Some(id) = self.color_id(key, "ui-row-color") {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let picker = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::ColorPicker>()
+                        .unwrap();
+                    let _ = picker.cancel_edit();
+                    picker.set_value(value);
+                    picker.retire_edit_candidate();
+                    if close {
+                        picker.set_open(false);
+                    }
+                });
+        }
     }
 
     pub(super) fn sync_color_row(
@@ -103,12 +114,25 @@ impl UiInspectorRows {
         spec: &UiInspectorFieldSpec,
         editable: bool,
     ) {
+        let active = self.color_draft.as_ref().filter(|draft| draft.key == *key);
+        let pending = active.is_some_and(|draft| draft.dispatching);
+        let preserve_candidate = active.is_some();
+        let source = active
+            .map(|draft| draft.editor.candidate.as_str())
+            .unwrap_or(&spec.value);
+        let value = if spec.mixed && active.is_none() {
+            None
+        } else {
+            literal_color(source, &ui.theme())
+        };
         if let Some(id) = self.color_id(key, "ui-row-color") {
             let mut style = eui::ColorPickerStyle::from_theme(&ui.theme());
-            style.trigger_size = Vec2::splat(24.0);
+            style.trigger_size.y = 24.0;
             style.swatch_size = 16.0;
             style.trigger_padding = Vec2::splat(4.0);
-            let value = literal_color(&spec.value, &ui.theme());
+            style.trigger_gap = 5.0;
+            style.font_size = 12.0;
+            style.popup_width = 288.0;
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
@@ -116,99 +140,17 @@ impl UiInspectorRows {
                         .as_any_mut()
                         .downcast_mut::<eui::ColorPicker>()
                         .unwrap();
-                    *picker.style_mut() = style;
-                    picker.set_value(value);
-                    picker.set_enabled(editable);
-                    picker.set_open(false);
+                    if picker.style() != &style {
+                        *picker.style_mut() = style;
+                    }
+                    // 活动交互保留原生 HSVA/文本候选；同值投影不会退役拖动。
+                    if !preserve_candidate {
+                        picker.set_value(value);
+                    }
+                    picker.set_enabled(editable || pending);
                 });
         }
-        // 打开模态窗口前先配置隐藏调色板，
-        // 使首次首选尺寸计算与布局就为完整内联面板留出空间。
-        if let Some(id) = self.color_id(key, "ui-color-palette") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap()
-                        .set_inline_palette(true);
-                });
-        }
-    }
-
-    pub(super) fn color_has_unconfirmed_draft(&self) -> bool {
-        self.color_draft
-            .as_ref()
-            .is_some_and(|draft| draft.modified && !draft.dispatching)
-    }
-
-    pub(super) fn cancel_color_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
-        let Some(draft) = self.color_draft.take() else {
-            return false;
-        };
-        if let Some(id) = self.color_id(&draft.key, "ui-color-modal") {
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .unwrap()
-                    .set_visible(false);
-            });
-        }
-        self.draft_leases.remove(&draft.key);
-        if let Some(submission) = self.submitted.get_mut(&draft.key) {
-            submission.rejected = None;
-        }
-        self.submitted
-            .retain(|_, submission| submission.pending.is_some() || submission.rejected.is_some());
-        // 已发送的命令继续保留在 `submitted` 中，按原流程消费结果。
-        true
-    }
-
-    pub(super) fn sync_color_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) {
-        let Some(mut draft) = self.color_draft.take() else {
-            return;
-        };
-        let snapshot = views.inspector_snapshot();
-        let invalid = !self.current.contains(&draft.key)
-            || snapshot.as_ref().is_none_or(|snapshot| {
-                !snapshot.editable && !snapshot.busy || draft.lease.revision != snapshot.revision
-            });
-        if draft.close_requested || invalid {
-            self.color_draft = Some(draft);
-            self.cancel_color_draft(ui);
-            return;
-        }
-        if draft.dispatching {
-            if let Some((_, error)) = self
-                .submitted
-                .get(&draft.key)
-                .and_then(|submission| submission.rejected.as_ref())
-            {
-                draft.error = Some(error.clone());
-                draft.dispatching = false;
-            } else if self
-                .submitted
-                .get(&draft.key)
-                .is_none_or(|submission| submission.pending.is_none())
-            {
-                self.color_draft = Some(draft);
-                self.cancel_color_draft(ui);
-                return;
-            }
-        }
-        self.color_set_text(
-            ui,
-            &draft.key,
-            "ui-color-error",
-            draft.error.as_deref().unwrap_or(if draft.dispatching {
-                "正在确认颜色…"
-            } else {
-                ""
-            }),
-        );
-        if let Some(id) = self.color_id(&draft.key, "ui-color-confirm") {
+        if let Some(id) = self.color_id(key, "ui-color-source-toggle") {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |widget| {
@@ -216,10 +158,163 @@ impl UiInspectorRows {
                         .as_any_mut()
                         .downcast_mut::<eui::Button>()
                         .unwrap()
-                        .set_enabled(!draft.dispatching);
+                        .set_enabled(editable);
                 });
         }
+    }
+
+    /// 稳定拒绝只保留候选与诊断，可复用现有完整展示键；活动交互和请求仍须逐帧消费。
+    pub(super) fn color_can_reuse_presentation(&self, scene: &eui::UiScene) -> bool {
+        self.color_draft
+            .as_ref()
+            .is_none_or(|draft| !draft.dispatching && draft.editor.error.is_some())
+            && !self.color_has_unconfirmed_native_edit(scene)
+    }
+
+    pub(super) fn color_has_unconfirmed_draft(&self) -> bool {
+        self.color_draft
+            .as_ref()
+            .is_some_and(|draft| draft.editor.modified && !draft.dispatching)
+    }
+
+    pub(super) fn color_has_unconfirmed_native_edit(&self, scene: &eui::UiScene) -> bool {
+        self.color_draft.as_ref().is_some_and(|draft| {
+            !draft.dispatching
+                && scene
+                    .with_widget(draft.picker, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::ColorPicker>()
+                            .is_some_and(eui::ColorPicker::has_unconfirmed_edit)
+                    })
+                    .unwrap_or(false)
+        })
+    }
+
+    pub(super) fn cancel_color_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
+        self.presentation = None;
+        let draft = self.color_draft.take();
+        let mut handled = draft.is_some();
+        for key in self
+            .current
+            .clone()
+            .into_iter()
+            .filter(|key| key.variant == "color-v1")
+        {
+            let open = self.color_id(&key, "ui-row-color").is_some_and(|id| {
+                ui.runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                        picker.is_popup_visible() || picker.has_unconfirmed_edit()
+                    })
+                    .unwrap_or(false)
+            });
+            if open || draft.as_ref().is_some_and(|draft| draft.key == key) {
+                self.restore_color_picker(ui, &key, true);
+                handled = true;
+            }
+        }
+        if let Some(draft) = draft {
+            self.draft_leases.remove(&draft.key);
+        }
+        // Pending/Rejected 属于原字段回执，不因关闭弹层而丢失。
+        handled
+    }
+
+    pub(super) fn sync_color_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) {
+        let Some(draft) = self.color_draft.take() else {
+            return;
+        };
+        let snapshot = views.inspector_snapshot();
+        let current = self.current.contains(&draft.key);
+        let invalid = !current
+            || snapshot
+                .as_ref()
+                .is_none_or(|snapshot| !snapshot.editable && !snapshot.busy);
+        if invalid {
+            self.restore_color_picker(ui, &draft.key, true);
+            self.draft_leases.remove(&draft.key);
+            return;
+        }
+        let snapshot = snapshot.unwrap();
+        if snapshot.revision != draft.lease.revision {
+            // 接受后的新版本成为下一次明确手势的基线；不关闭同目标的原生弹层。
+            // 外部修改也会退休当前候选，但绝不按新版本重发旧请求。
+            self.restore_color_picker(ui, &draft.key, false);
+            self.draft_leases.remove(&draft.key);
+            return;
+        }
+        let mut draft = draft;
+        if draft.dispatching
+            && self
+                .submitted
+                .get(&draft.key)
+                .is_none_or(|field| field.pending.is_none())
+        {
+            if let Some((_, error)) = self
+                .submitted
+                .get(&draft.key)
+                .and_then(|field| field.rejected.as_ref())
+            {
+                draft.editor.error = Some(error.clone());
+                draft.dispatching = false;
+            } else {
+                return;
+            }
+        }
+        if let Some((_, error)) = self
+            .submitted
+            .get(&draft.key)
+            .and_then(|field| field.rejected.as_ref())
+        {
+            draft.editor.error = Some(error.clone());
+        }
         self.color_draft = Some(draft);
+    }
+
+    /// 拒绝反馈属于字段回执，不依赖弹层或局部 Draft 是否仍在。
+    pub(super) fn sync_color_feedback(&mut self, ui: &mut DeclarativeUi) {
+        for key in self
+            .current
+            .clone()
+            .into_iter()
+            .filter(|key| key.variant == "color-v1")
+        {
+            let Some((value, error)) = self
+                .submitted
+                .get(&key)
+                .and_then(|field| field.rejected.clone())
+            else {
+                continue;
+            };
+            self.color_source_visible(ui, &key, true);
+            if let Some(id) = self.color_id(&key, "ui-row-text") {
+                let differs = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                        (!input.is_focused() && input.text() != value)
+                            || input.error() != Some(error.as_str())
+                    })
+                    .unwrap_or(false);
+                if differs {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            let input = widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap();
+                            if !input.is_focused() {
+                                input.set_text_silent(value);
+                            }
+                            input.set_error(error);
+                        });
+                }
+            }
+        }
     }
 
     pub(super) fn finish_color_dispatch(
@@ -230,15 +325,16 @@ impl UiInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return;
         };
-        let Some(draft) = self.color_draft.as_mut().filter(|draft| &draft.key == key) else {
+        let Some(draft) = self.color_draft.as_mut().filter(|draft| draft.key == *key) else {
             return;
         };
         match result {
-            UiInspectorDispatchResult::Completed => draft.close_requested = true,
-            UiInspectorDispatchResult::Pending => draft.dispatching = true,
+            UiInspectorDispatchResult::Completed | UiInspectorDispatchResult::Pending => {
+                draft.dispatching = true
+            }
             UiInspectorDispatchResult::Rejected(error) => {
                 draft.dispatching = false;
-                draft.error = Some(format!("{error}；原颜色未变，请重新确认"));
+                draft.editor.error = Some(format!("{error}；原颜色未变，请重新确认"));
             }
         }
     }
@@ -255,198 +351,154 @@ impl UiInspectorRows {
         if key.variant != "color-v1" {
             return ColorAction::Unhandled;
         }
-        let swatch = self.color_id(key, "ui-row-color");
-        if swatch == Some(action.source) {
-            if matches!(action.kind, UiActionKind::Opened | UiActionKind::Activated)
-                && snapshot.editable
-            {
+        if self.color_id(key, "ui-color-source-toggle") == Some(action.source) {
+            if action.kind == UiActionKind::Activated && snapshot.editable {
                 self.cancel_color_draft(ui);
-                let draft = ColorDraft {
+                let source = self.color_id(key, "ui-row-text");
+                let closing = self
+                    .color_id(key, "ui-color-source-editor")
+                    .is_some_and(|id| {
+                        ui.runtime()
+                            .scene()
+                            .with_widget(id, |widget| {
+                                widget.visibility() == eui::WidgetVisibility::Visible
+                            })
+                            .unwrap_or(false)
+                    });
+                if closing {
+                    self.cancel_focused_draft_for_transition(ui, views);
+                }
+                self.color_source_visible(ui, key, !closing);
+                if !closing && let Some(source) = source {
+                    ui.runtime_mut().scene_mut().request_focus(source);
+                }
+            }
+            return ColorAction::Handled;
+        }
+        if self.color_id(key, "ui-row-color") != Some(action.source) {
+            if self.color_id(key, "ui-row-text") == Some(action.source)
+                && matches!(
+                    action.kind,
+                    UiActionKind::ValueChanged | UiActionKind::Submitted
+                )
+                && self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.key == *key && !draft.dispatching)
+            {
+                // 源码编辑是新的明确输入；旧颜色拒绝候选不覆盖其缓冲或租约。
+                self.color_draft = None;
+                self.draft_leases.remove(key);
+            }
+            return ColorAction::Unhandled;
+        }
+        match action.kind {
+            UiActionKind::Opened | UiActionKind::Activated | UiActionKind::SelectionChanged => {
+                return ColorAction::Handled;
+            }
+            UiActionKind::Closed | UiActionKind::EditCancelled => {
+                if self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.key == *key)
+                {
+                    let draft = self.color_draft.take().unwrap();
+                    self.draft_leases.remove(key);
+                    if !draft.dispatching {
+                        self.restore_color_picker(ui, key, action.kind == UiActionKind::Closed);
+                    }
+                }
+                return ColorAction::Handled;
+            }
+            UiActionKind::EditStarted => {
+                if self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.dispatching)
+                    || !snapshot.editable
+                {
+                    return ColorAction::Handled;
+                }
+                if let Some(old) = self.color_draft.take()
+                    && old.key != *key
+                {
+                    self.restore_color_picker(ui, &old.key, true);
+                    self.draft_leases.remove(&old.key);
+                }
+                let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(snapshot));
+                self.draft_leases.insert(key.clone(), frozen.clone());
+                self.color_draft = Some(ColorDraft {
                     key: key.clone(),
-                    lease: self.batch_lease.clone().unwrap_or_else(|| lease(snapshot)),
+                    lease: frozen,
+                    picker: action.source,
                     editor: ColorEditController::new(
                         &spec.value,
                         ColorSourceFormat::Css,
                         &ui.theme(),
                     ),
-                    palette_baseline: None,
                     dispatching: false,
-                    close_requested: false,
-                };
-                self.draft_leases.insert(
-                    key.clone(),
-                    self.batch_lease.clone().unwrap_or_else(|| lease(snapshot)),
-                );
-                if let Some(id) = swatch {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::ColorPicker>()
-                                .unwrap()
-                                .set_open(false)
-                        });
-                }
-                self.color_set_text(ui, key, "ui-color-title", &format!("选择{}", spec.label));
-                self.color_controls(ui, &draft, None);
-                if let Some(id) = self.color_id(key, "ui-color-modal") {
-                    ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Modal>()
-                            .unwrap()
-                            .set_visible(true)
-                    });
-                }
-                self.color_draft = Some(draft);
+                });
+                return ColorAction::Handled;
             }
-            return ColorAction::Handled;
+            UiActionKind::ValueChanged | UiActionKind::Cleared | UiActionKind::EditConfirmed => {}
+            _ => return ColorAction::Handled,
         }
-        if self
-            .color_draft
-            .as_ref()
-            .is_none_or(|draft| &draft.key != key)
-        {
-            return ColorAction::Unhandled;
+        // 清空是原生控件的独立明确动作；多选混合值的控件本来就是空值，
+        // 此时也必须能表达“全部设为 none”，而不是等待不会产生的值差异。
+        if action.kind == UiActionKind::Cleared && self.color_draft.is_none() && snapshot.editable {
+            let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(snapshot));
+            self.draft_leases.insert(key.clone(), frozen.clone());
+            self.color_draft = Some(ColorDraft {
+                key: key.clone(),
+                lease: frozen,
+                picker: action.source,
+                editor: ColorEditController::new(&spec.value, ColorSourceFormat::Css, &ui.theme()),
+                dispatching: false,
+            });
         }
         let Some(mut draft) = self.color_draft.take() else {
-            return ColorAction::Unhandled;
+            return ColorAction::Handled;
         };
-        let modal = self.color_id(key, "ui-color-modal");
-        let cancel = self.color_id(key, "ui-color-cancel");
-        if (modal == Some(action.source) && action.kind == UiActionKind::Dismissed)
-            || (cancel == Some(action.source) && action.kind == UiActionKind::Activated)
-        {
+        if draft.key != *key || draft.dispatching {
             self.color_draft = Some(draft);
-            self.cancel_color_draft(ui);
             return ColorAction::Handled;
         }
-        let confirm = self.color_id(key, "ui-color-confirm");
-        if confirm == Some(action.source) && action.kind == UiActionKind::Activated {
-            if draft.dispatching {
-                self.color_draft = Some(draft);
-                return ColorAction::Handled;
+        match (&action.kind, &action.value) {
+            (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+                draft.editor.set_palette(*rgba)
             }
-            if !draft.modified || (draft.candidate == draft.baseline && draft.error.is_none()) {
-                self.color_draft = Some(draft);
-                self.cancel_color_draft(ui);
-                return ColorAction::Handled;
+            (UiActionKind::Cleared, _) => draft.editor.set_none(),
+            (UiActionKind::ValueChanged, UiActionValue::Text(value)) if value.is_empty() => {
+                draft.editor.set_none()
             }
-            if !draft.valid {
-                self.color_set_text(ui, key, "ui-color-error", draft.error.as_deref().unwrap());
-                self.color_draft = Some(draft);
-                return ColorAction::Handled;
-            }
-            self.draft_leases.insert(key.clone(), draft.lease.clone());
-            draft.error = None;
-            let forwarded = UiAction::new(action.source, UiActionKind::Submitted)
-                .with_value(UiActionValue::Text(draft.candidate.clone()));
-            draft.dispatching = true;
+            _ => {}
+        }
+        if action.kind == UiActionKind::EditConfirmed
+            && let UiActionValue::Color { rgba, .. } = &action.value
+            && (draft.editor.modified
+                || literal_color(&spec.value, &ui.theme())
+                    .is_some_and(|color| color.to_rgba() != *rgba))
+        {
+            // 重试同一候选也要求新的明确确认；未改动的 token/主题值不转成字面值。
+            draft.editor.set_palette(*rgba);
+        }
+        if !matches!(
+            action.kind,
+            UiActionKind::EditConfirmed | UiActionKind::Cleared
+        ) {
             self.color_draft = Some(draft);
-            return ColorAction::Confirm(forwarded);
+            return ColorAction::Handled;
         }
-        let palette = self.color_id(key, "ui-color-palette");
-        let input = self.color_id(key, "ui-color-hex");
-        let numeric = ["ui-color-r", "ui-color-g", "ui-color-b", "ui-color-a"]
-            .map(|name| self.color_id(key, name));
-        let none = self.color_id(key, "ui-color-none");
-        let mut changed = false;
-        let mut restored_palette = false;
-        if !draft.dispatching && palette == Some(action.source) {
-            match (&action.kind, &action.value) {
-                (UiActionKind::EditStarted, _) => {
-                    draft.palette_baseline = Some(draft.editor.clone());
-                }
-                (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
-                    draft.editor.set_palette(*rgba);
-                    changed = true;
-                }
-                (UiActionKind::EditCancelled, _) => {
-                    if let Some(baseline) = draft.palette_baseline.take() {
-                        // 取消预览后仍保留 token 或精确源码。
-                        draft.editor = baseline;
-                        changed = true;
-                        restored_palette = true;
-                    }
-                }
-                (UiActionKind::EditConfirmed, _) => draft.palette_baseline = None,
-                _ => {}
-            }
-            // Completed 只表示一次滑块拖动释放，不代表作者提交。
-        } else if !draft.dispatching
-            && input == Some(action.source)
-            && matches!(
-                action.kind,
-                UiActionKind::ValueChanged | UiActionKind::Submitted
-            )
-        {
-            if let UiActionValue::Text(value) = &action.value {
-                draft.editor.set_source(value, &ui.theme());
-                changed = true;
-            }
-        } else if !draft.dispatching
-            && numeric.contains(&Some(action.source))
-            && matches!(
-                action.kind,
-                UiActionKind::ValueChanged | UiActionKind::Submitted
-            )
-        {
-            let mut values = [String::new(), String::new(), String::new(), String::new()];
-            for (index, id) in numeric.into_iter().enumerate() {
-                values[index] = id
-                    .and_then(|id| {
-                        ui.runtime().scene().with_widget(id, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<eui::TextInput>()
-                                .unwrap()
-                                .text()
-                                .to_owned()
-                        })
-                    })
-                    .unwrap_or_default();
-            }
-            if let UiActionValue::Text(value) = &action.value
-                && let Some(index) = numeric.iter().position(|id| *id == Some(action.source))
-            {
-                values[index] = value.clone();
-            }
-            draft
-                .editor
-                .set_numeric(values.each_ref().map(String::as_str));
-            changed = true;
-        } else if !draft.dispatching
-            && none == Some(action.source)
-            && action.kind == UiActionKind::Activated
-        {
-            draft.editor.set_none();
-            changed = true;
-        } else if Some(action.source) != palette
-            && Some(action.source) != input
-            && !numeric.contains(&Some(action.source))
-            && Some(action.source) != none
-            && Some(action.source) != confirm
-            && Some(action.source) != cancel
-            && Some(action.source) != modal
-        {
-            self.color_draft = Some(draft);
-            return ColorAction::Unhandled;
+        if !draft.editor.modified || !draft.editor.valid {
+            self.draft_leases.remove(key);
+            return ColorAction::Handled;
         }
-        if changed {
-            if !restored_palette {
-                draft.modified = true;
-            }
-            // 无效文字保留在原输入中等待修正，此时不能确认。
-            if draft.error.is_none() {
-                self.color_controls(ui, &draft, Some(action.source));
-            } else {
-                self.color_set_text(ui, key, "ui-color-error", draft.error.as_deref().unwrap());
-            }
-        }
+        self.draft_leases.insert(key.clone(), draft.lease.clone());
+        let forwarded = UiAction::new(action.source, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text(draft.editor.candidate.clone()));
+        draft.dispatching = true;
         self.color_draft = Some(draft);
-        let _ = views;
-        ColorAction::Handled
+        ColorAction::Confirm(forwarded)
     }
 }
 

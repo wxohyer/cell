@@ -725,14 +725,15 @@ impl Widget for Panel {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let right = (self.bounds.max.x - self.padding).max(self.bounds.min.x);
                 let track_min = Vec2::new(
-                    viewport_max.x + self.style.scrollbar.padding,
+                    (viewport_max.x + self.style.scrollbar.padding).min(right),
                     viewport_min.y,
                 );
                 (
                     track_min,
                     Vec2::new(
-                        track_min.x + self.style.scrollbar.thickness,
+                        (track_min.x + self.style.scrollbar.thickness).min(right),
                         viewport_min.y + viewport_height,
                     ),
                 )
@@ -772,15 +773,16 @@ impl Widget for Panel {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let bottom = (self.bounds.max.y - self.padding).max(self.bounds.min.y);
                 let track_min = Vec2::new(
                     viewport_min.x,
-                    viewport_max.y + self.style.scrollbar.padding,
+                    (viewport_max.y + self.style.scrollbar.padding).min(bottom),
                 );
                 (
                     track_min,
                     Vec2::new(
                         viewport_min.x + viewport_width,
-                        track_min.y + self.style.scrollbar.thickness,
+                        (track_min.y + self.style.scrollbar.thickness).min(bottom),
                     ),
                 )
             };

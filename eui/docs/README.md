@@ -30,7 +30,7 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 | 操作与选择 | [Button](button.md)、[Checkbox](checkbox.md)、[Switch](switch.md)、[SegmentedControl](segmented-control.md) |
 | 文本与数值 | [TextInput](text-input.md)、[密码与作者外观参数](password-and-author-fields.md)、[InputNumber](input-number.md)、[Slider](slider.md) |
 | 日期、时间、颜色 | [DatePicker](date-picker.md)、[TimePicker](time-picker.md)、[ColorPicker](color-picker.md) |
-| 进度与反馈 | [Progress](progress.md) |
+| 进度与反馈 | [Progress](progress.md)、[BorderBeam 装饰流光](border-beam.md) |
 | 布局与窗口 | [Splitter](splitter.md)、[Window](window.md) |
 | 数学公式 | [设计与支持范围](math-formula-design.md)、[使用入口](components.md#mathformula) |
 
@@ -39,6 +39,7 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 - [内核验证基线](verification.md)：运行时矩阵和验收要求，含其基线下的自动化结果。
 - [字体独立进程探针](font-memory-probe.md)：探针配方与指标解释，不替代窗口／浏览器验收。
 - [DatePicker 重构验收](date-picker-validation.md)：该次重构的编译、交互和画面。
+- [BorderBeam 对照](border-beam-reference.md)、[本轮验收](border-beam-acceptance.md)：官方合同、实现适配与独立验证。
 - [数学公式实施与验收](math-formula-implementation.md)：阶段、证据和未验证项。
 - [数学公式视觉优化](math-formula-visual-tuning.md)：参考对照、调整和历次视觉证据。
 - [字体重构验收](../../docs/development/font-memory-refactor-acceptance.md)：仓库级阶段和限制。

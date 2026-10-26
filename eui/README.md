@@ -15,6 +15,7 @@
 | 处理输入、编辑、焦点与浮层 | [事件系统](docs/event-system.md)、[文本编辑](docs/text-editing.md)、[图层管理](docs/layer-management.md) |
 | 接入主题、字体或图标 | [主题](docs/theme.md)、[字体](docs/fonts.md)、[Cell Icons](../icons/README.md) |
 | 展示完成进度、状态与动态效果 | [Progress 合同](docs/progress.md) |
+| 为内容容器添加装饰性边框流光 | [BorderBeam 合同](docs/border-beam.md) |
 | 运行演示 | [UI Showcase](../examples/eui/ui_showcase/README.md)、[Widgets 示例](../examples/eui/widgets/README.md) |
 
 ## 正式入口与分层

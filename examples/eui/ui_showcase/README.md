@@ -31,6 +31,28 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
+## BorderBeam · 边框流光
+
+```bash
+UI_SHOWCASE_PAGE=border-beam cargo run --locked -p ui_showcase
+```
+
+左侧“边框流光”或搜索 `BorderBeam`／“流光”进入独立页面；旧页面索引保持不变。
+全部样本使用正式声明式 `BorderBeam` 单子内容装饰容器，没有示例专用绘制或计时器。
+基础卡内包含真实 TextInput、Button 与点击次数读数，可核对动画不遮挡输入。
+数量、周期、尺寸、线宽的 InputNumber 实时修改同一个正式控件；主题色／海洋渐变、
+悬停模式、Light／Dark／密度切换均保留内容和参数。
+
+页面覆盖 1／2／3 束均分、主题色与两种多色渐变、3／6／12 秒周期、56／100／160
+方形渐变尺寸、1／2／4 线宽、Frame 根圆角继承、直角与裁剪容器中 `outset=0`。
+默认仅主卡持续运动，其余样本悬停播放；“全部启动”用于并排比较，
+“全部停止”停用全部流光，“恢复轻量展示”恢复默认开关组合并保留已修改参数。
+减少动态按钮修改共享主题偏好，开启后隐藏装饰流光，不创建替代静态焦点边框。
+
+`size` 是移动渐变方形的边长，不是沿边框的路径长度；过大的尺寸可能同时覆盖相对边。
+流光只有视觉作用，不产生 ValueChanged 或业务完成语义。编译、自动回归、Native
+窗口与浏览器视觉／交互验收分别记录，不由本页存在推断实际验收通过。
+
 ## Progress
 
 `UI_SHOWCASE_PAGE=progress cargo run --locked -p ui_showcase` 直接打开 `Feedback & Overlay`。
@@ -225,8 +247,9 @@ Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合
 切换使用 `DeclarativeUi::set_theme` 原地更新，保留 Widget ID、未提交输入、当前页面与字体
 图集及其 Retina 缩放；不会重新构建组件实验室。
 
-展示计数按左侧六类 EUI 组件汇总：7 + 6 + 11 + 7 + 5 + 14 = 50，加 7 个组合控件，
-合计 57；这是展示清单数量，不是声明式工厂注册的标签数量。
+展示清单原有 50 个 EUI 视觉单元，本次 BorderBeam 新增 1 个，按 General 装饰控件归类，
+并提供独立验收页；现为 51 个 EUI + 7 个组合控件，合计 58。
+这是展示清单数量，不是声明式工厂注册标签数或所有 Rust 类型数。
 
 Navigation 页包含声明式 `Breadcrumb`：单级默认路径、祖先激活、整体禁用、空路径和
 230 px 窄容器中的长路径；长路径还包含重复标签与禁用祖先。点击可用祖先或使用键盘
@@ -321,7 +344,7 @@ CELL_UI_WALK_OUTPUT=/Volumes/App/codex/cell-ui-full-audit-2026-10-17/showcase-wa
 cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrough -- --ignored --nocapture
 ```
 
-探针遍历全部13页两轮，每页预热32帧并记录8空帧、8无命中移动；保留上一帧 Arc 来模拟真实消费方。
+探针遍历全部16页两轮，每页预热32帧并记录8空帧、8无命中移动；保留上一帧 Arc 来模拟真实消费方。
 完整 mesh 内容及来源身份比较在计时外执行，输出另记活动动画及活动/保留 Widget 数。
 这是固定1600×1000的 Debug CPU `update + process_frame` 诊断，不包含 Host、AX publish、GPU 或窗口；
 不能代替 Native/Web 滚动、焦点、浮层和视觉验收。

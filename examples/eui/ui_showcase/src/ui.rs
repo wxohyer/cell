@@ -69,6 +69,7 @@ struct ShowcaseIds {
 }
 
 pub struct UiShowcase {
+    border_beam_demo: crate::border_beam_demo::BorderBeamDemo,
     button_demo: crate::button_demo::ButtonDemo,
     segmented_demo: crate::segmented_demo::SegmentedDemo,
     splitter_demo: crate::splitter_demo::SplitterDemo,
@@ -204,6 +205,7 @@ impl UiShowcase {
         crate::splitter_demo::SplitterDemo::configure(&mut declarative);
         crate::switch_demo::SwitchDemo::configure(&mut declarative);
         ProgressDemo::configure(&mut declarative);
+        crate::border_beam_demo::BorderBeamDemo::configure(&mut declarative);
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
         let font_resolution = declarative
@@ -260,6 +262,7 @@ impl UiShowcase {
             splitter_demo: crate::splitter_demo::SplitterDemo::default(),
             switch_demo: crate::switch_demo::SwitchDemo::default(),
             progress_demo: ProgressDemo::default(),
+            border_beam_demo: crate::border_beam_demo::BorderBeamDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
             icon_clipboard: None,
@@ -616,7 +619,7 @@ impl UiShowcase {
         }
         let sidebar_group = match page {
             0 | 1 => Some("library"),
-            2..=7 | 12 => Some("components"),
+            2..=7 | 12 | 15 => Some("components"),
             8 => Some("composites"),
             _ => None,
         };
@@ -793,6 +796,7 @@ impl UiShowcase {
             "nav-slot-layout" => self.navigate(12, "Slot · 自适应布局"),
             "nav-formulas" => self.navigate(13, "数学公式"),
             "nav-plots" => self.navigate(14, "函数绘图"),
+            "nav-border-beam" => self.navigate(15, "边框流光"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -1050,6 +1054,7 @@ impl EuiApplication for UiShowcase {
                 "slot-layout" => Some((12, "Slot · 自适应布局")),
                 "formulas" => Some((13, "数学公式")),
                 "plots" => Some((14, "函数绘图")),
+                "border-beam" | "borderbeam" => Some((15, "边框流光")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1300,6 +1305,9 @@ impl EuiApplication for UiShowcase {
             .splitter_demo
             .sync(&mut self.declarative, &frame.actions);
         let switch_changed = self.switch_demo.sync(&mut self.declarative, &frame.actions);
+        let border_beam_changed = self
+            .border_beam_demo
+            .sync(&mut self.declarative, &frame.actions);
         let progress_changed = self
             .progress_demo
             .sync(&mut self.declarative, &frame.actions);
@@ -1317,6 +1325,7 @@ impl EuiApplication for UiShowcase {
             || splitter_changed
             || switch_changed
             || progress_changed
+            || border_beam_changed
             || checkbox_changed
             || text_input_changed
             || time_picker_changed
@@ -1437,6 +1446,17 @@ impl EuiApplication for UiShowcase {
 
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
+        (
+            15,
+            "边框流光",
+            &[
+                "border-beam",
+                "borderbeam",
+                "border beam",
+                "边框流光",
+                "流光",
+            ],
+        ),
         (
             14,
             "函数绘图",
@@ -1685,6 +1705,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     ])
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
+    .chain(crate::border_beam_demo::initial_model())
     .chain(crate::button_demo::initial_model())
     .chain(crate::segmented_demo::initial_model())
     .chain(crate::splitter_demo::initial_model())
@@ -1835,7 +1856,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 15);
+        assert_eq!(page_count, 16);
         let inspector_id = showcase
             .declarative
             .output()
@@ -2998,3 +3019,7 @@ impl ProgressDemo {
 #[cfg(test)]
 #[path = "progress_tests.rs"]
 mod progress_tests;
+
+#[cfg(test)]
+#[path = "border_beam_tests.rs"]
+mod border_beam_tests;

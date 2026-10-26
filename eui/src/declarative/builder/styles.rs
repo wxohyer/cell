@@ -16,6 +16,7 @@ fn element(tag: &str) -> UiElement {
 /// 下层 apply_* 解析函数可逐字段改写候选，错误不负责回滚；准备器必须先用独立候选解析成功再应用。
 pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     match tag {
+        "BorderBeam" => Some(super::border_beam::adapter()),
         "Breadcrumb" => Some(WidgetStyleAdapter::typed_with_setter(
             Breadcrumb::style,
             Breadcrumb::set_declarative_style,
@@ -2613,6 +2614,7 @@ pub(super) fn apply_auto_complete_style(
 /// 已支持的样式字段；XML 属性与 CSS 使用相同解析路径。
 pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
     match tag {
+        "BorderBeam" => super::border_beam::FIELDS,
         "Breadcrumb" => &[
             "font-size",
             "height",

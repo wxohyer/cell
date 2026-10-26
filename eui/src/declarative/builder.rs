@@ -48,6 +48,7 @@ use super::{
 };
 
 mod bindings;
+mod border_beam;
 mod builtins;
 mod frame_style;
 mod layout_slots;

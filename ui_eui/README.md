@@ -15,6 +15,10 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
 `ProgressBar` 的形态、状态、尺寸及值沿同一注册表校验和运行投影，`size` 保留为控件档位，
 不被误当作父 Slot 几何剥离。它只读展示数值；正式合同见[EUI Progress](../eui/docs/progress.md)。
 
+`BorderBeam` 使用同一注册表的单内容装饰容器合同，不建立另一套 UI 数据或作品写入路径。
+其 `size` 是移动渐变方块的边长，lowering 保留该字段；容器几何仍由正式 Slot 决定。
+数量、颜色、时长和外扩等属性在纯作者校验与实际构建中共用有界解析器；它不提供值绑定或业务事件。
+
 资源授权、精确版本闭包、构造属性的来源核验、行为编译与 Project Command 不归本包。
 `UiTree::lower_root_with_keys` 是已验证树的内部组合接口；外部运行数据须经过
 `UiTree::validate/parts`，不能直接把未验证树传入 unchecked lowering。

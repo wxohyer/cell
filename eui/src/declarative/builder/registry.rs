@@ -502,7 +502,7 @@ impl WidgetFactoryRegistry {
             if element.tag == "Splitter" {
                 builtins::validate_splitter_properties(element)?;
             }
-            if element.tag == "ProgressBar" {
+            if matches!(element.tag.as_str(), "ProgressBar" | "BorderBeam") {
                 self.validate_author_style(element, &ResolvedStyle::default())?;
             }
             return Ok(());
@@ -521,7 +521,13 @@ impl WidgetFactoryRegistry {
     ) -> Result<(), DeclarativeError> {
         if matches!(
             element.tag.as_str(),
-            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter" | "ProgressBar"
+            "TextInput"
+                | "TimePicker"
+                | "Switch"
+                | "SegmentedControl"
+                | "Splitter"
+                | "ProgressBar"
+                | "BorderBeam"
         ) {
             // 与构建器保持相同的 XML 覆盖 CSS 优先级和令牌解析规则。
             let theme = Theme::default();
@@ -535,7 +541,9 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "ProgressBar" {
+            if element.tag == "BorderBeam" {
+                border_beam::validate(&element, &resolved)?;
+            } else if element.tag == "ProgressBar" {
                 progress::validate(&element, &resolved)?;
             } else if element.tag == "Splitter" {
                 styles::validate_splitter_style(&element, &resolved)?;
@@ -706,6 +714,15 @@ impl WidgetFactoryRegistry {
 
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
         let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
+        builtin!(
+            "BorderBeam",
+            None,
+            None,
+            build_border_beam,
+            border_beam::FIELDS,
+            &[],
+            Single
+        );
         let date_picker_properties = &[
             "value",
             "format",
@@ -1611,6 +1628,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "SizeBox"
         | "Frame"
         | "FrameContainer"
+        | "BorderBeam"
         | "ScrollView"
         | "Canvas"
         | "ApplicationLayerHost"
@@ -1827,6 +1845,7 @@ fn builtin_descriptor(
                 | "ColorPicker"
                 | "Splitter"
                 | "ProgressBar"
+                | "BorderBeam"
         ) {
             styles::supported_fields(tag)
         } else {

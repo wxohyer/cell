@@ -215,7 +215,68 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     if tag == "ProgressBar" {
         progress_contract(key, &mut v);
     }
+    if tag == "BorderBeam" {
+        border_beam_contract(key, &mut v);
+    }
     v
+}
+
+/// 流光属性只是装饰参数；仍通过既有属性 Command 提交，不新增作者数据或业务事件。
+fn border_beam_contract(key: &str, value: &mut Value) {
+    match key {
+        "enabled" | "hover-only" => {
+            value["literal_type"] = json!("Boolean");
+            value["allowed"] = json!(["true", "false"]);
+            value["token_allowed"] = json!(false);
+        }
+        "count" => {
+            value["literal_type"] = json!("Integer");
+            value["minimum"] = json!(1);
+            value["maximum"] = json!(eui::BORDER_BEAM_MAX_COUNT);
+            value["syntax"] = json!("digits only; 1..16 equally spaced beams");
+        }
+        "duration" => {
+            value["literal_type"] = json!("FiniteNumber");
+            value["minimum"] = json!(0.1);
+            value["maximum"] = json!(3600);
+            value["unit"] = json!("seconds");
+        }
+        "size" | "line-width" => {
+            value["literal_type"] = json!("FiniteLength");
+            value["minimum"] = json!(0);
+            value["maximum"] = json!(if key == "line-width" { 256 } else { 4096 });
+            value["unit"] = json!("logical_pixels");
+            value["syntax"] = json!(if key == "size" {
+                "finite number, optionally px; moving gradient square side, not container size or path length"
+            } else {
+                "finite number, optionally px; zero hides the beam stroke"
+            });
+        }
+        "outset" | "border-radius" => {
+            value["literal_type"] = json!("FiniteLengthOrInherit");
+            value["minimum"] = json!(if key == "outset" { -4096 } else { 0 });
+            value["maximum"] = json!(4096);
+            value["unit"] = json!("logical_pixels");
+            value["syntax"] = json!(
+                "finite number, optionally px; inherit reads the immediate Frame content decoration"
+            );
+        }
+        "color" => {
+            value["literal_type"] = json!("ColorOrTheme");
+            value["syntax"] = json!(
+                "#RRGGBB/#RRGGBBAA or color token; theme follows accent; mutually exclusive with color-gradient"
+            );
+        }
+        "color-gradient" => {
+            value["literal_type"] = json!("Gradient");
+            value["maximum_items"] = json!(eui::BORDER_BEAM_MAX_GRADIENT_STOPS);
+            value["token_allowed"] = json!(false);
+            value["syntax"] = json!(
+                "percent:#color,...; 1..16 nondecreasing percentages in 0..100; explicit hexadecimal colors; mutually exclusive with color"
+            );
+        }
+        _ => {}
+    }
 }
 
 /// Progress 的属性提示复用正式解析语法和预算，不引入新的作者值类型或执行入口。

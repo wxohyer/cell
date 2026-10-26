@@ -211,7 +211,12 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 58);
+    assert_eq!(descriptors.len(), 59);
+    let beam = registry.descriptor("BorderBeam").unwrap();
+    assert_eq!(beam.default_binding, None);
+    assert!(beam.binding_properties.is_empty());
+    assert!(beam.actions.is_empty());
+    assert_eq!(beam.child_policy, WidgetChildPolicy::Single);
     let splitter = registry.descriptor("Splitter").unwrap();
     assert_eq!(splitter.default_binding, None);
     assert!(splitter.binding_properties.is_empty());

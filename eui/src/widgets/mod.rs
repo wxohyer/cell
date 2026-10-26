@@ -8,6 +8,7 @@ pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;
 pub mod badge;
+pub mod border_beam;
 pub mod breadcrumb;
 pub mod button;
 pub mod checkbox;
@@ -71,6 +72,10 @@ pub use auto_complete::{AutoComplete, AutoCompleteOption, AutoCompleteStyle};
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,
+};
+pub use border_beam::{
+    BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
+    BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,
 };
 pub use breadcrumb::{Breadcrumb, BreadcrumbItem, BreadcrumbStyle};
 pub use button::{

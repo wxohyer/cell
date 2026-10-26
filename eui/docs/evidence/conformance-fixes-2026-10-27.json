@@ -1,0 +1,463 @@
+{
+  "evidence_kind": "eui-conformance-fixes",
+  "evidence_revision": 1,
+  "baseline": "846a08a37d53c9638cfc3632c27c41bcfedcf0b7",
+  "code_commit": "76002e7798fbe6b054933a398fbbd4590df06a5d",
+  "artifact_root": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27",
+  "phase_commits": [
+    {
+      "phase": "image",
+      "commit": "88ceec97f6e50adb7f954d89b56dcc643da640ad",
+      "message": "修复 Image 平铺的有界渲染与部分纹理镜像"
+    },
+    {
+      "phase": "input",
+      "commit": "1e237820619a9c59f9a3c3bf906902426ac02c7c",
+      "message": "修复基础控件按键身份与取消绑定恢复"
+    },
+    {
+      "phase": "display",
+      "commit": "35f4386853340d3dcc0753f77a918df3c5391662",
+      "message": "统一 Typography 禁用门禁与展示状态失效粒度"
+    },
+    {
+      "phase": "overlays",
+      "commit": "d98bc3463f70f36c70c5ada6399a9cc22c0b2695",
+      "message": "修复浮层触发关闭与模态隔离和焦点收尾"
+    },
+    {
+      "phase": "navigation",
+      "commit": "76002e7798fbe6b054933a398fbbd4590df06a5d",
+      "message": "补齐导航键盘语义并校准声明式能力合同"
+    }
+  ],
+  "source_drift_after_qa": [],
+  "commands": [
+    {
+      "label": "focused-r4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "eui",
+        "--features",
+        "all-widgets,cell_icons/builtin",
+        "--test",
+        "conformance_image",
+        "--test",
+        "conformance_overlays",
+        "--test",
+        "conformance_contract",
+        "--no-fail-fast",
+        "--",
+        "--test-threads",
+        "1"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 10.325,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "eui-default-r4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "eui",
+        "--no-default-features",
+        "--features",
+        "cell_icons/builtin",
+        "--lib",
+        "--tests",
+        "--no-fail-fast"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 122.937,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "eui-all-widgets-r4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "eui",
+        "--features",
+        "all-widgets,cell_icons/builtin",
+        "--lib",
+        "--tests",
+        "--examples",
+        "--no-fail-fast"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 129.206,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "callers-r4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "eui_components",
+        "-p",
+        "ui_editor_frontend",
+        "-p",
+        "cell_player",
+        "--features",
+        "cell_player/ui,cell_player/all-widgets",
+        "--lib",
+        "--no-fail-fast",
+        "--",
+        "--skip",
+        "layout_icons_are_specific_and_aliases_keep_their_semantics",
+        "--skip",
+        "runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 188.882,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "wasm-default-r4",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "eui",
+        "--no-default-features",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 13.367,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "wasm-showcase-r4",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "ui_showcase",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 17.938,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "native-showcase-final",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "-p",
+        "ui_showcase"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 22.509,
+      "source_stable": true,
+      "timed_out": false
+    },
+    {
+      "label": "web-showcase-final",
+      "argv": [
+        "trunk",
+        "build",
+        "--locked=true",
+        "--release",
+        "--dist",
+        "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/web/final-76002e7-dist"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 126.891,
+      "source_stable": true,
+      "timed_out": false
+    }
+  ],
+  "focused": {
+    "input_passed": 6,
+    "display_passed": 6,
+    "navigation_passed": 8,
+    "contract_passed": 5,
+    "image_passed": 7,
+    "image_ignored_child_invoked_by_parent": 1,
+    "overlays_passed": 8
+  },
+  "library_tests": {
+    "default_eui": {
+      "passed": 889,
+      "ignored": 7
+    },
+    "all_widgets_eui": {
+      "passed": 1018,
+      "ignored": 7
+    },
+    "player_ui": {
+      "passed": 18
+    },
+    "components": {
+      "passed": 316
+    },
+    "ui_frontend": {
+      "passed": 201,
+      "ignored": 1,
+      "filtered_known_baselines": 2
+    },
+    "doctest_actual_tests": 0
+  },
+  "native": {
+    "bundle": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/native/final-76002e7/Cell EUI Conformance QA.app",
+    "bundle_id": "dev.cell.eui.conformance.qa.20261027.final-76002e7",
+    "head": "76002e7798fbe6b054933a398fbbd4590df06a5d",
+    "binary_sha256": "54fcbd38c8b5f689a9ca2ce21112b39b99881dbbf94570b82ff30d98d132470c",
+    "binary_bytes": 108892144,
+    "sign_exit": 0,
+    "verify_exit": 0,
+    "launch": {
+      "pid": 56198,
+      "started_utc": "2026-10-26T17:15:44.154423+00:00",
+      "poll_after_one_second": null,
+      "binary_sha256": "54fcbd38c8b5f689a9ca2ce21112b39b99881dbbf94570b82ff30d98d132470c",
+      "environment": {
+        "UI_SHOWCASE_PAGE": "general"
+      },
+      "method": "direct exact bundle executable, no UI input"
+    }
+  },
+  "native_runtime": {
+    "status": "partial_native_controlled_runtime_then_cua_state_change_guard_and_timeout",
+    "controlled_confirmed": [
+      "Exact new bundle and binary identity",
+      "Native screenshot General1600x1000 logical",
+      "Button secondary click kept start0/completion0",
+      "Primary click positive control progressed start1/completion1"
+    ],
+    "partial_not_counted": [
+      "Checkbox AX off after secondary / on after primary observed, then unexpected route transition; full input-family controlled run not claimed"
+    ],
+    "interruption": {
+      "first": "CUA reported user changed the application and requested a fresh state before additional input",
+      "followup": "One read-only getAXState with20000ms timeout returned js execution timed out; kernel reset",
+      "additional_native_input_after_interruption": false
+    },
+    "old_user_process_21262_touched": false,
+    "process_id": 56198,
+    "observed_utc": "2026-10-26T17:23:43.996618+00:00",
+    "screenshots": [
+      "general-initial.png",
+      "general-primary-control.png",
+      "data-entry-scrolled.png"
+    ],
+    "limits": [
+      "No12-edge-case complete Native manual certification",
+      "Do not attribute unexpected route change or CUA interruption to product without a repro",
+      "Screenshot data-entry-scrolled actually shows Foundations; preserved with this scope annotation"
+    ],
+    "actual_user_interaction_confirmed": false,
+    "user_report": "User explicitly states no operation, may continue automatic verification (trusted root relay)",
+    "interruption_cause": "Unattributed QA/tool guard/state change; not confirmed human input or product defect"
+  },
+  "native_recovery": {
+    "identity": {
+      "head": "76002e7798fbe6b054933a398fbbd4590df06a5d",
+      "source_bundle": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/native/final-76002e7/Cell EUI Conformance QA.app",
+      "bundle": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/native/data-entry-76002e7/Cell EUI Data Entry QA.app",
+      "bundle_id": "dev.cell.eui.conformance.qa.20261027.data-entry-76002e7",
+      "startup_page": "data-entry",
+      "prepared_utc": "2026-10-26T17:42:08.340221+00:00",
+      "source_binary_sha256": "54fcbd38c8b5f689a9ca2ce21112b39b99881dbbf94570b82ff30d98d132470c",
+      "sign_exit": 0,
+      "verify_exit": 0,
+      "binary_sha256": "78ae4f016c10b70b95a590622e821e1cc1ca56e12965ae5d346ba7eb1fbdf0f6"
+    },
+    "runtime": {
+      "status": "native_recovery_effective_path_binding_timed_out",
+      "preparation_attempt": {
+        "status": "native_recovery_binding_unavailable",
+        "attempts": 1,
+        "tool": "cua.getApp",
+        "target": "dev.cell.eui.conformance.qa.20261027.data-entry-76002e7",
+        "timeout_ms": 20000,
+        "elapsed_seconds": 0.0305,
+        "raw_error": "Invalid app: dev.cell.eui.conformance.qa.20261027.data-entry-76002e7",
+        "ui_inputs_sent": 0,
+        "path_retry_attempted": false,
+        "scope": "Single binding budget exhausted; app resolution failure is not a product defect or launch acceptance",
+        "observed_utc": "2026-10-26T17:42:44.127568+00:00",
+        "preparation_error": "getApp bundle binding attempted before explicitly launching/registering the new app; handoff instruction arrived after this attempt",
+        "process_started": false,
+        "classification": "QA preparation/app resolution limitation, not Native product failure"
+      },
+      "effective_binding": {
+        "tool": "cua.getApp",
+        "target": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/native/data-entry-76002e7/Cell EUI Data Entry QA.app",
+        "timeout_ms": 20000,
+        "elapsed_seconds": 7.5742,
+        "raw_error": "Computer Use server error -10005: timeoutReached",
+        "attempts": 1,
+        "process_id": 58524,
+        "process_started": true,
+        "ui_inputs_sent": 0,
+        "additional_binding_attempts": 0
+      },
+      "process_observation": "PID 58524 observed running after path auto-launch; first ps elapsed12s CPU99.6% (snapshot, not performance acceptance)",
+      "diagnostic_sample": "/Volumes/App/codex/eui-conformance-fixes-2026-10-27/qa/native/data-entry-76002e7/native-sample.txt",
+      "sample_exit": 0,
+      "classification": "Native recovery UI binding unavailable; timeout source not attributed to product without reproduction",
+      "observed_utc": "2026-10-26T17:44:02.766400+00:00",
+      "source_changes": false
+    }
+  },
+  "web": {
+    "status": "representative_web_runtime_passed_with_explicit_scope",
+    "head": "76002e7798fbe6b054933a398fbbd4590df06a5d",
+    "origin": "http://127.0.0.1:55084",
+    "browser": "ChatGPT in-app browser",
+    "viewport_observed": [
+      1280,
+      720
+    ],
+    "ax_observed": "image-only canvas, no individual control DOM/AX labels",
+    "dist_files_unchanged": true,
+    "dist_drift": [],
+    "observed_utc": "2026-10-26T17:40:44.206547+00:00",
+    "accepted_scenarios": [
+      {
+        "id": "R01",
+        "what": "Button secondary keptstart0/completion0; primary activatedonce; later page/theme returnshowedstart1/completion1",
+        "evidence": [
+          "general-right-click.png",
+          "general-primary-click.png",
+          "final-general-light.png"
+        ]
+      },
+      {
+        "id": "R02",
+        "what": "First Checkbox off before/rightclick, on afterprimary",
+        "evidence": [
+          "data-entry-initial.png",
+          "checkbox-right.png",
+          "checkbox-primary.png"
+        ]
+      },
+      {
+        "id": "R03",
+        "what": "InputNumber original42, visibleunconfirmed draft9, Escape andblur restored42",
+        "evidence": [
+          "input-number-visible.png",
+          "input-number-draft.png",
+          "input-number-cancelled.png"
+        ],
+        "limit": "Tool typeText99 renderedonly9; exactmulti-character transport not attributed, andthisdoesnotreplace exactdrag/model rollback Scene test"
+      },
+      {
+        "id": "R04",
+        "what": "Inspector formalSelect opens itsoptions, samefieldclick closes menu andremainsclosed",
+        "evidence": [
+          "select-open.png",
+          "select-trigger-closed.png"
+        ]
+      },
+      {
+        "id": "R05",
+        "what": "List selectedBadge; Down preservedBadge selection; Enter selectedTreeView",
+        "evidence": [
+          "list-keyboard-focus.png",
+          "list-keyboard-activated.png"
+        ]
+      },
+      {
+        "id": "R06",
+        "what": "Collapse focusfirstheader→Down→Space openedsecond API coverage; themeLight retainedListTreeView selection and APIsection",
+        "evidence": [
+          "collapse-second-header.png",
+          "data-display-light-retained.png"
+        ]
+      },
+      {
+        "id": "R07",
+        "what": "Tab Usage→Right→Enter activatedAPI andchangedcontent toUiFrame eventdescription",
+        "evidence": [
+          "tabs-visible.png",
+          "tabs-keyboard-second.png"
+        ]
+      },
+      {
+        "id": "R08",
+        "what": "Modal openedwithfullbackdrop; clickoverDataEntry navdismissedonlyModal anddidnotchangeFeedbackpage; Space reopenedfromrestoredtriggerfocus; Escapeclosed",
+        "evidence": [
+          "modal-open.png",
+          "modal-background-no-through.png",
+          "modal-focus-restored-space.png",
+          "modal-escape-closed.png"
+        ]
+      }
+    ],
+    "excluded_attempts": [
+      {
+        "artifact": "select-reopen-choice.png",
+        "reason": "Batchedreopen+optionclickwithoutfreshpopupobservation insteadcollapsedtheunderlyingLayoutgroup. Notcountedaspositivechoiceorproductfailure."
+      }
+    ],
+    "not_claimed": [
+      "exactspinner-drag-Escapephysicalhold",
+      "nondismissibleModal+backgroundPopoverexactmanualcase",
+      "late-disableTypographyexactmanualcase",
+      "disabledTreeparentexactmanualcase",
+      "all58controls/allstates",
+      "Webscreenreadercertification",
+      "performance/GPUtime"
+    ]
+  },
+  "web_wasm": [
+    {
+      "file": "ui_showcase-fca5056de006d4f7_bg.wasm",
+      "bytes": 28583304,
+      "sha256": "84979f133770dbcd0810f429d532824257d8e9f5fa405a08975b15171d5637ea"
+    }
+  ],
+  "docs": {
+    "changed_eui_markdown_count": 9,
+    "scoped_checker_passed": true,
+    "full_repository_checker_passed": false,
+    "unchanged_baseline_blockers": [
+      {
+        "path": "docs/development/evidence/pathtrace-rt4k-2026-10-07/navigation-review.md",
+        "unchanged_from_baseline": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4n-2026-10-07/candidate-review.md",
+        "unchanged_from_baseline": true
+      }
+    ]
+  },
+  "qa_continuation": {
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "low",
+    "prior_completed_gates_preserved_not_rerun": true,
+    "note": "Completed earlier gates are not retroactively attributed to the continuation model."
+  },
+  "limitations": [
+    "Native controlled General/Button evidence valid; later navigation and CUA guard/AX timeout un-attributed. User explicitly denied manual input.",
+    "Native recovery app started but effective CUA binding timed out; no additional Select/keyboard/theme Native interaction is counted.",
+    "Web tool typeText99 showed only9; exact multi-character transport not attributed, not counted passed.",
+    "Precise drag-cancel, non-dismissible modal+background, late Typography disable and disabled-tree-parent boundaries use automated Scene evidence, not full manual dual-platform coverage.",
+    "Two known UI frontend baseline tests filtered. Two unchanged global Markdown absolute links broken.",
+    "No screen-reader certification, all58/allstates visual matrix, GPU/present latency or audio acceptance claimed."
+  ]
+}

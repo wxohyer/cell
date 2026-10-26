@@ -1,3 +1,4 @@
+#![cfg(feature = "color-picker")]
 use eui::*;
 use math::Color32;
 

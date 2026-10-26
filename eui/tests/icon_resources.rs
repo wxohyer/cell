@@ -3,6 +3,7 @@ use cell_icons::{
 };
 use eui::*;
 use math::{Rect, Vec2};
+#[cfg(feature = "retainer")]
 use std::sync::Arc;
 const SIZE: Vec2 = Vec2::new(160.0, 120.0);
 const KEY: IconRef = IconRef::from_static("fixture/icon");
@@ -23,6 +24,7 @@ fn image_vertices(mesh: &cell_graphics::UiMesh) -> usize {
     mesh.vertices.iter().filter(|v| v.mode == 5.0).count()
 }
 
+#[cfg(feature = "retainer")]
 #[test]
 fn icon_first_frame_idle_and_source_replacement_invalidate_nested_retainers() {
     let resources = resources();

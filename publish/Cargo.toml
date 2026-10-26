@@ -5,6 +5,18 @@ edition = "2024"
 description = "Immutable Cell authoring compilation and runtime publication"
 readme = "README.md"
 
+[features]
+default = []
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+border-beam = ["ui_editor/border-beam", "cell_ui_eui/border-beam"]
+color-picker = ["ui_editor/color-picker", "cell_ui_eui/color-picker"]
+date-picker = ["ui_editor/date-picker", "cell_ui_eui/date-picker"]
+time-picker = ["ui_editor/time-picker", "cell_ui_eui/time-picker"]
+math-formula = ["ui_editor/math-formula", "cell_ui_eui/math-formula"]
+inspector = ["ui_editor/inspector", "cell_ui_eui/inspector"]
+floating-window = ["ui_editor/floating-window", "cell_ui_eui/floating-window"]
+retainer = ["ui_editor/retainer", "cell_ui_eui/retainer"]
+
 [dependencies]
 blueprint = { path = "../blueprint" }
 blueprint_definition = { workspace = true }

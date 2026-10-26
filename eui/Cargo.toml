@@ -3,12 +3,34 @@ name = "eui"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# 基础输入、布局、主题与场景默认保留；低频复杂控件按需编译。
+default = []
+all-widgets = [
+    "border-beam",
+    "color-picker",
+    "date-picker",
+    "time-picker",
+    "math-formula",
+    "inspector",
+    "floating-window",
+    "retainer",
+]
+border-beam = []
+color-picker = []
+date-picker = ["dep:chrono"]
+time-picker = ["dep:chrono"]
+math-formula = []
+inspector = []
+floating-window = []
+retainer = []
+
 [dependencies]
 log = { workspace = true }
 cell_graphics = { workspace = true }
 cell_icons = { workspace = true }
 animation = { path = "../animation", default-features = false }
-chrono = { workspace = true }
+chrono = { workspace = true, optional = true }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
 skrifa = { workspace = true }

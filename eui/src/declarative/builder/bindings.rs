@@ -56,6 +56,7 @@ pub(super) fn standard_binding_value_from_action(
 }
 
 /// 仅将时间确认／清除动作回收为完整 HH:mm:ss 或空串；忽略内部 TextInput 的局部提交。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -87,6 +88,7 @@ pub(super) fn time_picker_binding_value_from_action(
 }
 
 /// 把合法日期动作转为控件绑定格式；其他动作沿标准回收规则处理。
+#[cfg(feature = "date-picker")]
 pub(super) fn date_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -215,6 +217,7 @@ pub(super) fn apply_text_binding(
 }
 
 /// 比较公式当前源码与候选文本，供保结构绑定跳过同值回显。
+#[cfg(feature = "math-formula")]
 fn math_formula_binding_needs_apply(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -233,6 +236,7 @@ fn math_formula_binding_needs_apply(
 }
 
 /// 更新已有公式源码；解析或准备状态由 MathFormula 自身管理，不改作者项目。
+#[cfg(feature = "math-formula")]
 fn apply_math_formula_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -332,6 +336,7 @@ pub(super) fn apply_auto_complete_binding(
 }
 
 /// 接受规范时间或兼容显示文本，空串清空；非法文本与相同时间均不改当前值。
+#[cfg(feature = "time-picker")]
 pub(super) fn apply_time_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -360,6 +365,7 @@ pub(super) fn apply_time_picker_binding(
 }
 
 /// 解析日期绑定文本并静默设置；空串清空，非法文本不覆盖当前日期。
+#[cfg(feature = "date-picker")]
 pub(super) fn apply_date_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -408,6 +414,7 @@ pub(super) fn apply_select_binding(
 }
 
 /// 把模型文本作为 CSS 颜色／渐变值设置；解析失败保留现值，按设置前后比较返回变化。
+#[cfg(feature = "color-picker")]
 pub(super) fn apply_color_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -679,6 +686,7 @@ pub(super) fn text_binding() -> WidgetBindingAdapter {
 }
 
 /// 登记保结构公式文本投影；同值检测避免重复准备公式。
+#[cfg(feature = "math-formula")]
 pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
     // 无效运行值也须消费新输入并清除旧公式，避免把旧画面误作新值。
     // 控件自行管理错误与恢复状态，不能用拒绝输入的校验器保留旧绘制。
@@ -713,6 +721,7 @@ pub(super) fn auto_complete_binding() -> WidgetBindingAdapter {
 }
 
 /// 登记时间文本投影及专用回收，确认输出完整规范时间。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_time_picker_binding,
@@ -721,6 +730,7 @@ pub(super) fn time_picker_binding() -> WidgetBindingAdapter {
 }
 
 /// 登记日期文本投影及日期动作回收，复用控件格式解析。
+#[cfg(feature = "date-picker")]
 pub(super) fn date_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_date_picker_binding,
@@ -734,6 +744,7 @@ pub(super) fn select_binding() -> WidgetBindingAdapter {
 }
 
 /// 组合 CSS 值投影与取消后值回收；非法 CSS 在控件 setter 中拒绝。
+#[cfg(feature = "color-picker")]
 pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_color_picker_binding,
@@ -742,6 +753,7 @@ pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
 }
 
 /// 从取消动作携带的恢复值回收规范模型文本，其余动作沿标准值规则处理。
+#[cfg(feature = "color-picker")]
 fn color_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,

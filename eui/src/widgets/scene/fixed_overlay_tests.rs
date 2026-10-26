@@ -1,8 +1,10 @@
 //! 滚动容器内的固定浮层使用场景输入/光标坐标；
 //! 普通 Popup 继续使用所属控件的平移坐标。
 use super::*;
+#[cfg(feature = "color-picker")]
+use crate::{ColorPicker, UiActionValue};
 use crate::{
-    ColorPicker, Modal, UiActionKind, UiActionValue,
+    Modal, UiActionKind,
     widgets::{Button, ScrollView, SizeBox, TextInput, VBox},
 };
 
@@ -88,6 +90,7 @@ fn fixed_overlay_scrolled_modal_routes_button_in_all_event_phases() {
 }
 
 #[test]
+#[cfg(feature = "color-picker")]
 fn fixed_overlay_scrolled_modal_routes_inline_alpha_without_scroll_offset() {
     let mut picker = ColorPicker::new();
     picker.set_inline_palette(true);
@@ -182,6 +185,7 @@ fn fixed_overlay_scrolled_modal_caret_and_ime_use_scene_coordinates() {
 }
 
 #[test]
+#[cfg(feature = "color-picker")]
 fn fixed_overlay_nonfixed_color_popup_keeps_scrolled_owner_input_space() {
     let mut picker = ColorPicker::new();
     picker.set_open(true);

@@ -37,7 +37,9 @@ pub mod export;
 /// 字体资源与字形缓存。
 pub mod font;
 /// 供原生 UI 显示的有界 LaTeX 数学公式。
+#[cfg(feature = "math-formula")]
 pub mod formula;
+#[cfg(feature = "math-formula")]
 pub use formula::{
     FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle, validate_formula_source,
 };

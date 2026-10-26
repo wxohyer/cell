@@ -104,8 +104,14 @@ fn selected_label_and_arrow_share_the_actual_field_vertical_center() {
             shared.borrow_mut().set_scale_factor(dpi);
             for light in [false, true] {
                 let theme = if light { Theme::light() } else { Theme::dark() };
-                for compact in [false, true] {
-                    let mut compact_style = None;
+                #[cfg(feature = "color-picker")]
+                let compact_modes = [false, true].as_slice();
+                #[cfg(not(feature = "color-picker"))]
+                let compact_modes = [false].as_slice();
+                for &compact in compact_modes {
+                    #[cfg_attr(not(feature = "color-picker"), allow(unused_mut))]
+                    let mut compact_style: Option<SelectStyle> = None;
+                    #[cfg(feature = "color-picker")]
                     if compact {
                         let mut picker = ColorPicker::new();
                         picker.apply_theme(&theme);

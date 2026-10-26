@@ -105,6 +105,8 @@ class OptionsTests(unittest.TestCase):
                     self.assertEqual(actual[key], value)
                 receipt = publish.call_args.kwargs['build']
                 self.assertEqual(receipt['profile'], 'release')
+                self.assertNotIn('widget_features', receipt,
+                                 'Cell-only requests must not misreport Editor fixed capabilities')
                 self.assertEqual(receipt['cargo_release_overrides'], package.RELEASE_PROFILE_DEFAULTS)
                 self.assertEqual(publish.call_args.kwargs['binary_source'],
                                  Path(temporary) / 'release/cell_editor_desktop')
@@ -147,6 +149,88 @@ class OptionsTests(unittest.TestCase):
                         package.PackagingError, 'only supported by Cell Editor'):
                     package.validate_options(package.parser().parse_args(['cell'] + options))
             self.assertEqual(list(project.iterdir()), [])
+
+    def test_widget_features_normalize_without_enabling_unrequested_controls(self):
+        """规范化只做空白、排序与去重，不猜测作品或扩展为全量控件。"""
+        for value, expected in [
+                (None, ()), ('', ()), ('  ', ()),
+                ('color-picker', ('color-picker',)),
+                (' math-formula, color-picker,color-picker ', ('color-picker', 'math-formula')),
+                ('all-widgets', ('all-widgets',))]:
+            with self.subTest(value=value):
+                self.assertEqual(package.normalize_widget_features(value), expected)
+        for feature in package.WIDGET_FEATURES:
+            with self.subTest(feature=feature):
+                self.assertEqual(package.normalize_widget_features(feature), (feature,))
+        for value in ['unknown', 'ColorPicker', 'window', 'color-picker,,time-picker',
+                      ',color-picker', 'color-picker,', 'color-picker --release',
+                      'color-picker;touch /tmp/unwanted', '$(echo all-widgets)']:
+            with self.subTest(value=value), self.assertRaises(package.PackagingError):
+                package.normalize_widget_features(value)
+
+    def test_widget_features_are_cell_only_and_option_validation_is_repeatable(self):
+        """Editor 仍使用固定完整能力，不能借 Cell 专属开关冒充可裁剪。"""
+        for value in ['', 'color-picker', 'all-widgets']:
+            args = package.parser().parse_args(['cell_editor', '--widget-features', value])
+            with self.subTest(value=value), self.assertRaisesRegex(
+                    package.PackagingError, 'only supported by Cell'):
+                package.validate_options(args)
+        for options in [[], ['--widget-features', 'color-picker,math-formula']]:
+            args = package.parser().parse_args(['cell'] + options)
+            first = package.validate_options(args)
+            features = args.requested_widget_features
+            self.assertEqual(package.validate_options(args), first)
+            self.assertEqual(args.requested_widget_features, features)
+
+    def test_cell_cli_forwards_only_selected_widget_features_and_records_them(self):
+        """Cargo 与包回执使用同一规范数组，参数保持 argv，不进入 shell。"""
+        for value, expected in [
+                (' math-formula, color-picker,color-picker ', ['color-picker', 'math-formula']),
+                ('all-widgets', ['all-widgets']), ('', [])]:
+            with self.subTest(value=value), temporary_directory() as temporary:
+                target = Path(temporary)
+                metadata = {'target_directory': temporary,
+                            'packages': [{'name': 'cell', 'version': '0.1.0'}]}
+                with mock.patch.object(sys, 'platform', 'darwin'), \
+                     mock.patch.dict(os.environ, {'CARGO_TARGET_DIR': temporary}, clear=True), \
+                     mock.patch.object(package.subprocess, 'check_output', side_effect=[
+                         json.dumps(metadata).encode(), 'f' * 40, b'']), \
+                     mock.patch.object(package.subprocess, 'run') as build, \
+                     mock.patch.object(package, 'prepare_function_helper',
+                                       return_value=(target / 'helper', 'a' * 64)) as helper, \
+                     mock.patch.object(package, 'publish_bundle',
+                                       return_value=target / 'Cell.app') as publish, \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(package.main([
+                        'cell', '--widget-features', value, '--offline', '--release',
+                        '--output', temporary]), 0)
+                command = ['cargo', 'build', '--locked', '-p', 'cell', '--bin', 'cell']
+                if expected:
+                    command.extend(['--features', ','.join(expected)])
+                command.extend(['--offline', '--release'])
+                self.assertEqual(build.call_args.args[0], command)
+                self.assertNotIn('shell', build.call_args.kwargs)
+                self.assertEqual(publish.call_args.kwargs['build']['widget_features'], expected)
+                helper.assert_called_once_with(target, 'release', offline=True)
+
+    def test_invalid_widget_features_fail_before_query_build_or_publication(self):
+        """无效选择应在构建与更新旧包之前失败，不留下半完成包。"""
+        for options in [['cell', '--widget-features', 'color-picker,typo'],
+                        ['cell_editor', '--widget-features', 'all-widgets']]:
+            with self.subTest(options=options), \
+                 mock.patch.object(sys, 'platform', 'darwin'), \
+                 mock.patch.object(package.subprocess, 'check_output') as query, \
+                 mock.patch.object(package.subprocess, 'run') as build, \
+                 mock.patch.object(package, 'prepare_function_helper') as helper, \
+                 mock.patch.object(package, 'publish_bundle') as publish, \
+                 contextlib.redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                package.main(options)
+            self.assertEqual(error.exception.code, 2)
+            query.assert_not_called()
+            build.assert_not_called()
+            helper.assert_not_called()
+            publish.assert_not_called()
 
     def test_cell_cli_builds_debug_and_release_with_pinned_helper(self):
         for release in [False, True]:
@@ -203,6 +287,7 @@ class OptionsTests(unittest.TestCase):
                     self.assertNotIn('LSEnvironment', output['info'])
                     self.assertEqual(output['build']['profile'], profile)
                     self.assertEqual(output['build']['startup_environment'], {})
+                    self.assertEqual(output['build']['widget_features'], [])
                     if release:
                         for key, value in package.RELEASE_PROFILE_DEFAULTS.items():
                             self.assertEqual(environment[key], value)
@@ -461,6 +546,23 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(metadata['source_path'], str(self.root.resolve()))
         self.assertEqual(list(self.root.glob('.*.stage-*')), [])
         self.assertFalse((self.root / '.Cell Editor.app.package.lock').exists())
+
+    def test_embedded_cell_update_records_new_widget_selection_and_keeps_verification(self):
+        """更新回执记录本次选择，不沿用旧选择，也不跳过内嵌作品两次验证。"""
+        project = self.embedded()
+        for index, features in enumerate([['color-picker'], [], ['all-widgets']]):
+            validator = mock.Mock()
+            self.publish_embedded(
+                project, update=index > 0, project_validator=validator,
+                build={'source_head': 'a' * 40, 'profile': 'debug',
+                       'widget_features': features})
+            receipt = json.loads((self.bundle / package.BUILD_METADATA).read_text())
+            self.assertEqual(receipt['widget_features'], features)
+            self.assertEqual(receipt['embedded_project'], project.receipt())
+            self.assertEqual((self.bundle / package.EMBEDDED_PROJECT).read_bytes(),
+                             project.source.read_bytes())
+            self.assertEqual(validator.call_count, 2)
+            self.assertEqual(validator.call_args_list[0], mock.call(self.binary, project.source))
 
     def test_existing_bundle_requires_update_and_legacy_is_refused_with_new_output_hint(self):
         self.publish()

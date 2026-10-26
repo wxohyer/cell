@@ -64,7 +64,10 @@ fn fields(value: &mut SemanticValue) -> &mut BTreeMap<SemanticName, SemanticValu
 
 #[test]
 fn control_enum_size_batch_is_tag_checked_and_geometric_or_behavior_keys_stay_rejected() {
-    for tag in ["Switch", "TextInput", "TimePicker"] {
+    for tag in ["Switch", "TextInput"]
+        .into_iter()
+        .chain(cfg!(feature = "time-picker").then_some("TimePicker"))
+    {
         let (adapter, asset, mut doc, nodes) = fixture();
         doc.nodes.get_mut(&nodes[0]).unwrap().tag = tag.into();
         let bytes = adapter.encode_layout(&doc).unwrap();

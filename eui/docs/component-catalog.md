@@ -2,10 +2,12 @@
 
 本页从正式源码盘点控件、布局、XML 标签和边界。字段细节以 Rust API、工厂与专题
 合同为准；本页记录源码能力，不构成 Native/Web 运行或视觉验收。
+下表覆盖完整源码全集；可选类型在未启用对应 feature 时不导出、不注册，见
+[按需编译清单](widget-features.md)。
 
 ## 盘点口径
 
-维护基线为 `1b1542f7` 加本轮 BorderBeam（2026-10-26），交叉核对
+维护基线为 `2e51aa6c` 加本轮按需编译（2026-10-26），交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
 [`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry.rs)。
 
@@ -13,7 +15,8 @@
 | --- | ---: | --- |
 | 公开控件／布局入口 | **58** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
 | 对应公开 Widget 实现块 | **57** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
-| 内置声明式注册标签 | **59** | 56 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
+| 默认公开控件／布局入口 | **50** | 全集 58 项中有 8 项可选；不包含其关闭的实现 |
+| 内置声明式注册标签 | 默认 **49**；全开 **59** | 全集含 56 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
 | 未作为独立工厂注册的公开入口 | **2** | ExternalImage 为 Rust-only；SplitterPanel 在 XML 中由 Splitter 专用解析 |
 | 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 58 项 |
 

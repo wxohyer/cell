@@ -16,6 +16,7 @@ fn element(tag: &str) -> UiElement {
 /// 下层 apply_* 解析函数可逐字段改写候选，错误不负责回滚；准备器必须先用独立候选解析成功再应用。
 pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     match tag {
+        #[cfg(feature = "border-beam")]
         "BorderBeam" => Some(super::border_beam::adapter()),
         "Breadcrumb" => Some(WidgetStyleAdapter::typed_with_setter(
             Breadcrumb::style,
@@ -167,6 +168,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 .with_state((prepared, owned)))
             },
         )),
+        #[cfg(feature = "time-picker")]
         "TimePicker" => Some(WidgetStyleAdapter::stateful(
             |widget, style, theme, previous| {
                 let picker = widget
@@ -197,6 +199,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 .with_state((prepared, owned)))
             },
         )),
+        #[cfg(feature = "date-picker")]
         "DatePicker" => Some(WidgetStyleAdapter::typed_with_setter(
             DatePicker::style,
             DatePicker::set_declarative_style,
@@ -211,6 +214,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_select_style(&element("Select"), style, target),
             Select::declarative_style_owned,
         )),
+        #[cfg(feature = "color-picker")]
         "ColorPicker" => Some(WidgetStyleAdapter::typed_with_setter(
             ColorPicker::style,
             ColorPicker::set_declarative_style,
@@ -309,6 +313,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_text_style(&element("Text"), style, target),
             Text::declarative_style_owned,
         )),
+        #[cfg(feature = "math-formula")]
         "MathFormula" => Some(WidgetStyleAdapter::typed_with_setter(
             crate::MathFormula::style,
             crate::MathFormula::set_declarative_style,
@@ -537,6 +542,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_list_view_style(&element("ListView"), style, target),
             ListView::declarative_style_owned,
         )),
+        #[cfg(feature = "inspector")]
         "Inspector" => Some(WidgetStyleAdapter::typed_with_setter(
             Inspector::style,
             Inspector::set_declarative_style,
@@ -832,6 +838,7 @@ pub(super) fn apply_text_input_style(
 }
 
 /// 组合时间状态及输入预设，复用正式样式解析器做纯校验；不创建控件。
+#[cfg(feature = "time-picker")]
 pub(super) fn validate_time_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -869,6 +876,7 @@ pub(super) fn validate_time_picker_style(
 }
 
 /// 解析时间输入与候选列面板的样式，维持显示字段和选择值的边界。
+#[cfg(feature = "time-picker")]
 pub(super) fn apply_time_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -943,6 +951,7 @@ pub(super) fn apply_time_picker_style(
 }
 
 /// 解析日期输入和日历面板的几何及状态颜色，不更改当前日期。
+#[cfg(feature = "date-picker")]
 pub(super) fn apply_date_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1081,6 +1090,7 @@ pub(super) fn apply_select_style(
 }
 
 /// 把触发器、色板、通道和预设布局字段写入候选，不替代颜色值校验。
+#[cfg(feature = "color-picker")]
 pub(super) fn apply_color_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1670,6 +1680,7 @@ pub(super) fn apply_text_style(
 }
 
 /// 解析受限公式字号、字体、颜色与对齐，使用公式样式校验拒绝非法度量。
+#[cfg(feature = "math-formula")]
 pub(super) fn apply_math_formula_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2614,6 +2625,7 @@ pub(super) fn apply_auto_complete_style(
 /// 已支持的样式字段；XML 属性与 CSS 使用相同解析路径。
 pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
     match tag {
+        #[cfg(feature = "border-beam")]
         "BorderBeam" => super::border_beam::FIELDS,
         "Breadcrumb" => &[
             "font-size",
@@ -2758,6 +2770,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "selection-color",
             "width",
         ],
+        #[cfg(feature = "time-picker")]
         "TimePicker" => &[
             "size",
             "variant",
@@ -2784,6 +2797,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "visible-rows",
             "width",
         ],
+        #[cfg(feature = "date-picker")]
         "DatePicker" => &[
             "accent-color",
             "background",
@@ -2828,6 +2842,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "selected-background",
             "width",
         ],
+        #[cfg(feature = "color-picker")]
         "ColorPicker" => &[
             "accent-color",
             "background",
@@ -3015,6 +3030,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "size",
         ],
         "Text" => &["color", "font-family", "font-size", "line-height"],
+        #[cfg(feature = "math-formula")]
         "MathFormula" => &["color", "font-family", "font-size", "formula-align"],
         "Typography" => &[
             "code-background",
@@ -3337,6 +3353,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "selected-background",
             "selection-indicator-color",
         ],
+        #[cfg(feature = "inspector")]
         "Inspector" => &[
             "accent-color",
             "action-button-size",
@@ -3508,6 +3525,7 @@ pub(super) fn apply_list_view_style(
 }
 
 /// 解析属性面板标题、分类、行与动作区样式，不写领域属性值。
+#[cfg(feature = "inspector")]
 pub(super) fn apply_inspector_style(
     element: &UiElement,
     style: &ResolvedStyle,

@@ -1,5 +1,8 @@
 # Window：浮动窗口
 
+需显式启用 `eui/floating-window` 或 `eui/all-widgets`；它控制 EUI 内部窗口，不控制操作系统 Host 窗口。
+默认不编译，见[控件按需编译](widget-features.md)。
+
 ## 核心职责与入口
 
 | 项目 | 说明 |

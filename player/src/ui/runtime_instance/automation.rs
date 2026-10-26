@@ -281,6 +281,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         actions.push(RuntimeUiAutomationActionKind::Toggle);
                         actions.push(RuntimeUiAutomationActionKind::SetValue);
                     }
+                    #[cfg(feature = "color-picker")]
                     "ColorPicker"
                         if !sensitive
                             && d.semantics.actions.contains(&SemanticsActionKind::SetValue) =>
@@ -431,6 +432,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 SemanticsAction::Activate
             }
             RuntimeUiAutomationAction::SetText(text) => {
+                #[cfg(feature = "color-picker")]
                 if node.tag == "ColorPicker" {
                     eui::ColorPickerValue::parse_css(&text)
                         .map_err(|problem| error("runtime.value", problem))?;
@@ -440,6 +442,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 }
                 SemanticsAction::SetValue(text)
             }
+            #[cfg(feature = "color-picker")]
             RuntimeUiAutomationAction::SetValue(UiValue::Text(text))
                 if node.tag == "ColorPicker" =>
             {

@@ -1,3 +1,4 @@
+#![cfg(feature = "border-beam")]
 //! BorderBeam 的独立消费方合同回归；真实 Native/Web 视觉另行验收。
 use eui::*;
 use math::Vec2;

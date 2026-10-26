@@ -147,7 +147,7 @@ impl Validator<'_> {
             self.error(
                 &path,
                 "tag",
-                format!("unknown widget type <{}>", element.tag),
+                WidgetFactoryRegistry::unavailable_widget_error(&element.tag).to_string(),
             );
             return;
         };

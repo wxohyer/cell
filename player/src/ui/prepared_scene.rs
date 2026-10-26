@@ -35,6 +35,22 @@ pub struct PreparedUiDocument<R> {
     pub parts: Vec<PreparedUiDocument<R>>,
     pub public_slots: BTreeMap<cell_ui::UiPublicSlotId, cell_ui::UiPublicSlot>,
 }
+/// Player 的 typed 运行适配能力不能由其他依赖偶然启用的 EUI feature 冒充。
+/// 标签归属复用注册表的唯一映射，这里只声明当前 Player 二进制实际编译的功能。
+fn compiled_widget_feature(feature: &str) -> bool {
+    match feature {
+        "border-beam" => cfg!(feature = "border-beam"),
+        "color-picker" => cfg!(feature = "color-picker"),
+        "date-picker" => cfg!(feature = "date-picker"),
+        "time-picker" => cfg!(feature = "time-picker"),
+        "math-formula" => cfg!(feature = "math-formula"),
+        "inspector" => cfg!(feature = "inspector"),
+        "floating-window" => cfg!(feature = "floating-window"),
+        "retainer" => cfg!(feature = "retainer"),
+        _ => false,
+    }
+}
+
 impl<R: Clone> PreparedUiDocument<R> {
     /// Maps exact resource identities while retaining every prepared partition,
     /// source, constructor ABI and caller edge. The loader owns source validation.
@@ -121,6 +137,22 @@ impl<R: Clone> PreparedUiDocument<R> {
         binding_slot: Option<cell_id::CellId>,
         lowered_parts: Vec<LoweredUiDocument<R>>,
     ) -> Result<Self, LayoutError> {
+        for node in nodes
+            .values()
+            .filter(|node| node.resource_instance.is_none())
+        {
+            if let Some(feature) = WidgetFactoryRegistry::optional_feature(&node.tag)
+                && !compiled_widget_feature(feature)
+            {
+                return Err(LayoutError::new(
+                    "runtime.widget.feature",
+                    format!(
+                        "{} requires the cell_player/{feature} Cargo feature",
+                        node.tag
+                    ),
+                ));
+            }
+        }
         cell_ui::plot::validate_plot_bindings(plot_curves, nodes)
             .map_err(|e| LayoutError::new("plot_curves", e))?;
         let mut parts = Vec::new();
@@ -436,6 +468,29 @@ impl PreparedUiScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "color-picker"))]
+    #[test]
+    fn lowered_picker_requires_player_capability_even_when_eui_features_are_unified() {
+        let node: UiLayoutNode<()> = UiLayoutNode::new("ColorPicker");
+        let root = node.id;
+        let result = PreparedUiDocument::from_lowered_parts(
+            root,
+            &BTreeMap::from([(root, node)]),
+            "",
+            &BTreeMap::new(),
+            &[],
+            0,
+            None,
+            Vec::new(),
+        );
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("a Player without the typed picker adapter accepted the widget"),
+        };
+        assert_eq!(error.field, "runtime.widget.feature");
+        assert!(error.reason.contains("cell_player/color-picker"));
+    }
     #[test]
     fn generated_visibility_preserves_hidden_grid_cell_and_source_identity() {
         use cell_ui::{ChildLink, StoredAlign, StoredItemLayout, StoredLength};

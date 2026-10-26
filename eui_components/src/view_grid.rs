@@ -2595,6 +2595,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "retainer")]
     #[test]
     fn refresh_audit_hidden_split_suspends_frames_and_restores_current_content() {
         let content = eui::Button::new("before");

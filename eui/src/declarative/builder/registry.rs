@@ -267,7 +267,7 @@ impl Default for WidgetFactoryRegistry {
 }
 
 impl WidgetFactoryRegistry {
-    /// 创建包含全部 EUI 内置描述的注册表。
+    /// 创建包含当前构建已启用的 EUI 内置描述的注册表；未编译的可选控件不注册。
     pub fn new() -> Self {
         Self::default()
     }
@@ -434,7 +434,7 @@ impl WidgetFactoryRegistry {
         let registration = self
             .registrations
             .get_mut(tag)
-            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+            .ok_or_else(|| Self::unavailable_widget_error(tag))?;
         registration.style = Some(adapter);
         Ok(())
     }
@@ -442,6 +442,44 @@ impl WidgetFactoryRegistry {
     /// 查询标签是否由内置或自定义工厂注册。
     pub fn contains(&self, tag: &str) -> bool {
         self.registrations.contains_key(tag)
+    }
+
+    /// 查询可选内置标签所需的功能，不论本次构建是否已经启用。
+    /// 消费方可据此核对自己的能力开关；此查询不登记工厂或自动开启功能。
+    pub fn optional_feature(tag: &str) -> Option<&'static str> {
+        Self::optional_feature_state(tag).map(|(feature, _)| feature)
+    }
+
+    /// 查询因 EUI 编译功能关闭而不可用的内置标签；自定义注册仍由本实例决定。
+    pub fn unavailable_feature(tag: &str) -> Option<&'static str> {
+        Self::optional_feature_state(tag)
+            .and_then(|(feature, enabled)| (!enabled).then_some(feature))
+    }
+
+    /// 集中维护标签、功能和本次编译状态，别名与调用方共享同一张映射。
+    fn optional_feature_state(tag: &str) -> Option<(&'static str, bool)> {
+        match tag {
+            "BorderBeam" => Some(("border-beam", cfg!(feature = "border-beam"))),
+            "ColorPicker" => Some(("color-picker", cfg!(feature = "color-picker"))),
+            "DatePicker" => Some(("date-picker", cfg!(feature = "date-picker"))),
+            "TimePicker" => Some(("time-picker", cfg!(feature = "time-picker"))),
+            "MathFormula" => Some(("math-formula", cfg!(feature = "math-formula"))),
+            "Inspector" | "DetailsPanel" => Some(("inspector", cfg!(feature = "inspector"))),
+            "Window" => Some(("floating-window", cfg!(feature = "floating-window"))),
+            "Retainer" | "RetainerPanel" => Some(("retainer", cfg!(feature = "retainer"))),
+            _ => None,
+        }
+    }
+
+    /// 真实构建、作者验证和布局诊断共用的缺失控件错误。
+    pub(super) fn unavailable_widget_error(tag: &str) -> DeclarativeError {
+        Self::unavailable_feature(tag).map_or_else(
+            || DeclarativeError::UnknownWidget(tag.to_owned()),
+            |feature| DeclarativeError::Build {
+                tag: tag.to_owned(),
+                message: format!("widget is not compiled; enable the eui/{feature} Cargo feature"),
+            },
+        )
     }
 
     /// 为自定义作者控件登记进程内纯属性校验，不构建控件或加载资源。
@@ -454,7 +492,7 @@ impl WidgetFactoryRegistry {
         let entry = self
             .registrations
             .get_mut(tag)
-            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+            .ok_or_else(|| Self::unavailable_widget_error(tag))?;
         if entry.descriptor.builtin {
             return Err(DeclarativeError::InvalidWidgetDescriptor {
                 tag: tag.to_owned(),
@@ -477,7 +515,7 @@ impl WidgetFactoryRegistry {
         let entry = self
             .registrations
             .get(&element.tag)
-            .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?;
+            .ok_or_else(|| Self::unavailable_widget_error(&element.tag))?;
         if let Some(validate) = entry.author_validator {
             return validate(element);
         }
@@ -487,6 +525,7 @@ impl WidgetFactoryRegistry {
                 styles::text_input_size(element, &ResolvedStyle::default())?;
                 styles::text_input_variant(element, &ResolvedStyle::default())?;
             }
+            #[cfg(feature = "time-picker")]
             if element.tag == "TimePicker" {
                 builtins::validate_time_picker_properties(element)?;
                 styles::text_input_size(element, &ResolvedStyle::default())?;
@@ -519,6 +558,9 @@ impl WidgetFactoryRegistry {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<(), DeclarativeError> {
+        if !self.contains(&element.tag) && Self::unavailable_feature(&element.tag).is_some() {
+            return Err(Self::unavailable_widget_error(&element.tag));
+        }
         if matches!(
             element.tag.as_str(),
             "TextInput"
@@ -542,6 +584,7 @@ impl WidgetFactoryRegistry {
                 }
             }
             if element.tag == "BorderBeam" {
+                #[cfg(feature = "border-beam")]
                 border_beam::validate(&element, &resolved)?;
             } else if element.tag == "ProgressBar" {
                 progress::validate(&element, &resolved)?;
@@ -552,6 +595,7 @@ impl WidgetFactoryRegistry {
             } else if element.tag == "Switch" {
                 styles::validate_switch_style(&element, &resolved)?;
             } else if element.tag == "TimePicker" {
+                #[cfg(feature = "time-picker")]
                 styles::validate_time_picker_style(&element, &resolved)?;
             } else {
                 styles::validate_text_input_style(&element, &resolved)?;
@@ -607,7 +651,7 @@ impl WidgetFactoryRegistry {
         let entry = self
             .registrations
             .get_mut(tag)
-            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+            .ok_or_else(|| Self::unavailable_widget_error(tag))?;
         if entry.descriptor.builtin {
             return Err(DeclarativeError::InvalidWidgetDescriptor {
                 tag: tag.to_owned(),
@@ -692,11 +736,15 @@ impl WidgetFactoryRegistry {
     /// 一次登记内置 Widget 标签及兼容别名；数据条目和内容包装器由各父工厂专用解析。
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
+        #[cfg(feature = "floating-window")]
+        use UiActionKind::Moved;
+        #[cfg(feature = "date-picker")]
+        use UiActionKind::ViewChanged;
         use UiActionKind::{
             Activated, Cancelled, Cleared, Closed, Collapsed, Completed, Confirmed,
             ContextRequested, Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted,
-            Expanded, Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized,
-            SelectionChanged, Submitted, ValueChanged, ViewChanged,
+            Expanded, Highlighted, Incremented, Opened, Pressed, Released, Resized,
+            SelectionChanged, Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -714,6 +762,7 @@ impl WidgetFactoryRegistry {
 
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
         let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
+        #[cfg(feature = "border-beam")]
         builtin!(
             "BorderBeam",
             None,
@@ -723,6 +772,7 @@ impl WidgetFactoryRegistry {
             &[],
             Single
         );
+        #[cfg(feature = "date-picker")]
         let date_picker_properties = &[
             "value",
             "format",
@@ -906,6 +956,7 @@ impl WidgetFactoryRegistry {
             &[],
             Single
         );
+        #[cfg(feature = "retainer")]
         for tag in ["Retainer", "RetainerPanel"] {
             self.add_builtin(
                 builtin_descriptor(tag, None, single_child_properties, &[], Single),
@@ -1015,6 +1066,7 @@ impl WidgetFactoryRegistry {
             &[],
             NoChildren
         );
+        #[cfg(feature = "math-formula")]
         builtin!(
             "MathFormula",
             Some(Text),
@@ -1239,6 +1291,7 @@ impl WidgetFactoryRegistry {
             &[Opened, Closed, ValueChanged, SelectionChanged, Submitted],
             KeyedMultiple
         );
+        #[cfg(feature = "time-picker")]
         builtin!(
             "TimePicker",
             Some(Text),
@@ -1272,6 +1325,7 @@ impl WidgetFactoryRegistry {
             &[Opened, Closed, ValueChanged, Cleared],
             NoChildren
         );
+        #[cfg(feature = "date-picker")]
         builtin!(
             "DatePicker",
             Some(Text),
@@ -1290,6 +1344,7 @@ impl WidgetFactoryRegistry {
             &[Opened, Closed, ValueChanged, SelectionChanged],
             KeyedMultiple
         );
+        #[cfg(feature = "color-picker")]
         builtin!(
             "ColorPicker",
             Some(Text),
@@ -1386,6 +1441,7 @@ impl WidgetFactoryRegistry {
             &[Dismissed],
             Single
         );
+        #[cfg(feature = "floating-window")]
         builtin!(
             "Window",
             None,
@@ -1466,6 +1522,7 @@ impl WidgetFactoryRegistry {
             ],
             KeyedMultiple
         );
+        #[cfg(feature = "inspector")]
         for tag in ["Inspector", "DetailsPanel"] {
             let mut descriptor = builtin_descriptor(
                 tag,

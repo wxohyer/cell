@@ -4,6 +4,10 @@
 主题、文本和 UI 绘制描述。窗口生命周期与 GPU 提交由 Host 组合；作品状态、命令、
 保存及历史由应用的正式项目会话管理。
 
+默认只编译基础能力。BorderBeam、ColorPicker、DatePicker、TimePicker、MathFormula、
+Inspector、浮动 Window 和 RetainerPanel 通过独立 Cargo feature 启用；
+`all-widgets` 显式启用全部，使用和打包方法见[控件按需编译](docs/widget-features.md)。
+
 ## 从哪里开始
 
 | 需要 | 入口 |
@@ -36,6 +40,7 @@
 
 ```bash
 cargo test --locked -p eui
+cargo test --locked -p eui --features all-widgets
 cargo run --locked -p ui_showcase
 ```
 

@@ -1,3 +1,4 @@
+#![cfg(feature = "time-picker")]
 //! Merge regression: enum control size shares the established tag-aware author contract.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};

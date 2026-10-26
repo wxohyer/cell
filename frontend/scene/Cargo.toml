@@ -9,7 +9,7 @@ pathtrace = ["render/pathtrace", "scene_view/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
 
 [dependencies]
-cell_player = { workspace = true, features = ["scene"] }
+cell_player = { workspace = true, features = ["scene", "color-picker"] }
 editor_ui_shared = { path = "../shared" }
 cell_3d = { workspace = true }
 cell_graphics = { workspace = true }
@@ -19,7 +19,7 @@ cell_storage = { workspace = true }
 db = { path = "../../db" }
 editor_resources = { path = "../../editor/resources" }
 effect_render_shared = { path = "../effect_runtime" }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 math = { path = "../../math" }

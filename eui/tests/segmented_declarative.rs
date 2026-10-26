@@ -79,7 +79,7 @@ fn segmented_xml_and_css_share_presets_and_configuration_with_real_item_content(
                 );
                 assert_eq!(
                     control.segments()[0].icon.as_ref(),
-                    Some(&cell_icons::builtin::actions::SAVE)
+                    Some(&cell_icons::IconRef::from_static("cell/actions/save"))
                 );
                 assert!(!control.segments()[1].enabled);
                 assert_eq!(

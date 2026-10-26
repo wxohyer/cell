@@ -1,5 +1,7 @@
 # ColorPicker：颜色、渐变与编辑会话
 
+需显式启用 `eui/color-picker` 或 `eui/all-widgets`，默认不编译；见[控件按需编译](widget-features.md)。
+
 ## 核心职责与入口
 
 | 项目 | 说明 |

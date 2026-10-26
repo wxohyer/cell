@@ -13,7 +13,7 @@ cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 math = { path = "../../math" }

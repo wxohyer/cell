@@ -6,7 +6,7 @@ description = "Common presentation contracts for Cell editor frontends"
 
 [dependencies]
 cell_id = { workspace = true }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 math = { path = "../../math" }
 input = { path = "../../input" }
 db = { path = "../../db" }

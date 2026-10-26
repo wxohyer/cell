@@ -9,6 +9,7 @@ struct AnimatedCapture {
     cancelled: Rc<Cell<usize>>,
 }
 
+#[cfg(feature = "retainer")]
 #[test]
 fn collapsed_view_retainer_repaints_changed_content_after_visible_sibling_frames() {
     let before = Color32::from_rgb(231, 17, 19);

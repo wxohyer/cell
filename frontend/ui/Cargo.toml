@@ -5,17 +5,17 @@ edition = "2024"
 description = "UI editor presentation registration"
 
 [dependencies]
-cell_player = { workspace = true, features = ["ui"] }
+cell_player = { workspace = true, features = ["ui", "all-widgets"] }
 editor_ui_shared = { path = "../shared" }
 cell_id = { workspace = true, features = ["system-generator"] }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { workspace = true }
 math = { path = "../../math" }
-ui_editor = { path = "../../editor/ui" }
+ui_editor = { path = "../../editor/ui", features = ["all-widgets"] }
 
 [dev-dependencies]
 blueprint_definition = { workspace = true }

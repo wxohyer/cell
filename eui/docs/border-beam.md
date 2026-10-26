@@ -1,5 +1,7 @@
 # BorderBeam 边框流光
 
+需显式启用 `eui/border-beam` 或 `eui/all-widgets`，默认不编译；跨层构建见[按需编译](widget-features.md)。
+
 `BorderBeam` 为一个内容子树增加沿边缘移动的高亮。它是基础装饰容器，
 没有进度值、选中值或业务事件，不替代焦点环、错误边框及原有内容控件。
 源码在 [border_beam.rs](../src/widgets/border_beam.rs)，

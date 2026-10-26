@@ -1,3 +1,4 @@
+#![cfg(feature = "border-beam")]
 //! BorderBeam 纯作者与真实声明式构建的独立回归。
 use eui::*;
 
@@ -121,6 +122,7 @@ fn published_xml_example_is_valid_authoring_and_builds() {
     );
 }
 
+#[cfg(feature = "all-widgets")]
 #[test]
 fn builtin_registry_count_matches_published_catalog() {
     let registry = WidgetFactoryRegistry::new();

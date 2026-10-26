@@ -10,7 +10,7 @@ cell_graphics = { workspace = true }
 anyhow = { workspace = true }
 cell_console = { workspace = true }
 cell_core = { workspace = true }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["inspector"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 input = { path = "../../input", default-features = false }

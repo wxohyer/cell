@@ -81,6 +81,14 @@ quarantine，不能通过重新创建 Run 重置隔离。原内置算法、公�
 `ui` feature 提供唯一的 UI 驱动与场景物化，依赖 `cell_ui`、`cell_ui_eui`、EUI 和 math，
 不依赖 UI 编辑器、Project 或 Frontend。
 
+`ui` 默认只编译基础控件。`border-beam`、`color-picker`、`date-picker`、`time-picker`、
+`math-formula`、`inspector`、`floating-window`、`retainer` 为独立可选 feature，
+按需转发到共享 EUI 与 `cell_ui_eui`；`all-widgets` 聚合全部八项。
+例如 `--features ui,math-formula` 只增加公式控件，不连带启用日期、颜色等选择器。
+缺失控件在 UI 准备阶段明确拒绝，不创建占位 Widget 或运行到一半再补加载。
+Editor 显式启用完整控件集，独立运行器由应用选择，规则见
+[EUI 条件编译合同](../eui/docs/widget-features.md)。
+
 `ui::PreparedUiDocument<R>::from_runtime_data` 接收中立运行树，验证树、EUI 语义和公开 Slot，
 生成稳定节点/来源/布局及资源挂载分区。资源引用 `R` 由宿主选择，并由其加载器核验完整来源。
 `RuntimeUiInstance<R>` 保留原有独立模型、输入 lease、IME、剪贴板、自动化、隐藏/焦点退休、

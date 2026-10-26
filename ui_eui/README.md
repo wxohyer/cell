@@ -26,6 +26,13 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
 编辑器对原 Slot 适配入口保留重导出；运行器直接依赖本包，EUI 基础库没有反向依赖 UI 领域。
 制作/发布工具可依赖本适配器而无需链接 Player 或作者 Frontend。
 
+默认不启用可选复杂控件。本包以同名 feature 转发 `border-beam`、`color-picker`、
+`date-picker`、`time-picker`、`math-formula`、`inspector`、`floating-window`、`retainer`，
+`all-widgets` 聚合全部八项；未启用的标签不在正式注册表、作者目录或运行构建能力中。
+`UiTree` 校验会指出所需 feature，不将缺失控件降级为空内容。
+能力来自本次二进制实际编译集合，不由项目文件自行注册或开启；完整规则见
+[EUI 条件编译合同](../eui/docs/widget-features.md)。
+
 `plot`是窄的运行投影端口：从声明纯解析配置、按物理绘图区归一化范围，收取ViewChanged
 输入意图，并投影已接受的视图、分段曲线、状态、通用标记与有界轨迹。它不拥有运行变量、
 版本、时钟、任务、函数资格或求值器；这些由外部消费者持有。

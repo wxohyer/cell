@@ -178,6 +178,7 @@ fn render_refresh_keeps_private_empty_preedit_receipt_until_text_commit() {
     assert!(driver.get_text(node).unwrap().contains("中文"));
 }
 
+#[cfg(feature = "math-formula")]
 #[test]
 fn formula_runtime_write_validates_before_mutating_model_widget_or_retained_accounting() {
     let (mut ui, node) = instance("MathFormula");
@@ -357,6 +358,7 @@ fn invalid_typed_ranges_cannot_change_runtime_model_or_widget() {
     }
 }
 
+#[cfg(feature = "color-picker")]
 #[test]
 fn color_picker_css_runtime_roundtrip_clear_and_invalid_write_are_atomic() {
     let (mut ui, node) = instance_with_attributes(
@@ -399,6 +401,7 @@ fn color_picker_css_runtime_roundtrip_clear_and_invalid_write_are_atomic() {
     assert!(ui.arrange(Vec2::new(640., 400.)).unwrap().events.is_empty());
 }
 
+#[cfg(feature = "color-picker")]
 #[test]
 fn color_picker_disabled_alpha_runtime_normalizes_model_and_widget_together() {
     let (mut ui, node) = instance_with_attributes(
@@ -434,6 +437,7 @@ fn color_picker_disabled_alpha_runtime_normalizes_model_and_widget_together() {
     );
 }
 
+#[cfg(feature = "color-picker")]
 #[test]
 fn color_picker_runtime_budget_failure_preserves_model_widget_and_accounting() {
     let (mut ui, node) = instance_with_attributes(

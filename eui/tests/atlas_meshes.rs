@@ -150,6 +150,7 @@ fn portal_growth_rebases_already_rendered_base_and_export() {
     }
 }
 
+#[cfg(feature = "retainer")]
 #[test]
 fn two_scenes_and_retainer_rebase_growth_and_repaint_after_reset() {
     let font = FontAtlas::default_shared();

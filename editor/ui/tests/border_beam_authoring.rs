@@ -1,3 +1,4 @@
+#![cfg(feature = "border-beam")]
 //! 流光装饰沿现有属性发现、作者 Command 和 codec 路径接受修改；不替代磁盘会话验收。
 
 use eui::{WidgetChildPolicy, WidgetFactoryRegistry};

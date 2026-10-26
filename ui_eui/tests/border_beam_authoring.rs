@@ -1,3 +1,4 @@
+#![cfg(feature = "border-beam")]
 //! 流光装饰通过正式中立 UI 树接入；测试不创建另一套作者或布局数据。
 
 use cell_ui::{ChildLink, LayoutBudget, StoredSlot, UiLayoutNode};

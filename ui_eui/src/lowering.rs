@@ -52,9 +52,19 @@ impl<R: Clone> UiTree<'_, R> {
             } else {
                 &node.tag
             };
-            let descriptor = registry
-                .descriptor(render_tag)
-                .ok_or_else(|| error("node.tag", format!("unknown widget {}", node.tag)))?;
+            let descriptor = registry.descriptor(render_tag).ok_or_else(|| {
+                if let Some(feature) = WidgetFactoryRegistry::unavailable_feature(render_tag) {
+                    error(
+                        "node.tag",
+                        format!(
+                            "{} is not compiled; enable the {feature} Cargo feature",
+                            node.tag
+                        ),
+                    )
+                } else {
+                    error("node.tag", format!("unknown widget {}", node.tag))
+                }
+            })?;
             let layout = registry
                 .layout_descriptor(render_tag)
                 .ok_or_else(|| error("node.tag", "missing layout descriptor"))?;
@@ -616,7 +626,7 @@ mod text_input_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "time-picker"))]
 mod time_picker_tests {
     use super::*;
     fn validate(attributes: &[(&str, &str)], stylesheet: &str) -> Result<(), LayoutError> {

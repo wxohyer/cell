@@ -13,6 +13,20 @@ git diff --check
 环境脚本只读取本机状态，校验每个受跟踪 LFS 资源的大小和 SHA-256，并检查锁定 workspace。
 GPU 和真实浏览器可用性仍需单独运行证明。缺失资源时先检查本地 LFS 缓存，再执行必要的 checkout。
 
+EUI [控件按需编译](../../eui/docs/widget-features.md)须独立运行最小与全量门，
+每项可选功能分别检查 Native / wasm；不能在同一 workspace invocation 里借 Editor 的
+`all-widgets` 掩盖最小构建。至少执行：
+
+```bash
+cargo test --locked -p eui --no-default-features
+cargo test --locked -p eui --features all-widgets
+cargo check --locked -p cell
+cargo check --locked -p cell --target wasm32-unknown-unknown
+```
+
+还须逐项执行八个 feature 的 `eui` 检查与共享注册表回归；完整矩阵和已知限制见
+[按需编译验收](../../eui/docs/widget-features-acceptance.md)。
+
 | 工作包 | 回归入口 | 运行验收 |
 | --- | --- | --- |
 | S1 | `cargo test --locked -p cell_storage` | 临时 Desktop 目录同路径移动保留原字节；Memory 同一契约 |

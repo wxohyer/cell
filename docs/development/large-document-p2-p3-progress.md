@@ -117,6 +117,33 @@ MemoryStorage的persist/load验证stored确认与共享摘要，浏览器运行�
 未改checker或registry。下一片A2组合StateRoot/WalFrame与完整作业费用，B才启用原worker
 延后投影及Save N/tail M映射。P4/P5仅验证准备，Preview继续暂停。
 
+## P3-R1b-2A2 普通事件投影承诺与原job划拨
+
+从A1提交`2815cdad`继续，新增普通`save=None`事件承诺合成器。四Index与StateRoot/
+WalFrame逐轴给refs、logical、codec bytes/native items/lexical items/depth/string边界，
+连原quota slice和metadata copy合成projection allowance，再同原Control publication
+floor一次原子取额。任一轴不足或溢出不部分扣款，子额度消费/丢弃不复活父预算。
+原Control公式只保一份，原10个受保护方法、encode语义、wire/registry/hardcaps保持。
+
+独立审查修正并复核facts反查最坏work、额外登记Vec复制、Blob/Audit formatter scratch、
+refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆盖facts、四root与
+输出/当前临时clone和Vec→Arc重叠，排除外部history/cache/quota根的整体生命周期，
+不称完整Session/RSS峰值。新type不提供作品/身份或领域有效性证明。
+
+唯一QA实际通过新增7例Native与真实fresh Chrome/Wasm同组7例；原Index8 Native、
+原allowance2 Native、默认/feature Native及wasm检查，Native/真实Chrome的public pair
+和32edit一次publicflush，fmt均通过。106Rust/9config/36tools在本运行窗前后全匹配。
+原pending10按未改来源guard复用上片证据，未重复运行；无1000/OS GUI/新视觉或实际
+峰值测量。跨端同组不重复计独立逻辑用例。
+
+证据在任务`p3-r1b2a2/`的`core-source-candidate.json`、`core-proof.md`、
+`source-review/a2-source-review-receipt.json`、`qa/run-r1/qa-result.json`及最终静态/
+文档/提交收据。codec新增私有helper边和声明已精确同步静态清单，工具与源码分轴绑定；正式134families/
+118headers、portable31组、最终文档/依赖/差异检查通过。
+本片未接接受队列；B仍须同immutable facts/roots/shape绑定、多事件固定前缀组合、
+具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
+P4/P5仍仅验证准备，Preview继续暂停。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与

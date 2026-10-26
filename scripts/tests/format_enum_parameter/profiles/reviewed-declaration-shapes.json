@@ -379,13 +379,24 @@
         "{",
         "Budget",
         ",",
+        "BudgetAllowance",
+        ",",
+        "JsonShapeBounds",
+        ",",
+        "LockedProjectionBudgets",
+        ",",
         "ObjectBatch",
+        ",",
+        "RegularEventProjectionCommitment",
+        ",",
+        "RegularWalShape",
         ",",
         "VisitPhase",
         ",",
         "decode",
         ",",
         "encode",
+        ",",
         "}",
         ";"
       ],
@@ -3722,6 +3733,135 @@
       "attributes": []
     },
     {
+      "kind": "mod",
+      "head": [
+        "mod",
+        "projection_commitment",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
+        "projection_commitment",
+        ":",
+        ":",
+        "{",
+        "JsonShapeBounds",
+        ",",
+        "LockedProjectionBudgets",
+        ",",
+        "RegularEventProjectionCommitment",
+        ",",
+        "RegularWalShape",
+        ",",
+        "}",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "struct",
+      "head": [
+        "struct",
+        "BudgetAllowance"
+      ],
+      "attributes": [
+        "#",
+        "[",
+        "derive",
+        "(",
+        "Clone",
+        ",",
+        "Copy",
+        ",",
+        "Debug",
+        ",",
+        "Default",
+        ",",
+        "Eq",
+        ",",
+        "PartialEq",
+        ")",
+        "]"
+      ],
+      "body": [
+        "pub",
+        "(",
+        "crate",
+        ")",
+        "visits",
+        ":",
+        "u64",
+        ",",
+        "pub",
+        "(",
+        "crate",
+        ")",
+        "logical_io",
+        ":",
+        "u64",
+        ",",
+        "pub",
+        "(",
+        "crate",
+        ")",
+        "work",
+        ":",
+        "u64",
+        ",",
+        "pub",
+        "(",
+        "crate",
+        ")",
+        "stage",
+        ":",
+        "u64",
+        ",",
+        "pub",
+        "(",
+        "crate",
+        ")",
+        "resident",
+        ":",
+        "u64",
+        ","
+      ]
+    },
+    {
+      "kind": "impl",
+      "head": [
+        "impl",
+        "BudgetAllowance"
+      ],
+      "attributes": [],
+      "members": [
+        {
+          "kind": "fn",
+          "head": [
+            "fn",
+            "checked_add",
+            "(",
+            "self",
+            ",",
+            "other",
+            ":",
+            "Self",
+            ")",
+            "-",
+            ">",
+            "Result",
+            "<",
+            "Self",
+            ">"
+          ],
+          "attributes": []
+        }
+      ]
+    },
+    {
       "kind": "enum",
       "head": [
         "enum",
@@ -3882,6 +4022,38 @@
       ],
       "attributes": [],
       "members": [
+        {
+          "kind": "fn",
+          "head": [
+            "fn",
+            "take_pair",
+            "(",
+            "&",
+            "mut",
+            "self",
+            ",",
+            "first",
+            ":",
+            "BudgetAllowance",
+            ",",
+            "second",
+            ":",
+            "BudgetAllowance",
+            ",",
+            ")",
+            "-",
+            ">",
+            "Result",
+            "<",
+            "(",
+            "Self",
+            ",",
+            "Self",
+            ")",
+            ">"
+          ],
+          "attributes": []
+        },
         {
           "kind": "fn",
           "head": [

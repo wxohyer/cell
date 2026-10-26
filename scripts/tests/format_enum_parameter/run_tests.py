@@ -24,6 +24,7 @@ MODULES = (
     'test_r15_profile.py',
     'test_r1a_profile.py',
     'test_live_source_binding.py',
+    'test_projection_commitment_binding.py',
 )
 PROFILES = (
     'reviewed-token-shapes.json',

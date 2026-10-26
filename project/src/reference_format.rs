@@ -37,7 +37,10 @@ pub(crate) use save_replay::{
 };
 mod schema;
 
-pub(crate) use codec::{Budget, ObjectBatch, VisitPhase, decode, encode};
+pub(crate) use codec::{
+    Budget, BudgetAllowance, JsonShapeBounds, LockedProjectionBudgets, ObjectBatch,
+    RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode,
+};
 pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};
 pub(crate) use index::Index;

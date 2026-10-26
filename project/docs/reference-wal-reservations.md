@@ -88,6 +88,28 @@ usable-size或RSS。stored只减少后续编码，保守祖先摘要在后续ACK
 闭合shape、codec多遍成本、结果/历史及整个Session驻留另有边界；后续完整兑现后才能
 启用原worker延后投影，不能用Index一项上界宣称整事件预算已证明。
 
+## R1b-2A2：普通事件投影承诺与原作业划拨
+
+普通`save=None`事件使用借用facts、四个不可变Index及明确Wal形状计算承诺。计数器
+只表示封闭JSON形状，不Serialize、hash或发布占位对象。typed refs逐角色/长度计逻辑字节，
+不因共享owning buffer免除引用费用；含新StateRoot/WalFrame后仍受513 refs与原64MiB限制。
+SaveCompletion不属于该输入，不能把固定形状证明推广到保存完成或任意Serializer。
+
+Index沿A1上界，当前封闭DTO逐项满足native字符串、native item及lexical item不超过JSON
+字节，故真实put收费`S+N+4B+T`可由`7B`覆盖。StateRoot/普通WalFrame另逐字段计算bytes、
+两种items、depth和单字符串上界；最大帧不能只用bytes代替100000 items门。codec stage、
+原quota slice与facts metadata merge分别计费，测量本身在扫描前使用原预算收费。
+
+驻留承诺按原类型/容量政策覆盖facts和四个强root、future output maps/Vec/Weak/refs slice、
+累积Arc payload、当前Vec→Arc重叠、IndexNode临时clone及固定ID formatter scratch。
+它不包含外部history/cache/已有QuotaSet根的全部生命周期驻留，不是整个Session、allocator
+usable-size或实际RSS/峰值测量。B接入具体carrier时仍需计其持有和原根交接，不能由本片越过。
+
+publication费用公式由原ControlReservation单份提供。投影与发布额度先checked合并，再
+从同一个原job一次take_allowance，随后内部切分；不足/溢出不部分扣原预算，消费或丢弃
+子额度不复活父额度。未知发布仍遵守原plan/job，不创建fresh Cold或退款重试路径。
+该合成器尚未接入接受队列；B必须连同固定事实、前缀映射、Save N与tail M一起启用。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

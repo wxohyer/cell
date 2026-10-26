@@ -100,6 +100,13 @@ A1只证明Index维度，不开放未投影接受、不增加预算。后续A2�
 Save N准备投影和tail M真实帧链；这些必须一起通过，不能先承诺接受再因编码超限丢修改。
 每片按其有限合同独立验证和提交，UI与Preview范围不扩展。
 
+A1实际提交为`2815cdad`。A2直接实现普通事件投影承诺合成器：四Index和StateRoot/Frame
+闭合费用、原quota slice、受控输出驻留政策，以及同原job投影/publication一次原子锁额。
+原Control floor只保一份公式；SaveCompletion、外部history/cache/QuotaSet整体驻留、完整
+Session峰值不由这项政策证明。代码先作为可调用内核独立测试/真实运行/提交；B接队列时
+必须补具体carrier费用和根交接，再开放先接受后投影，禁止临时绕过Save消费者。
+
+
 P3-R1/R2 的验证使用批准的有限操作集合先封闭核心，不据此宣称 P3-R4 通用能力完成。
 若两owner/无依赖等首片限制仍在，只能标记 P3-core 受限候选，不能关闭 P3-R4、
 宣称 normal-project 完成或默认启用。

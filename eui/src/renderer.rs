@@ -716,6 +716,31 @@ impl<'a> Renderer<'a> {
             .add_polyline_aa_with_clip(points, stroke, feather, clip);
     }
 
+    /// 绘制逐点颜色的连续 AA 路径，颜色在相邻采样点之间插值。
+    ///
+    /// 连接处共享线芯与羽化顶点，羽化宽度为一个物理像素；开放路径两端可独立选择
+    /// 圆端帽，闭合路径忽略端帽。最多接收 2048 点，非法或退化输入整条拒绝。
+    pub fn draw_colored_polyline_aa(
+        &mut self,
+        points: &[(Vec2, Color32)],
+        width: f32,
+        closed: bool,
+        round_start: bool,
+        round_end: bool,
+    ) {
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let clip = self.current_clip();
+        self.builder.add_colored_polyline_aa_with_clip(
+            points,
+            width,
+            feather,
+            closed,
+            round_start,
+            round_end,
+            clip,
+        );
+    }
+
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
     pub fn draw_rounded_rect_with_shadow(
         &mut self,
@@ -1425,6 +1450,20 @@ impl<'a> Renderer<'a> {
 
     /// 按有界色标绘制圆角线性渐变；输入校验失败时不追加几何。
     pub fn draw_color_picker_gradient_rounded(
+        &mut self,
+        rect: Rect,
+        stops: &[(f32, Color32)],
+        angle: f32,
+        radius: f32,
+    ) {
+        self.draw_linear_gradient_rounded(rect, stops, angle, radius);
+    }
+
+    /// 按已排序色标绘制通用圆角线性渐变，复用颜色面板的既有几何与颜色插值。
+    ///
+    /// CSS 角度 90 度表示从左到右，最多 16 个色标；非法输入整体拒绝。
+    /// 圆角沿用现有轮廓采样渐变，未新增解析 AA；裁剪与颜色面板绘制保持兼容。
+    pub fn draw_linear_gradient_rounded(
         &mut self,
         rect: Rect,
         stops: &[(f32, Color32)],

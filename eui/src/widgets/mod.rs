@@ -129,7 +129,12 @@ pub use overlay::{
 };
 pub use popconfirm::{Popconfirm, PopconfirmStyle};
 pub use popover::{Popover, PopoverStyle};
-pub use progress_bar::{ProgressBar, ProgressBarStyle};
+pub use progress_bar::{
+    PROGRESS_MAX_COLORS, PROGRESS_MAX_GRADIENT_STOPS, PROGRESS_MAX_STEPS, PROGRESS_MAX_TEXT_BYTES,
+    ProgressBar, ProgressBarStyle, ProgressConfig, ProgressConfigError, ProgressGapPlacement,
+    ProgressGradientStop, ProgressInfoAlign, ProgressInfoPlacement, ProgressKind, ProgressLinecap,
+    ProgressPercentPosition, ProgressSize, ProgressStatus, ProgressSteps, ProgressStroke,
+};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
 pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};

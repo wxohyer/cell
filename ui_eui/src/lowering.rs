@@ -386,7 +386,7 @@ pub fn layout_bypass(key: &str) -> bool {
         )
 }
 fn control_size_field(tag: &str, key: &str) -> bool {
-    matches!(tag, "TextInput" | "TimePicker" | "Switch") && key == "size"
+    matches!(tag, "TextInput" | "TimePicker" | "Switch" | "ProgressBar") && key == "size"
 }
 
 #[cfg(test)]

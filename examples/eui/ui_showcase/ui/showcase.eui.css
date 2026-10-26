@@ -177,3 +177,11 @@ Label { font-family: system-ui, sans-serif; }
 
 .time-picker-demo { width: 228; }
 .time-picker-demo-compact { width: 170; }
+
+/* Progress demo changes layout only; geometry, colors and motion belong to ProgressBar. */
+.progress-demo-row { padding: 2 0; spacing: 16 12; }
+.progress-demo-line-sample { width: 310; padding: 0; spacing: 10; background: #00000000; border-color: none; }
+.progress-demo-round-sample { width: 132; padding: 0; spacing: 10; background: #00000000; border-color: none; }
+.progress-demo-line { width: 300; }
+.progress-demo-text-line { width: 200; height: 32; }
+.progress-demo-slider { width: 400; }

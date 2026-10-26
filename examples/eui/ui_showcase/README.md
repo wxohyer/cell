@@ -31,6 +31,32 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
+## Progress
+
+`UI_SHOWCASE_PAGE=progress cargo run --locked -p ui_showcase` 直接打开 `Feedback & Overlay`。
+也可搜索 `Progress`、`进度`、`Circle` 或 `Dashboard`。页首三张卡使用正式声明式 `ProgressBar`，
+集中展示线形、圆环、仪表盘，自动／普通／成功／异常状态、默认／小号／自定义尺寸、
+内外百分比与起中末对齐、隐藏文字、自定义文字、分段／多色、线性渐变、成功分段、
+三种端点及四个缺口方向。主题颜色与几何均由正式组件提供。
+尺寸卡的 `progress-demo-tiny-circle`／`progress-demo-tiny-dashboard` 使用精确 20 × 20 px 容器，
+可真实悬停查看组件自己的 60% Tooltip。
+
+`progress-demo-slider` 和“− 10% / + 10% / 归零 / 完成 100% / 重置 62%”按钮共同驱动
+`progress.value`，同一个线形、圆环、仪表盘与百分比读数实时同步。读数分别记录 Slider Change、
+按钮赋值及进度控件自身事件，后者应保持零。Progress 不进入 Tab 顺序，点击进度本体不会改变值；
+宿主按钮使用正式焦点保留策略。此演示只管理应用视图状态，不写入项目作品。
+
+圆环分段数和间距可通过真实 InputNumber 修改（例如 5 → 7 段、8 → 16 px），保持同一圆环实例。
+第三张卡首个 Dashboard 的缺口角度由 InputNumber 在 0–295° 内调整，方向由正式 Select 切换
+Top／Bottom／Start／End；旁边三个小样供对照。配置修改经同一 Progress 的 `set_config`，
+跨主题保留；另有主进度 30%／成功进度 100% 的独立成功段示例。
+
+第三张卡可真实开启／关闭活动高光、切换全局“减少动态效果”；初始高光关闭。
+显式 Active 在 100% 仍保持高光，关闭后停止持续动画；减少动态效果使用共享主题偏好。
+百分比、状态、事件计数和减少动态偏好在主题、密度与窗口尺寸变化后保留。
+接口、语法和兼容范围见 [Progress 合同](../../../eui/docs/progress.md)。
+编译、测试、Native/Web 实际交互与视觉效果分别验收，本页入口不代表这些门禁已经通过。
+
 ## Button
 
 `General` 页通过正式声明式 Button 展示 primary / default / dashed / text / link、危险按钮、

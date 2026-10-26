@@ -51,6 +51,7 @@ mod bindings;
 mod builtins;
 mod frame_style;
 mod layout_slots;
+mod progress;
 mod slot_style_bindings;
 use slot_style_bindings::{PreparedThemeStyles, SlotStyleBinding};
 
@@ -76,6 +77,7 @@ fn override_widget_attribute(
 ) -> Result<(), DeclarativeError> {
     if (tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label"))
         || (matches!(tag, "SegmentedControl" | "Splitter") && name == "semantics-label")
+        || (tag == "ProgressBar" && name == "info-text")
     {
         style.override_literal_attribute(name, value);
         Ok(())

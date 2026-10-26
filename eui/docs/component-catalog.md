@@ -40,7 +40,7 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 图集图片；fit、填充、平铺和九宫格 | [Image](../src/widgets/image.rs) | `Image`；— | [架构](architecture.md) |
 | 显示宿主 GPU 图像；不持有纹理、不处理相机输入 | [ExternalImage](../src/widgets/external_image.rs) | Rust-only；临时 ExternalImageId 不存入文档 | [资源边界](architecture.md#外部图像与宿主资源) |
 | 水平／垂直分隔线 | [Divider](../src/widgets/divider.rs) | `Divider`；— | [主题](theme.md) |
-| 范围内进度显示 | [ProgressBar](../src/widgets/progress_bar.rs) | `ProgressBar`；Value | [公共契约](component-contract.md) |
+| 范围内进度显示 | [ProgressBar](../src/widgets/progress_bar.rs) | `ProgressBar`；Value 单向展示 | [Progress 合同](progress.md) |
 | 数字、圆点、状态徽标；可选一个内容 | [Badge](../src/widgets/badge.rs) | `Badge`；Value（count） | [Badge](components.md#badge) |
 | 包裹单个内容的缎带装饰 | [BadgeRibbon](../src/widgets/badge.rs) | `BadgeRibbon`；— | [Badge](components.md#badge) |
 

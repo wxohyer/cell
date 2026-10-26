@@ -502,6 +502,9 @@ impl WidgetFactoryRegistry {
             if element.tag == "Splitter" {
                 builtins::validate_splitter_properties(element)?;
             }
+            if element.tag == "ProgressBar" {
+                self.validate_author_style(element, &ResolvedStyle::default())?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
@@ -518,7 +521,7 @@ impl WidgetFactoryRegistry {
     ) -> Result<(), DeclarativeError> {
         if matches!(
             element.tag.as_str(),
-            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter"
+            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter" | "ProgressBar"
         ) {
             // 与构建器保持相同的 XML 覆盖 CSS 优先级和令牌解析规则。
             let theme = Theme::default();
@@ -532,7 +535,9 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "Splitter" {
+            if element.tag == "ProgressBar" {
+                progress::validate(&element, &resolved)?;
+            } else if element.tag == "Splitter" {
                 styles::validate_splitter_style(&element, &resolved)?;
             } else if element.tag == "SegmentedControl" {
                 styles::validate_segmented_style(&element, &resolved)?;
@@ -1109,7 +1114,32 @@ impl WidgetFactoryRegistry {
             Some(Value),
             Some(progress_bar_binding()),
             build_progress_bar,
-            &["value", "min", "max", "bind"],
+            &[
+                "value",
+                "min",
+                "max",
+                "bind",
+                "type",
+                "status",
+                "size",
+                "show-info",
+                "info-text",
+                "success-percent",
+                "success-color",
+                "stroke-color",
+                "stroke-colors",
+                "stroke-gradient",
+                "stroke-width",
+                "stroke-linecap",
+                "info-placement",
+                "info-align",
+                "steps",
+                "step-gap",
+                "gap-degree",
+                "gap-placement",
+                "gap-position",
+                "animate",
+            ],
             &[],
             NoChildren
         );
@@ -1595,6 +1625,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "ColorPicker"
         | "Checkbox"
         | "SegmentedControl"
+        | "ProgressBar"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
@@ -1795,6 +1826,7 @@ fn builtin_descriptor(
                 | "Slider"
                 | "ColorPicker"
                 | "Splitter"
+                | "ProgressBar"
         ) {
             styles::supported_fields(tag)
         } else {

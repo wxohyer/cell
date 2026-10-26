@@ -60,8 +60,8 @@
                 <Button class="nav-button" text="General · 7" on-click="nav-general"/>
                 <Button class="nav-button" text="Navigation · 6" on-click="nav-navigation"/>
                 <Button class="nav-button" text="Data Entry · 11" on-click="nav-data-entry"/>
-                <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
-                <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
+                <Button class="nav-button" text="Data Display · 6" on-click="nav-data-display"/>
+                <Button class="nav-button" text="Feedback &amp; Overlay · 6" on-click="nav-feedback"/>
                 <Button class="nav-button" text="Layout &amp; Container · 14" on-click="nav-layout"/>
                 <Button class="nav-button" text="Slot · 自适应布局" on-click="nav-slot-layout"/>
               </VBox>
@@ -153,7 +153,7 @@
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Tabs · Breadcrumb</Label><Label class="accent-caption">6 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">11 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
-              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover · Drawer</Label><Label class="danger-pill">5 OVERLAYS</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Progress · Message · Modal · Drawer</Label><Label class="danger-pill">6 FEEDBACK</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">14 LAYOUTS</Label></VBox></Frame>
               <Frame class="category-card composite-card"><VBox class="category-content"><Label class="card-title">eui_components</Label><Label class="muted">应用级组合控件，保持 eui → components → app</Label><HBox class="chip-row"><Label class="value-chip">≡ LogView</Label><Label class="value-chip">⌁ StatOverlay</Label><Label class="value-chip">▦ WorkspaceShell</Label></HBox></VBox></Frame>
             </UniformGridPanel>
@@ -463,13 +463,64 @@
           </VBox></Panel></Tab>
 
           <Tab title="Data Display"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">DATA DISPLAY · 7 COMPONENTS</Label><Label class="hero-title small-title">数据展示</Label>
+            <Label class="eyebrow">DATA DISPLAY · 6 COMPONENTS</Label><Label class="hero-title small-title">数据展示</Label>
               <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Badge / ListView / TreeView</Label><HBox class="demo-row"><Badge count="42"><Button class="demo-button" text="Updates"/></Badge><Badge count="100" overflow-count="99"><Button class="demo-button" text="Overflow"/></Badge><Badge status="success" text="Ready"/><Badge status="warning" text="Review"/></HBox><GridPanel class="data-grid"><TreeView class="demo-tree" row="0" column="0"><TreeNode label="eui" expanded="true"><TreeNode label="widgets"/><TreeNode label="layout"/></TreeNode><TreeNode label="eui_components"/></TreeView><ListView class="demo-list" row="0" column="1" selected="inspector"><ListItem key="badge" label="Badge" secondary="display"/><ListItem key="tree" label="TreeView" secondary="display"/><ListItem key="inspector" label="Inspector" secondary="data"/></ListView><Inspector id="showcase-inspector" class="demo-inspector" row="0" column="2" title="Inspector" subtitle="当前组件" empty-message="选择组件查看属性" show-advanced="true"><InspectorCategory key="identity" label="标识"><InspectorProperty key="component.name" label="名称" type="text" value="PrimaryButton" default="Button" favorite="true" description="设计器中的友好名称"/><InspectorProperty key="component.enabled" label="启用" type="boolean" value="true" default="true"/></InspectorCategory><InspectorCategory key="layout" label="布局"><InspectorProperty key="layout.position" label="位置" type="vector2" value="24 48" default="0 0"/><InspectorProperty key="layout.mode" label="模式" type="choice" value="0" options="自动,固定,填充" advanced="true"/></InspectorCategory></Inspector></GridPanel><Collapse class="demo-collapse" active-keys="states"><CollapseItem key="states" label="Component states" extra="6 states"><VBox class="collapse-body"><Label class="value">default · hover · pressed · focus · disabled · error</Label></VBox></CollapseItem><CollapseItem key="api" label="API coverage"><VBox class="collapse-body"><Label class="value">Declarative / Rust API / Events</Label></VBox></CollapseItem></Collapse></VBox></Frame>
             <DataDisplayNative/>
           </VBox></Panel></Tab>
 
           <Tab title="Feedback"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 5 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Message、Modal、Popover、Popconfirm、Drawer 的浮层必须位于场景级绘制顺序。</Label>
+            <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 6 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Progress 展示完成状态；Message、Modal、Popover、Popconfirm、Drawer 提供场景级浮层反馈。</Label>
+            <Frame id="progress-demo-card" class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="page-title">Progress · 完成进度</Label><Label class="value-chip">Line / Circle / Dashboard</Label></HBox>
+              <Label class="muted">拖动滑块或点击按钮更新同一完成比例。进度展示不进入 Tab 顺序，也不产生修改事件。</Label>
+              <WrapBox class="progress-demo-row">
+                <VBox class="progress-demo-line-sample"><Label class="value">Line · 自动完成状态</Label><ProgressBar id="progress-demo-line" class="progress-demo-line" bind="progress.value" min="0" max="100"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">Circle</Label><ProgressBar id="progress-demo-circle" type="circle" bind="progress.value"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">Dashboard</Label><ProgressBar id="progress-demo-dashboard" type="dashboard" bind="progress.value"/></VBox>
+              </WrapBox>
+              <WrapBox class="progress-demo-row"><Slider id="progress-demo-slider" class="progress-demo-slider" min="0" max="100" step="1" bind="progress.value" semantics-label="调整完成百分比"/><Label id="progress-demo-mirror" class="value" bind="progress.value"/></WrapBox>
+              <WrapBox class="progress-demo-row"><Button id="progress-demo-decrease" class="demo-button" text="− 10%"/><Button id="progress-demo-increase" class="demo-button" text="+ 10%"/><Button id="progress-demo-zero" class="demo-button" text="归零"/><Button id="progress-demo-complete" class="demo-button success" text="完成 100%"/><Button id="progress-demo-reset" class="demo-button" text="重置 62%"/></WrapBox>
+              <Label id="progress-demo-events" class="tiny" bind="progress.summary"/>
+              <Label class="value">Normal / Success / Exception · 状态与完成比例分别设置</Label>
+              <WrapBox class="progress-demo-row">
+                <VBox class="progress-demo-line-sample"><Label class="muted">Normal 100% · 保留数字</Label><ProgressBar id="progress-demo-normal" class="progress-demo-line" value="100" status="normal"/><Label class="muted">Success 80% · 明确成功状态</Label><ProgressBar id="progress-demo-success" class="progress-demo-line" value="80" status="success"/><Label class="muted">Exception 50% · 异常</Label><ProgressBar id="progress-demo-exception" class="progress-demo-line" value="50" status="exception"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="muted">Success</Label><ProgressBar id="progress-demo-circle-success" type="circle" value="100" status="success"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="muted">Exception</Label><ProgressBar id="progress-demo-circle-exception" type="circle" value="70" status="exception"/></VBox>
+              </WrapBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Progress · 尺寸、文字与分段</Label>
+              <WrapBox class="progress-demo-row">
+                <VBox class="progress-demo-line-sample"><Label class="value">Default / Small / 无文字</Label><ProgressBar id="progress-demo-default" class="progress-demo-line" value="50"/><ProgressBar id="progress-demo-small" class="progress-demo-line" size="small" value="50"/><ProgressBar id="progress-demo-hidden-info" class="progress-demo-line" value="50" show-info="false"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">Small 60px</Label><ProgressBar id="progress-demo-circle-small" type="circle" size="small" value="50"/><ProgressBar id="progress-demo-dashboard-small" type="dashboard" size="small" value="50"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">自定义 88px</Label><ProgressBar id="progress-demo-custom-size" type="circle" width="88" height="88" value="75" stroke-width="10" info-text="3 / 4"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">20px · 悬停看百分比</Label><SizeBox width="20" height="20" padding="0"><ProgressBar id="progress-demo-tiny-circle" type="circle" width="20" height="20" value="60"/></SizeBox><SizeBox width="20" height="20" padding="0"><ProgressBar id="progress-demo-tiny-dashboard" type="dashboard" width="20" height="20" value="60"/></SizeBox></VBox>
+              </WrapBox>
+              <Label class="value">Inner · Start / Center / End</Label>
+              <WrapBox class="progress-demo-row"><ProgressBar id="progress-demo-inner-start" class="progress-demo-text-line" value="60" stroke-width="22" info-placement="inner" info-align="start"/><ProgressBar id="progress-demo-inner-center" class="progress-demo-text-line" value="60" stroke-width="22" info-placement="inner" info-align="center"/><ProgressBar id="progress-demo-inner-end" class="progress-demo-text-line" value="60" stroke-width="22" info-placement="inner" info-align="end"/></WrapBox>
+              <Label class="value">Outer · Start / Center / End</Label>
+              <WrapBox class="progress-demo-row"><ProgressBar id="progress-demo-outer-start" class="progress-demo-text-line" value="60" info-placement="outer" info-align="start"/><ProgressBar id="progress-demo-outer-center" class="progress-demo-text-line" value="60" info-placement="outer" info-align="center"/><ProgressBar id="progress-demo-outer-end" class="progress-demo-text-line" value="60" info-placement="outer" info-align="end"/></WrapBox>
+              <Label class="value">Steps · 10 段 / 多色 / 可调圆环分段</Label>
+              <WrapBox class="progress-demo-row"><ProgressBar id="progress-demo-steps" class="progress-demo-line" value="60" steps="10" stroke-linecap="butt"/><ProgressBar id="progress-demo-step-colors" class="progress-demo-line" value="80" steps="5" step-gap="5" stroke-width="16" stroke-colors="#1677ff,#4096ff,#69b1ff,#95de64,#52c41a"/><ProgressBar id="progress-demo-circle-steps" type="circle" value="70" steps="5" step-gap="8" stroke-linecap="butt" stroke-width="7"/></WrapBox>
+              <WrapBox class="progress-demo-row"><Label class="value">圆环段数</Label><InputNumber id="progress-demo-steps-count" class="number-input" bind="progress.steps-count" min="1" max="256" step="1" value="5" semantics-label="圆环分段数"/><Label class="value">分段间距</Label><InputNumber id="progress-demo-steps-gap" class="number-input" bind="progress.steps-gap" min="0" max="24" step="1" value="8" semantics-label="圆环分段间距"/></WrapBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Progress · 渐变、成功分段与动态效果</Label>
+              <WrapBox class="progress-demo-row">
+                <VBox class="progress-demo-line-sample"><Label class="value">线性渐变 · 30% 成功分段</Label><ProgressBar id="progress-demo-gradient" class="progress-demo-line" value="80" stroke-gradient="90|0:#108ee9,1:#87d068"/><ProgressBar id="progress-demo-success-segment" class="progress-demo-line" value="80" success-percent="30"/><Label class="value">Butt / Square 端点</Label><ProgressBar id="progress-demo-butt" class="progress-demo-line" value="65" stroke-linecap="butt"/><ProgressBar id="progress-demo-square" class="progress-demo-line" value="65" stroke-linecap="square"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">圆环渐变</Label><ProgressBar id="progress-demo-circle-gradient" type="circle" value="80" stroke-gradient="90|0:#108ee9,0.5:#87d068,1:#ffe58f"/></VBox>
+                <VBox class="progress-demo-round-sample"><Label class="value">成功段 30%</Label><ProgressBar id="progress-demo-circle-segment" type="circle" value="80" success-percent="30"/></VBox>
+              </WrapBox>
+              <Label class="value">Dashboard · 动态缺口与 Bottom / Start / End 参考</Label>
+              <WrapBox class="progress-demo-row"><ProgressBar id="progress-demo-gap-top" type="dashboard" size="small" value="75" gap-placement="top" gap-degree="90"/><ProgressBar id="progress-demo-gap-bottom" type="dashboard" size="small" value="75" gap-placement="bottom" gap-degree="75"/><ProgressBar id="progress-demo-gap-start" type="dashboard" size="small" value="75" gap-placement="start" gap-degree="90"/><ProgressBar id="progress-demo-gap-end" type="dashboard" size="small" value="75" gap-placement="end" gap-degree="90"/></WrapBox>
+              <WrapBox class="progress-demo-row"><Label class="value">首个仪表盘缺口角度</Label><InputNumber id="progress-demo-gap-degree" class="number-input" bind="progress.gap-degree" min="0" max="295" step="5" value="90" semantics-label="仪表盘缺口角度"/><Label class="value">缺口方向</Label><Select id="progress-demo-gap-placement" width="160" bind="progress.gap-placement" value="top" semantics-label="仪表盘缺口方向"><Option value="top" label="Top · 上"/><Option value="bottom" label="Bottom · 下"/><Option value="start" label="Start · 左"/><Option value="end" label="End · 右"/></Select></WrapBox>
+              <Label class="value">成功进度可超过主进度 · P 30% / Success 100%</Label><ProgressBar id="progress-demo-success-over-primary" class="progress-demo-line" value="30" success-percent="100"/>
+              <Label class="value">Active · 任务进行中</Label>
+              <ProgressBar id="progress-demo-motion" class="progress-demo-line" bind="progress.value" status="normal"/>
+              <WrapBox class="progress-demo-row"><Button id="progress-demo-active-toggle" class="demo-button" text="开启 / 关闭活动高光"/><Button id="progress-demo-motion-toggle" class="demo-button" text="开启 / 关闭减少动态效果"/></WrapBox>
+              <Label id="progress-demo-motion-state" class="value" bind="progress.motion"/>
+              <Label class="tiny">活动高光用于连续线形进度，显式 Active 在 100% 仍保持高光；关闭高光后停止持续动画。减少动态效果使用全局主题偏好，保留当前百分比。</Label>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Message · Declarative host</Label><HBox class="demo-row"><Button class="demo-button info" text="Info" on-click="message-info"/><Button class="demo-button success" text="Success" on-click="message-success"/><Button class="demo-button warning" text="Warning" on-click="message-warning"/><Button class="demo-button danger" text="Error" on-click="message-error"/></HBox></VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <HBox class="section-row"><Label class="page-title">Interactive overlay stage</Label><Label class="value-chip">Scene managed</Label></HBox>

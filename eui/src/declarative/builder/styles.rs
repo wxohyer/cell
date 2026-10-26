@@ -453,13 +453,16 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 .with_state((prepared, owned, declared)))
             },
         )),
-        "ProgressBar" => Some(WidgetStyleAdapter::typed_with_setter(
-            ProgressBar::style,
-            ProgressBar::set_declarative_style,
-            |_, theme| crate::ProgressBarStyle::from_theme(theme),
-            |style, target| apply_progress_bar_style(&element("ProgressBar"), style, target),
-            ProgressBar::declarative_style_owned,
-        )),
+        "ProgressBar" => Some(
+            WidgetStyleAdapter::typed_with_setter(
+                ProgressBar::style,
+                ProgressBar::set_declarative_style,
+                |_, theme| crate::ProgressBarStyle::from_theme(theme),
+                |style, target| apply_progress_bar_style(&element("ProgressBar"), style, target),
+                ProgressBar::declarative_style_owned,
+            )
+            .and(progress::adapter()),
+        ),
         "Divider" => Some(WidgetStyleAdapter::typed_with_setter(
             Divider::style,
             Divider::set_declarative_style,
@@ -2300,17 +2303,44 @@ pub(super) fn apply_progress_bar_style(
     style: &ResolvedStyle,
     target: &mut crate::ProgressBarStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(value) = size(element, style)? {
-        target.preferred_size = value;
+    if let Some(value) = number(element, style, "width")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "ProgressBar width must not be negative",
+            ));
+        }
+        target.preferred_size.x = value;
     }
-    if let Some(value) = color(element, style, "background")?.flatten() {
+    if let Some(value) = number(element, style, "height")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "ProgressBar height must not be negative",
+            ));
+        }
+        target.preferred_size.y = value;
+    }
+    if let Some(value) = progress::color_property(element, style, "background")?.flatten() {
         target.background = value;
     }
-    if let Some(value) = color(element, style, "color")?.flatten() {
+    if let Some(value) = progress::color_property(element, style, "color")?.flatten() {
         target.fill_color = value;
     }
-    if let Some(value) = color(element, style, "border-color")? {
+    if let Some(value) = progress::color_property(element, style, "border-color")? {
         target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    if let Some(value) = progress::color_property(element, style, "text-color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = bool_property(element, style, "show-value")? {
+        target.show_value = value;
     }
     Ok(())
 }
@@ -3149,7 +3179,37 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "focus-ring-width",
             "focus-ring-gap",
         ],
-        "ProgressBar" => &["background", "border-color", "color", "height", "width"],
+        "ProgressBar" => &[
+            "background",
+            "border-color",
+            "color",
+            "border-width",
+            "text-color",
+            "font-size",
+            "height",
+            "width",
+            "show-value",
+            "type",
+            "status",
+            "size",
+            "show-info",
+            "info-text",
+            "success-percent",
+            "success-color",
+            "stroke-color",
+            "stroke-colors",
+            "stroke-gradient",
+            "stroke-width",
+            "stroke-linecap",
+            "info-placement",
+            "info-align",
+            "steps",
+            "step-gap",
+            "gap-degree",
+            "gap-placement",
+            "gap-position",
+            "animate",
+        ],
         "Divider" => &["color", "height", "width"],
         "Popover" => &[
             "background",

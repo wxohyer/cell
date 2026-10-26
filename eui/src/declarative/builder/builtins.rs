@@ -2174,17 +2174,19 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<ProgressBar, DeclarativeError> {
-        let min = number(element, style, "min")?.unwrap_or(0.0);
-        let max = number(element, style, "max")?.unwrap_or(100.0);
+        let (min, max, value) = progress::range(element, style)?;
         let mut progress = ProgressBar::new(min, max);
-        progress.set_value(number(element, style, "value")?.unwrap_or(min));
-        if has_any_property(
-            element,
-            style,
-            &["width", "height", "background", "color", "border-color"],
-        ) {
-            styles::apply_progress_bar_style(element, style, progress.style_mut())?;
+        progress.set_value(value);
+        let config = progress::parameters(element, style, crate::ProgressConfig::default())?;
+        progress
+            .set_config(config)
+            .map_err(|error| build_error(element, error.to_string()))?;
+        if has_any_property(element, style, progress::STYLE_FIELDS) {
+            let mut candidate = *progress.style();
+            styles::apply_progress_bar_style(element, style, &mut candidate)?;
+            progress.set_declarative_style(candidate);
         }
+        progress.set_declarative_font_explicit(property(element, style, "font-size").is_some());
         Ok(progress)
     }
 

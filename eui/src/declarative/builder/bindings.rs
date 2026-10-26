@@ -511,7 +511,7 @@ pub(super) fn apply_badge_binding(
     true
 }
 
-/// 把可转换数值投影到进度控件，由控件 setter 执行范围归一化。
+/// 把有限且可表示为 f32 的数值静默投影到进度控件；先归一化比较，避免重复钳制导致失效。
 pub(super) fn apply_progress_bar_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -520,17 +520,46 @@ pub(super) fn apply_progress_bar_binding(
     if property != BindingProperty::Value {
         return false;
     }
-    let Some(value) = value.as_number() else {
+    let Some(value) = progress_bar_binding_number(value) else {
         return false;
     };
     let Some(widget) = widget.as_any_mut().downcast_mut::<ProgressBar>() else {
         return false;
     };
-    if (f64::from(widget.value()) - value).abs() <= f64::EPSILON {
+    if widget.value() == widget.normalize_value(value) {
         return false;
     }
-    widget.set_value(value as f32);
+    widget.set_value(value);
     true
+}
+
+fn progress_bar_binding_number(value: &UiValue) -> Option<f32> {
+    value
+        .as_number()
+        .filter(|value| value.is_finite())
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+}
+
+fn progress_bar_binding_needs_apply(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    property == BindingProperty::Value
+        && widget
+            .as_any()
+            .downcast_ref::<ProgressBar>()
+            .zip(progress_bar_binding_number(value))
+            .is_some_and(|(widget, value)| widget.value() != widget.normalize_value(value))
+}
+
+fn validate_progress_bar_binding(property: BindingProperty, value: &UiValue) -> Result<(), String> {
+    if property == BindingProperty::Value && progress_bar_binding_number(value).is_some() {
+        Ok(())
+    } else {
+        Err("ProgressBar value requires a finite number representable as f32".into())
+    }
 }
 
 /// 将 Checked 模型值静默投影到开关；同值不重放点击或 ValueChanged。
@@ -768,10 +797,12 @@ pub(super) fn badge_binding() -> WidgetBindingAdapter {
 
 /// 登记进度数值投影，沿统一适配器入口更新显示。
 pub(super) fn progress_bar_binding() -> WidgetBindingAdapter {
-    WidgetBindingAdapter::new(
+    WidgetBindingAdapter::new_in_place(
         apply_progress_bar_binding,
-        standard_binding_value_from_action,
+        |_, _, _| None,
+        progress_bar_binding_needs_apply,
     )
+    .with_validator(validate_progress_bar_binding)
 }
 
 /// 组合 Checked 投影与布尔值变化回收。

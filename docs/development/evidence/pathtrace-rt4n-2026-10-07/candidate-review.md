@@ -35,7 +35,7 @@ Core estimate 建议分别命名 `candidate_retained_bytes`、`scratch_bytes`、
 
 ## 3. Host keeper 与失败顺序
 
-现有 [cpu_budget.rs](/Volumes/App/worktrees/ca75/Cell/arena/raytrace/src/cpu_budget.rs) 的 bind_arc 只在本 ledger 按 `(TypeId, Arc pointer)` 去重；不会自动证明 base 由本 budget 产生，也不会全局检测另一独立 budget 的重复登记。
+现有 [cpu_budget.rs](../../../../arena/raytrace/src/cpu_budget.rs) 的 bind_arc 只在本 ledger 按 `(TypeId, Arc pointer)` 去重；不会自动证明 base 由本 budget 产生，也不会全局检测另一独立 budget 的重复登记。
 
 **只 reserve 增量之前，必须证明 base 已在同 ledger 以正确 retained+header 登记。** 现 API 可通过独立零额 reservation 完成这一检查：
 

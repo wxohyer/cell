@@ -1,4 +1,4 @@
-//! Shared normalization helpers for layout inputs.
+//! 布局输入共享的归一化辅助函数。
 
 use math::Vec2;
 

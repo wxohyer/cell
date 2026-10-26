@@ -35,7 +35,7 @@ pub enum BadgeStatus {
     Warning,
 }
 
-/// 可包裹一个内容控件的徽标数。
+/// 保留徽标展示状态，可包裹一个内容控件或独立显示状态信息。
 ///
 /// 数量和圆点会覆盖在内容右上角；状态模式则作为“状态点 + 文本”的独立控件显示。
 pub struct Badge {
@@ -107,6 +107,7 @@ impl Badge {
         }
     }
 
+    /// 静默切换为数字徽标；数值改变时请求布局与绘制。
     pub fn set_count(&mut self, count: u64) {
         if self.indicator != BadgeIndicator::Count(count) {
             self.indicator = BadgeIndicator::Count(count);
@@ -115,6 +116,7 @@ impl Badge {
         }
     }
 
+    /// 静默切换为圆点徽标，并在模式变化时重新布局。
     pub fn set_dot(&mut self) {
         if self.indicator != BadgeIndicator::Dot {
             self.indicator = BadgeIndicator::Dot;
@@ -123,6 +125,7 @@ impl Badge {
         }
     }
 
+    /// 静默切换语义状态点与文本；内容变化时请求布局与绘制。
     pub fn set_status(&mut self, status: BadgeStatus, text: impl Into<String>) {
         let text = text.into();
         if self.indicator != BadgeIndicator::Status(status) || self.status_text != text {
@@ -137,6 +140,7 @@ impl Badge {
         &self.status_text
     }
 
+    /// 静默更新状态文字，并在变化时重新布局。
     pub fn set_status_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.status_text != text {
@@ -150,6 +154,7 @@ impl Badge {
         self.show_zero
     }
 
+    /// 设置零计数是否显示；变化时重新计算徽标占位。
     pub fn set_show_zero(&mut self, show_zero: bool) {
         if self.show_zero != show_zero {
             self.show_zero = show_zero;
@@ -162,6 +167,7 @@ impl Badge {
         self.overflow_count
     }
 
+    /// 设置数字封顶显示阈值；变化时重新测量徽标文字。
     pub fn set_overflow_count(&mut self, overflow_count: u64) {
         if self.overflow_count != overflow_count {
             self.overflow_count = overflow_count;
@@ -170,10 +176,12 @@ impl Badge {
         }
     }
 
+    /// 返回当前尺寸等级。
     pub fn size(&self) -> BadgeSize {
         self.size
     }
 
+    /// 切换数字徽标尺寸，并在变化时请求布局与绘制。
     pub fn set_size(&mut self, size: BadgeSize) {
         if self.size != size {
             self.size = size;
@@ -207,6 +215,7 @@ impl Badge {
         }
     }
 
+    /// 返回当前保留内容的不可变引用。
     pub fn content(&self) -> Option<&dyn Widget> {
         self.content.as_deref()
     }
@@ -217,12 +226,14 @@ impl Badge {
             .map(|content| content.as_mut() as &mut dyn Widget)
     }
 
+    /// 替换被包裹的内容子树，并请求布局与绘制。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);
         self.dirty = true;
         self.layout_dirty = true;
     }
 
+    /// 移出并返回内容子树；确有内容时请求布局与绘制。
     pub fn clear_content(&mut self) -> Option<WidgetRef> {
         let content = self.content.take();
         if content.is_some() {
@@ -232,10 +243,12 @@ impl Badge {
         content
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &BadgeStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut BadgeStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -244,6 +257,7 @@ impl Badge {
         &mut self.style
     }
 
+    /// 返回最近一次布局得到的徽标矩形。
     pub fn indicator_bounds(&self) -> Rect {
         self.indicator_bounds
     }
@@ -586,6 +600,7 @@ pub struct BadgeStyle {
 }
 
 impl BadgeStyle {
+    /// 从主题解析数字、圆点与状态徽标的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -650,6 +665,7 @@ pub struct BadgeRibbon {
 }
 
 impl BadgeRibbon {
+    /// 创建包裹指定内容的文字缎带，初始使用默认主题与起始侧位置。
     pub fn new(text: impl Into<String>, content: WidgetRef) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -668,10 +684,12 @@ impl BadgeRibbon {
         }
     }
 
+    /// 返回当前文本内容。
     pub fn text(&self) -> &str {
         &self.text
     }
 
+    /// 静默更新缎带文字；变化时重新布局。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.text != text {
@@ -685,6 +703,7 @@ impl BadgeRibbon {
         self.placement
     }
 
+    /// 设置缎带位于内容的起始侧或结束侧，并重新布局。
     pub fn set_placement(&mut self, placement: BadgeRibbonPlacement) {
         if self.placement != placement {
             self.placement = placement;
@@ -697,6 +716,7 @@ impl BadgeRibbon {
         self.custom_color
     }
 
+    /// 静默设置缎带显式颜色；None 恢复主题颜色，仅请求绘制。
     pub fn set_color(&mut self, color: Option<Color32>) {
         if self.custom_color != color {
             self.custom_color = color;
@@ -704,6 +724,7 @@ impl BadgeRibbon {
         }
     }
 
+    /// 返回当前保留内容的不可变引用。
     pub fn content(&self) -> &dyn Widget {
         self.content.as_ref()
     }
@@ -712,16 +733,19 @@ impl BadgeRibbon {
         self.content.as_mut()
     }
 
+    /// 替换缎带包裹的内容并请求布局与绘制。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
         self.layout_dirty = true;
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &BadgeRibbonStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut BadgeRibbonStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -730,6 +754,7 @@ impl BadgeRibbon {
         &mut self.style
     }
 
+    /// 返回最近一次布局得到的徽标矩形。
     pub fn indicator_bounds(&self) -> Rect {
         self.indicator_bounds
     }
@@ -892,6 +917,7 @@ pub struct BadgeRibbonStyle {
 }
 
 impl BadgeRibbonStyle {
+    /// 从主题解析缎带徽标的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             background_color: theme.palette.accent,
@@ -934,6 +960,7 @@ impl Badge {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: BadgeStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -943,6 +970,7 @@ impl Badge {
 }
 
 impl BadgeStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.indicator_height == other.indicator_height
@@ -968,6 +996,7 @@ impl BadgeRibbon {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: BadgeRibbonStyle) {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -976,6 +1005,7 @@ impl BadgeRibbon {
 }
 
 impl BadgeRibbonStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.height == other.height
             && self.min_width == other.min_width
@@ -990,12 +1020,14 @@ impl BadgeRibbonStyle {
 }
 
 impl Badge {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
 }
 
 impl BadgeRibbon {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

@@ -1,5 +1,6 @@
 use super::*;
 
+/// 某次索引构建时的活动控件路径、继承交互状态与文档顺序快照。
 #[derive(Clone, Debug)]
 pub(super) struct IndexedWidget {
     pub(super) path: Vec<WidgetId>,
@@ -7,6 +8,8 @@ pub(super) struct IndexedWidget {
     pub(super) document_order: usize,
 }
 
+/// Scene 派生的控件路径索引，分开记录活动路径与完整保留路径。
+/// 控件树是权威；结构/交互变化使索引失效，重复 ID 始终拒绝查询。
 #[derive(Clone, Debug, Default)]
 pub(super) struct WidgetTreeIndex {
     pub(super) active: HashMap<WidgetId, IndexedWidget>,

@@ -1,5 +1,14 @@
 # Checkbox：选择、半选与标签布局
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `Checkbox`、`CheckboxStyle`、`CheckboxEvent` |
+| 实现 | [控件源码](../src/widgets/checkbox.rs) |
+| 职责与边界 | 布尔选择与半选展示；不拥有项目属性或事务。 |
+
+
 `Checkbox` 是基础 `eui` Widget，值仍为布尔 `checked`，沿既有 `ValueChanged(Bool)`、
 声明式绑定和 Runtime／Blueprint 接口传递。它不拥有作品、表单提交或作者事务。
 

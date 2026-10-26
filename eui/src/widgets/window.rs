@@ -14,7 +14,7 @@ use crate::motion::MotionTheme;
 use crate::renderer::{Renderer, StrokeStyle};
 use crate::style::Theme;
 
-// Formal library keys, without forcing the optional builtin SVG package on base EUI.
+// 正式图标库 key，不强制基础 EUI 加载可选的内置 SVG 图标包。
 const MAXIMIZE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fullscreen");
 const RESTORE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fit-view");
 const CLOSE_ICON: crate::IconRef = crate::IconRef::from_static("cell/actions/close");
@@ -30,6 +30,7 @@ pub struct WindowEvent {
 }
 
 impl WindowEvent {
+    /// 查询当前集合或结果是否为空。
     pub fn is_empty(&self) -> bool {
         !self.moved
             && !self.resized
@@ -39,6 +40,7 @@ impl WindowEvent {
     }
 }
 
+/// 一次窗口缩放手势启用的边集合，用于更新位置和尺寸。
 #[derive(Clone, Copy, Debug, Default)]
 struct ResizeEdges {
     left: bool,
@@ -72,7 +74,7 @@ impl ResizeEdges {
     }
 }
 
-/// 可拖拽、可折叠的浮动窗口控件，内置标题栏与内容容器。
+/// 拥有标题装饰、内容 Panel 及移动／缩放／折叠／最大化状态的浮动窗口；保留内容身份并向宿主报告操作结果。
 pub struct Window {
     id: WidgetId,
     title: String,
@@ -131,6 +133,7 @@ pub struct Window {
 }
 
 impl Window {
+    /// 创建主题管理且打开的浮动窗口，内容由内部 Panel 保留，默认允许折叠、关闭和缩放。
     pub fn new(title: impl Into<String>) -> Self {
         Self::themed(
             title.into(),
@@ -139,6 +142,7 @@ impl Window {
         )
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(title: impl Into<String>, style: WindowStyle) -> Self {
         Self::themed(title.into(), style, false)
     }
@@ -212,10 +216,12 @@ impl Window {
         self.id
     }
 
+    /// 返回当前标题文本。
     pub fn title(&self) -> &str {
         &self.title
     }
 
+    /// 静默替换标题；变化标脏，不发出窗口操作 Action。
     pub fn set_title(&mut self, title: impl Into<String>) {
         let new_title = title.into();
         if self.title != new_title {
@@ -224,10 +230,12 @@ impl Window {
         }
     }
 
+    /// 返回当前副标题文本。
     pub fn subtitle(&self) -> &str {
         &self.subtitle
     }
 
+    /// 静默替换副标题；变化标脏，不发出窗口操作 Action。
     pub fn set_subtitle(&mut self, subtitle: impl Into<String>) {
         let subtitle = subtitle.into();
         if self.subtitle != subtitle {
@@ -236,6 +244,7 @@ impl Window {
         }
     }
 
+    /// 静默替换标题图标并重算装饰几何，变化标脏。
     pub fn set_title_icon(&mut self, icon: Option<crate::IconRef>) {
         if self.title_icon != icon {
             self.title_icon = icon;
@@ -244,7 +253,7 @@ impl Window {
         }
     }
 
-    /// Opt in to a title-bar maximize/restore control. Other windows retain their chrome.
+    /// 显式启用标题栏最大化／还原按钮；其他窗口保持原有装饰。
     pub fn set_maximizable(&mut self, enabled: bool) {
         if self.maximizable != enabled {
             if !enabled {
@@ -258,12 +267,13 @@ impl Window {
         }
     }
 
+    /// 查询窗口是否最大化。
     pub fn is_maximized(&self) -> bool {
         self.maximized
     }
 
-    /// Maximize within the most recently arranged host, without replacing content.
-    /// This may be called before the first layout; geometry resolves during layout.
+    /// 在最近排列的宿主范围内最大化，保留原内容对象。
+    /// 可在首次布局前调用，几何在布局阶段解析。
     pub fn set_maximized(&mut self, maximized: bool) {
         if !self.maximizable || self.maximized == maximized {
             return;
@@ -292,6 +302,7 @@ impl Window {
         self.dirty = true;
     }
 
+    /// 返回最大化／还原按钮的布局边界。
     pub fn maximize_button_bounds(&self) -> Rect {
         self.maximize_button_bounds
     }
@@ -314,16 +325,19 @@ impl Window {
         self.position.y = self.position.y.clamp(0., (available.y - height).max(0.));
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &WindowStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用并停止默认主题接管；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut WindowStyle {
         self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
 
+    /// 静默设置相对父区域的位置并重算边界；最大化期间只更新还原位置。
     pub fn set_position(&mut self, position: Vec2) {
         if self.maximized {
             if let Some((normal_position, _)) = &mut self.normal_geometry {
@@ -339,10 +353,12 @@ impl Window {
         }
     }
 
+    /// 返回相对父区域的位置。
     pub fn position(&self) -> Vec2 {
         self.position
     }
 
+    /// 静默设置尺寸并服从最小尺寸及已启用的父区域约束；最大化期间只更新还原尺寸。
     pub fn set_size(&mut self, size: Vec2) {
         if self.maximized {
             if let Some((_, normal_size)) = &mut self.normal_geometry {
@@ -367,16 +383,19 @@ impl Window {
         self.size
     }
 
+    /// 更新最小尺寸并重新应用当前或还原尺寸，不发出用户缩放结果。
     pub fn set_min_size(&mut self, min_size: Vec2) {
         self.min_size = min_size;
         let normal_size = self.normal_geometry.map_or(self.size, |(_, size)| size);
         self.set_size(normal_size);
     }
 
+    /// 查询当前打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 静默开关窗口可见状态并标脏，不发出用户 Closed Action。
     pub fn set_open(&mut self, open: bool) {
         if self.open != open {
             self.open = open;
@@ -384,10 +403,12 @@ impl Window {
         }
     }
 
+    /// 查询窗口当前是否折叠。
     pub fn is_collapsed(&self) -> bool {
         self.collapsed
     }
 
+    /// 静默投影折叠状态并重算边界；最大化时忽略折叠请求。
     pub fn set_collapsed(&mut self, collapsed: bool) {
         if self.maximized && collapsed {
             return;
@@ -399,6 +420,7 @@ impl Window {
         }
     }
 
+    /// 切换标题栏并重算边界；关闭标题栏时终止移动手势。
     pub fn set_title_bar(&mut self, enabled: bool) {
         if self.title_bar != enabled {
             self.title_bar = enabled;
@@ -410,6 +432,7 @@ impl Window {
         }
     }
 
+    /// 配置关闭按钮并清除其按压状态，变化重算装饰边界。
     pub fn set_closable(&mut self, closable: bool) {
         if self.closable != closable {
             self.closable = closable;
@@ -419,6 +442,7 @@ impl Window {
         }
     }
 
+    /// 配置折叠能力；禁用时同时展开并重算边界。
     pub fn set_collapsible(&mut self, collapsible: bool) {
         if self.collapsible != collapsible {
             self.collapsible = collapsible;
@@ -430,6 +454,7 @@ impl Window {
         }
     }
 
+    /// 配置缩放能力；禁用时结束缩放并清空活动边，变化重算边界。
     pub fn set_resizable(&mut self, resizable: bool) {
         if self.resizable != resizable {
             self.resizable = resizable;
@@ -442,6 +467,7 @@ impl Window {
         }
     }
 
+    /// 配置后续几何更新是否受父区域约束；变化仅标脏，不立即钳制现有几何。
     pub fn set_constrain_to_parent(&mut self, constrain: bool) {
         if self.constrain_to_parent != constrain {
             self.constrain_to_parent = constrain;
@@ -449,6 +475,7 @@ impl Window {
         }
     }
 
+    /// 配置内容 Panel 的水平滚动能力，变化标脏并在后续布局同步。
     pub fn set_horizontal_scroll(&mut self, enabled: bool) {
         if self.allow_hscroll != enabled {
             self.allow_hscroll = enabled;
@@ -456,6 +483,7 @@ impl Window {
         }
     }
 
+    /// 配置内容 Panel 的垂直滚动能力，变化标脏并在后续布局同步。
     pub fn set_vertical_scroll(&mut self, enabled: bool) {
         if self.allow_vscroll != enabled {
             self.allow_vscroll = enabled;
@@ -467,26 +495,32 @@ impl Window {
         &self.content
     }
 
+    /// 取得保留内容 Panel 的可变引用；本方法自身不标脏，实际变更由 Panel 的失效协议报告。
     pub fn content_mut(&mut self) -> &mut Panel {
         &mut self.content
     }
 
+    /// 返回当前标题栏边界。
     pub fn title_bar_bounds(&self) -> Rect {
         self.title_bar_bounds
     }
 
+    /// 返回当前折叠按钮边界。
     pub fn collapse_button_bounds(&self) -> Rect {
         self.collapse_button_bounds
     }
 
+    /// 返回当前关闭按钮边界。
     pub fn close_button_bounds(&self) -> Rect {
         self.close_button_bounds
     }
 
+    /// 返回已排列内容区域。
     pub fn content_bounds(&self) -> Rect {
         self.content_bounds
     }
 
+    /// 返回当前右下缩放手柄边界。
     pub fn resize_handle_bounds(&self) -> Rect {
         self.resize_handle_bounds
     }
@@ -1037,9 +1071,8 @@ impl Window {
     fn update_from_window_event(&self, event: WindowEvent) -> WidgetUpdate {
         let mut output = WidgetUpdate {
             cursor_icon: self.cursor_icon(),
-            // Routed events must request the child arrangement before this frame
-            // is painted and mark_clean retires the retained dirty bit. Bounds
-            // alone update the window chrome, not its hosted runtime viewport.
+            // 路由事件必须在本帧绘制及 `mark_clean` 清除保留脏标记之前请求子内容排列。
+            // 仅更新 bounds 只能改变窗口装饰，无法更新其中托管的运行视口。
             layout_requested: event.moved
                 || event.resized
                 || event.collapsed.is_some()
@@ -1221,7 +1254,7 @@ impl Window {
             renderer.draw_rounded_rect(bounds, self.style.button_corner_radii, Some(fill), border);
         }
         if *icon == CLOSE_ICON && !self.style.transparent_idle_chrome {
-            // Legacy windows do not require an icon registry; keep their original X.
+            // 旧窗口不要求图标注册表，保留原有 X 绘制。
             let inset = (bounds.width().min(bounds.height()) * 0.35)
                 .max(self.style.button_icon_line_width * 0.5);
             let a = bounds.min + Vec2::splat(inset);
@@ -1363,7 +1396,7 @@ impl Widget for Window {
         event: &super::widget::UiEvent,
     ) {
         use super::widget::{PointerEventKind, UiEventKind, UiEventPhase};
-        // A child control owns its own event; bubbling must not arm window chrome.
+        // 子控件拥有其事件；冒泡不能使窗口装饰进入待操作状态。
         if ctx.phase() != UiEventPhase::Target || ctx.target() != self.id {
             return;
         }
@@ -1450,7 +1483,7 @@ impl Widget for Window {
             self.position = Vec2::ZERO;
             self.size = nonnegative_size(max_size);
         } else if self.constrain_to_parent {
-            // Host sizes smaller than min_size still keep all chrome reachable.
+            // 宿主尺寸小于 min_size 时，仍保持所有窗口装饰可达。
             self.clamp_geometry_to_parent();
         }
 
@@ -1590,9 +1623,8 @@ impl Widget for Window {
     }
 
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        // Compact content padding lets children reach the resize grip. Reserve
-        // only real window chrome before descendant hit testing; content clicks
-        // must keep their normal Target and may never arm a window gesture.
+        // 紧凑内容留边允许子控件延伸到缩放手柄处。后代命中前只预留真实窗口装饰区域；
+        // 内容点击须保留正常 Target，不能启动窗口手势。
         self.open
             && (self.hit_test_resize(position).any()
                 || (self.title_bar && rect_contains(self.title_bar_bounds, position)))
@@ -1630,9 +1662,9 @@ pub struct WindowStyle {
     pub title_bar_height: f32,
     pub title_bar_corner_radii: CornerRadii,
     pub padding: Vec2,
-    /// None retains legacy shared title/content padding.
+    /// None 保留旧的标题／内容共用留边。
     pub content_padding: Option<Vec2>,
-    /// Draw button chrome only while hovered or pressed.
+    /// 仅在悬停或按压时绘制按钮装饰。
     pub transparent_idle_chrome: bool,
     pub button_size: Vec2,
     pub button_spacing: f32,
@@ -1654,6 +1686,7 @@ impl Default for WindowStyle {
 }
 
 impl WindowStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -1847,7 +1880,7 @@ mod tests {
         let start = corner(&scene, id);
         pointer(&mut scene, start, true, true, false);
         let end = start + Vec2::new(25., 20.);
-        // The actual pointer is outside the old Window before its captured Move.
+        // 捕获的 Move 到来前，实际指针已位于原 Window 外。
         assert_ne!(scene.hit_test_widget(end), Some(id));
         assert!(
             pointer(&mut scene, end, true, false, false)

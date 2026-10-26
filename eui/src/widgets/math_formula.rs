@@ -1,4 +1,4 @@
-//! Lightweight, bounded LaTeX mathematics using the shared Scene font atlas.
+//! 复用 Scene 共享字体图集、具有明确资源上限的轻量 LaTeX 数学公式。
 use super::widget::text_measure::with_font_measurement_service;
 use crate::{
     font::{
@@ -21,6 +21,7 @@ pub const MATH_FORMULA_MIN_FONT_SIZE: f32 = 8.0;
 pub const MATH_FORMULA_MAX_FONT_SIZE: f32 = 128.0;
 pub const MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES: usize = 512;
 
+/// 指定公式在控件可用宽度内的水平对齐方式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MathFormulaAlign {
     #[default]
@@ -28,6 +29,7 @@ pub enum MathFormulaAlign {
     Center,
     End,
 }
+/// 报告公式为空、尚未准备、已就绪或准备失败的显示状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathFormulaStatus {
     Empty,
@@ -35,6 +37,7 @@ pub enum MathFormulaStatus {
     Ready,
     Error,
 }
+/// 配置公式文字颜色、字号、字体族与水平对齐。
 #[derive(Clone, Debug, PartialEq)]
 pub struct MathFormulaStyle {
     pub color: Color32,
@@ -43,6 +46,7 @@ pub struct MathFormulaStyle {
     pub align: MathFormulaAlign,
 }
 impl MathFormulaStyle {
+    /// 从主题解析公式文字的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             color: theme.palette.text,
@@ -57,11 +61,12 @@ impl Default for MathFormulaStyle {
         Self::from_theme(&Theme::default())
     }
 }
+/// 按字体测量标记缓存已准备公式或内容诊断，避免重复解析与测量。
 struct PreparedCache {
     stamp: MeasurementStamp,
     result: Result<Rc<PreparedFormula>, FormulaDiagnostic>,
 }
-/// A display-only formula. Source edits belong to the embedding application's command system.
+/// 仅显示公式并管理准备缓存；源码编辑由嵌入应用的命令系统负责。
 pub struct MathFormula {
     id: WidgetId,
     text: Option<String>,
@@ -80,6 +85,7 @@ pub struct MathFormula {
     layout_dirty: bool,
 }
 impl MathFormula {
+    /// 按默认主题创建公式并立即执行有界解析，像素准备留到正式绘制路径。
     pub fn new(text: impl AsRef<str>) -> Self {
         let mut result = Self {
             id: Uuid::new_v4(),
@@ -104,6 +110,7 @@ impl MathFormula {
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
     }
+    /// 静默解析新源码；超预算时不保留全文，更新诊断并清空布局准备缓存。
     pub fn set_text(&mut self, text: impl AsRef<str>) {
         let text = text.as_ref();
         if self.text_matches(text) {
@@ -129,6 +136,7 @@ impl MathFormula {
     pub(crate) fn invalid_text_type(&self) -> bool {
         self.invalid_type
     }
+    /// 记录绑定类型错误并清空源码及布局缓存，不将非文本值隐式转为公式。
     pub(crate) fn set_invalid_text_type(&mut self) {
         if self.invalid_type {
             return;
@@ -145,15 +153,18 @@ impl MathFormula {
     pub fn math_style(&self) -> MathStyle {
         self.math_style
     }
+    /// 切换 display/text 数学排版样式，变化时清空准备缓存并请求布局。
     pub fn set_math_style(&mut self, value: MathStyle) {
         if self.math_style != value {
             self.math_style = value;
             self.invalidate_layout();
         }
     }
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &MathFormulaStyle {
         &self.style
     }
+    /// 先校验字号为 8..128 内有限值，再采用显式样式；校验失败不修改控件。
     pub fn set_style(&mut self, style: MathFormulaStyle) -> Result<(), FormulaDiagnostic> {
         validate_style(&style)?;
         self.theme_managed = false;
@@ -161,6 +172,7 @@ impl MathFormula {
         self.apply_style(style);
         Ok(())
     }
+    /// 设置可选无障碍描述，超过 512 字节时拒绝且保留旧值；变化仅请求绘制。
     pub fn set_semantics_label(&mut self, label: Option<String>) -> Result<(), FormulaDiagnostic> {
         if label
             .as_ref()
@@ -177,6 +189,7 @@ impl MathFormula {
         }
         Ok(())
     }
+    /// 优先返回源码解析诊断，其次返回当前准备失败信息。
     pub fn diagnostic(&self) -> Option<FormulaDiagnostic> {
         if let Err(e) = &self.tree {
             return Some(e.clone());
@@ -187,6 +200,7 @@ impl MathFormula {
             .and_then(|c| c.result.as_ref().err().cloned())
             .or_else(|| self.preparation_error.borrow().clone())
     }
+    /// 综合源码、解析及准备缓存返回当前显示状态。
     pub fn status(&self) -> MathFormulaStatus {
         if self.diagnostic().is_some() {
             MathFormulaStatus::Error
@@ -198,10 +212,10 @@ impl MathFormula {
             MathFormulaStatus::Unprepared
         }
     }
-    /// Natural logical dimensions and baseline after the most recent successful preparation.
+    /// 最近一次成功准备后的自然逻辑尺寸与基线。
     pub fn formula_metrics(&self) -> Option<(Vec2, f32)> {
-        // A logical measurement can succeed while its first paint is rejected
-        // by the atlas. Do not expose that failed candidate as ready geometry.
+        // 逻辑测量可能成功，但首次绘制仍可能被图集拒绝；
+        // 不将该失败候选作为已就绪几何对外提供。
         if self.preparation_error.borrow().is_some() {
             return None;
         }
@@ -229,11 +243,13 @@ impl MathFormula {
             self.dirty = true;
         }
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: MathFormulaStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
         self.apply_style(style);
     }
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -268,8 +284,8 @@ impl MathFormula {
             )
             .map(Rc::new)
         });
-        // Transient atlas failures must re-enter the Host's failure protocol on
-        // subsequent attempts, rather than becoming a cached content error.
+        // 图集的临时失败必须在后续尝试中重新进入 Host 失败协议，
+        // 不能被缓存为内容错误。
         if service.last_error().is_some() {
             self.cache.borrow_mut().take();
             *self.preparation_error.borrow_mut() = result.as_ref().err().cloned();
@@ -403,9 +419,9 @@ impl Widget for MathFormula {
                                 .draw_measured_text(measured, origin + *offset, self.style.color)
                                 .is_err()
                             {
-                                // Keep the measured formula for the next attempt. The
-                                // Host still receives this paint failure from the atlas,
-                                // and the Renderer rejects the complete candidate mesh.
+                                // 为下次尝试保留已测量公式；
+                                // Host 仍从图集收到本次绘制失败，
+                                // Renderer 拒绝整个候选网格。
                                 painted = false;
                                 *self.preparation_error.borrow_mut() = Some(diagnostic(
                                     FormulaDiagnosticCode::Layout,
@@ -507,7 +523,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(Rc::ptr_eq(&logical, &retry));
-            // A successful cache lookup cannot conceal a failed paint.
+            // 缓存命中成功不能掩盖绘制失败。
             assert_eq!(formula.status(), MathFormulaStatus::Error);
             assert!(formula.formula_metrics().is_none());
         }
@@ -613,8 +629,8 @@ mod tests {
         assert_eq!(retried.size, degraded.size);
         assert_eq!(service.measurement_stamp(), stamp);
 
-        // Moving the original inode back changes neither the source identity
-        // nor the catalog/DPR stamp. The formula holder must still remeasure.
+        // 将原 inode 移回不会改变来源身份或目录／DPR 标记，
+        // 公式持有者仍必须重新测量。
         fixture.restore();
         let recovered = formula.prepare(&service).unwrap().unwrap();
         assert_eq!(service.measurement_stamp(), stamp);

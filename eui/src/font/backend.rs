@@ -1,7 +1,6 @@
-//! Candidate per-glyph backend. No atlas, Fontdue object, or borrowed font bytes escape here.
-//!
-//! The owner bounds inputs and its own buffers. Third-party internal allocations are not a
-//! hard-byte-bounded allocator; see the F1 handoff before promoting this candidate.
+//! 候选逐字形后端，不向外暴露图集、Fontdue 对象或借用的字体字节。
+//! 拥有者限制输入及自身缓冲区；第三方内部分配不受硬字节分配器约束，
+//! 候选晋级前须核对 F1 交付要求。
 use super::{
     FontLoadError,
     data::{FaceBytes, FaceData},
@@ -26,6 +25,7 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 use vello_cpu::kurbo::{Affine, BezPath, PathEl, Shape};
 
+/// 区分来源损坏、输入/能力不支持、预算和分配失败的后端错误，不把资源拒绝伪装为字体损坏。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum BackendError {
     #[error("font source: {0}")]
@@ -41,6 +41,7 @@ pub(super) enum BackendError {
 }
 pub(super) type Result<T> = std::result::Result<T, BackendError>;
 
+/// 字体后端单次工作和驻留实例的资源限制；不是对第三方内部分配的全堆硬限制。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BackendLimits {
     pub source_bytes: usize,
@@ -51,7 +52,7 @@ pub(super) struct BackendLimits {
     pub draw_scratch_bytes: usize,
     pub raster_dimension: u16,
     pub raster_bytes: usize,
-    /// Maximum glyph work per borrowed source scope, never simultaneous bitmaps.
+    /// 单次来源借用作用域的最大字形工作量，不是同时驻留位图数量。
     pub raster_batch_glyphs: usize,
     pub hint_instances: usize,
     pub shape_operations: u32,
@@ -76,11 +77,12 @@ impl Default for BackendLimits {
     }
 }
 
-/// No global interning: each nonempty constructor owns one immutable, bounded value.
-/// A thin Arc keeps the common default location out of every key's inline Vec storage.
+/// 不做全局驻留：每次非空构造拥有一个不可变有界值。
+/// 使用瘦 Arc，使常见默认位置不占据每个 key 内联的 Vec 存储。
 struct CoordinateValues {
     values: Vec<i16>,
 }
+/// 可选共享坐标拥有者；默认位置不分配，非空/预留实例保留实际容量身份。
 #[derive(Clone, Default)]
 struct Coordinates(Option<Arc<CoordinateValues>>);
 impl Coordinates {
@@ -103,9 +105,9 @@ impl Coordinates {
         if self.0.is_none() {
             return Some(0);
         }
-        // Locked Rust1.99 alloc/src/sync.rs:393-419,437-445: repr(C,align(2))
-        // ArcInner has two Atomic<usize> counters then T. Native/wasm usize
-        // atomics align >=2. This is requested block layout, not allocator rounding.
+        // 锁定 Rust1.99 alloc/src/sync.rs:393-419,437-445：repr(C,align(2)) ArcInner
+        // 先存两个 Atomic<usize> 计数，再存 T；Native/wasm usize 原子对齐至少为 2。
+        // 这里计算请求的块布局，不计分配器取整。
         let header = std::alloc::Layout::array::<std::sync::atomic::AtomicUsize>(2).ok()?;
         let (block, _) = header
             .extend(std::alloc::Layout::new::<CoordinateValues>())
@@ -144,7 +146,7 @@ impl std::hash::Hash for Coordinates {
     }
 }
 
-/// Coordinates are normalized F2Dot14 values in axis order, shared by all three libraries.
+/// 按轴顺序排列的归一化 F2Dot14 坐标，由三个库共享。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct InstanceKey {
     ppem_bits: u32,
@@ -182,17 +184,17 @@ impl InstanceKey {
             hint: self.hint,
         })
     }
-    /// Accessible coordinate payload capacity, unchanged; excludes the shared owner block.
+    /// 可访问坐标载荷容量，保持原口径；不包含共享拥有者块。
     pub fn coordinates_bytes(&self) -> usize {
         self.coords.capacity() * std::mem::size_of::<i16>()
     }
-    /// Full requested coordinate owner block plus payload, charged per reference.
-    /// Shared references may conservatively repeat the same bytes; allocator rounding is opaque.
+    /// 每个引用计入完整请求的坐标拥有者块及载荷。
+    /// 共享引用可能保守地重复计数；分配器取整不可观测。
     pub(super) fn coordinates_conservative_bytes(&self) -> Option<usize> {
         self.coords.conservative_bytes()
     }
-    /// Only the original projection's all-sample capacity-zero proof permits this
-    /// route. Preserve the exact instance bits; no constructor or normalization.
+    /// 仅原投影证明全部采样坐标容量为零时允许此路径。
+    /// 保持实例位表示精确不变，不重新构造或归一化。
     pub(super) fn clone_with_proven_empty_coordinates(&self) -> Self {
         debug_assert_eq!(self.coordinates_bytes(), 0);
         Self {
@@ -224,6 +226,7 @@ impl InstanceKey {
     }
 }
 
+/// 后端使用的轴对齐边界值；调用阶段决定其物理或逻辑单位。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Bounds {
     pub left: f32,
@@ -257,31 +260,33 @@ impl Bounds {
         }
     }
 }
+/// 当前实例的上升、下降与行间距度量，供行布局合成。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LineMetrics {
     pub ascent: f32,
     pub descent: f32,
     pub leading: f32,
 }
+/// 一次整形输出的字形和源簇关联，保留缺字标记，不保留借用字体字节。
 #[derive(Clone, Debug)]
 pub(super) struct ShapedGlyph {
     pub glyph: u32,
     pub cluster: Range<usize>,
-    /// Device pixels, relative to the run origin and y-down baseline.
+    /// 设备像素坐标，相对整段原点和 y 向下的基线。
     pub x: f32,
     pub y: f32,
     pub advance: f32,
-    pub unsafe_to_break: bool,
     pub missing: bool,
 }
+/// 完整 LTR 段的整形结果，拥有字形列表及行度量。
 #[derive(Clone, Debug)]
 pub(super) struct ShapedRun {
-    pub bytes: Range<usize>,
     pub glyphs: Vec<ShapedGlyph>,
     pub advance: f32,
     pub metrics: LineMetrics,
     pub script: RunScript,
 }
+/// 当前后端支持的脚本分类，用于确定整形脚本与语言以及兼容诊断。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunScript {
     Latin,
@@ -315,6 +320,7 @@ impl RunScript {
     }
 }
 
+/// 字体面生命周期的后端工作计数及逐字形临时缓冲峰值，不等同当前驻留量。
 #[derive(Clone, Debug, Default)]
 pub(super) struct BackendStats {
     pub source_accesses: u64,
@@ -332,11 +338,11 @@ pub(super) struct BackendStats {
     pub glyf_validation_visits: u64,
     pub glyf_validation_points: u64,
 }
-/// Observable residency, separate from lifetime counters and temporary high water marks.
-/// Capacity payload is accessible Vec storage, not allocator size or transitive heap.
+/// 可观察驻留量，与生命周期累计计数和临时峰值分开。
+/// 容量载荷指可访问 Vec 存储，不等于分配器大小或传递堆。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct BackendResidency {
-    /// Inline FaceOwner value, excluding its Arc allocation header, source and child heaps.
+    /// 内联 FaceOwner 值，不含 Arc 分配头、来源和子级堆。
     pub owner_value_bytes: usize,
     pub shaper_ready: bool,
     pub styles_ready: bool,
@@ -344,13 +350,13 @@ pub(super) struct BackendResidency {
     pub hint_slots_capacity: usize,
     pub hint_slots_payload_bytes: usize,
     pub hint_key_coords_capacity_bytes: usize,
-    /// Includes the preceding payload capacity plus shared Arc/value block per key reference.
-    /// Not unique physical bytes, and not additive to hint_key_coords_capacity_bytes.
+    /// 每个 key 引用计入前述载荷容量及共享 Arc/值块；
+    /// 不代表唯一物理字节，不能与 hint_key_coords_capacity_bytes 再相加。
     pub hint_key_coordinate_owner_conservative_bytes: usize,
-    /// None means unobservable through locked upstream public APIs; never coerce it to zero.
+    /// None 表示锁定上游公开 API 无法观察，不得当作零。
     pub opaque_heap_bytes: Option<usize>,
 }
-/// The caller owns stable keys; a token maps a request back to its atlas key/expected bounds.
+/// 调用者拥有稳定 key；token 将请求映射回图集 key 及预期边界。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RasterBatchRequest<'a> {
     pub token: usize,
@@ -359,57 +365,58 @@ pub(super) struct RasterBatchRequest<'a> {
     pub glyph: u32,
     pub instance: &'a InstanceKey,
 }
-/// Private bridge to atlas admission/commit. All face leases must be acquired before
-/// entering the batch. Callbacks may validate catalog identity, plan placement and commit
-/// pixels; they must not reenter this backend or its metadata-cache/statistics locks.
+/// 图集准入/提交的私有桥接接口。进入批处理前须取得全部字体租约。
+/// 回调可校验目录身份、规划位置和提交像素；不得重入本后端或其元数据缓存/统计锁。
 pub(super) trait RasterBatchTarget {
     type Admission;
-    /// Owned allocator/key checkpoint; metadata only, never a collection of glyph bitmaps.
+    /// 拥有的分配器/key 检查点；仅含元数据，不收集字形位图。
     type Checkpoint;
     type Error;
     fn backend_error(error: BackendError) -> Self::Error;
-    /// Reserve the bounded rollback journal and snapshot allocator state before any writes.
-    /// Returning Err must leave the target unchanged. Requests are unique misses; preexisting
-    /// cached keys must never be included in the rollback set.
+    /// 任何写入前预留有界回滚日志并快照分配器状态。
+    /// 返回 Err 必须保持目标不变。请求都是唯一未命中项；回滚集合不得包含预先缓存的 key。
     fn begin(
         &mut self,
         requests: &[RasterBatchRequest<'_>],
     ) -> std::result::Result<Self::Checkpoint, Self::Error>;
-    /// Invoked after the current glyph's path/bounds exist, before any RGBA/R8 allocation.
+    /// 当前字形路径/边界已产生、任何 RGBA/R8 分配之前调用。
     fn admit(
         &mut self,
         request: &RasterBatchRequest<'_>,
         paint: Option<Bounds>,
     ) -> std::result::Result<Self::Admission, Self::Error>;
-    /// Invoked with only the current glyph's bitmap. It is dropped before the next glyph.
+    /// 只携带当前字形位图调用；位图在下一个字形前释放。
     fn commit(
         &mut self,
         request: &RasterBatchRequest<'_>,
         admission: Self::Admission,
         bitmap: RasterGlyph,
     ) -> std::result::Result<(), Self::Error>;
-    /// Only called after every source scope, including its post-callback stamp check, succeeds.
+    /// 全部来源作用域及其回调后戳校验成功后才调用。
     fn finish(&mut self, checkpoint: Self::Checkpoint);
-    /// Infallible, nonallocating cleanup for every Result failure after begin. Withdraw all
-    /// new keys from this call, zero journaled provisional pixel rectangles, and rewind the
-    /// allocator. Retain any grown atlas dimensions and its old-key UV normalization; never
-    /// decrement TextureVersion or discard old GPU/in-flight resources to fake a rollback.
+    /// begin 之后每个 Result 失败路径都执行不可失败、无分配的清理。
+    /// 移除本次全部新 key、清零日志中的临时像素矩形并回退分配器。
+    /// 保留已扩容尺寸及旧 key UV 归一化；不得倒退 TextureVersion，
+    /// 也不得丢弃旧 GPU/在途资源来伪造回滚。
     fn rollback(&mut self, checkpoint: Self::Checkpoint, requests: &[RasterBatchRequest<'_>]);
 }
+/// 一次字形栅格化的临时工作统计，不保留 RGBA 载荷。
 struct RasterWork {
     rgba_bytes: usize,
 }
+/// 字体面互斥锁内的惰性整形数据、样式、有限 hint 实例与统计。
 struct FaceState {
     shaper: Option<ShaperData>,
     styles: Option<GlyphStyles>,
     hints: Vec<(InstanceKey, HintingInstance)>,
     stats: BackendStats,
 }
+/// 同一不可变字体源的共享拥有者；持有来源和串行后端状态，不永久持有映射借用。
 struct FaceOwner {
     source: Arc<FaceData>,
     state: Mutex<FaceState>,
 }
-/// Clone shares lazy metadata and hinting with aliases of this exact immutable source.
+/// 克隆后与同一精确不可变来源的别名共享惰性元数据和 hint。
 #[derive(Clone)]
 pub(super) struct BackendFace(Arc<FaceOwner>);
 impl BackendFace {
@@ -526,7 +533,7 @@ impl BackendFace {
         state.hints.clear();
         state.hints.shrink_to_fit();
     }
-    /// The closure owns neither bytes nor a FontRef after the platform mapping closes.
+    /// 平台映射关闭后，闭包不再拥有字节或 FontRef。
     fn with_access<T>(
         &self,
         limits: BackendLimits,
@@ -546,8 +553,8 @@ impl BackendFace {
                     }
                     let font = FontRef::from_index(bytes, self.0.source.collection_index)
                         .map_err(|_| BackendError::Invalid("font or TTC index"))?;
-                    // Skrifa metrics intentionally tolerate missing tables. Our registration boundary
-                    // must reject broken essentials rather than publish zero metrics as valid text.
+                    // Skrifa 度量有意容忍缺表；注册边界须拒绝损坏的必需表，
+                    // 不能将零度量发布为有效文本。
                     let upem = font
                         .head()
                         .map_err(|_| BackendError::Invalid("head table"))?
@@ -636,8 +643,8 @@ impl BackendFace {
     ) -> Result<LineMetrics> {
         self.with_access(limits, |access, _| access.metrics(instance))
     }
-    /// Shape a complete LTR run with default kern/liga/mark features. All clusters are global
-    /// UTF-8 offsets. Callers must pass a run beginning and ending at grapheme boundaries.
+    /// 以默认 kern/liga/mark 特性整形完整 LTR 段。
+    /// 全部簇使用全局 UTF-8 偏移；调用者须保证段两端都在字素边界。
     pub fn shape(
         &self,
         text: &str,
@@ -646,7 +653,7 @@ impl BackendFace {
         script: RunScript,
         limits: BackendLimits,
     ) -> Result<ShapedRun> {
-        let end = byte_start
+        byte_start
             .checked_add(text.len())
             .ok_or(BackendError::Budget("byte offset"))?;
         if text.len() > limits.text_bytes || text.len() > u32::MAX as usize {
@@ -681,8 +688,8 @@ impl BackendFace {
             if !buffer.reserve(count) {
                 return Err(BackendError::Allocation);
             }
-            // Seed HarfRust with the product's UAX29 grapheme clusters. In particular,
-            // unsupported emoji ZWJ families still have a single editable source cluster.
+            // 向 HarfRust 提供产品的 UAX29 字素簇。
+            // 尤其是不支持的 emoji ZWJ 家庭序列，仍作为单个可编辑源簇。
             for (byte, grapheme) in text.grapheme_indices(true) {
                 for ch in grapheme.chars() {
                     buffer.add(ch, byte as u32);
@@ -757,7 +764,6 @@ impl BackendFace {
                     x: gx,
                     y: gy,
                     advance,
-                    unsafe_to_break: info.unsafe_to_break(),
                     missing,
                 });
                 x += advance;
@@ -767,7 +773,6 @@ impl BackendFace {
                 }
             }
             Ok(ShapedRun {
-                bytes: byte_start..end,
                 glyphs,
                 advance: x,
                 metrics: access.metrics(instance)?,
@@ -785,8 +790,8 @@ impl BackendFace {
             self.draw_outline(access, state, glyph, instance, limits)
         })
     }
-    /// One platform mapping for a sparse set of glyph bounds. Paths retire after each glyph;
-    /// callers can deduplicate metrics without retaining an outline or bitmap cache.
+    /// 稀疏字形边界集合共用一次平台映射。
+    /// 每字形结束后退役路径；调用者可去重度量，不保留轮廓或位图缓存。
     pub fn outline_bounds_batch(
         &self,
         glyphs: &[u32],
@@ -898,7 +903,7 @@ impl BackendFace {
             let index = if let Some(at) = at {
                 at
             } else {
-                // The Arc-backed style map is computed once per face, not per ppem.
+                // Arc 支持的样式映射按字体面计算一次，不按 ppem 重算。
                 let engine = if outlines.prefer_interpreter() {
                     Engine::Interpreter
                 } else {
@@ -935,10 +940,9 @@ impl BackendFace {
             ) {
                 Ok(_) => {}
                 Err(DrawError::HintingFailed(error)) if error.is_invalid_cvt_index() => {
-                    // A pedantic CVT reference failure can reject otherwise valid outlines
-                    // (frozen Inter U+21BA at 26 ppem; FreeType DEFAULT accepts it).
-                    // Retry only this glyph without bytecode. In particular, nonpedantic
-                    // hinting is not used: it can swallow execution-budget failures.
+                    // 严格 CVT 引用错误可能拒绝实际有效轮廓，例如固定 Inter U+21BA 在 26 ppem 下
+                    // 被拒绝而 FreeType DEFAULT 接受。仅对该字形禁用字节码重试；
+                    // 不使用非严格 hint，因为它可能吞掉执行预算失败。
                     if let Some(error) = pen.error {
                         return Err(error);
                     }
@@ -982,7 +986,6 @@ impl BackendFace {
                 paint: None,
                 source: self.source_key(),
                 collection_index: self.collection_index(),
-                glyph,
                 instance: instance.clone(),
             });
         }
@@ -1011,13 +1014,11 @@ impl BackendFace {
             paint: Some(paint),
             source: self.source_key(),
             collection_index: self.collection_index(),
-            glyph,
             instance: instance.clone(),
         })
     }
-    /// Process an already deduplicated miss list. A source scope prepares at most 256
-    /// requests, but paths and bitmaps are still strictly one glyph at a time. Callback
-    /// errors propagate unchanged; the caller keeps the existing whole-candidate error gate.
+    /// 处理已去重的未命中列表。单个来源作用域最多准备 256 个请求，
+    /// 但路径与位图始终严格逐字形处理。回调错误原样传播，调用者保留整候选失败门禁。
     pub fn rasterize_batch<T: RasterBatchTarget>(
         &self,
         requests: &[RasterBatchRequest<'_>],
@@ -1047,8 +1048,8 @@ impl BackendFace {
                 "raster source-scope batch size",
             )));
         }
-        // Writes stay provisional until all post-callback source checks have passed. A cheap
-        // pre-commit stamp check alone cannot close the final commit -> post-check race.
+        // 全部回调后来源校验通过前，写入都只是临时状态。
+        // 仅提交前的轻量戳校验无法封闭最后提交到回调后校验间的竞态。
         let checkpoint = target.begin(requests)?;
         let result = (|| -> std::result::Result<(), T::Error> {
             for chunk in requests.chunks(scope_size) {
@@ -1059,8 +1060,8 @@ impl BackendFace {
                         .stats
                         .raster_batch_requests
                         .saturating_add(chunk.len() as u64);
-                    // Keep source errors outside and target errors inside, so atlas errors retain
-                    // their own domain/type rather than masquerading as a damaged font source.
+                    // 来源错误在外层，目标错误在内层；
+                    // 使图集错误保留自己的领域/类型，不伪装为字体源损坏。
                     Ok((|| -> std::result::Result<(), T::Error> {
                         for request in chunk {
                             let outline = self
@@ -1079,8 +1080,8 @@ impl BackendFace {
                                 .map_err(T::backend_error)?;
                             Self::record_raster_work(state, work);
                             target.commit(request, admission, bitmap)?;
-                            // outline/path, bitmap and its alpha leave this iteration. No batch-
-                            // sized RGBA/path collection or second persistent glyph cache exists.
+                            // 轮廓/路径、位图及 alpha 在本轮迭代结束时释放；
+                            // 不建立整批 RGBA/路径集合，也不建立第二份持久字形缓存。
                         }
                         Ok(())
                     })())
@@ -1123,8 +1124,8 @@ impl BackendFace {
             state.stats.rgba_peak = state.stats.rgba_peak.max(work.rgba_bytes);
         }
     }
-    /// Shared single/batch renderer. It never locks FaceState, so batch preparation can
-    /// update counters through its existing mutable state without a reentrant mutex.
+    /// 单字形与批量共享的渲染器，不锁 FaceState；
+    /// 批准备通过已有可变状态更新计数，避免互斥锁重入。
     fn render_raster(
         &self,
         outline: &GlyphOutline,
@@ -1195,8 +1196,8 @@ impl BackendFace {
         context.set_paint(vello_cpu::color::OpaqueColor::<vello_cpu::color::Srgb>::WHITE);
         context.fill_path(&outline.path);
         context.flush();
-        // Per-glyph resources deliberately retire here: a large glyph cannot permanently pin
-        // Vello strips/tiles in an atlas owner. Their actual internal peak remains a profiling gate.
+        // 逐字形资源在此有意退役，避免大字形永久固定 Vello strips/tiles 于图集拥有者。
+        // 其真实内部峰值仍须通过性能测量验收。
         let mut resources = vello_cpu::Resources::new();
         let target = vello_cpu::PixmapMut::new(width, height, &mut rgba)
             .ok_or(BackendError::Invalid("RGBA target"))?;
@@ -1226,6 +1227,7 @@ impl BackendFace {
         ))
     }
 }
+/// 来源映射回调内的字体借用与基础元数据；生命周期不超出当前来源访问。
 struct FaceAccess<'a> {
     font: FontRef<'a>,
     upem: u16,
@@ -1259,43 +1261,45 @@ impl FaceAccess<'_> {
         })
     }
 }
+/// 批量边界查询的单字形结果，仅保存墨迹/绘制矩形，不保存路径。
 #[derive(Clone, Copy)]
 pub(super) struct GlyphBounds {
     pub glyph: u32,
     pub ink: Option<Bounds>,
     pub paint: Option<Bounds>,
 }
+/// 当前字形的暂存轮廓与来源/实例证明，栅格化后逐字形释放。
 pub(super) struct GlyphOutline {
     path: BezPath,
     source: uuid::Uuid,
     collection_index: u32,
-    pub glyph: u32,
     pub instance: InstanceKey,
     pub ink: Option<Bounds>,
     pub paint: Option<Bounds>,
 }
+/// 当前字形的灰度像素与尺寸；提交图集后释放，不成为第二份持久位图缓存。
 pub(super) struct RasterGlyph {
     pub bounds: Option<Bounds>,
     pub width: u16,
     pub height: u16,
     pub alpha: Vec<u8>,
 }
-/// Validate only the requested glyf tree before forgiving Reader accessors can
-/// turn malformed variable-length arrays into empty, successful outlines.
-/// A header-only zero-contour glyph remains legal, including as a component.
+/// 仅验证请求的 glyf 树，避免宽容 Reader 访问器将非法变长数组
+/// 转为成功的空轮廓。只有头部的零轮廓字形仍合法，作为组件时也一样。
 #[derive(Default)]
 struct GlyfValidationWork {
     visits: usize,
     points: usize,
 }
+/// 单个来源作用域的 glyf 校验账本，约束多字形总工作。
 struct GlyfValidationScope {
     remaining_visits: usize,
     remaining_points: usize,
 }
 impl GlyfValidationScope {
     fn for_requests(limits: BackendLimits, count: usize) -> Result<Self> {
-        // Preserve F2 per-glyph capability. The source-scope ledger is the checked sum
-        // of those individual quotas, bounded further by the <=256 request scope.
+        // 保留 F2 的逐字形能力。来源作用域账本对各字形配额做检查求和，
+        // 并受最多 256 个请求的作用域进一步限制。
         Ok(Self {
             remaining_visits: limits
                 .glyphs
@@ -1352,6 +1356,7 @@ fn validate_requested_glyf_work(
     (result, work)
 }
 
+/// 当前映射内借用 loca/glyf 表的递归校验器，限制深度、访问数与点数并检测组件环。
 struct GlyfCheck<'a> {
     loca: skrifa::raw::tables::loca::Loca<'a>,
     glyf: skrifa::raw::tables::glyf::Glyf<'a>,
@@ -1388,7 +1393,7 @@ impl GlyfCheck<'_> {
             .slice(start..end)
             .ok_or(BackendError::Invalid("glyf record range"))?;
         if record.is_empty() {
-            return Ok(()); // An empty loca record is a legal empty glyph.
+            return Ok(()); // 空 loca 记录是合法空字形。
         }
         if record.len() < 10 {
             return Err(BackendError::Invalid("glyf header"));
@@ -1498,6 +1503,7 @@ fn zeroed(length: usize) -> Result<Vec<u8>> {
     data.resize(length, 0);
     Ok(data)
 }
+/// 单字形轮廓收集器，逐路径元素检查有限坐标与数量预算，首个错误锁存后停止追加。
 struct CheckedPen {
     elements: Vec<PathEl>,
     limit: usize,
@@ -1598,7 +1604,7 @@ mod hint_compatibility_tests {
         let instance = InstanceKey::new(26.0, &[], true).unwrap();
         let a = glyph(&face, "A", &instance);
         let arrow = glyph(&face, "↺", &instance);
-        assert_eq!(arrow, 1882); // Frozen Inter + independent FreeType oracle.
+        assert_eq!(arrow, 1882); // 固定 Inter 与独立 FreeType 对照。
         let before = face
             .outline(a, &instance, BackendLimits::default())
             .unwrap();
@@ -1640,8 +1646,8 @@ mod hint_compatibility_tests {
         assert_eq!(before_r8.alpha, after_r8.alpha);
         assert_eq!(face.stats().hint_compatibility_retries, retry_before + 1);
 
-        // The independent test runner may request standalone QA images; no files
-        // are written during ordinary tests and no production selector is added.
+        // 独立测试运行器可请求单独 QA 图片；
+        // 普通测试不写文件，也不增加生产选择器。
         if let Some(directory) = std::env::var_os("CELL_FONT_COMPAT_OUTPUT_DIR") {
             let directory = std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory).unwrap();
@@ -1771,8 +1777,8 @@ mod hint_compatibility_tests {
         ));
     }
 
-    // Preserve the real Inter tables/metadata while replacing only bounded test
-    // glyph records. Rebuild loca as long offsets, without adding runtime parsing.
+    // 保留真实 Inter 表/元数据，仅替换有界测试字形记录。
+    // 将 loca 重建为长偏移，不增加运行时解析。
     fn with_records(replacements: &[(u32, Vec<u8>)]) -> BackendFace {
         fn directory(tag: &[u8; 4]) -> usize {
             let count = u16::from_be_bytes(INTER[4..6].try_into().unwrap()) as usize;
@@ -1975,8 +1981,8 @@ mod hint_compatibility_tests {
         let instance = InstanceKey::new(26.0, &[], false).unwrap();
         let a = glyph(&clean, "A", &instance);
         let b = glyph(&clean, "B", &instance);
-        // Header10 + instructionLength2 + SVTCA[y]1 + short-loca even-byte pad1.
-        // This is not a requirement that every glyph use four-byte alignment.
+        // 头部 10 + instructionLength 2 + SVTCA[y] 1 + short-loca 偶数字节填充 1。
+        // 这不表示每个字形都必须四字节对齐。
         let record = [vec![0; 10], vec![0, 1, 0, 0]].concat();
         let mut replacements = vec![(a, record)];
         if child {
@@ -2182,8 +2188,7 @@ mod hint_compatibility_tests {
         } else {
             u32_at(&damaged, loca + a * 4) as usize
         };
-        // Keep all registration metadata valid but make this glyph claim more
-        // contour endpoints than its bounded glyf record contains.
+        // 保留全部合法注册元数据，但让该字形宣称的轮廓端点数超出其有界 glyf 记录。
         damaged[glyf + offset..glyf + offset + 2].copy_from_slice(&i16::MAX.to_be_bytes());
         let face =
             BackendFace::new(FaceData::new(FaceBytes::Application(damaged.into()), 0).unwrap());
@@ -2267,7 +2272,7 @@ mod f3_batch_tests {
             }
             self.committed.push(request.token);
             self.allocator += 1;
-            // Exercise rollback even when a fallible commit already changed provisional state.
+            // 即使可失败提交已修改临时状态，也验证回滚。
             if self.reject_commit == Some(request.token) {
                 return Err(TargetError::Commit);
             }
@@ -2485,8 +2490,8 @@ mod f3_batch_tests {
         let mut target = target();
         target.committed.push(99);
         target.allocator = 41;
-        // Appending after the last commit safely changes the expected file length without
-        // invalidating the mapped prefix. Only the outer post-callback stamp detects it.
+        // 最后提交后追加字节可安全改变预期文件长度，不使已映射前缀失效。
+        // 只有外层回调后戳校验能发现该变化。
         target.mutate_file_after = Some((1, path.clone()));
         let before = face.stats();
         assert!(matches!(
@@ -2734,7 +2739,7 @@ mod coordinate_owner_tests {
         for hint in [false, true] {
             for ppem in [0.25, 18.25, 4096.0] {
                 let empty = InstanceKey::new(ppem, &[], hint).unwrap();
-                assert!(empty.coords.0.is_none()); // There is no Arc on this path.
+                assert!(empty.coords.0.is_none()); // 此路径不存在 Arc。
                 assert!(empty.clone().coords.0.is_none());
                 assert!(empty.with_ppem(ppem).unwrap().coords.0.is_none());
                 assert_eq!(empty.coordinates_bytes(), 0);
@@ -2751,8 +2756,8 @@ mod coordinate_owner_tests {
                 );
                 let charged = reserved.coordinates_conservative_bytes().unwrap();
                 assert!(charged > reserved.coordinates_bytes());
-                // Intentional conservative retention: unlike old Vec::clone(empty),
-                // cloning/with_ppem preserve the actual reserved owner capacity.
+                // 有意保守保留：不同于旧 Vec::clone(empty)，
+                // clone/with_ppem 保留实际预留的拥有者容量。
                 for shared in [reserved.clone(), reserved.with_ppem(ppem).unwrap()] {
                     assert_eq!(shared, empty);
                     assert_eq!(shared.coordinates_bytes(), reserved.coordinates_bytes());
@@ -2800,9 +2805,8 @@ mod coordinate_owner_tests {
             drop(resized);
             assert_eq!(observer.strong_count(), 0);
             assert!(observer.upgrade().is_none());
-            // Last strong drops CoordinateValues/Vec payload (Rust Arc drop_slow).
-            // This live Weak can still retain the control allocation: no claim of
-            // complete allocator/OS deallocation follows from upgrade(None).
+            // 最后强引用释放 CoordinateValues/Vec 载荷，遵循 Rust Arc drop_slow。
+            // 活动 Weak 仍可能保留控制分配；upgrade(None) 不代表分配器/操作系统已完整回收。
             assert!(independent.coords.0.is_some());
         }
         assert_ne!(
@@ -2933,7 +2937,7 @@ mod coordinate_owner_tests {
             drop(key);
             drop(resized);
             if hint {
-                assert!(observer.upgrade().is_some()); // the hint slot holds the original owner
+                assert!(observer.upgrade().is_some()); // hint 槽持有原拥有者
             }
             face.trim();
             assert!(observer.upgrade().is_none());

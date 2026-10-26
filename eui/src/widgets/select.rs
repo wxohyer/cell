@@ -29,6 +29,7 @@ pub struct SelectOption {
 }
 
 impl SelectOption {
+    /// 分别保存稳定 value 与显示 label；初始启用，翻译标签不影响值身份。
     pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
@@ -37,6 +38,7 @@ impl SelectOption {
         }
     }
 
+    /// 兼容构造入口，同一字符串同时作为稳定值与显示标签。
     pub fn from_label(label: impl Into<String>) -> Self {
         let label = label.into();
         Self::new(label.clone(), label)
@@ -51,6 +53,7 @@ impl SelectOption {
         &self.value
     }
 
+    /// 返回原始显示标签。
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -60,6 +63,7 @@ impl SelectOption {
     }
 }
 
+/// 单次选择框交互产生的开关、选值或清空结果，不拥有持久选择。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SelectEvent {
     #[default]
@@ -70,6 +74,7 @@ pub enum SelectEvent {
     Cleared,
 }
 
+/// 拥有稳定选项集合、当前选择及弹层交互状态的单选框；选项语义身份独立于翻译标签。
 #[derive(Clone, Debug)]
 pub struct Select {
     id: WidgetId,
@@ -98,9 +103,9 @@ pub struct Select {
     layout_dirty: bool,
 }
 
-// Retain an ID only when a key has exactly one previous and one current owner.
-// Duplicate keys have no reliable identity mapping. A changed list receives fresh IDs for
-// those rows, so an old queued assistive action cannot activate a different occurrence.
+// 仅当同一 key 在旧列表和新列表中各有唯一所有者时保留 ID。
+// 重复 key 无法可靠映射身份；列表变化时这些行分配新 ID，
+// 避免旧的排队辅助操作激活另一条同 key 选项。
 fn option_semantic_ids(
     owner: WidgetId,
     options: &[SelectOption],
@@ -141,8 +146,8 @@ impl Default for Select {
 }
 
 impl Select {
-    /// Both AX virtual rows and bounded Inspector observations derive choice
-    /// identity/state from this retained option, never a translated label map.
+    /// AX 虚拟行与有界 Inspector 观察均从此保留选项派生选择身份和状态，
+    /// 不通过翻译后的标签映射。
     fn semantics_option(&self, index: usize) -> (&SelectOption, bool, bool) {
         let option = &self.options[index];
         (
@@ -160,10 +165,12 @@ impl Select {
         )
     }
 
+    /// 从显式稳定选项创建主题管理的单选框，初始无选择且弹层关闭。
     pub fn from_options(options: Vec<SelectOption>) -> Self {
         Self::themed(options, SelectStyle::default(), true)
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(style: SelectStyle) -> Self {
         Self::themed(Vec::new(), style, false)
     }
@@ -200,14 +207,17 @@ impl Select {
         }
     }
 
+    /// 返回保留的完整选项集合，不受当前搜索过滤影响。
     pub fn options(&self) -> &[SelectOption] {
         &self.options
     }
 
+    /// 以字符串同时作为 key 和标签替换选项；静默沿稳定值恢复选择并使 Layout 失效。
     pub fn set_options(&mut self, options: Vec<String>) {
         self.set_option_items(options.into_iter().map(SelectOption::from_label).collect());
     }
 
+    /// 静默替换选项集合并协调语义 ID；仅保留仍存在且未禁用的同值选择，重新计算过滤几何并请求 Layout。
     pub fn set_option_items(&mut self, options: Vec<SelectOption>) {
         let selected_value = self.value().map(str::to_owned);
         let ids = option_semantic_ids(
@@ -237,10 +247,12 @@ impl Select {
             .map(SelectOption::value)
     }
 
+    /// 返回当前选项；未选择时为 None。
     pub fn selected_option(&self) -> Option<&SelectOption> {
         self.selected.and_then(|index| self.options.get(index))
     }
 
+    /// 按当前下标静默选择；越界或禁用下标视为无选择，变化只请求 Paint。
     pub fn set_selected(&mut self, index: Option<usize>) {
         let index = index.filter(|index| {
             self.options
@@ -253,6 +265,7 @@ impl Select {
         }
     }
 
+    /// 按稳定选项值静默选择；None、未知值或禁用选项清空选择，不产生 Changed。
     pub fn set_value(&mut self, value: Option<&str>) {
         let selected = value.and_then(|value| {
             self.options
@@ -262,6 +275,7 @@ impl Select {
         self.set_selected(selected);
     }
 
+    /// 静默设置门禁；禁用时关闭弹层并清除搜索／高亮暂态，不改变已选值。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -272,10 +286,12 @@ impl Select {
         }
     }
 
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 切换清空入口，变化只请求 Paint；不立即清除当前选择。
     pub fn set_allow_clear(&mut self, allow_clear: bool) {
         if self.allow_clear != allow_clear {
             self.allow_clear = allow_clear;
@@ -283,10 +299,12 @@ impl Select {
         }
     }
 
+    /// 查询是否提供清空入口。
     pub fn allow_clear(&self) -> bool {
         self.allow_clear
     }
 
+    /// 切换弹层搜索；关闭时清空查询，并刷新过滤后的候选几何。
     pub fn set_show_search(&mut self, show_search: bool) {
         if self.show_search != show_search {
             self.show_search = show_search;
@@ -298,18 +316,22 @@ impl Select {
         }
     }
 
+    /// 查询是否启用弹层搜索。
     pub fn show_search(&self) -> bool {
         self.show_search
     }
 
+    /// 返回当前弹层搜索文本。
     pub fn search_query(&self) -> &str {
         &self.search_query
     }
 
+    /// 查询当前打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 静默开关弹层，禁用时不能打开；打开时选定可见高亮，关闭时清空搜索与高亮并重算边界。
     pub fn set_open(&mut self, open: bool) {
         let open = open && self.enabled;
         if self.open != open {
@@ -324,17 +346,19 @@ impl Select {
                 self.search_query.clear();
                 self.highlighted = None;
             }
-            // Closing clears popup bounds. Reopening must restore the anchor
-            // and extent even when the surrounding viewport has not changed.
+            // 关闭会清空弹层边界；重新打开时即使外围视口未变，
+            // 也必须恢复锚点和范围。
             self.update_popup_bounds();
             self.dirty = true;
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &SelectStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SelectStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -343,6 +367,7 @@ impl Select {
         &mut self.style
     }
 
+    /// 更新弹层可用定位区域，变化时重算弹层位置和范围。
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
@@ -350,6 +375,7 @@ impl Select {
         }
     }
 
+    /// 仅在弹层打开时返回已定位的边界。
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
     }
@@ -459,6 +485,7 @@ impl Select {
         true
     }
 
+    /// 用户清空入口；有选择时清空并返回 Cleared，无变化时返回 None。
     fn clear_selection(&mut self) -> SelectEvent {
         if self.selected.take().is_some() {
             self.dirty = true;
@@ -507,6 +534,7 @@ impl Select {
         }
     }
 
+    /// 提交存在且未禁用的候选并关闭弹层；值变化返回 Changed，同值返回 Closed，不在本方法检查搜索可见性。
     fn commit(&mut self, index: usize) -> SelectEvent {
         if self.options.get(index).is_none_or(|option| option.disabled) {
             return SelectEvent::None;
@@ -616,6 +644,7 @@ impl Select {
         }
     }
 
+    /// 将一次选择结果转换为统一 Action；不重新执行选择逻辑。
     fn event_update(&self, event: SelectEvent) -> WidgetUpdate {
         let action = match event {
             SelectEvent::None => return WidgetUpdate::default(),
@@ -782,7 +811,7 @@ impl Widget for Select {
                     self.set_open(false);
                     SelectEvent::Closed
                 }
-                // Values are stable option keys, never translated display labels.
+                // 值使用稳定选项 key，不使用翻译后的显示标签。
                 A::SetValue(key) => {
                     let mut matching = self
                         .options
@@ -913,9 +942,8 @@ impl Widget for Select {
             } else {
                 1.0
             };
-        // The selected label occupies one line; long options must not paint over
-        // the arrow or escape a compact toolbar field. Keep the full option for
-        // the popup and accessibility value.
+        // 选中标签占一行；长选项不能覆盖箭头或超出紧凑工具栏字段。
+        // 弹层和辅助功能值仍保留完整选项。
         let text_clip = Rect::from_min_max(
             Vec2::new(origin_x, self.field_bounds.min.y),
             Vec2::new(
@@ -924,8 +952,7 @@ impl Widget for Select {
             ),
         );
         renderer.push_clip(text_clip);
-        // Keep compatibility drawing recoverable when the host rejects a font
-        // preparation; centering must not turn that failure into a panic.
+        // 宿主拒绝字体准备时，兼容绘制应保持可恢复；居中计算不能把失败变成 panic。
         let _ = renderer.draw_text_layout(&label, text_color);
         renderer.pop_clip();
         if self.allow_clear && self.selected.is_some() && self.enabled {
@@ -944,8 +971,8 @@ impl Widget for Select {
             ),
             self.field_bounds.max,
         );
-        // A geometric chevron has the same center when open or closed and is
-        // independent of the selected font's ascent and caret-symbol bearing.
+        // 几何折线箭头在展开和关闭时保持同一中心，
+        // 不受当前字体上升部或箭头字符边距影响。
         let width = (self.style.font_size * 0.6).min(arrow.width() * 0.55);
         if width > 0. {
             let center = (arrow.min + arrow.max) * 0.5;
@@ -1102,6 +1129,7 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
     }
 }
 
+/// 选择框字段、弹层和选项的外观与文案配置，不持有选中值。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectStyle {
     pub size: Vec2,
@@ -1136,6 +1164,7 @@ pub struct SelectStyle {
 }
 
 impl SelectStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let [mr, mg, mb, _] = theme.palette.muted.to_rgba();
         let [ar, ag, ab, _] = theme.palette.accent.to_rgba();
@@ -1204,6 +1233,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl Select {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: SelectStyle) {
         if self.style == style {
             return;
@@ -1212,6 +1242,7 @@ impl Select {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: SelectStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1220,6 +1251,7 @@ impl Select {
 }
 
 impl SelectStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.padding == other.padding
@@ -1240,6 +1272,7 @@ impl SelectStyle {
 }
 
 impl Select {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -1404,8 +1437,8 @@ mod tests {
         select.render(&mut renderer);
         assert_eq!(renderer.clip_rect(), None);
         let mesh = renderer.into_mesh();
-        // Only visible label quads enter the mesh. The arrow is font-independent
-        // geometry, painted after restoring the ancestor clip.
+        // 只有可见标签四边形进入网格；箭头使用独立于字体的几何，
+        // 恢复祖先裁剪后再绘制。
         let (glyphs, chrome): (Vec<&cell_graphics::paint::GlyphQuad>, Vec<_>) =
             mesh.glyphs.iter().partition(|glyph| {
                 glyph.clip_min.y == select.field_bounds.min.y

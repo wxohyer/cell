@@ -1,4 +1,4 @@
-//! Immediate Boolean switch. All user input shares one guarded value transition.
+//! 即时布尔开关；所有用户输入共用同一个带门禁的值转换入口。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ use crate::{
     style::Theme,
 };
 
-/// Visual presets; custom Rust styles and explicit width/height remain supported.
+/// 视觉预设；仍支持自定义 Rust 样式与显式宽高。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SwitchSize {
     #[default]
@@ -59,6 +59,7 @@ impl SwitchSize {
     }
 }
 
+/// 开关一次交互的布尔切换结果；程序化投影不产生此用户结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitchEvent {
     #[default]
@@ -66,7 +67,7 @@ pub enum SwitchEvent {
     Toggled(bool),
 }
 
-/// A two-state Boolean control. Loading and read-only never change its stored value.
+/// 双态布尔控件，持有当前值及交互状态；加载和只读状态不改变所存值。
 #[derive(Clone, Debug)]
 pub struct Switch {
     id: WidgetId,
@@ -105,10 +106,12 @@ impl Default for Switch {
 }
 
 impl Switch {
+    /// 创建主题管理、初始关闭且启用的布尔开关。
     pub fn new() -> Self {
         Self::themed(SwitchStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(style: SwitchStyle) -> Self {
         Self::themed(style, false)
     }
@@ -146,48 +149,60 @@ impl Switch {
         }
     }
 
+    /// 返回当前布尔选中值。
     pub fn checked(&self) -> bool {
         self.checked
     }
     pub fn size(&self) -> SwitchSize {
         self.size
     }
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
+    /// 查询当前是否处于加载状态。
     pub fn is_loading(&self) -> bool {
         self.loading
     }
+    /// 查询当前是否只读。
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
+    /// 返回开启状态的展示文案。
     pub fn checked_text(&self) -> &str {
         &self.checked_text
     }
+    /// 返回关闭状态的展示文案。
     pub fn unchecked_text(&self) -> &str {
         &self.unchecked_text
     }
+    /// 返回开启状态的图标引用。
     pub fn checked_icon(&self) -> Option<&IconRef> {
         self.checked_icon.as_ref()
     }
+    /// 返回关闭状态的图标引用。
     pub fn unchecked_icon(&self) -> Option<&IconRef> {
         self.unchecked_icon.as_ref()
     }
+    /// 返回独立辅助功能名称。
     pub fn semantics_label(&self) -> Option<&str> {
         self.semantics_label.as_deref()
     }
+    /// 返回实际可交互的控件表面边界。
     pub fn control_bounds(&self) -> Rect {
         self.control_bounds
     }
+    /// 返回当前动画进度对应的滑钮边界。
     pub fn knob_bounds(&self) -> Rect {
         self.knob_bounds
     }
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &SwitchStyle {
         &self.style
     }
 
-    /// Silent host updates cancel an in-flight press when the value changes.
-    /// Reapplying the same binding value does not retire a valid user press.
+    /// 静默宿主更新在值变化时取消进行中的按压；
+    /// 重复投影同一绑定值不会退役有效的用户按压。
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
             self.cancel_press_preserving_focus();
@@ -198,6 +213,7 @@ impl Switch {
         }
     }
 
+    /// 应用尺寸预设；变化请求 Layout 与重绘，不改变布尔值。
     pub fn set_size(&mut self, size: SwitchSize) {
         if self.size != size {
             self.size = size;
@@ -207,6 +223,7 @@ impl Switch {
         }
     }
 
+    /// 静默切换启用状态；禁用时清除键盘按压、按钮交互和动画，不改变选中值。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -220,6 +237,7 @@ impl Switch {
         }
     }
 
+    /// 静默切换加载状态；变化取消按压但保留焦点，复位旋转相位并请求 Paint。
     pub fn set_loading(&mut self, loading: bool) {
         if self.loading != loading {
             self.loading = loading;
@@ -229,6 +247,7 @@ impl Switch {
         }
     }
 
+    /// 静默切换只读状态；变化取消按压但保留焦点与值，并请求 Paint。
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only != read_only {
             self.read_only = read_only;
@@ -237,6 +256,7 @@ impl Switch {
         }
     }
 
+    /// 静默设置开启时文案；变化请求 Layout 与重绘。
     pub fn set_checked_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.checked_text != text {
@@ -246,6 +266,7 @@ impl Switch {
         }
     }
 
+    /// 静默设置关闭时文案；变化请求 Layout 与重绘。
     pub fn set_unchecked_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.unchecked_text != text {
@@ -255,6 +276,7 @@ impl Switch {
         }
     }
 
+    /// 静默设置开启时图标；变化请求 Layout 与重绘。
     pub fn set_checked_icon(&mut self, icon: Option<IconRef>) {
         if self.checked_icon != icon {
             self.checked_icon = icon;
@@ -263,6 +285,7 @@ impl Switch {
         }
     }
 
+    /// 静默设置关闭时图标；变化请求 Layout 与重绘。
     pub fn set_unchecked_icon(&mut self, icon: Option<IconRef>) {
         if self.unchecked_icon != icon {
             self.unchecked_icon = icon;
@@ -271,7 +294,7 @@ impl Switch {
         }
     }
 
-    /// An independent accessible name; visible on/off content is a state value.
+    /// 独立的辅助功能名称；可见的开／关内容表示状态值。
     pub fn set_semantics_label(&mut self, label: Option<String>) {
         if self.semantics_label != label {
             self.semantics_label = label;
@@ -279,6 +302,7 @@ impl Switch {
         }
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SwitchStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -291,6 +315,7 @@ impl Switch {
         self.enabled && !self.loading && !self.read_only
     }
 
+    /// 清除键盘与指针按压并吸附交互动画，保留原焦点及悬停，不发出用户切换。
     fn cancel_press_preserving_focus(&mut self) {
         let focused = self.interaction.focused();
         let visible = self.interaction.focus_visible();
@@ -308,7 +333,7 @@ impl Switch {
         );
     }
 
-    /// The sole user transition; directional commands are idempotent.
+    /// 唯一用户值转换入口；方向命令具有幂等性。
     fn user_set_checked(&mut self, checked: bool) -> SwitchEvent {
         if !self.interactive() || self.checked == checked {
             return SwitchEvent::None;
@@ -318,6 +343,7 @@ impl Switch {
         SwitchEvent::Toggled(checked)
     }
 
+    /// 通过统一门禁执行用户转换，仅在值实际变化时发出布尔 ValueChanged 并请求 Paint。
     fn emit_user_change(&mut self, ctx: &mut EventContext<'_>, checked: bool) {
         if let SwitchEvent::Toggled(value) = self.user_set_checked(checked) {
             ctx.emit_action_value(UiActionKind::ValueChanged, UiActionValue::Bool(value));
@@ -616,7 +642,7 @@ impl Widget for Switch {
                 self.cancel_press_preserving_focus();
                 ctx.release_pointer();
             }
-            // Focus remains navigable in read-only state.
+            // 只读状态仍允许焦点导航。
             self.interaction
                 .handle_event(self.control_bounds, self.enabled, ctx, event);
             self.dirty = true;
@@ -916,7 +942,7 @@ impl Widget for Switch {
             ),
             alpha,
         );
-        // Press stretches toward the target while remaining inside the track.
+        // 按压时向目标方向拉伸，但保持在轨道内部。
         let stretch = self.interaction_motion.press() * self.knob_bounds.width() * 0.15;
         let track = self.inner_track();
         let pressed = if self.checked {
@@ -1004,6 +1030,7 @@ impl Widget for Switch {
     }
 }
 
+/// 开关轨道、滑钮、文字及各交互状态的视觉配置，不持有布尔值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitchStyle {
     pub size: Vec2,
@@ -1033,6 +1060,7 @@ pub struct SwitchStyle {
 }
 
 impl SwitchStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         Self::from_theme_size(theme, SwitchSize::Medium)
     }
@@ -1073,6 +1101,7 @@ impl SwitchStyle {
         style
     }
 
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.padding == other.padding
@@ -1096,6 +1125,7 @@ impl Default for SwitchStyle {
 }
 
 impl Switch {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: SwitchStyle) {
         if self.style == style {
             return;
@@ -1104,11 +1134,13 @@ impl Switch {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: SwitchStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
         self.apply_resolved_style(style);
     }
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.theme_managed && !self.declarative_managed
     }

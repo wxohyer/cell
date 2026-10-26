@@ -1,7 +1,8 @@
-//! Parent-owned theme patches. Bindings retain authored sources, never geometry.
+//! 父容器拥有的主题补丁；绑定保存作者来源，不保存派生几何。
 use super::layout_validation::ValidatedSlot;
 use super::*;
 
+/// 保存单个子节点的父 Slot 作者来源与主题绑定关系。
 pub(super) struct SlotStyleBinding {
     pub parent: WidgetId,
     pub kind: SlotParentKind,
@@ -9,6 +10,7 @@ pub(super) struct SlotStyleBinding {
     element: UiElement,
 }
 
+/// 已校验的控件样式与父 Slot 补丁集合，供同一次主题更新统一应用。
 pub(crate) struct PreparedThemeStyles {
     pub(super) widgets: Vec<(WidgetId, PreparedWidgetStyle)>,
     pub(super) slots: Vec<(WidgetId, PreparedWidgetStyle)>,
@@ -26,6 +28,7 @@ fn widget_layout(widget: &dyn Widget) -> WidgetLayoutDescriptor {
 }
 
 impl Builder<'_> {
+    /// 先解析并校验实际挂载子控件的 Slot，再登记父身份与作者来源；不保存派生布局几何。
     pub(super) fn register_slot_style(
         &mut self,
         element: &UiElement,
@@ -43,7 +46,7 @@ impl Builder<'_> {
         let mut element = element.clone();
         element.children.clear();
         element.text.clear();
-        // Retain non-Slot attributes only for cross-field validation (e.g. legacy width).
+        // 仅为跨字段校验保留非 Slot 属性，例如旧 width 字段。
         element
             .attributes
             .retain(|name, _| !name.starts_with("slot-"));
@@ -61,14 +64,14 @@ impl Builder<'_> {
 }
 
 impl BuildOutput {
-    /// Owner of a child's incoming declarative Slot, independent of author IDs.
+    /// 子控件所属声明式 Slot 的父容器身份，与作者 ID 独立。
     pub fn slot_parent(&self, child: WidgetId) -> Option<WidgetId> {
         self.slot_style_bindings
             .get(&self.attachment_widget(child))
             .map(|binding| binding.parent)
     }
 
-    /// Effective CSS / inline / XML source, retained across successful and failed themes.
+    /// 级联后的 CSS、行内或 XML 来源；主题准备成功或失败均保留。
     pub fn slot_style_source(&self, child: WidgetId, field: &str) -> StyleSource {
         self.slot_style_bindings
             .get(&self.attachment_widget(child))
@@ -77,12 +80,12 @@ impl BuildOutput {
             .unwrap_or_default()
     }
 
-    /// Failed Slot theme updates, bounded to one diagnostic per bound child.
-    /// A successful theme transaction clears these diagnostics.
+    /// Slot 主题更新失败诊断，每个绑定子节点最多一条；主题事务成功后清除。
     pub fn slot_style_diagnostics(&self) -> BTreeMap<WidgetId, String> {
         self.slot_style_diagnostics.borrow().clone()
     }
 
+    /// 只读准备含主题令牌的父 Slot 补丁；逐子节点保留失败诊断，任一失败则不交付整组补丁。
     pub(super) fn prepare_slot_styles(
         &self,
         scene: &UiScene,
@@ -155,6 +158,7 @@ impl BuildOutput {
         }
     }
 
+    /// 向仍存在的父控件应用已准备 Slot 补丁并清除诊断；调用前须保证准备时的身份和拓扑未变。
     pub(super) fn apply_slot_styles(
         &mut self,
         scene: &mut UiScene,
@@ -167,6 +171,7 @@ impl BuildOutput {
     }
 }
 
+/// 比较实际父 Slot，只有值变化时才准备原地 setter；未知父类型或不存在的子边不生成补丁。
 fn prepare_patch(
     parent: &dyn Widget,
     child: WidgetId,
@@ -181,8 +186,7 @@ fn prepare_patch(
                 return None;
             }
             Some(PreparedWidgetStyle::new(move |parent| {
-                // Preparation checked the same child's actual capability and Slot parser.
-                // No widget topology can change between preparation and synchronous apply.
+                // 准备阶段已检查同一子节点的实际能力与 Slot 解析；同步应用前控件拓扑不会改变。
                 parent
                     .as_any_mut()
                     .downcast_mut::<$ty>()

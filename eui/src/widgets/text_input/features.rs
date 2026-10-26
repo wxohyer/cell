@@ -1,5 +1,6 @@
 use super::*;
 
+/// 输入框尺寸预设，统一字体、留边和装饰槽尺寸。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextInputSize {
     Small,
@@ -7,6 +8,7 @@ pub enum TextInputSize {
     Medium,
     Large,
 }
+/// 输入框表面与边框的视觉形态，不改变文本编辑语义。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextInputVariant {
     #[default]
@@ -15,6 +17,7 @@ pub enum TextInputVariant {
     Borderless,
     Underlined,
 }
+/// 宿主指定的校验展示状态，不直接修改文本或判定提交结果。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextInputStatus {
     #[default]
@@ -22,12 +25,14 @@ pub enum TextInputStatus {
     Error,
     Warning,
 }
+/// 长度与计数的单位策略：UTF-16 单元或扩展字素簇。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextInputCountMode {
     #[default]
     Utf16,
     Graphemes,
 }
+/// 输入框装饰区域的局部操作身份，用于清空或密码显隐按压匹配。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum DecorationAction {
     Clear,
@@ -48,7 +53,7 @@ macro_rules! property {
     };
 }
 impl TextInput {
-    /// Internal composition policy only; ordinary TextInput defaults stay intact.
+    /// 仅供内部组合控件使用的策略；普通 TextInput 默认行为保持不变。
     pub(crate) fn set_composite_decorations(
         &mut self,
         icon: Option<Color32>,
@@ -74,9 +79,11 @@ impl TextInput {
     pub(crate) fn composite_clear_bounds(&self) -> Option<Rect> {
         self.decoration_rect(DecorationAction::Clear)
     }
+    /// 返回宿主设置的校验展示状态。
     pub fn status(&self) -> TextInputStatus {
         self.status
     }
+    /// 静默切换校验外观，变化只请求 Paint，不修改文本或提交结果。
     pub fn set_status(&mut self, status: TextInputStatus) {
         if self.status != status {
             self.status = status;
@@ -92,6 +99,7 @@ impl TextInput {
     pub fn size(&self) -> TextInputSize {
         self.size
     }
+    /// 应用输入尺寸预设并更新字体、留边、最小高度和圆角，通过统一样式入口传播失效。
     pub fn set_size(&mut self, size: TextInputSize) {
         if self.size != size {
             self.size = size;
@@ -105,9 +113,11 @@ impl TextInput {
             self.decorations_changed();
         }
     }
+    /// 返回当前展示形态。
     pub fn variant(&self) -> TextInputVariant {
         self.variant
     }
+    /// 静默切换表面形态并刷新主题相关样式，不改变编辑缓冲。
     pub fn set_variant(&mut self, variant: TextInputVariant) {
         if self.variant != variant {
             self.variant = variant;
@@ -136,12 +146,15 @@ impl TextInput {
         self.set_declarative_style(style);
         self.dirty |= metadata_changed;
     }
+    /// 返回可见前缀文本，不包含在编辑正文中。
     pub fn prefix(&self) -> Option<&str> {
         self.prefix.as_deref()
     }
+    /// 返回可见后缀文本，不包含在编辑正文中。
     pub fn suffix(&self) -> Option<&str> {
         self.suffix.as_deref()
     }
+    /// 保存前缀展示文本，空串仍保留为 Some；变化使装饰几何和 Layout 失效。
     pub fn set_prefix(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.prefix.as_ref() != Some(&text) {
@@ -149,6 +162,7 @@ impl TextInput {
             self.decorations_changed();
         }
     }
+    /// 保存后缀展示文本，空串仍保留为 Some；变化使装饰几何和 Layout 失效。
     pub fn set_suffix(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.suffix.as_ref() != Some(&text) {
@@ -156,37 +170,45 @@ impl TextInput {
             self.decorations_changed();
         }
     }
+    /// 移除前缀展示；有变化时更新装饰几何。
     pub fn clear_prefix(&mut self) {
         if self.prefix.take().is_some() {
             self.decorations_changed();
         }
     }
+    /// 移除后缀展示；有变化时更新装饰几何。
     pub fn clear_suffix(&mut self) {
         if self.suffix.take().is_some() {
             self.decorations_changed();
         }
     }
+    /// 返回前缀图标引用。
     pub fn prefix_icon(&self) -> Option<&crate::IconRef> {
         self.prefix_icon.as_ref()
     }
+    /// 返回后缀图标引用。
     pub fn suffix_icon(&self) -> Option<&crate::IconRef> {
         self.suffix_icon.as_ref()
     }
+    /// 静默替换前缀图标，变化使装饰几何和 Layout 失效。
     pub fn set_prefix_icon(&mut self, icon: Option<crate::IconRef>) {
         if self.prefix_icon != icon {
             self.prefix_icon = icon;
             self.decorations_changed();
         }
     }
+    /// 静默替换后缀图标，变化使装饰几何和 Layout 失效。
     pub fn set_suffix_icon(&mut self, icon: Option<crate::IconRef>) {
         if self.suffix_icon != icon {
             self.suffix_icon = icon;
             self.decorations_changed();
         }
     }
+    /// 查询是否启用密码显隐按钮。
     pub fn has_password_reveal(&self) -> bool {
         self.password_reveal
     }
+    /// 切换显隐按钮能力，变化重建装饰几何；不改变真实文本。
     pub fn set_password_reveal(&mut self, reveal: bool) {
         if self.password_reveal != reveal {
             self.password_reveal = reveal;
@@ -194,9 +216,11 @@ impl TextInput {
             self.decorations_changed();
         }
     }
+    /// 查询密码模式下是否正在显示明文。
     pub fn is_password_visible(&self) -> bool {
         self.password && self.password_visible.get()
     }
+    /// 静默设置密码显示标志，变化只请求 Paint；真实文本保持不变。
     pub fn set_password_visible(&mut self, visible: bool) {
         if self.password && self.password_visible.get() != visible {
             self.password_visible.set(visible);
@@ -205,12 +229,14 @@ impl TextInput {
             self.dirty = true;
         }
     }
+    /// 按当前计数模式返回实际文本长度。
     pub fn count(&self) -> usize {
         match self.count_mode {
             TextInputCountMode::Utf16 => self.text.encode_utf16().count(),
             TextInputCountMode::Graphemes => self.text.graphemes(true).count(),
         }
     }
+    /// 查询实际文本长度是否超过独立展示计数上限。
     pub fn count_exceeded(&self) -> bool {
         self.count_max.is_some_and(|max| self.count() > max)
     }
@@ -241,6 +267,7 @@ impl TextInput {
             }
         }
     }
+    /// 装饰配置变化后请求 Layout，刷新显隐按钮并使缓存光标几何失效。
     pub(super) fn decorations_changed(&mut self) {
         self.arrange_reveal();
         self.editing_geometry.borrow_mut().take();
@@ -249,6 +276,7 @@ impl TextInput {
         self.dirty = true;
         self.layout_dirty = true;
     }
+    /// 清空当前组合文本和其光标范围，不修改已提交编辑缓冲。
     pub(super) fn cancel_composition(&mut self) {
         self.preedit.clear();
         self.preedit_cursor = None;
@@ -266,12 +294,12 @@ impl TextInput {
     pub(super) fn composition_range(&self) -> Range<usize> {
         self.selection_range().unwrap_or(self.cursor..self.cursor)
     }
-    /// User changes share one admission path. Host projections intentionally do not.
+    /// 用户变更共用一个准入入口；宿主投影有意不走此入口。
     pub(super) fn replace_selection(&mut self, insert: &str) -> bool {
         let insert = self.normalize_insert(insert);
         let range = self.composition_range();
-        // UTF-16 is additive, while grapheme boundaries depend on the complete
-        // splice (regional indicators and ZWJ can merge with either neighbor).
+        // UTF-16 长度可相加，而字素边界取决于完整拼接结果；
+        // 区域指示符与 ZWJ 可能与任一侧邻接文本合并。
         let mut next = self.text.clone();
         next.replace_range(range.clone(), &insert);
         let mut desired = range.start + insert.len();
@@ -386,7 +414,7 @@ impl TextInput {
                 },
         )
     }
-    /// The sole text viewport used by layout, painting, scrolling, hit testing and IME.
+    /// 布局、绘制、滚动、命中测试和 IME 共用的唯一文本视口。
     pub(super) fn content_rect(&self) -> Rect {
         let (left, right) = self.decoration_widths();
         let min = self.field_bounds.min + self.style.padding;

@@ -8,7 +8,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("eui-font-gate-{}", uuid::Uuid::new_v4()));
-        // A bounded SFNT directory with one table; validation does not parse glyph outlines.
+        // 只含一个表的有界 SFNT 目录；验证不会解析字形轮廓。
         let mut sfnt = vec![0u8; 32];
         sfnt[..4].copy_from_slice(&[0, 1, 0, 0]);
         sfnt[4..6].copy_from_slice(&1u16.to_be_bytes());

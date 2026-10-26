@@ -1,7 +1,8 @@
-//! Explicit supported commands and mathematical atom classification.
+//! 显式列出受支持的命令与数学原子分类。
 
 use super::AtomClass;
 
+/// 按受支持字符确定数学原子类别，未特列字符视为普通原子。
 pub(super) fn classify(character: char) -> AtomClass {
     match character {
         '+' | '-' | '−' | '±' | '∓' | '×' | '·' | '÷' | '⋅' => AtomClass::Binary,
@@ -15,6 +16,7 @@ pub(super) fn classify(character: char) -> AtomClass {
     }
 }
 
+/// 将显式支持的命令名映射到 Unicode 符号，未知命令返回 None。
 pub(super) fn command_symbol(command: &str) -> Option<char> {
     Some(match command {
         "alpha" => 'α',
@@ -35,7 +37,7 @@ pub(super) fn command_symbol(command: &str) -> Option<char> {
     })
 }
 
-/// Character escapes accepted in both mathematics and plain `\text` content.
+/// 数学表达式与普通 `\text` 内容共同支持的字符转义。
 pub(super) fn escaped_character(character: char) -> Option<char> {
     match character {
         '{' | '}' | '_' | '%' | '&' | '#' | '$' | '\\' | ' ' => Some(character),
@@ -43,6 +45,7 @@ pub(super) fn escaped_character(character: char) -> Option<char> {
     }
 }
 
+/// 返回受支持间距命令的 em 值，包含有界负间距。
 pub(super) fn command_space(command: &str) -> Option<f32> {
     Some(match command {
         "," => 1.0 / 6.0,

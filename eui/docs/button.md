@@ -1,5 +1,14 @@
 # Button：类型、状态与输入
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `Button`、`ButtonStyle`、`ButtonEvent` |
+| 实现 | [控件源码](../src/widgets/button.rs) |
+| 职责与边界 | 离散激活与按压反馈；应用命令由宿主处理。 |
+
+
 Button 是基础 `eui` Widget，不拥有业务异步任务、表单提交或项目事务。
 宿主接收既有 `Activated` 动作，设置 loading 并在任务完成后恢复；程序设置状态不发用户动作。
 

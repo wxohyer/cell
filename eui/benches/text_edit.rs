@@ -1,4 +1,4 @@
-//! Deterministic latency samples. Run the same release binary conditions before/after changes.
+//! 确定性延迟采样；变更前后应在相同条件下运行 release 二进制。
 use eui::{FontAtlas, TextInput, UiRuntime, UiScene, Widget};
 use math::Vec2;
 use std::{hint::black_box, time::Instant};
@@ -85,7 +85,7 @@ fn main() {
             let mut times = Vec::new();
             for index in 0..samples + warmup {
                 let t = Instant::now();
-                // Alternate end-of-line/near-start positions, with y varying over rows.
+                // 交替使用行末和靠近行首的位置，y 坐标跨行变化。
                 runtime.pointer_moved(Vec2::new(
                     if index % 2 == 0 { 770.0 } else { 30.0 },
                     20.0 + (index % 8) as f32 * 24.0,

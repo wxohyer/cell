@@ -1,4 +1,4 @@
-//! Bounded water filling. Infeasible limits degrade explicitly, never overflow the slot.
+//! 有界注水分配。限制不可满足时显式降级，不让分配溢出 Slot。
 
 pub(super) fn solve(
     wanted: &[f32],

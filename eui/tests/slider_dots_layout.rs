@@ -1,5 +1,5 @@
-//! Exercise the checked-in Showcase examples through the declarative factory and
-//! inspect the actual shader geometry, rather than reproducing Slider stop logic.
+//! 通过声明式工厂加载仓库中的 Showcase 示例，
+//! 检查实际着色器几何，不另行复现 Slider 的停靠点逻辑。
 use eui::*;
 use input::{UiInputCollector, UiInputKey};
 use math::{Rect, Vec2};
@@ -38,8 +38,8 @@ fn rendered_dots(ui: &mut DeclarativeUi, id: WidgetId, size: Vec2) -> Vec<Vec2> 
             let mut renderer = Renderer::new(&mut font, None);
             slider.render(&mut renderer);
             let mesh = renderer.into_mesh();
-            // Analytic filled circle quads carry their physical half extents and
-            // radius in the shader payload. Each quad contributes four vertices.
+            // 解析填充圆的四边形在着色器载荷中携带物理半尺寸与半径，
+            // 每个四边形贡献四个顶点。
             mesh.vertices
                 .chunks_exact(4)
                 .filter_map(|quad| {

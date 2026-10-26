@@ -1,4 +1,4 @@
-//! Internal visual interpolation helpers shared by interactive widgets.
+//! 交互控件共享的内部视觉插值辅助函数。
 
 use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 

@@ -25,6 +25,7 @@ pub struct SizeBox {
 }
 
 impl SizeBox {
+    /// 创建空尺寸约束包装器，默认由正文测量尺寸加留白决定外框。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -41,16 +42,19 @@ impl SizeBox {
         }
     }
 
+    /// 安装 typed 正文并返回包装器，沿用同一子节点所有权入口。
     pub fn with_child<W: Widget + 'static>(mut self, widget: W) -> Self {
         self.set_child(Box::new(widget));
         self
     }
 
+    /// 替换唯一正文并使布局失效。
     pub fn set_child(&mut self, widget: WidgetRef) {
         self.child = Some(widget);
         self.dirty = true;
     }
 
+    /// 清除正文并使布局失效。
     pub fn clear_child(&mut self) {
         self.child = None;
         self.dirty = true;
@@ -64,6 +68,7 @@ impl SizeBox {
         self.child.as_mut()
     }
 
+    /// 归一化横纵留白，变化时重新测量正文与外框。
     pub fn set_padding(&mut self, padding: Vec2) {
         let padding = metrics::size(padding);
         if (self.padding.x - padding.x).abs() > f32::EPSILON
@@ -74,6 +79,7 @@ impl SizeBox {
         }
     }
 
+    /// 设置可选逻辑宽度；None 恢复由正文测量，变化时使布局失效。
     pub fn set_width(&mut self, width: Option<f32>) {
         let width = metrics::optional_extent(width);
         if self.width != width {
@@ -86,6 +92,7 @@ impl SizeBox {
         self.width
     }
 
+    /// 设置可选逻辑高度；None 恢复由正文测量，变化时使布局失效。
     pub fn set_height(&mut self, height: Option<f32>) {
         let height = metrics::optional_extent(height);
         if self.height != height {
@@ -98,6 +105,7 @@ impl SizeBox {
         self.height
     }
 
+    /// 归一化可选最小宽度并使变化后的布局失效。
     pub fn set_min_width(&mut self, min_width: Option<f32>) {
         let min_width = metrics::optional_extent(min_width);
         if self.min_width != min_width {
@@ -106,6 +114,7 @@ impl SizeBox {
         }
     }
 
+    /// 归一化可选最小高度并使变化后的布局失效。
     pub fn set_min_height(&mut self, min_height: Option<f32>) {
         let min_height = metrics::optional_extent(min_height);
         if self.min_height != min_height {
@@ -114,6 +123,7 @@ impl SizeBox {
         }
     }
 
+    /// 归一化可选最大宽度并使变化后的布局失效。
     pub fn set_max_width(&mut self, max_width: Option<f32>) {
         let max_width = metrics::optional_extent(max_width);
         if self.max_width != max_width {
@@ -122,6 +132,7 @@ impl SizeBox {
         }
     }
 
+    /// 归一化可选最大高度并使变化后的布局失效。
     pub fn set_max_height(&mut self, max_height: Option<f32>) {
         let max_height = metrics::optional_extent(max_height);
         if self.max_height != max_height {
@@ -153,8 +164,8 @@ impl SizeBox {
         requested.clamp(lower, upper).min(available)
     }
 
-    // Both compatibility measurement and arrangement must ask a wrapping child
-    // for height using the width that this wrapper will actually assign.
+    // 兼容测量与排列都须按包装器实际分配的宽度，
+    // 向可换行子节点查询高度。
     fn child_measure_max(&self, mut available: Vec2) -> Vec2 {
         if self.width.is_some() || self.max_width.is_some() {
             available.x = Self::resolve_dimension(
@@ -168,9 +179,8 @@ impl SizeBox {
         available
     }
 
-    // Slot limits apply to the content box. Unlike the legacy resolver they may
-    // require a child larger than the allocated outer box; the wrapper itself
-    // still honors its parent's final rectangle.
+    // Slot 限制作用于内容框。与旧解析器不同，它可能要求子节点大于外部分配框；
+    // 包装器自身仍遵守父容器给定的最终矩形。
     fn resolve_slot_dimension(
         preferred: f32,
         specified: Option<f32>,

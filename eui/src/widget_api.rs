@@ -1,7 +1,6 @@
-//! Canonical public re-exports for EUI widgets and layout containers.
+//! EUI 控件与布局容器的统一公开重导出。
 //!
-//! The crate root and prelude both consume this module so their public widget
-//! surface cannot drift through two independently maintained lists.
+//! crate 根和 prelude 都使用本模块，避免分别维护两份公开控件列表而发生漂移。
 
 pub use crate::layout::{
     Align, AnchorAxis, AnchorPanel, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength,

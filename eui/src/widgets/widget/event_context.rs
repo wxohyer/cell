@@ -9,15 +9,16 @@ use super::{
     widget_trait::WidgetInvalidation,
 };
 
-/// A pointer-capture change requested while handling a routed event.
+/// 处理路由事件时请求的指针捕获变更，由场景统一落实。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PointerCaptureRequest {
-    /// Route subsequent pointer events to this widget's path.
+    /// 将后续指针事件路由到此控件的路径。
     Capture(WidgetId),
-    /// Stop routing pointer events through the current capture path.
+    /// 结束沿当前捕获路径进行的指针路由。
     Release,
 }
 
+/// 当前事件回调产生的请求集合，持有 Action 与焦点／捕获／失效等意图；全局状态由场景落实。
 #[derive(Debug, Default)]
 pub(crate) struct EventOutput {
     pub(crate) actions: Vec<UiAction>,
@@ -29,7 +30,7 @@ pub(crate) struct EventOutput {
     pub(crate) clipboard_intents: Vec<crate::ClipboardIntent>,
 }
 
-/// 事件上下文，用于在事件回调中获取状态并控制传播。
+/// 一次路由回调的上下文，借用目标路径并提供焦点等观察值；积累传播控制和宿主请求，不直接拥有全局输入状态。
 pub struct EventContext<'a> {
     phase: UiEventPhase,
     target: WidgetId,
@@ -100,8 +101,8 @@ impl<'a> EventContext<'a> {
         self.overlay_keyboard_target = owns_keyboard;
     }
 
-    /// This overlay owns the current keyboard stream while another widget may
-    /// retain logical focus. Does not imply is_focused or focus-visible.
+    /// 此浮层拥有当前键盘流，而另一控件仍可保留逻辑焦点；
+    /// 不表示 `is_focused` 或焦点可见。
     pub fn owns_overlay_keyboard(&self) -> bool {
         self.overlay_keyboard_target
     }
@@ -112,7 +113,7 @@ impl<'a> EventContext<'a> {
     pub(crate) fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
     }
-    /// Explicit assistive activation of this target, independent of keyboard focus.
+    /// 目标收到显式辅助技术激活，与键盘焦点相互独立。
     pub fn is_semantic_activation(&self) -> bool {
         self.semantic_activation
     }
@@ -159,62 +160,62 @@ impl<'a> EventContext<'a> {
         self.propagation_stopped
     }
 
-    /// Read-only receipts emitted in this event callback. Composite adapters may
-    /// inspect a suffix after delegating to a standard control in this same context.
+    /// 只读查看本次事件回调产生的回执；组合适配器在同一上下文委托标准控件后，
+    /// 可检查新增的尾部回执。
     pub(crate) fn current_actions(&self) -> &[UiAction] {
         &self.output.actions
     }
 
-    /// Emits a widget-independent action from the widget currently handling the event.
+    /// 以当前处理事件的控件为来源发出控件无关的 Action。
     pub fn emit_action(&mut self, kind: UiActionKind) {
         self.output.actions.push(UiAction::new(self.current, kind));
     }
 
-    /// Emits a widget-independent action with a structured value.
+    /// 以当前控件为来源发出携带结构化值的控件无关 Action。
     pub fn emit_action_value(&mut self, kind: UiActionKind, value: UiActionValue) {
         self.output
             .actions
             .push(UiAction::new(self.current, kind).with_value(value));
     }
 
-    /// Requests keyboard focus for the widget currently handling the event.
+    /// 为当前处理事件的控件请求键盘焦点。
     pub fn request_focus(&mut self) {
         self.request_focus_for(self.current);
     }
 
-    /// Requests keyboard focus for a focusable widget in the active focus scope.
+    /// 为活动焦点作用域内可聚焦的控件请求键盘焦点；最终有效性由场景校验。
     pub fn request_focus_for(&mut self, widget: WidgetId) {
         if widget != self.current || !self.preserve_activation_focus {
             self.output.focus_request = Some(widget);
         }
     }
 
-    /// Captures the pointer to the widget currently handling the event.
+    /// 请求将指针捕获到当前处理事件的控件。
     pub fn capture_pointer(&mut self) {
         self.output.pointer_capture = Some(PointerCaptureRequest::Capture(self.current));
     }
 
-    /// Releases the active pointer capture.
+    /// 请求释放活动指针捕获。
     pub fn release_pointer(&mut self) {
         self.output.pointer_capture = Some(PointerCaptureRequest::Release);
     }
 
-    /// Requests repaint without invalidating layout.
+    /// 请求重绘，不使布局失效。
     pub fn request_paint(&mut self) {
         self.output.invalidation = self.output.invalidation.max(WidgetInvalidation::Paint);
     }
 
-    /// Requests a layout pass followed by repaint.
+    /// 请求重新布局并重绘。
     pub fn request_layout(&mut self) {
         self.output.invalidation = self.output.invalidation.max(WidgetInvalidation::Layout);
     }
 
-    /// Selects the platform cursor for this event pass.
+    /// 为本次事件处理请求平台光标。
     pub fn set_cursor_icon(&mut self, cursor_icon: CursorIcon) {
         self.output.cursor_icon = Some(cursor_icon);
     }
 
-    /// Supplies text that the platform host should write to its clipboard.
+    /// 提供应由平台宿主写入剪贴板的文本。
     pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.output.clipboard_intents.push(crate::ClipboardIntent {
@@ -230,7 +231,7 @@ impl<'a> EventContext<'a> {
         self.output.clipboard_intents.push(intent);
     }
 
-    /// Merges a retained widget update into this routed event transaction.
+    /// 将保留控件的更新结果合并到本次路由事件的输出集合。
     pub fn apply_widget_update(&mut self, update: WidgetUpdate) {
         self.output.actions.extend(update.actions);
         if update.focus_requested {

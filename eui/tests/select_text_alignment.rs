@@ -1,4 +1,4 @@
-//! Check actual text raster and arrow geometry against the retained field center.
+//! 对照保留字段的中心，检查实际文字栅格和箭头几何。
 use eui::*;
 use math::{Rect, Vec2};
 use std::{cell::RefCell, rc::Rc};
@@ -31,8 +31,8 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
     #[cfg(target_os = "macos")]
     {
         let mut manager = FontManager::empty();
-        // Keep native acceptance on the mapped system source; copying a whole TTC
-        // into an application font would consume the application byte budget.
+        // Native 验收使用映射的系统字体来源；若将整个 TTC 复制为应用字体，
+        // 会占用应用字体的字节预算。
         let report = manager.register_system_fonts();
         let resolution = manager.resolve_font(&FontRequest::families(FontFamilyList::new([
             FontFamily::named("PingFang SC"),

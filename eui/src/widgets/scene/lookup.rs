@@ -128,8 +128,8 @@ pub(super) fn find_widget_for_test(widget: &dyn Widget, id: WidgetId) -> Option<
         }
     });
     found.map(|widget| {
-        // SAFETY: test-only compatibility helper; the visitor is synchronous and
-        // no mutation occurs before the borrowed reference is used by the test.
+        // SAFETY: 仅供测试的兼容辅助函数；访问者同步执行，
+        // 测试使用借用引用前不发生修改。
         unsafe { &*widget }
     })
 }
@@ -154,8 +154,8 @@ pub(super) fn find_widget_mut_for_test(
         }
     });
     found.map(|widget| {
-        // SAFETY: test-only compatibility helper; the mutable visitor owns the
-        // unique tree borrow and the search stops after the first stable ID.
+        // SAFETY: 仅供测试的兼容辅助函数；可变访问者拥有树的唯一借用，
+        // 找到首个稳定 ID 后立即停止查找。
         unsafe { &mut *widget }
     })
 }

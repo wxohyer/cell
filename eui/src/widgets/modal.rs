@@ -28,6 +28,7 @@ impl Default for ModalStyle {
 }
 
 impl ModalStyle {
+    /// 从主题解析模态遮罩的默认视觉参数，不修改控件状态。
     pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
@@ -38,7 +39,7 @@ impl ModalStyle {
     }
 }
 
-/// 屏蔽背景交互的模态容器，可以承载任意子控件。
+/// 承载单个内容子树，向场景注册屏蔽背景交互的模态浮层与焦点作用域。
 pub struct Modal {
     id: WidgetId,
     content: WidgetRef,
@@ -54,10 +55,12 @@ pub struct Modal {
 }
 
 impl Modal {
+    /// 按默认主题创建初始可见的模态容器并接管内容。
     pub fn new(content: WidgetRef) -> Self {
         Self::themed(content, ModalStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式遮罩与内边距接管内容子树，不自动跟随主题。
     pub fn with_style(content: WidgetRef, style: ModalStyle) -> Self {
         Self::themed(content, style, false)
     }
@@ -78,16 +81,19 @@ impl Modal {
         }
     }
 
+    /// 替换模态内容子树，并请求布局与绘制。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
         self.layout_dirty = true;
     }
 
+    /// 返回当前保留内容的不可变引用。
     pub fn content(&self) -> &WidgetRef {
         &self.content
     }
 
+    /// 可变访问内容引用，不在此入口额外设置失效。
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         &mut self.content
     }
@@ -100,10 +106,12 @@ impl Modal {
         self.bounds
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ModalStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ModalStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -112,10 +120,12 @@ impl Modal {
         &mut self.style
     }
 
+    /// 返回控件当前可见状态。
     pub fn is_visible(&self) -> bool {
         self.visible
     }
 
+    /// 静默切换可见性并清除背景按压标记，变化时重新布局。
     pub fn set_visible(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -125,10 +135,12 @@ impl Modal {
         }
     }
 
+    /// 配置背景点击是否请求关闭，不改变当前可见性。
     pub fn set_dismiss_on_background(&mut self, dismiss: bool) {
         self.style.dismiss_on_background = dismiss;
     }
 
+    /// 配置 Escape 是否请求关闭，不立即关闭。
     pub fn set_dismiss_on_escape(&mut self, dismiss: bool) {
         self.style.dismiss_on_escape = dismiss;
     }
@@ -396,6 +408,7 @@ impl Modal {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ModalStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -404,6 +417,7 @@ impl Modal {
 }
 
 impl ModalStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.content_padding == other.content_padding
             && self.dismiss_on_background == other.dismiss_on_background
@@ -412,6 +426,7 @@ impl ModalStyle {
 }
 
 impl Modal {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

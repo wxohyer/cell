@@ -1,6 +1,6 @@
-//! Reproducible L6 CPU samples; no window, GPU submission, or FPS claim.
-//! Run: cargo bench --locked -p eui --bench layout_slots
-//! Allocation counters include alloc/alloc_zeroed/realloc requests, not retained/RSS bytes.
+//! 可复现的 L6 CPU 采样，不代表窗口、GPU 提交或 FPS 表现。
+//! 运行：cargo bench --locked -p eui --bench layout_slots
+//! 分配计数包含 alloc/alloc_zeroed/realloc 请求，不表示保留字节数或 RSS。
 use eui::{
     AnchorAxis, AnchorPanel, AnchorSlot, Button, FontAtlas, FontRole, LayoutLength, Renderer,
     SizeBox, UiRuntime, UiScene, Widget, WidgetId,
@@ -13,6 +13,7 @@ use std::{
     time::Instant,
 };
 
+/// 将分配操作转发给 System，仅在采样窗口累计请求次数与请求字节数。
 struct CountingAllocator;
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -23,7 +24,7 @@ fn count(size: usize) {
         BYTES.fetch_add(size as u64, Relaxed);
     }
 }
-// SAFETY: every operation forwards the original pointer/layout unchanged to System.
+// SAFETY: 每项操作均将原始指针／布局原样转发给 System。
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
@@ -138,7 +139,7 @@ fn main() {
         let text: Vec<_> = (0..count)
             .map(|i| format!("Layout 行 {i:04} e\u{301} measurement"))
             .collect();
-        // Vary width for misses while keeping strings and glyphs fixed; no string allocation in timed path.
+        // 通过改变宽度制造缓存未命中，字符串和字形保持固定；计时路径内不分配字符串。
         for label in &text {
             black_box(font.measure_text_with_role(label, 14.0, Some(200.0), FontRole::Ui));
         }

@@ -152,6 +152,7 @@ impl Default for ImageStyle {
 }
 
 impl ImageStyle {
+    /// 从主题解析图片的默认视觉参数，不修改控件状态。
     pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             tint: Color32::white(),
@@ -174,6 +175,7 @@ pub struct ImageSource {
 }
 
 impl ImageSource {
+    /// 用图集句柄和原始逻辑尺寸创建未翻转的图片来源。
     pub fn new(handle: ImageHandle, size: Vec2) -> Self {
         Self {
             handle,
@@ -183,11 +185,13 @@ impl ImageSource {
         }
     }
 
+    /// 切换图片来源的水平翻转标记。
     pub fn flipped_x(mut self) -> Self {
         self.flip_x = !self.flip_x;
         self
     }
 
+    /// 切换图片来源的垂直翻转标记。
     pub fn flipped_y(mut self) -> Self {
         self.flip_y = !self.flip_y;
         self
@@ -208,6 +212,7 @@ pub struct Image {
 }
 
 impl Image {
+    /// 创建默认主题样式的图片控件，允许暂时没有来源。
     pub fn new(source: Option<ImageSource>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -221,6 +226,7 @@ impl Image {
         }
     }
 
+    /// 以显式着色、适配与绘制策略创建图片控件。
     pub fn with_style(source: Option<ImageSource>, style: ImageStyle) -> Self {
         let mut image = Self::new(source);
         image.style = style;
@@ -228,6 +234,7 @@ impl Image {
         image
     }
 
+    /// 静默替换图片来源，变化时请求布局与绘制。
     pub fn set_source(&mut self, source: Option<ImageSource>) {
         if self.source != source {
             self.source = source;
@@ -236,10 +243,12 @@ impl Image {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ImageStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ImageStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -608,6 +617,7 @@ impl Image {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ImageStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -616,6 +626,7 @@ impl Image {
 }
 
 impl ImageStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.desired_size == other.desired_size
             && self.min_size == other.min_size
@@ -625,6 +636,7 @@ impl ImageStyle {
 }
 
 impl Image {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

@@ -20,8 +20,8 @@ fn image_upload_progress_is_independent_for_two_consumers() {
             height: 2,
         })
     );
-    // First consumer has consumed the global dirty region. The second still
-    // needs the pixels, and must not mistake that for an up-to-date texture.
+    // 第一个消费者已消费全局脏区；第二个消费者仍需上传像素，
+    // 不能因此误判自己的纹理已是最新版本。
     assert_eq!(
         atlas.take_dirty_region_since(Some(second)),
         Some(TextureDirtyRegion {

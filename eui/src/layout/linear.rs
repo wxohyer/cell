@@ -19,12 +19,14 @@ use super::{
     slot::{Align, Insets, LayoutError, LayoutLength, LayoutSupport, MeasureInput},
 };
 
+/// 共享线性容器的主轴方向，统一水平与垂直布局算法。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Orientation {
     Vertical,
     Horizontal,
 }
 
+/// 线性布局规划阶段的单项候选，关联原子节点索引、可选 Slot 和已解析轴尺寸。
 struct FlowItem {
     index: usize,
     slot: Option<LinearSlot>,
@@ -119,11 +121,13 @@ fn measure_item(
     Ok(measured)
 }
 
+/// VBox/HBox 的共享内核，独占子控件集合并维护父侧 Slot 策略。
+/// 测量计划先完整校验再排列；失效、遍历与可见行绘制仍使用同一保留树。
 pub(crate) struct LinearPanel {
     id: WidgetId,
     children: Vec<WidgetRef>,
-    // Compatibility APIs continue to expose the original child slice. This
-    // map owns only item policy; widget ownership stays exclusively in children.
+    // 兼容 API 仍暴露原有子节点切片。此映射仅拥有布局项策略，
+    // 控件所有权始终只属于 children。
     slots: HashMap<WidgetId, LinearSlot>,
     membership_dirty: bool,
     distribution: LinearDistribution,
@@ -137,6 +141,7 @@ pub(crate) struct LinearPanel {
 }
 
 impl LinearPanel {
+    /// 创建指定主轴的空线性内核，初始化父侧布局策略与失效状态。
     pub(crate) fn new(orientation: Orientation) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -162,10 +167,11 @@ impl LinearPanel {
         self.add_child(Box::new(widget))
     }
 
+    /// 接管一个旧式子控件并使布局失效，保持兼容子节点切片入口。
     pub(crate) fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         self.sync_slots();
         let id = widget.id();
-        // A duplicate legacy ID cannot address a unique parent-owned slot.
+        // 旧节点 ID 重复时无法唯一定位父容器拥有的 Slot。
         if self.children.iter().any(|child| child.id() == id) {
             self.slots.remove(&id);
         }
@@ -174,6 +180,7 @@ impl LinearPanel {
         id
     }
 
+    /// 先验证 Slot 和子节点精确布局能力，再同时登记控件及父侧策略。
     pub(crate) fn add_child_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -191,6 +198,7 @@ impl LinearPanel {
         Ok(id)
     }
 
+    /// 修改前验证新的父侧布局策略；无变化返回 false，失败保留旧 Slot。
     pub(crate) fn set_slot(&mut self, id: WidgetId, slot: LinearSlot) -> Result<bool, LayoutError> {
         slot.validate()?;
         let mut children = self.children.iter().filter(|child| child.id() == id);
@@ -219,6 +227,7 @@ impl LinearPanel {
         self.slots.get(&id)
     }
 
+    /// 设置增长分配后的剩余空间排列策略，发生变化时使布局失效。
     pub(crate) fn set_distribution(&mut self, distribution: LinearDistribution) {
         if self.distribution != distribution {
             self.distribution = distribution;
@@ -309,9 +318,8 @@ impl LinearPanel {
         &mut self.children
     }
 
-    /// Traversal-only mutable access used by the Scene router. Unlike the
-    /// public container mutation API, walking an existing child path must not
-    /// imply that spacing, order, or child structure changed.
+    /// 供 Scene 路由器使用、仅遍历的可变访问。
+    /// 遍历已有子路径不代表间距、顺序或子结构已改变，区别于公开容器修改 API。
     pub(crate) fn children_mut_untracked(&mut self) -> &mut [WidgetRef] {
         &mut self.children
     }
@@ -331,8 +339,8 @@ impl LinearPanel {
         Some(self.children.remove(index))
     }
 
-    /// Reorders existing children without recreating their Widgets, slots or
-    /// local input state. Validate the complete identity set before mutation.
+    /// 重排已有子节点，保留 Widget、Slot 和局部输入状态。
+    /// 修改前验证完整身份集合。
     pub(crate) fn reorder_children(&mut self, order: &[WidgetId]) -> Result<bool, LayoutError> {
         let current = self
             .children
@@ -410,6 +418,7 @@ impl LinearPanel {
         }
     }
 
+    /// 在兼容约束下计算子节点所需尺寸，不修改保留几何。
     pub(crate) fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.uses_slots() {
             return self.measure_with(MeasureInput {
@@ -465,6 +474,7 @@ impl LinearPanel {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
+    /// 按已知轴和测量限制规划线性项；仅已解析父内容尺寸可解百分比。
     pub(crate) fn measure_with(&self, input: MeasureInput) -> Vec2 {
         self.measure_checked(input).unwrap_or(Vec2::ZERO)
     }
@@ -519,6 +529,7 @@ impl LinearPanel {
         Ok(desired)
     }
 
+    /// 校验四边留白后启用 Slot 路径，使下次布局使用新的内容框。
     pub(crate) fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.slot_padding = Some(padding);
@@ -535,8 +546,8 @@ impl LinearPanel {
         })
     }
 
-    /// Compute all requested sizes before changing any child's geometry. Only
-    /// known parent content extents may resolve percentages and Grow.
+    /// 先计算全部请求尺寸，再改变任何子节点几何。
+    /// 只有已知父内容尺寸才能解析百分比和 Grow。
     fn prepare_items(
         &self,
         max: Vec2,
@@ -562,9 +573,8 @@ impl LinearPanel {
                 known: [None, None],
             };
             if let Some(slot) = slot {
-                // Auto-only legacy slots retain the widget's intrinsic extent.
-                // Some legacy widgets ignore a smaller offered rectangle; using
-                // a constrained first measure would misalign their real bounds.
+                // 只有 Auto 的旧 Slot 保留控件固有尺寸。
+                // 部分旧控件忽略过小的分配矩形；首次即受限测量会使真实边界错位。
                 if child.layout_support() == LayoutSupport::LegacyIntrinsic {
                     item.size = child.preferred_size();
                     validate_measured(item.size)?;
@@ -591,8 +601,8 @@ impl LinearPanel {
                     item.size[axis] =
                         item.known[axis].unwrap_or_else(|| item.limit(axis, item.size[axis]));
                 }
-                // VBox must know the final width before reserving Auto heights.
-                // Grow heights are decided after all nongrowing items are known.
+                // VBox 预留 Auto 高度前必须先确定最终宽度；
+                // 所有非增长项已知后才决定 Grow 高度。
                 if main == 1 && (slot.grow == 0.0 || basis[main].is_none()) {
                     let measured = measure_item(
                         child.as_ref(),
@@ -605,9 +615,8 @@ impl LinearPanel {
                     }
                 }
             } else {
-                // Mixed slot layouts must reserve a legacy widget's actual
-                // intrinsic extent. Its old arrange path still owns geometry;
-                // a bounded measure alone may understate what it will consume.
+                // 混合 Slot 布局须预留旧控件实际固有尺寸。
+                // 旧 arrange 路径仍拥有几何决定权，仅受限测量可能低估其占用。
                 item.size = if child.layout_support() == LayoutSupport::LegacyIntrinsic {
                     child.preferred_size()
                 } else {
@@ -649,8 +658,7 @@ impl LinearPanel {
             if self.children[item.index].layout_support() == LayoutSupport::LegacyIntrinsic {
                 continue;
             }
-            // HBox growth decides width here. VBox nongrowing items already
-            // used their one width-dependent remeasure above.
+            // HBox 在此决定增长后的宽度；VBox 非增长项已完成上述依赖宽度的二次测量。
             if main == 0 || (slot.grow > 0.0 && basis[main].is_some()) {
                 let measured = measure_item(
                     self.children[item.index].as_ref(),
@@ -667,12 +675,14 @@ impl LinearPanel {
         Ok(items)
     }
 
+    /// 在父级已解析的精确矩形内排列，失败记录布局诊断。
     pub(crate) fn arrange_in_slot(&mut self, rect: Rect) {
         if let Err(error) = self.arrange_checked(rect) {
             self.last_error = Some(error);
         }
     }
 
+    /// 先规划并完整校验全部子几何，再提交排列；无效计划不部分改写子节点。
     pub(crate) fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         self.sync_slots();
         let content = self.padding_insets().inset_rect(rect)?;
@@ -738,7 +748,7 @@ impl LinearPanel {
             positions.push((item.index, item.slot.is_some(), position));
             cursor = start[main] + f64::from(size[main]) + item.margin_end(main) + gap;
         }
-        // Plans are validated as a whole before committing geometry.
+        // 整体校验布局计划后再提交几何。
         for (index, slotted, position) in positions {
             let child = &mut self.children[index];
             if slotted {
@@ -794,9 +804,8 @@ impl LinearPanel {
                 child.arrange(Rect::from_min_max(origin, origin + max_size));
                 continue;
             }
-            // Match the constraints used by `measure`: padding is not part of
-            // the child's available width. Using the full panel width here can
-            // under-measure wrapped text, then arrange it into a narrower rect.
+            // 与 `measure` 使用相同约束：留白不属于子节点可用宽度。
+            // 若此处使用面板全宽，可能低估换行文本高度，随后却将其排入更窄区域。
             let pref = child.measure(LayoutConstraints::loose(content_max));
 
             let (child_origin, child_max) = match self.orientation {
@@ -862,9 +871,9 @@ impl LinearPanel {
         self.render_with_viewport_culling(renderer, false);
     }
 
+    /// 按当前源裁剪可选跳过有界流式行；诊断捕获仍绘制完整保留内容。
     pub(crate) fn render_with_viewport_culling(&self, renderer: &mut Renderer, cull: bool) {
-        // Export/capture retains the full paint tree. Ordinary paint can skip
-        // bounded flow rows before text shaping and mesh generation.
+        // 导出/捕获保留完整绘制树；普通绘制可在文本整形和网格生成前跳过可界定的流式行。
         let cull = cull && !renderer.is_recording_widgets();
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
@@ -879,8 +888,8 @@ impl LinearPanel {
                 renderer.render_widget(child.as_ref());
             }
         }
-        // Overlay children may paint beyond their layout bounds; their owners
-        // and the global overlay pass retain their existing clipping policy.
+        // 覆盖层子节点可能绘制到布局边界外；
+        // 其拥有者和全局浮层阶段继续沿用原裁剪策略。
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
                 && child.layout_participation() == LayoutParticipation::Overlay
@@ -900,6 +909,7 @@ impl LinearPanel {
         self.dirty
     }
 
+    /// 清理本容器与子节点失效状态，布局/绘制时序由 Scene 统一驱动。
     pub(crate) fn mark_clean(&mut self) {
         self.dirty = false;
         for child in &mut self.children {

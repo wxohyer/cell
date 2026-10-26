@@ -1,8 +1,8 @@
-//! Hierarchical navigation with application-owned stable keys.
+//! 使用应用稳定 key 的层级路径导航。
 //!
-//! A single focus stop exposes virtual accessible buttons. Navigation emits
-//! `Activated` with `Selection { index, key }` from the breadcrumb's widget ID;
-//! applications should resolve the key, never retain an index across updates.
+//! 单个焦点停靠点提供虚拟无障碍按钮。导航以路径控件 ID 为来源，
+//! 输出携带 `Selection { index, key }` 的 `Activated`；
+//! 应用应解析 key，不能跨更新保留索引。
 
 use super::widget::{
     EventContext, PointerEventKind, SemanticsRole, UiEvent, UiEventKind, UiEventPhase,
@@ -17,6 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_LABEL_CHARACTERS: usize = 18;
 
+/// 保存路径项的稳定应用 key、显示标签与禁用状态。
 #[derive(Clone, Debug, PartialEq)]
 pub struct BreadcrumbItem {
     pub key: UiSelectionKey,
@@ -24,6 +25,7 @@ pub struct BreadcrumbItem {
     pub enabled: bool,
 }
 impl BreadcrumbItem {
+    /// 创建使用应用稳定 key 的可用路径项。
     pub fn new(key: UiSelectionKey, label: impl Into<String>) -> Self {
         Self {
             key,
@@ -31,12 +33,14 @@ impl BreadcrumbItem {
             enabled: true,
         }
     }
+    /// 配置路径项是否允许激活。
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 }
 
+/// 配置路径标签、分隔符、状态颜色及路径宽度提示。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BreadcrumbStyle {
     pub font_size: f32,
@@ -44,7 +48,7 @@ pub struct BreadcrumbStyle {
     pub spacing: f32,
     pub padding: f32,
     pub min_item_width: f32,
-    /// Preferred width cap. The character-limited label takes precedence over this hint.
+    /// 期望宽度上限；标签的字符数限制优先于此提示。
     pub max_item_width: f32,
     pub corner_radius: f32,
     pub text: Color32,
@@ -54,6 +58,7 @@ pub struct BreadcrumbStyle {
     pub focus: Color32,
 }
 impl BreadcrumbStyle {
+    /// 从主题解析路径导航的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             font_size: 10.5,
@@ -85,6 +90,7 @@ impl Default for BreadcrumbStyle {
     }
 }
 
+/// 保留路径项与导航焦点，通过稳定 key 报告激活；索引只描述当前列表位置。
 #[derive(Clone, Debug)]
 pub struct Breadcrumb {
     id: WidgetId,
@@ -106,6 +112,7 @@ pub struct Breadcrumb {
     declarative_managed: bool,
 }
 impl Breadcrumb {
+    /// 创建默认主题的路径导航，按 set_items 规则整理初始路径。
     pub fn new(items: Vec<BreadcrumbItem>) -> Self {
         let mut result = Self {
             id: WidgetId::new_v4(),
@@ -129,11 +136,12 @@ impl Breadcrumb {
         result.set_items(items);
         result
     }
+    /// 返回当前保留条目，顺序与布局一致。
     pub fn items(&self) -> &[BreadcrumbItem] {
         &self.items
     }
-    /// Updates silently. Duplicate keys keep their first occurrence. Equal updates
-    /// preserve interaction; changed paths cancel any in-progress pointer press.
+    /// 静默更新路径，重复 key 仅保留首项。相同更新保留交互状态；
+    /// 路径变化则取消进行中的指针按压。
     pub fn set_items(&mut self, items: Vec<BreadcrumbItem>) {
         let mut unique: Vec<BreadcrumbItem> = Vec::with_capacity(items.len());
         for item in items {
@@ -173,9 +181,11 @@ impl Breadcrumb {
         self.dirty = true;
         self.layout_dirty = true;
     }
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &BreadcrumbStyle {
         &self.style
     }
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut BreadcrumbStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -183,13 +193,16 @@ impl Breadcrumb {
         self.layout_dirty = true;
         &mut self.style
     }
+    /// 采用完整显式路径样式，并退出主题与声明式样式管理。
     pub fn with_style(mut self, style: BreadcrumbStyle) -> Self {
         *self.style_mut() = style;
         self
     }
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
+    /// 静默切换路径可用性；禁用时清除悬停、按压、焦点及焦点环暂态。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -202,7 +215,7 @@ impl Breadcrumb {
             self.focus_visible = false;
         }
     }
-    /// The currently visible, clipped part of an item; fully clipped items return None.
+    /// 返回条目当前经裁剪后的可见部分；完全被裁剪时返回 None。
     pub fn item_bounds(&self, index: usize) -> Option<Rect> {
         let rect = self.item_rects.get(index)?;
         let min = Vec2::new(
@@ -223,8 +236,8 @@ impl Breadcrumb {
         let label = ellipsize(&item.label);
         let label_width = estimate_text_size(&label, font_size).x + padding;
         let preferred = (estimate_text_size(&item.label, font_size).x + padding).clamp(min, max);
-        // Pixel preferences must not hide any of the first 18 characters or the suffix.
-        // The enclosing breadcrumb still clips/scrolls an overflowing whole path.
+        // 像素尺寸偏好不得隐藏前 18 个字符或后缀；
+        // 外层路径控件仍对溢出的完整路径执行裁剪／滚动。
         preferred.max(label_width)
     }
     fn hit(&self, point: Vec2) -> Option<usize> {
@@ -260,11 +273,13 @@ impl Breadcrumb {
             self.dirty = true;
         }
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: BreadcrumbStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
         self.apply_resolved_style(style);
     }
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -286,7 +301,7 @@ fn finite(value: f32) -> f32 {
     }
 }
 
-/// Count user-perceived characters, not bytes or pixel widths. Keep source labels intact.
+/// 按用户感知字符计数，不按字节或像素宽度计数；保留原始标签。
 fn ellipsize(text: &str) -> Cow<'_, str> {
     match text.grapheme_indices(true).nth(MAX_LABEL_CHARACTERS) {
         Some((end, _)) => Cow::Owned(format!("{}...", &text[..end])),
@@ -403,7 +418,7 @@ impl Widget for Breadcrumb {
                     self.style.muted
                 },
                 finite(self.style.font_size),
-                // Width is a path clipping concern, never a label wrap/ellipsis trigger.
+                // 宽度只影响路径裁剪，不触发标签换行或省略。
                 None,
             );
         }

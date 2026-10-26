@@ -1,8 +1,6 @@
-//! Pure parsing of parent-owned slot attributes from XML elements.
-//!
-//! These helpers only read `UiElement::attributes`. CSS cascading and dynamic
-//! bindings must resolve their sources before using an equivalent validated
-//! contract; this module does not claim to implement either of those paths.
+//! 从 XML 元素纯解析父容器拥有的 Slot 属性。
+//! 这里只读取 `UiElement::attributes`；CSS 级联与动态绑定必须先解析来源，
+//! 本模块不负责这两条路径。
 
 use crate::layout::{
     Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutLength, LayoutSize, LinearSlot,
@@ -22,6 +20,7 @@ const COMMON: &[&str] = &[
     "slot-margin",
 ];
 
+/// 纯解析锚点、枢轴和公共尺寸字段，拒绝拉伸锚与旧固定尺寸冲突后返回候选 Slot。
 pub(super) fn parse_anchor_slot(element: &UiElement) -> Result<AnchorSlot, DeclarativeError> {
     validate_attributes(
         element,
@@ -46,6 +45,7 @@ pub(super) fn parse_anchor_slot(element: &UiElement) -> Result<AnchorSlot, Decla
     Ok(slot)
 }
 
+/// 纯解析局部叠放的对齐和尺寸；拉伸对齐与旧尺寸冲突时拒绝。
 pub(super) fn parse_overlay_slot(element: &UiElement) -> Result<OverlaySlot, DeclarativeError> {
     validate_attributes(element, &["slot-align-x", "slot-align-y"])?;
     let slot = OverlaySlot {
@@ -66,8 +66,7 @@ pub(super) fn parse_overlay_slot(element: &UiElement) -> Result<OverlaySlot, Dec
     Ok(slot)
 }
 
-/// Parent direction is intentionally absent. Grow versus an explicit main-axis
-/// length is checked by HBox/VBox when this slot is attached or updated.
+/// 此处不解释父容器方向；grow 与显式主轴长度的冲突由 HBox/VBox 挂载或更新 Slot 时校验。
 pub(super) fn parse_linear_slot(element: &UiElement) -> Result<LinearSlot, DeclarativeError> {
     validate_attributes(element, &["slot-grow", "slot-cross-align"])?;
     let slot = LinearSlot {
@@ -80,13 +79,13 @@ pub(super) fn parse_linear_slot(element: &UiElement) -> Result<LinearSlot, Decla
     Ok(slot)
 }
 
-/// Wrap owns only the common size, limits and margin fields.
+/// Wrap 只拥有公共尺寸、范围与外边距字段。
 pub(super) fn parse_item_slot(element: &UiElement) -> Result<ItemLayout, DeclarativeError> {
     validate_attributes(element, &[])?;
     parse_item(element)
 }
 
-/// One/two values keep the old vertical/horizontal convention; four values use CSS sides.
+/// 单值或双值保持原纵向/横向约定，四值按 CSS 四边顺序解析。
 pub(super) fn container_padding(
     element: &UiElement,
     style: &super::ResolvedStyle,
@@ -111,6 +110,7 @@ pub(super) fn container_padding(
     Ok(Some(insets))
 }
 
+/// 读取可选二维像素值并要求有限非负；缺失不写默认几何。
 pub(super) fn nonnegative_vector(
     element: &UiElement,
     style: &super::ResolvedStyle,
@@ -132,6 +132,7 @@ pub(super) fn nonnegative_vector(
     Ok(value)
 }
 
+/// 拒绝同时声明 gap 与 spacing，再解析可选二维 gap；旧 spacing 由容器路径单独处理。
 pub(super) fn container_gap(
     element: &UiElement,
     style: &super::ResolvedStyle,
@@ -147,7 +148,7 @@ pub(super) fn container_gap(
     nonnegative_vector(element, style, "gap")
 }
 
-/// Bound externally authored track indexes before any legacy or Slot allocation.
+/// 在旧布局或 Slot 分配前约束外部作者提供的轨道索引。
 pub(super) fn validate_grid_indices(element: &UiElement) -> Result<(), DeclarativeError> {
     for field in ["row", "column"] {
         if super::usize_attribute(element, field)?.is_some_and(|value| value > 65535) {
@@ -160,6 +161,7 @@ pub(super) fn validate_grid_indices(element: &UiElement) -> Result<(), Declarati
     Ok(())
 }
 
+/// 读取等分网格列数并检查上限；缺省或零值统一为一列。
 pub(super) fn uniform_columns(element: &UiElement) -> Result<usize, DeclarativeError> {
     let columns = super::usize_attribute(element, "columns")?.unwrap_or(1);
     if columns > 65536 {
@@ -168,7 +170,7 @@ pub(super) fn uniform_columns(element: &UiElement) -> Result<usize, DeclarativeE
     Ok(columns.max(1))
 }
 
-/// Intrinsic tracks cannot provide a definite percentage basis.
+/// 固有尺寸轨道不能提供确定的百分比计算基准。
 pub(super) fn validate_grid_slot_basis(
     element: &UiElement,
     slot: &OverlaySlot,
@@ -303,6 +305,7 @@ fn parse_align(element: &UiElement, field: &str, raw: &str) -> Result<Align, Dec
     }
 }
 
+/// 按一、二或四值语法解析边距并校验各分量，保留字段名用于错误定位。
 pub(super) fn parse_insets(
     element: &UiElement,
     field: &str,

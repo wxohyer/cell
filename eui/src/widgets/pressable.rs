@@ -1,4 +1,4 @@
-//! Shared routed-event state machine for button-like widgets.
+//! 供按钮类控件共用的路由事件状态机。
 
 use math::{Rect, Vec2};
 
@@ -10,6 +10,7 @@ use super::{
     },
 };
 
+/// 按钮式状态机处理一次事件后的响应；用于区分按下、释放与有效激活。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum PressableResponse {
     #[default]
@@ -19,6 +20,7 @@ pub(crate) enum PressableResponse {
     Activated,
 }
 
+/// 按钮类控件的局部按压状态，保留悬停、逻辑焦点、焦点可见性与按压；不拥有全局捕获或焦点。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PressableState {
     hovered: bool,

@@ -47,8 +47,8 @@ use index::*;
 use lookup::*;
 use routing::*;
 
-/// Qualification for reusing the already composed final mesh. This is small
-/// overlay/focus/resource metadata, never a second Widget or render authority.
+/// 复用已组合最终网格所需的资格元数据。
+/// 仅记录浮层、焦点与资源状态，不构成第二份 Widget 或渲染权威。
 #[derive(Clone, PartialEq)]
 struct FinalCompositionState {
     overlays: Vec<(OverlayEntry, Option<crate::OverlayDescriptor>)>,
@@ -63,7 +63,10 @@ struct FinalCompositionState {
     image_limits_revision: u64,
 }
 
-/// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
+/// 保留 UI 树的运行拥有者，统一管理布局、焦点、指针捕获、浮层和资源准备。
+///
+/// 控件树是 UI 状态权威；路径索引与网格只是派生缓存。每次有序输入事务后落定交互几何，
+/// 再生成共享帧输出；窗口事件循环、GPU 呈现及项目作者 Command 均由宿主拥有。
 pub struct UiScene {
     root: WidgetRef,
     widget_index: WidgetTreeIndex,
@@ -109,20 +112,20 @@ pub struct UiInput {
     pub secondary_pointer_pressed: bool,
     pub secondary_pointer_released: bool,
     pub activate: bool,
-    /// Semantic cancellation request, normally produced by Escape.
+    /// 语义取消请求，通常由 Escape 产生。
     pub cancel: bool,
     pub text_edit: Option<TextEditState>,
-    /// Logical-pixel scroll delta. Positive values move content right/down.
+    /// 逻辑像素滚动量；正值使内容向右/向下移动。
     pub scroll_delta: Vec2,
-    /// Normalized frame time used to advance visual interaction transitions.
+    /// 推进视觉交互过渡使用的归一化帧时间。
     pub delta_seconds: f32,
-    /// Modifier snapshot attached to semantic key events.
+    /// 附在语义按键事件上的修饰键快照。
     pub modifiers: UiModifiers,
-    /// Transient platform-window activation change for this frame.
+    /// 本帧平台窗口激活状态的瞬时变化。
     pub window_focused: Option<bool>,
 }
 
-/// One transaction in the ordered input stream. Legacy snapshots use the same router.
+/// 保序输入流中的一次事务；旧快照入口也使用同一路由器。
 pub(crate) struct UiInputTransaction {
     pub input: UiInput,
     pub focus: Option<UiFocusRequest>,
@@ -130,27 +133,31 @@ pub(crate) struct UiInputTransaction {
     pub accessibility: Option<crate::semantics::QueuedSemanticsAction>,
 }
 
+/// 下一次输入事务要执行的焦点意图，不直接持有控件借用。
 pub(crate) enum UiFocusRequest {
     Next,
     Previous,
     Widget(WidgetId),
 }
 
-/// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
+/// 一次场景更新交付的网格、动作、平台请求和诊断结果。
+///
+/// 网格可与 Scene 缓存共享；动作供应用消费，剪贴板请求要求宿主执行一次。
+/// 帧本身不拥有控件树，也不证明 GPU 呈现或作者 Command 已接受。
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
     pub mesh: SharedUiMesh,
-    /// Whether `mesh` was rebuilt instead of shared from the scene cache.
+    /// `mesh` 是否已重建，而非直接共享场景缓存。
     pub mesh_changed: bool,
-    /// True while at least one widget needs another frame to finish a transition.
+    /// 至少一个控件仍需后续帧完成过渡时为 true。
     pub animations_active: bool,
-    /// The unified wheel route stopped propagation or actually scrolled a widget.
+    /// 统一滚轮路由已停止传播或实际滚动了控件。
     pub wheel_consumed: bool,
-    /// CPU timings for the main retained-UI phases in this update.
+    /// 本次更新中保留式 UI 主要阶段的 CPU 耗时。
     pub timings: UiFrameTimings,
-    /// Widget-independent application output consumed by application commands.
+    /// 由应用命令消费、与具体控件类型无关的输出。
     pub actions: Vec<UiAction>,
-    /// At most one guarded operation can occupy a canonical input batch.
+    /// 一个标准输入批次最多容纳一个带保护条件的操作。
     semantics_dispatch: Option<crate::SemanticsDispatchTicket>,
     bounded_semantics_edges: Option<Vec<(WidgetId, WidgetId, usize)>>,
     /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
@@ -158,9 +165,9 @@ pub struct UiFrame {
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
-    /// Text produced by the focused editor for the platform clipboard.
+    /// 聚焦编辑控件为平台剪贴板生成的文本。
     pub clipboard_text: Option<String>,
-    /// Requests the host must execute exactly once. Clipboard text is only a legacy projection.
+    /// 宿主必须恰好执行一次的请求；clipboard_text 仅为旧接口投影。
     pub clipboard_requests: Vec<crate::ClipboardRequest>,
     pub clipboard_reports: Vec<crate::ClipboardReport>,
     clipboard_intents: Vec<crate::ClipboardIntent>,
@@ -179,8 +186,8 @@ pub struct UiFrame {
 }
 
 impl UiFrame {
-    /// True only on the actual update that removed this guarded input entry,
-    /// including a rejected/cancelled entry. It does not imply author acceptance.
+    /// 仅在实际移除该受保护输入项的更新中为 true，也包括拒绝或取消的项。
+    /// 这不表示作者修改已被接受。
     pub fn contains_semantics_dispatch(&self, ticket: &crate::SemanticsDispatchTicket) -> bool {
         self.semantics_dispatch
             .as_ref()
@@ -188,12 +195,12 @@ impl UiFrame {
     }
 }
 
-/// Immutable mesh shared by the retained scene, application, and GPU host.
+/// 保留场景、应用与 GPU 宿主共享的不可变网格。
 ///
-/// A clean frame only increments this handle instead of cloning every CPU
-/// vertex, index, glyph, and diagnostic range.
+/// 干净帧只增加句柄引用，不复制全部 CPU 顶点、索引、字形及诊断区间。
 pub type SharedUiMesh = Arc<UiMesh>;
 
+/// 单次 Scene 更新的 CPU 阶段耗时和工作计数，不代表 GPU 提交或实际呈现时间。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiFrameTimings {
     pub layout: Duration,
@@ -203,7 +210,7 @@ pub struct UiFrameTimings {
     pub widgets_advanced: u64,
     pub layout_passes: u32,
     pub mesh_rebuilt: bool,
-    /// True when the static scene mesh survived this frame unchanged.
+    /// 静态场景网格在本帧保持不变时为 true。
     pub base_mesh_reused: bool,
 }
 
@@ -226,7 +233,7 @@ impl UiScene {
         )
     }
 
-    /// Creates a scene from a dynamically built root widget.
+    /// 以动态构建的根控件创建场景。
     pub fn from_boxed(root: WidgetRef) -> Self {
         Self::from_boxed_with_shared_resources(
             root,
@@ -244,7 +251,7 @@ impl UiScene {
         )
     }
 
-    /// Creates a scene from a dynamically built root and an independent font atlas.
+    /// 以动态构建的根控件和独立字体图集创建场景。
     pub fn from_boxed_with_font(root: WidgetRef, font: FontAtlas) -> Self {
         Self::from_boxed_with_shared_resources(
             root,
@@ -262,7 +269,7 @@ impl UiScene {
         )
     }
 
-    /// Creates a scene from a dynamically built root and a shared font atlas.
+    /// 以动态构建的根控件和共享字体图集创建场景。
     pub fn from_boxed_with_shared_font(root: WidgetRef, font: SharedFontAtlas) -> Self {
         Self::from_boxed_with_shared_resources(root, font, UiTextureAtlas::default_shared())
     }
@@ -276,7 +283,7 @@ impl UiScene {
         Self::from_boxed_with_shared_resources(Box::new(root), font, images)
     }
 
-    /// Creates a scene from a dynamically built root and shared resource atlases.
+    /// 以动态构建的根控件和共享资源图集创建场景。
     pub fn from_boxed_with_shared_resources(
         root: WidgetRef,
         font: SharedFontAtlas,
@@ -325,8 +332,8 @@ impl UiScene {
         scene
     }
 
-    /// Opt in to allocating the viewport exactly to a Slot-capable root.
-    /// Existing scenes retain their root's legacy intrinsic arrangement.
+    /// 选择把视口精确分配给支持 Slot 的根节点。
+    /// 现有场景默认保留根节点的旧固有尺寸排列方式。
     pub fn set_root_slot_layout(&mut self, enabled: bool) {
         if self.root_slot_layout != enabled {
             self.root_slot_layout = enabled;
@@ -335,10 +342,12 @@ impl UiScene {
         }
     }
 
+    /// 只读借用当前保留根，不转移控件所有权。
     pub fn root(&self) -> &dyn Widget {
         self.root.as_ref()
     }
 
+    /// 可变借用根，并先使路径索引和场景绘制失效；结构或交互修改需在后续更新重新落定。
     pub fn root_mut(&mut self) -> &mut dyn Widget {
         self.widget_index_dirty = true;
         self.dirty = true;
@@ -350,40 +359,41 @@ impl UiScene {
         self.widget_index_dirty = false;
     }
 
-    /// Duplicate IDs make routed paths ambiguous and are rejected by scene services.
+    /// 重复 ID 会使路由路径含糊，场景服务会拒绝它们。
     pub fn duplicate_widget_ids(&self) -> impl Iterator<Item = WidgetId> + '_ {
         self.widget_index.duplicates.iter().copied()
     }
 
-    /// Queues one forward keyboard-focus step for the next scene update.
+    /// 为下一次场景更新排队一次正向键盘焦点移动。
     pub fn request_focus_next(&mut self) {
         self.focus.request_next();
         self.dirty = true;
     }
 
-    /// Queues one reverse keyboard-focus step for the next scene update.
+    /// 为下一次场景更新排队一次反向键盘焦点移动。
     pub fn request_focus_previous(&mut self) {
         self.focus.request_previous();
         self.dirty = true;
     }
 
-    /// Requests focus for one stable widget on the next scene update.
-    /// Invalid or non-focusable targets are ignored.
+    /// 请求在下一次场景更新聚焦指定稳定身份的控件。
+    /// 无效或不可聚焦目标会被忽略。
     pub fn request_focus(&mut self, widget: WidgetId) {
         self.focus.request(widget);
         self.dirty = true;
     }
 
-    /// Actual retained focus order, filtered by visibility, enabled state, tab
-    /// index and the current modal scope. No author hierarchy is consulted.
+    /// 保留树的实际焦点顺序，按可见性、启用状态、tab index 和当前模态作用域过滤；
+    /// 不查询作者层级。
     pub fn navigation_focus_order(&self) -> Vec<WidgetId> {
         self.widget_index.focus_order(self.focus.active_roots())
     }
+    /// 读取当前导航使用的模态焦点作用域。
     pub fn navigation_modal_scope(&self) -> Option<WidgetId> {
         self.focus.active_scope()
     }
-    /// Queue a keyboard-origin focus transfer for a composition Host. The
-    /// ordinary focus event/blur path runs in the next unified input transaction.
+    /// 为组合宿主排队一次键盘来源的焦点转移。
+    /// 普通焦点/失焦事件在下一次统一输入事务中执行。
     pub fn request_keyboard_focus(&mut self, widget: WidgetId) -> bool {
         self.rebuild_widget_index();
         if !self
@@ -397,26 +407,27 @@ impl UiScene {
         self.dirty = true;
         true
     }
+    /// 读取逻辑聚焦控件身份，窗口失活时该身份仍可保留。
     pub fn focused_widget(&self) -> Option<WidgetId> {
         self.focus.current()
     }
 
-    /// A read-only lease generation, including focus-away-and-back and window deactivation.
+    /// 只读租约代次，涵盖焦点移开再返回和窗口失活。
     pub fn focus_generation(&self) -> u64 {
         self.focus.generation()
     }
 
+    /// 读取当前是否应显示键盘来源的焦点外观。
     pub fn is_focus_visible(&self) -> bool {
         self.window_focused && self.focus.is_visible()
     }
 
-    /// Whether the platform window currently owns activation.
+    /// 平台窗口当前是否处于激活状态。
     pub fn is_window_focused(&self) -> bool {
         self.window_focused
     }
 
-    /// Returns whether a widget transition is active or has an externally
-    /// changed target that the next scene update still needs to observe.
+    /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
         !self.clipboard_completions.is_empty()
             || self.images.borrow().limits_revision() != self.observed_image_limits_revision
@@ -429,14 +440,13 @@ impl UiScene {
             || summarize_tree(self.root()).needs_frame
     }
 
-    /// Returns the authoritative back-to-front overlay stack for the last frame.
+    /// 返回上一帧从后向前排列的权威浮层栈。
     pub fn overlay_manager(&self) -> &OverlayManager {
         &self.overlays
     }
 
-    /// Read-only arbitration for a host surface behind this scene. Uses the
-    /// last arranged routing geometry, overlays, clips and actual capture.
-    /// Paint-only labels/panels do not reserve a transparent host background.
+    /// 为场景背后的宿主表面进行只读仲裁，使用上次排列的路由几何、浮层、裁剪和实际捕获。
+    /// 只绘制的标签/面板不占用透明宿主背景。
     pub fn blocks_host_pointer_at(&self, position: Vec2) -> bool {
         if !position.x.is_finite() || !position.y.is_finite() {
             return true;
@@ -457,9 +467,8 @@ impl UiScene {
         routing::blocks_host_pointer_at(self.root(), position)
     }
 
-    /// Read-only target arbitration over the last arranged scene. This shares
-    /// the retained router's overlay, clip, translation and inert ordering;
-    /// it neither focuses a widget nor begins an input transaction.
+    /// 针对上次排列的场景进行只读目标仲裁，复用保留路由器的浮层、裁剪、平移与不可交互节点处理顺序；
+    /// 既不聚焦控件，也不开始输入事务。
     pub fn hit_test_widget(&self, position: Vec2) -> Option<WidgetId> {
         if !position.x.is_finite() || !position.y.is_finite() {
             return None;
@@ -477,22 +486,21 @@ impl UiScene {
         path.last().copied()
     }
 
-    /// Wheel arbitration additionally includes arranged scroll containers in
-    /// the real hit path, including non-focusable containers with label content.
+    /// 滚轮仲裁还包含实际命中路径上已排列的滚动容器，
+    /// 包括内容为标签、无法聚焦的容器。
     pub fn blocks_host_wheel_at(&self, position: Vec2) -> bool {
         self.blocks_host_pointer_at(position)
             || routing::blocks_host_wheel_at(self.root(), position)
     }
 
-    /// Builds the current platform-neutral accessibility tree.
+    /// 构造当前平台无关的辅助功能树。
     ///
-    /// Hidden and collapsed widgets are omitted. The snapshot uses the same
-    /// visibility, enabled and focus state as hit testing and keyboard routing.
+    /// 隐藏和折叠控件不进入快照；可见性、启用与焦点状态与命中测试和键盘路由一致。
     pub fn semantics_tree(&self) -> Option<SemanticsNode> {
         self.build_semantics_tree()
     }
 
-    /// Invalidate display-qualified interaction without changing author state or OS focus.
+    /// 使已获显示资格的交互失效，不修改作者状态或操作系统焦点。
     pub fn retire_display_input(&mut self) {
         if let Some(widget) = self.focus.current() {
             self.retire_widget_edit_session(widget, true);
@@ -523,7 +531,7 @@ impl UiScene {
         self.last_size = None;
     }
 
-    /// Observe a real Host focus fact while display input is suspended.
+    /// 显示输入暂停期间，观察真实宿主焦点事实。
     pub fn observe_suspended_window_focus(&mut self, focused: bool) {
         if self.window_focused != focused {
             self.window_focused = focused;
@@ -548,13 +556,13 @@ impl UiScene {
         }
     }
 
+    /// 克隆共享字体图集句柄，供宿主同步纹理；不复制像素。
     pub fn font_atlas(&self) -> SharedFontAtlas {
         self.font.clone()
     }
 
-    /// Mutates the scene font service, clears dependent glyph caches, and
-    /// invalidates layout/paint so newly registered application fonts take
-    /// effect on the next frame.
+    /// 修改场景字体服务，清除依赖它的字形缓存并使布局/绘制失效，
+    /// 让新注册应用字体在下一帧生效。
     pub fn configure_fonts<R>(
         &mut self,
         configure: impl FnOnce(&mut crate::FontManager) -> R,
@@ -580,19 +588,22 @@ impl UiScene {
         }
         self.icon_dpr = scale_factor;
         self.dirty = true;
-        // Fractional DPI changes can affect font-backed intrinsic geometry.
+        // 非整数 DPI 变化可能影响依赖字体的固有几何。
         self.last_size = None;
         true
     }
 
+    /// 读取图标准备和字体使用的设备像素倍率。
     pub fn scale_factor(&self) -> f32 {
         self.icon_dpr
     }
+    /// 安装共享图标资源上下文，标记场景脏并退役基础网格检查点，下次绘制前重新准备图标。
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
         self.icons = Some(icons);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }
+    /// 克隆当前可选图标资源上下文句柄。
     pub fn icon_resources(&self) -> Option<crate::SharedIconResources> {
         self.icons.clone()
     }
@@ -602,19 +613,23 @@ impl UiScene {
         self.images.clone()
     }
 
+    /// 读取当前交互动画参数。
     pub fn motion_theme(&self) -> MotionTheme {
         self.theme.motion
     }
 
+    /// 替换动画参数并标记场景脏，使下次更新按新参数观察过渡。
     pub fn set_motion_theme(&mut self, motion_theme: MotionTheme) {
         self.theme.motion = motion_theme;
         self.dirty = true;
     }
 
+    /// 读取场景当前完整主题。
     pub fn theme(&self) -> Theme {
         self.theme
     }
 
+    /// 先校验主题，再沿保留树应用并标记场景脏；失败时保留原主题和控件状态。
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), ThemeValidationError> {
         theme.validate()?;
         self.theme = theme;
@@ -623,10 +638,10 @@ impl UiScene {
         Ok(())
     }
 
-    /// Reads one widget without allowing a reference to escape the retained tree.
+    /// 读取一个控件，不允许引用逃出保留树。
     ///
-    /// Callback-scoped access keeps structural mutation under `UiScene` control
-    /// and avoids the raw-pointer traversal used by the previous `widget` API.
+    /// 回调作用域把结构修改保持在 `UiScene` 控制内，
+    /// 避免旧 `widget` API 的裸指针遍历。
     pub fn with_widget<R>(
         &self,
         id: WidgetId,
@@ -643,7 +658,7 @@ impl UiScene {
         visit_widget(self.root(), id, visitor)
     }
 
-    /// Mutates one widget through a callback-scoped borrow.
+    /// 通过回调作用域内的借用修改单个控件。
     pub fn with_widget_mut<R>(
         &mut self,
         id: WidgetId,
@@ -663,13 +678,10 @@ impl UiScene {
         visit_widget_mut(self.root.as_mut(), id, visitor)
     }
 
-    /// Mutates widget state without invalidating the stable widget-path index.
+    /// 修改控件状态而不使稳定控件路径索引失效。
     ///
-    /// The visitor must not change the widget ID or child structure. The
-    /// widget remains responsible for reporting the appropriate Paint/Layout
-    /// invalidation through [`Widget::invalidation`]. This is intended for
-    /// high-frequency value updates such as diagnostic overlays where a full
-    /// tree-index rebuild would be unrelated work.
+    /// 访问者不得修改 Widget ID 或子节点结构；控件仍须通过 [`Widget::invalidation`]
+    /// 报告合适的 Paint/Layout 失效。用于诊断浮层等高频值更新，避免无关的全树索引重建。
     pub fn with_widget_mut_preserving_structure<R>(
         &mut self,
         id: WidgetId,
@@ -698,8 +710,8 @@ impl UiScene {
         result
     }
 
-    // Unit tests are being migrated to callback-scoped access. Keep this
-    // test-only reference helper out of the production API and binary.
+    // 单元测试正在迁移到回调作用域访问；
+    // 仅供测试的引用辅助函数不进入生产 API 和二进制。
     #[cfg(test)]
     pub(crate) fn widget(&self, id: WidgetId) -> Option<&dyn Widget> {
         find_widget_for_test(self.root(), id)
@@ -727,8 +739,8 @@ impl UiScene {
         )
     }
 
-    /// Delivers one already normalized semantic event to an embedded scene.
-    /// Pointer and window state still use the ordinary input transaction.
+    /// 向嵌入场景传递一个已归一化的语义事件。
+    /// 指针和窗口状态仍经普通输入事务处理。
     pub fn update_with_event(&mut self, size: Vec2, input: UiInput, event: UiEventKind) -> UiFrame {
         let delta_seconds = input.delta_seconds;
         self.update_transactions(
@@ -743,8 +755,8 @@ impl UiScene {
         )
     }
 
-    /// Dispatch one assistive action through the same focus, scrolling and ordered input
-    /// transaction path as UiRuntime. Embedded scenes retain their own widget ownership.
+    /// 通过与 UiRuntime 相同的焦点、滚动和保序输入事务路径分发辅助技术动作。
+    /// 嵌入场景仍拥有自身控件。
     pub fn update_with_semantics_action(
         &mut self,
         size: Vec2,
@@ -764,6 +776,8 @@ impl UiScene {
         )
     }
 
+    /// 按顺序消费同批输入事务，每次交互后落定路由几何，最后推进一次动画并生成帧。
+    /// 字体候选无法准备时拒绝余下交互，避免用失败文本几何处理输入。
     pub(crate) fn update_transactions(
         &mut self,
         size: Vec2,
@@ -889,8 +903,8 @@ impl UiScene {
         self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
         for (transaction_index, transaction) in inputs.iter().enumerate() {
-            // Layout may have measured failed text. Do not hit-test its fallback
-            // empty geometry, including after a preceding transaction relayout.
+            // 布局可能测量了失败文本；不得对其后备空几何做命中测试，
+            // 即使此前事务已重新布局也一样。
             if self.font.borrow().last_error().is_some() {
                 return self.reject_unpresentable_transactions(&inputs[transaction_index..]);
             }
@@ -907,9 +921,8 @@ impl UiScene {
                 self.dirty |=
                     tree_invalidation(self.root.as_ref()).needs_paint() || pending_paint_requested;
                 if self.dirty || self.cached_base_checkpoint.is_none() {
-                    // Logical measurement is pixel-free. Complete the existing CPU paint
-                    // candidate before any content event can mutate a Widget. This is not
-                    // a GPU-presented qualification; the Host still owns that boundary.
+                    // 逻辑测量不准备像素。任何内容事件修改 Widget 前，
+                    // 先完成现有 CPU 绘制候选；这不代表 GPU 已呈现，呈现资格仍由宿主负责。
                     let preparation_started = Instant::now();
                     self.prepare_icons_after_layout();
                     if pending_paint_requested && pending_paint_owners.is_empty() {
@@ -938,8 +951,8 @@ impl UiScene {
                     }
                 }
             }
-            // Keep each transaction's new paint requests separate from the accumulated
-            // frame record, so an already prepared owner does not force every next gate.
+            // 每个事务的新绘制请求与累计帧记录分开，
+            // 防止已经准备过的拥有者在之后的每个门禁重复触发准备。
             let prior_paint_requested = std::mem::take(&mut frame.event_paint_requested);
             let prior_paint_owners = std::mem::take(&mut frame.event_paint_owners);
             let scopes =
@@ -1014,9 +1027,8 @@ impl UiScene {
 
             if input.pointer_pressed {
                 if !blocking_overlay_path.is_empty() {
-                    // A popup owned by a composite input is outside the input's
-                    // hit bounds, but remains inside its focus interaction. Keep
-                    // that descendant focused until the option receives Up.
+                    // 复合输入控件的弹层虽在输入命中边界外，仍属于同一焦点交互；
+                    // 保持该后代焦点，直到选项收到 Up。
                     let retained_focus = self.focus.current().filter(|id| {
                         self.widget_index
                             .active_path(*id)
@@ -1142,10 +1154,8 @@ impl UiScene {
                     .last_pointer_position
                     .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                     .unwrap_or(true);
-                // `None` means "keep the current platform cursor". Only a real
-                // pointer transaction starts from Default; the routed widget may
-                // then replace it. This avoids alternating resize/default cursors
-                // on animation or statistics frames while the pointer is still.
+                // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
+                // 再由路由控件替换，避免指针静止时动画/统计帧交替显示缩放和默认光标。
                 if moved
                     || input.pointer_pressed
                     || input.secondary_pointer_pressed
@@ -1166,7 +1176,7 @@ impl UiScene {
                 self.pointer_hover_path = hover_path.clone();
 
                 if input.pointer_pressed {
-                    // Hand off a gesture only after its old owner has cleared its state.
+                    // 旧拥有者清理状态后才移交手势。
                     if self.pointer_capture.is_some()
                         && self.pointer_capture_button != PointerButton::Primary
                     {
@@ -1217,13 +1227,13 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
-                    // Pointer capture never survives the matching pointer-up.
+                    // 匹配的指针释放结束后不得保留指针捕获。
                     frame.pointer_capture_request = None;
                     self.pointer_capture = None;
                 }
 
-                // Down/Up already carry the current pointer position. Do not synthesize
-                // a redundant Move in the same input transaction.
+                // Down/Up 已携带当前指针位置，
+                // 同一输入事务不再合成多余的 Move。
                 if moved
                     && !input.pointer_pressed
                     && !pointer.released
@@ -1253,7 +1263,7 @@ impl UiScene {
                     }
                 }
                 if input.secondary_pointer_pressed {
-                    // Hand off a gesture only after its old owner has cleared its state.
+                    // 旧拥有者清理状态后才移交手势。
                     if self.pointer_capture.is_some()
                         && self.pointer_capture_button != PointerButton::Secondary
                     {
@@ -1376,7 +1386,7 @@ impl UiScene {
                 }
             }
 
-            // A pointer handler can enable a child and focus it atomically.
+            // 指针处理器可以原子地启用子节点并聚焦它。
             if frame.post_interaction_layout && frame.event_focus_request.is_some() {
                 self.rebuild_widget_index();
             }
@@ -1473,8 +1483,8 @@ impl UiScene {
                 );
             }
 
-            // Event handlers may enable an existing child or create a popup and
-            // request its focus in the same transaction. Validate its current state.
+            // 事件处理器可能在同一事务中启用已有子节点或创建弹层并请求焦点；
+            // 必须按目标当前状态校验。
             if frame.post_interaction_layout && frame.event_focus_request.is_some() {
                 self.rebuild_widget_index();
             }
@@ -1493,8 +1503,8 @@ impl UiScene {
             }
             self.resolve_clipboard_intents(&mut frame);
 
-            // Commit interaction geometry and scope before the next event, without
-            // advancing animation clocks or generating intermediate meshes.
+            // 下一事件之前提交交互几何和作用域，
+            // 不推进动画时钟，也不生成中间网格。
             let transaction_layout_started = Instant::now();
             if frame.post_interaction_layout {
                 let font = self.font.clone();
@@ -1510,8 +1520,8 @@ impl UiScene {
                 || self.widget_index_dirty
                 || frame.event_paint_requested
             {
-                // Scrolling and popup state changes can be paint-only. Their
-                // source-space viewport must settle before the next input.
+                // 滚动和弹层状态变化可能只使绘制失效；
+                // 下一次输入前仍须落定它们在源坐标中的视口。
                 if !frame.post_interaction_layout {
                     let viewport = Rect::from_min_max(Vec2::ZERO, size);
                     prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -1535,7 +1545,7 @@ impl UiScene {
                 &mut frame,
             );
             announced_focus = settled;
-            // Escape and focus transitions may release capture without a pointer event.
+            // Escape 和焦点转移可能在没有指针事件时释放捕获。
             if matches!(
                 frame.pointer_capture_request.take(),
                 Some(PointerCaptureRequest::Release)
@@ -1693,8 +1703,8 @@ impl UiScene {
                     .ime_cursor_rect()
                     .map(|rect| Vec2::new(rect.min.x, rect.max.y) + translation);
             }
-            // Scroll containers translate their retained children when painting and
-            // routing input. The platform candidate window uses that same space.
+            // 滚动容器在绘制和输入路由时平移保留子节点；
+            // 平台输入法候选窗口使用相同坐标空间。
             let child_translation = translation + widget.children_translation();
             let mut caret = None;
             widget.visit_children(&mut |child| {
@@ -1708,11 +1718,10 @@ impl UiScene {
     }
 }
 
-/// Supplies every overlay owner with the closest active content viewport.
+/// 向每个浮层拥有者提供最近的活动内容视口。
 ///
-/// Popup geometry stays inside scroll, tab, panel, window, and modal content
-/// regions instead of crossing sibling dock surfaces. Modal and message layers
-/// deliberately retain the full scene viewport.
+/// Popup 保持在滚动、Tab、Panel、Window 与 Modal 内容区域内，
+/// 不跨到兄弟停靠表面；Modal 和 Message 层有意保留完整场景视口。
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
     summarize_tree(widget).invalidation
 }
@@ -1757,6 +1766,7 @@ fn tree_invalidation_excluding(
     invalidation
 }
 
+/// 一次树推进收集的失效、动画和访问计数，避免为各状态重复遍历整树。
 #[derive(Clone, Copy, Debug, Default)]
 struct TreeFrameSummary {
     invalidation: WidgetInvalidation,
@@ -1781,8 +1791,8 @@ fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
     summary
 }
 
-/// Render-only command refreshes may start work after the previous update's
-/// active registry was settled. Discover it without executing any widget code.
+/// 仅绘制的命令刷新可能在上次更新的活动登记落定后开启工作；
+/// 此处只发现这些变化，不执行控件代码。
 fn collect_active_widgets(widget: &dyn Widget, active: &mut HashSet<WidgetId>) {
     if widget.needs_frame() {
         active.insert(widget.id());
@@ -1813,9 +1823,8 @@ fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<Widg
     blocking_overlay_path_from_manager(widget, &index, &overlays, position)
 }
 
-/// Advances only active animation/timer state and summarizes the tree in the
-/// same traversal. Previously EUI updated every widget and then scanned the
-/// complete tree two more times for animation and invalidation state.
+/// 只推进活动动画/计时器，并在同次遍历汇总树状态，
+/// 避免更新全部控件后再为动画与失效状态各扫描一次全树。
 fn advance_widget_frames(
     widget: &mut dyn Widget,
     frame: &mut UiFrame,
@@ -1823,10 +1832,9 @@ fn advance_widget_frames(
 ) -> TreeFrameSummary {
     let widget_id = widget.id();
     let mut widgets_advanced = 0;
-    // A state change can retarget motion before `needs_frame()` becomes true
-    // (for example a reduced-motion Drawer closing from its settled state).
-    // Advance dirty widgets once so they can observe the new target; later
-    // animation-only frames still skip every clean, inactive widget.
+    // 状态变化可能在 `needs_frame()` 为 true 前改变动画目标，
+    // 例如 reduced-motion Drawer 从稳定状态开始关闭。
+    // 先推进脏控件一次以观察新目标；之后纯动画帧仍跳过干净且不活动的控件。
     if widget.needs_frame() || widget.invalidation().needs_paint() || frame.event_paint_requested {
         let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
         merge_widget_update(frame, output, widget_id);
@@ -1854,9 +1862,8 @@ fn advance_widget_frames(
     summary
 }
 
-/// Advances the persistent animation registry without walking the complete tree.
-/// Public mutation APIs mark the Scene dirty, so this path is entered only when
-/// the previous frame's active widgets are the sole possible source of change.
+/// 推进持久活动动画登记，无需遍历全树。
+/// 公开修改 API 会标记 Scene 为脏，因此只有上一帧活动控件是唯一可能变化来源时才走此路径。
 fn advance_active_widget_frames(
     root: &mut dyn Widget,
     index: &WidgetTreeIndex,
@@ -2500,8 +2507,8 @@ mod font_source_mesh_recovery_repro {
             self.editor.bounds()
         }
         fn render(&self, renderer: &mut Renderer) {
-            // Export capture is not a new normal Scene candidate. A Retainer's
-            // ordinary begin_capture is not recording_widgets and still counts.
+            // 导出捕获不构成新的普通 Scene 候选；Retainer 的
+            // 普通 begin_capture 不启用 recording_widgets，仍计入候选。
             if !renderer.is_recording_widgets() {
                 self.paints.set(self.paints.get() + 1);
             }
@@ -2581,8 +2588,8 @@ mod font_source_mesh_recovery_repro {
             .unwrap();
         let service = scene.font_atlas().borrow_mut().measurement_service();
         let stamp = service.measurement_stamp();
-        // Independent pixel owner gives metric references without touching Scene's atlas,
-        // invalidation flags, cached candidate or input geometry.
+        // 独立像素拥有者提供度量参考，不接触 Scene 图集、
+        // 失效标记、候选缓存或输入几何。
         let mut reference = FontAtlas::with_manager(fixture.manager.clone());
         let fallback = reference
             .try_measure_text_with_request_and_options(
@@ -2687,8 +2694,8 @@ mod font_source_mesh_recovery_repro {
             return;
         }
         assert!(at_down.get() > 0, "pointer must reach the editor path");
-        // Either reprepare the candidate before input, or keep using the actual last
-        // candidate's fallback hit geometry. Switching geometry alone is never valid.
+        // 输入前重新准备候选，或继续使用实际上一候选的后备命中几何；
+        // 禁止只切换几何而不更新候选。
         let expected = if at_down.get() == 1 {
             fallback_byte
         } else {

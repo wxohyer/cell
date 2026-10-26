@@ -1,4 +1,4 @@
-//! Internal composed widgets used by [`super::Inspector`].
+//! [`super::Inspector`] 使用的内部组合控件。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -19,6 +19,7 @@ use crate::{
     style::Theme,
 };
 
+/// 组合标题、搜索、筛选与锁定控件，并保留标题区的交互状态。
 pub(super) struct InspectorHeader {
     id: WidgetId,
     title: Typography,
@@ -35,6 +36,7 @@ pub(super) struct InspectorHeader {
     layout_dirty: bool,
 }
 
+/// 汇总标题区本次输入改变的筛选条件与锁定状态。
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct HeaderUpdate {
     pub search_changed: bool,
@@ -378,6 +380,7 @@ impl Widget for InspectorHeader {
     }
 }
 
+/// 向 Inspector 汇报属性行的候选值、显式提交和收藏变化。
 #[derive(Clone, Debug, Default)]
 pub(super) struct RowUpdate {
     pub value: Option<InspectorValue>,
@@ -385,6 +388,7 @@ pub(super) struct RowUpdate {
     pub favorite_changed: bool,
 }
 
+/// 按属性值类型持有标准编辑控件或只读文本。
 enum PropertyEditor {
     Text(Box<TextInput>),
     Number(Box<InputNumber>),
@@ -395,6 +399,7 @@ enum PropertyEditor {
     ReadOnly(Box<Typography>),
 }
 
+/// 持有一行属性投影及其标签、编辑器、收藏和重置操作。
 pub(super) struct InspectorPropertyRow {
     id: WidgetId,
     property: InspectorProperty,
@@ -448,6 +453,7 @@ impl InspectorPropertyRow {
         editor_value(&self.editor)
     }
 
+    /// 同步属性投影和对应标准编辑器，不将程序赋值冒充用户输入。
     pub fn set_value(&mut self, value: InspectorValue) {
         self.property.value = value.clone();
         set_editor_value(&mut self.editor, &value);
@@ -477,6 +483,7 @@ impl InspectorPropertyRow {
             )
     }
 
+    /// 结束当前编辑器焦点并返回可能产生的最终属性值与提交回执。
     pub fn clear_focus(&mut self) -> RowUpdate {
         self.focused_component = None;
         let before = self.current_value();
@@ -544,6 +551,7 @@ impl InspectorPropertyRow {
         update
     }
 
+    /// 从已路由的目标子控件同步候选值与提交，避免重复分发输入。
     pub fn sync_after_routed_event(&mut self, target: WidgetId, event: &UiEvent) -> RowUpdate {
         let mut update = RowUpdate::default();
         if target == self.favorite_button.id() && is_primary_release(event) {
@@ -595,6 +603,7 @@ impl InspectorPropertyRow {
         }
     }
 
+    /// 关闭属性编辑器的临时弹层，不替换属性投影。
     pub fn dismiss_transient(&mut self) {
         self.focused_component = None;
         if let PropertyEditor::Choice(select) = &mut self.editor {
@@ -777,6 +786,7 @@ impl Widget for InspectorPropertyRow {
     }
 }
 
+/// 补充记录子编辑器的显式提交，供属性行统一转换为回执。
 #[derive(Clone, Copy, Debug, Default)]
 struct EditorManualEvent {
     submitted: bool,
@@ -1261,12 +1271,12 @@ fn filter_style(style: InspectorStyle, theme: &Theme) -> SegmentedStyle {
     let mut target = SegmentedStyle::from_theme(theme);
     target.min_segment_size = Vec2::new(42.0, 26.0);
     target.min_size = Vec2::new(126.0, 28.0);
-    // The real Slot is 126×28; compact padding keeps the three Chinese labels
-    // readable when SegmentedControl respects that constraint.
+    // 实际 Slot 为 126×28；使用紧凑内边距，使 SegmentedControl
+    // 遵守尺寸约束时三个中文标签仍可读。
     target.segment_padding = Vec2::new(2.0, 0.0);
     target.font_size = style.subtitle_font_size;
-    // The filter uses Segmented's track token; empty_background belongs to the
-    // Inspector's other fields and empty surfaces.
+    // 筛选器使用 Segmented 的轨道令牌；empty_background
+    // 只属于 Inspector 的其他字段和空白区域。
     target.border_color = Some(style.border_color);
     target.focus_ring_color = style.accent_color;
     target

@@ -1,7 +1,7 @@
-//! Bounded LaTeX mathematics for the native formula widget.
+//! 原生公式控件使用的有界 LaTeX 数学表达式。
 //!
-//! Validation is independent of fonts, platform services and rendering. The
-//! formula tree is derived data and deliberately remains internal to EUI.
+//! 验证独立于字体、平台服务与渲染。公式树属于派生数据，
+//! 只保留在 EUI 内部。
 
 use std::{fmt, ops::Range};
 
@@ -9,7 +9,7 @@ pub(crate) mod layout;
 mod parser;
 mod symbols;
 
-/// The root mathematics style. This does not enable paragraph inline layout.
+/// 选择根数学表达式的排版样式，不启用段落行内布局。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MathStyle {
     #[default]
@@ -17,10 +17,10 @@ pub enum MathStyle {
     Text,
 }
 
-/// Work budgets for parsing untrusted formula source.
+/// 约束不可信公式源码解析的各项工作预算。
 ///
-/// Callers may tighten these limits. Larger values are clamped to the default
-/// hard ceilings so that validation cannot accidentally enable unbounded work.
+/// 调用方可以收紧限额；更大的值会夹紧至默认硬上限，
+/// 避免验证意外允许无界工作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FormulaLimits {
     pub max_source_bytes: usize,
@@ -45,6 +45,7 @@ impl Default for FormulaLimits {
 }
 
 impl FormulaLimits {
+    /// 将调用方限额逐项收紧至默认硬上限，不扩大任何预算。
     fn bounded(self) -> Self {
         let hard = Self::default();
         Self {
@@ -58,7 +59,7 @@ impl FormulaLimits {
     }
 }
 
-/// Stable diagnostic categories shared by parsing, preparation and the widget.
+/// 解析、准备与控件共享的稳定诊断分类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FormulaDiagnosticCode {
     Syntax,
@@ -68,7 +69,7 @@ pub enum FormulaDiagnosticCode {
     Layout,
 }
 
-/// A bounded diagnostic whose span uses UTF-8 byte offsets into the source.
+/// 有界诊断，span 使用源码内的 UTF-8 字节偏移。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormulaDiagnostic {
     pub code: FormulaDiagnosticCode,
@@ -88,10 +89,10 @@ impl fmt::Display for FormulaDiagnostic {
 
 impl std::error::Error for FormulaDiagnostic {}
 
-/// Validate a supported mathematics expression without consulting fonts or GPU.
+/// 验证受支持的数学表达式，不访问字体或 GPU。
 ///
-/// Accepts mathematical contents without outer `$` or document wrappers. Empty
-/// source is valid. Unsupported commands and exhausted budgets fail explicitly.
+/// 输入为不含外层 `$` 或文档包装的数学内容；空源码合法。
+/// 不支持的命令与预算耗尽均显式返回错误。
 pub fn validate_formula_source(
     source: &str,
     limits: FormulaLimits,
@@ -99,6 +100,7 @@ pub fn validate_formula_source(
     parse_formula_source(source, limits).map(|_| ())
 }
 
+/// 先夹紧工作预算，再解析内部公式树；不访问字体或平台服务。
 pub(crate) fn parse_formula_source(
     source: &str,
     limits: FormulaLimits,
@@ -106,6 +108,7 @@ pub(crate) fn parse_formula_source(
     parser::parse(source, limits.bounded())
 }
 
+/// 按数学语义对原子分类，供相邻原子的间距规则使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AtomClass {
     Ordinary,
@@ -116,12 +119,14 @@ pub(crate) enum AtomClass {
     Punctuation,
 }
 
+/// 区分两列对齐与分段函数环境的排版规则。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineKind {
     Aligned,
     Cases,
 }
 
+/// 保存受支持公式的内部派生语法树，不作为作者文档格式。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
     Row(Vec<Node>),
@@ -130,7 +135,7 @@ pub(crate) enum Node {
         class: AtomClass,
     },
     Text(String),
-    /// Explicit spacing expressed in em, including the bounded negative `\!`.
+    /// 以 em 表示的显式间距，包含有界的负间距 `\!`。
     Space(f32),
     Upright(Box<Node>),
     Fraction {

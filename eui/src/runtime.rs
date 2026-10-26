@@ -11,7 +11,10 @@ use crate::{
     widgets::{PointerState, UiFrame, UiInput, UiScene},
 };
 
-/// 控制 UI 场景运行时状态的封装，负责保序输入并驱动保留模式控件树。
+/// 拥有一个 UI Scene 和待消费输入队列，负责保序输入并驱动保留式控件树。
+///
+/// 标准 `UiInputFrame` 是主要设备无关边界；运行时只维护 UI 交互与帧时间，
+/// 不拥有窗口事件循环、GPU 呈现或项目作者状态。
 ///
 /// 调用者可以逐步喂入指针与键盘事件，最后在每帧调用 [`UiRuntime::update`] 来
 /// 生成 [`UiFrame`]。如果在处理输出事件时修改了控件树，可再调用 [`UiRuntime::render`]
@@ -38,16 +41,15 @@ impl UiRuntime {
         }
     }
 
-    /// Queues an assistive-technology action in the same ordered transaction stream.
+    /// 把辅助技术动作加入同一条保序事务流。
     pub fn perform_semantics_action(&mut self, request: crate::SemanticsActionRequest) {
         let mut transaction = self.idle_transaction();
         transaction.accessibility = Some(crate::semantics::QueuedSemanticsAction::plain(request));
         self.events.push(transaction);
     }
 
-    /// Inserts a host action after `event_count` events of the next canonical
-    /// input frame. Hosts sample this count when receiving the action, before
-    /// collecting later window events. Equal positions retain arrival order.
+    /// 在下一份标准输入帧的 `event_count` 个事件之后插入宿主动作。
+    /// 宿主收到动作时、继续采集窗口事件前记录该数量；同一位置按到达顺序保留。
     pub fn perform_semantics_action_after_input(
         &mut self,
         request: crate::SemanticsActionRequest,
@@ -59,12 +61,13 @@ impl UiRuntime {
         ));
     }
 
+    /// 查询是否还有命令式事务或待插入平台动作，用于避免把受保护操作混入已有输入。
     pub fn has_pending_input_transactions(&self) -> bool {
         !self.events.is_empty() || !self.platform_actions.is_empty()
     }
 
-    /// Queues one isolated, guarded action in the original input transaction
-    /// stream. The live guard is checked only at actual scene consumption.
+    /// 把一个独立且带保护条件的动作加入原输入事务流。
+    /// 实时保护条件仅在场景实际消费该动作时校验。
     pub fn perform_guarded_semantics_action_after_input(
         &mut self,
         request: crate::SemanticsActionRequest,
@@ -96,7 +99,7 @@ impl UiRuntime {
         Ok(ticket)
     }
 
-    /// Retire unpublished interaction; accepted author Commands are not owned here.
+    /// 退役尚未发布的交互；已接受的作者 Command 不归此运行时所有。
     pub fn retire_display_input(&mut self) {
         for transaction in self.events.drain(..) {
             if let Some(action) = transaction.accessibility {
@@ -122,12 +125,12 @@ impl UiRuntime {
         &mut self.scene
     }
 
-    /// Returns the complete runtime theme currently applied to managed widgets.
+    /// 返回当前已应用到托管控件的完整运行时主题。
     pub fn theme(&self) -> Theme {
         self.scene.theme()
     }
 
-    /// Applies a new theme without rebuilding the widget tree or losing state.
+    /// 原位切换主题，保留控件树及其状态。
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
         self.scene.set_theme(theme)
     }
@@ -137,7 +140,7 @@ impl UiRuntime {
         self.scene.font_atlas()
     }
 
-    /// Configures application fonts while preserving the runtime and widget tree.
+    /// 配置应用字体，保留运行时与控件树。
     pub fn configure_fonts<R>(
         &mut self,
         configure: impl FnOnce(&mut crate::FontManager) -> R,
@@ -192,16 +195,15 @@ impl UiRuntime {
         }
     }
 
-    /// Accumulates normalized frame time for interaction animations.
+    /// 累计归一化帧时间，用于交互动画。
     pub fn advance_time(&mut self, delta_seconds: f32) {
         if delta_seconds.is_finite() && delta_seconds >= 0.0 {
             self.delta_seconds += delta_seconds;
         }
     }
 
-    /// Whether the retained scene still needs a paced host frame to observe or
-    /// finish a transition. This includes targets changed by application code
-    /// after the previous [`UiFrame`](crate::UiFrame) was produced.
+    /// 保留场景是否仍需宿主按节奏提供帧，以观察或完成过渡。
+    /// 也包括上一份 [`UiFrame`] 生成后应用代码修改的目标状态。
     pub fn needs_frame(&self) -> bool {
         self.scene.needs_frame()
     }
@@ -212,17 +214,17 @@ impl UiRuntime {
         self.push_key_release(UiInputKey::Space);
     }
 
-    /// Moves visible keyboard focus to the next focusable widget on the next update.
+    /// 在下一次更新时把可见键盘焦点移到下一个可聚焦控件。
     pub fn focus_next(&mut self) {
         self.push_focus(UiFocusRequest::Next);
     }
 
-    /// Moves visible keyboard focus to the previous focusable widget on the next update.
+    /// 在下一次更新时把可见键盘焦点移到上一个可聚焦控件。
     pub fn focus_previous(&mut self) {
         self.push_focus(UiFocusRequest::Previous);
     }
 
-    /// Focuses one stable widget on the next update.
+    /// 在下一次更新时聚焦指定稳定身份的控件。
     pub fn focus_widget(&mut self, widget: crate::WidgetId) {
         self.push_focus(UiFocusRequest::Widget(widget));
     }
@@ -280,14 +282,13 @@ impl UiRuntime {
         });
     }
 
-    /// Drives one frame from the canonical, platform-independent input snapshot.
+    /// 从标准、平台无关的输入快照驱动一帧。
     ///
-    /// This is the primary input boundary for EUI. Platform adapters produce a
-    /// single [`UiInputFrame`], and EUI converts it directly into scene input
-    /// without replaying the frame through imperative runtime methods.
+    /// 这是 EUI 的主要输入边界。平台适配器生成一份 [`UiInputFrame`]，
+    /// EUI 直接将其转换为场景输入，不经命令式运行时方法重放。
     pub fn update_with_input(&mut self, size: Vec2, input: &UiInputFrame) -> UiFrame {
-        // Application focus requests queued before this call settle before the
-        // platform stream. The stream itself is consumed exactly once, in order.
+        // 本次调用前排队的应用焦点请求先于平台事件流落定。
+        // 平台事件流严格按序且只消费一次。
         let mut transactions = std::mem::take(&mut self.events);
         let mut actions = std::mem::take(&mut self.platform_actions);
         if !input.events().is_empty() || !transactions.is_empty() || actions.len() != 1 {
@@ -325,7 +326,7 @@ impl UiRuntime {
             .update_transactions(size, transactions, input.delta_seconds())
     }
 
-    /// Consumes imperative events in call order, then advances and renders once.
+    /// 按调用顺序消费命令式事件，随后推进并绘制一次。
     pub fn update(&mut self, size: Vec2) -> UiFrame {
         let actions = std::mem::take(&mut self.platform_actions);
         if !self.events.is_empty() || actions.len() != 1 {
@@ -405,9 +406,8 @@ impl UiRuntime {
     }
 }
 
-/// Converts one canonical Input event using the exact same semantic mapping as
-/// `UiRuntime::update_with_input`. This adapter exposes no Widget identities,
-/// accessibility grants or platform key codes. Application commands return None.
+/// 使用与 `UiRuntime::update_with_input` 完全相同的语义映射转换一个标准 Input 事件。
+/// 适配器不暴露 Widget 身份、辅助功能授权或平台键码；应用命令返回 None。
 pub fn canonical_input_event(event: &UiInputEvent) -> Option<(UiInput, Vec<UiEventKind>)> {
     let transaction = transaction_from_event(event)?;
     let mut events = transaction.semantic.unwrap_or_default();
@@ -514,8 +514,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 UiInputKey::F2 | UiInputKey::Character(_) => return None,
             };
             if let Some(key) = key {
-                // Gesture controls need the repeat edge independently of the
-                // operation count (which remains one for text/caret consumers).
+                // 手势控件需要独立于操作次数的重复按键边沿；
+                // 文本和光标消费者的操作次数仍为一。
                 if matches!(key, UiKey::Enter | UiKey::Space) {
                     semantic.push(UiEventKind::KeyState {
                         key: if key == UiKey::Enter {
@@ -541,7 +541,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 UiInputCommand::Copy => UiCommand::Copy,
                 UiInputCommand::Cut => UiCommand::Cut,
                 UiInputCommand::Paste => UiCommand::Paste,
-                // Application commands remain on InputFrame, never dispatched twice.
+                // 应用命令留在 InputFrame 中，禁止重复分发。
                 _ => return None,
             };
             semantic.push(UiEventKind::Command(UiCommandEvent {
@@ -554,9 +554,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             pressed: false,
             repeat,
         } => {
-            // Named key releases are required to confirm held keyboard gestures.
-            // Key-down remains one UiKey event; Enter/Space also carry the
-            // non-activating KeyState repeat metadata above.
+            // 命名按键的释放用于确认持续的键盘手势。
+            // 按下仍只产生一个 UiKey 事件；Enter/Space 还携带上述不会激活控件的 KeyState 重复元数据。
             semantic.push(UiEventKind::KeyState {
                 key: key.clone(),
                 pressed: false,

@@ -2,6 +2,8 @@
 //!
 //! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
+//! 控件保留自身展示与交互状态，场景统一路由输入和浮层；产品级展示模型与工作区组合
+//! 位于 `eui_components`，作品事务与持久化由宿主接入 ProjectSession。
 pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;

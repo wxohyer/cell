@@ -1,4 +1,4 @@
-//! Assert real raster ink against checkbox geometry, including fallback fonts and DPI.
+//! 对照复选框几何断言实际栅格墨迹，覆盖后备字体与 DPI。
 use eui::*;
 use math::{Rect, Vec2};
 use std::{cell::RefCell, rc::Rc};
@@ -31,8 +31,8 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
     #[cfg(target_os = "macos")]
     {
         let mut manager = FontManager::empty();
-        // Keep native acceptance on the mapped system source; copying a whole TTC
-        // into an application font would consume the application byte budget.
+        // Native 验收使用映射的系统字体来源；若将整个 TTC 复制为应用字体，
+        // 会占用应用字体的字节预算。
         let report = manager.register_system_fonts();
         let resolution = manager.resolve_font(&FontRequest::families(FontFamilyList::new([
             FontFamily::named("PingFang SC"),

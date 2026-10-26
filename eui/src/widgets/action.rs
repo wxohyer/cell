@@ -1,19 +1,20 @@
-//! Widget-independent application actions emitted by [`super::UiFrame`].
+//! [`super::UiFrame`] 输出的控件无关应用动作。
 
 use super::WidgetId;
 use uuid::Uuid;
 
+/// 描述控件向应用报告的交互种类及编辑生命周期。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiActionKind {
     Pressed,
     Released,
     Activated,
     ContextRequested,
-    /// A retained value editing lease began. It carries no author modification.
+    /// 保留式值编辑租约开始；此动作本身不修改作品。
     EditStarted,
-    /// The retained value lease confirmed its final value after all updates.
+    /// 保留式值编辑租约在所有更新后确认最终值。
     EditConfirmed,
-    /// The retained value lease was cancelled; pending updates must be discarded.
+    /// 保留式值编辑租约取消，宿主必须丢弃待确认更新。
     EditCancelled,
     ValueChanged,
     Incremented,
@@ -37,12 +38,13 @@ pub enum UiActionKind {
     Custom,
 }
 
+/// 承载控件无关的动作数据，保留选择身份、区间与属性值的语义。
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiActionValue {
     None,
     Bool(bool),
     Number(f64),
-    /// Ordered numeric interval, preserving range semantics across bindings.
+    /// 有序数值区间，在绑定间保留范围语义。
     Range {
         start: f64,
         end: f64,
@@ -96,8 +98,8 @@ pub enum UiActionValue {
         region: UiDockRegion,
         size: f32,
     },
-    /// Ordered logical-pixel pane sizes. This is retained layout output, not a
-    /// generic UiValue array or an author document write.
+    /// 按顺序排列的面板逻辑像素尺寸，只描述保留式布局结果；
+    /// 不表示通用 UiValue 数组，也不直接写入作者文档。
     Splitter {
         separator: usize,
         sizes: Vec<f32>,
@@ -108,14 +110,14 @@ pub enum UiActionValue {
     Widget(WidgetId),
 }
 
-/// Stable application identity attached to a selection action.
+/// 选择动作携带的应用稳定身份。
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiSelectionKey {
     Text(String),
     StableId(Uuid),
 }
 
-/// Widget-independent source of an overlay open-state transition.
+/// 浮层打开状态变化的来源，不依赖具体控件。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiOpenSource {
     Trigger,
@@ -125,7 +127,7 @@ pub enum UiOpenSource {
     Programmatic,
 }
 
-/// Semantic part of a color editor that produced a value change.
+/// 产生颜色值变化的编辑器语义部位。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiColorSource {
     Palette,
@@ -136,6 +138,7 @@ pub enum UiColorSource {
     Clear,
 }
 
+/// 区分消息过期、用户关闭、队列淘汰与显式销毁。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiCloseReason {
     Expired,
@@ -144,6 +147,7 @@ pub enum UiCloseReason {
     Destroyed,
 }
 
+/// 标识停靠尺寸动作对应的视口边缘。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiDockRegion {
     Top,
@@ -152,6 +156,7 @@ pub enum UiDockRegion {
     Right,
 }
 
+/// 承载属性编辑器向应用报告的类型化属性值。
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiPropertyValue {
     Text(String),
@@ -166,16 +171,18 @@ pub enum UiPropertyValue {
     ReadOnly(String),
 }
 
+/// 将来源控件、动作种类和数据交付应用，并标记观察者必须脱敏的值。
 #[derive(Clone, PartialEq)]
 pub struct UiAction {
     pub source: WidgetId,
     pub kind: UiActionKind,
     pub value: UiActionValue,
-    /// Trusted business code can read `value`; diagnostics and external observers must redact it.
+    /// 可信业务代码可读取 `value`；诊断与外部观察者必须将其脱敏。
     pub sensitive: bool,
 }
 
 impl UiAction {
+    /// 创建来自指定控件的动作，默认不携带数据且不标记敏感值。
     pub fn new(source: WidgetId, kind: UiActionKind) -> Self {
         Self {
             source,
@@ -185,11 +192,13 @@ impl UiAction {
         }
     }
 
+    /// 设置诊断与外部观察者是否必须脱敏该动作值。
     pub fn with_sensitive(mut self, sensitive: bool) -> Self {
         self.sensitive = sensitive;
         self
     }
 
+    /// 附加类型化动作数据，不改变来源和动作种类。
     pub fn with_value(mut self, value: UiActionValue) -> Self {
         self.value = value;
         self

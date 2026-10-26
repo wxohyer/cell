@@ -1,4 +1,4 @@
-//! Inline overlay triggers retain the real child route without exposing clipped inputs.
+//! 内联浮层触发器保留真实子节点路由，不暴露已裁剪输入。
 use super::*;
 use crate::widgets::{ScrollView, UiActionKind, overlay::OverlayDescriptor};
 use crate::{Button, TextInput};

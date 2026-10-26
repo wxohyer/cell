@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-/// 可滚动的视口控件，会裁剪子内容并按需显示滚动条。
+/// 拥有可选内容子树、视口与双轴滚动状态的容器；通过绘制平移和裁剪滚动，不改写子树布局坐标。
 pub struct ScrollView {
     id: WidgetId,
     style: PanelStyle,
@@ -104,24 +104,21 @@ impl ScrollView {
         self.content.as_mut()
     }
 
-    /// Mutably accesses content for a paint-only state change such as hover or
-    /// text selection. Callers must use [`Self::content_mut`] when preferred
-    /// size or child structure can change.
+    /// 可变访问内容，用于悬停或文本选择等仅影响绘制的状态变更。
+    /// 若期望尺寸或子树结构可能变化，必须使用 [`Self::content_mut`]。
     pub fn content_mut_preserving_layout(&mut self) -> Option<&mut WidgetRef> {
         self.dirty = true;
         self.content.as_mut()
     }
 
-    /// Mutably accesses content without invalidating the ScrollView. This is
-    /// intended for composite widgets that first ask the child whether a
-    /// mutation changed anything, then call [`Self::invalidate_content_layout`]
-    /// only for a real size change.
+    /// 可变访问内容但不使 ScrollView 失效。供组合控件先询问子节点是否实际变化，
+    /// 再仅在尺寸确实变化时调用 [`Self::invalidate_content_layout`]。
     pub fn content_mut_untracked(&mut self) -> Option<&mut WidgetRef> {
         self.content.as_mut()
     }
 
-    /// Invalidates content measurement after a mutation performed through
-    /// [`Self::content_mut_preserving_layout`] reports a real size change.
+    /// 经 [`Self::content_mut_preserving_layout`] 修改内容并确认尺寸实际变化后，
+    /// 使内容测量结果失效。
     pub fn invalidate_content_layout(&mut self) {
         self.dirty = true;
         self.layout_dirty = true;
@@ -170,6 +167,7 @@ impl ScrollView {
         &mut self.style
     }
 
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: PanelStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -180,6 +178,7 @@ impl ScrollView {
         }
     }
 
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -225,14 +224,14 @@ impl ScrollView {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
     }
 
-    /// Scroll by logical pixels, returning whether either axis changed.
+    /// 按逻辑像素滚动；任一轴位置变化时返回 true。
     pub fn scroll_by(&mut self, delta: Vec2) -> bool {
         let before = self.scroll_offset();
         self.set_scroll_offset(before + delta);
         (self.scroll_offset() - before).length_squared() > f32::EPSILON
     }
 
-    /// Returns the vertical scroll range in logical pixels.
+    /// 返回以逻辑像素表示的垂直滚动范围。
     pub fn vertical_scroll_range(&self) -> f32 {
         self.vertical.max_scroll
     }
@@ -734,8 +733,8 @@ impl Widget for ScrollView {
         let mut reserved = [false, false];
         let mut viewport_size = padded;
         let mut desired = Vec2::ZERO;
-        // Each scrollbar can reserve space only once in this arrangement. A
-        // width-dependent child is remeasured at the reduced viewport width.
+        // 本次排列中每条滚动条最多预留一次空间；
+        // 依赖宽度的子控件按缩小后的视口宽度重新测量。
         for _ in 0..3 {
             viewport_size = Vec2::new(
                 (padded.x - if reserved[1] { scrollbar_space } else { 0.0 }).max(0.0),
@@ -930,8 +929,7 @@ impl Widget for ScrollView {
                         viewport_height
                     },
                 );
-                // Measure at the unscrolled origin. Translated bounds must never
-                // change the content extent or the following layout pass.
+                // 在未滚动的原点测量；平移后的边界不能改变内容范围或后续布局结果。
                 content.arrange(Rect::from_min_max(viewport_min, viewport_min + layout_size));
                 let bounds = content.bounds();
                 actual_size = Vec2::new(bounds.width().max(0.0), bounds.height().max(0.0));
@@ -1158,10 +1156,8 @@ impl Widget for ScrollView {
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
-        // Boundary events are routed through ancestors too. Moving from one
-        // descendant to another therefore emits Leave/Enter on this view even
-        // though the pointer never left the scroll container. Position-based
-        // hover state avoids the resulting scrollbar flicker.
+        // 边界事件也沿祖先路由；指针在后代间移动时，即使未离开滚动容器，
+        // 此视图仍会收到 Leave/Enter。按位置计算悬停可避免滚动条因此闪烁。
         let container_hover_changed = match pointer.kind {
             PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
             PointerEventKind::Leave if ctx.target() == self.id => {

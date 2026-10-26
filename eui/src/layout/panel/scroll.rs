@@ -2,12 +2,14 @@ use math::{Rect, Vec2};
 
 use crate::layout::metrics;
 
+/// 滚动条主轴，统一横纵轨道与指针坐标计算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollAxis {
     Vertical,
     Horizontal,
 }
 
+/// 单轴归一化滚动模型，拥有最大可滚动距离和受限偏移。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScrollMetrics {
     pub max_scroll: f32,
@@ -15,6 +17,7 @@ pub struct ScrollMetrics {
 }
 
 impl ScrollMetrics {
+    /// 归一化最大距离并把偏移限制到可滚动范围，内容不足时归零。
     pub fn clamp_offset(&mut self) {
         self.max_scroll = metrics::extent(self.max_scroll);
         if !self.offset.is_finite() {
@@ -27,7 +30,7 @@ impl ScrollMetrics {
         }
     }
 
-    /// Sets an absolute offset and returns whether the effective value changed.
+    /// 设置绝对偏移，返回有效值是否改变。
     pub fn set_offset(&mut self, offset: f32) -> bool {
         let before = self.offset;
         self.offset = metrics::extent(offset);
@@ -35,7 +38,7 @@ impl ScrollMetrics {
         (self.offset - before).abs() > f32::EPSILON
     }
 
-    /// Sets a normalized offset and returns whether the effective value changed.
+    /// 设置归一化偏移，返回有效值是否改变。
     pub fn set_fraction(&mut self, fraction: f32) -> bool {
         let fraction = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)
@@ -46,19 +49,21 @@ impl ScrollMetrics {
     }
 }
 
+/// 滚动条按压的分类结果：拖动滑块或跳到轨道比例位置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScrollbarPress {
     Thumb,
     Track { fraction: f32 },
 }
 
+/// 单条滚动条的已排列轨道/滑块及瞬态悬停、拖动状态。
+/// Panel 和 ScrollView 复用它；取消仅清理手势，不丢弃布局几何。
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarState {
     pub track: Option<Rect>,
     pub thumb: Option<Rect>,
-    /// Whether the pointer is currently within the owning scroll container.
-    /// Geometry remains available while hidden so the bar can appear without a
-    /// relayout when the pointer enters.
+    /// 指针是否位于所属滚动容器内。
+    /// 隐藏时保留几何，使指针进入后无需重新布局即可显示滚动条。
     pub container_hovered: bool,
     pub thumb_hovered: bool,
     pub thumb_pressed: bool,
@@ -83,6 +88,7 @@ impl ScrollbarState {
         }
     }
 
+    /// 清空轨道几何与全部瞬态手势状态。
     pub fn reset(&mut self) {
         self.track = None;
         self.thumb = None;
@@ -92,7 +98,7 @@ impl ScrollbarState {
         self.thumb_drag_anchor = 0.0;
     }
 
-    /// Clears transient pointer state while preserving laid-out track geometry.
+    /// 清理瞬态指针状态，保留已布局轨道几何。
     pub fn cancel_interaction(&mut self) -> bool {
         let changed =
             self.thumb_hovered || self.thumb_pressed || self.thumb_drag_anchor.abs() > f32::EPSILON;
@@ -102,7 +108,7 @@ impl ScrollbarState {
         changed
     }
 
-    /// Recomputes track/thumb geometry from one normalized scroll model.
+    /// 从统一归一化滚动模型重新计算轨道与滑块几何。
     pub fn layout(
         &mut self,
         axis: ScrollAxis,
@@ -137,7 +143,7 @@ impl ScrollbarState {
         changed
     }
 
-    /// Hides the scrollbar and returns whether visible or transient state changed.
+    /// 隐藏滚动条，返回可见或瞬态状态是否改变。
     pub fn hide(&mut self) -> bool {
         let changed = self.track.is_some()
             || self.thumb.is_some()
@@ -150,6 +156,7 @@ impl ScrollbarState {
         changed
     }
 
+    /// 按已排列轨道和滑块更新悬停，返回视觉状态是否变化。
     pub fn update_hover(&mut self, position: Vec2) -> bool {
         let hovered = self
             .thumb
@@ -160,9 +167,8 @@ impl ScrollbarState {
         changed
     }
 
-    /// Updates the owning scroll container hover state. Scrollbars follow the
-    /// VS Code convention: their chrome is hidden until the pointer enters the
-    /// scrollable container, while an active drag remains visible.
+    /// 更新所属滚动容器的悬停状态。参考 VS Code 的行为：
+    /// 指针进入可滚动容器前隐藏滚动条，但活动拖动期间保持可见。
     pub fn set_container_hovered(&mut self, hovered: bool) -> bool {
         let changed = hovered != self.container_hovered;
         self.container_hovered = hovered;
@@ -173,8 +179,7 @@ impl ScrollbarState {
         self.track.is_some() && (self.container_hovered || self.thumb_pressed)
     }
 
-    /// Returns whether visible scrollbar chrome should win hit testing over
-    /// scrollable descendants painted underneath it.
+    /// 可见滚动条外观是否应优先于其下方绘制的可滚动后代命中。
     pub fn captures_pointer_at(&self, position: Vec2) -> bool {
         self.is_visible()
             && self
@@ -183,7 +188,7 @@ impl ScrollbarState {
                 .unwrap_or(false)
     }
 
-    /// Begins a thumb drag or returns the normalized destination of a track press.
+    /// 开始滑块拖动，或返回点击轨道对应的归一化目标位置。
     pub fn pointer_down(&mut self, axis: ScrollAxis, position: Vec2) -> Option<ScrollbarPress> {
         let (track, thumb) = (self.track?, self.thumb?);
         if rect_contains(thumb, position) {
@@ -212,14 +217,14 @@ impl ScrollbarState {
         Some(ScrollbarPress::Track { fraction })
     }
 
-    /// Refreshes the drag anchor after a track press caused immediate relayout.
+    /// 轨道按压导致立即重新布局后，刷新拖动锚点。
     pub fn refresh_drag_anchor(&mut self, axis: ScrollAxis, position: Vec2) {
         if let Some(thumb) = self.thumb {
             self.thumb_drag_anchor = axis.coordinate(position) - axis.start(thumb);
         }
     }
 
-    /// Returns the normalized offset for an active thumb drag.
+    /// 返回活动滑块拖动对应的归一化偏移。
     pub fn drag_fraction(&self, axis: ScrollAxis, position: Vec2) -> Option<f32> {
         if !self.thumb_pressed {
             return None;
@@ -234,6 +239,7 @@ impl ScrollbarState {
         Some(target / thumb_range)
     }
 
+    /// 结束滑块按压/拖动，并按释放位置更新悬停。
     pub fn pointer_up(&mut self, position: Vec2) -> bool {
         if !self.thumb_pressed {
             return false;

@@ -1,8 +1,8 @@
-//! Shared interaction motion driven by the workspace `animation` crate.
+//! 由工作区 `animation` crate 驱动的共享交互动画。
 
 use animation::{Easing, Transition};
 
-/// Duration and curve for one visual state transition.
+/// 单次视觉状态过渡的时长和曲线。
 #[derive(Clone, Copy, Debug)]
 pub struct TransitionSpec {
     pub duration: f32,
@@ -19,7 +19,7 @@ impl TransitionSpec {
     }
 }
 
-/// Theme-level timings shared by interactive widgets.
+/// 交互控件共享的主题级动画时间参数。
 #[derive(Clone, Copy, Debug)]
 pub struct MotionTheme {
     pub enabled: bool,
@@ -78,7 +78,7 @@ impl Default for MotionTheme {
     }
 }
 
-/// Allocation-free progress channels shared by simple interactive widgets.
+/// 简单交互控件共享的进度通道，不产生堆分配。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InteractionMotion {
     hover: Transition<f32>,
@@ -86,20 +86,20 @@ pub struct InteractionMotion {
     focus: Transition<f32>,
 }
 
-/// One reusable 0..1 channel for selection and toggle state transitions.
+/// 选择和开关状态可复用的 0..1 过渡通道。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SelectionMotion {
     value: Transition<f32>,
 }
 
-/// One reusable scalar channel for controls whose selected indicator moves
-/// between indexed items, such as segmented controls and tabs.
+/// 选中指示器在索引项之间移动时可复用的标量通道，
+/// 例如分段选择和页签。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SelectionPositionMotion {
     value: Transition<f32>,
 }
 
-/// Reversible 0..1 channel for drawers, sheets, and other overlay surfaces.
+/// 抽屉、面板和其他浮层表面使用的可反向 0..1 通道。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OverlayMotion {
     value: Transition<f32>,
@@ -114,11 +114,9 @@ impl OverlayMotion {
         self.value.is_active()
     }
 
-    /// Returns whether the channel still needs a frame to observe or reach
-    /// the requested visibility. External application mutations can change a
-    /// widget target after the scene has already produced its frame summary;
-    /// the target mismatch keeps the host awake until the next scene update
-    /// retargets the transition.
+    /// 通道是否还需要帧来观察或达到请求的可见状态。
+    /// 场景生成帧摘要后，外部应用仍可能修改控件目标；
+    /// 目标不匹配使宿主保持唤醒，直到下一次场景更新重新定向过渡。
     pub fn needs_update(&self, visible: bool) -> bool {
         self.is_active() || self.value.target() != progress_target(visible)
     }
@@ -197,7 +195,7 @@ impl InteractionMotion {
         self.hover.is_active() || self.press.is_active() || self.focus.is_active()
     }
 
-    /// Retargets all channels and advances them by one frame.
+    /// 重新指定全部通道目标，并推进一帧。
     pub fn update(
         &mut self,
         hovered: bool,

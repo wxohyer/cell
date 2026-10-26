@@ -1,5 +1,5 @@
-//! Fixed overlays under scroll containers use scene coordinates for input/caret;
-//! ordinary popups continue using their translated owner's coordinates.
+//! 滚动容器内的固定浮层使用场景输入/光标坐标；
+//! 普通 Popup 继续使用所属控件的平移坐标。
 use super::*;
 use crate::{
     ColorPicker, Modal, UiActionKind, UiActionValue,
@@ -102,7 +102,7 @@ fn fixed_overlay_scrolled_modal_routes_inline_alpha_without_scroll_offset() {
         .unwrap();
     let bounds = picker.bounds();
     let style = picker.style();
-    // The 40 px preview occupies the right side; target the alpha track midpoint.
+    // 40 px 预览占据右侧，取 Alpha 轨道中点为目标。
     let point = Vec2::new(
         (bounds.min.x + bounds.max.x) * 0.5 - 20.0,
         bounds.min.y
@@ -203,7 +203,7 @@ fn fixed_overlay_nonfixed_color_popup_keeps_scrolled_owner_input_space() {
     assert_eq!(overlay_owner_translation(picker, -offset), -offset);
     let popup = picker.popup_bounds().unwrap();
     let style = picker.style();
-    // The 40 px preview occupies the right side; target the alpha track midpoint.
+    // 40 px 预览占据右侧，取 Alpha 轨道中点为目标。
     let point = Vec2::new(
         (popup.min.x + popup.max.x) * 0.5 - 20.0,
         popup.min.y

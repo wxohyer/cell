@@ -1,5 +1,6 @@
 use super::*;
 
+/// 保存格式选择、通道字段和 Alpha 标签在一次排列中的矩形与总高度。
 pub(super) struct ColorValueLayout {
     pub(super) format: Rect,
     pub(super) fields: Vec<(usize, Rect)>,
@@ -8,8 +9,8 @@ pub(super) struct ColorValueLayout {
 }
 
 impl ColorPicker {
-    /// Allocate complete display strings, including units and spinner chrome.
-    /// Color changes do not change these maximum-string budgets.
+    /// 为完整显示字符串分配空间，包含单位和步进按钮装饰。
+    /// 颜色变化不改变这些最长字符串的空间预算。
     pub(super) fn value_layout(&self, width: f32) -> ColorValueLayout {
         let width = width.max(0.);
         let height = self.style.value_row_height;
@@ -73,8 +74,8 @@ impl ColorPicker {
             return result;
         }
 
-        // Keep the format/alpha controls together, then give the channels their
-        // own row. Narrow hosts wrap channels instead of scaling their glyphs.
+        // 格式与 Alpha 控件保持在同一行，通道控件另起一行；
+        // 窄宿主通过通道换行适配，不缩小字形。
         let mut y = 0.;
         if format_width > 0. || self.show_alpha {
             if self.show_alpha {

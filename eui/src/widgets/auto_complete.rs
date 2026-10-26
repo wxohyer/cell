@@ -1,4 +1,4 @@
-//! Free-text input with an application-controlled suggestion popup.
+//! 自由文本输入框，建议弹层内容由应用控制。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use crate::{
     style::Theme,
 };
 
+/// 保存建议项的输入值、显示标签、辅助说明与禁用状态。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AutoCompleteOption {
     value: String,
@@ -25,6 +26,7 @@ pub struct AutoCompleteOption {
 }
 
 impl AutoCompleteOption {
+    /// 创建可用建议项，分别保存实际输入值和显示标签。
     pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
@@ -34,16 +36,19 @@ impl AutoCompleteOption {
         }
     }
 
+    /// 以同一字符串作为建议项的输入值和显示标签。
     pub fn from_value(value: impl Into<String>) -> Self {
         let value = value.into();
         Self::new(value.clone(), value)
     }
 
+    /// 附加建议项的辅助说明文本。
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
         self.secondary = Some(secondary.into());
         self
     }
 
+    /// 设置建议项是否禁止选择。
     pub fn with_disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -53,6 +58,7 @@ impl AutoCompleteOption {
         &self.value
     }
 
+    /// 返回当前显示标签。
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -66,6 +72,7 @@ impl AutoCompleteOption {
     }
 }
 
+/// 配置文本输入及建议弹层的尺寸、颜色与条目外观。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutoCompleteStyle {
     pub input: TextInputStyle,
@@ -89,6 +96,7 @@ pub struct AutoCompleteStyle {
 }
 
 impl AutoCompleteStyle {
+    /// 从主题解析建议输入及弹层的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             input: TextInputStyle::from_theme(theme),
@@ -124,6 +132,7 @@ impl Default for AutoCompleteStyle {
     }
 }
 
+/// 组合标准文本输入与建议弹层，保留当前导航和选择状态；建议内容由应用提供。
 pub struct AutoComplete {
     id: WidgetId,
     input: TextInput,
@@ -153,10 +162,12 @@ impl Default for AutoComplete {
 }
 
 impl AutoComplete {
+    /// 使用默认主题创建文本输入与空建议列表，弹层初始关闭。
     pub fn new() -> Self {
         Self::themed(AutoCompleteStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 用显式输入和弹层样式创建控件，不再自动跟随主题。
     pub fn with_style(style: AutoCompleteStyle) -> Self {
         Self::themed(style, false)
     }
@@ -190,10 +201,12 @@ impl AutoComplete {
         self.input.id()
     }
 
+    /// 返回当前文本内容。
     pub fn text(&self) -> &str {
         self.input.text()
     }
 
+    /// 静默更新输入文本与已同步文本记录，不输出选择动作。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.input.set_text(text.clone());
@@ -201,22 +214,27 @@ impl AutoComplete {
         self.dirty = true;
     }
 
+    /// 将占位文本转交标准 TextInput，不改变输入值。
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
         self.input.set_placeholder(placeholder);
     }
 
+    /// 将错误说明转交标准输入框，由其更新字段视觉。
     pub fn set_error(&mut self, message: impl Into<String>) {
         self.input.set_error(message);
     }
 
+    /// 清除标准输入框的错误状态。
     pub fn clear_error(&mut self) {
         self.input.clear_error();
     }
 
+    /// 返回应用提供的当前建议列表。
     pub fn options(&self) -> &[AutoCompleteOption] {
         &self.options
     }
 
+    /// 静默替换建议，优先按原高亮值恢复可用项；重置滚动并按内容和焦点调整弹层。
     pub fn set_options(&mut self, options: Vec<AutoCompleteOption>) {
         if self.options == options {
             return;
@@ -240,6 +258,7 @@ impl AutoComplete {
         self.dirty = true;
     }
 
+    /// 更新加载展示；聚焦时可打开加载弹层，无建议且加载结束时关闭。
     pub fn set_loading(&mut self, loading: bool) {
         if self.loading != loading {
             self.loading = loading;
@@ -253,14 +272,17 @@ impl AutoComplete {
         }
     }
 
+    /// 返回当前加载标记。
     pub fn is_loading(&self) -> bool {
         self.loading
     }
 
+    /// 返回当前目标打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 静默调整弹层；只有输入可用且存在建议或加载状态才可打开，并清除悬停与按压暂态。
     pub fn set_open(&mut self, open: bool) -> bool {
         let open = open && (self.loading || !self.options.is_empty()) && self.input.is_enabled();
         if self.open == open {
@@ -282,6 +304,7 @@ impl AutoComplete {
         self.highlighted
     }
 
+    /// 设置 Enter 是否接受高亮建议，保留文本输入本身的编辑语义。
     pub fn set_select_on_enter(&mut self, select: bool) {
         self.select_on_enter = select;
     }
@@ -290,10 +313,12 @@ impl AutoComplete {
         self.select_on_enter
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &AutoCompleteStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut AutoCompleteStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -302,6 +327,7 @@ impl AutoComplete {
         &mut self.style
     }
 
+    /// 同步输入框可用状态；禁用时关闭建议弹层。
     pub fn set_enabled(&mut self, enabled: bool) {
         self.input.set_enabled(enabled);
         if !enabled {
@@ -309,11 +335,13 @@ impl AutoComplete {
         }
     }
 
+    /// 将当前高亮的可用建议写入输入并关闭弹层，返回被接受项的索引。
     pub fn accept_highlighted(&mut self) -> Option<usize> {
         let index = self.highlighted?;
         self.commit(index).then_some(index)
     }
 
+    /// 更新弹层可用视口并重新计算位置与大小。
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
@@ -685,8 +713,8 @@ impl Widget for AutoComplete {
                 }
             }
             UiEventKind::Key(key) if child_bubble => {
-                // TextInput handles editing keys at the target phase. Mirror its
-                // committed value before interpreting navigation at this parent.
+                // TextInput 在目标阶段处理编辑按键；父控件解释导航前，
+                // 先同步其已确认的文本值。
                 self.sync_text_action(ctx);
                 match key.key {
                     UiKey::ArrowDown => {
@@ -833,6 +861,7 @@ impl AutoComplete {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: AutoCompleteStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -842,6 +871,7 @@ impl AutoComplete {
 }
 
 impl AutoCompleteStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.input.font_size == other.input.font_size
             && self.input.padding == other.input.padding
@@ -866,6 +896,7 @@ impl AutoCompleteStyle {
 }
 
 impl AutoComplete {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

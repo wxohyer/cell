@@ -34,8 +34,8 @@ impl ColorPicker {
             }
             return;
         }
-        // Descendant movement belongs to this same overlay. Do not close a hover
-        // popup when its trigger yields the hit target to one of its text inputs.
+        // 后代间的指针移动仍属于同一浮层；触发器将命中目标交给
+        // 自身文本输入框时，不关闭悬停弹层。
         if self.enabled && self.trigger == ColorPickerTrigger::Hover {
             if let E::Pointer(p) = &event.kind {
                 if matches!(p.kind, P::Enter | P::Move | P::Leave) {

@@ -1,8 +1,7 @@
-//! Composed UE-style Details/Inspector panel.
+//! UE 风格的 Details/Inspector 组合面板。
 //!
-//! Categories reuse [`Collapse`], value editors reuse standard EUI controls,
-//! and labels/read-only values reuse [`Typography`]. Applications keep model
-//! ownership and exchange changes through stable property keys.
+//! 分类复用 [`Collapse`]，值编辑复用 EUI 标准控件，标签与只读值复用 [`Typography`]。
+//! 应用持有模型所有权，通过稳定属性 key 交换变化。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +19,7 @@ use super::{
 };
 use crate::{renderer::Renderer, style::Theme};
 
+/// 描述属性行可呈现的类型化值及选择项，实际模型由应用持有。
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorValue {
     Text(String),
@@ -34,6 +34,7 @@ pub enum InspectorValue {
     ReadOnly(String),
 }
 
+/// 保存属性行的稳定 key、当前投影值、默认值及编辑限制。
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorProperty {
     pub key: String,
@@ -50,6 +51,7 @@ pub struct InspectorProperty {
 }
 
 impl InspectorProperty {
+    /// 创建具有稳定 key 的属性投影，默认可编辑、非高级且未收藏。
     pub fn new(key: impl Into<String>, label: impl Into<String>, value: InspectorValue) -> Self {
         Self {
             key: key.into(),
@@ -66,22 +68,26 @@ impl InspectorProperty {
         }
     }
 
+    /// 附加属性说明文字，供标签下方展示及搜索匹配。
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
     }
 
+    /// 记录默认值，供已修改筛选与重置操作比较。
     pub fn with_default(mut self, value: InspectorValue) -> Self {
         self.default_value = Some(value);
         self
     }
 
+    /// 记录可选数字上下限，具体约束由生成的数字编辑器消费。
     pub fn with_range(mut self, min: Option<f64>, max: Option<f64>) -> Self {
         self.min = min;
         self.max = max;
         self
     }
 
+    /// 仅接受有限正步长；非法输入保留原步长。
     pub fn with_step(mut self, step: f64) -> Self {
         if step.is_finite() && step > 0.0 {
             self.step = step;
@@ -89,21 +95,25 @@ impl InspectorProperty {
         self
     }
 
+    /// 设置属性的初始收藏标记。
     pub fn with_favorite(mut self, favorite: bool) -> Self {
         self.favorite = favorite;
         self
     }
 
+    /// 设置属性是否仅在显示高级项时出现。
     pub fn with_advanced(mut self, advanced: bool) -> Self {
         self.advanced = advanced;
         self
     }
 
+    /// 设置该属性行的初始编辑可用性。
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
+    /// 仅在存在默认值且当前值不等于默认值时返回 true。
     pub fn is_modified(&self) -> bool {
         self.default_value
             .as_ref()
@@ -111,6 +121,7 @@ impl InspectorProperty {
     }
 }
 
+/// 保存具有稳定 key 的属性分类、展开状态和属性列表。
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorCategory {
     pub key: String,
@@ -120,6 +131,7 @@ pub struct InspectorCategory {
 }
 
 impl InspectorCategory {
+    /// 创建初始展开的空分类，保存应用稳定 key 与标题。
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -129,17 +141,20 @@ impl InspectorCategory {
         }
     }
 
+    /// 按顺序追加属性投影。
     pub fn with_property(mut self, property: InspectorProperty) -> Self {
         self.properties.push(property);
         self
     }
 
+    /// 设置分类初始展开状态。
     pub fn with_expanded(mut self, expanded: bool) -> Self {
         self.expanded = expanded;
         self
     }
 }
 
+/// 选择显示全部、已修改或收藏的属性。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InspectorFilter {
     #[default]
@@ -148,6 +163,7 @@ pub enum InspectorFilter {
     Favorites,
 }
 
+/// 按稳定属性或分类 key 报告编辑、提交和展开状态变化。
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorEvent {
     ValueChanged { key: String, value: InspectorValue },
@@ -155,6 +171,7 @@ pub enum InspectorEvent {
     Submitted { key: String },
 }
 
+/// 按顺序收集一次 Inspector 更新产生的事件。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InspectorResponse {
     pub events: Vec<InspectorEvent>,
@@ -166,6 +183,7 @@ impl InspectorResponse {
     }
 }
 
+/// 组合筛选标题、可折叠分类与标准编辑器，保留属性投影并向应用报告变化。
 pub struct Inspector {
     id: WidgetId,
     title: String,
@@ -194,6 +212,7 @@ pub struct Inspector {
 pub type DetailsPanel = Inspector;
 
 impl Inspector {
+    /// 按默认主题创建空属性面板，标题与筛选控件沿同一保留树建立。
     pub fn new(title: impl Into<String>) -> Self {
         Self::themed(
             title.into(),
@@ -202,6 +221,7 @@ impl Inspector {
         )
     }
 
+    /// 以显式视觉样式创建属性面板，不自动跟随主题。
     pub fn with_style(title: impl Into<String>, style: InspectorStyle) -> Self {
         Self::themed(title.into(), style, false)
     }
@@ -245,10 +265,12 @@ impl Inspector {
         inspector
     }
 
+    /// 返回当前标题文本。
     pub fn title(&self) -> &str {
         &self.title
     }
 
+    /// 静默更新标题投影与标题控件，并请求布局。
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.title = title.into();
         self.header.set_title(self.title.clone());
@@ -256,10 +278,12 @@ impl Inspector {
         self.dirty = true;
     }
 
+    /// 返回当前副标题文本。
     pub fn subtitle(&self) -> &str {
         &self.subtitle
     }
 
+    /// 静默更新副标题投影与标题控件，并请求布局。
     pub fn set_subtitle(&mut self, subtitle: impl Into<String>) {
         self.subtitle = subtitle.into();
         self.header.set_subtitle(self.subtitle.clone());
@@ -267,6 +291,7 @@ impl Inspector {
         self.dirty = true;
     }
 
+    /// 更新空状态提示并请求重新布局。
     pub fn set_empty_message(&mut self, message: impl Into<String>) {
         self.empty_message = message.into();
         self.empty.set_text(self.empty_message.clone());
@@ -274,6 +299,7 @@ impl Inspector {
         self.dirty = true;
     }
 
+    /// 锁定时忽略替换；否则按稳定 key 保留分类展开与属性收藏，清除活动编辑器并重建正文。
     pub fn set_categories(&mut self, mut categories: Vec<InspectorCategory>) {
         if self.locked {
             return;
@@ -308,6 +334,7 @@ impl Inspector {
         &self.categories
     }
 
+    /// 清空属性分类与活动编辑器，并重建空状态正文。
     pub fn clear(&mut self) {
         self.categories.clear();
         self.active_editor = None;
@@ -330,6 +357,7 @@ impl Inspector {
         &self.search_query
     }
 
+    /// 静默同步搜索框与查询条件，只在变化时重建可见正文。
     pub fn set_search_query(&mut self, query: impl Into<String>) {
         let query = query.into();
         if self.search_query != query {
@@ -343,6 +371,7 @@ impl Inspector {
         self.filter
     }
 
+    /// 静默切换全部／已修改／收藏筛选，只在变化时重建正文。
     pub fn set_filter(&mut self, filter: InspectorFilter) {
         if self.filter != filter {
             self.filter = filter;
@@ -355,6 +384,7 @@ impl Inspector {
         self.show_advanced
     }
 
+    /// 静默同步高级项开关，只在变化时重建可见正文。
     pub fn set_show_advanced(&mut self, show: bool) {
         if self.show_advanced != show {
             self.show_advanced = show;
@@ -367,6 +397,7 @@ impl Inspector {
         self.locked
     }
 
+    /// 同步标题锁定开关并请求绘制；锁定期间拒绝分类替换。
     pub fn set_locked(&mut self, locked: bool) {
         if self.locked != locked {
             self.locked = locked;
@@ -375,6 +406,7 @@ impl Inspector {
         }
     }
 
+    /// 静默展开全部分类并重建正文，不报告用户分类切换事件。
     pub fn expand_all(&mut self) {
         for category in &mut self.categories {
             category.expanded = true;
@@ -382,6 +414,7 @@ impl Inspector {
         self.rebuild_body();
     }
 
+    /// 静默收起全部分类并重建正文，分类投影仍保留。
     pub fn collapse_all(&mut self) {
         for category in &mut self.categories {
             category.expanded = false;
@@ -389,6 +422,7 @@ impl Inspector {
         self.rebuild_body();
     }
 
+    /// 按稳定 key 静默更新属性投影与现有编辑行；未知或相同值返回 false。
     pub fn set_property_value(&mut self, key: &str, value: InspectorValue) -> bool {
         let Some(property) = self.find_property_mut(key) else {
             return false;
@@ -414,10 +448,12 @@ impl Inspector {
                 .is_some_and(|(key, _)| self.row_has_text_focus(key))
     }
 
+    /// 执行 blur 并丢弃其返回事件；需要消费最终值时应直接调用 blur。
     pub fn clear_focus(&mut self) {
         let _ = self.blur();
     }
 
+    /// 清除搜索及活动编辑器焦点，汇总各行失焦后的最终值并返回属性回执。
     pub fn blur(&mut self) -> InspectorResponse {
         self.header.clear_focus();
         self.active_editor = None;
@@ -431,10 +467,12 @@ impl Inspector {
         self.apply_row_updates(pending)
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &InspectorStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut InspectorStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -443,6 +481,7 @@ impl Inspector {
         &mut self.style
     }
 
+    /// 推进标题、滚动区和属性行的交互，按稳定 key 汇总变化回执。
     pub fn update_interaction(&mut self, interaction: EventState) -> InspectorResponse {
         self.sync_composite_style();
         let header_update = self.header.manual_update(interaction.clone());
@@ -973,8 +1012,8 @@ impl Widget for Inspector {
     }
 
     fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
-        // Virtual radio activation reaches the retained filter without an input
-        // Bubble. Keep this existing owner/model in sync before the next input.
+        // 虚拟单选激活可直接到达保留式筛选控件，不经过输入冒泡；
+        // 必须在下一次输入前同步当前所有者的模型。
         if source != self.header.filter_widget_id() || self.filter == self.header.filter() {
             return WidgetUpdate::default();
         }
@@ -1057,6 +1096,7 @@ fn inspector_action_value(value: InspectorValue) -> UiPropertyValue {
     }
 }
 
+/// 配置 Inspector 标题、属性行、分类与空状态的统一视觉参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InspectorStyle {
     pub min_size: Vec2,
@@ -1100,6 +1140,7 @@ impl Default for InspectorStyle {
 }
 
 impl InspectorStyle {
+    /// 从主题解析属性面板的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -1221,6 +1262,7 @@ impl Inspector {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: InspectorStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1229,6 +1271,7 @@ impl Inspector {
 }
 
 impl InspectorStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.min_size == other.min_size
             && self.padding == other.padding
@@ -1253,6 +1296,7 @@ impl InspectorStyle {
 }
 
 impl Inspector {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

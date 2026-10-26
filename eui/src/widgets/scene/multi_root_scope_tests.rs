@@ -1,4 +1,4 @@
-//! Real scene transactions cover external roots without granting author siblings.
+//! 真实场景事务覆盖外部根，不授予作者兄弟节点访问。
 use super::*;
 use crate::{
     ActivationFocusPolicy, Button, Modal, OverlayDescriptor, OverlayDismissPolicy,
@@ -277,7 +277,7 @@ fn multi_root_scope_tab_text_ime_clipboard_and_preserved_stop_use_real_input_fra
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.field));
     assert!(!frame.ui_events.iter().any(|record| record.widget == f.field
         && matches!(&record.event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)));
-    // Each Tab uses the ordered input collector, and the complete ring skips the author.
+    // 每次 Tab 都经过保序输入收集器，完整焦点环跳过作者区域。
     let mut seen = HashSet::new();
     for _ in 0..order.len() {
         collector.key_input(UiInputKey::Tab, true, false);
@@ -352,7 +352,7 @@ fn multi_root_scope_ax_and_nested_modal_override_restore_external_roots() {
     set_dialog(&mut f, false);
     f.runtime.update(SIZE);
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.console));
-    // Editing the additional roots must not overwrite the original scope restore lease.
+    // 编辑附加根不能覆盖原作用域恢复租约。
     f.runtime.scene_mut().with_widget_mut(f.scope, |widget| {
         widget
             .as_any_mut()
@@ -506,7 +506,7 @@ fn permitted_preserving_menu_owns_keyboard_and_escape_only_closes_menu() {
         f.runtime.scene().interaction_keyboard_owner(),
         Some(f.dialog)
     );
-    // Even an explicitly named leaf in the older task cannot pierce this modal.
+    // 即使显式指定旧任务内的叶节点，也不能穿透本模态。
     f.runtime.scene_mut().with_widget_mut(f.scope, |widget| {
         widget
             .as_any_mut()
@@ -576,8 +576,8 @@ fn focus_console_by_pointer(f: &mut Fixture) {
 #[test]
 fn closing_multi_root_scope_keeps_valid_external_descendant_focus_and_clipboard_lease() {
     let mut f = start_from_author();
-    // Allow a composite output root, then focus its real text leaf. Production
-    // RunOutputPanel uses this same retained root/leaf relationship.
+    // 允许复合输出根，再聚焦真实文本叶节点。
+    // 生产 RunOutputPanel 使用相同保留根/叶关系。
     let root_id = f.runtime.scene().root().id();
     let console_root = f
         .runtime
@@ -612,7 +612,7 @@ fn closing_multi_root_scope_keeps_valid_external_descendant_focus_and_clipboard_
     collector.command(UiInputCommand::SelectAll);
     feed(&mut f.runtime, &mut collector);
     let lease = f.runtime.scene().clipboard_offer().unwrap().0;
-    // Pointer Stop is an external action and preserves the Console's focus.
+    // 指针 Stop 是外部动作，保留 Console 焦点。
     f.runtime.pointer_moved(Vec2::new(40., 20.));
     f.runtime.pointer_pressed();
     f.runtime.pointer_released();

@@ -1,4 +1,4 @@
-//! Font registration, family matching, and fallback resolution.
+//! 字体注册、字族匹配与后备链解析。
 
 use std::{
     collections::HashSet,
@@ -19,12 +19,12 @@ use super::{FontId, FontLoadError};
 const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
 const UI_FAMILY: &str = "Cell Inter";
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
-/// Explicit math-only family; never added to ordinary UI fallback chains.
+/// 显式数学专用字族，不加入普通 UI 后备链。
 pub(crate) const MATH_FAMILY: &str = "Cell Math";
 include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
 
-/// Catalog-owned immutable source payloads. Platform mapping/database heaps are
-/// opaque and are not reported as zero. TTC faces share an application owner.
+/// 目录拥有的不可变来源载荷。平台映射/数据库堆不可观测，不报告为零；
+/// TTC 字体面共享应用字节拥有者。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FontSourceMemoryStats {
     pub registered_faces: usize,
@@ -37,8 +37,7 @@ pub struct FontSourceMemoryStats {
     pub opaque_system_heap_bytes: Option<usize>,
 }
 
-/// Origin of a registered font face. Resolution uses this order when multiple
-/// faces expose the same family name.
+/// 已注册字体面的来源；多个字体使用相同字族名时按此顺序解析。
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum FontSourceKind {
     Application,
@@ -46,7 +45,7 @@ pub enum FontSourceKind {
     BuiltIn,
 }
 
-/// Generic and named family selectors accepted by styles and font requests.
+/// 样式与字体请求接受的通用字族和命名字族选择器。
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum FontFamily {
     Named(String),
@@ -56,12 +55,13 @@ pub enum FontFamily {
 }
 
 impl FontFamily {
+    /// 创建命名字族选择器，实际匹配在解析请求时执行。
     pub fn named(name: impl Into<String>) -> Self {
         Self::Named(name.into())
     }
 }
 
-/// Ordered CSS-like family list.
+/// 按优先级排列、类似 CSS 的字族列表。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FontFamilyList(Vec<FontFamily>);
 
@@ -70,20 +70,23 @@ impl FontFamilyList {
         Self(families.into_iter().collect())
     }
 
+    /// 创建通用系统 UI 字族请求。
     pub fn system_ui() -> Self {
         Self(vec![FontFamily::SystemUi, FontFamily::SansSerif])
     }
 
+    /// 创建通用等宽字族请求。
     pub fn monospace() -> Self {
         Self(vec![FontFamily::Monospace])
     }
 
+    /// 读取列表中的字族优先顺序。
     pub fn families(&self) -> &[FontFamily] {
         &self.0
     }
 
-    /// Parses the subset of CSS `font-family` required by EUI. Quoted names,
-    /// comma-separated fallbacks, and the generic system families are kept.
+    /// 解析 EUI 所需的 CSS `font-family` 子集，
+    /// 保留带引号名称、逗号分隔后备项与通用系统字族。
     pub fn parse_css(value: &str) -> Result<Self, FontLoadError> {
         let mut families = Vec::new();
         for raw in value.split(',') {
@@ -106,7 +109,7 @@ impl FontFamilyList {
     }
 }
 
-/// Semantic typography roles consumed by widgets and themes.
+/// 控件与主题消费的语义排版角色。
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum FontRole {
     #[default]
@@ -117,6 +120,7 @@ pub enum FontRole {
     Monospace,
 }
 
+/// 匹配字重的数值令牌；提供常用 400/600/700 常量。
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FontWeight(pub u16);
 
@@ -126,6 +130,7 @@ impl FontWeight {
     pub const BOLD: Self = Self(700);
 }
 
+/// 字体面匹配时采用的常规或斜体样式。
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum FontStyle {
     #[default]
@@ -133,7 +138,7 @@ pub enum FontStyle {
     Italic,
 }
 
-/// A request used by layout and fallback selection.
+/// 布局与后备选择使用的字体请求。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontRequest {
     pub role: FontRole,
@@ -143,6 +148,7 @@ pub struct FontRequest {
 }
 
 impl FontRequest {
+    /// 以语义字体角色创建默认字重和样式的请求。
     pub fn role(role: FontRole) -> Self {
         Self {
             role,
@@ -152,6 +158,7 @@ impl FontRequest {
         }
     }
 
+    /// 以显式字族优先列表创建字体请求。
     pub fn families(families: FontFamilyList) -> Self {
         Self {
             role: FontRole::Ui,
@@ -161,11 +168,13 @@ impl FontRequest {
         }
     }
 
+    /// 设置匹配字重，保留请求的其余选择条件。
     pub fn with_weight(mut self, weight: FontWeight) -> Self {
         self.weight = weight;
         self
     }
 
+    /// 设置匹配字体样式，保留字族和语义角色。
     pub fn with_style(mut self, style: FontStyle) -> Self {
         self.style = style;
         self
@@ -178,6 +187,7 @@ impl Default for FontRequest {
     }
 }
 
+/// 字体解析结果的精确匹配、后备层级或未解析状态。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FontResolutionStatus {
     Exact,
@@ -186,6 +196,7 @@ pub enum FontResolutionStatus {
     Unresolved,
 }
 
+/// 一次字体请求解析的诊断结果，关联本地 FontId、字族和来源，不拥有字形像素。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontResolution {
     pub font: Option<FontId>,
@@ -194,7 +205,7 @@ pub struct FontResolution {
     pub status: FontResolutionStatus,
 }
 
-/// Non-fatal diagnostics produced while discovering platform fonts.
+/// 平台字体发现过程中产生的非致命诊断。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FontRegistrationReport {
     pub registered: usize,
@@ -202,6 +213,7 @@ pub struct FontRegistrationReport {
     pub warnings: Vec<String>,
 }
 
+/// 目录中的单字体面元数据，别名、字重与样式共享不可变 FaceData。
 #[derive(Clone)]
 struct FontFace {
     family_names: Vec<String>,
@@ -211,17 +223,19 @@ struct FontFace {
     data: Arc<FaceData>,
 }
 
-/// Registered font faces and their source metadata.
+/// 拥有已注册字体面及来源元数据的目录；不承担逐帧布局或像素准备。
 #[derive(Clone, Default)]
 pub struct FontDatabase {
     faces: Vec<FontFace>,
 }
 
 impl FontDatabase {
+    /// 读取目录已注册字体面数量。
     pub fn len(&self) -> usize {
         self.faces.len()
     }
 
+    /// 查询目录是否尚无字体面。
     pub fn is_empty(&self) -> bool {
         self.faces.is_empty()
     }
@@ -253,8 +267,8 @@ impl FontDatabase {
         if bytes.len() > super::backend::BackendLimits::default().source_bytes {
             return Err(FontLoadError::AtlasCapacity);
         }
-        // Registration, not frame execution. Compare exact immutable bytes to reuse aliases and
-        // styles of the same face without relying on a lossy hash or a family-name cache key.
+        // 这是注册阶段，不是逐帧执行。比较精确不可变字节，
+        // 复用同一字体面的别名/样式，不依赖有损哈希或字族名称缓存 key。
         if let Some(face) = self
             .faces
             .iter()
@@ -267,8 +281,8 @@ impl FontDatabase {
             .iter()
             .find_map(|face| face.data.shared_application_bytes(bytes))
             .unwrap_or_else(|| FaceBytes::Application(Arc::from(bytes)));
-        // A new TTC face keeps its own UUID/index while aliases of one face
-        // above keep the identical FaceData; only immutable source bytes share.
+        // 新的 TTC 字体面保留自身 UUID/index；同一面的别名共享同一 FaceData，
+        // 不同字体面仅共享不可变来源字节。
         FaceData::new(owner, collection_index)
     }
 
@@ -291,8 +305,8 @@ impl FontDatabase {
     }
 }
 
-/// Platform-neutral font service. It owns registered faces and resolves a
-/// deterministic fallback chain; platform discovery is a narrow cfg adapter.
+/// 平台无关字体服务，拥有注册目录并解析确定性的后备链。
+/// 平台发现保持在窄 cfg 适配器中；布局与绘制共享其来源身份，不另建字体目录。
 #[derive(Clone)]
 pub struct FontManager {
     database: FontDatabase,
@@ -313,9 +327,8 @@ impl Drop for FontManager {
 }
 
 impl FontManager {
-    /// Creates a manager with deterministic UI and monospace faces plus Cell's
-    /// built-in CJK font as the final fallback. Corrupt bundled faces are
-    /// skipped instead of preventing the UI from starting.
+    /// 创建具有确定性 UI、等宽字体和最终 Cell 内置 CJK 后备的管理器。
+    /// 损坏的内置字体会被跳过，避免阻止 UI 启动。
     pub fn new() -> Self {
         let mut manager = Self::empty();
         manager.register_bundled_defaults();
@@ -330,8 +343,8 @@ impl FontManager {
         {
             manager.built_in = Some(id);
         }
-        // Append after the original five bundled faces to preserve FontId stability.
-        // Registration keeps immutable bytes and metadata only; outlines remain lazy.
+        // 在原五个内置字体后追加，保持 FontId 稳定。
+        // 注册仅保留不可变字节和元数据，轮廓保持惰性。
         manager.register_bundled_math();
         manager
     }
@@ -383,6 +396,7 @@ impl FontManager {
         }
     }
 
+    /// 创建无字体面的管理器，仍初始化角色默认字族；用于显式控制字体来源的宿主。
     pub fn empty() -> Self {
         Self {
             database: FontDatabase::default(),
@@ -402,7 +416,7 @@ impl FontManager {
         }
     }
 
-    /// Creates the cached platform default used by EUI scenes.
+    /// 创建 EUI 场景复用的缓存平台默认管理器。
     pub fn platform_default() -> Self {
         static PLATFORM_DEFAULT: OnceLock<FontManager> = OnceLock::new();
         PLATFORM_DEFAULT
@@ -414,10 +428,12 @@ impl FontManager {
             .clone()
     }
 
+    /// 只读访问注册目录，不准备后端或像素。
     pub fn database(&self) -> &FontDatabase {
         &self.database
     }
 
+    /// 以默认常规字重和样式注册应用字体，返回管理器本地 FontId。
     pub fn register_font(
         &mut self,
         family: impl Into<String>,
@@ -426,6 +442,7 @@ impl FontManager {
         self.register_font_variant(family, bytes, FontWeight::REGULAR, FontStyle::Normal)
     }
 
+    /// 以指定字重和样式注册字体面，校验来源并复用相同不可变字体数据。
     pub fn register_font_variant(
         &mut self,
         family: impl Into<String>,
@@ -435,8 +452,8 @@ impl FontManager {
     ) -> Result<FontId, FontLoadError> {
         let _retirement = self.backend_scope();
         let data = self.database.application_data(bytes, 0)?;
-        // Explicit registration validates essential tables and scalable outline format now.
-        // Shaper data, hinting instances and individual outlines remain lazy.
+        // 显式注册立即校验必需表和可缩放轮廓格式；
+        // 整形数据、hint 实例和单个轮廓仍惰性构造。
         self.cache.acquire(&data)?;
         self.database.register_data(
             family.into(),
@@ -447,6 +464,7 @@ impl FontManager {
         )
     }
 
+    /// 注册集合中的指定字体面；保留独立集合索引，必需元数据校验失败不加入目录。
     pub fn register_font_collection_face(
         &mut self,
         family: impl Into<String>,
@@ -489,14 +507,17 @@ impl FontManager {
         self.database.add_alias(id, family);
     }
 
+    /// 替换指定语义角色的默认字族列表；通过 Scene/FontAtlas 配置入口调用以传播缓存失效。
     pub fn set_default_family(&mut self, role: FontRole, families: FontFamilyList) {
         self.defaults[role as usize] = families;
     }
 
+    /// 读取某个语义角色的默认字族优先列表。
     pub fn default_family(&self, role: FontRole) -> &FontFamilyList {
         &self.defaults[role as usize]
     }
 
+    /// 按请求顺序解析首个可用字体，返回精确匹配或后备诊断，不生成字形像素。
     pub fn resolve_font(&self, request: &FontRequest) -> FontResolution {
         let requested = self.resolve_requested_chain(request);
         if let Some(id) = requested.first().copied() {
@@ -506,6 +527,7 @@ impl FontManager {
         self.resolution_for(chain.first().copied(), true)
     }
 
+    /// 为单个字符查询确定性后备结果；完整字素簇的正式选择由布局后端负责。
     pub fn resolve_fallback(&self, request: &FontRequest, character: char) -> FontResolution {
         let requested = self.resolve_requested_chain(request);
         let requested_ids = requested.iter().copied().collect::<HashSet<_>>();
@@ -523,6 +545,7 @@ impl FontManager {
         self.resolution_for(None, true)
     }
 
+    /// 把请求解析为去重且有序的管理器本地字体链，供同一逻辑测量入口使用。
     pub(crate) fn resolve_chain(&self, request: &FontRequest) -> Vec<FontId> {
         let mut result = self.resolve_requested_chain(request);
         result.extend(self.sorted_faces(&self.system_ui, request));
@@ -581,7 +604,7 @@ impl FontManager {
         ids
     }
 
-    /// Cmap validation keeps missing content separate from an unavailable source.
+    /// cmap 校验将缺字与来源不可用区分开。
     pub(crate) fn try_formula_text_supported(
         &self,
         text: &str,
@@ -636,20 +659,24 @@ impl FontManager {
         result
     }
 
+    /// 按目录来源身份取得惰性后端租约，不预先展开全部后备字体。
     pub(super) fn backend_face(&self, id: FontId) -> Result<Arc<BackendFace>, FontLoadError> {
         let source = self.database.data(id).ok_or(FontLoadError::Invalid(
             "font identity is not registered in this atlas",
         ))?;
         self.cache.acquire_candidate(source)
     }
+    /// 建立后端缓存活动作用域，推迟自动清理，直到对应租约批处理结束。
     pub(super) fn backend_scope(&self) -> super::cache::BackendCacheScope {
         self.cache.scope()
     }
+    /// 校验本地 FontId 是否仍对应同一不可变来源 UUID 和集合索引。
     pub(super) fn matches_source(&self, id: FontId, key: uuid::Uuid, index: u32) -> bool {
         self.database
             .data(id)
             .is_some_and(|source| source.key == key && source.collection_index == index)
     }
+    /// 查询本地字体面的稳定来源 UUID。
     pub(super) fn source_identity(&self, id: FontId) -> Option<uuid::Uuid> {
         self.database.data(id).map(|source| source.key)
     }
@@ -661,20 +688,24 @@ impl FontManager {
             .ok_or(FontLoadError::Invalid("font identity is not registered"))
     }
 
+    /// 返回实际字体后端组合的诊断名称。
     pub fn backend_name(&self) -> &'static str {
         "skrifa-harfrust-vello-cpu"
     }
-    /// Explicit idle/pressure action. It never removes a catalog identity or caller-held Arc.
+    /// 显式空闲/压力操作；不移除目录身份或调用者仍持有的 Arc。
     pub fn trim_unused_backend_faces(&self) -> usize {
         self.cache.trim_unused()
     }
 
+    /// 读取共享后端缓存的累计工作统计。
     pub fn backend_cache_stats(&self) -> BackendCacheStats {
         self.cache.backend_stats()
     }
+    /// 读取共享后端缓存当前可观察驻留量。
     pub fn backend_residency(&self) -> BackendCacheResidency {
         self.cache.residency()
     }
+    /// 对不可变来源身份和共享字节去重计数；系统数据库内部堆保持未知。
     pub fn source_memory_stats(&self) -> FontSourceMemoryStats {
         let mut stats = FontSourceMemoryStats {
             registered_faces: self.database.faces.len(),
@@ -713,22 +744,19 @@ impl FontManager {
         };
         stats
     }
+    /// 按实际使用的本地字体链更新缓存新近度，不创建额外来源拥有者。
     pub(crate) fn touch_backend_faces(&self, ids: impl IntoIterator<Item = FontId>) {
         self.cache.touch(
             ids.into_iter()
                 .filter_map(|id| self.database.data(id).map(|data| data.key)),
         );
     }
-    pub(crate) fn retire_idle_backend_faces(&self) {
-        self.cache.retire_idle();
-    }
 
     #[cfg(test)]
     pub(super) fn isolate_parsed_cache(&mut self) {
         self.cache = BackendFaceCache::isolated();
-        // Backend owners are shared by immutable source identity, independently of the
-        // metadata-cache instance. Give counter-sensitive tests their own identities while
-        // preserving aliases, bytes and the platform adapter (no font byte copies).
+        // 后端拥有者按不可变来源身份共享，不依赖元数据缓存实例。
+        // 统计敏感测试采用独立身份，仍保留别名、字节和平台适配器，不复制字体字节。
         let mut identities = std::collections::HashMap::new();
         for face in &mut self.database.faces {
             let data = identities.entry(face.data.key).or_insert_with(|| {
@@ -840,6 +868,7 @@ impl FontManager {
         }
     }
 
+    /// 至多执行一次窄平台字体发现；后续调用返回空报告，不重复注册。
     pub fn register_system_fonts(&mut self) -> FontRegistrationReport {
         if self.system_fonts_registered {
             return FontRegistrationReport::default();
@@ -901,8 +930,8 @@ impl Default for FontManager {
     }
 }
 
-/// Native source-adapter regression fixture. Test runners place TMPDIR under their
-/// generated-artifact root; bytes are unchanged bundled fonts and no catalog is replaced.
+/// 原生来源适配器回归夹具。测试运行器将 TMPDIR 放入生成物根目录；
+/// 字节来自未修改内置字体，不替换目录。
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) struct FontSourceRecoveryFixture {
     pub manager: FontManager,
@@ -941,7 +970,7 @@ impl FontSourceRecoveryFixture {
             .unwrap();
         manager.set_default_family(FontRole::Ui, Self::families());
         let primary_source = manager.source_identity(primary).unwrap();
-        let _ = label; // A descriptive test label is accepted without becoming a filesystem path.
+        let _ = label; // 接受描述性测试标签，但不将其用作文件系统路径。
         Self {
             manager,
             primary,
@@ -952,6 +981,7 @@ impl FontSourceRecoveryFixture {
             hidden,
         }
     }
+    /// 读取列表中的字族优先顺序。
     pub(crate) fn families() -> FontFamilyList {
         FontFamilyList::new([
             FontFamily::named("Transient Mono"),
@@ -1010,6 +1040,7 @@ fn deduplicate(ids: &mut Vec<FontId>) {
     ids.retain(|id| seen.insert(*id));
 }
 
+/// 内置字体资源索引，供稳定默认目录和测试夹具定位不可变源字节。
 #[derive(Clone, Copy)]
 enum Bundled {
     UiRegular,
@@ -1037,6 +1068,7 @@ fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
         .clone()
 }
 
+/// 仅供测试的字体准备结果，拥有选中字体租约及字符到本地 FontId 的映射。
 #[cfg(test)]
 pub(super) struct PreparedFonts {
     pub ids: Vec<FontId>,
@@ -1126,8 +1158,8 @@ mod tests {
         let limits = super::super::backend::BackendLimits::default();
         let mut bytes = vec![0; limits.source_bytes + 1];
         bytes[..UI_REGULAR_FONT.len()].copy_from_slice(UI_REGULAR_FONT);
-        // A platform catalog can reference a valid large collection without expanding it.
-        // Padding gives a deterministic, bounded stand-in without a machine-specific font.
+        // 平台目录可引用有效大字体集合而不展开它。
+        // 使用填充构造确定且有界的替代，避免依赖机器特定字体。
         let source = FaceData::new(FaceBytes::Application(Arc::from(bytes)), 0).unwrap();
         let mut manager = FontManager::new();
         manager.cache = BackendFaceCache::isolated();
@@ -1141,8 +1173,8 @@ mod tests {
                 FontStyle::Normal,
             )
             .unwrap();
-        // This is the eager preflight used by the paused candidate: it fails before layout
-        // can discover that the primary already covers the text.
+        // 这是已暂停候选所用的立即预检：
+        // 布局尚未发现主字体已覆盖文本就会失败。
         assert!(matches!(
             manager.cache.acquire(&source),
             Err(FontLoadError::AtlasCapacity)
@@ -1280,7 +1312,7 @@ mod tests {
                 );
             }
         }
-        // FontManager::new is also the wasm catalog: no platform discovery is needed.
+        // FontManager::new 也是 wasm 目录，不需要平台发现。
         for family in [UI_FAMILY, MONOSPACE_FAMILY] {
             let request = FontRequest::families(FontFamilyList::new([FontFamily::named(family)]));
             assert_eq!(

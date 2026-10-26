@@ -2,7 +2,7 @@ use eui::{FontAtlas, Renderer};
 use math::{Color32, Rect, Vec2};
 use std::{hint::black_box, time::Instant};
 
-// CPU mesh construction only: no GPU submission or font work occurs in this measurement.
+// 仅测量 CPU 网格构建；不包含 GPU 提交或字体工作。
 #[test]
 fn color_picker_render_microbench() {
     let mut font = FontAtlas::default();
@@ -84,7 +84,7 @@ fn color_picker_render_microbench() {
             start.elapsed().as_nanos() / 2000
         );
         if part.contains("rounded") {
-            // Match the widget's rounded helper, including its boundary geometry.
+            // 与控件的圆角辅助函数一致，包含其边界几何。
             let old_quads =
                 ((rect_size(part).0 / 5.0).ceil() * (rect_size(part).1 / 5.0).ceil()) as usize;
             assert!(

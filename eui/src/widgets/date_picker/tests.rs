@@ -304,7 +304,7 @@ fn captured_text_drag_delivers_outside_release_and_cancel_to_inner_input() {
             assert!(!p.input_pointer_capture);
         })
         .unwrap();
-    // A new press after the outside release must start a fresh text selection.
+    // 在外部释放后重新按下，必须开始一次新的文本选择。
     input.pointer_moved(Vec2::new(40., 15.));
     input.primary_pressed();
     frame(&mut runtime, &mut input);

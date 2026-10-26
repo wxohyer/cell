@@ -136,7 +136,7 @@ fn click_is_single_change_and_only_visible_track_activates_in_stretched_slot() {
     let mut switch = Switch::new();
     let id = switch.id();
     switch.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(200., 40.)));
-    // Direct routed events keep the exact author Slot; no parent reflow masks the spare hit area.
+    // 直接路由事件保留精确的作者 Slot；不让父级重排掩盖多余命中区域。
     let route = [id];
     for (point, expected) in [(Vec2::new(180., 20.), false), (Vec2::new(20., 20.), true)] {
         let mut emitted = Vec::new();
@@ -357,7 +357,7 @@ fn disabled_loading_readonly_block_all_input_and_semantic_paths_then_recover() {
         assert!(read(&runtime, id, |w| w.semantics().actions.is_empty()));
         assert_eq!(read(&runtime, id, Switch::is_enabled), gate != 0);
         assert_eq!(read(&runtime, id, Widget::is_focusable), gate == 2);
-        // Even direct legacy/AX entry points must obey the same gate.
+        // 即使直接调用旧入口或 AX 入口，也必须遵守同一门禁。
         edit(&mut runtime, id, |w| {
             assert_eq!(
                 w.update_interaction(EventState {

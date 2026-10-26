@@ -1,4 +1,4 @@
-//! Built-in style parsing reused by construction and in-place theme updates.
+//! 构建与原地主题更新共用的内置样式解析。
 use super::*;
 use crate::{ImageStyle, MenuStyle, TextInputStyle};
 
@@ -12,6 +12,8 @@ fn element(tag: &str) -> UiElement {
     }
 }
 
+/// 按内置标签选择只读样式准备器；未知标签返回 None，不按运行控件类型建立第二条分派链。
+/// 下层 apply_* 解析函数可逐字段改写候选，错误不负责回滚；准备器必须先用独立候选解析成功再应用。
 pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     match tag {
         "Breadcrumb" => Some(WidgetStyleAdapter::typed_with_setter(
@@ -425,8 +427,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                     .ok_or_else(|| build_error(&element("Switch"), "style target mismatch"))?;
                 let previous = previous
                     .and_then(|value| value.downcast_ref::<(crate::SwitchStyle, bool, u16)>());
-                // set_size legitimately changes managed metrics; only explicit
-                // style ownership (style_mut/with_style) should freeze theme colors.
+                // set_size 可改变主题管理的尺寸；只有 style_mut/with_style 等显式接管才冻结主题颜色。
                 let owned = previous.is_some_and(|(_, owned, _)| *owned)
                     || control.declarative_style_owned();
                 let element = element("Switch");
@@ -543,6 +544,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     }
 }
 
+/// 解析路径项尺寸、间距和交互色，写入传入候选；不改条目 key 或导航目标。
 pub(super) fn apply_breadcrumb_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -587,6 +589,7 @@ pub(super) fn apply_breadcrumb_style(
     Ok(())
 }
 
+/// 接受当前支持的 regular／semibold 字重及数值别名，未知字重返回明确错误。
 fn font_weight(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -603,6 +606,7 @@ fn font_weight(
         .transpose()
 }
 
+/// 解析受支持的按钮类型及兼容 default 别名，未知名称返回错误。
 pub(super) fn button_kind(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -620,6 +624,7 @@ pub(super) fn button_kind(
     }
 }
 
+/// 在候选按钮样式上解析类型、字重与公共外观，供作者纯校验复用。
 pub(super) fn apply_author_button_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -632,6 +637,7 @@ pub(super) fn apply_author_button_style(
     apply_button_style(element, style, target)
 }
 
+/// 解析标签的字体、对齐、填充和边框字段；未声明字段沿用传入样式。
 pub(super) fn apply_label_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -687,6 +693,7 @@ pub(super) fn apply_label_style(
     Ok(())
 }
 
+/// 解析文本输入的尺寸预设；未知尺寸拒绝，不用任意像素值代替预设。
 pub(super) fn text_input_size(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -705,6 +712,7 @@ pub(super) fn text_input_size(
     }
 }
 
+/// 解析输入框外观形态，与功能状态和文字值分开处理。
 pub(super) fn text_input_variant(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -724,7 +732,7 @@ pub(super) fn text_input_variant(
     }
 }
 
-/// The neutral UI author adapter uses the same parser without constructing widgets or fonts.
+/// 中立 UI 作者适配器复用同一解析器，不创建控件或字体。
 pub(super) fn validate_text_input_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -737,6 +745,7 @@ pub(super) fn validate_text_input_style(
     apply_text_input_style(element, style, &mut prepared)
 }
 
+/// 把字体、边框、装饰和各交互状态颜色写入候选样式，不操作编辑器文字或选择。
 pub(super) fn apply_text_input_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -818,6 +827,7 @@ pub(super) fn apply_text_input_style(
     Ok(())
 }
 
+/// 组合时间状态及输入预设，复用正式样式解析器做纯校验；不创建控件。
 pub(super) fn validate_time_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -854,6 +864,7 @@ pub(super) fn validate_time_picker_style(
     apply_time_picker_style(element, style, &mut prepared)
 }
 
+/// 解析时间输入与候选列面板的样式，维持显示字段和选择值的边界。
 pub(super) fn apply_time_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -927,6 +938,7 @@ pub(super) fn apply_time_picker_style(
     Ok(())
 }
 
+/// 解析日期输入和日历面板的几何及状态颜色，不更改当前日期。
 pub(super) fn apply_date_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -995,6 +1007,7 @@ pub(super) fn apply_date_picker_style(
     Ok(())
 }
 
+/// 解析选择器触发区、搜索区和弹层选项的外观，不重写候选 value。
 pub(super) fn apply_select_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1063,6 +1076,7 @@ pub(super) fn apply_select_style(
     Ok(())
 }
 
+/// 把触发器、色板、通道和预设布局字段写入候选，不替代颜色值校验。
 pub(super) fn apply_color_picker_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1117,6 +1131,7 @@ pub(super) fn apply_color_picker_style(
     Ok(())
 }
 
+/// 解析数字框文字、前后缀及步进区域外观；不修改数值或编辑草稿。
 pub(super) fn apply_input_number_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1187,6 +1202,7 @@ pub(super) fn apply_input_number_style(
     Ok(())
 }
 
+/// 解析下拉触发器本身的样式；菜单浮层外观由独立解析函数负责。
 pub(super) fn apply_dropdown_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1243,6 +1259,7 @@ pub(super) fn apply_dropdown_style(
     Ok(())
 }
 
+/// 解析常驻菜单的行、图标、边框和状态样式，保持菜单条目身份不变。
 pub(super) fn apply_menu_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1332,6 +1349,7 @@ pub(super) fn apply_menu_style(
     Ok(())
 }
 
+/// 解析临时菜单面板与条目状态样式，不构建或激活菜单数据。
 pub(super) fn apply_context_menu_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1370,6 +1388,7 @@ pub(super) fn apply_context_menu_style(
     Ok(())
 }
 
+/// 解析折叠标题、内容、箭头和边框外观；展开集合由控件状态管理。
 pub(super) fn apply_collapse_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1450,6 +1469,7 @@ pub(super) fn apply_collapse_style(
     Ok(())
 }
 
+/// 解析抽屉面板、标题、遮罩与关闭按钮外观，不切换打开状态。
 pub(super) fn apply_drawer_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1510,6 +1530,7 @@ pub(super) fn apply_drawer_style(
     Ok(())
 }
 
+/// 解析页签栏与内容区样式，不重建页面或改变选中页。
 pub(super) fn apply_tab_view_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1575,6 +1596,7 @@ pub(super) fn apply_tab_view_style(
     Ok(())
 }
 
+/// 解析图标显示尺寸和颜色等外观，资源引用的解析仍走图标资源入口。
 pub(super) fn apply_icon_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1620,6 +1642,7 @@ pub(super) fn apply_icon_style(
     Ok(())
 }
 
+/// 解析基础文字字体与颜色，未指定字段保留调用方的候选基线。
 pub(super) fn apply_text_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1642,6 +1665,7 @@ pub(super) fn apply_text_style(
     Ok(())
 }
 
+/// 解析受限公式字号、字体、颜色与对齐，使用公式样式校验拒绝非法度量。
 pub(super) fn apply_math_formula_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1685,6 +1709,7 @@ pub(super) fn apply_math_formula_style(
     Ok(())
 }
 
+/// 解析语义排版的字形、行高和装饰颜色，不把样式更新当成文本编辑。
 pub(super) fn apply_typography_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1728,6 +1753,7 @@ pub(super) fn apply_typography_style(
     Ok(())
 }
 
+/// 解析勾选框图形、标签和交互状态外观；checked 与半选状态单独管理。
 pub(super) fn apply_checkbox_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1818,6 +1844,7 @@ pub(super) fn apply_checkbox_style(
     Ok(())
 }
 
+/// 解析单选项尺寸与标签颜色，不改变选中值或组内互斥关系。
 pub(super) fn apply_radio_button_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1841,6 +1868,7 @@ pub(super) fn apply_radio_button_style(
     Ok(())
 }
 
+/// 先解析非值配置，再在临时候选上校验分隔样式，不修改运行布局。
 pub(super) fn validate_splitter_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1853,6 +1881,7 @@ pub(super) fn validate_splitter_style(
     )
 }
 
+/// 校验并写入分隔条、命中区、握柄与键盘步长；键盘步长必须为正。
 pub(super) fn apply_splitter_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1897,6 +1926,7 @@ pub(super) fn apply_splitter_style(
     Ok(())
 }
 
+/// 按尺寸预设建立临时候选并解析分段样式，不创建条目或修改选择。
 pub(super) fn validate_segmented_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1906,6 +1936,7 @@ pub(super) fn validate_segmented_style(
     apply_segmented_style(element, style, &mut target)
 }
 
+/// 解析分段尺寸、内边距和各状态颜色，拒绝不支持的负尺寸。
 pub(super) fn apply_segmented_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1994,13 +2025,13 @@ pub(super) fn apply_segmented_style(
     Ok(())
 }
 
+/// 解析轨道、手柄、刻度与提示外观；候选范围和选择值由 Slider 独立管理。
 pub(super) fn apply_slider_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut crate::SliderStyle,
 ) -> Result<(), DeclarativeError> {
-    // Width and height are physical axes. A partial override must retain the
-    // orientation-aware default on the other axis, including after theme changes.
+    // width/height 是物理轴；只覆盖一轴时，另一轴保持与当前方向匹配的默认值，换肤后亦然。
     if let Some(value) = number(element, style, "width")? {
         if value < 0.0 {
             return Err(build_error(element, "Slider width must not be negative"));
@@ -2166,6 +2197,7 @@ pub(super) fn apply_slider_style(
     Ok(())
 }
 
+/// 用已解析尺寸建立临时开关样式并执行正式字段校验，不创建 Widget。
 pub(super) fn validate_switch_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2175,6 +2207,7 @@ pub(super) fn validate_switch_style(
     apply_switch_style(element, style, &mut target)
 }
 
+/// 解析两态轨道、手柄和状态颜色；Checked 绑定与功能参数不由样式解析写入。
 pub(super) fn apply_switch_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2261,6 +2294,7 @@ pub(super) fn apply_switch_style(
     Ok(())
 }
 
+/// 解析进度条几何及前景／背景，不更新进度数值。
 pub(super) fn apply_progress_bar_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2281,6 +2315,7 @@ pub(super) fn apply_progress_bar_style(
     Ok(())
 }
 
+/// 解析分隔线颜色、厚度和间距，不改变父布局的内容身份。
 pub(super) fn apply_divider_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2298,6 +2333,7 @@ pub(super) fn apply_divider_style(
     Ok(())
 }
 
+/// 解析提示面板文字、边框及尺寸，不负责显示或关闭提示。
 pub(super) fn apply_popover_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2330,6 +2366,7 @@ pub(super) fn apply_popover_style(
     Ok(())
 }
 
+/// 解析确认面板与动作按钮外观，不执行确认或取消动作。
 pub(super) fn apply_popconfirm_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2362,6 +2399,7 @@ pub(super) fn apply_popconfirm_style(
     Ok(())
 }
 
+/// 解析消息面板的排版、颜色和布局，不写入消息队列或计时状态。
 pub(super) fn apply_message_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2415,13 +2453,13 @@ pub(super) fn apply_message_style(
     Ok(())
 }
 
+/// 解析停靠分隔区域和交互色，不改变当前停靠内容及其身份。
 pub(super) fn apply_dock_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut crate::DockPanelStyle,
 ) -> Result<(), DeclarativeError> {
-    // Four-sided padding is owned by DockPanel's validated Insets override.
-    // Keep the legacy one/two-value style path for symmetric padding.
+    // 四边内边距由 DockPanel 已校验的 Insets 覆盖拥有；对称内边距仍保留原单值/双值路径。
     if !property(element, style, "padding").is_some_and(|raw| raw.split_whitespace().count() == 4)
         && let Some(value) = vector(element, style, "padding")?
     {
@@ -2460,6 +2498,7 @@ pub(super) fn apply_dock_style(
     Ok(())
 }
 
+/// 解析 Panel 背景、边框和滚动表现；子树结构与滚动输入仍沿正式容器协议。
 pub(super) fn apply_panel_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2480,6 +2519,7 @@ pub(super) fn apply_panel_style(
     Ok(())
 }
 
+/// 解析补全面板与输入外观，候选数据及当前自由文本保持独立。
 pub(super) fn apply_auto_complete_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2540,7 +2580,7 @@ pub(super) fn apply_auto_complete_style(
     Ok(())
 }
 
-/// Recognized style fields; XML attributes use the same parsing path as CSS.
+/// 已支持的样式字段；XML 属性与 CSS 使用相同解析路径。
 pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
     match tag {
         "Breadcrumb" => &[
@@ -3260,6 +3300,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
     }
 }
 
+/// 解析树行、缩进、展开指示器与选择色，不改节点展开集合或选中身份。
 pub(super) fn apply_tree_view_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3349,6 +3390,7 @@ pub(super) fn apply_tree_view_style(
     Ok(())
 }
 
+/// 解析列表行、辅助文字和选中指示器外观，不重排列表模型。
 pub(super) fn apply_list_view_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3403,6 +3445,7 @@ pub(super) fn apply_list_view_style(
     Ok(())
 }
 
+/// 解析属性面板标题、分类、行与动作区样式，不写领域属性值。
 pub(super) fn apply_inspector_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3454,6 +3497,7 @@ pub(super) fn apply_inspector_style(
     Ok(())
 }
 
+/// 解析图片 tint 和背景等外观，图像来源及绘制模式由控件参数管理。
 pub(super) fn apply_image_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3479,6 +3523,7 @@ pub(super) fn apply_image_style(
     Ok(())
 }
 
+/// 解析数字／圆点／状态徽标的几何与配色，计数内容不由此函数更新。
 pub(super) fn apply_badge_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3545,6 +3590,7 @@ pub(super) fn apply_badge_style(
     Ok(())
 }
 
+/// 解析缎带高度、折角、溢出和颜色，保留被包裹内容的布局身份。
 pub(super) fn apply_badge_ribbon_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -3584,6 +3630,7 @@ pub(super) fn apply_badge_ribbon_style(
     Ok(())
 }
 
+/// 只解析 popup 前缀字段到菜单候选，避免触发器颜色覆盖浮层的独立外观。
 pub(super) fn apply_dropdown_menu_style(
     element: &UiElement,
     style: &ResolvedStyle,

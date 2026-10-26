@@ -649,8 +649,8 @@ fn bounded_select_invalid_duplicate_and_disabled_keys_never_dispatch() {
 #[test]
 fn bounded_dispatch_shares_one_child_budget_with_snapshot_before_any_effect() {
     let (mut runtime, root, button) = button_runtime();
-    // Observation fits, but its child slot plus the complete dispatch work
-    // cannot fit. A fresh budget per stage would incorrectly admit this action.
+    // 观察本身可容纳，但加上子槽和完整分发工作就会超预算；
+    // 若各阶段重建预算会错误准入该动作。
     let limits = SemanticsLimits {
         scanned_children: 12,
         ..Default::default()
@@ -771,8 +771,8 @@ fn bounded_inert_button_does_not_claim_dispatch_when_original_enter_is_unhandled
     assert!(frame.actions.is_empty());
 }
 
-/// The production Inspector's two Visibility levels and disclosure are kept
-/// even though only the number leaf is observed (unsupported siblings stay so).
+/// 保留生产 Inspector 的两层 Visibility 和展开区，
+/// 即使只观察数字叶节点，不支持的兄弟仍保留。
 fn disclosed_number_runtime() -> (UiRuntime, WidgetId, WidgetId, WidgetId, WidgetId) {
     let xml = r#"<ScrollView id="scroll" padding="0" horizontal-scroll="false"><Collapse id="collapse">
       <CollapseItem key="closed" label="Closed"><Label text="unsupported sibling"/></CollapseItem>
@@ -816,7 +816,7 @@ fn bounded_disclosed_number_leaf_and_subtree_share_geometry_and_read_only_guards
     );
     assert!(leaf.nodes[0].clip.unwrap().height() > 0.);
     let before_focus = runtime.scene().focused_widget();
-    // SpinButton SetValue remains outside the guarded-dispatch allowlist.
+    // SpinButton SetValue 仍不属于受保护分发允许列表。
     let ticket = queue(
         &mut runtime,
         number,
@@ -844,8 +844,8 @@ fn bounded_disclosed_number_leaf_and_subtree_share_geometry_and_read_only_guards
             number.set_enabled(false);
             number.set_error("invalid number");
         });
-    // enabled changes the interaction signature: even this preserving-structure
-    // access correctly invalidates the index until the normal input frame.
+    // enabled 改变交互签名：即使保留结构的访问也须使索引失效，
+    // 直到普通输入帧更新。
     assert_eq!(
         runtime
             .scene()
@@ -1024,8 +1024,8 @@ fn bounded_slot_clip_uses_parent_translation_before_child_translation_on_both_pa
         .unwrap();
     let node = &leaf.nodes[0];
     let retained = runtime.scene().with_widget(number, |w| w.bounds()).unwrap();
-    // The two real VBoxes retain their default layout padding. Translation is
-    // measured from that raw geometry, rather than assuming a zero origin.
+    // 两个真实 VBox 保留默认布局留白；
+    // 平移从原始几何测出，不假设原点为零。
     assert!(retained.min.x > 0. && retained.min.y > 0.);
     assert_eq!(node.bounds.min - retained.min, Vec2::new(26., 34.));
     assert_eq!(node.bounds.size(), retained.size());
@@ -1224,7 +1224,7 @@ fn bounded_guarded_focus_keeps_partial_body_clip_without_treating_it_as_viewport
             collapse.set_expanded("cube", false);
             collapse.advance_motion(0.03, crate::motion::MotionTheme::default());
         });
-    empty(&mut runtime); // delta=0 freezes a genuinely partially closed layout.
+    empty(&mut runtime); // delta=0 固定真实的部分关闭布局。
     let before = runtime
         .scene()
         .with_widget_bounded(disclosure, Default::default(), |w| {
@@ -1279,9 +1279,8 @@ fn bounded_guarded_focus_keeps_partial_body_clip_without_treating_it_as_viewport
         .unwrap();
     assert!(offset.y > 0.);
     let visible = assert_visible_number_focus(&runtime, number, &frame);
-    // A paint clip does not expand ordinary pointer routing through ancestor
-    // bounds. This real hard-slot overflow has a visible but unclickable center,
-    // which the private QA center-hit qualification must reject.
+    // 绘制裁剪不会扩大普通指针路由的祖先边界。
+    // 真实硬 Slot 溢出具有可见但不可点击的中心；私有 QA 中心命中资格必须拒绝它。
     assert_ne!(
         runtime
             .scene()
@@ -1322,7 +1321,7 @@ fn bounded_guarded_focus_keeps_partial_body_clip_without_treating_it_as_viewport
         visible.height() < after.nodes[0].bounds.height(),
         "scrolling must not erase the animated body clip"
     );
-    // Focus cannot expand the disclosure or create a scroll owner out of its body.
+    // 聚焦不能展开折叠区，也不能把其正文变成滚动拥有者。
     runtime
         .scene()
         .with_widget_bounded(disclosure, Default::default(), |w| {

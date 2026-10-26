@@ -1,4 +1,13 @@
-# DatePicker
+# DatePicker：日期选择
+
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `DatePicker`、`DateValue`、`DatePickerEvent` |
+| 实现 | [控件源码](../src/widgets/date_picker.rs) |
+| 职责与边界 | 日期输入、面板导航与可选确认；导航与关闭不等于业务提交。 |
+
 
 DatePicker 是基础 `eui` 单日期控件。`DateValue` 表达无时区公历日期，年份范围为
 1–65535；作品修改仍由宿主将控件输出转换成自己的 Draft / Command。

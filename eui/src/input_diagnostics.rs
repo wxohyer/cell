@@ -1,8 +1,9 @@
-//! Optional observation of one synchronous Input turn. This carries no events,
-//! authority or persistent identity; it only correlates and bounds trace lines.
+//! 对一次同步 Input 回合的可选观察。
+//! 不承载事件、权威或持久身份，仅关联并限制追踪日志行。
 use std::{cell::Cell, fmt};
 
-const LIMIT: u8 = 63; // Reserve one final line for a truncation receipt.
+const LIMIT: u8 = 63; // 为截断回执预留最后一行。
+/// 线程内同步诊断批次和事件位置，累计已输出/省略行数，不存文本或交互身份。
 #[derive(Clone, Copy, Default)]
 struct Context {
     batch: Option<u64>,
@@ -12,10 +13,11 @@ struct Context {
 }
 thread_local! { static CURRENT: Cell<Context> = const { Cell::new(Context { batch: None, event: None, emitted: 0, omitted: 0 }) }; }
 
+/// 同步输入诊断的作用域保护器，退出时恢复先前线程上下文，不持有输入权威。
 pub struct InputDiagnosticScope(Context);
 
-/// Observes an existing host batch. None/disabled logging performs no output.
-/// A nested turn restores its parent context on return, including during unwind.
+/// 观察已有宿主批次；None 或禁用日志时不输出。
+/// 嵌套回合退出时恢复父上下文，包括异常展开。
 pub fn scoped_batch(batch: Option<u64>) -> InputDiagnosticScope {
     let batch = batch.filter(|_| log::log_enabled!(target: "cell_input_trace", log::Level::Debug));
     InputDiagnosticScope(CURRENT.with(|current| {
@@ -38,8 +40,8 @@ pub fn enabled() -> bool {
     CURRENT.with(|current| current.get().batch.is_some())
 }
 
-/// Call only at an actual routing/result point. Details must omit text, values
-/// and clipboard contents; this function does not inspect or mutate UI state.
+/// 仅在实际路由/结果位置调用。详情不得含文本、值或剪贴板内容；
+/// 本函数不读取或修改 UI 状态。
 pub fn emit(stage: &'static str, details: fmt::Arguments<'_>) {
     CURRENT.with(|current| {
         let mut context = current.get();

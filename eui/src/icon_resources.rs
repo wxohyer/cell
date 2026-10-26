@@ -1,4 +1,4 @@
-//! Icon preparation lives before Renderer borrows the image atlas.
+//! 在 Renderer 借用图片图集之前完成图标准备。
 use crate::{ImageHandle, LayoutParticipation, OverlayKind, UiTextureAtlas, Widget};
 use cell_icons::{ColorMode, IconRef, IconRegistry, RasterKey};
 use math::{Rect, Vec2};
@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub type SharedIconRegistry = Rc<RefCell<IconRegistry>>;
 pub type SharedIconResources = Rc<RefCell<IconResourceContext>>;
 
+/// 一次尺寸和设备倍率已确定的图标请求，用于去重与预备查找。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct IconRequest {
     icon: IconRef,
@@ -30,7 +31,7 @@ impl IconRequest {
     }
 }
 
-/// A widget only declares its own drawing. Scene visits active children once.
+/// 控件仅声明自己的绘制请求；Scene 对活动子节点统一遍历一次。
 pub struct IconRequestCollector {
     requests: Vec<IconRequest>,
     seen: HashSet<IconRequest>,
@@ -90,8 +91,8 @@ impl IconRequestCollector {
             }
             let inherited = c.clip;
             let descriptor = widget.overlay_descriptor();
-            // Match Scene's viewport-based Modal/Drawer/Message arrangement.
-            // Other portals and drag previews retain their ancestor translation.
+            // 与 Scene 按视口排列 Modal/Drawer/Message 的规则一致。
+            // 其他 Portal 和拖动预览保留祖先平移。
             let fixed = descriptor.is_some_and(|d| {
                 matches!(
                     d.kind,
@@ -107,8 +108,8 @@ impl IconRequestCollector {
                 c.clip = Rect::from_min_max(viewport.min - translation, viewport.max - translation);
             }
             widget.collect_icon_requests(c);
-            // A non-portal owner still paints its normal children in the base
-            // tree; its detached preview must not erase their inherited clip.
+            // 非 Portal 拥有者仍在基础树中绘制普通子节点；
+            // 脱离正文的预览不得清除这些子节点继承的裁剪。
             let own_clip = if fixed || descriptor.is_some_and(|d| d.portal) {
                 c.clip
             } else {
@@ -118,9 +119,8 @@ impl IconRequestCollector {
                 .hit_test_children_clip()
                 .map(|r| intersect(own_clip, r))
                 .unwrap_or(own_clip);
-            // Retained child bounds stay in source coordinates while scrolling
-            // and Drawer motion translate the emitted mesh. Match Renderer::
-            // render_translated_clipped by moving the clip back into that space.
+            // 滚动和 Drawer 动画平移输出网格时，保留子节点边界仍处于源坐标。
+            // 将裁剪反向移回该空间，与 Renderer::render_translated_clipped 保持一致。
             let children_translation = widget.children_translation();
             let child_clip = Rect::from_min_max(
                 child_clip.min - children_translation,
@@ -155,6 +155,7 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     )
 }
 
+/// 图标上下文、源/绑定修订与设备倍率的复用戳，供 Scene 判断绘制缓存是否仍有效。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IconPaintStamp {
     context: Uuid,
@@ -162,11 +163,13 @@ pub struct IconPaintStamp {
     bindings: u64,
     dpr: u32,
 }
+/// 已准备图标在特定图集中的句柄与颜色模式，不拥有源图标或像素副本。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Binding {
     handle: ImageHandle,
     mode: ColorMode,
 }
+/// 一次图标准备完成后的只读查找表，Renderer 借用期间不解析资源或写图集。
 #[derive(Default)]
 pub struct PreparedIconFrame {
     pub(crate) stamp: IconPaintStamp,
@@ -181,15 +184,17 @@ impl PreparedIconFrame {
     }
 }
 
+/// 图标资源上下文最近准备/清理后的域、绑定、字节和失败统计。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IconResourceStats {
-    /// Atlas domains retained after the most recent preparation or cleanup.
+    /// 最近一次准备或清理后仍保留的图集域。
     pub atlas_domains: usize,
     pub bindings: usize,
     pub atlas_bytes: usize,
     pub failures: usize,
     pub pending: usize,
 }
+/// 单一图集域的图标绑定和失败缓存；弱生命周期标记用于图集销毁后的元数据清理。
 #[derive(Default)]
 struct AtlasBindings {
     lifetime: Weak<()>,
@@ -200,7 +205,7 @@ struct AtlasBindings {
     limits_revision: u64,
 }
 
-/// Shared per resource domain; bindings remain separate for each atlas identity.
+/// 资源域内共享的图标上下文；每个图集身份独立保存绑定。
 pub struct IconResourceContext {
     registry: SharedIconRegistry,
     id: Uuid,
@@ -236,9 +241,8 @@ impl IconResourceContext {
     pub fn diagnostics(&self) -> impl Iterator<Item = &str> {
         self.diagnostics.iter().map(String::as_str)
     }
-    /// Releases only metadata whose owning atlas has been dropped. Preparation
-    /// also performs this sweep, so repeated window creation stays bounded.
-    /// Multiple scenes sharing a live atlas keep the same bindings.
+    /// 仅释放所属图集已销毁的元数据。准备阶段也执行该清理，
+    /// 使重复创建窗口时元数据保持有界；共享活动图集的多个场景保留相同绑定。
     pub fn prune_retired_atlases(&mut self) -> usize {
         let before = self.atlases.len();
         self.atlases
@@ -250,7 +254,7 @@ impl IconResourceContext {
         }
         before - self.atlases.len()
     }
-    /// Set before first preparation. Existing allocations cannot be evicted by lowering this limit.
+    /// 首次准备前设置；降低上限不会驱逐已有分配。
     pub fn set_atlas_budget(&mut self, bytes: usize) -> Result<(), String> {
         self.prune_retired_atlases();
         if self.atlases.values().any(|a| a.bytes > bytes) {

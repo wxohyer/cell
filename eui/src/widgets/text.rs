@@ -12,7 +12,7 @@ use crate::{
     style::Theme,
 };
 
-/// 最基础的文本控件，仅负责展示一段静态文本
+/// 基础文本展示控件，拥有内容字符串、样式和布局边界，不提供文本编辑状态。
 #[derive(Clone, Debug)]
 pub struct Text {
     id: WidgetId,
@@ -26,10 +26,12 @@ pub struct Text {
 }
 
 impl Text {
+    /// 以调用方完整拥有的样式创建文本；后续主题切换不覆盖该样式。
     pub fn new(content: impl Into<String>, style: TextStyle) -> Self {
         Self::with_theme_ownership(content.into(), style, false)
     }
 
+    /// 以默认主题创建文本并持续接受主题传播。
     pub fn themed(content: impl Into<String>) -> Self {
         Self::with_theme_ownership(
             content.into(),
@@ -55,6 +57,7 @@ impl Text {
         &self.content
     }
 
+    /// 静默替换展示内容；变化请求 Layout 与重绘，不产生用户编辑 Action。
     pub fn set_content(&mut self, content: impl Into<String>) {
         let new_content = content.into();
         if self.content != new_content {
@@ -64,10 +67,12 @@ impl Text {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &TextStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TextStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -168,8 +173,7 @@ impl Widget for Text {
     }
 }
 
-/// 文本样式：目前仅包含颜色与字号
-/// 文本控件的外观配置。
+/// 文本控件的颜色、字号、行高与字体请求配置，不持有正文。
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
     pub color: Color32,
@@ -186,6 +190,7 @@ impl Default for TextStyle {
 }
 
 impl TextStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             color: theme.palette.text,
@@ -198,6 +203,7 @@ impl TextStyle {
 }
 
 impl Text {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: TextStyle) {
         if self.style == style {
             return;
@@ -206,6 +212,7 @@ impl Text {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: TextStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -214,6 +221,7 @@ impl Text {
 }
 
 impl TextStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.font_size == other.font_size
             && self.line_height == other.line_height
@@ -223,6 +231,7 @@ impl TextStyle {
 }
 
 impl Text {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

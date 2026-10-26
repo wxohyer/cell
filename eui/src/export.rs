@@ -1,4 +1,4 @@
-//! Widget-aware UI mesh snapshots and glTF 2.0 export.
+//! 带控件归属的 UI 网格快照与 glTF 2.0 导出。
 
 use std::collections::HashMap;
 use std::fs;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::renderer::CapturedWidgetSpan;
 
+/// 导出时拥有的图集像素副本，独立于活动 Scene 的资源借用。
 #[derive(Clone, Debug)]
 pub struct UiAtlasPixels {
     pub width: u32,
@@ -20,6 +21,7 @@ pub struct UiAtlasPixels {
     pub pixels: Vec<u8>,
 }
 
+/// 诊断捕获中的一个控件节点，拥有其独立网格与父身份和绘制顺序。
 #[derive(Clone, Debug)]
 pub struct UiMeshNode {
     pub id: Uuid,
@@ -29,6 +31,7 @@ pub struct UiMeshNode {
     pub paint_order: usize,
 }
 
+/// 显式导出快照，拥有组合网格、控件层级及图集像素副本；不参与普通帧缓存。
 #[derive(Clone, Debug)]
 pub struct UiMeshSnapshot {
     pub viewport_size: Vec2,
@@ -38,6 +41,7 @@ pub struct UiMeshSnapshot {
     pub image_atlas: UiAtlasPixels,
 }
 
+/// 一次 glTF 导出的产物路径与数量回执，不承担场景或资源生命周期。
 #[derive(Clone, Debug)]
 pub struct UiGltfExport {
     pub gltf_path: PathBuf,
@@ -104,8 +108,8 @@ impl UiMeshSnapshot {
         }
     }
 
-    /// Writes a Blender-friendly glTF scene. Each widget is a node, widgets
-    /// with paint output own one mesh, and layout-only widgets remain empty nodes.
+    /// 写出适合 Blender 的 glTF 场景。每个控件对应一个节点；
+    /// 有绘制输出的控件拥有一个 mesh，仅布局控件保留为空节点。
     pub fn write_gltf(&self, path: impl AsRef<Path>) -> io::Result<UiGltfExport> {
         if !self.combined_mesh.paint_images.is_empty() {
             return Err(io::Error::new(
@@ -336,6 +340,7 @@ fn file_name(path: &Path) -> String {
         .to_owned()
 }
 
+/// 单控件导出的临时属性数组，保留源 UV/Shader 数据并生成烘焙 UV。
 #[derive(Default)]
 struct ExportGeometry {
     positions: Vec<[f32; 3]>,
@@ -417,6 +422,7 @@ fn push_export_vertex(
         .push([vertex.clip_max.x, vertex.clip_max.y]);
 }
 
+/// glTF 二进制缓冲、bufferView 和 accessor 的构建状态，统一维护四字节对齐。
 #[derive(Default)]
 struct BinaryDocument {
     bytes: Vec<u8>,
@@ -700,9 +706,8 @@ fn raster_triangle(
                 edge(vertices[0].pos, vertices[1].pos, point) / area,
             ];
             if vertices[0].mode > 11.5 {
-                // Procedural translucent paints must cover a shared edge only
-                // once, matching GPU triangle rasterization. The legacy export
-                // paths retain their existing coverage policy.
+                // 程序化半透明绘制的共享边只能覆盖一次，
+                // 与 GPU 三角形栅格化一致；旧导出路径保留原覆盖策略。
                 let covered = [(1, 2), (2, 0), (0, 1)].into_iter().all(|(a, b)| {
                     let (a, b) = if area > 0.0 { (a, b) } else { (b, a) };
                     let start = vertices[a].pos;

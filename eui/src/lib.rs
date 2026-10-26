@@ -1,6 +1,9 @@
-//! EUI（Editor UI） 框架主入口。
+//! EUI 通用、平台无关的保留式 UI 库主入口。
 //!
-//! 该 crate 为编辑器提供保留模式 UI 的所有基元：
+//! 为应用和编辑器提供控件、布局、输入路由、样式与 CPU 绘制基元。
+//! 窗口生命周期、GPU 呈现和作品会话由宿主或上层应用拥有。
+//!
+//! 主要模块：
 //! - `font` 模块负责字体图集与字形缓存；
 //! - `frame` 模块定义框架、阴影等视觉装饰；
 //! - `layout` 模块实现布局算法；
@@ -12,7 +15,7 @@
 //!
 //! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
 
-/// Platform clipboard transactions and editor completion leases.
+/// 平台剪贴板事务与编辑完成租约。
 pub mod clipboard;
 pub mod semantics;
 pub use clipboard::{
@@ -29,11 +32,11 @@ pub use semantics::{
 
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
 pub mod declarative;
-/// UI mesh diagnostics and DCC export.
+/// UI 网格诊断与 DCC 导出。
 pub mod export;
 /// 字体资源与字形缓存。
 pub mod font;
-/// Bounded LaTeX mathematics for native UI display.
+/// 供原生 UI 显示的有界 LaTeX 数学公式。
 pub mod formula;
 pub use formula::{
     FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle, validate_formula_source,
@@ -43,14 +46,14 @@ pub mod frame;
 pub mod icon_resources;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
-/// Bounded, disabled-by-default observation of existing input dispatch.
+/// 对已有输入分发的有界观察，默认禁用。
 pub mod input_diagnostics;
 pub use cell_icons::{IconKey, IconRef, IconSize};
 pub use icon_resources::{
     IconPaintStamp, IconRequestCollector, IconResourceContext, IconResourceStats,
     SharedIconRegistry, SharedIconResources,
 };
-/// Device-independent focus traversal exposed to composite UI controls.
+/// 向组合 UI 控件提供设备无关的焦点遍历。
 pub use input::UiFocusNavigation;
 mod texture_state;
 pub use texture_state::TextureVersion;
@@ -96,7 +99,7 @@ pub use frame::{
 pub use image::{
     ImageHandle, ImageInfo, NineSlice, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas,
 };
-/// Canonical platform-independent input frame and modifier snapshot consumed by [`UiRuntime`].
+/// [`UiRuntime`] 消费的标准平台无关输入帧与修饰键快照。
 pub use input::{UiInputFrame, UiModifiers};
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};

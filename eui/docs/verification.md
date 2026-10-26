@@ -6,23 +6,33 @@
 视觉结构以 [Cell EUI Showcase 总览 v1](../../design/products/cell-eui-showcase/screens/showcase-overview-v1.svg)
 为当前评审参考，实际运行入口为 [`ui_showcase`](../../examples/eui/ui_showcase/README.md)。
 
-## 当前自动化基线
+## 长期验证门禁
 
-2026-08-19 Kernel 2 迁移后的当前基线：
+从工作区根目录执行，使用锁定工具链与依赖：
 
-- `cargo test -p eui`：以全部通过为门槛，不固定测试数量；
-- `cargo test -p input`：44 项通过；
-- `cargo test -p math`：101 项单元测试和 3 项公开 API 测试通过；
-- `cargo test -p render --lib`：26 项通过；
-- `cargo test -p eui_components`：以全部通过为门槛；
-- `cargo test -p ui_showcase`：6 项通过，覆盖路由、首帧、浮层命令和容器增删；
-- 相关七个包执行 `cargo clippy --all-targets -- -D warnings`；
-- `input`、`eui`、`eui_components`、`eui_winit`、`ui_showcase` 执行
-  `wasm32-unknown-unknown` 编译检查；
-- `cargo fmt --all -- --check`、`python3 scripts/check_docs.py` 与 `git diff --check`：作为提交前
-  静态门槛。
+```bash
+python3 scripts/check_environment.py
+cargo fmt --all -- --check
+python3 scripts/check_docs.py
+git diff --check
+cargo test --locked -p eui --lib --tests --examples --features cell_icons/builtin
+cargo test --locked -p eui --doc
+cargo test --locked -p eui_components --lib
+cargo check --locked -p eui -p ui_showcase --target wasm32-unknown-unknown
+```
 
-测试数量会随能力增加而变化，长期门槛是所有相关测试通过，而不是固定维持上述数字。
+图标示例要求 `cell_icons/builtin`；doctest 另跑，不能由 all-targets 代替。
+`--all-targets` 还会执行基准程序；`layout_slots` 默认进行多次预热与采样，
+可用 `EUI_BENCH_SAMPLES=2 EUI_BENCH_WARMUP=1` 做有界冒烟，但不会缩小其他基准的数据集。
+大型基准应作为单独工作包执行并设置截止，不阻塞常规功能验证。
+性能测量须单独使用 release 配方，不能从 debug 冒烟数字推断性能提升。
+涉及输入、几何、渲染或应用适配时，再按改动运行 `input`、`math`、`render`、
+`eui_winit` 与实际调用方测试。Clippy 按工作包执行，并记录现有告警与新增告警，
+不能把历史“零告警”描述当作当前结果。
+
+旧版 Kernel 2 的测试数字只对应 2026-08-19 基线；测试数随能力增长，不固定维持。
+每次交付必须记录实际提交、命令、通过/失败/忽略数量及平台限制；本轮见
+[类库规整验收](library-cleanup-acceptance.md)。
 
 ## 输入与事件矩阵
 
@@ -52,11 +62,11 @@
 使用固定窗口尺寸 1600 × 1000，分别打开以下页面：
 
 ```bash
-UI_SHOWCASE_PAGE=general cargo run -p ui_showcase
-UI_SHOWCASE_PAGE=data-entry cargo run -p ui_showcase
-UI_SHOWCASE_PAGE=feedback cargo run -p ui_showcase
-UI_SHOWCASE_PAGE=layout cargo run -p ui_showcase
-UI_SHOWCASE_PAGE=diagnostics cargo run -p ui_showcase
+UI_SHOWCASE_PAGE=general cargo run --locked -p ui_showcase
+UI_SHOWCASE_PAGE=data-entry cargo run --locked -p ui_showcase
+UI_SHOWCASE_PAGE=feedback cargo run --locked -p ui_showcase
+UI_SHOWCASE_PAGE=layout cargo run --locked -p ui_showcase
+UI_SHOWCASE_PAGE=diagnostics cargo run --locked -p ui_showcase
 ```
 
 每次涉及输入、图层、焦点或布局的变更，都应保存至少以下证据：
@@ -69,7 +79,8 @@ UI_SHOWCASE_PAGE=diagnostics cargo run -p ui_showcase
 6. 键盘焦点可见且 Modal 已锁定焦点的状态。
 
 截图属于诊断产物，不放入 EUI 运行时资源目录。需要长期评审的设计稿放入 `design/`，一次性
-运行证据放入被 Git 忽略的 `exports/`。
+本机运行证据放入 `/Volumes/App/codex/<任务名>/`；本轮使用
+`/Volumes/App/codex/eui-library-cleanup-20261026/`。
 
 ## 平台与性能
 

@@ -9,8 +9,7 @@ use uuid::Uuid;
 use crate::renderer::Renderer;
 use crate::widgets::widget::{Widget, WidgetId, WidgetRef};
 
-/// Retainer 面板会将子控件绘制到离屏网格并重复使用，避免每帧重绘复杂内容。
-/// 灵感来自虚幻引擎 UMG 的 Retainer Panel，可配置刷新策略以按需更新。
+/// 子树绘制网格的刷新策略；缓存保存 CPU 绘制描述，不是离屏 GPU 纹理。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetainerUpdateMode {
     /// 每一帧都重新渲染内容。
@@ -21,6 +20,7 @@ pub enum RetainerUpdateMode {
     Interval(u32),
 }
 
+/// Retainer 派生绘制缓存，持有捕获网格、图标准备戳和距刷新帧数，不拥有子树状态。
 #[derive(Default)]
 struct RetainerCache {
     icon_stamp: Option<crate::IconPaintStamp>,
@@ -28,7 +28,7 @@ struct RetainerCache {
     frames_since_redraw: u32,
 }
 
-/// 使用离屏缓存的容器控件，可减少复杂子树的重复绘制。
+/// 拥有单个保留子树及其 CPU 网格缓存的容器，按刷新策略复用绘制；子树仍负责自身交互状态。
 pub struct RetainerPanel {
     id: WidgetId,
     content: WidgetRef,
@@ -45,6 +45,7 @@ pub struct RetainerPanel {
 }
 
 impl RetainerPanel {
+    /// 接管内容子树，默认按脏状态刷新 CPU 网格并裁剪到容器边界。
     pub fn new(content: WidgetRef) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -70,6 +71,7 @@ impl RetainerPanel {
         &self.content
     }
 
+    /// 取得内容可变引用并使尺寸缓存及 Layout 失效；适用于内容或子树可能变化的访问。
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         self.dirty = true;
         self.layout_dirty = true;
@@ -77,6 +79,7 @@ impl RetainerPanel {
         &mut self.content
     }
 
+    /// 替换内容子树并丢弃旧网格与尺寸缓存，请求 Layout 及重绘。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
@@ -85,10 +88,12 @@ impl RetainerPanel {
         self.cached_preferred_size.set(Vec2::ZERO);
     }
 
+    /// 查询缓存绘制是否裁剪到容器边界。
     pub fn clip_content(&self) -> bool {
         self.clip_content
     }
 
+    /// 切换内容边界裁剪；变化只使绘制缓存失效，不改变内容尺寸。
     pub fn set_clip_content(&mut self, clip: bool) {
         if self.clip_content != clip {
             self.clip_content = clip;
@@ -96,10 +101,12 @@ impl RetainerPanel {
         }
     }
 
+    /// 返回当前网格刷新策略。
     pub fn update_mode(&self) -> RetainerUpdateMode {
         self.update_mode
     }
 
+    /// 设置刷新策略，Interval 的帧间隔至少为 1；变化使绘制缓存失效。
     pub fn set_update_mode(&mut self, mode: RetainerUpdateMode) {
         let normalized = match mode {
             RetainerUpdateMode::Interval(frames) => RetainerUpdateMode::Interval(frames.max(1)),
@@ -111,12 +118,14 @@ impl RetainerPanel {
         }
     }
 
+    /// 显式作废当前缓存并请求 Layout；保留子树自身状态。
     pub fn invalidate(&mut self) {
         self.dirty = true;
         self.layout_dirty = true;
         self.manual_invalidation.set(true);
     }
 
+    /// 综合网格是否为空、内容脏状态、手动失效及刷新间隔，判断是否重捕获派生网格。
     fn should_redraw(&self, cache: &RetainerCache) -> bool {
         if cache.mesh.is_empty() {
             return true;
@@ -139,6 +148,7 @@ impl RetainerPanel {
         }
     }
 
+    /// 在 Renderer 捕获区内绘制内容并返回 CPU 网格，按配置应用容器裁剪。
     fn redraw_content(&self, renderer: &mut Renderer) -> UiMesh {
         let capture = renderer.begin_capture();
         let pushed_clip = if self.clip_content {
@@ -253,10 +263,8 @@ impl Widget for RetainerPanel {
         if !self.rendered_since_clean.replace(false)
             && (self.dirty || self.content.is_dirty() || self.manual_invalidation.get())
         {
-            // Hidden/culled content was not painted in this pass. Keep its
-            // derived cache invalid without keeping any visible frame demand.
-            // This debt is checked when render exposes the content again; it
-            // must not dirty unrelated pointer frames while the row is culled.
+            // 本次未绘制隐藏或被剔除的内容；保留派生缓存的失效状态，但不持续请求可见帧。
+            // 再次绘制该内容时检查这项待刷新状态；行被剔除期间不能使无关指针帧变脏。
             self.cache_invalidated.set(true);
             self.cached_preferred_size.set(Vec2::ZERO);
         }
@@ -413,8 +421,8 @@ mod tests {
             assert_eq!(idle.timings.layout_passes, 0);
             assert!(!idle.mesh.glyphs.iter().any(|glyph| glyph.color == color));
         }
-        // Entering the ScrollView legitimately fades its scrollbar in. Settle
-        // that visible feedback before measuring otherwise inert pointer moves.
+        // 进入 ScrollView 会正常触发滚动条淡入；待此可见反馈稳定后，
+        // 再测量本应不产生变化的指针移动。
         for _ in 0..20 {
             scene.update(
                 size,

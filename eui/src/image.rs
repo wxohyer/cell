@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use math::{Rect, Vec2};
 
+/// 图片图集的维度和 RGBA 字节准入上限。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtlasLimits {
     pub max_dimension: u32,
@@ -20,6 +21,7 @@ impl Default for AtlasLimits {
     }
 }
 
+/// 图片尺寸/载荷非法或图集容量不足时的插入错误。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AtlasInsertError {
     #[error("invalid image dimensions or RGBA byte length")]
@@ -28,7 +30,7 @@ pub enum AtlasInsertError {
     Capacity,
 }
 
-/// Source-pixel borders preserved by a nine-slice image brush.
+/// 九宫格图片画刷需要保留的源像素边框。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NineSlice {
     pub left: f32,
@@ -50,7 +52,7 @@ impl NineSlice {
     }
 }
 
-/// Bounding rectangle of atlas texels changed since the previous GPU sync.
+/// 自上次 GPU 同步以来图集变化像素的包围矩形。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextureDirtyRegion {
     pub x: u32,
@@ -110,7 +112,7 @@ pub struct ImageInfo {
     pub uv_max: Vec2,
     /// 图集内的像素位置与尺寸，便于进一步计算九宫格等布局。
     pub pixel_rect: Rect,
-    /// Encoded signed-distance range in source pixels, when this is an SDF asset.
+    /// SDF 资源在源像素单位下编码的有符号距离范围。
     pub sdf_distance_range: Option<f32>,
 }
 
@@ -126,6 +128,7 @@ impl Default for ImageInfo {
     }
 }
 
+/// 图片在本图集的像素矩形和可选 SDF 距离范围，UV 查询随当前图集尺寸派生。
 #[derive(Clone, Debug)]
 struct AtlasEntry {
     rect: (u32, u32, u32, u32),
@@ -197,13 +200,13 @@ impl UiTextureAtlas {
         self.texture_state.take_dirty()
     }
 
-    /// Current sampling and pixel version, independent of other consumers.
+    /// 当前采样版本与像素版本，不依赖其他消费者的上传进度。
     pub fn texture_version(&self) -> TextureVersion {
         self.texture_state.version()
     }
 
-    /// Upload region for this consumer's last successful upload. Save the
-    /// current version after uploading; a lagging consumer gets a full region.
+    /// 根据本消费者上次成功上传版本计算上传区域。
+    /// 上传后保存当前版本；落后的消费者会得到完整区域。
     pub fn take_dirty_region_since(
         &mut self,
         uploaded: Option<TextureVersion>,
@@ -280,7 +283,7 @@ impl UiTextureAtlas {
         self.try_insert_with_range(width, height, pixels, None)
     }
 
-    /// An extruded one-texel gutter isolates icon samples from neighboring entries.
+    /// 向外延展一像素边沟，隔离相邻图标的采样。
     pub fn try_insert_icon_rgba8(
         &mut self,
         width: u32,

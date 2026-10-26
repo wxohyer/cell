@@ -1,4 +1,4 @@
-# EUI Theme
+# EUI 主题与样式
 
 `ThemeDefinition` 是主题作者入口，保存配色方案、语义色、共享尺寸、排版与动效配置；
 `resolve` 会验证并生成运行时 `Theme`。Frame 视觉从当前 `Theme` 的语义色即时派生，不再

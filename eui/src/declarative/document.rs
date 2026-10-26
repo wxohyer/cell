@@ -31,18 +31,18 @@ pub enum DeclarativeError {
     InvalidWidgetDescriptor { tag: String, message: String },
 }
 
-/// Opaque element identity within a source document and its builds.
-///
-/// XML parsing assigns traversal-order keys; authoring adapters may assign their
-/// own values. A key is not an XML id or a persistent domain object identity.
+/// 源文档及其构建结果内的元素身份。
+/// XML 解析按遍历顺序分配，也允许作者适配器提供；它不是 XML id 或持久领域对象 ID。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceElementKey(u64);
 
 impl SourceElementKey {
+    /// 创建新的源元素身份值；此值与运行 WidgetId 的命名空间独立。
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
 
+    /// 返回源元素身份的整数表示，不转换为运行 WidgetId。
     pub const fn value(self) -> u64 {
         self.0
     }
@@ -51,7 +51,7 @@ impl SourceElementKey {
 /// 与具体 Widget 实现无关的 XML 元素节点。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiElement {
-    /// Build provenance, kept separate from author names and XML attributes.
+    /// 构建来源身份，与作者名称及 XML 属性独立。
     pub source_key: Option<SourceElementKey>,
     pub tag: String,
     pub attributes: BTreeMap<String, String>,
@@ -60,14 +60,17 @@ pub struct UiElement {
 }
 
 impl UiElement {
+    /// 借用指定 XML 属性；缺少字段返回 None，不应用样式或默认值。
     pub fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes.get(name).map(String::as_str)
     }
 
+    /// 读取原始 id 属性，尚未建立运行控件身份。
     pub fn id(&self) -> Option<&str> {
         self.attribute("id")
     }
 
+    /// 按空白分隔 class 属性；不解析后代选择器或创建样式规则。
     pub fn classes(&self) -> impl Iterator<Item = &str> {
         self.attribute("class")
             .into_iter()
@@ -156,11 +159,13 @@ impl UiDocument {
         Ok(Self { root })
     }
 
+    /// 从路径读取 UTF-8 XML 后执行同一解析；文件读取和解析错误均向调用方返回。
     pub fn load(path: impl AsRef<Path>) -> Result<Self, DeclarativeError> {
         Self::parse(&fs::read_to_string(path)?)
     }
 }
 
+/// 在接受新节点前检查节点数和栈深度，防止外部 XML 无界展开。
 fn check_parse_budget(count: usize, depth: usize) -> Result<(), DeclarativeError> {
     if count >= MAX_DOCUMENT_NODES || depth > MAX_DOCUMENT_DEPTH {
         return Err(DeclarativeError::Xml(
@@ -170,6 +175,7 @@ fn check_parse_budget(count: usize, depth: usize) -> Result<(), DeclarativeError
     Ok(())
 }
 
+/// 把起始标签转换为源元素，解码属性并拒绝重复属性；不分配运行 WidgetId。
 fn parse_element(
     reader: &Reader<&[u8]>,
     event: &quick_xml::events::BytesStart<'_>,
@@ -194,6 +200,7 @@ fn parse_element(
     })
 }
 
+/// 把已解码文字追加到当前元素；根外非空白文字视为错误。
 fn append_text(stack: &mut [UiElement], text: &str) -> Result<(), DeclarativeError> {
     if let Some(element) = stack.last_mut() {
         element.text.push_str(text);
@@ -205,6 +212,7 @@ fn append_text(stack: &mut [UiElement], text: &str) -> Result<(), DeclarativeErr
     Ok(())
 }
 
+/// 仅解析 XML 预定义实体和合法 Unicode 数值引用；未知实体报错，不展开外部资源。
 fn resolve_reference(reference: &str) -> Result<String, DeclarativeError> {
     if let Some(value) = quick_xml::escape::resolve_predefined_entity(reference) {
         return Ok(value.to_string());
@@ -222,6 +230,7 @@ fn resolve_reference(reference: &str) -> Result<String, DeclarativeError> {
         .ok_or_else(|| DeclarativeError::Xml(format!("unknown entity reference '&{reference};'")))
 }
 
+/// 将已闭合元素挂到父节点或设置唯一文档根；拒绝第二个根。
 fn append_element(
     stack: &mut [UiElement],
     root: &mut Option<UiElement>,

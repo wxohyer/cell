@@ -1,5 +1,5 @@
-//! Inspect the actual retained glyph quads and shader clips produced by the
-//! composed controls. A fixed control-height assertion cannot detect lost ink.
+//! 检查组合控件实际生成并保留的字形四边形与着色器裁剪；
+//! 仅断言控件固定高度无法发现字形墨迹丢失。
 use eui::*;
 use math::{Rect, Vec2};
 
@@ -30,8 +30,8 @@ fn web_font() -> FontAtlas {
 #[cfg(target_os = "macos")]
 fn native_font() -> FontAtlas {
     let mut manager = FontManager::empty();
-    // Keep native acceptance on the mapped system source; copying a whole TTC
-    // into an application font would consume the application byte budget.
+    // Native 验收使用映射的系统字体来源；若将整个 TTC 复制为应用字体，
+    // 会占用应用字体的字节预算。
     let report = manager.register_system_fonts();
     let resolution = manager.resolve_font(&FontRequest::families(FontFamilyList::new([
         FontFamily::named("PingFang SC"),
@@ -148,8 +148,8 @@ fn composed_color_fields_preserve_every_glyph_inside_real_shader_clips() {
                             picker.set_open(true);
                             let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(width, 800.));
                             picker.prepare_overlay(viewport);
-                            // The numeric maximum strings exercise the actual field bounds,
-                            // suffix, spinner, font and clip; parent editing is tested elsewhere.
+                            // 用最长数字字符串覆盖实际字段边界、后缀、步进按钮、字体及裁剪；
+                            // 父控件的编辑行为由其他测试覆盖。
                             let mut index = 0;
                             picker.visit_children_mut(&mut |child| {
                                 if let Some(number) =
@@ -308,8 +308,8 @@ fn runtime_font_scope_keeps_maximum_color_field_ink_visible() {
                             runtime
                                 .set_theme(if light { Theme::light() } else { Theme::dark() })
                                 .unwrap();
-                            // This is the production measurement/arrangement entrance;
-                            // readable widths resolve through this Scene's actual atlas.
+                            // 此处使用生产测量／排列入口，
+                            // 可读宽度由当前 Scene 的实际图集解析。
                             runtime.update(viewport.size());
                             runtime.scene_mut().with_widget_mut_preserving_structure(
                                 id,

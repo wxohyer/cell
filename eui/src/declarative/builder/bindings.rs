@@ -1,5 +1,6 @@
 use super::*;
 
+/// 仅从匹配字段及动作的负载提取模型值；清除文本映射为空串，非值动作返回 None。
 pub(super) fn standard_binding_value_from_action(
     _widget: &dyn Widget,
     property: BindingProperty,
@@ -54,6 +55,7 @@ pub(super) fn standard_binding_value_from_action(
     }
 }
 
+/// 仅将时间确认／清除动作回收为完整 HH:mm:ss 或空串；忽略内部 TextInput 的局部提交。
 pub(super) fn time_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -79,11 +81,12 @@ pub(super) fn time_picker_binding_value_from_action(
         (UiActionKind::ValueChanged, UiActionValue::None) | (UiActionKind::Cleared, _) => {
             Some(UiValue::Text(String::new()))
         }
-        // TextInput's local edit/submit actions are not TimePicker confirmations.
+        // TextInput 的局部编辑与提交动作不等于 TimePicker 确认。
         _ => None,
     }
 }
 
+/// 把合法日期动作转为控件绑定格式；其他动作沿标准回收规则处理。
 pub(super) fn date_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -102,6 +105,7 @@ pub(super) fn date_picker_binding_value_from_action(
     standard_binding_value_from_action(widget, property, action)
 }
 
+/// 将 Text 投影为标签文案；目标类型不符或文字未变时不更新。
 pub(super) fn apply_label_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -126,6 +130,7 @@ pub(super) fn apply_label_binding(
     true
 }
 
+/// 仅投影 IconRef 文本；空串清空引用，解析失败或引用未变时保留现值。
 pub(super) fn apply_icon_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -146,11 +151,12 @@ pub(super) fn apply_icon_binding(
         };
         Some(reference)
     };
-    // Clearing must also remove a legacy glyph/image/SVG source, whose icon_ref is None.
+    // 清空时也删除 icon_ref 为 None 的旧字符、图片或 SVG 来源。
     widget.set_ref(next);
     true
 }
 
+/// 只读比较已解析的图标引用，避免相同值再次使场景失效。
 fn icon_binding_needs_apply(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -172,6 +178,7 @@ fn icon_binding_needs_apply(
     widget.icon_ref().map(IconRef::as_str) != Some(value.as_str()) && IconRef::parse(value).is_ok()
 }
 
+/// 在修改图标前检查字段类型及 key 语法；空串是合法清空请求。
 fn validate_icon_binding(property: BindingProperty, value: &UiValue) -> Result<(), String> {
     if property != BindingProperty::IconRef {
         return Err("unsupported icon binding property".into());
@@ -187,6 +194,7 @@ fn validate_icon_binding(property: BindingProperty, value: &UiValue) -> Result<(
     })
 }
 
+/// 静默更新 Text 文字，同值回显不请求重复变化。
 pub(super) fn apply_text_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -206,6 +214,7 @@ pub(super) fn apply_text_binding(
     true
 }
 
+/// 比较公式当前源码与候选文本，供保结构绑定跳过同值回显。
 fn math_formula_binding_needs_apply(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -223,6 +232,7 @@ fn math_formula_binding_needs_apply(
     }
 }
 
+/// 更新已有公式源码；解析或准备状态由 MathFormula 自身管理，不改作者项目。
 fn apply_math_formula_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -241,6 +251,7 @@ fn apply_math_formula_binding(
     true
 }
 
+/// 将模型文字投影到已有 Typography；不产生用户编辑或提交动作。
 pub(super) fn apply_typography_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -260,6 +271,7 @@ pub(super) fn apply_typography_binding(
     true
 }
 
+/// 更新按钮显示文案；绑定不触发 Activated，也不执行按钮命令。
 pub(super) fn apply_button_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -279,6 +291,7 @@ pub(super) fn apply_button_binding(
     true
 }
 
+/// 仅在文字变化时静默更新编辑器，避免模型回显重置已有选择和剪贴板租约。
 pub(super) fn apply_text_input_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -298,6 +311,7 @@ pub(super) fn apply_text_input_binding(
     true
 }
 
+/// 投影当前自由文本；不把文本当作必须存在的候选 key。
 pub(super) fn apply_auto_complete_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -317,6 +331,7 @@ pub(super) fn apply_auto_complete_binding(
     true
 }
 
+/// 接受规范时间或兼容显示文本，空串清空；非法文本与相同时间均不改当前值。
 pub(super) fn apply_time_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -344,6 +359,7 @@ pub(super) fn apply_time_picker_binding(
     true
 }
 
+/// 解析日期绑定文本并静默设置；空串清空，非法文本不覆盖当前日期。
 pub(super) fn apply_date_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -370,6 +386,7 @@ pub(super) fn apply_date_picker_binding(
     true
 }
 
+/// 按 option value 投影选择；只更新选择值，不按候选显示文字或下标猜测。
 pub(super) fn apply_select_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -390,6 +407,7 @@ pub(super) fn apply_select_binding(
     true
 }
 
+/// 把模型文本作为 CSS 颜色／渐变值设置；解析失败保留现值，按设置前后比较返回变化。
 pub(super) fn apply_color_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -405,11 +423,12 @@ pub(super) fn apply_color_picker_binding(
     if widget.css_value() == text {
         return false;
     }
-    // Invalid external input preserves the last valid color instead of clearing it.
+    // 无效外部输入保留最近的合法颜色，不清空当前值。
     let before = widget.css_value();
     widget.set_css_value(&text).is_ok() && widget.css_value() != before
 }
 
+/// 将可转换数字静默投影到 InputNumber；不产生 Submitted 或完成作者事务。
 pub(super) fn apply_input_number_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -431,6 +450,7 @@ pub(super) fn apply_input_number_binding(
     true
 }
 
+/// 按控件模式接受有限标量或有序 Range；模式不匹配或范围非法时不写入。
 pub(super) fn apply_slider_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -468,6 +488,7 @@ pub(super) fn apply_slider_binding(
     true
 }
 
+/// 将数字归一为非负整数计数，只有计数变化时更新徽标。
 pub(super) fn apply_badge_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -490,6 +511,7 @@ pub(super) fn apply_badge_binding(
     true
 }
 
+/// 把可转换数值投影到进度控件，由控件 setter 执行范围归一化。
 pub(super) fn apply_progress_bar_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -511,6 +533,7 @@ pub(super) fn apply_progress_bar_binding(
     true
 }
 
+/// 将 Checked 模型值静默投影到开关；同值不重放点击或 ValueChanged。
 pub(super) fn apply_switch_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -532,6 +555,7 @@ pub(super) fn apply_switch_binding(
     true
 }
 
+/// 更新 Checked 布尔值；不把独立半选视觉解释成第三种模型值。
 pub(super) fn apply_checkbox_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -553,6 +577,7 @@ pub(super) fn apply_checkbox_binding(
     true
 }
 
+/// 静默更新当前单选项，组内互斥规则继续由调用方管理。
 pub(super) fn apply_radio_button_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -574,6 +599,7 @@ pub(super) fn apply_radio_button_binding(
     true
 }
 
+/// 把有限、非负、范围内的整数索引解析为已有 SegmentId；非法索引保留选择。
 pub(super) fn apply_segmented_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -607,23 +633,26 @@ pub(super) fn apply_segmented_binding(
     true
 }
 
+/// 组合标签文案投影与标准回收规则，供工厂注册 Text 合同。
 pub(super) fn label_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
 }
 
+/// 登记保结构图标投影、只读变化检测与 key 校验；图标没有用户值回收动作。
 pub(super) fn icon_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new_in_place(apply_icon_binding, |_, _, _| None, icon_binding_needs_apply)
         .with_validator(validate_icon_binding)
 }
 
+/// 登记 Text 文案投影；无需为静态文字另建同步路径。
 pub(super) fn text_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_text_binding, standard_binding_value_from_action)
 }
 
+/// 登记保结构公式文本投影；同值检测避免重复准备公式。
 pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
-    // Invalid runtime values must consume the new input and clear the previous
-    // formula. A validator would retain the old drawing and misrepresent it as
-    // the new value. The widget owns its diagnostic and recovery state.
+    // 无效运行值也须消费新输入并清除旧公式，避免把旧画面误作新值。
+    // 控件自行管理错误与恢复状态，不能用拒绝输入的校验器保留旧绘制。
     WidgetBindingAdapter::new_in_place(
         apply_math_formula_binding,
         |_, _, _| None,
@@ -631,18 +660,22 @@ pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 组合排版文字投影与文本编辑动作回收，不替代作品提交。
 pub(super) fn typography_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
 }
 
+/// 登记按钮文案绑定；激活动作不作为文案模型值。
 pub(super) fn button_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_button_binding, standard_binding_value_from_action)
 }
 
+/// 组合静默文字投影与用户文字动作回收，避免同值回显破坏编辑状态。
 pub(super) fn text_input_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_text_input_binding, standard_binding_value_from_action)
 }
 
+/// 绑定自由文本并沿标准规则回收输入／选中值；候选列表仍由宿主控制。
 pub(super) fn auto_complete_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_auto_complete_binding,
@@ -650,6 +683,7 @@ pub(super) fn auto_complete_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 登记时间文本投影及专用回收，确认输出完整规范时间。
 pub(super) fn time_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_time_picker_binding,
@@ -657,6 +691,7 @@ pub(super) fn time_picker_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 登记日期文本投影及日期动作回收，复用控件格式解析。
 pub(super) fn date_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_date_picker_binding,
@@ -664,10 +699,12 @@ pub(super) fn date_picker_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 以稳定 option value 连接模型投影与选项选择动作。
 pub(super) fn select_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_select_binding, standard_binding_value_from_action)
 }
 
+/// 组合 CSS 值投影与取消后值回收；非法 CSS 在控件 setter 中拒绝。
 pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_color_picker_binding,
@@ -675,6 +712,7 @@ pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 从取消动作携带的恢复值回收规范模型文本，其余动作沿标准值规则处理。
 fn color_picker_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -694,6 +732,7 @@ fn color_picker_binding_value_from_action(
     standard_binding_value_from_action(widget, property, action)
 }
 
+/// 登记数值投影与标准数值动作回收，不把程序赋值当作用户 Enter。
 pub(super) fn input_number_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_input_number_binding,
@@ -701,10 +740,12 @@ pub(super) fn input_number_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 组合标量／Range 投影与取消后值回收，维持模型和恢复后的控件一致。
 pub(super) fn slider_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_slider_binding, slider_binding_value_from_action)
 }
 
+/// 取消时回收恢复后的标量或范围，避免 ViewModel 留存已丢弃的拖动值。
 fn slider_binding_value_from_action(
     widget: &dyn Widget,
     property: BindingProperty,
@@ -720,10 +761,12 @@ fn slider_binding_value_from_action(
     standard_binding_value_from_action(widget, property, action)
 }
 
+/// 登记数字计数投影；徽标不产生用户数值编辑。
 pub(super) fn badge_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_badge_binding, standard_binding_value_from_action)
 }
 
+/// 登记进度数值投影，沿统一适配器入口更新显示。
 pub(super) fn progress_bar_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_progress_bar_binding,
@@ -731,14 +774,17 @@ pub(super) fn progress_bar_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 组合 Checked 投影与布尔值变化回收。
 pub(super) fn switch_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_switch_binding, standard_binding_value_from_action)
 }
 
+/// 登记 Checked 模型同步；半选视觉继续保持独立配置。
 pub(super) fn checkbox_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_checkbox_binding, standard_binding_value_from_action)
 }
 
+/// 仅把单选项 SelectionChanged 的布尔状态转成 Checked 模型，其他动作不回写。
 pub(super) fn radio_button_binding_value_from_action(
     _widget: &dyn Widget,
     property: BindingProperty,
@@ -754,6 +800,7 @@ pub(super) fn radio_button_binding_value_from_action(
     }
 }
 
+/// 组合单选状态投影与专用布尔回收，不引入组模型。
 pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_radio_button_binding,
@@ -761,6 +808,7 @@ pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// 以数字索引投影已有段身份，并从选择动作回收索引。
 pub(super) fn segmented_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
 }

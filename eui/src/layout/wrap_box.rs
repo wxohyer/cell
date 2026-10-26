@@ -28,6 +28,7 @@ pub struct WrapBox {
 }
 
 impl WrapBox {
+    /// 创建空换行容器，初始化默认留白和行列间距。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -47,6 +48,7 @@ impl WrapBox {
         self.add_child(Box::new(widget))
     }
 
+    /// 接管兼容子控件并使布局失效；默认按固有尺寸参与换行。
     pub fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         self.sync_slots();
         let id = widget.id();
@@ -58,7 +60,7 @@ impl WrapBox {
         id
     }
 
-    /// Adds an explicitly sized flow item. Percent uses definite parent content axes.
+    /// 添加显式尺寸的流式项；百分比使用已确定的父内容轴。
     pub fn add_child_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -76,6 +78,7 @@ impl WrapBox {
         Ok(id)
     }
 
+    /// 包装 typed 控件并通过显式布局项校验入口添加。
     pub fn push_with_slot<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -84,6 +87,7 @@ impl WrapBox {
         self.add_child_with_slot(Box::new(widget), slot)
     }
 
+    /// 先校验项尺寸、限制与边距；失败或未找到目标时不替换此前策略。
     pub fn set_slot(&mut self, id: WidgetId, slot: ItemLayout) -> Result<bool, LayoutError> {
         slot.validate()?;
         let mut matches = self.children.iter().filter(|child| child.id() == id);
@@ -144,7 +148,7 @@ impl WrapBox {
         Ok(())
     }
 
-    /// Returns the current content allocation inside padding.
+    /// 返回留白内当前分配的内容区域。
     pub fn content_rect(&self) -> Option<Rect> {
         self.padding_insets().inset_rect(self.bounds).ok()
     }
@@ -158,6 +162,7 @@ impl WrapBox {
         })
     }
 
+    /// 校验四边留白并使下次布局重新规划内容区。
     pub fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.slot_padding = Some(padding);
@@ -165,6 +170,7 @@ impl WrapBox {
         Ok(())
     }
 
+    /// 校验横纵间距后设置；非有限或负值直接拒绝。
     pub fn set_gap(&mut self, gap: Vec2) -> Result<(), LayoutError> {
         if !gap.x.is_finite() || !gap.y.is_finite() || gap.x < 0.0 || gap.y < 0.0 {
             return Err(LayoutError::new("gap", "must be finite and nonnegative"));
@@ -182,8 +188,8 @@ impl WrapBox {
         self.slot_padding.is_some() || self.slots.keys().any(|id| self.slot(*id).is_some())
     }
 
-    /// Computes the entire geometry before mutating any child. A finite max is
-    /// only a wrapping limit; unresolved percentages contribute intrinsic size.
+    /// 修改任何子节点前先计算完整几何。
+    /// 有限最大值只限制换行；尚未解析的百分比按固有尺寸贡献。
     fn plan(&self, input: MeasureInput) -> Result<WrapLayoutPlan, LayoutError> {
         input.validate()?;
         let padding = self.padding_insets();
@@ -315,8 +321,8 @@ impl WrapBox {
                     + y
                     + margin.top,
             );
-            // Compatibility children retain the old clipping allocation even
-            // when their siblings opt into slots. Explicit slots may overflow.
+            // 旧子节点即使与使用 Slot 的兄弟并存，也保留旧裁剪分配；
+            // 显式 Slot 允许溢出。
             if slot.is_none() {
                 size.x = size.x.min(max.x);
                 size.y = size.y.min((max.y - y).max(0.0));
@@ -346,8 +352,9 @@ impl WrapBox {
         ))
     }
 
+    /// 先建立完整换行计划，再校验并提交所有子节点几何。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
-        // Insets validates both rectangle endpoints and extents before mutation.
+        // Insets 在修改前校验矩形端点和尺寸。
         Insets::default().inset_rect(rect)?;
         let (positions, _) = self.plan(MeasureInput::tight(rect.size()))?;
         for position in positions.iter().flatten() {
@@ -387,7 +394,7 @@ impl WrapBox {
         &mut self.children
     }
 
-    /// Removes and returns the last child, invalidating layout when one existed.
+    /// 移除并返回最后一个子节点；存在子节点时使布局失效。
     pub fn pop(&mut self) -> Option<WidgetRef> {
         let child = self.children.pop();
         if let Some(child) = &child {
@@ -397,7 +404,7 @@ impl WrapBox {
         child
     }
 
-    /// Removes every child and invalidates layout when the collection changed.
+    /// 移除全部子节点；集合发生变化时使布局失效。
     pub fn clear(&mut self) {
         if !self.children.is_empty() {
             self.children.clear();

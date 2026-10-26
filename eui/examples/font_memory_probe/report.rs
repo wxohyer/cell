@@ -1,5 +1,5 @@
-//! Disk-backed report history. Only the current Value and fixed I/O buffers are resident.
-//! This is an observer change: it does not trim or alter font workload owners.
+//! 报告历史由磁盘保存，内存只驻留当前 Value 和固定 I/O 缓冲区。
+//! 本模块只改变观察方式，不回收或修改字体工作负载的所有者。
 use super::{ProbeResult, emit, new_output};
 use serde_json::Value;
 use std::{
@@ -10,6 +10,7 @@ use std::{
 
 const COPY_BUFFER_BYTES: usize = 8192;
 
+/// 持有磁盘暂存的阶段历史与几何记录，以固定缓冲回放报告，并在退役时清理暂存目录。
 pub struct StageReport {
     directory: PathBuf,
     stages: Option<File>,
@@ -35,7 +36,7 @@ impl StageReport {
         let directory = root.join(format!("font-memory-probe-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory)
             .map_err(|e| format!("report spool {}: {e}", directory.display()))?;
-        // Install the cleanup guard before opening either file, including partial failures.
+        // 在打开任一文件前建立清理守卫，确保部分失败时也能清理。
         let mut report = Self {
             directory,
             stages: None,
@@ -57,8 +58,8 @@ impl StageReport {
             .map_err(|e| format!("report {name} spool: {e}"))
     }
 
-    /// Own and release each stage after the spool and optional JSONL event are flushed.
-    /// atlas_create/repeat stay report-only, matching the original stdout event protocol.
+    /// 持有各阶段报告，暂存文件与可选 JSONL 事件刷新后即释放该阶段。
+    /// atlas_create/repeat 仅写入报告，保持原标准输出事件协议。
     pub fn stage(&mut self, value: Value, stdout: bool) -> ProbeResult<()> {
         let mut out = BufWriter::with_capacity(COPY_BUFFER_BYTES, self.stages.as_mut().unwrap());
         if self.stage_count != 0 {
@@ -85,8 +86,8 @@ impl StageReport {
         Ok(())
     }
 
-    /// metadata has null placeholders for the two spool-backed fields. No complete
-    /// report Value, string, byte vector, or deserialized history is ever constructed.
+    /// metadata 为两个磁盘暂存字段保留 null 占位；不会构造完整报告的
+    /// Value、字符串、字节向量或反序列化后的历史。
     fn write_report(&mut self, out: &mut impl Write, metadata: &Value) -> ProbeResult<()> {
         let fields = metadata
             .as_object()
@@ -127,7 +128,7 @@ impl StageReport {
 
     pub fn finish(mut self, metadata: Value, output: Option<&Path>) -> ProbeResult<()> {
         let result = if let Some(path) = output {
-            // create_new preserves existing baselines and rejects symlink/hardlink paths.
+            // create_new 保留已有基线，并拒绝软链接／硬链接路径。
             let mut out = BufWriter::with_capacity(COPY_BUFFER_BYTES, new_output(path)?);
             self.write_report(&mut out, &metadata)
                 .and_then(|_| out.write_all(b"\n").map_err(|e| e.to_string()))
@@ -138,7 +139,7 @@ impl StageReport {
             self.write_stdout_report(&mut out, &metadata)
                 .and_then(|_| out.flush().map_err(|e| e.to_string()))
         };
-        // Close files before directory removal, also on systems disallowing unlink-open.
+        // 删除目录前先关闭文件，兼容不允许删除已打开文件的系统。
         let cleanup = self.cleanup();
         match (result, cleanup) {
             (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}")),
@@ -164,7 +165,7 @@ impl StageReport {
 impl Drop for StageReport {
     fn drop(&mut self) {
         if let Err(error) = self.cleanup() {
-            // Error paths still report cleanup failures without replacing the workload error.
+            // 错误路径仍报告清理失败，但不替换工作负载原始错误。
             eprintln!("font_memory_probe: {error}");
         }
     }
@@ -293,7 +294,7 @@ mod tests {
     fn stage_and_geometry_spool_failures_are_returned_and_cleaned_up() {
         let mut report = spool();
         let path = report.directory.clone();
-        // A read-only handle deterministically rejects writes even when tests run as root.
+        // 即使测试以 root 身份运行，只读句柄也会确定性地拒绝写入。
         report.stages = Some(File::open(path.join("stages.json")).unwrap());
         assert!(report.stage(json!({"stage":"directory"}), false).is_err());
         assert_eq!(report.stage_count, 0);
@@ -322,7 +323,7 @@ mod tests {
         }
         let mut report = spool();
         let path = report.directory.clone();
-        // Max cycles * max atlases * four owner stages, plus directory/drop stages.
+        // 最大循环数 × 最大图集数 × 四个所有者阶段，再加上目录／释放阶段。
         let count = 1 + 20 * (4 * 4 + 1);
         for stage in 0..count {
             report.stage(json!({"stage":stage,"durations_us":vec![123456789_u64;1000],"stats":{"owner":stage}}), false).unwrap();
@@ -330,7 +331,7 @@ mod tests {
         let spool_bytes = report.stages.as_ref().unwrap().metadata().unwrap().len() as usize;
         assert!(spool_bytes > 3_000_000);
         assert_eq!(report.stage_count, count);
-        // Verify all history is replayed through bounded chunks.
+        // 验证全部历史通过有界分块回放。
         let mut sink = CountChunks {
             bytes: 0,
             largest: 0,
@@ -338,7 +339,7 @@ mod tests {
         report.write_report(&mut sink, &metadata()).unwrap();
         assert!(sink.bytes > spool_bytes);
         assert!(sink.largest <= COPY_BUFFER_BYTES);
-        // Destroy disk history: replay must read it rather than retain Values.
+        // 删除磁盘历史，以验证回放必须重新读取磁盘，而非保留 Value。
         report.stages.as_mut().unwrap().set_len(0).unwrap();
         let mut bytes = Vec::new();
         report.write_report(&mut bytes, &metadata()).unwrap();

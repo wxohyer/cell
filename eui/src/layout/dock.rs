@@ -21,6 +21,7 @@ use crate::{
     },
 };
 
+/// 停靠面板的四边或中心区域标识，用于稳定定位区域内容和分隔条。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockRegion {
     Top,
@@ -53,6 +54,7 @@ impl DockSize {
     }
 }
 
+/// 停靠容器外观、留白与分隔条视觉/命中尺寸配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DockPanelStyle {
     pub container: ContainerStyle,
@@ -76,8 +78,8 @@ impl DockPanelStyle {
         Self {
             container: ContainerStyle::from_theme(theme),
             padding: Vec2::splat(theme.metrics.spacing * 1.5),
-            // VS Code-style sash: a four-pixel resting gutter that turns into
-            // the hover/drag highlight, plus a larger invisible hit target.
+            // 参考 VS Code 的分隔条：静止时保留四像素间隔，悬停/拖动时高亮，
+            // 并使用更大的不可见命中区域。
             splitter_size: 4.0,
             splitter_highlight_size: 4.0,
             splitter_hit_extend: 3.0,
@@ -136,6 +138,7 @@ impl DockItem {
     }
 }
 
+/// 已安装停靠子节点，拥有控件及父侧尺寸/Slot 策略和最近区域分配。
 struct DockChild {
     widget: WidgetRef,
     size: DockSize,
@@ -217,12 +220,14 @@ impl DockChild {
     }
 }
 
+/// 停靠分隔条的局部拖动轴。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SplitterAxis {
     Horizontal,
     Vertical,
 }
 
+/// 停靠区域边缘的临时分隔条几何，区分可见条和扩展命中区。
 struct Splitter {
     region: DockRegion,
     axis: SplitterAxis,
@@ -236,12 +241,15 @@ impl Splitter {
     }
 }
 
+/// 当前停靠分隔条索引与抓取偏移；区域结构变化时整体退役。
 #[derive(Clone, Copy, Debug)]
 struct DragState {
     splitter: usize,
     grab_offset: f32,
 }
 
+/// 拥有各停靠区域及分隔条交互状态的容器。
+/// 先分配区域，再解析子 Slot；拖动只改变 UI 视图尺寸，作品写入由宿主命令负责。
 pub struct DockPanel {
     id: WidgetId,
     style: DockPanelStyle,
@@ -273,6 +281,7 @@ impl DockPanel {
         panel
     }
 
+    /// 归一化显式停靠样式并创建空区域和分隔条状态。
     pub fn with_style(mut style: DockPanelStyle) -> Self {
         style.normalize_layout_metrics();
         Self {
@@ -308,6 +317,7 @@ impl DockPanel {
         &self.style
     }
 
+    /// 取得显式停靠样式可变借用，退出主题托管并使布局失效。
     pub fn style_mut(&mut self) -> &mut DockPanelStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -317,13 +327,14 @@ impl DockPanel {
     }
 
     fn reset_splitter_interaction(&mut self) {
-        // Region replacement/removal invalidates splitter indices and drag ownership.
+        // 替换或移除区域会使分隔条索引与拖动所有权失效。
         self.splitters.clear();
         self.hovered_splitter = None;
         self.dragging_splitter = None;
         self.drag_state = None;
     }
 
+    /// 替换顶部区域及尺寸策略，退役可能引用旧区域的分隔条手势。
     pub fn set_top(&mut self, item: DockItem) -> WidgetId {
         self.reset_splitter_interaction();
         let id = item.widget.id();
@@ -333,6 +344,7 @@ impl DockPanel {
         id
     }
 
+    /// 替换底部区域及尺寸策略，退役旧分隔条索引和拖动所有权。
     pub fn set_bottom(&mut self, item: DockItem) -> WidgetId {
         self.reset_splitter_interaction();
         let id = item.widget.id();
@@ -342,6 +354,7 @@ impl DockPanel {
         id
     }
 
+    /// 替换左侧区域及尺寸策略，并请求重新布局。
     pub fn set_left(&mut self, item: DockItem) -> WidgetId {
         self.reset_splitter_interaction();
         let id = item.widget.id();
@@ -351,6 +364,7 @@ impl DockPanel {
         id
     }
 
+    /// 替换右侧区域及尺寸策略，并请求重新布局。
     pub fn set_right(&mut self, item: DockItem) -> WidgetId {
         self.reset_splitter_interaction();
         let id = item.widget.id();
@@ -369,6 +383,7 @@ impl DockPanel {
         id
     }
 
+    /// 接管中心区域动态控件，替换后使区域分配和分隔条状态失效。
     pub fn set_center_widget(&mut self, widget: WidgetRef) -> WidgetId {
         let id = widget.id();
         self.center_slot = None;
@@ -378,7 +393,7 @@ impl DockPanel {
         id
     }
 
-    /// Places a child inside a Dock region without changing the region's size policy.
+    /// 将子节点放入 Dock 区域，不改变区域自身的尺寸策略。
     pub fn set_item_with_slot(
         &mut self,
         region: DockRegion,
@@ -397,6 +412,7 @@ impl DockPanel {
         Ok(id)
     }
 
+    /// 将中心控件与已校验父侧 Slot 一起安装，失败保留原区域。
     pub fn set_center_widget_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -428,7 +444,7 @@ impl DockPanel {
             .map(|(_, slot)| slot)
     }
 
-    /// Invalid values and unsupported legacy children leave the prior slot intact.
+    /// 值非法或旧子节点不支持该策略时，保留此前 Slot。
     pub fn set_slot(&mut self, id: WidgetId, slot: OverlaySlot) -> Result<bool, LayoutError> {
         slot.validate()?;
         for child in [
@@ -460,6 +476,7 @@ impl DockPanel {
         Ok(false)
     }
 
+    /// 验证四边留白后使区域布局重新计算。
     pub fn set_padding(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.padding_override = Some(padding);
@@ -481,6 +498,7 @@ impl DockPanel {
         self.last_layout_error.as_ref()
     }
 
+    /// 移出整个停靠区域并退役旧分隔条索引/拖动状态。
     pub fn remove(&mut self, region: DockRegion) -> Option<WidgetRef> {
         self.reset_splitter_interaction();
         self.dirty = true;
@@ -562,7 +580,7 @@ impl DockPanel {
         self.right.as_ref().map(|child| child.widget())
     }
 
-    /// Returns the last region allocation, before applying the child's slot.
+    /// 返回应用子节点 Slot 之前的最近区域分配。
     pub fn region_rect(&self, region: DockRegion) -> Option<Rect> {
         match region {
             DockRegion::Top => self.top.as_ref().map(|child| child.region_bounds),
@@ -587,6 +605,7 @@ impl DockPanel {
             .any(|splitter| splitter.contains(position))
     }
 
+    /// 推进停靠分隔条悬停和拖动，返回本次 UI 交互更新；不提交项目作者修改。
     pub fn update_interaction(
         &mut self,
         pointer: Option<crate::widgets::widget::PointerState>,

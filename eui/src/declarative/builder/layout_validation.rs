@@ -1,8 +1,6 @@
-//! Pure validation of implemented parent Slots and declarative child topology.
-//!
-//! This is deliberately not a complete validator for widget content, bindings,
-//! resources, keyed data rows or arbitrary custom factory parameters. It never
-//! creates widgets and does not access fonts, windows or GPU resources.
+//! 纯校验已实现的父 Slot 与声明式子节点拓扑。
+//! 此处不完整校验控件内容、绑定、资源、keyed 数据行或任意自定义工厂参数，
+//! 也不创建控件、访问字体、窗口或 GPU。
 
 use super::{
     DeclarativeError, LayoutChildTopology, LayoutParticipation, ResolvedStyle, SlotParentKind,
@@ -17,7 +15,7 @@ const MAX_NODES: usize = 10_000;
 const MAX_DEPTH: usize = 128;
 const MAX_DIAGNOSTICS: usize = 128;
 
-/// One normalized incoming parent-owned Slot. Legacy children have no Slot.
+/// 归一化后的父容器 Slot；旧固有尺寸子节点不持有 Slot。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ValidatedSlot {
     Anchor(AnchorSlot),
@@ -26,17 +24,19 @@ pub enum ValidatedSlot {
     Item(crate::ItemLayout),
 }
 
+/// 纯布局校验得到的节点记录，保留父 Slot 与作者来源，不持有运行控件。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ValidatedLayoutNode {
-    /// A root-relative path with one-based document child indexes.
+    /// 相对文档根的路径，子节点索引从 1 开始。
     pub element_path: String,
     pub tag: String,
     pub source_key: Option<super::super::SourceElementKey>,
     pub slot: Option<ValidatedSlot>,
-    /// Effective authored Slot sources after CSS, inline style and XML precedence.
+    /// 按 CSS、行内样式和 XML 优先级得到的 Slot 作者来源。
     pub sources: BTreeMap<String, StyleSource>,
 }
 
+/// 携带元素路径和字段名的布局校验错误，供作者工具定位。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LayoutDiagnostic {
     pub element_path: String,
@@ -54,27 +54,24 @@ impl std::fmt::Display for LayoutDiagnostic {
     }
 }
 
-/// Success covers only parent Slots, supported container layout fields and child
-/// counts. It does not authorize saving an otherwise unvalidated widget document.
+/// 成功仅表示父 Slot、已支持布局字段及子节点数量合法，不代表整份控件作品已获准保存。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutValidationReport {
     pub nodes: Vec<ValidatedLayoutNode>,
     pub diagnostics: Vec<LayoutDiagnostic>,
-    /// True when a node, depth or diagnostic budget prevented complete traversal.
+    /// 节点、深度或诊断预算阻止完整遍历时为 true。
     pub truncated: bool,
 }
 
 impl LayoutValidationReport {
+    /// 仅当遍历未截断且没有布局诊断时为真；不代表绑定、资源或完整作品正文已通过校验。
     pub fn is_valid(&self) -> bool {
         !self.truncated && self.diagnostics.is_empty()
     }
 }
 
-/// Validates implemented Anchor/Overlay/Linear layout without calling factories.
-///
-/// Grid, Dock and Wrap retain their existing layouts but reject typed Slot fields.
-/// Custom widgets need a registered exact-arrangement contract for explicit Slot
-/// dimensions. Other custom properties remain outside this function's scope.
+/// 不调用工厂，按已登记合同校验父 Slot 和精确排列能力。
+/// 自定义属性仍由所属控件的作者校验器负责。
 pub fn validate_layout_document(
     document: &UiDocument,
     styles: &StyleSheet,
@@ -93,6 +90,7 @@ pub fn validate_layout_document(
     validator.report
 }
 
+/// 有预算的布局遍历器，读取注册合同而不调用 Widget 工厂。
 struct Validator<'a> {
     styles: &'a StyleSheet,
     registry: &'a WidgetFactoryRegistry,
@@ -103,6 +101,7 @@ struct Validator<'a> {
 }
 
 impl Validator<'_> {
+    /// 追加带路径与字段的诊断；到达诊断预算即标记 truncated，后续遍历停止。
     fn error(&mut self, path: &str, field: impl Into<String>, message: impl Into<String>) {
         if self.report.diagnostics.len() >= MAX_DIAGNOSTICS {
             self.report.truncated = true;
@@ -115,6 +114,7 @@ impl Validator<'_> {
         });
     }
 
+    /// 在读取节点前统一计入节点与深度预算；预算失败留下诊断并禁止继续深入。
     fn enter(&mut self, path: &str, depth: usize) -> bool {
         if self.report.truncated {
             return false;
@@ -132,6 +132,7 @@ impl Validator<'_> {
         true
     }
 
+    /// 只查询注册合同校验 Widget 节点、入边与子拓扑；按活动语法区分实际子控件和数据包装。
     fn widget(
         &mut self,
         element: &UiElement,
@@ -308,6 +309,7 @@ impl Validator<'_> {
         }
     }
 
+    /// 校验内容区域包装及其子节点，并检查全局浮层区域声明的 Overlay 参与合同。
     fn region(
         &mut self,
         element: &UiElement,
@@ -349,6 +351,7 @@ impl Validator<'_> {
         }
     }
 
+    /// 有界遍历数据条目，仅拒绝非法 Slot；不把数据标签当工厂或完整校验其领域字段。
     fn data(&mut self, element: &UiElement, path: String, depth: usize) {
         if !self.enter(&path, depth) {
             return;
@@ -362,6 +365,7 @@ impl Validator<'_> {
         }
     }
 
+    /// 解析结构／数据元素的级联布局并拒绝 Slot 字段，因为这些元素没有真实父挂载边。
     fn no_slot_fields(&mut self, element: &UiElement, path: &str) {
         match resolve_layout(element, self.styles, self.theme, None) {
             Ok((element, _, _)) => {
@@ -378,8 +382,9 @@ impl Validator<'_> {
     }
 }
 
+/// 生成带一基索引的诊断路径，并截断过长标签以约束诊断字符串增长。
 fn element_path(parent: &str, element: &UiElement, index: usize) -> String {
-    // Paths remain bounded even for manually constructed documents with huge tags.
+    // 手工构造的文档即使含超长标签，诊断路径也保持预算约束。
     let tag = element.tag.chars().take(64).collect::<String>();
     format!("{parent}/{tag}[{}]", index + 1)
 }
@@ -392,6 +397,7 @@ fn first_slot_field(element: &UiElement) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// 按 CSS、行内和 XML 优先级解析布局字段及其作者来源，不构建 Widget。
 pub(super) fn resolve_layout(
     element: &UiElement,
     styles: &StyleSheet,
@@ -402,7 +408,7 @@ pub(super) fn resolve_layout(
     let mut attributes = element.attributes.clone();
     if let Some(descriptor) = descriptor {
         for (field, raw) in &element.attributes {
-            // Parent Slots are parsed before the child factory's style overrides.
+            // 父 Slot 在子工厂的样式覆盖之前解析。
             if field.starts_with("slot-")
                 || (descriptor.style_properties.contains(field)
                     || (descriptor.builtin
@@ -445,6 +451,7 @@ pub(super) fn resolve_layout(
     ))
 }
 
+/// 按父 Slot 种类与子控件布局能力校验入边；无父 Slot 时拒绝显式 Slot 字段。
 pub(super) fn validate_incoming_slot(
     element: &UiElement,
     parent: Option<SlotParentKind>,
@@ -585,6 +592,7 @@ fn exact_request_field(slot: ValidatedSlot) -> &'static str {
     }
 }
 
+/// 按父 Slot 类别复用实际布局解析器校验尺寸基准、间距与排列字段，不调用 Widget 工厂。
 fn validate_container_fields(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -692,7 +700,7 @@ mod tests {
             registry.layout_descriptor("Button").unwrap().capability,
             WidgetLayoutCapability::Slot
         );
-        // Text and Image are different widgets from Typography/ExternalImage.
+        // Text、Image 与 Typography、ExternalImage 是不同控件，不能混用合同。
         assert_eq!(
             registry.layout_descriptor("Text").unwrap().capability,
             WidgetLayoutCapability::LegacyIntrinsic
@@ -821,7 +829,7 @@ mod tests {
                 .iter()
                 .any(|node| matches!(node.tag.as_str(), "Content" | "Tab"))
         );
-        // Item labels/keys are validated by their owning factory, not this layout pass.
+        // Item 的标签和 key 由所属工厂校验，此布局遍历不重复处理。
         assert!(check("<Menu><MenuItem key='a' label='A'/></Menu>", "").is_valid());
     }
 

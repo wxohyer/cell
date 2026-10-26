@@ -20,7 +20,7 @@ mod sampling;
 pub use sampling::StaleMeshError;
 pub(crate) use sampling::{mesh_sampling_current, rebase_mesh, validate_mesh};
 
-/// A retained mesh cannot be composed with the requested resources or transform.
+/// 保留网格无法与请求的资源或变换组合时的错误。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TranslatedMeshError {
     #[error(transparent)]
@@ -150,12 +150,16 @@ pub struct StrokeStyle {
 }
 
 impl StrokeStyle {
+    /// 从颜色与逻辑线宽构造描边样式。
     pub fn new(color: Color32, width: f32) -> Self {
         Self { color, width }
     }
 }
 
-/// 渲染器：收集所有 UI 几何并构建最终 Mesh。
+/// 一次 CPU 绘制阶段的网格构建器，拥有绘制顺序、裁剪栈和可选诊断捕获。
+///
+/// 字体图集为临时独占借用，图片与已准备图标为只读借用；Renderer 不拥有 GPU 纹理、
+/// 窗口或控件业务状态。结束绘制后把网格交给 Scene/宿主缓存和提交。
 pub struct Renderer<'a> {
     icons: Option<&'a crate::icon_resources::PreparedIconFrame>,
     builder: UiMeshBuilder,
@@ -167,6 +171,7 @@ pub struct Renderer<'a> {
     forced_portal_root: Option<Uuid>,
 }
 
+/// 当前捕获中的控件绘制范围及父跨度索引，记录原始网格顺序。
 #[derive(Clone, Debug)]
 struct WidgetCaptureSpan {
     id: Uuid,
@@ -178,12 +183,14 @@ struct WidgetCaptureSpan {
     glyph_end: usize,
 }
 
+/// 显式诊断捕获的跨度表与活动控件栈，普通绘制不分配该状态。
 #[derive(Clone, Debug, Default)]
 struct WidgetCapture {
     spans: Vec<WidgetCaptureSpan>,
     active: Vec<usize>,
 }
 
+/// 导出阶段取得的完整控件跨度，不拥有控件或独立网格。
 #[derive(Clone, Debug)]
 pub(crate) struct CapturedWidgetSpan {
     pub id: Uuid,
@@ -195,6 +202,7 @@ pub(crate) struct CapturedWidgetSpan {
     pub glyph_end: usize,
 }
 
+/// 一次局部网格捕获的起始游标，由同一 Renderer 结束捕获后提取相应输出。
 #[derive(Clone, Copy, Debug)]
 pub struct RenderCapture {
     vertex_start: usize,
@@ -203,6 +211,7 @@ pub struct RenderCapture {
 }
 
 impl<'a> Renderer<'a> {
+    /// 创建本轮 CPU 绘制器，借用字体与可选图片图集并初始化独立网格和裁剪栈。
     pub fn new(font: &'a mut FontAtlas, images: Option<&'a UiTextureAtlas>) -> Self {
         Self {
             icons: None,
@@ -216,6 +225,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// 显式诊断入口：创建记录控件跨度的绘制器，普通绘制不启用该分配。
     pub(crate) fn new_with_widget_capture(
         font: &'a mut FontAtlas,
         images: Option<&'a UiTextureAtlas>,
@@ -225,14 +235,16 @@ impl<'a> Renderer<'a> {
         renderer
     }
 
+    /// 借用已完成准备的图标查找表；绘制期间不再解析图标或写图片图集。
     pub fn set_icons(&mut self, icons: &'a crate::icon_resources::PreparedIconFrame) {
         self.icons = Some(icons);
     }
+    /// 读取当前预备图标的缓存资格戳。
     pub fn icon_paint_stamp(&self) -> Option<crate::IconPaintStamp> {
         self.icons.map(|i| i.stamp)
     }
 
-    /// Read-only prepared lookup. Missing/over-budget icons use a geometry fallback.
+    /// 只读查询预备图标；缺失或超预算图标采用几何后备图形。
     pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
         if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect))
             && let Some(info) = self.image_info(handle)
@@ -249,7 +261,7 @@ impl<'a> Renderer<'a> {
         self.draw_rect(rect, None, Some(StrokeStyle::new(tint, 1.0)));
     }
 
-    /// Paints one widget while recording which generated geometry belongs to it.
+    /// 绘制单个控件，并记录生成几何的控件归属。
     pub fn render_widget(&mut self, widget: &dyn Widget) {
         if self.portal_owners.contains(&widget.id()) && self.forced_portal_root != Some(widget.id())
         {
@@ -258,13 +270,13 @@ impl<'a> Renderer<'a> {
         self.render_widget_part(widget, |renderer| widget.render(renderer));
     }
 
-    /// Configures widgets whose paint must be deferred to the global overlay pass.
+    /// 指定必须延迟到全局浮层阶段绘制的控件。
     pub(crate) fn set_portal_owners(&mut self, owners: impl IntoIterator<Item = Uuid>) {
         self.portal_owners.clear();
         self.portal_owners.extend(owners);
     }
 
-    /// Paints one deferred portal root while continuing to defer nested portals.
+    /// 绘制一个延迟的 Portal 根，同时继续延迟其嵌套 Portal。
     pub(crate) fn render_portal_widget(&mut self, widget: &dyn Widget) {
         let previous = self.forced_portal_root.replace(widget.id());
         self.render_widget(widget);
@@ -309,6 +321,7 @@ impl<'a> Renderer<'a> {
         self.widget_capture.is_some()
     }
 
+    /// 记录当前网格游标，调用方随后可通过 end_capture 提取新增部分。
     pub fn begin_capture(&self) -> RenderCapture {
         RenderCapture {
             vertex_start: self.builder.vertex_count(),
@@ -317,6 +330,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// 从本构建器移出捕获起点后的几何，并按当前图集版本完成采样坐标。
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
         let mesh = self.builder.split_since(
             capture.vertex_start,
@@ -330,10 +344,9 @@ impl<'a> Renderer<'a> {
         )
     }
 
-    /// Captures a reusable layer without the caller's viewport clip. The layer
-    /// shares font, image and prepared-icon resources, but has its own builder
-    /// and clip stack: no captured geometry or clip change reaches this pass.
-    /// The caller must still bound its own content traversal and cache memory.
+    /// 捕获可复用图层，不继承调用方的视口裁剪。
+    /// 图层共享字体、图片和预备图标资源，独立拥有网格构建器与裁剪栈；
+    /// 捕获的几何和裁剪变化不进入当前绘制阶段。调用者仍须限制内容遍历和缓存内存。
     pub fn capture_unclipped(&mut self, paint: impl FnOnce(&mut Renderer<'_>)) -> UiMesh {
         let mut capture = Renderer::new(&mut *self.font, self.images);
         capture.icons = self.icons;
@@ -343,9 +356,8 @@ impl<'a> Renderer<'a> {
         capture.into_mesh()
     }
 
-    /// Renders retained geometry in source coordinates, then translates it into
-    /// `viewport`. The inverse-shifted source clip prevents offscreen culling
-    /// from discarding content that becomes visible after scrolling.
+    /// 在源坐标中绘制保留几何，再平移到 `viewport`。
+    /// 反向平移源裁剪区域，避免剔除滚动后才进入可见范围的内容。
     pub fn render_translated_clipped(
         &mut self,
         viewport: Rect,
@@ -370,10 +382,9 @@ impl<'a> Renderer<'a> {
         self.clip_stack.pop();
     }
 
-    /// Paints source coordinates through a positive uniform zoom and translation:
-    /// `destination = source * scale + delta`. Clips and analytic shape dimensions
-    /// follow the transform; texture and glyph sampling coordinates stay intact.
-    /// Invalid parameters skip `paint`; unrepresentable output discards that pass.
+    /// 按正的等比缩放和平移绘制源坐标：`destination = source * scale + delta`。
+    /// 裁剪和解析图形尺寸跟随变换，纹理与字形采样坐标保持不变。
+    /// 参数非法时不调用 `paint`；输出无法表示时丢弃本次绘制。
     pub fn render_scaled_translated_clipped(
         &mut self,
         viewport: Rect,
@@ -426,6 +437,7 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
+    /// 只读检查保留网格的字体/图片采样来源是否仍可复用。
     pub fn mesh_is_reusable(&self, mesh: &UiMesh) -> bool {
         validate_mesh(
             mesh,
@@ -435,8 +447,8 @@ impl<'a> Renderer<'a> {
         .is_ok()
     }
 
-    /// Appends normalized retained geometry. Reset/foreign atlas caches must be
-    /// rebuilt by their owner; growth alone is rebased without repainting.
+    /// 追加已归一化的保留几何。图集重置或身份不匹配时由缓存拥有者重建；
+    /// 仅图集扩容时重定位采样坐标即可，无需重绘。
     pub fn draw_mesh(&mut self, mesh: &UiMesh) -> Result<(), StaleMeshError> {
         let mut mesh = mesh.clone();
         let font = self.font.texture_version();
@@ -450,13 +462,10 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// Composes a retained layer at `source + delta`, clipped to `viewport` and
-    /// the current ancestor clip. Source-local clips move with the layer. Even
-    /// zero translation applies the destination clip. Glyph/image sampling and
-    /// analytic shape dimensions remain unchanged by translation.
+    /// 在 `source + delta` 位置组合保留图层，并与 `viewport` 及当前祖先裁剪求交。
+    /// 源局部裁剪随图层移动；零平移也应用目标裁剪。字形/图片采样和解析图形尺寸不受平移影响。
     ///
-    /// Validation precedes append, so stale atlases or unrepresentable output
-    /// leave both the retained source and previously painted content intact.
+    /// 先校验再追加；图集过期或输出无法表示时，保留源和此前已绘制的内容均保持完整。
     pub fn draw_mesh_translated_clipped(
         &mut self,
         mesh: &UiMesh,
@@ -792,7 +801,7 @@ impl<'a> Renderer<'a> {
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
-    /// Consumes prepared source-coordinate geometry; parsing and tessellation happen before paint.
+    /// 消费已准备的源坐标几何；解析与三角化发生在绘制前。
     pub fn draw_vector(
         &mut self,
         geometry: &std::sync::Arc<cell_graphics::svg::VectorGeometry>,
@@ -801,6 +810,7 @@ impl<'a> Renderer<'a> {
     ) {
         self.draw_vector_rotated(geometry, rect, tint, 0.0);
     }
+    /// 按中心旋转预备矢量几何，并保留当前裁剪与绘制顺序。
     pub fn draw_vector_rotated(
         &mut self,
         geometry: &std::sync::Arc<cell_graphics::svg::VectorGeometry>,
@@ -816,6 +826,7 @@ impl<'a> Renderer<'a> {
             radians,
         );
     }
+    /// 使用图片图集句柄绘制已准备栅格图像，遵守当前裁剪。
     pub fn draw_raster(
         &mut self,
         pixels: &std::sync::Arc<[u8]>,
@@ -826,6 +837,7 @@ impl<'a> Renderer<'a> {
     ) {
         self.draw_raster_rotated(pixels, width, height, rect, tint, 0.0);
     }
+    /// 按中心旋转图片图集中的已准备图像，不改变源采样坐标。
     pub fn draw_raster_rotated(
         &mut self,
         pixels: &std::sync::Arc<[u8]>,
@@ -848,7 +860,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
-    /// Records an opaque host image in the current painter order, without resolving its pixels.
+    /// 按当前绘制顺序记录宿主图像的不透明句柄，不解析其像素。
     pub fn draw_external_image(
         &mut self,
         id: cell_graphics::paint_image::ExternalImageId,
@@ -858,6 +870,7 @@ impl<'a> Renderer<'a> {
         self.draw_external_image_rotated(id, rect, tint, 0.0);
     }
 
+    /// 按中心旋转宿主外部图像引用，保留裁剪与原提交顺序，不解析像素。
     pub fn draw_external_image_rotated(
         &mut self,
         id: cell_graphics::paint_image::ExternalImageId,
@@ -874,6 +887,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 按给定尺寸绘制 SVG 图标；解析/三角化错误返回调用者，不产生后备资源所有权。
     pub fn draw_svg_icon(
         &mut self,
         icon: &SvgIcon,
@@ -890,6 +904,7 @@ impl<'a> Renderer<'a> {
         self.font
     }
 
+    /// 使用默认字体请求生成含像素采样的文本布局。
     pub fn layout_text(
         &mut self,
         text: &str,
@@ -900,6 +915,7 @@ impl<'a> Renderer<'a> {
         self.font.layout_text(text, font_size, origin, max_width)
     }
 
+    /// 使用指定本地字体及其后备链生成可绘制布局。
     pub fn layout_text_with_font(
         &mut self,
         text: &str,
@@ -912,6 +928,7 @@ impl<'a> Renderer<'a> {
             .layout_text_with_font(text, font_size, origin, max_width, font)
     }
 
+    /// 按语义字体角色生成可绘制文本布局。
     pub fn layout_text_with_role(
         &mut self,
         text: &str,
@@ -924,6 +941,7 @@ impl<'a> Renderer<'a> {
             .layout_text_with_role(text, font_size, origin, max_width, role)
     }
 
+    /// 按显式字族优先列表生成可绘制文本布局。
     pub fn layout_text_with_families(
         &mut self,
         text: &str,
@@ -959,6 +977,7 @@ impl<'a> Renderer<'a> {
         })
     }
 
+    /// 按默认字体请求布局并提交文本；准备失败由图集错误锁存阻止整候选输出。
     pub fn draw_text(
         &mut self,
         origin: Vec2,
@@ -969,19 +988,16 @@ impl<'a> Renderer<'a> {
     ) -> TextLayout {
         let layout =
             self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
-        // A compatibility layout records a host-visible preparation error. Do not panic or
-        // submit partial glyphs; the host retires this entire candidate UI frame.
+        // 兼容布局记录宿主可见的准备错误，不 panic，也不提交部分字形；
+        // 宿主负责退役整个候选 UI 帧。
         let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
-    /// Draw text at `font_size` while rasterizing glyphs at a reusable LOD.
+    /// 以 `font_size` 绘制文本，并以可复用细节层级栅格化字形。
     ///
-    /// Geometry, wrapping and clipping remain in final logical coordinates;
-    /// only the atlas sampling size is quantized by the caller. This is useful
-    /// for continuously zoomed canvases, where rasterizing every intermediate
-    /// floating-point size would otherwise grow the shared glyph atlas without
-    /// bound.
+    /// 几何、换行和裁剪保持最终逻辑坐标；调用方只量化图集采样字号。
+    /// 连续缩放画布可据此避免为每个中间浮点字号栅格化，导致共享字形图集无限增长。
     pub fn draw_text_with_raster_lod(
         &mut self,
         origin: Vec2,
@@ -1026,7 +1042,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Logical layout through the same service held by the Scene; no pixel preparation.
+    /// 通过 Scene 持有的同一服务完成逻辑布局，不准备像素。
     pub(crate) fn measure_text_with_request(
         &mut self,
         text: &str,
@@ -1037,6 +1053,7 @@ impl<'a> Renderer<'a> {
         self.font
             .try_measure_text_with_request_and_options(text, font_size, options, request)
     }
+    /// 将已测量逻辑文本准备到当前图集后提交字形，不重新选择另一字体目录。
     pub(crate) fn draw_measured_text(
         &mut self,
         measured: &crate::font::MeasuredText,
@@ -1065,6 +1082,7 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
+    /// 按完整字体请求生成可绘制布局，测量与像素准备使用同一来源链。
     pub fn layout_text_with_request(
         &mut self,
         text: &str,
@@ -1085,6 +1103,7 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// 按字体请求布局并绘制文本，保留换行宽度与当前裁剪。
     pub fn draw_text_with_request(
         &mut self,
         origin: Vec2,
@@ -1095,12 +1114,13 @@ impl<'a> Renderer<'a> {
         request: &FontRequest,
     ) -> TextLayout {
         let layout = self.layout_text_with_request(text, font_size, origin, max_width, request);
-        // A compatibility layout records a host-visible preparation error. Do not panic or
-        // submit partial glyphs; the host retires this entire candidate UI frame.
+        // 兼容布局记录宿主可见的准备错误，不 panic，也不提交部分字形；
+        // 宿主负责退役整个候选 UI 帧。
         let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
+    /// 按完整布局参数准备并绘制文本；准备错误进入共享锁存，禁止提交部分字形。
     pub fn draw_text_with_request_and_options(
         &mut self,
         origin: Vec2,
@@ -1113,12 +1133,13 @@ impl<'a> Renderer<'a> {
         let layout = self
             .font
             .layout_text_with_request_and_options(text, font_size, origin, options, request);
-        // A compatibility layout records a host-visible preparation error. Do not panic or
-        // submit partial glyphs; the host retires this entire candidate UI frame.
+        // 兼容布局记录宿主可见的准备错误，不 panic，也不提交部分字形；
+        // 宿主负责退役整个候选 UI 帧。
         let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
+    /// 以指定字体为主字体布局并绘制，仍通过共享采样校验提交。
     pub fn draw_text_with_font(
         &mut self,
         origin: Vec2,
@@ -1129,12 +1150,13 @@ impl<'a> Renderer<'a> {
         font: FontId,
     ) -> TextLayout {
         let layout = self.layout_text_with_font(text, font_size, origin, max_width, font);
-        // A compatibility layout records a host-visible preparation error. Do not panic or
-        // submit partial glyphs; the host retires this entire candidate UI frame.
+        // 兼容布局记录宿主可见的准备错误，不 panic，也不提交部分字形；
+        // 宿主负责退役整个候选 UI 帧。
         let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
+    /// 消费绘制器并完成采样坐标；字体准备锁存出错时整体返回空网格供宿主退役候选。
     pub fn into_mesh(self) -> UiMesh {
         if self.font.last_error().is_some() {
             return UiMesh::default();
@@ -1146,6 +1168,7 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// 消费诊断绘制器，返回最终网格和控件跨度；准备失败时二者均不发布。
     pub(crate) fn into_mesh_and_widget_spans(self) -> (UiMesh, Vec<CapturedWidgetSpan>) {
         if self.font.last_error().is_some() {
             return (UiMesh::default(), Vec::new());
@@ -1175,6 +1198,7 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// 将新矩形与当前祖先裁剪求交后入栈，后续绘制共享该限制。
     pub fn push_clip(&mut self, rect: Rect) {
         let next = if let Some(current) = self.current_clip() {
             intersect_rect(current, rect)
@@ -1184,6 +1208,7 @@ impl<'a> Renderer<'a> {
         self.clip_stack.push(next);
     }
 
+    /// 弹出本层裁剪，恢复上一层限制。
     pub fn pop_clip(&mut self) {
         self.clip_stack.pop();
     }
@@ -1204,9 +1229,8 @@ impl<'a> Renderer<'a> {
         self.clip_stack.last().copied()
     }
 
-    /// Returns the active source-space clip used by the current paint pass.
-    /// Virtualized widgets use this to derive their visible item range without
-    /// receiving scroll-container internals through a separate side channel.
+    /// 返回当前绘制阶段在源坐标中的有效裁剪。
+    /// 虚拟化控件据此计算可见项范围，无需另建通道读取滚动容器内部状态。
     pub fn clip_rect(&self) -> Option<Rect> {
         self.current_clip()
     }
@@ -1231,6 +1255,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 绘制 HSV 明度/饱和度色板的矩形版本。
     pub fn draw_color_picker_palette(&mut self, rect: Rect, hue: f32, alpha: f32) {
         self.push_gradient_quad(
             rect,
@@ -1241,7 +1266,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
-    /// A rounded HSV palette. Its fixed contour cost is independent of its size.
+    /// 绘制圆角 HSV 色板；轮廓开销固定，不随色板尺寸增长。
     pub fn draw_color_picker_palette_rounded(
         &mut self,
         rect: Rect,
@@ -1252,6 +1277,7 @@ impl<'a> Renderer<'a> {
         self.draw_color_picker_shape(rect, radius, 2.0, [hue, alpha, 0.0, 0.0]);
     }
 
+    /// 绘制无圆角色相条，沿用当前裁剪。
     pub fn draw_color_picker_hue_bar(&mut self, rect: Rect, alpha: f32) {
         self.push_gradient_quad(
             rect,
@@ -1262,10 +1288,12 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 绘制指定圆角的色相条。
     pub fn draw_color_picker_hue_bar_rounded(&mut self, rect: Rect, alpha: f32, radius: f32) {
         self.draw_color_picker_shape(rect, radius, 3.0, [alpha, 0.0, 0.0, 0.0]);
     }
 
+    /// 绘制透明度渐变条的矩形版本。
     pub fn draw_color_picker_alpha_bar(
         &mut self,
         rect: Rect,
@@ -1282,6 +1310,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 绘制圆角透明度渐变条并保持目标颜色的 sRGB 语义。
     pub fn draw_color_picker_alpha_bar_rounded(
         &mut self,
         rect: Rect,
@@ -1321,7 +1350,7 @@ impl<'a> Renderer<'a> {
             .add_convex_polygon_with_attributes(&vertices, self.current_clip());
     }
 
-    /// Procedural checkerboard: one quad rather than one rectangle per tile.
+    /// 程序化棋盘格：用一个四边形绘制全部格子。
     pub fn draw_color_picker_checkerboard(
         &mut self,
         rect: Rect,
@@ -1332,6 +1361,7 @@ impl<'a> Renderer<'a> {
         self.draw_color_picker_checkerboard_rounded(rect, size, light, dark, 0.0);
     }
 
+    /// 绘制指定圆角的程序化棋盘格，不按单元格扩张几何。
     pub fn draw_color_picker_checkerboard_rounded(
         &mut self,
         rect: Rect,
@@ -1352,8 +1382,8 @@ impl<'a> Renderer<'a> {
         if !uv_max.x.is_finite() || !uv_max.y.is_finite() {
             return;
         }
-        // Vertex color is decoded by the render adapter. Match that linear
-        // representation for the second checker color carried in float data.
+        // 顶点颜色由渲染适配器解码；浮点数据中的第二种棋盘色
+        // 必须使用相同的线性表示。
         let [r, g, b, a] = dark.to_rgba();
         let data = [
             math::linear_f32_from_gamma_u8(r),
@@ -1387,13 +1417,13 @@ impl<'a> Renderer<'a> {
             .add_convex_polygon_with_attributes(&vertices, clip);
     }
 
-    /// Paints up to 16 sorted stops with exact piecewise interpolation in
-    /// premultiplied sRGB. CSS angles use 90 degrees for left-to-right.
-    /// Invalid stops/geometry are rejected without producing a partial paint.
+    /// 在预乘 sRGB 空间中按精确分段插值绘制最多 16 个已排序色标。
+    /// CSS 角度以 90 度表示从左到右；色标或几何非法时整体拒绝，不产生部分绘制。
     pub fn draw_color_picker_gradient(&mut self, rect: Rect, stops: &[(f32, Color32)], angle: f32) {
         self.draw_color_picker_gradient_rounded(rect, stops, angle, 0.0);
     }
 
+    /// 按有界色标绘制圆角线性渐变；输入校验失败时不追加几何。
     pub fn draw_color_picker_gradient_rounded(
         &mut self,
         rect: Rect,
@@ -1459,6 +1489,7 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// 在逻辑矩形内按显式 UV 和 tint 提交图片四边形。
     pub fn draw_image_quad(&mut self, rect: Rect, uv_min: Vec2, uv_max: Vec2, tint: Color32) {
         let clip = self.current_clip();
         self.builder
@@ -1466,6 +1497,7 @@ impl<'a> Renderer<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// 按源像素边框拆分九宫格，保留角和边框比例后绘制到目标矩形。
     pub fn draw_nine_slice(
         &mut self,
         rect: Rect,
@@ -1480,6 +1512,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 以距离场填充模式绘制九宫格背景。
     pub fn draw_sdf_fill_nine_slice(
         &mut self,
         rect: Rect,
@@ -1500,6 +1533,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 以距离场描边模式绘制九宫格边框。
     pub fn draw_sdf_stroke_nine_slice(
         &mut self,
         rect: Rect,
@@ -1520,6 +1554,7 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// 以距离场发光模式绘制九宫格外观。
     pub fn draw_sdf_glow_nine_slice(
         &mut self,
         rect: Rect,
@@ -1541,8 +1576,8 @@ impl<'a> Renderer<'a> {
         );
     }
 
-    /// Draws two analytic discs as one smooth-min SDF field. The quad is only a
-    /// conservative bounds; the fragment shader evaluates the union in local pixels.
+    /// 将两个解析圆盘绘制为平滑最小值合并的 SDF 场。
+    /// 四边形仅给出保守包围范围，片元着色器在局部像素空间计算并集。
     pub fn draw_sdf_fusion(
         &mut self,
         source: Vec2,
@@ -1571,8 +1606,8 @@ impl<'a> Renderer<'a> {
         let target_radius = target_radius.max(0.0);
         let softness = softness.clamp(0.1, 48.0);
         let glow_extent = (source_radius.min(target_radius) * 0.42).clamp(1.5, 4.5);
-        // Smooth union can expand each disc by up to k/4.
-        // Leave room for the bright rim and the colored outer glow as well.
+        // 平滑并集最多使每个圆盘向外扩展 k/4；
+        // 还需为高亮边缘和有色外发光留出空间。
         let feather = 2.0 + softness * 0.25 + glow_extent;
         let min = Vec2::new(
             (source.x - source_radius).min(target.x - target_radius) - feather,
@@ -1781,8 +1816,8 @@ mod tests {
             self.bounds
         }
         fn render(&self, renderer: &mut Renderer) {
-            // Menu and Tab also measure from inside paint. This equivalent probe records
-            // the selected context and then paints through the same Renderer instance.
+            // Menu 与 Tab 也在绘制中测量；等价探针记录选中的上下文，
+            // 随后仍通过同一个 Renderer 实例绘制。
             let stamp = crate::widgets::widget::text_measure::font_measurement_stamp();
             let size = crate::widgets::widget::estimate_text_size("iiiiWW", 19.0);
             self.observations.borrow_mut().push((stamp, size));
@@ -2344,7 +2379,7 @@ mod tests {
         assert!(mesh.vertices.iter().all(|vertex| vertex.mode < -3.5));
         assert_eq!(mesh.vertices[0].data, [36.0, 0.0, 7.0, 8.0]);
         assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
-        // k/4 can bulge outside the original circle bounds; keep the union unclipped.
+        // k/4 可能超出原圆边界，需保持并集不被裁切。
         assert!(mesh.vertices[0].pos.x <= 20. - 7. - 14. / 4.);
         assert!(mesh.vertices[2].pos.x >= 56. + 8. + 14. / 4.);
     }
@@ -2381,7 +2416,7 @@ mod tests {
             assert_eq!(capture.clip_rect(), None);
             assert!(capture.is_rect_visible(outside));
             capture.draw_rect(outside, Some(Color32::white()), None);
-            // Even an unbalanced local clip cannot alter the parent's stack.
+            // 局部裁剪即使入栈出栈不平衡，也不能改变父级裁剪栈。
             capture.push_clip(outside);
         });
         assert_eq!(renderer.clip_rect(), Some(viewport));
@@ -2596,8 +2631,8 @@ mod uv_streaming_atomic_tests {
                 None,
             );
             renderer.draw_text_layout(&good, Color32::white()).unwrap();
-            // Read the real unfinalized builder using its existing consuming API,
-            // then seed it back. This bypasses into_mesh's error-latch clearing.
+            // 通过现有的消费式 API 读出尚未结束的真实构建器，再将其恢复。
+            // 借此绕过 into_mesh 对错误锁存状态的清理。
             let before = std::mem::take(&mut renderer.builder).finish();
             assert!(!before.vertices.is_empty());
             assert_eq!(before.glyphs.len(), 2);
@@ -2610,8 +2645,8 @@ mod uv_streaming_atomic_tests {
             let mut bad = good.clone();
             let expected_error = match failure {
                 0 => {
-                    // Header remains the target atlas; the leading glyph is valid.
-                    // Only the last source comes from an unrelated real font source.
+                    // 头部仍指向目标图集，开头字形有效；
+                    // 只有末尾来源取自另一份真实字体源。
                     *bad.glyphs.last_mut().unwrap() = foreign.glyphs[0].clone();
                     Some(FontLoadError::Invalid(
                         "retained glyph font source identity changed",
@@ -2643,7 +2678,7 @@ mod uv_streaming_atomic_tests {
             );
             assert_eq!(format!("{:?}", renderer.builder.checkpoint()), checkpoint);
             assert_eq!(renderer.font.take_error(), expected_error);
-            let after = renderer.builder.finish(); // Deliberately do not call into_mesh.
+            let after = renderer.builder.finish(); // 有意不调用 into_mesh。
             assert_eq!(after.vertices, before.vertices);
             assert_eq!(after.indices, before.indices);
             assert_eq!(after.glyphs, before.glyphs);

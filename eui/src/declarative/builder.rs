@@ -54,9 +54,7 @@ mod layout_slots;
 mod slot_style_bindings;
 use slot_style_bindings::{PreparedThemeStyles, SlotStyleBinding};
 
-/// A preflighted theme change for one mounted declarative document. Preparing
-/// every mounted output before changing the scene keeps a bad token from
-/// leaving only part of the Workbench on the new theme.
+/// 单个已挂载文档的主题准备结果；先准备全部文档，避免非法令牌造成工作台部分换肤。
 pub struct PreparedOutputTheme(PreparedThemeStyles);
 mod layout_validation;
 mod registry;
@@ -68,7 +66,7 @@ pub use layout_validation::{
 };
 use registry::*;
 
-/// One XML literal-text decision shared by real construction and pure validation.
+/// 真实构建与纯校验共用的 XML 字面文本处理规则。
 fn override_widget_attribute(
     style: &mut ResolvedStyle,
     tag: &str,
@@ -91,6 +89,7 @@ pub use registry::{
     WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
 };
 
+/// 绑定目标字段的类型，约束模型值如何投影到控件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingProperty {
     Text,
@@ -100,6 +99,7 @@ pub enum BindingProperty {
     IconRef,
 }
 
+/// 声明式 ViewModel 与控件之间传递的通用值，不携带项目写入权限。
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiValue {
     Text(String),
@@ -109,6 +109,7 @@ pub enum UiValue {
 }
 
 impl UiValue {
+    /// 将模型值转为展示文字；Range 的结果仅作展示，不是范围绑定的序列化协议。
     pub fn display_text(&self) -> String {
         match self {
             Self::Text(value) => value.clone(),
@@ -119,6 +120,7 @@ impl UiValue {
         }
     }
 
+    /// 接受 Number 或可解析的 Text；布尔与范围值返回 None，不做隐式数值投影。
     pub fn as_number(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
@@ -127,6 +129,7 @@ impl UiValue {
         }
     }
 
+    /// 读取 Bool、布尔文本或非零 Number；无法转换的值返回 None。
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(value) => Some(*value),
@@ -137,6 +140,7 @@ impl UiValue {
     }
 }
 
+/// 单个 Widget 字段与 ViewModel 路径的对应关系。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiBinding {
     pub widget: WidgetId,
@@ -144,25 +148,30 @@ pub struct UiBinding {
     pub property: BindingProperty,
 }
 
+/// 把控件身份映射为应用命令名称；只查映射，不执行命令。
 #[derive(Clone, Debug, Default)]
 pub struct CommandMap {
     commands: HashMap<WidgetId, String>,
 }
 
 impl CommandMap {
+    /// 按运行 WidgetId 查应用命令名称；此映射不执行命令或授权作品写入。
     pub fn command_for(&self, widget: WidgetId) -> Option<&str> {
         self.commands.get(&widget).map(String::as_str)
     }
 
+    /// 返回已登记命令映射的数量。
     pub fn len(&self) -> usize {
         self.commands.len()
     }
 
+    /// 判断是否未登记任何控件命令。
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
     }
 }
 
+/// 保留单控件的作者样式来源、适配器与成功应用后的状态。
 struct ThemeStyleBinding {
     sources: BTreeMap<String, StyleSource>,
     adapter: Option<WidgetStyleAdapter>,
@@ -170,6 +179,7 @@ struct ThemeStyleBinding {
     state: Option<Box<dyn std::any::Any>>,
 }
 
+/// 缓存最近模型值及其校验错误，避免同值重复校验。
 struct BindingValidation {
     value: UiValue,
     error: Option<String>,
@@ -192,8 +202,7 @@ pub struct BuildOutput {
 }
 
 impl BuildOutput {
-    /// Apply the same strict factory/style/binding diagnostic policy to an
-    /// already built candidate, without constructing another Widget tree.
+    /// 对已构建候选应用相同的工厂、样式与绑定诊断规则，不重复创建 Widget 树。
     pub fn validate_diagnostics(&self, root_tag: &str) -> Result<(), DeclarativeError> {
         let style = self.style_diagnostics();
         let bindings = self.binding_diagnostics();
@@ -208,6 +217,8 @@ impl BuildOutput {
         Ok(())
     }
 
+    /// 只读准备控件与父 Slot 的主题补丁；失败不应用任何补丁，但可能记录 Slot 诊断。
+    /// 准备结果须在同一 Scene、相同控件身份与拓扑下同步应用。
     pub fn prepare_theme_update(
         &self,
         scene: &UiScene,
@@ -217,13 +228,14 @@ impl BuildOutput {
             .map(PreparedOutputTheme)
     }
 
+    /// 消费已准备的补丁，原地更新样式及适配状态；不替换控件或重建内容。
+    /// 调用方负责在准备和应用之间保持 Scene 身份与拓扑一致，并统一切换场景主题。
     pub fn apply_theme_update(&mut self, scene: &mut UiScene, prepared: PreparedOutputTheme) {
         self.apply_theme_styles(scene, prepared.0);
     }
 
-    /// Update one style source through its registered adapter, preserving widget identity,
-    /// declarative ownership, input state, and subsequent theme rebinding.
-    /// The caller owns author identity/version checks; unsupported fields fail before mutation.
+    /// 通过已注册适配器更新单个样式来源，保留控件身份、声明式所有权、输入状态和主题重绑定。
+    /// 作者身份与版本由调用方校验；不支持的字段在修改前拒绝。
     pub fn update_style_field(
         &mut self,
         scene: &mut UiScene,
@@ -278,15 +290,13 @@ impl BuildOutput {
         binding.state = state;
         Ok(())
     }
-    /// Authored built-in CSS fields with no implementation. They are never
-    /// retained as dynamic bindings or silently treated as theme constants.
+    /// 已写入但内置控件尚未实现的 CSS 字段诊断；不把它们登记为动态绑定或主题常量。
     pub fn style_diagnostics(&self) -> &[String] {
         &self.style_diagnostics
     }
 
-    /// Current invalid model values, bounded to one diagnostic per bound widget.
-    /// Repeating a value does not revalidate it; a valid value clears its error.
-    /// An absent model path leaves both the widget and its diagnostic unchanged.
+    /// 无效模型值的诊断，每个绑定控件最多一条；同值不重复校验，有效值清除错误。
+    /// 模型路径缺失时，控件与诊断均保持原状态。
     pub fn binding_diagnostics(&self) -> BTreeMap<WidgetId, String> {
         self.binding_validation
             .borrow()
@@ -297,8 +307,7 @@ impl BuildOutput {
             .collect()
     }
 
-    /// Actual child attached to a parent Slot. Author/source and widget style IDs
-    /// remain inner identities when a build transform adds an outer wrapper.
+    /// 实际挂入父 Slot 的子节点身份；构建变换增加包装器时，作者来源与样式仍指向内部原控件。
     pub fn attachment_widget(&self, source_widget: WidgetId) -> WidgetId {
         self.attachment_widgets
             .get(&source_widget)
@@ -306,6 +315,7 @@ impl BuildOutput {
             .unwrap_or(source_widget)
     }
 
+    /// 查询控件字段或其实际挂载边上的 Slot 来源；未声明时返回 Inherited。
     pub fn style_source(&self, widget: WidgetId, field: &str) -> StyleSource {
         self.style_bindings
             .get(&widget)
@@ -319,6 +329,8 @@ impl BuildOutput {
             .unwrap_or_default()
     }
 
+    /// 解析新主题下的字段来源并只读准备控件、Slot 补丁；已移除目标跳过。
+    /// 任何准备错误阻止返回整组补丁，Slot 错误仍保留在诊断表中。
     pub(crate) fn prepare_theme_styles(
         &self,
         scene: &UiScene,
@@ -356,6 +368,7 @@ impl BuildOutput {
         })
     }
 
+    /// 向仍存在的控件依次应用补丁并保存适配状态，再应用父 Slot 补丁；不重新运行工厂。
     pub(crate) fn apply_theme_styles(
         &mut self,
         scene: &mut UiScene,
@@ -372,12 +385,15 @@ impl BuildOutput {
         self.apply_slot_styles(scene, prepared.slots);
     }
 
+    /// 移交根 Widget 的唯一所有权，保留身份与绑定索引供挂载后使用。
+    ///
+    /// # Panics
+    /// 同一构建结果重复取根时 panic。
     pub fn take_root(&mut self) -> WidgetRef {
         self.root.take().expect("declarative root already taken")
     }
 
-    /// Configure a newly built template before its root is mounted. Once the
-    /// root has been moved into a UiScene, callers update it through that scene.
+    /// 仅在根节点挂载前配置新模板；根已交给 UiScene 后，通过 Scene 更新。
     pub fn with_unmounted_root_mut<T>(
         &mut self,
         update: impl FnOnce(&mut dyn Widget) -> T,
@@ -385,32 +401,36 @@ impl BuildOutput {
         self.root.as_deref_mut().map(update)
     }
 
+    /// 按 XML id 查询运行 WidgetId；缺少该名称返回 None，不按源 key 或层级猜测。
     pub fn id(&self, name: &str) -> Option<WidgetId> {
         self.ids.get(name).copied()
     }
 
-    /// Finds a built widget without depending on its author name or XML id.
-    /// Structural elements consumed by a factory without building a widget have
-    /// no entry. The index remains available after `take_root`.
+    /// 按源元素身份查询已构建控件，不依赖作者名称或 XML id。
+    /// 仅被工厂消费而未实例化的结构元素没有条目；`take_root` 后仍可查询索引。
     pub fn source_widget(&self, key: SourceElementKey) -> Option<WidgetId> {
         self.source_widgets.get(&key).copied()
     }
 
-    /// Includes generated fallback keys for elements built without an explicit key.
+    /// 包含缺少显式 key 的元素在构建时生成的后备身份。
     pub fn source_widgets(&self) -> &HashMap<SourceElementKey, WidgetId> {
         &self.source_widgets
     }
 
+    /// 返回构建时登记的字段与模型路径映射，不执行模型同步。
     pub fn bindings(&self) -> &[UiBinding] {
         &self.bindings
     }
 
+    /// 读取控件到应用命令名称的映射，不执行应用命令。
     pub fn commands(&self) -> &CommandMap {
         &self.commands
     }
 
     /// 将 ViewModel 当前值写回支持绑定的控件。
     ///
+    /// 逐绑定独立校验和投影；缺失路径、已移除目标或无效值跳过，不回滚其他成功字段。
+    /// setter 保持程序赋值语义，不生成用户提交或作品命令。
     /// 返回值表示是否有控件内容或外观因此发生变化。
     pub fn apply_bindings(&self, scene: &mut UiScene, values: &BTreeMap<String, UiValue>) -> bool {
         let mut changed = false;
@@ -512,13 +532,9 @@ type WidgetTransform<'a> =
     dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError> + 'a;
 
 impl UiDocument {
-    /// Validate an author candidate with the same structure, source-key budgets,
-    /// factory, style and binding checks as a normal build, without loading or
-    /// rasterizing runtime fonts. Measurement uses a private scoped empty atlas;
-    /// its derived geometry is discarded and never becomes an author fact.
-    ///
-    /// Unlike `build`, this cannot return a geometry-less tree for runtime use.
-    /// Runtime `build` and its real font context are deliberately unchanged.
+    /// 复用正常构建的结构、源 key 预算、工厂、样式与绑定校验，不加载或栅格化运行字体。
+    /// 测量使用私有作用域内的空字体服务，派生几何会丢弃，不成为作者事实。
+    /// 此入口不返回供运行使用的控件树；正常 `build` 继续使用真实字体上下文。
     pub fn validate_authoring(
         &self,
         styles: &StyleSheet,
@@ -539,6 +555,7 @@ impl UiDocument {
         self.build_with_theme(styles, factories, &Theme::default())
     }
 
+    /// 使用指定主题解析 CSS 令牌并构建完整候选树及索引；错误不交付部分 BuildOutput。
     pub fn build_with_theme(
         &self,
         styles: &StyleSheet,
@@ -548,12 +565,9 @@ impl UiDocument {
         self.build_with_theme_transform(styles, factories, theme, None)
     }
 
-    /// Transform a styled source widget before it is attached to its parent.
-    /// Source IDs, binding adapters and style targets continue to refer to the
-    /// original inner widget. Incoming parent Slot metadata uses the returned
-    /// widget. A wrapper must retain the original widget identity exactly once.
-    /// The source IR and CSS selector context are unchanged. Factory-generated
-    /// elements also pass through this hook; callers can filter their source keys.
+    /// 在已应用样式的源控件挂入父节点前执行变换。
+    /// 源 ID、绑定和样式仍指向内部原控件，父 Slot 绑定返回的外层控件；包装器必须只保留一份原身份。
+    /// 源 IR 与 CSS 选择器上下文不变；工厂生成的元素也经过此入口，可按源 key 筛选。
     pub fn build_with_theme_and_widget_transform(
         &self,
         styles: &StyleSheet,
@@ -564,6 +578,8 @@ impl UiDocument {
         self.build_with_theme_transform(styles, factories, theme, Some(transform))
     }
 
+    /// 创建本次独立构建上下文，预留源身份并拒绝根节点 Slot；仅完整成功后移交树与索引。
+    /// 自定义工厂与变换回调自身的外部副作用不由此函数回滚。
     fn build_with_theme_transform<'a>(
         &self,
         styles: &'a StyleSheet,
@@ -614,6 +630,7 @@ impl UiDocument {
     }
 }
 
+/// 一次文档构建的工作上下文，统一登记身份、绑定、样式与命令。
 struct Builder<'a> {
     transform: Option<&'a mut WidgetTransform<'a>>,
     styles: &'a StyleSheet,
@@ -632,15 +649,15 @@ struct Builder<'a> {
 }
 
 impl WidgetBuildContext for Builder<'_> {
+    /// 为自定义组合工厂的子树补齐源身份，再进入与普通文档相同的构建及索引路径。
     fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
-        // Composite factories may clone source elements or synthesize new
-        // subtrees. Preserve explicit keys and assign missing ones before any
-        // nested factory is called.
+        // 组合工厂可以克隆源元素或生成子树；调用嵌套工厂前先保留显式 key 并补齐缺失身份。
         let element = self.source_keys.prepare(element)?;
         self.build_element(&element)
     }
 }
 
+/// 构建期间的源身份保留与控件登记，检测重复并补齐缺省 key。
 #[derive(Default)]
 struct SourceKeys {
     reserved: HashSet<SourceElementKey>,
@@ -648,6 +665,7 @@ struct SourceKeys {
 }
 
 impl SourceKeys {
+    /// 从尚未预留的 key 空间分配后备身份；耗尽时返回错误，不复用已预留身份。
     fn allocate(&mut self) -> Result<SourceElementKey, DeclarativeError> {
         loop {
             let key = SourceElementKey::new(self.next);
@@ -664,6 +682,8 @@ impl SourceKeys {
         }
     }
 
+    /// 先按节点／深度预算检查重复源 key，再仅在缺少身份时克隆并补齐源树。
+    /// 不修改传入作者 IR；结构包装元素即使不实例化 Widget 也预留身份。
     fn prepare<'a>(
         &mut self,
         root: &'a UiElement,
@@ -701,9 +721,7 @@ impl SourceKeys {
                     .map(|child| (child, depth + 1)),
             );
         }
-        // Reserve even structural elements which a factory does not instantiate.
-        // Clones of an existing source tree can legitimately repeat reserved
-        // keys; registering two different widgets for one key is checked below.
+        // 未实例化的结构元素也预留 key。克隆源树可重复预留同一 key；两个不同控件复用 key 则在下方拒绝。
         self.reserved.extend(seen);
         if !has_missing {
             return Ok(std::borrow::Cow::Borrowed(root));
@@ -721,7 +739,7 @@ impl SourceKeys {
 }
 
 impl Builder<'_> {
-    /// Resolve parent-owned fields before the child factory consumes its own fields.
+    /// 先解析父节点拥有的 Slot 字段，再让子工厂消费自己的属性。
     fn resolve_layout_attributes(
         &self,
         element: &UiElement,
@@ -737,6 +755,8 @@ impl Builder<'_> {
         Ok(resolved)
     }
 
+    /// 按 CSS、XML 覆盖、工厂、样式适配、元数据与变换的顺序构建单个源控件。
+    /// 绑定仍指向原控件；变换结果必须恰好保留一次原身份，外层只承接父 Slot。
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
         let source_key = match element.source_key {
             Some(key) => key,
@@ -813,8 +833,7 @@ impl Builder<'_> {
                     "{} style field '{}' has no dynamic style adapter",
                     element.tag, field
                 );
-                // Shared CSS classes may include fields belonging to another
-                // built-in tag. Report them without inventing a style contract.
+                // 共享 CSS 类可能包含仅适用于其他内置标签的字段；报告诊断，不虚构样式合同。
                 if registration.descriptor.builtin && !supported {
                     self.style_diagnostics.push(message);
                     binding_sources.remove(field);
@@ -880,6 +899,8 @@ impl Builder<'_> {
         }
     }
 
+    /// 为已构建控件登记 XML id、受支持绑定与应用命令；拒绝重复名称和无合同绑定。
+    /// 失败时整个候选构建退出，不能继续使用当前 Builder 的部分索引。
     fn register_metadata(
         &mut self,
         element: &UiElement,
@@ -950,6 +971,7 @@ impl Builder<'_> {
     }
 }
 
+/// 在调用工厂前校验描述合同中的子节点数量；KeyedMultiple 的数据行由父工厂继续校验。
 fn validate_child_count(
     element: &UiElement,
     policy: WidgetChildPolicy,
@@ -1208,8 +1230,7 @@ fn apply_button_style(
     if let Some(value) = number(element, style, "border-width")? {
         target.border_width = value;
     }
-    // Only authored normal visuals cascade into unspecified interaction states.
-    // A size-only declaration retains the theme's distinct state colors.
+    // 只有显式声明的普通态视觉才级联到未声明交互态；仅设置尺寸时仍保留主题各状态颜色。
     let normal_visual = has_any_property(element, style, &["background", "color", "border-color"]);
     if normal_visual && property(element, style, "hover-background").is_none() {
         target.hover = ButtonVisual { ..target.normal };
@@ -1314,6 +1335,7 @@ fn element_text(element: &UiElement) -> String {
         .unwrap_or_else(|| element.text.clone())
 }
 
+/// 拒绝将 bind 写在父工厂消费的数据条目上，避免登记不存在的独立 Widget。
 fn reject_item_binding(element: &UiElement) -> Result<(), DeclarativeError> {
     if element.attribute("bind").is_some() || element.attribute("bind-property").is_some() {
         return Err(build_error(
@@ -1373,7 +1395,7 @@ fn number(
         .transpose()
 }
 
-// Numeric author values must not pass through layout's f32 parser.
+// 作者数值不经过布局的 f32 解析器，避免丢失数值精度。
 fn number_f64(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1637,6 +1659,7 @@ fn bool_attribute(element: &UiElement, name: &str) -> Result<Option<bool>, Decla
         .transpose()
 }
 
+/// 解析有限 f32 数值；非法或非有限输入返回带元素与字段信息的构建错误。
 fn parse_number(value: &str, element: &UiElement, name: &str) -> Result<f32, DeclarativeError> {
     let parsed = value
         .trim()
@@ -1754,6 +1777,7 @@ fn parse_ordered_pair(
     }
 }
 
+/// 解析支持的颜色字面值或 none；失败带回字段上下文，不把未知文本当默认颜色。
 fn parse_color(
     value: &str,
     element: &UiElement,

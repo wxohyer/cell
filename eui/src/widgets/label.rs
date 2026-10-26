@@ -28,12 +28,14 @@ pub struct Label {
 }
 
 impl Label {
+    /// 按默认主题创建静态文本标签。
     pub fn new(text: impl Into<String>) -> Self {
         let mut label = Self::with_style(text, LabelStyle::default());
         label.theme_managed = true;
         label
     }
 
+    /// 按显式字体与框架样式创建标签，不自动跟随主题。
     pub fn with_style(text: impl Into<String>, style: LabelStyle) -> Self {
         let mut label = Self {
             id: Uuid::new_v4(),
@@ -52,10 +54,12 @@ impl Label {
         label
     }
 
+    /// 返回当前文本内容。
     pub fn text(&self) -> &str {
         &self.text
     }
 
+    /// 按当前数字格式处理新文字，变化时更新文本起点并请求布局。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let new_text = self.format_text(text.into());
         if self.text != new_text {
@@ -66,8 +70,8 @@ impl Label {
         }
     }
 
-    /// Sets the numeric display format. Decimal patterns (`0.00`, `#.##`,
-    /// `%.2f`, `{:.2}`) are supported. Non-numeric label text is unchanged.
+    /// 设置数字显示格式，支持十进制模式（`0.00`、`#.##`、`%.2f`、`{:.2}`）；
+    /// 非数字标签文本保持原样。
     pub fn set_format(&mut self, format: impl Into<String>) {
         let format = format.into();
         let format = format.trim();
@@ -79,10 +83,12 @@ impl Label {
         self.layout_dirty = true;
     }
 
+    /// 返回当前格式配置。
     pub fn format(&self) -> Option<&str> {
         self.format.as_deref()
     }
 
+    /// 按当前数字格式将数值转换为显示文字，必要时请求布局。
     pub fn set_numeric_value(&mut self, value: f64) {
         self.set_text(self.format_number(value));
     }
@@ -109,10 +115,12 @@ impl Label {
         format!("{value:.decimals$}")
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &LabelStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut LabelStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -354,6 +362,7 @@ impl Default for LabelStyle {
 }
 
 impl LabelStyle {
+    /// 从主题解析标签的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             text_color: theme.palette.text,
@@ -381,6 +390,7 @@ impl Label {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: LabelStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -389,6 +399,7 @@ impl Label {
 }
 
 impl LabelStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.padding == other.padding
@@ -403,6 +414,7 @@ impl LabelStyle {
 }
 
 impl Label {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

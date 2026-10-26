@@ -62,7 +62,7 @@ pub struct TextGlyph {
 /// 一整段文本的布局结果，用于一次性提交到 MeshBuilder
 #[derive(Clone, Debug)]
 pub struct TextLayout {
-    /// Origin-independent line and grapheme geometry shared by editing consumers.
+    /// 不依赖原点的行与字素几何，供文本编辑消费者共享。
     pub geometry: std::sync::Arc<TextGeometry>,
     pub origin: Vec2,
     pub bounds: Rect,
@@ -72,14 +72,14 @@ pub struct TextLayout {
 }
 
 impl TextLayout {
-    /// A failed compatibility layout must never be submitted as valid empty text geometry.
+    /// 兼容布局失败后，不得作为合法的空文本几何提交。
     pub fn error(&self) -> Option<FontLoadError> {
         self.error
     }
 }
 
-/// A synchronous view created only after the whole retained layout is qualified.
-/// Rebuild storage is the original completed UV Vec; no sampling view escapes its call.
+/// 仅在整个保留布局通过资格校验后创建的同步采样视图。
+/// 重建存储直接复用已完成的 UV Vec；采样视图不逃出当前调用。
 pub(crate) enum LayoutPixelUvView<'a> {
     SameEpoch {
         glyphs: &'a [TextGlyph],
@@ -120,13 +120,14 @@ impl LayoutPixelUvView<'_> {
                     )
                 })
                 .collect(),
-            // The compatibility collector takes the already completed rebuild
-            // allocation instead of copying it into a second temporary Vec.
+            // 兼容收集器直接取走已完成的重建分配，
+            // 不复制到第二个临时 Vec。
             Self::Rebuilt { uvs, .. } => std::mem::take(uvs),
         }
     }
 }
 
+/// 字形图集的尺寸、字节与字形数量上限；准入在扩容或写像素前执行。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FontAtlasLimits {
     pub max_dimension: u32,
@@ -143,10 +144,11 @@ impl Default for FontAtlasLimits {
     }
 }
 
+/// 逻辑文本布局的换行宽度与行高参数，不指定像素图集生命周期。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLayoutOptions {
     pub max_width: Option<f32>,
-    /// Unitless multiplier applied to the font size.
+    /// 应用于字号的无量纲行高倍率。
     pub line_height: f32,
 }
 
@@ -177,7 +179,7 @@ struct GlyphInfo {
     size: Vec2,
 }
 
-/// Private statically dispatched construction of one output per projected sample.
+/// 通过静态分发为每个投影采样构造一个输出的私有接口。
 trait ProjectedUvProducer {
     type Output;
     fn produce(
@@ -187,7 +189,7 @@ trait ProjectedUvProducer {
         uv_max: Vec2,
     ) -> Self::Output;
 }
-/// Stack-only, statically selected construction of the two existing outputs.
+/// 在栈上静态选择现有两种输出的构造方式。
 trait MeasuredPaintOutput {
     type Value;
     const NEEDS_KEY: bool;
@@ -198,6 +200,7 @@ trait MeasuredPaintOutput {
         info: &GlyphInfo,
     ) -> Self::Value;
 }
+/// 构造公开 TextGlyph 的静态输出策略，保留来源 key 并应用调用原点。
 struct TextGlyphPaintOutput {
     origin: Vec2,
 }
@@ -230,6 +233,7 @@ impl MeasuredPaintOutput for TextGlyphPaintOutput {
         }
     }
 }
+/// 直接构造绘制四边形的静态输出策略，不复制字形 key，只输出矩形和像素采样。
 struct PixelQuadPaintOutput {
     origin: Vec2,
     size: Vec2,
@@ -251,6 +255,7 @@ impl MeasuredPaintOutput for PixelQuadPaintOutput {
         )
     }
 }
+/// 同步借用测量结果与输出策略，把已验证投影样本转换为消费者输出。
 struct ProjectedPaintProducer<'a, O, const EMPTY_COORDINATES: bool> {
     measured: &'a MeasuredText,
     output: &'a mut O,
@@ -277,12 +282,14 @@ impl<O: MeasuredPaintOutput, const EMPTY_COORDINATES: bool> ProjectedUvProducer
     }
 }
 
+/// 待准入位图的尺寸，不拥有位图像素。
 #[derive(Clone, Copy, Default)]
 struct GlyphBitmapMetrics {
     width: usize,
     height: usize,
 }
 
+/// 一次 shelf 分配的候选位置及目标图集尺寸；提交前用于完整检查容量。
 #[derive(Clone, Copy)]
 struct GlyphPlacement {
     x: u32,
@@ -294,6 +301,7 @@ struct GlyphPlacement {
     target_height: u32,
 }
 
+/// 逻辑布局缓存 key，保存文本、精确浮点位表示与管理器本地字体链。
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct TextLayoutKey {
     text: String,
@@ -303,8 +311,8 @@ struct TextLayoutKey {
     chain: Box<[FontId]>,
 }
 
-/// Accessible vector capacity and hash entry lower bounds, not process footprint.
-/// HashMap capacity is its usable entry capacity, not an observable bucket count.
+/// 可访问的向量容量与哈希条目下界，不是进程占用。
+/// HashMap capacity 表示可用条目容量，并非可观察的桶数量。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FontAtlasMemoryStats {
     pub pixel_bytes: usize,
@@ -313,18 +321,18 @@ pub struct FontAtlasMemoryStats {
     pub glyph_entry_capacity: usize,
     pub glyph_entry_storage_lower_bound_bytes: usize,
     pub glyph_key_coordinate_capacity_bytes: usize,
-    /// Per-key coordinate payload plus shared Arc/value block, including the
-    /// preceding capacity bytes. Conservative references, not unique physical heap.
+    /// 每个 key 的坐标载荷加共享 Arc/值块，包含前述容量字节。
+    /// 按引用保守计数，不代表去重后的物理堆。
     pub glyph_key_coordinate_owner_conservative_bytes: usize,
     pub opaque_glyph_bookkeeping_bytes: Option<usize>,
     pub raster_journal_peak_bytes: usize,
     pub live_raster_journal_bytes: usize,
 }
 
-/// UI 框架全局共享的字体图集类型
+/// 同一 UI 资源域内共享的字体图集句柄，不代表进程全局唯一图集。
 pub type SharedFontAtlas = Rc<RefCell<FontAtlas>>;
 
-/// Recoverable error returned when application-provided font bytes are invalid.
+/// 应用提供的字体字节非法时返回的可恢复错误。
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum FontLoadError {
     #[error("invalid TrueType/OpenType font: {0}")]
@@ -341,7 +349,10 @@ pub enum FontLoadError {
     Allocation,
 }
 
-/// 字体图集：负责字形栅格化、贴图管理以及文本布局
+/// 字形像素与采样版本的拥有者，负责有界栅格准入、图集分配和纹理脏区域。
+///
+/// 逻辑布局经共享测量服务完成，既不准备像素也不建立第二份字体目录。
+/// 图集扩容保留旧像素位置并重定位 UV；重置切换内容代次，旧布局须重新准备。
 pub struct FontAtlas {
     manager: FontManager,
     metrics_revision: u64,
@@ -362,14 +373,17 @@ pub struct FontAtlas {
     _projection_owner: measurement::PaintProjectionOwner,
 }
 
+/// 批处理中尚未写入的字形 key 及预期位图尺寸。
 struct PendingGlyph {
     key: GlyphKey,
     expected: Option<(usize, usize)>,
 }
+/// 同一后端字体租约及其批请求 token；租约跨该组回调存活。
 struct GlyphRasterGroup {
     face: std::sync::Arc<BackendFace>,
     tokens: Vec<usize>,
 }
+/// 图集分配游标和回滚日志起点，不复制已有像素。
 #[derive(Clone, Copy)]
 struct AtlasGlyphCheckpoint {
     cursor_x: u32,
@@ -377,10 +391,12 @@ struct AtlasGlyphCheckpoint {
     row_height: u32,
     journal_start: usize,
 }
+/// 本轮临时字形的 token 与放置矩形，用于失败时撤回新 key 和清零像素。
 struct GlyphJournalEntry {
     token: usize,
     placement: GlyphPlacement,
 }
+/// 独占借用图集的批写入目标；通过日志提交或回滚本轮字形，不回退旧纹理版本。
 struct AtlasRasterTarget<'a> {
     atlas: &'a mut FontAtlas,
     pending: &'a [PendingGlyph],
@@ -523,8 +539,8 @@ impl RasterBatchTarget for AtlasRasterTarget<'_> {
         bitmap: RasterGlyph,
     ) -> Result<(), Self::Error> {
         let key = self.item(request)?.key.clone();
-        // Reserve happened at begin. Record the current placement before commit,
-        // including the current key if a fallible growth/commit partially fails.
+        // begin 已预留容量；提交前先记录当前位置，
+        // 包括扩容/提交部分失败时的当前 key。
         self.journal.push(GlyphJournalEntry {
             token: request.token,
             placement: admission,
@@ -574,7 +590,7 @@ impl FontAtlas {
         self.manager.register_font(family, bytes)
     }
 
-    /// Builds an atlas around an application-configured font manager.
+    /// 围绕应用配置的字体管理器构建图集。
     pub fn with_manager(manager: FontManager) -> Self {
         let width = INITIAL_ATLAS_SIZE;
         let height = INITIAL_ATLAS_SIZE;
@@ -606,12 +622,13 @@ impl FontAtlas {
         }
     }
 
+    /// 读取后续图集准入使用的当前资源上限。
     pub fn limits(&self) -> FontAtlasLimits {
         self.limits
     }
 
-    /// Tighten host/device limits without discarding existing live sampling coordinates.
-    /// A failed request leaves both limits and atlas content unchanged.
+    /// 调整宿主/设备限制，不丢弃现有活动采样坐标。
+    /// 请求失败时限制和图集内容均保持不变。
     pub fn set_limits(&mut self, limits: FontAtlasLimits) -> Result<(), FontLoadError> {
         if limits.max_dimension == 0
             || limits.max_dimension > 8192
@@ -637,22 +654,25 @@ impl FontAtlas {
         Ok(())
     }
 
-    /// Diagnostic latch for the host's all-or-nothing frame failure path.
-    /// Taking it does not make a failed TextLayout valid.
+    /// 供宿主整帧失败路径读取的诊断锁存。
+    /// 取走错误不会使失败的 TextLayout 变为有效。
     pub fn take_error(&mut self) -> Option<FontLoadError> {
         self.measurement.take_error()
     }
+    /// 读取共享准备错误锁存，不清除错误。
     pub fn last_error(&self) -> Option<FontLoadError> {
         self.measurement.last_error()
     }
+    /// 读取该图集累计完成的字形栅格化次数。
     pub fn glyph_rasterizations(&self) -> u64 {
         self.glyph_rasterizations
     }
+    /// 锁存当前候选的字体错误，供后续绘制和宿主整帧失败路径读取。
     pub(crate) fn record_error(&self, error: FontLoadError) {
         self.measurement.record_error(error);
     }
 
-    /// Explicit idle/retirement action. Previously retained layouts rebuild under a new epoch.
+    /// 显式空闲/退役操作；此前保留的布局会在新 epoch 下重建。
     pub fn trim_glyph_cache(&mut self) {
         self.clear_glyph_cache();
         self.glyphs = HashMap::new();
@@ -669,33 +689,18 @@ impl FontAtlas {
         self.atlas.shrink_to_fit();
     }
 
+    /// 只读访问本图集的字体目录和匹配服务。
     pub fn font_manager(&self) -> &FontManager {
         &self.manager
     }
 
+    /// 取得管理器可变借用前，推进度量修订、清空字形缓存并使共享逻辑目录失效。
+    /// 应用注册或切换字体后，下一次测量将同步新目录。
     pub fn font_manager_mut(&mut self) -> &mut FontManager {
         self.metrics_revision = self.metrics_revision.wrapping_add(1);
         self.clear_glyph_cache();
         self.measurement.invalidate_catalog(self.metrics_revision);
         &mut self.manager
-    }
-
-    pub(crate) fn formula_metrics_stamp(&self) -> (uuid::Uuid, u64, u32) {
-        (
-            self.texture_version().identity,
-            self.metrics_revision,
-            self.scale_factor.to_bits(),
-        )
-    }
-
-    pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
-        match self.manager.try_formula_text_supported(text, request) {
-            Ok(supported) => supported,
-            Err(error) => {
-                self.record_error(error);
-                false
-            }
-        }
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
@@ -709,6 +714,7 @@ impl FontAtlas {
         self.layout_text_with_request(text, font_size, origin, max_width, &FontRequest::default())
     }
 
+    /// 按主题字体角色布局并准备字形像素，返回带采样来源的可绘制布局。
     pub fn layout_text_with_role(
         &mut self,
         text: &str,
@@ -720,6 +726,7 @@ impl FontAtlas {
         self.layout_text_with_request(text, font_size, origin, max_width, &FontRequest::role(role))
     }
 
+    /// 按显式字族优先列表布局并准备字形像素，仍使用管理器的确定性后备链。
     pub fn layout_text_with_families(
         &mut self,
         text: &str,
@@ -759,13 +766,16 @@ impl FontAtlas {
         )
     }
 
+    /// 同步管理器目录后克隆共享逻辑测量服务，供测量时避开图集二次借用。
     pub(crate) fn measurement_service(&mut self) -> LogicalMeasurementService {
         self.measurement.sync_catalog(&self.manager);
         self.measurement.clone()
     }
+    /// 读取逻辑布局资格戳，不受仅像素裁减或扩容影响。
     pub(crate) fn measurement_stamp(&self) -> MeasurementStamp {
         self.measurement.measurement_stamp()
     }
+    /// 通过唯一逻辑服务测量文本，返回共享不可变几何；不准备位图或写图集。
     pub(crate) fn try_measure_text_with_request_and_options(
         &mut self,
         text: &str,
@@ -776,7 +786,7 @@ impl FontAtlas {
         self.measurement_service()
             .try_measure_text_with_request_and_options(text, font_size, options, request)
     }
-    /// Measure styled text without preparing bitmap pixels or mutating the atlas texture.
+    /// 测量带样式文本，不准备位图像素，也不修改图集纹理。
     pub fn try_measure_text_size_with_request_and_options(
         &mut self,
         text: &str,
@@ -787,6 +797,7 @@ impl FontAtlas {
         self.try_measure_text_with_request_and_options(text, font_size, options, request)
             .map(|measured| measured.bounds.size())
     }
+    /// 按字体角色查询逻辑尺寸；兼容入口失败返回零，错误仍由共享服务锁存。
     pub fn measure_text_with_role(
         &mut self,
         text: &str,
@@ -806,6 +817,7 @@ impl FontAtlas {
         .map(|m| m.bounds.size())
         .unwrap_or(Vec2::ZERO)
     }
+    /// 按字族链查询逻辑尺寸；不准备图集像素，失败返回零。
     pub fn measure_text_with_families(
         &mut self,
         text: &str,
@@ -825,19 +837,23 @@ impl FontAtlas {
         .map(|m| m.bounds.size())
         .unwrap_or(Vec2::ZERO)
     }
+    /// 读取逻辑布局缓存命中、未命中与当前条目数。
     pub fn text_layout_cache_stats(&self) -> (u64, u64, usize) {
         self.measurement.cache_stats()
     }
+    /// 读取逻辑布局缓存计费字节与字形数量。
     pub fn text_layout_cache_memory(&self) -> (usize, usize) {
         self.measurement.cache_memory()
     }
-    /// Explicit logical-cache retirement, independent of pixel trim and layout stamp.
+    /// 显式退役逻辑缓存，独立于像素裁减和布局戳。
     pub fn trim_text_layout_cache(&self) {
         self.measurement.trim_cache();
     }
+    /// 读取唯一逻辑 LRU 的条目、预算和可选采样投影驻留统计。
     pub fn logical_measurement_residency(&self) -> LogicalMeasurementResidency {
         self.measurement.residency()
     }
+    /// 读取图集像素、字形条目与回滚日志的可观察容量；不把未知内部开销当零。
     pub fn memory_stats(&self) -> FontAtlasMemoryStats {
         FontAtlasMemoryStats {
             pixel_bytes: self.atlas.len(),
@@ -888,6 +904,7 @@ impl FontAtlas {
         )
     }
 
+    /// 按完整请求和布局参数准备可绘制文本；失败返回携带错误的兼容布局，不可当作有效空文本。
     pub fn layout_text_with_request_and_options(
         &mut self,
         text: &str,
@@ -900,6 +917,7 @@ impl FontAtlas {
         self.layout_text_with_chain(text, font_size, origin, options, &chain)
     }
 
+    /// 先逻辑测量，再整体准备字形采样；失败返回错误并锁存，禁止发布部分文本。
     pub fn try_layout_text_with_request_and_options(
         &mut self,
         text: &str,
@@ -948,12 +966,13 @@ impl FontAtlas {
         options: TextLayoutOptions,
         chain: &[FontId],
     ) -> Result<TextLayout, FontLoadError> {
-        // Forced-font compatibility callers already resolved their exact fallback chain.
+        // 强制字体的兼容调用方已经解析出精确的后备链。
         let measured = self
             .measurement_service()
             .try_measure_text_with_chain(text, font_size, options, chain)?;
         self.prepare_measured_text(&measured, origin)
     }
+    /// 把已有逻辑结果准备为当前图集上的绘制布局；只有完整采样资格匹配才复用投影。
     pub(crate) fn prepare_measured_text(
         &mut self,
         measured: &MeasuredText,
@@ -1010,11 +1029,10 @@ impl FontAtlas {
             error: None,
         })
     }
-    /// Production atlas extents are powers of two. Their inverse is exact in f32,
-    /// so multiplication has the same result bits as division, including underflow.
-    /// Keep private/non-power-of-two extents on the original division path.
-    // Caller first reserves all output slots fallibly. Both slice-map branches
-    // produce exactly one value per sample, without an intermediate allocation.
+    /// 生产图集尺寸为二的幂，倒数在 f32 中可精确表示；
+    /// 因此乘法与除法结果位一致，包括下溢。私有/非二次幂尺寸仍走原除法路径。
+    // 调用者先以可失败方式预留全部输出槽。两个 slice-map 分支
+    // 都恰好为每个采样产生一个值，不引入中间分配。
     #[inline]
     fn for_each_projected_uv<C: ProjectedUvProducer>(
         samples: &[measurement::PaintSample],
@@ -1028,8 +1046,8 @@ impl FontAtlas {
             && dimensions.0 <= 8192
             && dimensions.1 <= 8192
         {
-            // One reciprocal per axis, outside the glyph loop. The guard and both
-            // complete loops stay outside/inside respectively; no per-glyph branch.
+            // 每轴只在字形循环外计算一次倒数；资格判断在循环外，
+            // 两个完整循环各自处理对应分支，不做逐字形判断。
             let inverse = Vec2::new(1.0 / size.x, 1.0 / size.y);
             values.extend(samples.iter().map(move |sample| {
                 C::produce(
@@ -1056,8 +1074,8 @@ impl FontAtlas {
             }));
         }
     }
-    /// Called only after the original projection's full eligibility gate. The
-    /// output Vec was reserved already; the mode is selected once, never per glyph.
+    /// 仅在原投影通过完整资格门禁后调用。输出 Vec 已预留；
+    /// 模式只选择一次，不对每个字形重复判断。
     #[inline]
     fn extend_qualified_projection_output<O: MeasuredPaintOutput>(
         measured: &MeasuredText,
@@ -1074,9 +1092,9 @@ impl FontAtlas {
             Self::for_each_projected_uv(&projection.samples, dimensions, &mut context, values);
         }
     }
-    /// A hit constructs the actual consumer output from the already qualified entry.
-    /// A miss discards that local output: growth can renormalize every cached UV, so
-    /// the normal batch path must finish before any drawable result is returned.
+    /// 命中时从已具资格的条目直接构造消费者输出。
+    /// 未命中则丢弃局部输出：扩容可能重归一化全部缓存 UV，
+    /// 必须先完成普通批处理，才能返回任何可绘制结果。
     fn cached_measured_output<O: MeasuredPaintOutput>(
         &self,
         measured: &MeasuredText,
@@ -1137,8 +1155,8 @@ impl FontAtlas {
             limits: self.limits,
         }
     }
-    /// Optional derived payload: allocation/budget refusal leaves the successful
-    /// ordinary paint untouched. No backend, atlas or bitmap owner is retained.
+    /// 可选派生载荷：分配/预算拒绝不影响已经成功的普通绘制。
+    /// 不保留后端、图集或位图拥有者。
     fn publish_measured_projection(&self, measured: &MeasuredText) {
         let qualification = self.paint_qualification(measured);
         let Some(budget) = self.measurement.projection_budget(measured, qualification) else {
@@ -1268,7 +1286,7 @@ impl FontAtlas {
         }
         Ok((width.round() as usize, height.round() as usize))
     }
-    /// Pixel coordinates are finalized after the whole measured run was prepared.
+    /// 整段测量结果准备完毕后才最终确定像素坐标。
     pub(crate) fn measured_pixel_quads(
         &mut self,
         measured: &MeasuredText,
@@ -1308,9 +1326,8 @@ impl FontAtlas {
         Ok(output)
     }
 
-    /// Resolve retained layouts into pixel sampling coordinates. Geometry can
-    /// be translated by callers without losing raster provenance. After a reset
-    /// regenerate the referenced glyphs at the current device scale.
+    /// 将保留布局解析为像素采样坐标。
+    /// 调用者可平移几何而不丢失栅格来源；图集重置后按当前设备倍率重建引用字形。
     pub(crate) fn layout_pixel_uvs(
         &mut self,
         layout: &TextLayout,
@@ -1318,7 +1335,7 @@ impl FontAtlas {
         self.with_layout_pixel_uvs(layout, |view| view.collect())
     }
 
-    /// All source and rebuild failures precede the one synchronous consumer.
+    /// 全部字体源与重建失败都发生在唯一的同步消费者调用前。
     pub(crate) fn with_layout_pixel_uvs<T>(
         &mut self,
         layout: &TextLayout,
@@ -1429,6 +1446,7 @@ impl FontAtlas {
         true
     }
 
+    /// 读取逻辑像素到设备像素的栅格倍率。
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
     }
@@ -1438,17 +1456,18 @@ impl FontAtlas {
         self.texture_state.take_dirty().is_some()
     }
 
+    /// 取走当前累计像素脏矩形；多消费者宿主应使用带上传版本的入口防止漏传。
     pub fn take_dirty_region(&mut self) -> Option<TextureDirtyRegion> {
         self.texture_state.take_dirty()
     }
 
-    /// Current sampling and pixel version, independent of other consumers.
+    /// 当前采样版本与像素版本，不依赖其他消费者进度。
     pub fn texture_version(&self) -> TextureVersion {
         self.texture_state.version()
     }
 
-    /// Upload region for this consumer's last successful upload. Save the
-    /// current version after uploading; a lagging consumer gets a full region.
+    /// 根据本消费者上次成功上传版本计算上传区域。
+    /// 上传后保存当前版本；落后的消费者会得到完整区域。
     pub fn take_dirty_region_since(
         &mut self,
         uploaded: Option<TextureVersion>,
@@ -1520,9 +1539,9 @@ impl FontAtlas {
         if pending.is_empty() {
             return Ok(());
         }
-        // No backend work or retirement scope is needed for an entirely cached run.
+        // 整段完全命中缓存时，无需后端工作或退役作用域。
         let _retirement = self.manager.backend_scope();
-        // Every lease is acquired before any backend callback holds FaceState.
+        // 任何后端回调持有 FaceState 前，先取得全部租约。
         let mut groups: Vec<GlyphRasterGroup> = Vec::new();
         let mut by_instance = HashMap::new();
         for (token, item) in pending.iter().enumerate() {
@@ -1562,12 +1581,12 @@ impl FontAtlas {
                 .map_err(|_| FontLoadError::Allocation)?;
             groups[at].tokens.push(token);
         }
-        // Deduplication/group lookup tables have no role during callbacks. Their
-        // key clones and buckets leave before source borrowing/raster scratch.
+        // 去重/分组查询表在回调中不再需要；
+        // 其 key 副本与桶在源借用和栅格临时缓冲建立前释放。
         drop(unique);
         drop(by_instance);
-        // A run-level journal additionally rolls back earlier successful face groups
-        // if a later group/source fails. No glyph pixels/path are retained here.
+        // 整段日志还负责在后续分组/来源失败时回滚此前成功的字体分组。
+        // 这里不保留字形像素或轮廓路径。
         let mut target = AtlasRasterTarget {
             atlas: self,
             pending: &pending,
@@ -1752,7 +1771,7 @@ impl FontAtlas {
         Ok(())
     }
 
-    /// Admission precedes allocation; failure never resets or reuses old glyph pixels.
+    /// 先准入再分配；失败不得重置或复用旧字形像素。
     fn resize_atlas(&mut self, width: u32, height: u32) -> Result<(), FontLoadError> {
         if (width, height) == (self.width, self.height) {
             return Ok(());
@@ -1857,7 +1876,7 @@ mod tests {
     fn sampling_source_run_fixture() -> (FontAtlas, FontId, FontId) {
         let mut manager = FontManager::empty();
         manager.isolate_parsed_cache();
-        // Fresh identities isolate backend statistics without shared OnceLock owners.
+        // 使用新身份隔离后端统计，不共享 OnceLock 拥有者。
         let primary = manager
             .register_font("Run Primary", manager::test_font_bytes())
             .unwrap();
@@ -1917,8 +1936,8 @@ mod tests {
         );
         assert_eq!(atlas.manager.backend_cache_stats(), before);
 
-        // Three genuine public layouts supply A/B/A source-valid segments. No key,
-        // instance, source identity, variation or texture version is manufactured.
+        // 三个真实公开布局提供来源有效的 A/B/A 分段。
+        // 不伪造 key、实例、来源身份、变体或纹理版本。
         let a = sampling_source_run_layout(&mut atlas, "A", primary);
         let b = sampling_source_run_layout(&mut atlas, "B", secondary);
         let again = sampling_source_run_layout(&mut atlas, "C", primary);
@@ -2032,8 +2051,8 @@ mod tests {
     #[test]
     fn trailing_line_breaks_keep_f0_canonical_carets_without_duplicate_x_aliases() {
         let mut atlas = FontAtlas::with_manager(FontManager::new());
-        // Canonical stops follow the frozen F0 builder: printable lines stop
-        // before a final terminator; empty hard-break lines consume it.
+        // 规范光标停点遵循固定 F0 构建器：可打印行在末尾终止符前停止；
+        // 空硬换行行消耗终止符。
         for (text, expected_ends) in [
             ("", vec![]),
             ("\n", vec![1]),
@@ -2166,7 +2185,7 @@ mod tests {
         let pixels = atlas.texture_data().to_vec();
         let version = atlas.texture_version();
         let rasters = atlas.glyph_rasterizations();
-        // The exact same validation also applies when a legitimate bitmap is already cached.
+        // 即使合法位图已缓存，也应用完全相同的校验。
         for _ in 0..2 {
             assert_eq!(
                 atlas
@@ -2437,8 +2456,8 @@ mod tests {
         assert_eq!(bad.error(), Some(FontLoadError::AtlasCapacity));
         assert_eq!(atlas.glyph_rasterizations(), rasterizations);
         let failed_stats = atlas.manager.backend_cache_stats();
-        // Even a different request that would need the large CJK face is retired before
-        // coverage, parsing or rasterization in this failed candidate frame.
+        // 候选帧失败后，即使另一请求需要大 CJK 字体，
+        // 也在覆盖查询、解析或栅格化前退役。
         let repeated = atlas.layout_text("中文", 64.0, Vec2::ZERO, None);
         assert_eq!(repeated.error(), Some(FontLoadError::AtlasCapacity));
         assert_eq!(atlas.glyph_rasterizations(), rasterizations);
@@ -2462,8 +2481,8 @@ mod tests {
                 ..atlas.limits()
             })
             .unwrap();
-        // Simulate a full shelf at the bottom/right boundary without rasterizing thousands
-        // of irrelevant glyphs. A wrap requires an inadmissible next atlas height.
+        // 模拟底部/右侧已满的 shelf，避免栅格化数千个无关字形。
+        // 换行需要的下一档图集高度无法准入。
         atlas.cursor_x = 511;
         atlas.cursor_y = 511;
         atlas.row_height = 20;
@@ -2635,9 +2654,8 @@ mod tests {
         let retina = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
         let retina_size = retina.glyphs[0].uv_max.x - retina.glyphs[0].uv_min.x;
 
-        // Hinted ink bounds may round differently at each physical ppem. At 2x the
-        // accumulated logical-width difference is therefore bounded by half a
-        // logical pixel per visible glyph, including across fallback runs.
+        // hint 后的墨迹边界可能在不同物理 ppem 下分别舍入。
+        // 因此 2x 时累计逻辑宽度差最多为每个可见字形半个逻辑像素，跨后备段也成立。
         let width_rounding_bound = normal.glyphs.len() as f32 * 0.5 + 0.01;
         assert!(
             (normal_width - retina.bounds.width()).abs() <= width_rounding_bound,
@@ -2760,8 +2778,8 @@ mod working_set_f3_tests {
         let origin = Vec2::new(5.0, 7.0);
         let painted = atlas.prepare_measured_text(&again, origin).unwrap();
         let quads = atlas.measured_pixel_quads(&again, origin).unwrap();
-        // A nested retirement scope Drop would request a deferred sweep while the
-        // outer scope remains active. Neither logical nor pixel hits should do so.
+        // 嵌套退役作用域 Drop 会在外层作用域仍活动时请求延后清理；
+        // 逻辑命中和像素命中都不应触发它。
         let after = atlas.manager.backend_cache_stats();
         assert_eq!(after.auto_sweeps_deferred, before.auto_sweeps_deferred);
         assert_eq!(after.source_accesses, before.source_accesses);
@@ -2857,7 +2875,7 @@ mod working_set_f3_tests {
         let measured = measure(&mut atlas, "ABBA");
         let before = atlas.manager.backend_cache_stats();
         let old_height = atlas.height;
-        // Admit B at the lower edge to force atlas growth and old-key UV normalization.
+        // 在下边缘准入 B，强制扩容并重归一化旧 key 的 UV。
         atlas.cursor_x = atlas.width - 1;
         atlas.cursor_y = atlas.height - 1;
         atlas.row_height = 0;
@@ -3122,7 +3140,7 @@ mod working_set_f3_tests {
         let old_info = atlas.glyphs[&old_key].clone();
         let old_pixels = glyph_pixels(&atlas, &old_info);
         let old_texture = atlas.texture_version();
-        // Force growth of a real new placement, while old glyph0 stays untouched.
+        // 强制真实新位置扩容，保持旧 glyph0 不变。
         atlas.cursor_x = 0;
         atlas.cursor_y = atlas.height - 1;
         atlas.row_height = 0;
@@ -3303,7 +3321,7 @@ mod uv_streaming_tests {
                 .with_layout_pixel_uvs(&empty_foreign, |_| panic!("foreign empty layout consumed"))
                 .is_err()
         );
-        assert_eq!(atlas.last_error(), None); // foreign identity alone does not latch
+        assert_eq!(atlas.last_error(), None); // 仅外来身份不锁存错误
         let mut bad = empty_foreign;
         bad.error = Some(FontLoadError::AtlasCapacity);
         atlas.record_error(FontLoadError::Allocation);
@@ -3350,7 +3368,7 @@ mod uv_streaming_tests {
         );
         assert_eq!(stream_pixels(&mut atlas, &layout, true), pixels);
         assert_eq!(atlas.layout_pixel_uvs(&layout).unwrap(), pixels);
-        // The old layout is submitted before a later glyph forces another growth.
+        // 先提交旧布局，再由后续字形触发另一轮扩容。
         atlas.cursor_x = atlas.width - 1;
         atlas.cursor_y = atlas.height - 1;
         atlas.row_height = 1;

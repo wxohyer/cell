@@ -204,8 +204,8 @@ fn simple_superscripts_stay_attached_to_visible_base_across_fonts_sizes_and_dpi(
                             (0.25..=0.60).contains(&rise),
                             "{source} {size}px dpi={dpi} {style:?} {request:?}: rise={rise}"
                         );
-                        // The superscript overlaps the base's upper vertical band.
-                        // Font-wide ascent must not leave the exponent floating above the ink.
+                        // 上标与基底上部的垂直范围交叠。
+                        // 不能因为字体全局上升部度量，让指数悬浮于实际墨迹上方。
                         assert!(
                             sup.max.y >= base.min.y - size * 0.12,
                             "{source} {size}px dpi={dpi}: base={base:?} sup={sup:?}"
@@ -226,8 +226,8 @@ fn combined_scripts_keep_ink_clearance_including_compound_scripts() {
             for source in [r"x_1^2", r"x_{i+1}^{n-1}", r"x_{\frac12}^{\frac34}"] {
                 let formula =
                     prepare_with_context(source, size, style, &FontRequest::default(), &mut atlas);
-                // Script paint comes after the base, superscript before subscript.
-                // All superscript glyphs must stay above all subscript glyphs.
+                // 绘制顺序为基底、上标、下标。
+                // 全部上标字形必须位于全部下标字形上方。
                 let text: Vec<_> = formula
                     .items
                     .iter()

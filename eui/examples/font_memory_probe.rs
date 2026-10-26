@@ -1,6 +1,6 @@
-//! Independent-process font probe. F0 binaries/reports are frozen before backend replacement.
-//! Run `--help` for bounded inputs. JSONL on stdout; optional complete JSON report.
-//! `paint` means CPU Renderer mesh submission, not GPU/window presentation.
+//! 独立进程字体探针；F0 二进制与报告在后端替换前冻结。
+//! 运行 `--help` 查看有界输入；标准输出为 JSONL，可选生成完整 JSON 报告。
+//! `paint` 表示 CPU Renderer 网格提交，不代表 GPU／窗口呈现。
 
 #[path = "font_memory_probe/support.rs"]
 mod support;
@@ -75,8 +75,8 @@ fn run() -> ProbeResult<()> {
         };
         for cycle in 0..iterations {
             let cycle_start = Instant::now();
-            // Same manager clone keeps source identity shared across atlas owners.
-            // No trim is implicit: default cache retention is part of the baseline.
+            // 克隆同一个 manager，使不同图集所有者共享来源身份。
+            // 不隐式执行回收；默认缓存保留策略属于基线的一部分。
             for owner in 0..config.atlases {
                 let mut atlas = FontAtlas::with_manager(manager.clone());
                 atlas.set_scale_factor(config.dpr);
@@ -130,7 +130,7 @@ fn run() -> ProbeResult<()> {
                     true,
                 )?;
                 if config.scenario == "measure" {
-                    // Deliberately do not ask for layout/geometry after measurement.
+                    // 测量后刻意不请求布局／几何。
                     atlases.push(atlas);
                     continue;
                 }
@@ -167,7 +167,7 @@ fn run() -> ProbeResult<()> {
                     "stats":snapshot(atlas.font_manager(),Some(&atlas))}),
                     true,
                 )?;
-                // Geometry serialization and optional image I/O are outside first-paint timing.
+                // 几何序列化与可选图像 I/O 不计入首次绘制耗时。
                 if cycle == 0 && owner == 0 {
                     report.geometry(support::geometry(&text, &layout))?;
                     has_geometry = true;
@@ -214,8 +214,8 @@ fn run() -> ProbeResult<()> {
             }
         }
     }
-    // Fallback diagnostics are intentionally after the workload: cmap lookups must not
-    // warm a cold measurement. The public API does not expose actual glyph/face IDs.
+    // 后备字体诊断刻意放在工作负载之后，避免 cmap 查询
+    // 预热冷测量；公开 API 不暴露实际字形／字体 face ID。
     let resolutions = if !has_geometry {
         Value::Null
     } else {
@@ -239,7 +239,7 @@ fn run() -> ProbeResult<()> {
         "elapsed_us":started.elapsed().as_micros(),"hold_seconds":config.hold_seconds,
         "live_atlases":atlases.len(),"manager_stats":snapshot(&manager,None)}))?;
     support::hold(config.hold_seconds * 1000);
-    // Keep resource owners alive through the complete external sampling window.
+    // 在整个外部采样窗口内保留资源所有者。
     std::hint::black_box((&manager, &atlases));
     emit(&json!({"event":"DONE","elapsed_us":started.elapsed().as_micros()}))?;
     Ok(())

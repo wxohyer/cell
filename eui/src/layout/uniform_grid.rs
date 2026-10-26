@@ -17,6 +17,7 @@ use crate::{
     widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
+/// 均匀网格拥有的子控件及可选父侧 Slot。
 pub struct UniformGridChild {
     widget: WidgetRef,
     row: usize,
@@ -24,6 +25,7 @@ pub struct UniformGridChild {
     slot: Option<OverlaySlot>,
 }
 
+/// 均匀网格子控件的只读双向迭代器。
 pub struct UniformGridChildren<'a> {
     iter: Iter<'a, UniformGridChild>,
 }
@@ -42,6 +44,7 @@ impl<'a> DoubleEndedIterator for UniformGridChildren<'a> {
     }
 }
 
+/// 均匀网格子控件的可变双向迭代器，保持容器所有权。
 pub struct UniformGridChildrenMut<'a> {
     iter: IterMut<'a, UniformGridChild>,
 }
@@ -75,6 +78,7 @@ pub struct UniformGridPanel {
 }
 
 impl UniformGridPanel {
+    /// 创建空均匀网格，同一轴的单元共享尺寸。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -90,6 +94,7 @@ impl UniformGridPanel {
         }
     }
 
+    /// 添加指定行列的 typed 子控件，保持均匀轨道语义。
     pub fn add_child<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -111,6 +116,7 @@ impl UniformGridPanel {
         id
     }
 
+    /// 接管指定单元中的动态控件并请求重新布局。
     pub fn add_child_box(&mut self, widget: WidgetRef, row: usize, column: usize) -> WidgetId {
         let id = widget.id();
         if self.children.iter().any(|child| child.widget.id() == id) {
@@ -127,7 +133,7 @@ impl UniformGridPanel {
         id
     }
 
-    /// Opts a child into exact layout inside its parent-owned grid cell.
+    /// 让子节点在父容器拥有的网格单元内使用精确布局。
     pub fn add_child_with_slot<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -138,6 +144,7 @@ impl UniformGridPanel {
         self.add_child_box_with_slot(Box::new(widget), row, column, slot)
     }
 
+    /// 先校验精确布局能力与 Slot，再同时登记控件和行列策略。
     pub fn add_child_box_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -174,6 +181,7 @@ impl UniformGridPanel {
             .and_then(|child| child.slot.as_ref())
     }
 
+    /// 验证单元 Slot 后再替换，非法请求保留旧值。
     pub fn set_slot(&mut self, id: WidgetId, slot: OverlaySlot) -> Result<bool, LayoutError> {
         slot.validate()?;
         let Some(child) = self
@@ -203,6 +211,7 @@ impl UniformGridPanel {
         true
     }
 
+    /// 验证并设置四边留白，使下次重新测量/排列。
     pub fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.padding_insets = Some(padding);
@@ -210,9 +219,8 @@ impl UniformGridPanel {
         Ok(())
     }
 
-    /// Explicit cells provide a percentage basis. None retains intrinsic tracks.
-    /// Returns the last arranged cell allocation for an explicit-size grid.
-    /// Intrinsic cells cannot serve as a percentage basis.
+    /// 显式单元尺寸提供百分比基准；None 保留固有轨道尺寸。
+    /// 返回显式尺寸网格最近排列的单元分配；固有尺寸单元不能作为百分比基准。
     pub fn cell_rect(&self, row: usize, column: usize) -> Option<Rect> {
         self.cell_size?;
         self.arranged_cells.get(&(row, column)).copied()
@@ -222,6 +230,7 @@ impl UniformGridPanel {
         self.cell_size
     }
 
+    /// 设置可选显式均匀单元尺寸；None 由内容测量推导。
     pub fn set_cell_size(&mut self, size: Option<Vec2>) -> Result<(), LayoutError> {
         if size.is_some_and(|size| {
             !size.x.is_finite() || !size.y.is_finite() || size.x < 0.0 || size.y < 0.0
@@ -279,6 +288,7 @@ impl UniformGridPanel {
         Ok((widths, heights))
     }
 
+    /// 验证输入并测量共享单元尺寸，返回父约束内需求，不修改子节点。
     pub fn measure_checked(&self, input: MeasureInput) -> Result<Vec2, LayoutError> {
         input.validate()?;
         let pad = self.insets().total();
@@ -297,6 +307,7 @@ impl UniformGridPanel {
         )))
     }
 
+    /// 先计算并校验全部均匀单元和子 Slot，再统一更新几何。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         let content = self.insets().inset_rect(rect)?;
         let (mut widths, mut heights) = self.tracks(content.size())?;
@@ -392,6 +403,7 @@ impl UniformGridPanel {
             .map(|child| child.widget.as_mut())
     }
 
+    /// 移出指定控件及其布局项，保留返回控件身份并使布局失效。
     pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         let index = self
             .children
@@ -401,6 +413,7 @@ impl UniformGridPanel {
         Some(self.children.remove(index).widget)
     }
 
+    /// 移除全部控件与布局项，等待下次重建网格几何。
     pub fn clear(&mut self) {
         if !self.children.is_empty() {
             self.children.clear();

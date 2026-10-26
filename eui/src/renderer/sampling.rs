@@ -1,7 +1,7 @@
 use super::*;
 use crate::TextureVersion;
 
-/// Cached geometry belongs to an atlas whose pixel locations no longer exist.
+/// 缓存几何所依赖图集的像素位置已不存在时的错误。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StaleMeshError {
     #[error("text geometry belongs to another or reset font atlas")]
@@ -131,7 +131,7 @@ pub(super) fn into_build_coordinates(mesh: &mut UiMesh, font: TextureVersion) {
             font.dimensions.1 as f32,
         );
     }
-    // Internal glyphs use pixel coordinates until capture/frame finalization.
+    // 内部字形在捕获/整帧结束前使用像素坐标。
     mesh.font_mapping = None;
     mesh.image_mapping = None;
 }

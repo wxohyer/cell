@@ -2,13 +2,13 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorIcon {
     Default,
-    /// An enabled action or its clickable label.
+    /// 可用动作或其可点击标签。
     Pointer,
-    /// A captured drag, as opposed to a merely selected or hovered item.
+    /// 已捕获指针的拖动状态，区别于仅选中或悬停。
     Grabbing,
-    /// View-local rectangle selection.
+    /// 视图内的框选操作。
     Crosshair,
-    /// A retained UI surface renders a custom cursor at its pointer position.
+    /// 保留式 UI 界面在指针位置绘制自定义光标。
     Hidden,
     EwResize,
     NsResize,

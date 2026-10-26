@@ -32,9 +32,8 @@ pub enum ButtonEvent {
     Clicked,
 }
 
-/// 保留式的按钮控件，会累计 hover / focus / press 状态
+/// 保留悬停、焦点与按压状态，通过 `ButtonEvent` 报告交互结果的按钮。
 #[derive(Clone, Debug)]
-/// 可点击按钮，内部保留交互状态并通过 `ButtonEvent` 输出结果。
 pub struct Button {
     id: WidgetId,
     label: String,
@@ -67,6 +66,7 @@ pub struct Button {
 }
 
 impl Button {
+    /// 创建默认主题、Medium 尺寸的可用按钮，交互状态初始为空。
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -100,6 +100,7 @@ impl Button {
         }
     }
 
+    /// 采用完整显式样式并退出主题及声明式样式管理。
     pub fn with_style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
         self.theme_managed = false;
@@ -107,7 +108,7 @@ impl Button {
         self
     }
 
-    /// Add an optional leading symbolic icon from the scene icon registry.
+    /// 添加来自场景图标注册表的可选前置符号图标。
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
         self.set_icon_ref(Some(icon));
         self
@@ -117,6 +118,7 @@ impl Button {
         self.icon.as_ref()
     }
 
+    /// 静默替换可选图标，变化时重新布局图标与标签。
     pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
         if self.icon != icon {
             self.icon = icon;
@@ -136,6 +138,7 @@ impl Button {
     pub fn kind(&self) -> ButtonKind {
         self.style.kind
     }
+    /// 按当前主题重新解析语义外观并保留尺寸等级，不产生用户动作。
     pub fn set_kind(&mut self, kind: ButtonKind) {
         if self.style.kind != kind {
             let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
@@ -143,9 +146,11 @@ impl Button {
             self.apply_resolved_style(style);
         }
     }
+    /// 返回当前尺寸等级。
     pub fn size(&self) -> ButtonSize {
         self.size
     }
+    /// 应用预设高度、字号、内边距与圆角，再按几何差异更新失效。
     pub fn set_size(&mut self, size: ButtonSize) {
         self.size = size;
         let mut style = self.style;
@@ -155,6 +160,7 @@ impl Button {
     pub fn shape(&self) -> ButtonShape {
         self.shape
     }
+    /// 静默切换轮廓形状，变化时请求布局与绘制。
     pub fn set_shape(&mut self, shape: ButtonShape) {
         if self.shape != shape {
             self.shape = shape;
@@ -165,6 +171,7 @@ impl Button {
     pub fn icon_placement(&self) -> ButtonIconPlacement {
         self.icon_placement
     }
+    /// 静默切换图标前后位置，变化时请求布局与绘制。
     pub fn set_icon_placement(&mut self, placement: ButtonIconPlacement) {
         if self.icon_placement != placement {
             self.icon_placement = placement;
@@ -172,9 +179,11 @@ impl Button {
             self.layout_dirty = true;
         }
     }
+    /// 返回当前加载标记。
     pub fn is_loading(&self) -> bool {
         self.loading
     }
+    /// 更新加载状态并清理持键暂态；进入加载时取消按压但保留焦点，随后重新布局。
     pub fn set_loading(&mut self, loading: bool) {
         if self.loading != loading {
             self.loading = loading;
@@ -190,6 +199,7 @@ impl Button {
     pub fn is_danger(&self) -> bool {
         self.danger
     }
+    /// 静默切换危险态配色，仅请求绘制。
     pub fn set_danger(&mut self, danger: bool) {
         if self.danger != danger {
             self.danger = danger;
@@ -199,6 +209,7 @@ impl Button {
     pub fn is_ghost(&self) -> bool {
         self.ghost
     }
+    /// 静默切换幽灵态配色，仅请求绘制。
     pub fn set_ghost(&mut self, ghost: bool) {
         if self.ghost != ghost {
             self.ghost = ghost;
@@ -208,6 +219,7 @@ impl Button {
     pub fn is_block(&self) -> bool {
         self.block
     }
+    /// 设置按钮是否占满可用行宽，变化时请求布局与绘制。
     pub fn set_block(&mut self, block: bool) {
         if self.block != block {
             self.block = block;
@@ -215,6 +227,7 @@ impl Button {
             self.dirty = true;
         }
     }
+    /// 清除悬停与按压等交互暂态，恢复原逻辑焦点及焦点环可见性。
     fn cancel_interaction_preserving_focus(&mut self) {
         let focused = self.interaction.focused();
         let visible = self.interaction.focus_visible();
@@ -225,11 +238,12 @@ impl Button {
         self.enabled && !self.loading
     }
 
+    /// 返回当前显示标签。
     pub fn label(&self) -> &str {
         &self.label
     }
 
-    /// Describes an icon-only action without adding visible text.
+    /// 为纯图标动作提供描述，不增加可见文字。
     pub fn set_semantics_label(&mut self, label: Option<String>) {
         if self.semantics_label != label {
             self.semantics_label = label;
@@ -237,6 +251,7 @@ impl Button {
         }
     }
 
+    /// 静默更新标签，变化时重新测量并排列按钮。
     pub fn set_label(&mut self, label: impl Into<String>) {
         let new_label = label.into();
         if self.label != new_label {
@@ -246,6 +261,7 @@ impl Button {
         }
     }
 
+    /// 设置激活后的焦点策略，并使布局与绘制失效。
     pub fn set_activation_focus_policy(&mut self, policy: crate::ActivationFocusPolicy) {
         if self.activation_focus_policy != policy {
             self.activation_focus_policy = policy;
@@ -254,10 +270,12 @@ impl Button {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ButtonStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ButtonStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -266,10 +284,12 @@ impl Button {
         &mut self.style
     }
 
+    /// 返回当前悬停状态。
     pub fn is_hovered(&self) -> bool {
         self.interaction.hovered()
     }
 
+    /// 静默设置可用按钮的悬停状态；禁用按钮不能进入悬停。
     pub fn set_hovered(&mut self, hovered: bool) {
         let hovered = self.enabled && hovered;
         if self.interaction.set_hovered_value(hovered) {
@@ -277,10 +297,12 @@ impl Button {
         }
     }
 
+    /// 返回当前逻辑焦点状态。
     pub fn is_focused(&self) -> bool {
         self.interaction.focused()
     }
 
+    /// 静默同步焦点；失焦清除持键暂态，禁用按钮不能取得焦点。
     pub fn set_focused(&mut self, focused: bool) {
         let focused = self.enabled && focused;
         if !focused {
@@ -292,18 +314,22 @@ impl Button {
         }
     }
 
+    /// 返回当前是否需要绘制键盘焦点环。
     pub fn is_focus_visible(&self) -> bool {
         self.interaction.focus_visible()
     }
 
+    /// 返回当前指针或键盘按压状态。
     pub fn is_pressed(&self) -> bool {
         self.interaction.pressed() || self.keyboard_pressed
     }
 
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 静默切换可用性；禁用时清除持键、按压及悬停动画，不输出点击。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -895,7 +921,7 @@ impl ButtonVisual {
     }
 }
 
-/// Semantic button treatment; explicit color declarations can override its theme baseline.
+/// 按钮的语义外观；显式颜色声明可覆盖对应的主题基线。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {
     Primary,
@@ -906,6 +932,7 @@ pub enum ButtonKind {
     Link,
 }
 
+/// 选择按钮预设的高度、字号和水平内边距。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonSize {
     Small,
@@ -926,6 +953,7 @@ impl ButtonSize {
         style.corner_radii = CornerRadii::same(radius);
     }
 }
+/// 选择按钮使用常规圆角、圆形或胶囊轮廓。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonShape {
     #[default]
@@ -933,6 +961,7 @@ pub enum ButtonShape {
     Circle,
     Round,
 }
+/// 指定按钮图标相对标签的前置或后置位置。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonIconPlacement {
     #[default]
@@ -1012,6 +1041,7 @@ impl ButtonStyle {
         style
     }
 
+    /// 从主题解析按钮的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
 
@@ -1083,17 +1113,19 @@ impl Button {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ButtonStyle, size: ButtonSize) {
         self.theme_managed = false;
         self.declarative_managed = true;
-        // The adapter has already resolved presets and author/runtime overrides.
-        // Store metadata without temporarily reapplying the preset to live style.
+        // Adapter 已解析预设及作者／运行时覆盖；这里只保存元数据，
+        // 不向当前样式临时重新应用预设。
         self.size = size;
         self.apply_resolved_style(style);
     }
 }
 
 impl ButtonStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.padding == other.padding
@@ -1105,6 +1137,7 @@ impl ButtonStyle {
 }
 
 impl Button {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -1172,16 +1205,16 @@ mod tests {
     #[test]
     fn button_preferred_and_layout_and_interaction() {
         let mut btn = Button::new("OK");
-        // preferred size must be at least the min_size
+        // 期望尺寸不得小于 min_size。
         let pref = btn.preferred_size();
         assert!(pref.x >= btn.style.min_size.x && pref.y >= btn.style.min_size.y);
 
-        // layout should set bounds and text_origin inside bounds
+        // 布局应设置 bounds，并将 text_origin 放在其内部。
         btn.layout(Vec2::new(10.0, 20.0), Vec2::new(200.0, 40.0));
         let b = btn.bounds();
         assert!(b.min.x >= 10.0 && b.min.y >= 20.0);
 
-        // simulate pointer press inside -> Pressed then Clicked on release
+        // 模拟内部按下产生 Pressed，释放后产生 Clicked。
         let inside_pos = Vec2::new(b.min.x + 1.0, b.min.y + 1.0);
         let interact_press = EventState {
             focus: true,
@@ -1211,7 +1244,7 @@ mod tests {
         let ev2 = btn.update_interaction(interact_release);
         assert_eq!(ev2, ButtonEvent::Clicked);
 
-        // when disabled no events should be produced
+        // 禁用时不应产生交互事件。
         btn.set_enabled(false);
         let interact = EventState {
             focus: false,

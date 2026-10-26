@@ -1,4 +1,4 @@
-//! Recursive descent with one shared budget for the complete expression.
+//! 递归下降解析，整棵表达式共享同一组预算。
 
 use super::{
     FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, LineKind, MathStyle, Node, symbols,
@@ -13,6 +13,7 @@ fn short_name(name: &str) -> String {
     preview
 }
 
+/// 先检查源码字节上限，再以全局共享计数解析完整表达式。
 pub(super) fn parse(source: &str, limits: FormulaLimits) -> Result<Node, FormulaDiagnostic> {
     if source.len() > limits.max_source_bytes {
         return Err(FormulaDiagnostic {
@@ -37,6 +38,7 @@ pub(super) fn parse(source: &str, limits: FormulaLimits) -> Result<Node, Formula
     parser.row(0, Stop::End)
 }
 
+/// 限定递归行解析遇到哪些分组、定界符或单元格边界时停止。
 #[derive(Clone, Copy)]
 enum Stop {
     End,
@@ -45,6 +47,7 @@ enum Stop {
     Cell,
 }
 
+/// 借用源码并保留 UTF-8 游标及整棵表达式共享的节点、令牌、行和字形计数。
 struct Parser<'a> {
     source: &'a str,
     position: usize,
@@ -81,6 +84,7 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// 在递归继续前检查当前深度，超限返回带源码位置的预算诊断。
     fn check_depth(&self, depth: usize) -> Result<(), FormulaDiagnostic> {
         if depth > self.limits.max_depth {
             Err(self.budget("nesting depth"))
@@ -89,7 +93,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Reserve a node before constructing child boxes or growing node vectors.
+    /// 构造子节点的 Box 或扩容节点向量前，先预留一个节点预算。
     fn node(&mut self) -> Result<(), FormulaDiagnostic> {
         if self.nodes >= self.limits.max_nodes {
             return Err(self.budget("node"));
@@ -98,6 +102,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// 消费一个整树字形预算，超限时不继续增长文本。
     fn glyph(&mut self) -> Result<(), FormulaDiagnostic> {
         if self.glyphs >= self.limits.max_glyphs {
             return Err(self.budget("glyph"));
@@ -106,6 +111,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// 消费一个整树令牌预算，超限时不推进源码。
     fn token(&mut self) -> Result<(), FormulaDiagnostic> {
         if self.tokens >= self.limits.max_tokens {
             return Err(self.budget("token"));
@@ -118,6 +124,7 @@ impl<'a> Parser<'a> {
         self.source[self.position..].chars().next()
     }
 
+    /// 检查令牌预算后按完整 UTF-8 字符推进游标。
     fn bump(&mut self) -> Result<Option<char>, FormulaDiagnostic> {
         let character = self.peek();
         if let Some(character) = character {
@@ -127,6 +134,7 @@ impl<'a> Parser<'a> {
         Ok(character)
     }
 
+    /// 跳过受支持的空白，并拒绝其他控制字符。
     fn whitespace(&mut self) -> Result<(), FormulaDiagnostic> {
         while self
             .peek()
@@ -146,7 +154,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Check a complete control word, without accepting prefixes like `\rightx`.
+    /// 匹配完整控制词，不将 `\rightx` 等前缀当作有效命令。
     fn at_command(&self, command: &str) -> bool {
         let remainder = &self.source[self.position..];
         let Some(remainder) = remainder.strip_prefix('\\') else {
@@ -174,6 +182,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// 在共享预算内解析一行，遇到指定边界即停止且保留边界供调用方消费。
     fn row(&mut self, depth: usize, stop: Stop) -> Result<Node, FormulaDiagnostic> {
         self.check_depth(depth)?;
         self.node()?;
@@ -183,7 +192,7 @@ impl<'a> Parser<'a> {
             if self.peek().is_none() || self.stopped(stop) {
                 break;
             }
-            // atom() reserves all nodes before this vector can grow.
+            // atom() 在该向量扩容前预留所需全部节点预算。
             let base = self.atom(depth)?;
             let base = self.scripts(base, depth)?;
             contents.push(base);
@@ -191,6 +200,7 @@ impl<'a> Parser<'a> {
         Ok(Node::Row(contents))
     }
 
+    /// 为基底解析最多一个上标和一个下标，拒绝同类重复并共享递归预算。
     fn scripts(&mut self, base: Node, depth: usize) -> Result<Node, FormulaDiagnostic> {
         self.whitespace()?;
         if !matches!(self.peek(), Some('^' | '_')) {
@@ -230,6 +240,7 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// 解析一个分组或单原子参数，拒绝空参数与纯间距参数。
     fn argument(&mut self, depth: usize) -> Result<Node, FormulaDiagnostic> {
         self.check_depth(depth)?;
         self.whitespace()?;
@@ -245,7 +256,7 @@ impl<'a> Parser<'a> {
                 "Expected a grouped expression or a single formula atom",
             ));
         }
-        // A bare argument is exactly one atom: \frac12 means 1 over 2.
+        // 未加花括号的参数只包含一个原子：\frac12 表示 1 除以 2。
         let argument = self.atom(depth)?;
         if matches!(argument, Node::Space(_)) {
             return Err(self.diagnostic(
@@ -257,6 +268,7 @@ impl<'a> Parser<'a> {
         Ok(argument)
     }
 
+    /// 解析单个字符、分组或命令，并在创建派生节点前检查预算。
     fn atom(&mut self, depth: usize) -> Result<Node, FormulaDiagnostic> {
         self.check_depth(depth)?;
         let span = self.here();
@@ -319,7 +331,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Consume a command without allocating an intermediate command string.
+    /// 消费命令，直接借用源码切片，不分配中间命令字符串。
     fn command_name(&mut self) -> Result<(&'a str, Range<usize>), FormulaDiagnostic> {
         let start = self.position;
         self.bump()?; // backslash
@@ -351,6 +363,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
+    /// 分派显式支持的结构命令与符号，未知命令返回 Unsupported。
     fn command(&mut self, depth: usize) -> Result<Node, FormulaDiagnostic> {
         let (name, span) = self.command_name()?;
         if let Some(character) = symbols::command_symbol(name) {
@@ -453,6 +466,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// 读取受支持的定界符，点号表示无可见定界符。
     fn delimiter(&mut self, opening: bool) -> Result<Option<char>, FormulaDiagnostic> {
         self.whitespace()?;
         let span = self.here();
@@ -503,6 +517,7 @@ impl<'a> Parser<'a> {
         Ok(Some(character))
     }
 
+    /// 解析带花括号的纯文本；仅接受字符转义，逐字形检查预算。
     fn text(&mut self, depth: usize) -> Result<Node, FormulaDiagnostic> {
         self.check_depth(depth)?;
         self.whitespace()?;
@@ -576,6 +591,7 @@ impl<'a> Parser<'a> {
         Ok(Node::Text(contents))
     }
 
+    /// 借用花括号内的环境名称，不分配名称副本。
     fn environment_name(&mut self) -> Result<&'a str, FormulaDiagnostic> {
         self.whitespace()?;
         let opening_span = self.here();
@@ -603,6 +619,7 @@ impl<'a> Parser<'a> {
         Ok(&self.source[start..end])
     }
 
+    /// 只解析 aligned/cases 两列环境，扩容前检查整树行数与节点预算。
     fn environment(
         &mut self,
         depth: usize,
@@ -657,7 +674,7 @@ impl<'a> Parser<'a> {
             }
             self.bump()?;
             let second = self.row(depth, Stop::Cell)?;
-            // The row and node budgets have been checked before growing rows.
+            // 扩容行数组之前，已检查行数与节点预算。
             rows.push([first, second]);
             self.whitespace()?;
             if self.source[self.position..].starts_with("\\\\") {
@@ -677,6 +694,7 @@ impl<'a> Parser<'a> {
         Ok(Node::Lines { kind, rows })
     }
 
+    /// 消费环境结束标记并要求名称与当前环境一致。
     fn close_environment(&mut self, expected: &str) -> Result<(), FormulaDiagnostic> {
         let (_, span) = self.command_name()?;
         let actual = self.environment_name()?;

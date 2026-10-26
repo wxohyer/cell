@@ -199,7 +199,7 @@ fn limits_dpr_and_both_catalog_mutators_retire_only_at_their_success_boundaries(
     atlas
         .add_font_from_bytes(manager::test_font_bytes())
         .unwrap();
-    assert_eq!(atlas.texture_version().content_epoch, epoch); // append clears catalog, not pixels
+    assert_eq!(atlas.texture_version().content_epoch, epoch); // 追加使目录失效，不清除像素
     assert_eq!(
         atlas
             .logical_measurement_residency()
@@ -250,7 +250,7 @@ fn dynamic_payload_evicts_other_logical_entries_and_atlas_drop_releases_payload_
     assert_eq!(service.residency().entries, 1);
     assert_eq!(service.residency().paint_projection_entries, 1);
     assert!(old.cache_locator.as_ref().unwrap().key.upgrade().is_none());
-    // An externally retained old logical result can still paint but cannot resurrect its retired slot.
+    // 外部保留的旧逻辑结果仍可绘制，但不能复活已退役的槽。
     atlas.prepare_measured_text(&old, Vec2::ZERO).unwrap();
     assert_eq!(service.residency().entries, 1);
     let before = service.residency();
@@ -262,7 +262,7 @@ fn dynamic_payload_evicts_other_logical_entries_and_atlas_drop_releases_payload_
         after.accounted_entry_bytes,
         before.accounted_entry_bytes - before.paint_projection_payload_bytes
     );
-    assert!(!target.glyphs.is_empty()); // external measured Arc does not retain the projection
+    assert!(!target.glyphs.is_empty()); // 外部测量 Arc 不保留投影
 }
 #[test]
 fn a_shared_logical_entry_has_one_atlas_slot_and_never_grants_cross_atlas_layout_sampling() {
@@ -278,7 +278,7 @@ fn a_shared_logical_entry_has_one_atlas_slot_and_never_grants_cross_atlas_layout
     assert!(b.layout_pixel_uvs(&layout_a).is_err());
     assert_eq!(service.residency().paint_projection_entries, 1);
     a.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
-    drop(b); // b's retired atlas UUID must not clear a's replacement slot
+    drop(b); // b 已退役的图集 UUID 不得清除 a 的替代槽
     assert_eq!(service.residency().paint_projection_entries, 1);
     drop(a);
     assert_eq!(service.residency().paint_projection_entries, 0);
@@ -506,8 +506,8 @@ fn normalized_sample_bits(
 }
 #[inline(never)]
 fn original_division_bits(sample: &PaintSample, dimensions: (u32, u32)) -> [u32; 4] {
-    // Opaque denominators retain a real independent division oracle, rather than
-    // allowing compile-time power-of-two simplification to mirror the new loop.
+    // 对不可预知分母保留真实独立除法对照，
+    // 避免编译期二次幂简化与新循环形成同源实现。
     let width = std::hint::black_box(dimensions.0 as f32);
     let height = std::hint::black_box(dimensions.1 as f32);
     [
@@ -629,8 +629,8 @@ fn projected_thousand_sample_minmax_remain_bit_exact_through_power_of_two_growth
     }
 }
 
-// These fixtures exercise private output-copy semantics. They do not feed an axis
-// location to a static font or claim public variable-font selection/rendering.
+// 这些夹具只验证私有输出复制语义；不向静态字体传轴位置，
+// 也不宣称公开可变字体选择/渲染通过。
 fn private_copy_projection(atlas: &FontAtlas, measured: &MeasuredText) -> PaintProjection {
     let mut samples = Vec::new();
     let mut sources = Vec::new();
@@ -703,7 +703,7 @@ fn assert_copied_key_and_geometry(
         actual.key.instance.ppem().to_bits(),
         expected.key.instance.ppem().to_bits()
     );
-    assert_eq!(actual.key.instance, expected.key.instance); // includes hint/coordinates, not capacity
+    assert_eq!(actual.key.instance, expected.key.instance); // 比较包含 hint/坐标，不包含容量
     assert_eq!(actual.logical_px.to_bits(), expected.logical_px.to_bits());
     let bits = |glyph: &crate::font::TextGlyph| {
         [
@@ -730,7 +730,7 @@ fn actual_empty_output_matches_ordinary_clone_for_all_identity_fields_and_instan
             for (index, glyph) in private.glyphs.iter_mut().enumerate() {
                 glyph.key.instance = crate::font::InstanceKey::new(ppem, &[], hint).unwrap();
                 glyph.logical_px = ppem;
-                // Copy-only identities are deliberately distinct; no font access/render occurs.
+                // 只复制的身份有意不同；不访问字体，也不渲染。
                 glyph.key.font_id = index as u16;
                 glyph.key.source = uuid::Uuid::new_v4();
                 glyph.key.collection_index = index as u32 + 2;
@@ -739,7 +739,7 @@ fn actual_empty_output_matches_ordinary_clone_for_all_identity_fields_and_instan
             let fast = private_copy_projection(&atlas, &private);
             assert!(fast.all_sample_coordinates_empty);
             let mut ordinary = private_copy_projection(&atlas, &private);
-            ordinary.all_sample_coordinates_empty = false; // conservative ordinary-clone control
+            ordinary.all_sample_coordinates_empty = false; // 保守的普通克隆对照
             let origin = Vec2::new(14.5, -6.25);
             let copied = private_copy_values(&atlas, &private, &fast, origin);
             let cloned = private_copy_values(&atlas, &private, &ordinary, origin);
@@ -802,7 +802,7 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
             assert_copied_key_and_geometry(value, &expected);
         }
         assert_eq!(actual.len(), private.glyphs.len());
-        // Formula has no key copying, independent of coordinate modes.
+        // 公式不复制 key，不依赖坐标模式。
         let mut quads = crate::font::PixelQuadPaintOutput {
             origin,
             size: Vec2::new(atlas.width as f32, atlas.height as f32),
@@ -873,7 +873,7 @@ fn published_empty_proof_obeys_exact_pointer_fixed_slot_budget_and_retirement() 
             .unwrap()
             .is_none()
     );
-    // Same stamp/equal key with a distinct payload pointer must retain ordinary strict preparation.
+    // 戳相同、key 相等但载荷指针不同，仍须走普通严格准备。
     atlas.prepare_measured_text(&cloned, Vec2::ZERO).unwrap();
     assert_eq!(slot_empty_proof(&service, &measured), Some(true));
     let mut limits = atlas.limits();
@@ -907,7 +907,7 @@ fn projection_lru_text_order(service: &LogicalMeasurementService) -> Vec<String>
 fn canonical_mru_and_non_mru_output_preserve_recency_and_actual_eviction() {
     let mut atlas = atlas();
     let service = atlas.measurement_service();
-    // Establish the third layout's actual base charge without a sampling payload.
+    // 先确定第三份布局不带采样载荷时的实际基础计费。
     let future = measure(&mut atlas, "EFEF");
     let future_bytes = service.cache_memory().0;
     drop(future);
@@ -925,7 +925,7 @@ fn canonical_mru_and_non_mru_output_preserve_recency_and_actual_eviction() {
     );
     let rasters = atlas.glyph_rasterizations();
     for _ in 0..2 {
-        // First call is not MRU; the second call is already the canonical MRU.
+        // 第一次调用尚非 MRU，第二次已是规范 MRU。
         let actual = atlas.prepare_measured_text(&a, Vec2::ZERO).unwrap();
         assert_eq!(actual.glyphs.len(), expected.glyphs.len());
         for (actual, expected) in actual.glyphs.iter().zip(&expected.glyphs) {
@@ -945,7 +945,7 @@ fn canonical_mru_and_non_mru_output_preserve_recency_and_actual_eviction() {
     {
         let mut state = lock(&service.state);
         let (_, victim) = state.layouts.peek_lru().unwrap();
-        assert!(future_bytes <= victim.bytes); // Only the old LRU needs eviction.
+        assert!(future_bytes <= victim.bytes); // 仅需驱逐旧 LRU 条目。
         state.max_bytes = state.bytes;
     }
     let c = measure(&mut atlas, "EFEF");
@@ -975,8 +975,8 @@ fn equal_key_with_noncanonical_allocation_keeps_exact_payload_and_hash_lookup_re
     assert!(!Arc::ptr_eq(&canonical, &equal_key));
     let original_payload_pointer = Arc::as_ptr(&measured);
     drop(measured);
-    // Only the real cache Arc owns this payload now. Change its weak locator in
-    // place, preserving the exact MeasuredText address and all sampling data.
+    // 现在只有真实缓存 Arc 拥有此载荷。原位修改弱定位器，
+    // 保留精确 MeasuredText 地址和全部采样数据。
     let measured = {
         let mut state = lock(&service.state);
         let entry = state.layouts.get_mut(canonical.as_ref()).unwrap();
@@ -1014,7 +1014,7 @@ fn equal_key_with_noncanonical_allocation_keeps_exact_payload_and_hash_lookup_re
         assert!(!Arc::ptr_eq(head_key, &locator_key));
         assert!(std::ptr::eq(entry.value.as_ref(), measured.as_ref()));
     }
-    // Even at the head, a value-equal but different allocation uses the fallback.
+    // 即使位于头部，值相等但分配不同也必须走后备路径。
     let actual = atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
     assert_eq!(actual.glyphs.len(), expected.glyphs.len());
     for (actual, expected) in actual.glyphs.iter().zip(&expected.glyphs) {
@@ -1051,7 +1051,7 @@ fn mru_lookup_keeps_serial_pointer_stamp_projection_and_source_rejections() {
             .unwrap()
             .is_none()
     );
-    // A rejected non-MRU lookup still promotes before testing qualification.
+    // 拒绝的非 MRU 查询仍先提升，再检查资格。
     assert_eq!(projection_lru_text_order(&service), ["ABBA", "CDDC"]);
     let before = (service.cache_stats(), service.cache_memory());
     {
@@ -1205,7 +1205,7 @@ fn empty_and_retired_locators_never_rebind_to_an_equal_new_entry() {
         old.cache_locator.as_ref().unwrap().serial,
         replacement.cache_locator.as_ref().unwrap().serial
     );
-    // A still-upgradeable old key must not grant access to a value-equal new slot.
+    // 仍可升级的旧 key 不得授权访问值相等的新槽。
     assert!(
         service
             .with_paint_projection::<()>(
@@ -1265,8 +1265,8 @@ fn coordinate_owner_shallow_layout_is_smaller_than_the_inline_vec_reference_on_t
         key: BeforeGlyphKey,
         logical_px: f32,
     }
-    // Target-specific const evaluation also protects wasm --tests checking;
-    // the Native run prints both real layouts rather than assuming 64-bit ABI.
+    // 目标相关常量求值也保护 wasm --tests 检查；
+    // Native 运行打印两种真实布局，不假定 64 位 ABI。
     const _: () = {
         assert!(
             std::mem::size_of::<crate::font::InstanceKey>()
@@ -1338,7 +1338,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
         let prior = glyph.key.instance.clone();
         glyph.key.instance =
             crate::font::InstanceKey::reserved_empty_coordinates_for_test(prior.ppem(), true, 8);
-        assert_eq!(glyph.key.instance, prior); // real empty position, not fake static-font axes
+        assert_eq!(glyph.key.instance, prior); // 真实空位置，不向静态字体伪造轴
     }
     let capacity = private
         .glyphs
@@ -1354,8 +1354,8 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
     let new_cost = private.checked_conservative_bytes().unwrap();
     assert!(new_cost > old_cost);
     let private = Arc::new(private);
-    // Private accounting fixture only: retain the original canonical logical key,
-    // install an exact cached payload with the content-equal reserved representation.
+    // 仅私有计费夹具：保留原规范逻辑 key，
+    // 安装内容相等、采用预留容量表示的精确缓存载荷。
     let base = {
         let mut state = lock(&service.state);
         assert_eq!(state.layouts.len(), 1);
@@ -1377,7 +1377,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
     assert_eq!(first.glyphs.len(), private.glyphs.len());
     assert_sampling(&atlas, &first);
     assert_eq!(atlas.last_error(), None);
-    assert_eq!(service.residency().paint_projection_entries, 0); // exact base leaves no optional room
+    assert_eq!(service.residency().paint_projection_entries, 0); // 精确基础计费已无可选载荷空间
     assert_eq!(service.cache_memory().0, base);
     assert_eq!(
         service.residency().coordinate_owner_conservative_bytes,
@@ -1394,7 +1394,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
     for (a, b) in first.glyphs.iter().zip(&second.glyphs) {
         assert_copied_key_and_geometry(a, b);
     }
-    assert_eq!(slot_empty_proof(&service, &private), Some(false)); // reserved capacity is conservatively retained
+    assert_eq!(slot_empty_proof(&service, &private), Some(false)); // 保守保留预留容量
     let projected = service.residency();
     assert_eq!(projected.coordinate_owner_conservative_bytes, owner_cost);
     assert_eq!(
@@ -1415,7 +1415,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
         0
     );
     lock(&service.state).max_bytes = base;
-    let _replacement = measure(&mut atlas, "CD"); // actual original-LRU admission evicts the charged entry
+    let _replacement = measure(&mut atlas, "CD"); // 原 LRU 的真实准入驱逐已计费条目
     assert_eq!(service.residency().entries, 1);
     assert_eq!(service.residency().coordinate_owner_conservative_bytes, 0);
     drop(canonical);
@@ -1428,7 +1428,7 @@ fn reserved_owner_cost_is_in_original_logical_base_and_refusal_never_breaks_pain
             .upgrade()
             .is_none()
     );
-    // Externally retained coordinate owners cannot keep/revive the canonical LRU locator.
+    // 外部保留的坐标拥有者不能维持或复活规范 LRU 定位器。
     atlas.prepare_measured_text(&private, Vec2::ZERO).unwrap();
     assert_eq!(service.residency().entries, 1);
     assert_eq!(service.residency().paint_projection_entries, 0);

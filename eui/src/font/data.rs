@@ -1,8 +1,9 @@
-//! Immutable face sources and allocation-free coverage, separate from parsed outlines.
+//! 不可变字体源与不展开轮廓的覆盖查询，和轮廓解析分离。
 use super::FontLoadError;
 use skrifa::{FontRef, MetadataProvider, raw::TableProvider};
 use std::sync::Arc;
 
+/// 字体字节的来源所有权：静态资源、共享应用字节或按需访问的系统数据库映射。
 pub(super) enum FaceBytes {
     Static(&'static [u8]),
     Application(Arc<[u8]>),
@@ -14,6 +15,7 @@ pub(super) enum FaceBytes {
     },
 }
 
+/// 具有稳定 UUID 和集合索引的不可变字体面来源；别名共享同一身份，不缓存展开轮廓。
 pub(super) struct FaceData {
     pub key: uuid::Uuid,
     pub collection_index: u32,
@@ -47,8 +49,8 @@ impl FaceData {
                 if let Some(stamp) = stamp {
                     stamp.check()?;
                 }
-                // fontdb owns its platform file mapping adapter. Do not duplicate a whole TTC
-                // for each face, or keep mapped bytes in a second permanent CPU cache.
+                // fontdb 拥有平台文件映射适配器。
+                // 不得为每个字体面复制整个 TTC，也不再将映射字节保存在第二份永久 CPU 缓存中。
                 let result = database
                     .with_face_data(*id, |bytes, _| action(bytes))
                     .ok_or(FontLoadError::Invalid("system font data is unavailable"))?;
@@ -60,8 +62,8 @@ impl FaceData {
         }
     }
 
-    /// The exact Skrifa charmap selected by shaping/outline metadata, with no outline
-    /// preparation. Do not scan all cmap subtables and accept conflicting mappings.
+    /// 使用与整形/轮廓元数据相同的 Skrifa charmap，不准备轮廓。
+    /// 不得扫描全部 cmap 子表并接受互相矛盾的映射。
     pub fn covered(&self, characters: &[char]) -> Result<Vec<bool>, FontLoadError> {
         if characters.len() > super::backend::BackendLimits::default().glyphs {
             return Err(FontLoadError::AtlasCapacity);
@@ -118,9 +120,9 @@ impl FaceData {
                 FaceBytes::System { .. } => false,
             }
     }
-    /// Reuse immutable raw bytes across different TTC face identities. The caller still
-    /// creates/validates a distinct FaceData UUID/index; system mappings never become an
-    /// application byte owner and this comparison does not open their data.
+    /// 不同 TTC 字体面身份复用不可变原始字节。
+    /// 调用者仍创建并校验独立 FaceData UUID/index；系统映射不变为应用字节拥有者，
+    /// 此比较也不打开系统数据。
     pub fn shared_application_bytes(&self, bytes: &[u8]) -> Option<FaceBytes> {
         match &self.bytes {
             FaceBytes::Static(existing) if *existing == bytes => Some(FaceBytes::Static(*existing)),
@@ -132,8 +134,8 @@ impl FaceData {
     }
 }
 
-/// Test-only TTC assembled from the existing unmodified Inter/Mono sfnt tables. Collection
-/// table offsets are absolute, and head.checkSumAdjustment is zero as required for TTC.
+/// 仅供测试的 TTC，由未改动的 Inter/Mono sfnt 表组装。
+/// 集合表偏移为绝对偏移，head.checkSumAdjustment 按 TTC 要求设为零。
 #[cfg(test)]
 pub(super) fn test_two_face_collection() -> Vec<u8> {
     let fonts: [&[u8]; 2] = [
@@ -223,7 +225,7 @@ mod shared_byte_tests {
     }
 }
 
-/// Validate mandatory metadata without expanding a face or constructing hint/shaper data.
+/// 校验必需元数据，不展开字体面，也不构造 hint/整形数据。
 fn validate_metadata(bytes: &[u8], index: u32) -> Result<FontRef<'_>, FontLoadError> {
     let font = FontRef::from_index(bytes, index)
         .map_err(|_| FontLoadError::Invalid("font metadata or collection index is invalid"))?;
@@ -245,6 +247,7 @@ fn validate_metadata(bytes: &[u8], index: u32) -> Result<FontRef<'_>, FontLoadEr
     Ok(font)
 }
 
+/// 系统字体文件的身份/元数据戳，在来源访问前后检测映射期间的文件变化。
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct FileStamp {
@@ -286,8 +289,8 @@ pub(super) fn system_data(
     database: Arc<fontdb::Database>,
     id: fontdb::ID,
 ) -> Result<Arc<FaceData>, FontLoadError> {
-    // All normal managers use the same discovered database. Share the source identity across
-    // their independent local FontId registries, including different aliases of one TTC face.
+    // 普通管理器复用同一发现数据库；各自独立的本地 FontId 注册表共享源身份，
+    // 包括同一 TTC 字体面的不同别名。
     type Sources = std::collections::HashMap<(usize, fontdb::ID), std::sync::Weak<FaceData>>;
     static SOURCES: std::sync::OnceLock<std::sync::Mutex<Sources>> = std::sync::OnceLock::new();
     let sources = SOURCES.get_or_init(|| std::sync::Mutex::new(Sources::new()));

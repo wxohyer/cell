@@ -22,7 +22,7 @@ use super::{
     widget_id::WidgetId,
 };
 
-/// Size range supplied by a parent during the measure pass.
+/// 父布局在测量阶段提供的最小与最大逻辑尺寸；构造函数负责归一化区间。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutConstraints {
     pub min: Vec2,
@@ -67,7 +67,7 @@ impl LayoutConstraints {
         )
     }
 
-    /// Removes symmetric padding while preserving normalized min/max bounds.
+    /// 移除对称留边，并保持归一化后的最小／最大尺寸边界。
     pub fn deflate(self, padding: Vec2) -> Self {
         let padding = Vec2::new(
             if padding.x.is_finite() {
@@ -95,20 +95,19 @@ impl LayoutConstraints {
     }
 }
 
-/// The minimum work required to make a widget's current state visible.
+/// 使控件当前状态呈现出来所需的最低刷新级别。
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum WidgetInvalidation {
-    /// Cached layout and paint output remain valid.
+    /// 缓存的布局与绘制输出仍然有效。
     #[default]
     Clean,
-    /// Geometry must be regenerated, but existing bounds remain valid.
+    /// 需要重新生成绘制几何，但现有布局边界仍然有效。
     Paint,
-    /// Preferred sizes or arranged bounds may have changed.
+    /// 期望尺寸或排列后的边界可能变化，需要重新布局及绘制。
     Layout,
 }
 
-/// Whether an inline surface or only its descendants participate in hit testing.
-/// This is independent of visibility and enabled state.
+/// 指定行内表面及后代的命中参与方式；与可见性和启用状态相互独立。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitTestBehavior {
     #[default]
@@ -127,40 +126,41 @@ impl WidgetInvalidation {
     }
 }
 
-/// 所有 UI 控件必须实现的基础接口。
+/// 保留节点的统一布局、绘制、路由输入及状态观察接口。
+///
+/// 具体控件拥有自身展示和临时交互状态；Scene 统一管理路径、焦点、捕获与浮层栈。
+/// 用户结果通过 UiAction 交付宿主，作品确认、历史与持久化不由 Widget 接管。
 pub trait Widget: Any {
-    /// Returns the concrete Rust type used to name diagnostics and exported nodes.
+    /// 返回具体 Rust 类型名，供诊断与导出节点命名。
     fn type_name(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
-    /// Returns the editor state used to validate deferred clipboard edits.
+    /// 返回文本编辑状态快照，用于校验延后执行的剪贴板编辑。
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         None
     }
-    /// Retires transient editing before a programmatic host transition. Text
-    /// widgets may suppress one ensuing blur commit; ordinary user blur is unchanged.
-    /// Does not produce actions or change the declared submit policy.
+    /// 在宿主程序化切换前退役临时编辑。文本控件可抑制紧随其后的一次失焦提交，
+    /// 普通用户失焦行为保持不变；不产生 Action，也不改变已声明的提交策略。
     fn retire_text_edit_session(&mut self, _suppress_blur_once: bool) {}
-    /// Applies a confirmed write/read only while the captured edit revision is valid.
+    /// 仅在捕获的编辑修订仍有效时应用已确认的剪贴板读写。
     fn apply_clipboard_edit(&mut self, _edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
         None
     }
-    /// Notifies composite ancestors after a deferred clipboard edit of a child.
-    /// This must not replay the original input event or apply the edit again.
+    /// 子控件完成延后剪贴板编辑后通知组合祖先；
+    /// 不得重放原始输入事件或再次应用编辑。
     fn descendant_clipboard_edited(&mut self, _source: WidgetId) -> WidgetUpdate {
         WidgetUpdate::default()
     }
-    /// Synchronizes a composite after an accessibility value edit or selection of a child.
+    /// 子控件经辅助技术修改值或选择后，同步组合控件状态。
     fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
         self.descendant_clipboard_edited(source)
     }
-    /// Synchronizes a composite after an explicit semantic clear of a child.
-    /// An empty SetValue remains an ordinary edit. Existing composites retain
-    /// their previous semantic-edit notification through this default.
+    /// 子控件执行显式语义清空后同步组合控件。空字符串 SetValue 仍属普通编辑；
+    /// 默认实现转发到原有语义编辑通知，保持现有组合控件行为。
     fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
         self.descendant_semantics_edited(source)
     }
-    /// Called only after the host confirms copying this captured text.
+    /// 仅在宿主确认已复制捕获的文本后调用。
     fn clipboard_copy_completed(&mut self, _text: &str) -> WidgetUpdate {
         WidgetUpdate::default()
     }
@@ -168,101 +168,93 @@ pub trait Widget: Any {
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。
     fn preferred_size(&self) -> Vec2;
-    /// Measures desired size without assigning final coordinates.
+    /// 在给定约束下测量期望尺寸，不分配最终坐标。
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
     }
-    /// Explicit opt-in to exact slot arrangement. Legacy widgets retain their
-    /// intrinsic layout behavior until they implement this contract.
+    /// 显式声明支持精确 Slot 排列；旧控件在实现该合同前保留固有布局行为。
     fn layout_support(&self) -> crate::layout::LayoutSupport {
         crate::layout::LayoutSupport::LegacyIntrinsic
     }
-    /// Measures using known dimensions supplied by the parent slot resolver.
-    /// Parents validate the context before calling this method.
+    /// 使用父 Slot 解析器提供的已知尺寸测量；父布局须先校验上下文。
+    /// 默认实现遇到无效输入返回零尺寸。
     fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
         if input.validate().is_err() {
             return Vec2::ZERO;
         }
         self.measure(input.constraints)
     }
-    /// Assigns a resolved slot rectangle. Slot-capable implementations must
-    /// retain this rectangle as their actual bounds, including hit geometry.
+    /// 分配解析后的 Slot 矩形；支持 Slot 的实现必须将此矩形保留为实际边界，
+    /// 命中几何也必须与之保持一致。
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.arrange(rect);
     }
     /// 根据父布局给出的矩形重新计算自身与子控件位置。
     fn layout(&mut self, origin: Vec2, max_size: Vec2);
-    /// Assigns the final rectangle produced by the parent arrange pass.
+    /// 分配父布局排列阶段产生的最终矩形；默认转交 `layout`。
     fn arrange(&mut self, rect: Rect) {
         self.layout(rect.min, rect.size());
     }
-    /// Whether this widget consumes a slot in a flow/grid layout.
+    /// 声明此控件是否占据流式／网格布局中的位置。
     fn layout_participation(&self) -> LayoutParticipation {
         LayoutParticipation::Flow
     }
     /// 控件在画布上的实际矩形。
     fn bounds(&self) -> Rect;
-    /// Common visibility used consistently by layout, paint, input, focus, and semantics.
+    /// 布局、绘制、输入、焦点和语义共同读取的可见性。
     fn visibility(&self) -> WidgetVisibility {
         WidgetVisibility::Visible
     }
-    /// Whether the widget can currently respond to user interaction.
+    /// 声明控件当前是否可响应用户交互。
     fn is_enabled(&self) -> bool {
         true
     }
     /// 将绘制命令写入渲染器。
     fn render(&self, renderer: &mut Renderer);
-    /// Describes a visible portal/overlay owned by this widget, if any.
+    /// 描述此控件拥有的可见 Portal／浮层；无浮层时返回 None。
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         None
     }
-    /// Visible inline trigger for this overlay, in the owner's retained coordinates.
-    ///
-    /// Scene translates and clips this rectangle against ancestor hit boundaries.
-    /// Pointer presses here keep the popup open and route through the real child
-    /// path. This does not enlarge popup bounds or change pointer blocking.
+    /// 浮层可见的行内触发区域，使用所有者的保留坐标。
+    /// Scene 按祖先命中边界平移和裁剪此矩形；按下该区域时保留弹层，
+    /// 并沿真实子路径路由，不扩张弹层边界或改变指针阻断策略。
     fn overlay_trigger_bounds(&self) -> Option<Rect> {
         None
     }
-    /// Additional retained roots allowed by this overlay's modal focus scope.
-    /// The owner subtree is always included. Only visible `focus_scope` overlays
-    /// use these roots; a higher modal scope replaces the entire allowed set.
-    /// External roots inside another visible modal scope are rejected.
-    /// Roots affect focus, keyboard contexts, capture validity and accessibility,
-    /// while pointer blocking continues to use the overlay descriptor's bounds.
+    /// 此浮层模态焦点作用域允许的附加保留根；所有者子树始终包含在内。
+    /// 只有可见的 `focus_scope` 浮层使用这些根，更高模态作用域替换整个允许集合；
+    /// 拒绝位于另一可见模态作用域内部的外部根。
+    /// 这些根影响焦点、键盘上下文、捕获有效性及辅助功能，
+    /// 指针阻断仍按浮层描述符的边界处理。
     fn overlay_focus_roots(&self) -> &[WidgetId] {
         &[]
     }
-    /// Applies a dismissal selected by the global Overlay Manager.
-    ///
-    /// Returning `None` means this widget does not own a dismissible overlay.
+    /// 应用全局 Overlay Manager 选定的关闭操作。
+    /// 返回 `None` 表示此控件没有可关闭的浮层。
     fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
         None
     }
-    /// Paints the detached overlay portion. Inline widgets keep `render` separate.
+    /// 绘制脱离行内布局的浮层部分；同时拥有行内内容的控件须单独实现 `render`。
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.render(renderer);
     }
-    /// Supplies the scene viewport used to place detached overlays.
-    ///
-    /// The scene calls this after layout. Widgets without detached content can
-    /// keep the default no-op implementation.
+    /// 提供用于定位浮层的场景视口，由 Scene 在布局后调用；
+    /// 没有独立浮层内容的控件可保留默认空实现。
     fn prepare_overlay(&mut self, _viewport: Rect) {}
-    /// Opt a detached anchored popup into the full scene's available bounds.
-    /// Coordinates remain local to its owner (including any scroll translation).
-    /// This affects popup placement, not whether the whole widget is a portal.
+    /// 允许锚定弹层使用完整场景可用边界定位。坐标仍相对所有者，包含滚动平移；
+    /// 此选项只影响弹层定位，不将整个控件改为 Portal。
     fn overlay_escapes_parent_clip(&self) -> bool {
         false
     }
-    /// Declares this widget's visible icons before the renderer borrows the atlas.
+    /// 在渲染器借用图集前声明此控件可见的图标请求。
     fn collect_icon_requests(&self, _collector: &mut crate::IconRequestCollector) {}
-    /// Returns the logical caret rectangle used by the platform IME candidate window.
+    /// 返回平台 IME 候选窗使用的逻辑像素光标矩形。
     fn ime_cursor_rect(&self) -> Option<Rect> {
         None
     }
     /// 控件当前是否需要重新生成几何。
     fn is_dirty(&self) -> bool;
-    /// Describes invalidation owned by this node, excluding descendants.
+    /// 报告此节点自身的失效级别，不包含后代；默认将脏状态视为 Layout。
     fn invalidation(&self) -> WidgetInvalidation {
         if self.is_dirty() {
             WidgetInvalidation::Layout
@@ -272,27 +264,27 @@ pub trait Widget: Any {
     }
     /// 渲染完成后清除脏标记。
     fn mark_clean(&mut self);
-    /// Visits active structural children in paint order.
+    /// 按绘制顺序访问活动的结构子节点。
     fn visit_children(&self, _visitor: &mut dyn FnMut(&dyn Widget)) {}
-    /// Visits active structural children in paint order.
+    /// 按绘制顺序访问活动的结构子节点。
     fn visit_children_mut(&mut self, _visitor: &mut dyn FnMut(&mut dyn Widget)) {}
-    /// Visits every owned child, including inactive pages used by ID lookup.
+    /// 访问所有拥有的子节点，包括非活动页面，供身份查找和保留状态维护使用。
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.visit_children(visitor);
     }
-    /// Mutable counterpart of [`Widget::visit_all_children`].
+    /// [`Widget::visit_all_children`] 的可变访问形式；必须覆盖隐藏、折叠和非活动子树。
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.visit_children_mut(visitor);
     }
-    /// Returns true while this node requires another frame without new input.
+    /// 此节点在没有新输入时仍需要下一帧，则返回 true。
     fn needs_frame(&self) -> bool {
         false
     }
-    /// Whether this node participates in sequential keyboard focus navigation.
+    /// 声明此节点是否参与顺序键盘焦点导航。
     fn is_focusable(&self) -> bool {
         false
     }
-    /// Declares how the widget participates in pointer and sequential focus.
+    /// 声明控件参与指针聚焦与顺序焦点导航的方式。
     fn focus_policy(&self) -> FocusPolicy {
         if self.is_focusable() {
             FocusPolicy::Strong
@@ -300,81 +292,82 @@ pub trait Widget: Any {
             FocusPolicy::None
         }
     }
-    /// Stable ordering key used before structural paint order during Tab navigation.
+    /// Tab 导航先按此稳定键排序，再按结构绘制顺序排序。
     fn tab_index(&self) -> i32 {
         0
     }
-    /// An open overlay may own keyboard/text commands without transferring the
-    /// logical editor focus. Only eligible overlays inside the active modal roots
-    /// are considered. Focus-scope owners retain normal descendant keyboard routing.
+    /// 打开的浮层可接管键盘／文本命令，同时保留原文本编辑焦点。
+    /// 仅考虑活动模态根内符合条件的浮层；焦点作用域所有者仍沿正常后代路径路由键盘。
     fn captures_overlay_keyboard(&self) -> bool {
         false
     }
 
-    /// Retain the current editor focus while activating this action. Does not
-    /// disable Tab navigation or explicit programmatic/accessibility Focus.
+    /// 声明激活动作时是否保留当前编辑焦点；
+    /// 不禁用 Tab 导航或程序／辅助技术显式发起的 Focus。
     fn activation_focus_policy(&self) -> ActivationFocusPolicy {
         ActivationFocusPolicy::Default
     }
 
-    /// Whether this node currently participates in pointer hit testing.
+    /// 声明此节点当前是否参与指针命中测试。
     fn hit_test_visible(&self) -> bool {
         true
     }
+    /// 指定自身表面与后代的命中参与方式；仍须满足公共可见性和启用门禁。
     fn hit_test_behavior(&self) -> HitTestBehavior {
         HitTestBehavior::SelfAndChildren
     }
-    /// New local tool layers may block disabled controls without dispatching
-    /// input to them. Legacy trees keep their previous pass-through behavior.
+    /// 局部工具层可阻断禁用控件，同时不向其分发输入；
+    /// 旧控件树保留原有穿透行为。
     fn blocks_disabled_descendants(&self) -> bool {
         false
     }
-    /// Returns platform-neutral accessibility information for this widget.
+    /// 返回此控件的平台无关辅助功能信息。
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()
     }
-    /// Explicit opt-in for bounded observers. Never call allocating legacy
-    /// semantics as a fallback: unknown/custom widgets remain inaccessible.
+    /// 显式支持有预算的观察者；不能回退到会分配内存的旧 semantics 入口。
+    /// 未接入的未知／自定义控件仍拒绝有界观察。
     fn bounded_semantics(
         &self,
         _budget: &mut crate::SemanticsBudget,
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
         Err(crate::SemanticsSnapshotError::UnsupportedWidget)
     }
-    /// Constant-time structural slot indexing in retained child order. Inactive
-    /// slots may return None; every slot is charged before iteration.
-    /// Ancestors may opt in without exposing
-    /// their own semantics. None explicitly refuses bounded traversal.
+    /// 按保留子节点顺序提供常数时间的结构槽索引；非活动槽可返回 None，
+    /// 遍历前对每个槽计入预算。祖先可支持遍历而不公开自身语义；
+    /// 返回 None 明确拒绝有界遍历。
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         None
     }
+    /// 常数时间读取已校验索引的活动子槽；不分配完整子列表。
     fn bounded_semantics_child(&self, _index: usize) -> Option<&dyn Widget> {
         None
     }
+    /// 有界子槽的可变访问形式，遵循相同索引与活动性约定。
     fn bounded_semantics_child_mut(&mut self, _index: usize) -> Option<&mut dyn Widget> {
         None
     }
-    /// Additional clip for one bounded child slot, in the parent's retained
-    /// coordinate space (before `children_translation`). Constant-time and
-    /// read-only; None adds no clip. Empty clips mean no visible child pixels.
-    /// Consumers must validate the slot against `bounded_semantics_child_count`
-    /// first. This does not declare another scroll viewport or change routing.
+    /// 为有界子槽提供附加裁剪，使用父级保留坐标（在 `children_translation` 之前）。
+    /// 查询只读且为常数时间；None 不增加裁剪，空矩形表示子节点没有可见像素。
+    /// 调用前须用 `bounded_semantics_child_count` 校验槽索引。
+    /// 此方法不声明额外滚动视口，也不改变事件路由。
     fn bounded_semantics_child_clip(&self, _index: usize) -> Option<Rect> {
         None
     }
+    /// 在给定预算内返回当前可观察的选择候选；不支持选择的控件默认返回空集合。
     fn bounded_select_options(
         &self,
         _budget: &mut crate::SemanticsBudget,
     ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
         Ok(Vec::new())
     }
-    /// Stable virtual rows/tabs/items owned by this widget. Retained children are
-    /// added by the scene separately; do not duplicate them in this list.
+    /// 返回此控件拥有的稳定虚拟行／页签／条目；
+    /// Scene 另行加入保留子节点，此处不得重复列出。
     fn semantics_children(&self) -> Vec<super::state::SemanticsNode> {
         Vec::new()
     }
-    /// Handles an advertised semantic command using the widget's normal action
-    /// helpers. None allows the scene's shared focus/activation routing fallback.
+    /// 通过控件正常动作辅助入口执行已声明支持的语义命令；
+    /// None 允许 Scene 回退到共享焦点／激活路由。
     fn perform_semantics_action(
         &mut self,
         _target: WidgetId,
@@ -382,12 +375,12 @@ pub trait Widget: Any {
     ) -> Option<WidgetUpdate> {
         None
     }
-    /// Optional retained descendant that receives focus after this owner's semantic
-    /// action. Scene validates visibility, enabled state, ancestry and focus scope.
+    /// 可选的保留后代，在所有者语义操作后接收焦点；
+    /// Scene 负责校验可见性、启用状态、祖先关系与焦点作用域。
     fn semantics_focus_target(&self) -> Option<WidgetId> {
         None
     }
-    /// Returns the common state consumed by scene services without downcasting.
+    /// 返回场景服务读取的公共状态，无需向具体控件类型转型。
     fn widget_state(&self) -> WidgetState {
         WidgetState {
             id: self.id(),
@@ -403,21 +396,21 @@ pub trait Widget: Any {
             semantics: self.semantics(),
         }
     }
-    /// Optional clip restricting which part of the node can route hits to children.
+    /// 可选裁剪，限制节点中能够向子节点路由命中的区域。
     fn hit_test_children_clip(&self) -> Option<Rect> {
         None
     }
-    /// Paint-space translation applied to descendants without changing their
-    /// retained layout geometry. Scroll containers use this to move a subtree
-    /// without re-running child measure or layout.
+    /// 应用于后代绘制坐标的平移，不改变其保留布局几何；
+    /// 滚动容器借此移动子树，无需重新测量或布局子节点。
     fn children_translation(&self) -> Vec2 {
         Vec2::ZERO
     }
-    /// Lets node-owned chrome (splitters, tab bars) win before child traversal.
+    /// 允许节点自身装饰（分隔条、页签栏）在遍历子节点前优先取得命中。
     fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
         false
     }
-    /// Applies the normalized state for one routed event and emits widget-independent output.
+    /// 应用单个路由事件的归一状态，并产生控件无关的输出；
+    /// 默认 `handle_event` 使用此适配入口，不构成独立的场景分发路径。
     fn apply_event_state(
         &mut self,
         _interaction: EventState,
@@ -426,30 +419,33 @@ pub trait Widget: Any {
     ) -> WidgetUpdate {
         WidgetUpdate::default()
     }
-    /// Advances animations and timers without replaying input for routed widgets.
+    /// 推进动画与计时器，不为路由控件重放输入。
     fn update_frame(&mut self, _delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
         WidgetUpdate::default()
     }
-    /// Applies a logical-pixel scroll delta when this widget can consume it.
-    /// Whether this arranged widget can receive wheel input. This is a read-only
-    /// capability query; it must not consume a delta or change scroll position.
+    /// 查询已排列控件是否可接收滚轮输入；此查询只读，
+    /// 不得消费滚动量或改变滚动位置。
     fn accepts_wheel_input(&self) -> bool {
         false
     }
-    /// Position-aware wheel admission for chrome that occupies only part of a widget.
-    /// The position uses this widget's arranged coordinate space.
+    /// 按位置判断仅占控件部分区域的装饰是否接收滚轮；
+    /// 位置使用此控件排列后的坐标空间。
     fn accepts_wheel_input_at(&self, _position: Vec2) -> bool {
         self.accepts_wheel_input()
     }
+    /// 尝试消费逻辑像素滚动增量；返回 true 表示已消费，由调用方据此决定是否继续向祖先传递。
     fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         false
     }
-    /// Applies runtime theme roles owned by this widget.
+    /// 只应用此控件自身拥有的运行主题角色，并保留显式样式覆盖；
+    /// Scene 统一遍历完整保留树传播主题，此方法不递归普通子节点。
     fn apply_theme(&mut self, _theme: &Theme) {}
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    /// Handles one routed event through the shared normalization path.
+    /// 通过共享归一化入口处理单个路由事件。默认实现在 Target 阶段
+    /// 对 Down 请求捕获，对 Up／Cancel 请求释放；可转换的事件交给 `apply_event_state`。
+    /// 自定义状态机须处理取消及失效，不得将捕获／释放请求误当作作品事务。
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Target
             && let UiEventKind::Pointer(pointer) = &event.kind
@@ -469,7 +465,7 @@ pub trait Widget: Any {
     }
 }
 
-/// 简化 Box<dyn Widget> 的类型别名。
+/// 简化 `Box<dyn Widget>` 的类型别名。
 pub type WidgetRef = Box<dyn Widget>;
 
 #[cfg(test)]

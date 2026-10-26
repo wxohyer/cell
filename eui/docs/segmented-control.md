@@ -1,5 +1,14 @@
 # SegmentedControl：稳定身份的即时单选
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `SegmentedControl`、`SegmentItem`、`SegmentId` |
+| 实现 | [控件源码](../src/widgets/segmented.rs) |
+| 职责与边界 | 稳定身份的单项选择，支持受控与空选择；领域值由外层适配。 |
+
+
 `SegmentedControl` 用于少量互斥选项的即时切换。当前业务动作仍是
 `SelectionChanged`，载荷仍为 `Selection { index, key: StableId(SegmentId UUID) }`。
 默认 Selected 绑定捕获 Number 下标，输入保留既有 Number／可解析数字 Text 兼容。

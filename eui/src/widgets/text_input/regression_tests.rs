@@ -347,7 +347,7 @@ fn large_paste_uses_cluster_prefix_and_preserves_the_unselected_host_suffix() {
             ..Default::default()
         },
     );
-    // 9 retained UTF-16 units; each complete emoji cluster costs 5 units.
+    // 保留 9 个 UTF-16 单元；每个完整 Emoji 字素簇占 5 个单元。
     let expected = format!("head {}tail", "👩‍💻".repeat((1024 - 9) / 5));
     assert_eq!(input.text(), expected);
     assert_eq!(input.text().encode_utf16().count(), 1024);

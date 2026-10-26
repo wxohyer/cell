@@ -1,8 +1,8 @@
 use super::TimeValue;
 use std::collections::BTreeMap;
 
-/// Sparse, bounded disabled-time rules. Host-controlled values may still display;
-/// every user admission path validates the same rules before publishing a value.
+/// 稀疏且有界的时间禁用规则。宿主控制的值仍可显示；
+/// 所有用户输入入口都在发布值前校验同一组规则。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TimePickerDisabledRules {
     pub hours: Vec<u8>,

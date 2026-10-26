@@ -1,15 +1,17 @@
-//! Thin composite adapter: editing, stepping, formatting and clipboard remain owned
-//! by the standard input widgets. Only their edit receipts are translated by the picker.
+//! 轻量组合适配器：编辑、步进、格式与剪贴板仍由标准输入控件负责。
+//! 颜色选择器只转换它们的编辑回执。
 use super::super::{InputNumber, InputNumberStyle};
 use super::*;
 use crate::widgets::widget::EventContext;
 
+/// 持有标准文本或数字输入控件，复用其编辑与剪贴板协议。
 #[derive(Clone, Debug)]
 enum FieldControl {
     Text(TextInput),
     Number(InputNumber),
 }
 
+/// 包装单个颜色字段并缓存编辑回执，供颜色选择器统一解释。
 #[derive(Clone, Debug)]
 pub(super) struct ColorField {
     control: FieldControl,
@@ -17,6 +19,7 @@ pub(super) struct ColorField {
 }
 
 impl ColorField {
+    /// 创建允许失焦提交的标准文本字段，并应用默认主题。
     pub(super) fn text_input() -> Self {
         let mut input = TextInput::new();
         input.set_submit_on_blur(true);
@@ -27,6 +30,7 @@ impl ColorField {
         field.apply_theme(&Theme::default());
         field
     }
+    /// 按通道索引创建标准数字字段，配置百分比或角度范围与显示精度。
     pub(super) fn number(index: usize) -> Self {
         let mut input = InputNumber::new();
         input.set_step(1.);
@@ -74,6 +78,7 @@ impl ColorField {
             _ => "",
         }
     }
+    /// 静默同步文本字段，不合成用户输入回执。
     pub(super) fn set_text_silent(&mut self, text: &str) {
         if let FieldControl::Text(v) = &mut self.control {
             v.set_text_silent(text);
@@ -97,6 +102,7 @@ impl ColorField {
             FieldControl::Number(v) => v.clear_error(),
         }
     }
+    /// 按顺序取出并清空该字段积累的编辑回执。
     pub(super) fn take_receipts(&mut self) -> Vec<UiAction> {
         std::mem::take(&mut self.receipts)
     }
@@ -110,8 +116,8 @@ impl ColorField {
                 input.style().spinner_width,
             ),
         };
-        // Retain a raster overhang margin in addition to the measured advance.
-        // The minimum protects compact fields before a host font scope is installed.
+        // 在测量的字形前进量外保留栅格外扩余量；
+        // 最小值保证宿主字体作用域安装前的紧凑字段仍有足够空间。
         (estimate_text_size(sample, font_size).x + padding * 2. + chrome + 2.)
             .ceil()
             .max(minimum)
@@ -242,7 +248,7 @@ impl Widget for ColorField {
             }
         }
     }
-    // Expose the standard control to introspection, keeping its stable identity.
+    // 向内省接口暴露标准控件，保留其稳定身份。
     fn as_any(&self) -> &dyn std::any::Any {
         self.inner().as_any()
     }

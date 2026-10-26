@@ -1,4 +1,4 @@
-//! F1 execution belongs to the independent test agent. The production atlas remains unchanged.
+//! 字体后端候选结果、编辑几何、缓存与资源预算的回归对照。
 use super::{FontManager, FontRequest, backend::*, layout::*};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -14,8 +14,8 @@ fn faces(platform: bool) -> Vec<BackendFace> {
         .map(|id| BackendFace::new(fresh_source(manager.candidate_source(id).unwrap())))
         .collect()
 }
-// Each test owns independent lazy counters without copying TTC/application bytes. Aliases
-// within a test still share the same source and therefore the same backend owner.
+// 每个测试拥有独立惰性计数，不复制 TTC/应用字节。
+// 同一测试内别名仍共享来源及同一后端拥有者。
 fn fresh_source(
     source: std::sync::Arc<super::data::FaceData>,
 ) -> std::sync::Arc<super::data::FaceData> {
@@ -95,8 +95,8 @@ fn candidate_ligatures_and_combining_marks_keep_all_grapheme_stops() {
     }
     let fixture = ligature_fixture_faces();
     let ffi = measured("ffi", &fixture, LayoutOptions::default());
-    // Frozen Noto Serif SHA; independently checked with C HarfBuzz 14.6 default
-    // LTR/Latn/en: ffi is glyph2144, advance1002 at UPEM1000; fi is 2146/663.
+    // 固定 Noto Serif SHA；独立 C HarfBuzz 14.6 按默认 LTR/Latn/en 核验：
+    // UPEM1000 下 ffi 为 glyph2144、advance1002，fi 为 2146/663。
     assert_eq!(ffi.glyphs.len(), 1);
     assert_eq!(ffi.glyphs[0].glyph, 2144);
     assert_eq!(ffi.glyphs[0].cluster, 0..3);
@@ -135,8 +135,8 @@ fn candidate_hard_lines_controls_and_dpr_are_logical() {
     assert_eq!(zero_width.geometry.lines.len(), 3);
     let text = measured("A\t B\r\n\n", &faces, LayoutOptions::default());
     assert_eq!(text.geometry.lines.len(), 2);
-    // Frozen F0 empty hard-break lines keep one canonical stop after the
-    // terminator; a pre-LF alias at the same x is not an editable extra stop.
+    // 固定 F0 的空硬换行行只保留消耗终止符后的规范停点；
+    // 相同 x 的 LF 前别名不构成额外可编辑停点。
     assert_eq!(text.geometry.lines[1].boundaries.len(), 1);
     assert_eq!(text.geometry.lines[1].boundaries[0].byte, 7);
     assert_eq!(text.geometry.lines[1].boundaries.last().unwrap().byte, 7);
@@ -166,8 +166,8 @@ fn candidate_hard_lines_controls_and_dpr_are_logical() {
 
 #[test]
 fn candidate_multiline_vertical_positions_match_frozen_f0_metrics() {
-    // F0 commit988b72b7, bundled fonts, fixture v1, size18/DPR1/width360/line-height1.15.
-    // Values are from independent old-backend p4-shaping and p4-cjk-bundled reports.
+    // F0 commit988b72b7、内置字体、夹具 v1、size18/DPR1/width360/line-height1.15。
+    // 数值来自独立旧后端 p4-shaping 与 p4-cjk-bundled 报告。
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../tests/fixtures/font-memory/corpora.json"
     ))
@@ -358,7 +358,7 @@ fn candidate_repeated_glyph_bounds_are_sparse_and_source_access_is_batched() {
         faces.iter().map(|f| f.stats().outline_draws).sum::<u64>(),
         1
     );
-    // One cmap batch, paragraph shape, final-line shape, unique-bounds batch.
+    // 一次 cmap 批查询、段落整形、最终行整形和唯一边界批查询。
     assert_eq!(
         faces.iter().map(|f| f.stats().source_accesses).sum::<u64>(),
         4
@@ -437,7 +437,7 @@ fn candidate_bad_source_falls_back_with_diagnostic_and_all_bad_sources_fail() {
         FaceBytes::Static(bytes) => *bytes,
         _ => panic!("bundled source must remain static"),
     };
-    // Simulate a catalog/source identity becoming invalid after registration.
+    // 模拟注册后目录/来源身份失效。
     let bad = BackendFace::new(std::sync::Arc::new(FaceData {
         key: uuid::Uuid::new_v4(),
         collection_index: u32::MAX,
@@ -606,8 +606,8 @@ fn candidate_shaping_budget_failure_is_rejected_and_next_shape_is_clean() {
         ),
         Err(BackendError::Budget(_))
     ));
-    // This invokes the actual font shaper with a positive budget; it must not publish
-    // the apparently well-formed partial glyphs retained when that budget is consumed.
+    // 以正预算调用真实字体整形器；预算耗尽时，
+    // 不能发布残留的表面合法部分字形。
     assert!(matches!(
         face.shape(
             "office ffi AV",
@@ -742,7 +742,7 @@ fn candidate_pipeline_probe() {
     let mut report = Vec::new();
     for platform in [false, true] {
         let mut sample_faces = faces(platform);
-        // Math samples explicitly request the math face; UI default fallback must not acquire it.
+        // 数学样例显式请求数学字体面；UI 默认后备不得获取它。
         let math_manager = FontManager::new();
         let math_request =
             FontRequest::families(super::FontFamilyList::new([super::FontFamily::named(

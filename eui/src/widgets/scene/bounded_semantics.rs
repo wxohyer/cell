@@ -1,10 +1,11 @@
-//! Budgeted subtree resolution. Never invokes a widget's allocating legacy tree API.
+//! 预算约束下的子树解析，不调用控件旧的分配式语义树 API。
 use super::*;
 use crate::{
     BoundedSemanticsNode, BoundedSemanticsSnapshot, SemanticsBudget, SemanticsLimits,
     SemanticsSnapshotError as Error,
 };
 
+/// 有界递归当前路径继承的启用、平移与裁剪状态，不拥有完整控件子树。
 #[derive(Clone, Copy)]
 struct Inherited {
     enabled: bool,
@@ -68,8 +69,8 @@ fn children(widget: &dyn Widget, budget: &mut SemanticsBudget) -> Result<usize, 
     Ok(count)
 }
 impl UiScene {
-    /// Reads a known active widget through bounded structural indices only.
-    /// This does not inspect its semantics or repair a dirty/global index.
+    /// 仅通过有界结构索引读取已知活动控件。
+    /// 不观察语义，也不修复脏索引或全局索引。
     pub fn with_widget_bounded<R>(
         &self,
         id: WidgetId,
@@ -116,9 +117,8 @@ impl UiScene {
         Ok(visitor(widget))
     }
 
-    /// A complete, bounded observation of an explicitly registered retained root.
-    /// An incomplete/dirty index or unsupported widget fails closed; this method
-    /// never repairs the index by traversing an arbitrary entire widget tree.
+    /// 对显式注册保留根做完整、有界观察。
+    /// 索引不完整/脏或控件不支持时拒绝，不遍历任意整棵控件树修复索引。
     pub fn semantics_subtree_bounded(
         &self,
         root: WidgetId,
@@ -369,8 +369,8 @@ impl UiScene {
             }
             let path = ids.to_vec();
             let slots = &snapshot.paths[index];
-            // All scroll queries are direct indexed paths. Reserve their whole
-            // worst-case path work before any focus/scroll/widget side effect.
+            // 所有滚动查询都走直接索引路径；任何焦点/滚动/控件副作用前，
+            // 先预留全部最坏路径工作量。
             let depth = slots.len();
             let mut routing_depth = depth;
             let mut edges: Vec<_> = path
@@ -392,8 +392,8 @@ impl UiScene {
                     }
                 }
             }
-            // Conservative bound for repeated indexed scroll geometry, ancestor
-            // edit notifications, owner accesses and capture/target/bubble focus.
+            // 保守计入重复索引滚动几何、祖先编辑通知、拥有者访问
+            // 以及捕获/目标/冒泡焦点路由的工作上界。
             let work = depth
                 .checked_mul(depth + 1)
                 .and_then(|n| n.checked_mul(2))
@@ -511,8 +511,7 @@ fn bounded_scroll_geometry(
     let mut viewport = None;
     for depth in 0..=slots.len() {
         if depth == parent_depth {
-            // Only this widget's own viewport can request scrolling. An
-            // enclosing body clip is not a new scroll container.
+            // 只有控件自身视口能请求滚动；外层正文裁剪不是新的滚动容器。
             viewport = widget
                 .hit_test_children_clip()
                 .map(|clip| shifted(clip, inherited.translation))
@@ -528,8 +527,7 @@ fn bounded_scroll_geometry(
         let slot = slots[depth];
         let mut next = descend(widget, slot, inherited).ok()?;
         if depth == parent_depth {
-            // Keep the target's intervening clips, but exclude the viewport
-            // we are trying to scroll into and all clips outside it.
+            // 保留目标与视口之间的裁剪，排除要滚入的视口及其外侧全部裁剪。
             next.clip = widget
                 .bounded_semantics_child_clip(slot)
                 .map(|clip| shifted(clip, inherited.translation))

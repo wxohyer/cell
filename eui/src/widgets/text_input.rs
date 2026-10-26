@@ -28,7 +28,7 @@ use crate::{
     style::Theme,
 };
 
-/// 单行文本输入控件，支持基础的插入、删除和光标移动。
+/// 可配置单行／多行的文本编辑控件，拥有缓冲、字节光标、选择、IME 与编辑修订；几何为字体服务派生缓存，作品提交由宿主负责。
 pub struct TextInput {
     id: WidgetId,
     text: String,
@@ -44,8 +44,8 @@ pub struct TextInput {
     prefix_icon: Option<crate::IconRef>,
     suffix_icon: Option<crate::IconRef>,
     allow_clear: bool,
-    // Composite fields may retain their own clear intent while prohibiting typing.
-    // None colors preserve the ordinary TextInput palette without a style migration.
+    // 组合字段可在禁止键入时保留自身清空意图；
+    // None 颜色沿用普通 TextInput 配色，无需迁移样式。
     decoration_icon_color: Option<Color32>,
     decoration_clear_color: Option<Color32>,
     clear_in_read_only: bool,
@@ -153,6 +153,7 @@ impl Clone for TextInput {
     }
 }
 
+/// 文本编辑的派生测量候选，保存显示／源文本映射、字体戳与命中几何；不作为文本权威。
 #[derive(Clone, Debug)]
 struct EditingGeometry {
     text: String,
@@ -168,16 +169,16 @@ struct EditingGeometry {
     origin: Vec2,
 }
 
-/// Hit-test snapshot of the last successful CPU paint candidate. It is not a
-/// reusable measurement: every new paint still asks the logical service again.
+/// 最近一次成功 CPU 绘制候选的命中快照；不作为可复用测量结果，
+/// 每次新绘制仍重新查询逻辑测量服务。
 #[derive(Clone, Debug)]
 struct PaintedEditingGeometry {
     editing: EditingGeometry,
     source_preedit: String,
 }
 
-/// Dedicated mesh export may prepare fresh text while the normal Scene mesh
-/// stays cached. Restore all editing projections when that observer paint ends.
+/// 专用网格导出可在正常 Scene 网格仍缓存时准备新文本；
+/// 观察性绘制结束时恢复全部编辑投影。
 struct RestoreTextInputExport<'a> {
     input: &'a TextInput,
     caret: Option<Rect>,
@@ -204,10 +205,12 @@ impl Default for TextInput {
 }
 
 impl TextInput {
+    /// 创建接受默认主题传播的空单行输入框，默认启用且可编辑。
     pub fn new() -> Self {
         Self::themed(TextInputStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以调用方拥有的完整样式创建空单行输入框，默认主题不覆盖该样式。
     pub fn with_style(style: TextInputStyle) -> Self {
         Self::themed(style, false)
     }
@@ -272,6 +275,7 @@ impl TextInput {
         }
     }
 
+    /// 静默设置占位文案；变化只请求 Paint，不改变文本缓冲。
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
         let new_placeholder = placeholder.into();
         if self.placeholder.as_deref() != Some(new_placeholder.as_str()) {
@@ -280,13 +284,15 @@ impl TextInput {
         }
     }
 
+    /// 返回真实编辑缓冲；密码模式下此入口仅供可信宿主使用。
     pub fn text(&self) -> &str {
         &self.text
     }
 
+    /// 静默投影宿主文本；同值保留实时选区及组合输入，实际变化将光标移到末尾并退役旧编辑会话。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
-        // Controlled binding echoes must preserve the live selection/composition.
+        // 受控绑定的回显必须保留当前选择与组合输入。
         if self.text == text {
             return;
         }
@@ -296,18 +302,17 @@ impl TextInput {
         self.layout_dirty |= self.multiline;
     }
 
-    /// Replace the host-owned projection without producing user edit actions.
-    /// Retires selection, composition and deferred clipboard edit revisions even
-    /// when the new text equals the old buffer. Focus and declared blur policy remain.
+    /// 替换宿主拥有的投影，不产生用户编辑 Action。
+    /// 即使新文本等于旧缓冲，也退役选择、组合输入和延后剪贴板编辑修订；
+    /// 保留焦点和已声明的失焦策略。
     pub fn set_text_silent(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.cursor = self.text.len();
         self.retire_edit_session(false);
     }
 
-    /// Cancel transient editing before a host transition. Suppression applies only
-    /// to the next actual focus-out while this session remains focused; new user
-    /// interaction cancels it. This never changes the declared submit-on-blur policy.
+    /// 在宿主切换前取消临时编辑。抑制只作用于会话仍聚焦期间的下一次实际失焦；
+    /// 新用户交互会清除此抑制，不改变已声明的失焦提交策略。
     pub fn retire_edit_session(&mut self, suppress_blur_once: bool) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.preedit.clear();
@@ -326,35 +331,42 @@ impl TextInput {
         self.dirty = true;
     }
 
+    /// 返回真实文本中的 UTF-8 字节光标位置。
     pub fn cursor(&self) -> usize {
         self.cursor
     }
 
+    /// 返回尚未提交的 IME 组合文本，不属于编辑正文。
     pub fn preedit(&self) -> &str {
         &self.preedit
     }
 
-    /// Reports an unconfirmed composition without exposing its text.
+    /// 报告是否存在尚未确认的组合输入，不暴露组合文本。
     pub fn has_pending_composition(&self) -> bool {
         !self.preedit.is_empty()
     }
 
+    /// 查询本控件保存的逻辑焦点状态。
     pub fn is_focused(&self) -> bool {
         self.focused
     }
 
+    /// 配置普通失焦是否产生提交结果；不立即提交，也不修改一次性失焦抑制。
     pub fn set_submit_on_blur(&mut self, enabled: bool) {
         self.submit_on_blur = enabled;
     }
 
+    /// 查询当前是否应绘制焦点提示。
     pub fn is_focus_visible(&self) -> bool {
         self.focus_visible
     }
 
+    /// 查询文本输入的启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 静默切换门禁并推进编辑修订；禁用时清除焦点、选区、组合输入和装饰按压，不更改正文。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled == enabled {
             return;
@@ -377,10 +389,12 @@ impl TextInput {
         self.dirty = true;
     }
 
+    /// 查询文本输入是否只读；选择与复制沿控件独立策略处理。
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
 
+    /// 静默切换只读并使旧剪贴板修订失效；进入只读时终止指针选择、装饰按压及组合输入，保留正文。
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only != read_only {
             self.edit_revision = self.edit_revision.wrapping_add(1);
@@ -394,12 +408,13 @@ impl TextInput {
         }
     }
 
-    /// Password mode masks one bullet per extended grapheme cluster. The real
-    /// buffer remains available only to the trusted application/binding owner.
+    /// 密码模式对每个扩展字素簇显示一个圆点；
+    /// 真实缓冲仅供可信应用／绑定所有者访问。
     pub fn is_password(&self) -> bool {
         self.password
     }
 
+    /// 切换密码掩码模式并推进编辑修订；退出时关闭明文显示，清理派生几何及滚动并请求 Layout。
     pub fn set_password(&mut self, password: bool) {
         if self.password != password {
             self.password = password;
@@ -422,6 +437,7 @@ impl TextInput {
         }
     }
 
+    /// 将真实文本字节位置投影到当前密码掩码显示串，保持扩展字素边界。
     fn display_byte(&self, text: &str, byte: usize) -> usize {
         if self.password && !self.password_visible.get() {
             text[..clamp_grapheme_index(text, byte)]
@@ -433,6 +449,7 @@ impl TextInput {
         }
     }
 
+    /// 将掩码显示串字节位置映射回真实文本字素边界，明文模式保持字节位置。
     fn source_byte(&self, text: &str, byte: usize) -> usize {
         if self.password && !self.password_visible.get() {
             text.grapheme_indices(true)
@@ -443,10 +460,12 @@ impl TextInput {
         }
     }
 
+    /// 返回宿主设置的错误文案。
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
+    /// 静默设置错误文案；变化请求 Layout 与重绘，不判定业务提交是否成功。
     pub fn set_error(&mut self, message: impl Into<String>) {
         let message = message.into();
         if self.error.as_deref() != Some(message.as_str()) {
@@ -456,6 +475,7 @@ impl TextInput {
         }
     }
 
+    /// 清除宿主错误文案；有变化时请求 Layout 与重绘。
     pub fn clear_error(&mut self) {
         if self.error.take().is_some() {
             self.dirty = true;
@@ -463,6 +483,7 @@ impl TextInput {
         }
     }
 
+    /// 将字节位置钳到有效字素边界，清空选区并推进编辑修订；不修改正文。
     pub fn set_cursor(&mut self, cursor: usize) {
         self.preferred_column = None;
         self.edit_revision = self.edit_revision.wrapping_add(1);
@@ -487,10 +508,12 @@ impl TextInput {
         self.dirty = true;
     }
 
+    /// 查询是否允许多行文本布局和输入。
     pub fn is_multiline(&self) -> bool {
         self.multiline
     }
 
+    /// 静默切换多行模式，变化推进编辑修订并请求 Layout；现有正文不作转换。
     pub fn set_multiline(&mut self, multiline: bool) {
         if self.multiline != multiline {
             self.edit_revision = self.edit_revision.wrapping_add(1);
@@ -500,10 +523,12 @@ impl TextInput {
         }
     }
 
+    /// 返回当前解析后的输入框样式。
     pub fn style(&self) -> &TextInputStyle {
         &self.style
     }
 
+    /// 取得样式可变引用并转为调用方完整拥有，退出主题和声明式管理；立即请求 Layout 与重绘。
     pub fn style_mut(&mut self) -> &mut TextInputStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -512,6 +537,7 @@ impl TextInput {
         &mut self.style
     }
 
+    /// 返回最近有效绘制的光标矩形；活动字体测量戳已变化时拒绝返回陈旧几何。
     pub fn caret_rect(&self) -> Option<Rect> {
         let caret = self.caret_rect.get()?;
         super::widget::active_font_measurement_stamp()
@@ -558,6 +584,7 @@ impl TextInput {
         self.layout_dirty = false;
     }
 
+    /// 应用单事件归一状态并汇集编辑结果；变化推进修订，所有剪贴板意图绑定最终修订，多行正文变化请求 Layout。
     pub fn update_interaction(&mut self, interaction: EventState) -> TextInputEvent {
         let before = (
             self.cursor,
@@ -885,9 +912,10 @@ impl TextInput {
         }
     }
 
+    /// 优先使用当前显示候选对应的编辑几何；准备失败由字体服务记录，不能让新输入偏离缓存画面。
     fn geometry(&self) -> (Arc<crate::font::TextGeometry>, Vec2) {
-        // A clean Scene/Retainer may still show a fallback after its source has
-        // recovered. Input must follow that displayed candidate until repaint.
+        // 字体来源恢复后，干净的 Scene／Retainer 仍可能显示后备结果；
+        // 重绘前输入必须遵循当前显示的候选几何。
         if let Some(painted) = self.painted_geometry.borrow().as_ref()
             && self.geometry_matches_base(&painted.editing)
             && painted.source_preedit == self.preedit
@@ -912,8 +940,7 @@ impl TextInput {
             self.multiline.then_some(width),
             &crate::FontRequest::default().with_weight(self.style.font_weight),
         ) else {
-            // The context has latched the preparation error for the Host. Never
-            // keep a stale hit-test surface eligible after a font failure.
+            // 上下文已为 Host 记录准备错误；字体失败后不能继续使用陈旧命中表面。
             self.editing_geometry.borrow_mut().take();
             self.caret_rect.set(None);
             return (Arc::new(crate::font::TextGeometry::default()), Vec2::ZERO);
@@ -926,8 +953,8 @@ impl TextInput {
         )
     }
     fn cache_geometry(&self, layout: &crate::font::MeasuredText, origin: Vec2) {
-        // A transient source failure can recover without changing the catalog
-        // stamp. Retry that derived geometry instead of pinning its fallback.
+        // 临时字体来源失败可能在目录戳不变时恢复；
+        // 重试派生几何，不能一直沿用后备结果。
         if !layout.is_reusable() {
             self.editing_geometry.borrow_mut().take();
             return;
@@ -959,9 +986,8 @@ impl TextInput {
     ) {
         let mut editing = self.make_geometry(layout, origin);
         if !self.preedit.is_empty() {
-            // Painting keeps the composed geometry unchanged. Editing projects
-            // its selectable bytes back to the committed display buffer: IME
-            // internals do not become committed cursor/deletion boundaries.
+            // 绘制保留组合文本几何；编辑将其可选择字节投影回已提交的显示缓冲，
+            // IME 内部位置不能成为已提交正文的光标／删除边界。
             let replacement = self.composition_range();
             let insertion = replacement.start;
             let preedit_end = insertion + self.preedit.len();
@@ -990,6 +1016,7 @@ impl TextInput {
         });
     }
 
+    /// 使用当前编辑几何将指针位置转换为真实文本字节光标，不按固定字宽猜测。
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
         let (geometry, origin) = self.geometry();
         self.geometry_source_byte(geometry.hit_test(position - origin))
@@ -1039,6 +1066,7 @@ impl TextInput {
         true
     }
 
+    /// 删除有效选区并将光标移到起点；无选区返回 false，不触发独立提交。
     fn delete_selection(&mut self) -> bool {
         let Some(range) = self.selection_range() else {
             return false;
@@ -1078,6 +1106,7 @@ impl TextInput {
         self.set_cursor_internal(next_grapheme(&self.text, self.cursor))
     }
 
+    /// 仅将光标钳到有效字素边界并报告是否变化；修订和失效由上层编辑流程负责。
     fn set_cursor_internal(&mut self, cursor: usize) -> bool {
         let clamped = clamp_grapheme_index(&self.text, cursor);
         if self.cursor != clamped {
@@ -1447,17 +1476,15 @@ impl Widget for TextInput {
 
     fn arrange_in_slot(&mut self, rect: Rect) {
         let previous_field = self.field_bounds;
-        // Compact Inspector/header slots must remain editable after validation fails.
-        // Preserve the field when there is no room for a separate error line; the
-        // error border and accessibility description still convey the failure.
+        // 紧凑 Inspector／标题槽在校验失败后仍须可编辑。没有独立错误行空间时保留字段，
+        // 通过错误边框和辅助功能描述传达失败。
         let error_height = if rect.height() >= self.style.min_size.y + self.error_height() {
             self.error_height()
         } else {
             0.0
         };
         self.set_layout_rect(rect, (rect.height() - error_height).max(0.0));
-        // A caret produced for the previous field must not survive a layout change
-        // until render refreshes its scrolled text geometry.
+        // 布局变化后立即退役旧字段产生的光标，直到绘制刷新滚动后的文本几何。
         if self.field_bounds != previous_field {
             self.caret_rect.set(None);
         }
@@ -1931,9 +1958,11 @@ pub struct TextInputStyle {
 }
 
 impl TextInputStyle {
+    /// 从主题生成 medium／outlined 的输入样式快照。
     pub fn from_theme(theme: &Theme) -> Self {
         Self::from_theme_with(theme, TextInputSize::Medium, TextInputVariant::Outlined)
     }
+    /// 按主题、尺寸与表面形态生成输入框样式快照，不持有编辑状态。
     pub fn from_theme_with(theme: &Theme, size: TextInputSize, variant: TextInputVariant) -> Self {
         let palette = theme.palette;
         let (height, font_size, padding, radius) = match size {
@@ -1990,7 +2019,7 @@ impl Default for TextInputStyle {
     }
 }
 
-/// 文本输入控件在一帧内产生的事件信息。
+/// 一次文本编辑更新的变更与提交结果；仅报告交互，不执行宿主作品提交。
 #[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
     pub cleared: bool,
@@ -2006,7 +2035,8 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl TextInput {
-    fn apply_resolved_style(&mut self, style: TextInputStyle) {
+    /// 原地应用最终样式，按度量差异失效，并保留现有样式所有权与编辑状态。
+    pub(super) fn apply_resolved_style(&mut self, style: TextInputStyle) {
         if self.style == style {
             return;
         }
@@ -2017,6 +2047,7 @@ impl TextInput {
         }
         self.dirty = true;
     }
+    /// 应用声明式完整样式并标记声明式所有权；实际布局与绘制失效由已解析样式入口决定。
     pub(crate) fn set_declarative_style(&mut self, style: TextInputStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -2025,6 +2056,7 @@ impl TextInput {
 }
 
 impl TextInputStyle {
+    /// 比较影响输入测量和排列的字段，供样式应用区分 Layout 与 Paint。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.font_size == other.font_size
             && self.font_weight == other.font_weight
@@ -2041,6 +2073,7 @@ impl TextInputStyle {
 }
 
 impl TextInput {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -2504,7 +2537,7 @@ mod password_tests {
             MotionTheme::default(),
         );
         assert_eq!(input.text(), "密碼");
-        // Confirming the active composition must not also submit the form.
+        // 确认当前组合输入不能同时提交表单。
         assert_eq!(output.actions.len(), 1);
         assert_eq!(output.actions[0].kind, UiActionKind::ValueChanged);
         for action in &output.actions {
@@ -2712,8 +2745,7 @@ mod measurement_context_tests {
             assert_eq!(atlas.borrow().texture_version(), version);
             assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
 
-            // Make accidental use of the old cache observable, independently of
-            // whether this particular font's fractional metrics change at 2x.
+            // 使误用旧缓存可被观察到，不依赖此字体的小数度量在 2x 下是否变化。
             let old_stamp = input.editing_geometry.borrow().as_ref().unwrap().stamp;
             {
                 let mut cache = input.editing_geometry.borrow_mut();
@@ -2732,8 +2764,8 @@ mod measurement_context_tests {
             assert_eq!(atlas.borrow().glyph_rasterizations(), rasterizations);
 
             let old_stamp = new_stamp;
-            // Acquiring the public manager mutation port invalidates the catalog
-            // even when a caller ultimately makes no registration change.
+            // 取得公开 manager 可变入口即使字体目录失效，
+            // 即使调用方最终没有修改注册内容也是如此。
             let _ = atlas.borrow_mut().font_manager_mut();
             with_font_measurement_context(&atlas, || {
                 input.geometry();
@@ -2788,9 +2820,8 @@ mod measurement_context_tests {
             input.cache_geometry(&primary, input.text_origin(&primary));
             assert!(input.editing_geometry.borrow().is_some());
 
-            // Inject a transient diagnostic into a derived result only. The
-            // service retains the healthy result, modelling a restored source
-            // without changing text, catalog identity, or metrics stamp.
+            // 只向派生结果注入临时诊断；服务仍保留正常结果，
+            // 模拟来源恢复而文本、目录身份与度量戳均不变。
             let mut degraded = (*primary).clone();
             degraded
                 .source_diagnostics
@@ -2854,8 +2885,8 @@ mod measurement_context_tests {
                 .unwrap();
             input.cache_geometry(&fallback, Vec2::ZERO);
             assert!(input.editing_geometry.borrow().is_none());
-            // Inject only the completed CPU-candidate snapshot. The service is
-            // already healthy at the same stamp; input must still follow it.
+            // 只注入已完成的 CPU 候选快照；同一度量戳下服务已恢复正常，
+            // 输入仍须遵循该显示快照。
             input.cache_painted_geometry(&fallback, Vec2::ZERO, input.text());
             assert_eq!(
                 input.cursor_from_pointer(point),
@@ -2913,8 +2944,8 @@ mod measurement_context_tests {
                     .unwrap()
                     .editing
                     .origin;
-                // Inside preedit, after preedit, after the next source CJK
-                // grapheme, and at the source end all preserve source bytes.
+                // 在组合文本内部、组合文本之后、下一个源 CJK 字素之后及源末尾，
+                // 均保留源文本字节。
                 for (composed_byte, expected) in [(4, 1), (7, 1), (10, 4), (11, 5)] {
                     let caret = measured
                         .geometry
@@ -2928,8 +2959,8 @@ mod measurement_context_tests {
                     let cache = input.painted_geometry.borrow();
                     let cache = cache.as_ref().unwrap();
                     assert_eq!(cache.editing.text, "•••");
-                    // Actual composed mask geometry was hit-tested above;
-                    // this cache retains the source only to qualify that paint.
+                    // 上面已命中测试真实组合掩码几何；此缓存只保留源文本，
+                    // 用于判定该次绘制是否匹配。
                     assert!(cache.editing.masked);
                     assert_eq!(cache.source_preedit, "拼音");
                 }

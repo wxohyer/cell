@@ -4,17 +4,18 @@ use math::Vec2;
 /// 指针事件的具体类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerEventKind {
-    /// The pointer entered this widget's hit-test path.
+    /// 指针进入此控件的命中路径。
     Enter,
-    /// The pointer left this widget's hit-test path.
+    /// 指针离开此控件的命中路径。
     Leave,
     Down,
     Up,
     Move,
-    /// The active pointer stream ended without a matching pointer-up.
+    /// 活动指针流在没有对应 Up 的情况下终止。
     Cancel,
 }
 
+/// 平台无关的主／次指针按钮分类。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerButton {
     #[default]

@@ -1,7 +1,9 @@
-//! Bounded retained-widget observations and once-only guarded input receipts.
+//! 有界的保留控件观察，以及受保护输入恰好消费一次的回执。
 use crate::{SemanticsActionKind, WidgetId, WidgetSemantics};
 use std::{cell::RefCell, rc::Rc};
 
+/// 单次有界观察和受保护分发共享的节点、深度、选项、字符串与扫描预算。
+/// 公开边界只允许默认上限以内的请求，拒绝无界回退。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SemanticsLimits {
     pub nodes: usize,
@@ -39,6 +41,7 @@ impl SemanticsLimits {
         }
     }
 }
+/// 显式保留根的一次完整有界观察，拥有节点、选项与索引路径；不代表作者状态或任意像素可交互。
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundedSemanticsSnapshot {
     pub root: WidgetId,
@@ -47,6 +50,7 @@ pub struct BoundedSemanticsSnapshot {
     pub options: Vec<SemanticsSelectOption>,
     pub(crate) paths: Vec<Vec<usize>>,
 }
+/// 有界快照中的单节点，保存窗口逻辑空间边界/裁剪及同次读取的交互语义。
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundedSemanticsNode {
     pub id: WidgetId,
@@ -58,6 +62,7 @@ pub struct BoundedSemanticsNode {
     pub focused: bool,
     pub semantics: WidgetSemantics,
 }
+/// 选择控件的稳定 key 选项投影，可关联真实目标或由拥有者处理虚拟项。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticsSelectOption {
     pub owner: WidgetId,
@@ -67,6 +72,7 @@ pub struct SemanticsSelectOption {
     pub enabled: bool,
     pub selected: bool,
 }
+/// 有界观察无法完整、可靠建立快照时的拒绝原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticsSnapshotError {
     RootUnavailable,
@@ -75,6 +81,7 @@ pub enum SemanticsSnapshotError {
     BudgetExceeded,
     InvalidGeometry,
 }
+/// 受保护输入从授权、快照校验到实际路由的拒绝原因。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SemanticsRejection {
     InputConflict,
@@ -89,6 +96,7 @@ pub enum SemanticsRejection {
     BudgetExceeded,
     Unhandled,
 }
+/// 输入项的单次分发状态；Dispatched 仅证明路由消费，不证明业务或作者提交成功。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SemanticsDispatchStatus {
     Pending,
@@ -99,6 +107,7 @@ pub enum SemanticsDispatchStatus {
     },
     Rejected(SemanticsRejection),
 }
+/// 共享的单次分发回执句柄；只允许 Pending 终结一次，取消不立即移除运行时排队项。
 #[derive(Clone, Debug)]
 pub struct SemanticsDispatchTicket(Rc<RefCell<SemanticsDispatchStatus>>);
 impl SemanticsDispatchTicket {
@@ -111,8 +120,8 @@ impl SemanticsDispatchTicket {
     pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
-    /// Revokes execution, but the queued entry still occupies the runtime slot
-    /// until an input update drains it or the runtime is dropped.
+    /// 撤销执行资格，但排队项仍占用运行时槽位，
+    /// 直到输入更新将其排空或运行时被释放。
     pub fn cancel(&self) {
         self.finish(SemanticsDispatchStatus::Rejected(
             SemanticsRejection::GuardExpired,
@@ -129,14 +138,17 @@ impl SemanticsDispatchTicket {
         }
     }
 }
+/// 受保护动作拥有的预期快照、预算与同步实时校验器。
+/// Scene 实际消费时重新授权并比较快照，不能把排队时状态视为执行许可。
 pub struct GuardedSemanticsAction {
     pub root: WidgetId,
     pub expected_snapshot: BoundedSemanticsSnapshot,
     pub limits: SemanticsLimits,
-    /// Re-authorize the live host/session at actual transaction consumption.
-    /// Must not re-enter the UI runtime or perform asynchronous work.
+    /// 实际消费事务时重新验证实时宿主/会话授权。
+    /// 不得重入 UI 运行时，也不得执行异步工作。
     pub validate: Box<dyn Fn(&crate::UiScene) -> Result<(), SemanticsRejection>>,
 }
+/// 动作尚未进入运行时事务流时的排队拒绝原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticsQueueError {
     Busy,
@@ -159,8 +171,8 @@ diagnostic_error!(
     SemanticsQueueError
 );
 
-/// Shared allocation accounting. Widgets must reserve before copying strings
-/// or producing virtual records; there is no fallback to unbounded semantics.
+/// 共享分配计数。控件复制字符串或生成虚拟记录前必须预留预算；
+/// 不允许回退到无界语义遍历。
 pub struct SemanticsBudget {
     pub(crate) limits: SemanticsLimits,
     pub(crate) nodes: usize,

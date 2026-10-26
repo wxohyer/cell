@@ -1,4 +1,4 @@
-//! Deterministic CPU work counters; no window or GPU timing claims.
+//! 确定性的 CPU 工作计数，不宣称窗口或 GPU 耗时。
 use super::*;
 use crate::{Widget, WidgetInvalidation};
 use std::{cell::Cell, rc::Rc};
@@ -182,7 +182,7 @@ impl Widget for StaticPortalProbe {
             && matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Move)
         {
             self.color = math::Color32::from_rgb(220, 30, 120);
-            // Explicit EventContext paint is sufficient; no persistent dirty flag.
+            // 显式 EventContext 绘制请求已足够，不依赖持久脏标记。
             ctx.request_paint();
         }
     }
@@ -298,8 +298,8 @@ fn pointer_motion_with_static_portal_preserves_the_exact_final_renderer_output()
     assert!(!mesh_output_equal(&original, &changed.mesh));
     assert_eq!(draws.get(), original_draws + 1);
 
-    // A real descriptor/geometry change requests paint so Scene refreshes the
-    // global overlay stack before composing at the new world-space position.
+    // 真实描述/几何变化请求绘制，
+    // 使 Scene 在新的世界坐标组合前刷新全局浮层栈。
     scene.with_widget_mut_preserving_structure(portal_id, |widget| {
         let portal = widget
             .as_any_mut()

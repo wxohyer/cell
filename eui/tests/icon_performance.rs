@@ -1,6 +1,6 @@
-//! Manual CPU baseline; no GPU, window, or visual-acceptance claim.
+//! 手动 CPU 基线，不代表 GPU、窗口或视觉验收。
 //!
-//! Run: cargo test --locked --release -p eui --test icon_performance -- --ignored --nocapture --test-threads=1
+//! 运行：cargo test --locked --release -p eui --test icon_performance -- --ignored --nocapture --test-threads=1
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -53,7 +53,7 @@ fn set_offset(scene: &mut UiScene, scroll_id: WidgetId, offset: f32) {
 }
 
 fn offset_for_sample(index: usize, range: f32) -> f32 {
-    // Four deterministic sweeps, including both ends, without consecutive duplicates.
+    // 执行四轮确定性遍历，包含两端且无连续重复值。
     let step = (index + 1) % 120;
     let distance = if step <= 60 { step } else { 120 - step };
     range * distance as f32 / 60.0

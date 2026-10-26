@@ -1,9 +1,9 @@
-//! Shared logical layout authority. No bitmap, texture or atlas allocation lives here.
-//! A successful paint may attach one bounded sampling projection to its original LRU entry;
-//! the immutable logical result owns only a weak locator, never the sampling payload.
+//! 共享逻辑布局权威，不分配位图、纹理或图集。
+//! 成功绘制可在原 LRU 条目附加一个有界采样投影；不可变逻辑结果只拥有弱定位器，
+//! 不拥有采样载荷。
 //!
-//! The Scene keeps a clone before borrowing its atlas for Renderer, so widget measurement
-//! during paint never has to reborrow the atlas or silently choose another font directory.
+//! Scene 在借用图集创建 Renderer 前保留服务副本，
+//! 绘制中的控件测量无需再次借用图集，也不会悄然选择另一字体目录。
 
 use super::{
     FontAtlasLimits, FontId, FontLoadError, FontManager, FontRequest, GlyphKey,
@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 pub(super) type SharedFontError = Arc<Mutex<Option<FontLoadError>>>;
 
-/// Context identity, catalog generation and the physical scale used for exact hinted ink.
-/// Pixel trims/resizes do not change this stamp.
+/// 上下文身份、目录代次与精确 hint 墨迹使用的物理倍率。
+/// 像素裁减/扩容不改变该戳。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MeasurementStamp {
     context: uuid::Uuid,
@@ -28,6 +28,7 @@ pub(crate) struct MeasurementStamp {
     backend_configuration: u32,
 }
 
+/// 逻辑测量阶段的单字形结果，拥有来源 key 与墨迹/绘制矩形，不包含位图或 UV。
 #[derive(Clone, Debug)]
 pub(crate) struct MeasuredGlyph {
     pub ink_rect: Option<Rect>,
@@ -37,8 +38,8 @@ pub(crate) struct MeasuredGlyph {
     pub(super) logical_px: f32,
 }
 
-/// Origin-independent geometry, retained by the one logical LRU and its consumers.
-/// It deliberately has no UV or pixel-atlas version and is never a public TextLayout.
+/// 与原点无关的几何，由唯一逻辑 LRU 及其消费者保留。
+/// 有意不含 UV 或像素图集版本，也不是公开 TextLayout。
 #[derive(Clone, Debug)]
 pub(crate) struct MeasuredText {
     pub geometry: Arc<TextGeometry>,
@@ -50,12 +51,13 @@ pub(crate) struct MeasuredText {
     pub source_diagnostics: Vec<MeasuredSourceDiagnostic>,
     cache_locator: Option<MeasurementLocator>,
 }
-/// A weak capability back to the original LRU entry, never an owner of its paint data.
+/// 回指原 LRU 条目的弱能力，不拥有绘制数据。
 #[derive(Clone, Debug)]
 struct MeasurementLocator {
     key: Weak<TextLayoutKey>,
     serial: u64,
 }
+/// 采样投影复用条件：测量戳、图集身份、内容代次和准入限制必须同时匹配。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PaintQualification {
     pub stamp: MeasurementStamp,
@@ -63,25 +65,27 @@ pub(super) struct PaintQualification {
     pub content_epoch: u64,
     pub limits: FontAtlasLimits,
 }
+/// 逻辑字形索引及其图集像素坐标，不拥有几何或像素。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PaintSample {
     pub glyph: usize,
     pub pixel_min: Vec2,
     pub pixel_max: Vec2,
 }
+/// 投影引用的管理器 FontId 与不可变来源身份，用于复用前重新校验。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PaintSource {
     pub font: FontId,
     pub source: uuid::Uuid,
     pub collection_index: u32,
 }
-/// One optional payload of the existing logical entry. No geometry/key/bitmap copy.
+/// 现有逻辑条目的可选载荷，不复制几何/key/位图。
 pub(super) struct PaintProjection {
     pub qualification: PaintQualification,
     pub samples: Vec<PaintSample>,
     pub sources: Vec<PaintSource>,
-    /// Inline slot metadata, charged by size_of<CachedMeasurement> at logical
-    /// admission. Only samples actually emitted contribute to this proof.
+    /// 内联槽元数据，在逻辑准入时按 size_of<CachedMeasurement> 计费。
+    /// 仅实际输出的采样参与此证明。
     pub all_sample_coordinates_empty: bool,
 }
 impl PaintProjection {
@@ -97,8 +101,8 @@ impl PaintProjection {
         Self::checked_payload_bytes(self.samples.capacity(), self.sources.capacity())
     }
 }
-/// A field-level guard preserves FontAtlas's existing field-move/struct-update APIs.
-/// It owns no atlas or strong service reference; a retained service alone is notified.
+/// 字段级保护器，保留 FontAtlas 现有字段移动/结构更新 API。
+/// 不拥有图集或服务强引用，只通知仍存活的服务退役投影。
 pub(super) struct PaintProjectionOwner {
     state: Weak<Mutex<State>>,
     atlas: uuid::Uuid,
@@ -110,6 +114,7 @@ impl Drop for PaintProjectionOwner {
         }
     }
 }
+/// 测量期间遇到的具体字体来源错误；保留诊断以阻止暂时失败结果被永久复用。
 #[derive(Clone, Debug)]
 pub(crate) struct MeasuredSourceDiagnostic {
     pub font: FontId,
@@ -117,8 +122,8 @@ pub(crate) struct MeasuredSourceDiagnostic {
     pub error: FontLoadError,
 }
 impl MeasuredText {
-    /// A successful fallback can be used for this candidate, but a temporarily
-    /// unavailable source must be reconsidered even when text and catalog stamp match.
+    /// 成功后备可用于当前候选，但来源暂不可用时，
+    /// 即使文本和目录戳相同，下次仍须重新考虑它。
     pub(crate) fn is_reusable(&self) -> bool {
         self.source_diagnostics.is_empty()
     }
@@ -155,8 +160,8 @@ impl MeasuredText {
                     .checked_mul(std::mem::size_of::<MeasuredSourceDiagnostic>())?,
             )
     }
-    /// Accessible vector payload capacities, repeated per coordinate reference;
-    /// excludes the new shared coordinate owner block, as the original field did.
+    /// 可访问向量载荷容量，按坐标引用重复计数；
+    /// 与原字段一样，不含新增共享坐标拥有者块。
     pub fn heap_bytes(&self) -> usize {
         self.checked_heap_bytes(false).unwrap_or(usize::MAX)
     }
@@ -171,38 +176,41 @@ impl MeasuredText {
             .checked_add(4 * std::mem::size_of::<usize>())?
             .checked_add(self.checked_heap_bytes(true)?)
     }
-    /// Each consumer conservatively charges the complete shared payload and
-    /// coordinate owner blocks per reference rather than treating Arcs as constant-size.
+    /// 每个消费者按引用保守计入完整共享载荷和坐标拥有者块，
+    /// 不把 Arc 简化为固定大小。
     pub fn conservative_bytes(&self) -> usize {
         self.checked_conservative_bytes().unwrap_or(usize::MAX)
     }
 }
 
-/// Budget accounting for the single logical LRU. Internal lru map
-/// buckets/nodes remain opaque through the locked crate's public API.
+/// 唯一逻辑 LRU 的预算账本。
+/// 锁定版本 crate 的公开 API 不暴露内部映射桶/节点。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LogicalMeasurementResidency {
     pub entries: usize,
     pub accounted_entry_bytes: usize,
-    /// Subset of accounted_entry_bytes: coordinate payload plus shared owner blocks
-    /// charged per glyph reference, not deduplicated physical heap or an extra budget.
+    /// accounted_entry_bytes 的子集：每字形引用计入坐标载荷和共享拥有者块；
+    /// 不是去重物理堆，也不是额外预算。
     pub coordinate_owner_conservative_bytes: usize,
     pub glyphs: usize,
     pub entry_limit: usize,
     pub byte_limit: usize,
     pub sparse: bool,
     pub opaque_bookkeeping_bytes: Option<usize>,
-    /// Included in accounted_entry_bytes, not an additional independent cache budget.
+    /// 已计入 accounted_entry_bytes，不是另一份独立缓存预算。
     pub paint_projection_entries: usize,
     pub paint_projection_samples: usize,
     pub paint_projection_payload_bytes: usize,
 }
 
+/// Scene、控件测量和图集共享的逻辑布局服务句柄。
+/// 唯一锁内状态拥有目录快照与有界 LRU；共享错误锁存向宿主传播整候选失败。
 #[derive(Clone)]
 pub(crate) struct LogicalMeasurementService {
     state: Arc<Mutex<State>>,
     error: SharedFontError,
 }
+/// 逻辑测量服务的唯一可变状态，串行维护目录戳、LRU 与字形/字节预算。
 struct State {
     manager: FontManager,
     stamp: MeasurementStamp,
@@ -215,6 +223,8 @@ struct State {
     max_bytes: usize,
     next_serial: u64,
 }
+/// 唯一逻辑 LRU 的条目，拥有共享逻辑结果、预算计费和可选采样投影。
+/// serial 与弱 key 定位器联合阻止旧外部结果复活已退役槽。
 struct CachedMeasurement {
     value: Arc<MeasuredText>,
     bytes: usize,
@@ -237,8 +247,8 @@ impl LogicalMeasurementService {
                     context: identity,
                     catalog_revision: 0,
                     scale_bits: 1.0f32.to_bits(),
-                    // Fixed F2 kern/liga/mark + strict hinted grayscale, with a
-                    // glyph-local unhinted retry only for typed invalid CVT indices.
+                    // 固定 F2 kern/liga/mark 与严格 hint 灰度；
+                    // 仅类型化非法 CVT 索引允许逐字形禁用 hint 重试。
                     backend_configuration: 2,
                 },
                 catalog_stale: false,
@@ -255,7 +265,7 @@ impl LogicalMeasurementService {
             error,
         }
     }
-    /// One shared default for measurement, options and editing. No default FontAtlas.
+    /// 测量、选项与编辑共用一个默认服务，不创建默认 FontAtlas。
     pub fn platform_default() -> Self {
         static DEFAULT: OnceLock<LogicalMeasurementService> = OnceLock::new();
         DEFAULT
@@ -270,7 +280,7 @@ impl LogicalMeasurementService {
             })
             .clone()
     }
-    /// Author validation enters its existing no-font scope with no pixel resources.
+    /// 作者校验进入已有无字体作用域，不使用像素资源。
     pub fn empty() -> Self {
         Self::new(
             FontManager::empty(),
@@ -293,8 +303,8 @@ impl LogicalMeasurementService {
     pub fn take_error(&self) -> Option<FontLoadError> {
         lock(&self.error).take()
     }
-    /// Formula content validation uses the exact catalog snapshot used by atom measurement.
-    /// A stale source error remains distinguishable through the shared error latch.
+    /// 公式内容校验使用与原子测量相同的目录快照；
+    /// 过期来源错误仍可通过共享错误锁存区分。
     pub fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
         let state = lock(&self.state);
         if state.catalog_stale {
@@ -382,8 +392,8 @@ impl LogicalMeasurementService {
             entry_limit: TEXT_LAYOUT_CACHE_CAPACITY,
             byte_limit: state.max_bytes,
             sparse: true,
-            // Locked lru exposes its entry limit, not its current hash bucket
-            // capacity or node allocation. Empty sparse still owns sentinels.
+            // 锁定 lru 公开条目上限，不公开当前哈希桶容量或节点分配。
+            // 空稀疏缓存仍拥有哨兵。
             opaque_bookkeeping_bytes: None,
             paint_projection_entries: projection_entries,
             paint_projection_samples: projection_samples,
@@ -399,8 +409,8 @@ impl LogicalMeasurementService {
     pub(super) fn retire_projections(&self, atlas: uuid::Uuid) {
         lock(&self.state).retire_projections(atlas);
     }
-    /// Error-latch and backend operations stay outside this state guard. The callback
-    /// may only build local output from this immutable payload and measured value.
+    /// 错误锁存和后端操作保持在此状态锁外。
+    /// 回调仅能从不可变载荷及测量值构造局部输出。
     pub(super) fn with_paint_projection<T>(
         &self,
         measured: &MeasuredText,
@@ -418,8 +428,8 @@ impl LogicalMeasurementService {
         if state.catalog_stale || state.stamp != measured.stamp {
             return Err(FontLoadError::Invalid("measured text stamp is stale"));
         }
-        // Borrow the same LRU's current head only for its canonical key allocation.
-        // The boolean ends this borrow before the unchanged non-MRU promote path.
+        // 仅为规范 key 分配借用同一 LRU 的当前头部；
+        // 布尔结果使该借用在原非 MRU 提升路径前结束。
         let is_canonical_mru = state
             .layouts
             .peek_mru()
@@ -450,8 +460,8 @@ impl LogicalMeasurementService {
         }
         output(projection).map(Some)
     }
-    /// None also means this exact payload is already present. Large/uncached/clone
-    /// results receive no temporary projection allocations.
+    /// None 也表示此精确载荷已经存在。
+    /// 大结果、未缓存结果和克隆结果不产生临时投影分配。
     pub(super) fn projection_budget(
         &self,
         measured: &MeasuredText,
@@ -481,11 +491,11 @@ impl LogicalMeasurementService {
             .unwrap_or(0);
         state.max_bytes.checked_sub(entry.bytes.checked_sub(old)?)
     }
-    /// Optional admission never changes a successful paint into an error. Build and
-    /// source scopes finished before entering this lock; no callback escapes it.
+    /// 可选准入不会使成功绘制变为错误。
+    /// 构建和来源作用域在进入此锁前已结束；回调不逃出锁。
     pub(super) fn publish_projection(&self, measured: &MeasuredText, projection: PaintProjection) {
-        // Fixed lock order: pin the error latch before taking State, never acquire
-        // it from a State callback. A concurrently reported failure cannot race publication.
+        // 固定锁顺序：先固定错误锁存，再取得 State，禁止从 State 回调获取它。
+        // 防止并发错误报告与发布竞态。
         let error = lock(&self.error);
         if error.is_some() || !measured.is_reusable() {
             return;
@@ -536,7 +546,7 @@ impl LogicalMeasurementService {
         state.layouts.promote(key.as_ref());
         let mut total = total;
         while total > state.max_bytes {
-            // The target is MRU and fits alone, so only other entries can be victims.
+            // 目标为 MRU 且自身可容纳，因此只驱逐其他条目。
             let Some((_, old)) = state.layouts.pop_lru() else {
                 return;
             };
@@ -602,7 +612,7 @@ impl LogicalMeasurementService {
             {
                 return Err(FontLoadError::AtlasCapacity);
             }
-            // Match public compatibility treatment while never forwarding NaN to a backend.
+            // 保持公开兼容处理，同时绝不向后端传递 NaN。
             let max_width = options.max_width.map(super::finite_non_negative);
             let line_height = if options.line_height.is_finite() {
                 options.line_height.max(0.1)
@@ -634,11 +644,11 @@ impl LogicalMeasurementService {
                 return Ok(value);
             }
             state.misses = state.misses.saturating_add(1);
-            // Logical hits do not acquire backend leases or request a retirement sweep.
+            // 逻辑命中不获取后端租约，也不请求退役清理。
             let _retirement = state.manager.backend_scope();
             let scale = f32::from_bits(state.stamp.scale_bits);
-            // Face list preserves the manager's exact request/fallback order. Backend coverage
-            // chooses complete graphemes; metadata is shared by immutable source identity.
+            // 字体列表保留管理器精确的请求/后备顺序。
+            // 后端覆盖选择完整字素，元数据按不可变来源身份共享。
             let mut valid_ids = Vec::new();
             let mut leases = Vec::new();
             let mut source_diagnostics = Vec::new();
@@ -733,8 +743,8 @@ impl LogicalMeasurementService {
                 .touch_backend_faces(value.glyphs.iter().map(|glyph| FontId(glyph.key.font_id)));
             drop(faces);
             drop(leases);
-            // The optional inline projection slot and locator/key ownership are charged
-            // at logical admission. Dynamic Vec capacities are charged only on paint.
+            // 可选内联投影槽和定位器/key 所有权在逻辑准入时计费；
+            // 动态 Vec 容量只在绘制时计费。
             let bytes = value
                 .checked_conservative_bytes()
                 .and_then(|n| n.checked_add(key.text.capacity()))
@@ -816,8 +826,8 @@ impl State {
         }
     }
     fn clear(&mut self) {
-        // clear() preserves the map buckets. Retirement replaces the one LRU
-        // so the old buckets/nodes retire, while the new empty LRU grows lazily.
+        // clear() 保留映射桶。退役时替换唯一 LRU，使旧桶/节点释放，
+        // 新的空 LRU 再按需增长。
         self.layouts =
             lru::LruCache::sparse(std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap());
         self.bytes = 0;
@@ -856,8 +866,8 @@ mod tests {
             .unwrap();
         assert!(!fallback.is_reusable());
         {
-            // Freeze the removed admission rule as a control, rather than switching the
-            // production backend or calling a new helper that already rejects the entry.
+            // 将已移除的准入规则固定为对照，
+            // 不切换生产后端，也不调用已拒绝该条目的新辅助函数。
             let mut state = lock(&service.state);
             let key = TextLayoutKey {
                 text: "iiiiWW".into(),

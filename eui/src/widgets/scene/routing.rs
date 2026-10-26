@@ -109,8 +109,8 @@ pub(super) fn dispatch_pointer_event_on_path(
         ),
     );
     let Some(&target) = path.last() else {
-        // A disabled surface in an opted-in local layer blocks the gesture
-        // without delivering capture/bubble events to a camera ancestor.
+        // 选择加入局部图层的禁用表面阻断手势，
+        // 不向摄像机祖先发送捕获/冒泡事件。
         return;
     };
     let event = UiEvent {
@@ -653,6 +653,7 @@ pub(super) fn with_event_child_mut<R>(
     }
 }
 
+/// 子树交互签名的单节点快照，用于判断修改是否需要重建路由索引。
 #[derive(PartialEq)]
 pub(super) struct InteractionState {
     id: WidgetId,
@@ -665,7 +666,7 @@ pub(super) struct InteractionState {
     tab_index: i32,
 }
 
-/// Only the edited subtree is inspected; pure value/paint changes preserve its index.
+/// 仅检查被编辑子树；纯值/绘制变化保留原索引。
 pub(super) fn interaction_signature(widget: &dyn Widget) -> Vec<InteractionState> {
     fn collect(widget: &dyn Widget, states: &mut Vec<InteractionState>) {
         states.push(InteractionState {
@@ -755,6 +756,7 @@ pub(super) fn hit_test_path_with_translation(
     }
 }
 
+/// 一次命中仲裁的结果：未命中、目标路径或阻断；阻断不得退化为穿透。
 enum HitResult {
     Miss,
     Target(Vec<WidgetId>),

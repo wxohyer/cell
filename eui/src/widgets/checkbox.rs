@@ -29,9 +29,8 @@ pub enum CheckboxEvent {
     Changed(bool),
 }
 
-/// 简单的复选框控件，带有文本标签
+/// 保留勾选、半选视觉与按压状态，并通过用户动作报告切换的复选框。
 #[derive(Clone, Debug)]
-/// 可切换的复选框控件。
 pub struct Checkbox {
     id: WidgetId,
     label: String,
@@ -54,6 +53,7 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
+    /// 按默认主题创建未勾选、可用且带标签的复选框。
     pub fn new(label: impl Into<String>) -> Self {
         Self::themed(
             label.into(),
@@ -62,6 +62,7 @@ impl Checkbox {
         )
     }
 
+    /// 以显式样式创建未勾选复选框，不自动跟随主题。
     pub fn with_style(label: impl Into<String>, style: CheckboxStyle) -> Self {
         Self::themed(label.into(), style, false)
     }
@@ -89,10 +90,12 @@ impl Checkbox {
         }
     }
 
+    /// 返回当前显示标签。
     pub fn label(&self) -> &str {
         &self.label
     }
 
+    /// 静默更新标签；变化时重新测量换行与布局。
     pub fn set_label(&mut self, label: impl Into<String>) {
         let new_label = label.into();
         if self.label != new_label {
@@ -102,10 +105,12 @@ impl Checkbox {
         }
     }
 
+    /// 返回已存储的布尔勾选值，不包含独立的半选视觉。
     pub fn is_checked(&self) -> bool {
         self.checked
     }
 
+    /// 静默设置布尔勾选值；变化仅使绘制失效，不发出用户动作。
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
             self.checked = checked;
@@ -115,12 +120,12 @@ impl Checkbox {
         }
     }
 
-    /// A visual mixed state independent of the stored checked value.
+    /// 独立于已存勾选值的半选视觉状态。
     pub fn is_indeterminate(&self) -> bool {
         self.indeterminate
     }
 
-    /// Programmatic state changes never emit user actions.
+    /// 程序化状态更新不产生用户动作。
     pub fn set_indeterminate(&mut self, indeterminate: bool) {
         if self.indeterminate != indeterminate {
             self.indeterminate = indeterminate;
@@ -162,10 +167,12 @@ impl Checkbox {
         )
     }
 
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 静默切换可用性；禁用时清理按压、焦点及动画暂态。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -178,10 +185,12 @@ impl Checkbox {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &CheckboxStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut CheckboxStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -219,8 +228,8 @@ impl Checkbox {
         let natural_width =
             (self.style.padding.x * 2.0 + self.style.box_size.x + spacing + label_size.x)
                 .max(self.style.min_size.x);
-        // Retain the width used for wrapping. Shrink-wrapping to the longest
-        // rendered line could wrap it a second time during final arrangement.
+        // 保留换行时使用的宽度；若收缩到最长渲染行的宽度，
+        // 最终排列可能再次触发换行。
         let measured_width = if let Some(available) = self.label_width(width)
             && self.measure_label(None).x > available
         {
@@ -235,6 +244,7 @@ impl Checkbox {
         )
     }
 
+    /// 按控件输入状态推进按压与勾选，仅在用户切换后返回 Changed。
     pub fn update_interaction(&mut self, interaction: EventState) -> CheckboxEvent {
         let before = (
             self.interaction.hovered(),
@@ -383,8 +393,8 @@ impl Widget for Checkbox {
                 .handle_event(self.bounds, false, ctx, event);
             return;
         }
-        // Space is committed on release. Keeping this local avoids changing the
-        // keyboard semantics of other widgets sharing PressableState.
+        // Space 在释放时确认；将此规则保留在本控件内，
+        // 避免改变共用 PressableState 的其他控件的键盘语义。
         match &event.kind {
             UiEventKind::Key(key) if key.key == UiKey::Space => {
                 if ctx.is_semantic_activation() {
@@ -642,8 +652,8 @@ impl Widget for Checkbox {
                 self.label_width(self.bounds.width()),
                 &FontRequest::role(FontRole::Ui),
             );
-            // Center actual ink, rather than guessed font-size or line metrics.
-            // The full text remains in semantics when a fixed slot clips it.
+            // 按实际字形墨迹居中，不根据字号或行度量猜测位置。
+            // 固定 Slot 裁剪文字时，语义信息仍保留完整文本。
             if let Some(first) = layout.glyphs.first() {
                 let mut min_y = first.rect.min.y;
                 let mut max_y = first.rect.max.y;
@@ -767,6 +777,7 @@ pub struct CheckboxStyle {
 }
 
 impl CheckboxStyle {
+    /// 从主题解析复选框的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
 
@@ -842,6 +853,7 @@ impl Checkbox {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: CheckboxStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -850,6 +862,7 @@ impl Checkbox {
 }
 
 impl CheckboxStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.padding == other.padding
             && self.spacing == other.spacing
@@ -860,6 +873,7 @@ impl CheckboxStyle {
 }
 
 impl Checkbox {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

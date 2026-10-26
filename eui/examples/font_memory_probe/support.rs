@@ -18,6 +18,7 @@ pub type ProbeResult<T> = Result<T, String>;
 const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 const CORPORA: &str = include_str!("../../tests/fixtures/font-memory/corpora.json");
 
+/// 保存经命令行校验的字体探针场景、资源预算、采样窗口与输出路径。
 pub struct Config {
     pub scenario: String,
     pub fonts: String,
@@ -288,7 +289,7 @@ pub fn read_font(path: &Path) -> ProbeResult<Vec<u8>> {
     }
     Ok(bytes)
 }
-/// Exclusive creation protects old baselines, symlinks and hard links to font inputs.
+/// 以独占方式创建，保护旧基线及指向字体输入的软链接、硬链接。
 pub fn new_output(path: &Path) -> ProbeResult<std::fs::File> {
     std::fs::OpenOptions::new()
         .write(true)
@@ -333,7 +334,7 @@ pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
                 "opaque_glyph_bookkeeping_bytes":memory.opaque_glyph_bookkeeping_bytes,
                 "raster_journal_peak_bytes":memory.raster_journal_peak_bytes,"live_raster_journal_bytes":memory.live_raster_journal_bytes}})
     });
-    // Schema 1 compatibility only: these retired Fontdue fields are not production counters.
+    // 仅兼容 Schema 1：这些已退役的 Fontdue 字段不是生产计数器。
     json!({"registered_faces":manager.database().len(),"backend_name":manager.backend_name(),
         "source_memory":{"registered_faces":sources.registered_faces,"source_faces":sources.source_faces,
             "static_owners":sources.static_owners,"static_bytes":sources.static_bytes,

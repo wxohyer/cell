@@ -1,5 +1,14 @@
 # InputNumber 输入与步进
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `InputNumber`、`InputNumberStyle`、`InputNumberEvent` |
+| 实现 | [控件源码](../src/widgets/input_number.rs) |
+| 职责与边界 | 有限数值的文本与步进编辑，输出编辑生命周期；不直接写作者状态。 |
+
+
 InputNumber 是基础 EUI Widget，Native 和 Web 共享相同的归一化指针、文本、剪贴板和编辑生命周期。
 本轮重构针对文本选择被拖值打断、聚焦展开浮点尾数以及拖动增量文字与数值重叠的问题。
 

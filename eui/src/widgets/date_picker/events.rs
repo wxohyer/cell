@@ -1,4 +1,4 @@
-//! Routed, device independent events. Popup dismissal remains owned by UiScene.
+//! 接收路由后的设备无关事件；弹层关闭仍由 UiScene 管理。
 use super::*;
 use crate::{EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, UiKey};
 

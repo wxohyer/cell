@@ -1,4 +1,4 @@
-//! Retained Ant Design style color editor. Color candidates remain host-owned drafts.
+//! Ant Design 风格的保留式颜色编辑器；候选颜色仍是宿主持有的草稿。
 mod editing;
 mod fields;
 mod layout;
@@ -24,6 +24,7 @@ use crate::{
     style::Theme,
 };
 
+/// 限制颜色编辑器支持纯色、渐变或两者切换。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorPickerMode {
     #[default]
@@ -31,6 +32,7 @@ pub enum ColorPickerMode {
     Gradient,
     Both,
 }
+/// 选择颜色触发器的尺寸等级。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorPickerSize {
     Small,
@@ -38,12 +40,14 @@ pub enum ColorPickerSize {
     Middle,
     Large,
 }
+/// 选择以点击或悬停打开颜色弹层。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorPickerTrigger {
     #[default]
     Click,
     Hover,
 }
+/// 指定颜色弹层相对触发器的首选对齐位置。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorPickerPlacement {
     #[default]
@@ -52,6 +56,7 @@ pub enum ColorPickerPlacement {
     TopLeft,
     TopRight,
 }
+/// 保存具名预设色组及其初始展开状态。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorPresetGroup {
     pub label: String,
@@ -59,6 +64,7 @@ pub struct ColorPresetGroup {
     pub default_open: bool,
 }
 impl ColorPresetGroup {
+    /// 创建具名预设色组，默认展开。
     pub fn new(label: impl Into<String>, colors: Vec<Color32>) -> Self {
         Self {
             label: label.into(),
@@ -67,6 +73,7 @@ impl ColorPresetGroup {
         }
     }
 }
+/// 选择颜色字段使用 HEX、RGB 或 HSB 表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ColorFormat {
     #[default]
@@ -86,6 +93,7 @@ impl ColorFormat {
     }
 }
 
+/// 标识本次交互命中的颜色编辑区域、渐变色标或预设色组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorPickerPart {
     Palette,
@@ -101,6 +109,7 @@ pub enum ColorPickerPart {
     PresetGroup(usize),
 }
 
+/// 报告颜色候选、编辑段结束、取消及弹层状态，作品确认仍由宿主负责。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ColorPickerEvent {
     #[default]
@@ -116,6 +125,7 @@ pub enum ColorPickerEvent {
     Cancelled,
 }
 
+/// 保留色板交互和字段草稿，组合标准输入控件并向宿主报告颜色候选。
 #[derive(Clone, Debug)]
 pub struct ColorPicker {
     id: WidgetId,
@@ -189,10 +199,12 @@ impl Default for ColorPicker {
 }
 
 impl ColorPicker {
+    /// 按默认主题创建纯色编辑器，弹层初始关闭。
     pub fn new() -> Self {
         Self::themed(ColorPickerStyle::default(), true)
     }
 
+    /// 以显式触发器和色板样式创建编辑器，不自动跟随主题。
     pub fn with_style(style: ColorPickerStyle) -> Self {
         Self::themed(style, false)
     }
@@ -294,9 +306,10 @@ impl ColorPicker {
         self.value.unwrap_or_else(Color32::transparent)
     }
 
+    /// 静默接收兼容颜色值；相同回显保留高精度草稿，渐变状态下仅更新活动色标颜色。
     pub fn set_value(&mut self, value: Option<Color32>) {
-        // A binding echo must not quantize or erase a high precision HSVA draft,
-        // nor replace a gradient by its legacy active-stop color.
+        // 绑定回显不能量化或清除高精度 HSVA 草稿，
+        // 也不能用旧接口的活动色标颜色替换渐变。
         if self.value == value {
             return;
         }
@@ -314,6 +327,7 @@ impl ColorPicker {
         self.set_picker_value(value.map(ColorPickerValue::Single));
     }
 
+    /// 通过兼容值入口静默设置非空颜色。
     pub fn set_color(&mut self, color: Color32) {
         self.set_value(Some(color));
     }
@@ -322,6 +336,7 @@ impl ColorPicker {
         &self.presets
     }
 
+    /// 截断至最多 128 个预设并清除分组预设，重新计算弹层与预设布局。
     pub fn set_presets(&mut self, mut presets: Vec<Color32>) {
         presets.truncate(128);
         let had_groups = !self.groups.is_empty();
@@ -345,10 +360,12 @@ impl ColorPicker {
         self.presets.iter().position(|preset| *preset == color)
     }
 
+    /// 返回当前格式配置。
     pub fn format(&self) -> ColorFormat {
         self.format
     }
 
+    /// 静默切换字段表示格式并同步子输入框，不改变颜色值。
     pub fn set_format(&mut self, format: ColorFormat) {
         if self.format != format {
             self.hex_field.retire_text_edit_session(true);
@@ -369,6 +386,7 @@ impl ColorPicker {
         }
     }
 
+    /// 切换 Alpha 编辑能力；关闭时将当前与缓存颜色归一为不透明，并同步字段及布局。
     pub fn set_show_alpha(&mut self, show_alpha: bool) {
         if self.show_alpha != show_alpha {
             self.show_alpha = show_alpha;
@@ -401,6 +419,7 @@ impl ColorPicker {
         self.show_alpha
     }
 
+    /// 设置触发器是否显示颜色文本，仅在变化时请求绘制。
     pub fn set_show_text(&mut self, show_text: bool) {
         if self.show_text != show_text {
             self.show_text = show_text;
@@ -412,6 +431,7 @@ impl ColorPicker {
         self.show_text
     }
 
+    /// 设置清空入口可见性，变化时更新弹层边界并请求绘制。
     pub fn set_allow_clear(&mut self, allow_clear: bool) {
         if self.allow_clear != allow_clear {
             self.allow_clear = allow_clear;
@@ -424,6 +444,7 @@ impl ColorPicker {
         self.allow_clear
     }
 
+    /// 同步所有标准字段与格式选择器的可用性，禁用时关闭弹层。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -439,6 +460,7 @@ impl ColorPicker {
         }
     }
 
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -447,8 +469,8 @@ impl ColorPicker {
         !self.inline_palette && self.open
     }
 
-    /// Display the palette inside this widget's layout instead of a popup.
-    /// Changed/Completed remain candidate events; the host owns confirmation.
+    /// 在控件自身布局内显示色板，替代弹层显示。
+    /// Changed/Completed 仍是候选事件，作品确认由宿主负责。
     pub fn set_inline_palette(&mut self, inline: bool) {
         if self.inline_palette != inline {
             self.inline_palette = inline;
@@ -470,6 +492,7 @@ impl ColorPicker {
         self.inline_palette || self.open
     }
 
+    /// 静默切换弹层；仅可用且非内联模式可打开，变化时退役字段租约并清理拖动和悬停。
     pub fn set_open(&mut self, open: bool) {
         let open = open && self.enabled && !self.inline_palette;
         if self.open != open {
@@ -495,6 +518,7 @@ impl ColorPicker {
         self.is_popup_visible().then_some(self.popup_bounds)
     }
 
+    /// 更新弹层可用区域，变化时重新计算浮层位置。
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
@@ -502,10 +526,12 @@ impl ColorPicker {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ColorPickerStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ColorPickerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -898,6 +924,7 @@ impl ColorPicker {
         Some(self.sync_value_from_hsva())
     }
 
+    /// 推进触发器、色板和预设的输入状态，返回候选颜色及编辑段事件。
     pub fn update_interaction(&mut self, interaction: EventState) -> ColorPickerEvent {
         if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
@@ -1790,6 +1817,7 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
     }
 }
 
+/// 配置颜色触发器、色板、渐变色标、字段及弹层的布局和视觉参数。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColorPickerStyle {
     pub trigger_size: Vec2,
@@ -1839,6 +1867,7 @@ pub struct ColorPickerStyle {
 }
 
 impl ColorPickerStyle {
+    /// 从主题解析颜色编辑器的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let [mr, mg, mb, _] = theme.palette.muted.to_rgba();
         Self {
@@ -2022,6 +2051,7 @@ impl ColorPicker {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ColorPickerStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -2030,6 +2060,7 @@ impl ColorPicker {
 }
 
 impl ColorPickerStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.trigger_size == other.trigger_size
             && self.trigger_padding == other.trigger_padding
@@ -2064,6 +2095,7 @@ impl ColorPickerStyle {
 }
 
 impl ColorPicker {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

@@ -1,8 +1,9 @@
-//! A retained standard button owns pointer, keyboard and accessibility activation.
-//! The shared cell is the sole presentation flag; the input alone owns the text.
+//! 保留的标准按钮负责指针、键盘和辅助技术激活；
+//! 共享 Cell 只保存显示标志，文本仅由输入框拥有。
 use super::*;
 use std::rc::Rc;
 
+/// 密码显隐的保留标准按钮包装，拥有按钮交互状态并共享显示标志；真实文本只由 TextInput 保存。
 #[derive(Clone, Debug)]
 pub(super) struct RevealButton {
     button: super::super::Button,
@@ -125,7 +126,7 @@ impl Widget for RevealButton {
         self.button.update_frame(delta, theme)
     }
     fn render(&self, renderer: &mut Renderer) {
-        // Standard Button paints its focus treatment; the shared flag selects the eye.
+        // 标准 Button 绘制焦点效果；共享显示标志决定眼睛图标。
         self.button.render(renderer);
         let rect = self.bounds();
         let size = self.button.style().font_size;

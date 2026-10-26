@@ -80,6 +80,7 @@ pub struct DropdownEvent {
 }
 
 impl DropdownEvent {
+    /// 返回本次是否没有打开状态变化或命令点击事件。
     pub fn is_empty(&self) -> bool {
         self.open_changed.is_none() && self.menu.is_empty()
     }
@@ -111,6 +112,7 @@ pub struct Dropdown {
 }
 
 impl Dropdown {
+    /// 按默认主题创建命令下拉菜单，初始使用点击触发并关闭。
     pub fn new(label: impl Into<String>) -> Self {
         Self::themed(
             label.into(),
@@ -119,6 +121,7 @@ impl Dropdown {
         )
     }
 
+    /// 以显式触发器与弹层样式创建菜单，不自动跟随主题。
     pub fn with_style(label: impl Into<String>, style: DropdownStyle) -> Self {
         Self::themed(label.into(), style, false)
     }
@@ -155,10 +158,12 @@ impl Dropdown {
         }
     }
 
+    /// 返回当前触发器标签。
     pub fn label(&self) -> &str {
         &self.label
     }
 
+    /// 静默更新触发器标签，变化时请求布局与绘制。
     pub fn set_label(&mut self, label: impl Into<String>) {
         let label = label.into();
         if self.label != label {
@@ -168,25 +173,27 @@ impl Dropdown {
         }
     }
 
+    /// 返回承载命令树的内部 Menu。
     pub fn menu(&self) -> &Menu {
         &self.menu
     }
 
-    /// Returns the display label associated with a leaf command key.
+    /// 返回叶子命令 key 对应的显示标签。
     ///
-    /// `Dropdown` remains a command surface and does not change its trigger
-    /// label automatically. Applications that present selector-like examples
-    /// can use this lookup when handling `UiActionKind::Activated`.
+    /// `Dropdown` 作为命令入口，不自动改变触发器标签。
+    /// 需要展示选择器式示例的应用，可在处理 `UiActionKind::Activated` 时查询此标签。
     pub fn item_label(&self, key: &str) -> Option<&str> {
         self.menu.item_label(key)
     }
 
+    /// 可变访问内部菜单，并预先请求宿主布局与绘制。
     pub fn menu_mut(&mut self) -> &mut Menu {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.menu
     }
 
+    /// 沿 Menu 的唯一 key 校验入口追加命令节点，成功后请求布局。
     pub fn push(&mut self, entry: MenuEntry) -> Result<(), MenuError> {
         self.menu.push(entry)?;
         self.dirty = true;
@@ -198,6 +205,7 @@ impl Dropdown {
         self.trigger
     }
 
+    /// 静默改变打开方式，变化时请求布局与绘制。
     pub fn set_trigger(&mut self, trigger: DropdownTrigger) {
         if self.trigger != trigger {
             self.trigger = trigger;
@@ -210,6 +218,7 @@ impl Dropdown {
         self.placement
     }
 
+    /// 改变首选弹层方位并重新定位，变化时请求布局。
     pub fn set_placement(&mut self, placement: DropdownPlacement) {
         if self.placement != placement {
             self.placement = placement;
@@ -219,10 +228,12 @@ impl Dropdown {
         }
     }
 
+    /// 返回当前目标打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 程序化改变打开状态，返回标记 Programmatic 的事件，不直接输出用户 Action。
     pub fn set_open(&mut self, open: bool) -> DropdownEvent {
         if !self.set_open_internal(open) {
             return DropdownEvent::default();
@@ -233,10 +244,12 @@ impl Dropdown {
         }
     }
 
+    /// 返回当前禁用标记。
     pub fn is_disabled(&self) -> bool {
         self.disabled
     }
 
+    /// 切换禁用状态；禁用时关闭弹层，并请求布局与绘制。
     pub fn set_disabled(&mut self, disabled: bool) {
         if self.disabled != disabled {
             self.disabled = disabled;
@@ -248,10 +261,12 @@ impl Dropdown {
         }
     }
 
+    /// 设置用户选择命令后是否自动关闭弹层。
     pub fn set_close_on_select(&mut self, close: bool) {
         self.close_on_select = close;
     }
 
+    /// 设置是否按可用视口自动防溢出，变化时重新定位弹层。
     pub fn set_auto_adjust_overflow(&mut self, adjust: bool) {
         if self.auto_adjust_overflow != adjust {
             self.auto_adjust_overflow = adjust;
@@ -261,6 +276,7 @@ impl Dropdown {
         }
     }
 
+    /// 设置是否显示弹层箭头，变化时重新计算弹层几何。
     pub fn set_arrow(&mut self, arrow: bool) {
         if self.arrow != arrow {
             self.arrow = arrow;
@@ -270,6 +286,7 @@ impl Dropdown {
         }
     }
 
+    /// 仅在打开时返回当前弹层矩形。
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
     }
@@ -287,10 +304,12 @@ impl Dropdown {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &DropdownStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut DropdownStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -299,6 +318,7 @@ impl Dropdown {
         &mut self.style
     }
 
+    /// 更新触发器与菜单交互；悬停、按压只绘制，开关及弹层几何变化保留布局失效。
     pub fn update_interaction(&mut self, interaction: EventState) -> DropdownEvent {
         let mut event = DropdownEvent::default();
         if self.disabled {
@@ -337,7 +357,6 @@ impl Dropdown {
         if self.hovered != in_trigger {
             self.hovered = in_trigger;
             self.dirty = true;
-            self.layout_dirty = true;
         }
 
         match self.trigger {
@@ -346,7 +365,6 @@ impl Dropdown {
                     if pointer.pressed && in_trigger && !self.trigger_pressed {
                         self.trigger_pressed = true;
                         self.dirty = true;
-                        self.layout_dirty = true;
                     }
                     if pointer.released {
                         if self.trigger_pressed && in_trigger {
@@ -356,7 +374,6 @@ impl Dropdown {
                         }
                         self.trigger_pressed = false;
                         self.dirty = true;
-                        self.layout_dirty = true;
                     }
                     if self.open && pointer.pressed && !in_trigger && !in_popup {
                         self.set_open_internal(false);
@@ -409,6 +426,7 @@ impl Dropdown {
         event
     }
 
+    /// 改变弹层可见性并刷新几何；布局失效同时更新浮层与焦点服务所见状态。
     fn set_open_internal(&mut self, open: bool) -> bool {
         if self.open == open || (open && self.disabled) {
             return false;
@@ -595,10 +613,9 @@ impl Widget for Dropdown {
     }
 
     fn bounds(&self) -> Rect {
-        // A popup is a detached scene overlay. Returning it as part of the
-        // retained widget bounds makes normal flow containers treat the menu
-        // as content and shifts later siblings. OverlayManager owns popup
-        // paint and pointer blocking through `overlay_descriptor` instead.
+        // 弹出菜单是独立的场景浮层；若将其计入控件 bounds，普通流容器
+        // 会把菜单当作内容并挤动后续兄弟节点。弹层绘制和指针阻断
+        // 由 OverlayManager 通过 `overlay_descriptor` 统一管理。
         self.trigger_bounds
     }
 
@@ -671,8 +688,8 @@ impl Widget for Dropdown {
     }
 
     fn overlay_escapes_parent_clip(&self) -> bool {
-        // Dropdown menus are detached popups, including when their trigger is
-        // inside a compact Inspector header or a scrolled property row.
+        // 即使触发器位于紧凑 Inspector 标题或滚动属性行内，
+        // Dropdown 菜单仍作为独立弹层。
         true
     }
 
@@ -730,6 +747,7 @@ pub struct DropdownStyle {
 }
 
 impl DropdownStyle {
+    /// 从主题解析下拉触发器与命令弹层的默认视觉参数。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -881,6 +899,7 @@ impl Dropdown {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: DropdownStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -889,6 +908,7 @@ impl Dropdown {
 }
 
 impl DropdownStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.padding == other.padding
@@ -904,6 +924,7 @@ impl DropdownStyle {
 }
 
 impl Dropdown {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

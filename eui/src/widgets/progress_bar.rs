@@ -9,7 +9,7 @@ use crate::{
     style::Theme,
 };
 
-/// 简单进度条控件，仅负责展示当前进度
+/// 进度展示控件，持有当前值、范围及派生几何；不接受用户调值交互。
 #[derive(Clone, Debug)]
 pub struct ProgressBar {
     id: WidgetId,
@@ -25,12 +25,14 @@ pub struct ProgressBar {
 }
 
 impl ProgressBar {
+    /// 按给定范围创建主题管理的进度条，初值为 min；构造参数需满足 f32::clamp 的范围前提。
     pub fn new(min: f32, max: f32) -> Self {
         let mut progress = Self::with_style(min, max, ProgressBarStyle::default());
         progress.theme_managed = true;
         progress
     }
 
+    /// 按原样保存范围和显式样式，初值为 min；调用方须保证范围非 NaN 且 min ≤ max，后续主题不覆盖样式。
     pub fn with_style(min: f32, max: f32, style: ProgressBarStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -50,11 +52,12 @@ impl ProgressBar {
         self.value
     }
 
-    /// Normalize a host value using the same constraints as set_value, without mutation.
+    /// 按与 `set_value` 相同的约束归一化宿主值，不修改状态。
     pub fn normalize_value(&self, value: f32) -> f32 {
         value.clamp(self.min, self.max)
     }
 
+    /// 静默钳制到当前范围；超过 EPSILON 的变化请求 Layout 与重绘，不产生用户 Action。
     pub fn set_value(&mut self, value: f32) {
         let clamped = self.normalize_value(value);
         if (self.value - clamped).abs() > f32::EPSILON {
@@ -68,6 +71,7 @@ impl ProgressBar {
         (self.min, self.max)
     }
 
+    /// 静默更新范围，将 max 至少提升到 min + EPSILON 并钳制当前值；变化请求 Layout 与重绘。
     pub fn set_range(&mut self, min: f32, max: f32) {
         let new_min = min;
         let new_max = max.max(min + f32::EPSILON);
@@ -83,10 +87,12 @@ impl ProgressBar {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &ProgressBarStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut ProgressBarStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -236,6 +242,7 @@ impl Default for ProgressBarStyle {
 }
 
 impl ProgressBarStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             background: theme.palette.field,
@@ -251,6 +258,7 @@ impl ProgressBarStyle {
 }
 
 impl ProgressBar {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: ProgressBarStyle) {
         if self.style == style {
             return;
@@ -259,6 +267,7 @@ impl ProgressBar {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: ProgressBarStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -267,6 +276,7 @@ impl ProgressBar {
 }
 
 impl ProgressBarStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.font_size == other.font_size
@@ -276,6 +286,7 @@ impl ProgressBarStyle {
 }
 
 impl ProgressBar {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

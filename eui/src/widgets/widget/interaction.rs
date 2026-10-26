@@ -7,20 +7,20 @@ use super::{
     ui_event::{UiCommand, UiEvent, UiEventKind, UiFocusEventKind, UiKey},
 };
 
-/// One-event normalized state shared by retained component state machines.
+/// 保留控件状态机共享的单事件归一快照；不累计跨事件输入。
 #[derive(Clone, Debug, Default)]
 pub struct EventState {
     pub pointer: Option<PointerState>,
-    /// Logical keyboard focus, used for editing and activation.
+    /// 用于编辑和激活的逻辑键盘焦点。
     pub focus: bool,
-    /// Whether focus affordances should be painted for the current input modality.
+    /// 当前输入方式下是否应绘制焦点提示。
     pub focus_visible: bool,
     pub activate: bool,
     pub text_edit: Option<TextEditState>,
 }
 
 impl EventState {
-    /// Converts a routed event into the common retained state representation.
+    /// 将单个路由事件转换为通用保留状态表示。
     pub fn from_event(event: &UiEvent, focused: bool, focus_visible: bool) -> Option<Self> {
         let mut interaction = Self {
             focus: focused,
@@ -35,8 +35,8 @@ impl EventState {
                 return None;
             }
             UiEventKind::Pointer(pointer) => match pointer.kind {
-                // Enter is a routed boundary notification, not a retained input
-                // transaction. The following Down/Move carries the same position.
+                // Enter 是路由边界通知，不构成保留输入事务；
+                // 后续 Down／Move 携带相同位置。
                 PointerEventKind::Enter => return None,
                 PointerEventKind::Down | PointerEventKind::Move => {
                     interaction.pointer = Some(PointerState {
@@ -55,8 +55,7 @@ impl EventState {
                 PointerEventKind::Leave | PointerEventKind::Cancel => {}
             },
             UiEventKind::Key(key) => match key.key {
-                // Cancellation is handled by the Overlay Manager or by a
-                // component's direct routed handler.
+                // 取消由 Overlay Manager 或控件直接实现的路由处理器负责。
                 UiKey::Escape | UiKey::PageUp | UiKey::PageDown => return None,
                 UiKey::Enter => {
                     interaction.text_edit = Some(TextEditState {

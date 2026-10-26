@@ -50,6 +50,7 @@ pub struct NavigationMenuItem {
 }
 
 impl NavigationMenuItem {
+    /// 创建具有稳定 key 的可用叶子命令项。
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -62,28 +63,33 @@ impl NavigationMenuItem {
         }
     }
 
+    /// 将该命令项配置为禁用。
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
     }
 
+    /// 将该命令项标记为危险操作。
     pub fn danger(mut self) -> Self {
         self.danger = true;
         self
     }
 
+    /// 配置文字图标并清除互斥的注册表图标引用。
     pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
         self.icon_ref = None;
         self
     }
 
+    /// 配置注册表图标引用并清除互斥的文字图标。
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
         self.icon_ref = Some(icon);
         self.icon = None;
         self
     }
 
+    /// 附加快捷键或辅助提示文本。
     pub fn with_extra(mut self, extra: impl Into<String>) -> Self {
         self.extra = Some(extra.into());
         self
@@ -102,6 +108,7 @@ pub struct NavigationSubMenu {
 }
 
 impl NavigationSubMenu {
+    /// 创建具有稳定 key 的空子菜单，初始收起。
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -113,16 +120,19 @@ impl NavigationSubMenu {
         }
     }
 
+    /// 按给定顺序追加子菜单条目。
     pub fn with_children(mut self, children: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.children.extend(children);
         self
     }
 
+    /// 为子菜单标题配置注册表图标引用。
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
         self.icon_ref = Some(icon);
         self
     }
 
+    /// 配置子菜单初始展开状态。
     pub fn opened(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -137,6 +147,7 @@ pub struct NavigationMenuGroup {
 }
 
 impl NavigationMenuGroup {
+    /// 创建仅承担视觉分组的空菜单组。
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -144,6 +155,7 @@ impl NavigationMenuGroup {
         }
     }
 
+    /// 按给定顺序追加分组内条目。
     pub fn with_children(mut self, children: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.children.extend(children);
         self
@@ -238,6 +250,7 @@ impl MenuEvent {
     }
 }
 
+/// 区分菜单布局行中的命令项、子菜单、分组与分隔线。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowKind {
     Item,
@@ -246,6 +259,7 @@ enum RowKind {
     Divider,
 }
 
+/// 保存菜单树投影出的可见行、稳定 key、布局边界和交互状态。
 #[derive(Clone, Debug)]
 struct MenuRow {
     kind: RowKind,
@@ -286,10 +300,12 @@ pub struct Menu {
 }
 
 impl Menu {
+    /// 按默认主题创建空菜单，初始为垂直模式。
     pub fn new() -> Self {
         Self::themed(MenuStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式视觉样式创建空菜单，不自动跟随主题。
     pub fn with_style(style: MenuStyle) -> Self {
         Self::themed(style, false)
     }
@@ -321,8 +337,8 @@ impl Menu {
         }
     }
 
-    /// Preserve an editor's logical focus while the open menu separately owns
-    /// keyboard navigation and consumes text/IME/clipboard commands.
+    /// 设置动作激活时的焦点策略；Preserve 保留编辑焦点，打开的水平子菜单可独立接管键盘、文本、IME 与剪贴板命令。
+    /// 策略变化请求布局与绘制。
     pub fn set_activation_focus_policy(&mut self, policy: crate::ActivationFocusPolicy) {
         if self.activation_focus_policy != policy {
             self.activation_focus_policy = policy;
@@ -335,8 +351,7 @@ impl Menu {
         &self.entries
     }
 
-    /// Returns the display label for a leaf command key, including nested
-    /// submenu and group entries.
+    /// 返回叶子命令 key 的显示标签，包括嵌套子菜单及分组内的条目。
     pub fn item_label(&self, key: &str) -> Option<&str> {
         find_item(&self.entries, key).map(|item| item.label.as_str())
     }
@@ -349,6 +364,7 @@ impl Menu {
         find_item(&self.entries, key).and_then(|item| item.extra.as_deref())
     }
 
+    /// 按稳定 key 静默更新叶子可用性，变化时重建行并同步水平弹层。
     pub fn set_item_enabled(&mut self, key: &str, enabled: bool) -> bool {
         let Some(item) = find_item_mut(&mut self.entries, key) else {
             return false;
@@ -362,6 +378,7 @@ impl Menu {
         true
     }
 
+    /// 按稳定 key 静默更新叶子辅助文本，变化时重建行并同步水平弹层。
     pub fn set_item_extra(&mut self, key: &str, extra: Option<String>) -> bool {
         let Some(item) = find_item_mut(&mut self.entries, key) else {
             return false;
@@ -375,6 +392,7 @@ impl Menu {
         true
     }
 
+    /// 清空条目、布局行、选择与高亮，并请求布局与绘制。
     pub fn clear(&mut self) {
         self.entries.clear();
         self.rows.clear();
@@ -404,6 +422,7 @@ impl Menu {
         self.mode
     }
 
+    /// 静默切换排列模式，关闭水平子菜单弹层并请求布局。
     pub fn set_mode(&mut self, mode: MenuMode) {
         if self.mode != mode {
             self.mode = mode;
@@ -417,6 +436,7 @@ impl Menu {
         self.selectable
     }
 
+    /// 设置激活叶子时是否保留选中状态，变化时请求布局与绘制。
     pub fn set_selectable(&mut self, selectable: bool) {
         if self.selectable != selectable {
             self.selectable = selectable;
@@ -429,6 +449,7 @@ impl Menu {
         self.selected_key.as_deref()
     }
 
+    /// 静默设置存在的叶子 key；未知 key 清空选择，返回是否变化。
     pub fn set_selected_key(&mut self, key: Option<&str>) -> bool {
         let valid = key.filter(|key| find_item(&self.entries, key).is_some());
         if self.selected_key.as_deref() == valid {
@@ -440,6 +461,7 @@ impl Menu {
         true
     }
 
+    /// 按稳定 key 静默设置子菜单展开状态，同步水平弹层并请求布局。
     pub fn set_open(&mut self, key: &str, open: bool) -> bool {
         let Some(submenu) = find_submenu_mut(&mut self.entries, key) else {
             return false;
@@ -454,7 +476,7 @@ impl Menu {
         true
     }
 
-    /// Returns the detached popup bounds for an open horizontal submenu.
+    /// 返回已打开的水平子菜单的独立弹层边界。
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.horizontal_popup.as_ref().map(|popup| popup.bounds())
     }
@@ -471,6 +493,7 @@ impl Menu {
         &mut self.style
     }
 
+    /// 推进菜单导航与激活状态，区分叶子点击、选中变化和子菜单展开回执。
     pub fn update_interaction(&mut self, interaction: EventState) -> MenuEvent {
         if self.mode == MenuMode::Horizontal {
             let pointer_in_popup = interaction
@@ -961,8 +984,8 @@ impl Widget for Menu {
                 collector.request(icon, menu_icon_bounds(row, &self.style));
             }
         }
-        // The horizontal popup is painted outside the regular child tree.
-        // Scene provides the viewport clip for an active overlay owner.
+        // 水平弹层在普通子树之外绘制，
+        // Scene 为活动浮层所有者提供视口裁剪。
         if let Some(popup) = &self.horizontal_popup {
             popup.collect_icon_requests(collector);
         }
@@ -1773,6 +1796,7 @@ impl MenuStyle {
 }
 
 impl Menu {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

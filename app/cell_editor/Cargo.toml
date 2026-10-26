@@ -67,9 +67,9 @@ crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
-cell_player = { workspace = true, features = ["hosts"] }
+cell_player = { workspace = true, features = ["hosts", "all-widgets"] }
 cell_resources = { workspace = true }
-cell_publish = { workspace = true }
+cell_publish = { workspace = true, features = ["all-widgets"] }
 cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
 cell_3d = { workspace = true }
@@ -82,7 +82,7 @@ cell_id = { workspace = true, features = ["system-generator"] }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }
-eui = { path = "../../eui" }
+eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { workspace = true }
 cell_ui_eui = { workspace = true }
 eui_winit = { workspace = true }
@@ -103,7 +103,7 @@ sha2 = { workspace = true }
 web-time = { workspace = true }
 scene_editor = { path = "../../editor/scene" }
 scene_editor_frontend = { path = "../../frontend/scene" }
-ui_editor = { path = "../../editor/ui" }
+ui_editor = { path = "../../editor/ui", features = ["all-widgets"] }
 ui_editor_frontend = { path = "../../frontend/ui" }
 
 [target.'cfg(unix)'.dependencies]

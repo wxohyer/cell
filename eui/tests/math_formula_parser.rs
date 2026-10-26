@@ -1,3 +1,4 @@
+#![cfg(feature = "math-formula")]
 use eui::formula::{FormulaDiagnosticCode, FormulaLimits, validate_formula_source};
 
 fn valid(source: &str) {

@@ -10,6 +10,7 @@
 | [架构](architecture.md) | Widget / Scene / Runtime、帧生命周期、分层和扩展 |
 | [组件公共契约](component-contract.md) | 公共状态、身份、事件和完整性要求 |
 | [库维护约定](library-maintenance.md) | 实现入口、兼容边界、注释、失效与交付规则 |
+| [控件按需编译](widget-features.md) | 默认基础能力、八项可选控件、跨层转发与精简打包 |
 | [本轮类库规整验收](library-cleanup-acceptance.md) | 中文职责与方法注释、内部清理、失效修复及本次验证 |
 | [Slot 布局](slot-layout.md) | 尺寸、锚点、局部叠放、线性／网格／停靠 |
 | [事件系统](event-system.md) | 路由、捕获、取消、焦点、IME 和剪贴板 |
@@ -30,15 +31,17 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 | 操作与选择 | [Button](button.md)、[Checkbox](checkbox.md)、[Switch](switch.md)、[SegmentedControl](segmented-control.md) |
 | 文本与数值 | [TextInput](text-input.md)、[密码与作者外观参数](password-and-author-fields.md)、[InputNumber](input-number.md)、[Slider](slider.md) |
 | 日期、时间、颜色 | [DatePicker](date-picker.md)、[TimePicker](time-picker.md)、[ColorPicker](color-picker.md) |
-| 进度与反馈 | [Progress](progress.md) |
+| 进度与反馈 | [Progress](progress.md)、[BorderBeam 装饰流光](border-beam.md) |
 | 布局与窗口 | [Splitter](splitter.md)、[Window](window.md) |
 | 数学公式 | [设计与支持范围](math-formula-design.md)、[使用入口](components.md#mathformula) |
 
 ## 验证入口与历史证据
 
 - [内核验证基线](verification.md)：运行时矩阵和验收要求，含其基线下的自动化结果。
+- [按需编译验收](widget-features-acceptance.md)：最小/单项/全量、Native/wasm、消费方与打包门。
 - [字体独立进程探针](font-memory-probe.md)：探针配方与指标解释，不替代窗口／浏览器验收。
 - [DatePicker 重构验收](date-picker-validation.md)：该次重构的编译、交互和画面。
+- [BorderBeam 对照](border-beam-reference.md)、[本轮验收](border-beam-acceptance.md)：官方合同、实现适配与独立验证。
 - [数学公式实施与验收](math-formula-implementation.md)：阶段、证据和未验证项。
 - [数学公式视觉优化](math-formula-visual-tuning.md)：参考对照、调整和历次视觉证据。
 - [字体重构验收](../../docs/development/font-memory-refactor-acceptance.md)：仓库级阶段和限制。

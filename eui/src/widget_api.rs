@@ -15,19 +15,14 @@ pub use crate::widgets::{
     ButtonEvent, ButtonIconPlacement, ButtonKind, ButtonShape, ButtonSize, ButtonStyle,
     ButtonVisual, Canvas, CanvasTransform, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
     CheckedState, Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem,
-    CollapseSize, CollapseStyle, CollapseTrigger, ColorFormat, ColorPicker, ColorPickerEvent,
-    ColorPickerMode, ColorPickerPart, ColorPickerPlacement, ColorPickerSize, ColorPickerStyle,
-    ColorPickerTrigger, ColorPickerValue, ColorPresetGroup, ColorStop, ContextMenu,
-    ContextMenuEvent, ContextMenuStyle, CursorIcon, DatePanelMode, DatePicker, DatePickerEvent,
-    DatePickerStyle, DateValue, DetailsPanel, Divider, DividerOrientation, DividerStyle, DockItem,
-    DockPanel, DockPanelStyle, DockRegion, DockSize, Drawer, DrawerCloseSource, DrawerEvent,
-    DrawerPlacement, DrawerStyle, Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement,
-    DropdownStyle, DropdownTrigger, EventContext, EventState, ExternalImage, FocusManager,
-    FocusOrigin, FocusPolicy, FrameClip, FrameContainer, GridPanel, HBox, HitTestBehavior, Icon,
-    IconStyle, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection, ImageFit,
-    ImageNineSlice, ImageSource, ImageStyle, ImageTiling, InputNumber, InputNumberEvent,
-    InputNumberStyle, Inspector, InspectorCategory, InspectorEvent, InspectorFilter,
-    InspectorProperty, InspectorResponse, InspectorStyle, InspectorValue, Label, LabelStyle,
+    CollapseSize, CollapseStyle, CollapseTrigger, ContextMenu, ContextMenuEvent, ContextMenuStyle,
+    CursorIcon, Divider, DividerOrientation, DividerStyle, DockItem, DockPanel, DockPanelStyle,
+    DockRegion, DockSize, Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle,
+    Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
+    EventContext, EventState, ExternalImage, FocusManager, FocusOrigin, FocusPolicy, FrameClip,
+    FrameContainer, GridPanel, HBox, HitTestBehavior, Icon, IconStyle, Image, ImageAlignment,
+    ImageDrawType, ImageFill, ImageFillDirection, ImageFit, ImageNineSlice, ImageSource,
+    ImageStyle, ImageTiling, InputNumber, InputNumberEvent, InputNumberStyle, Label, LabelStyle,
     LayoutConstraints, LayoutParticipation, ListItem, ListItemId, ListView, ListViewEvent,
     ListViewStyle, Menu, MenuEntry, MenuError, MenuEvent, MenuItem, MenuItemId, MenuMode,
     MenuStyle, Message, MessageCloseReason, MessageConfig, MessageEvent, MessageId, MessageItem,
@@ -40,29 +35,64 @@ pub use crate::widgets::{
     ProgressConfigError, ProgressGapPlacement, ProgressGradientStop, ProgressInfoAlign,
     ProgressInfoPlacement, ProgressKind, ProgressLinecap, ProgressPercentPosition, ProgressSize,
     ProgressStatus, ProgressSteps, ProgressStroke, RadioButton, RadioButtonEvent, RadioButtonStyle,
-    RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual,
-    SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedOrientation, SegmentedShape,
-    SegmentedSize, SegmentedStyle, Select, SelectEvent, SelectOption, SelectStyle, SemanticsNode,
-    SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape, SliderMark, SliderOrientation,
-    SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter, SplitterCollapseIconMode,
-    SplitterError, SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize,
-    SplitterStyle, Switch, SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId,
-    TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputCountMode, TextInputEvent,
-    TextInputSize, TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, TimePicker,
-    TimePickerDisabledRules, TimePickerEvent, TimePickerPlacement, TimePickerSize,
-    TimePickerStatus, TimePickerStyle, TimePickerVariant, TimeValue, TreeNode, TreeNodeIcon,
+    RadioVisual, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
+    SegmentedEvent, SegmentedOrientation, SegmentedShape, SegmentedSize, SegmentedStyle, Select,
+    SelectEvent, SelectOption, SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox,
+    Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
+    SliderTooltipVisibility, Splitter, SplitterCollapseIconMode, SplitterError,
+    SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize, SplitterStyle, Switch,
+    SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId, TabPage, TabStyle,
+    TabView, Text, TextEditState, TextInput, TextInputCountMode, TextInputEvent, TextInputSize,
+    TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, TreeNode, TreeNodeIcon,
     TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle, Typography,
     TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
     TypographyStyle, TypographyTone, TypographyVariant, UiAction, UiActionKind, UiActionValue,
     UiCommand, UiCommandEvent, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
     UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey, UiKeyEvent, UiScene, UiSelectionKey,
     UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetId, WidgetInvalidation,
-    WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility, Window, WindowEvent,
-    WindowStyle, WrapBox,
+    WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility, WrapBox,
 };
 
+#[cfg(feature = "math-formula")]
 pub use crate::formula::MathStyle;
+#[cfg(feature = "math-formula")]
 pub use crate::widgets::math_formula::{
     MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
     MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
 };
+
+#[cfg(feature = "border-beam")]
+pub use crate::widgets::border_beam::{
+    BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
+    BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,
+};
+
+#[cfg(feature = "color-picker")]
+pub use crate::widgets::color_picker::{
+    ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerMode, ColorPickerPart,
+    ColorPickerPlacement, ColorPickerSize, ColorPickerStyle, ColorPickerTrigger, ColorPickerValue,
+    ColorPresetGroup, ColorStop,
+};
+
+#[cfg(feature = "date-picker")]
+pub use crate::widgets::date_picker::{
+    DatePanelMode, DatePicker, DatePickerEvent, DatePickerStyle, DateValue,
+};
+
+#[cfg(feature = "time-picker")]
+pub use crate::widgets::time_picker::{
+    TimePicker, TimePickerDisabledRules, TimePickerEvent, TimePickerPlacement, TimePickerSize,
+    TimePickerStatus, TimePickerStyle, TimePickerVariant, TimeValue,
+};
+
+#[cfg(feature = "inspector")]
+pub use crate::widgets::inspector::{
+    DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorFilter, InspectorProperty,
+    InspectorResponse, InspectorStyle, InspectorValue,
+};
+
+#[cfg(feature = "floating-window")]
+pub use crate::widgets::window::{Window, WindowEvent, WindowStyle};
+
+#[cfg(feature = "retainer")]
+pub use crate::widgets::retainer::{RetainerPanel, RetainerUpdateMode};

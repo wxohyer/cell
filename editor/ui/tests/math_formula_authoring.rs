@@ -1,3 +1,4 @@
+#![cfg(feature = "math-formula")]
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 #[allow(unused_imports)]

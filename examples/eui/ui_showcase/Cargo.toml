@@ -13,7 +13,7 @@ cell_icons = { workspace = true, features = ["builtin", "test-fixtures"] }
 anyhow = { workspace = true }
 cell_console = { workspace = true }
 cell_core = { workspace = true }
-eui = { path = "../../../eui" }
+eui = { path = "../../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { path = "../../../eui_components" }
 eui_control = { workspace = true }
 eui_winit = { workspace = true }

@@ -185,7 +185,8 @@ pub fn widget_getter_supported(
     node: &crate::layout_document::UiLayoutNode,
     operation: blueprint_definition::HostOperation,
 ) -> bool {
-    if node.resource_instance.is_some()
+    if (node.tag == "MathFormula" && !cfg!(feature = "math-formula"))
+        || node.resource_instance.is_some()
         || (node.tag == "TextInput"
             && node.attributes.get("password").is_some_and(|v| {
                 matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes")

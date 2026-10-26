@@ -12,6 +12,7 @@
     预置启动时直接打开的项目(经 Info.plist 的 LSEnvironment 传入)。
   * cell        —— Cell 播放器;可用 --cellapp 内嵌一个已验证的 .cellapp 作品，
     生成双击即打开该作品的独立"作品 App"(--app-name 指定显示名)。
+    --widget-features 可显式加入可选控件，缺省不启用;脚本不会猜测作品所需控件。
 
 整体流水线(见 main):
   1. 解析并校验命令行参数(parser / validate_options);
@@ -73,6 +74,12 @@ EMBEDDED_PROJECT = Path('Contents/Resources/Project.cellapp')
 # 与 Rust 侧 cell_release::ReaderLimits::default().max_package_bytes 一致;
 # 完整格式、profile 与解码数据预算仍由真实二进制在执行时强制校验。
 MAX_CELLAPP_BYTES = 2 * 1024 * 1024 * 1024
+# Cell 独立运行器的公开控件特性;与 app/cell/Cargo.toml 的转发入口对应。
+# 不接收任意 Cargo 特性串，避免绕过本脚本的目标范围或误将拼写错误打进包。
+WIDGET_FEATURES = frozenset({
+    'border-beam', 'color-picker', 'date-picker', 'time-picker',
+    'math-formula', 'inspector', 'floating-window', 'retainer', 'all-widgets',
+})
 # 仅用于 Native App 打包:不改变 workspace 的 Debug/perf 与 Web 构建。
 # release 打包时通过环境变量临时覆盖 Cargo profile(缩减体积、提升性能)，
 # 不改动 Cargo.toml。
@@ -138,6 +145,18 @@ def validate_app_name(name):
             or len(name.encode('utf-8')) > 200):
         raise PackagingError('--app-name must be a safe, nonempty single filename (at most 200 UTF-8 bytes)')
     return name
+
+
+def normalize_widget_features(value):
+    """校验 Cell 控件特性串，排序去重供 Cargo argv 与构建回执共用。"""
+    if value is None or not value.strip():
+        return ()
+    features = [feature.strip() for feature in value.split(',')]
+    unknown = sorted(set(features).difference(WIDGET_FEATURES))
+    if unknown:
+        raise PackagingError('--widget-features accepts only comma-separated names from: '
+                             + ', '.join(sorted(WIDGET_FEATURES)))
+    return tuple(sorted(set(features)))
 
 
 def file_stamp(info):
@@ -265,6 +284,9 @@ def parser():
     result.add_argument('--cellapp', type=Path, help='Embed a verified .cellapp in a standalone Cell app')
     # 内嵌作品 App 的显示名(影响 .app 文件名与 CFBundleName)。
     result.add_argument('--app-name', help='Embedded project app name (defaults to the .cellapp filename stem)')
+    # Cell 可选控件:明确请求后才转发 Cargo features，不根据作品或旧包自动启用。
+    result.add_argument('--widget-features', metavar='FEATURE,...',
+                        help='Cell only: optional widget features (comma-separated; default: none)')
     # Cell Editor 专属:打包后启动时直接打开的既有 .cell 项目目录。
     result.add_argument('--project', type=Path, help='Existing .cell directory opened by official Startup')
     # 该启动项目的访问级别。
@@ -283,6 +305,10 @@ def validate_options(args):
     args.embedded_project，打包全程以该快照为准。
     """
     # 选项与包类型的归属约束。
+    if args.package != 'cell' and args.widget_features is not None:
+        raise PackagingError('--widget-features is only supported by Cell')
+    # 保留原始参数，避免重复校验时把规范列表误当原始字符串再次解析。
+    args.requested_widget_features = normalize_widget_features(args.widget_features)
     if args.package != 'cell' and (args.cellapp is not None or args.app_name is not None):
         raise PackagingError('--cellapp and --app-name are only supported by Cell')
     if args.app_name is not None and args.cellapp is None:
@@ -695,6 +721,8 @@ def main(argv=None):
         # 取 target_directory 与版本号，不触发网络与构建。
         metadata_command = ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1']
         command = ['cargo', 'build', '--locked', '-p', args.package, '--bin', APPS[args.package][1]]
+        if args.requested_widget_features:
+            command.extend(['--features', ','.join(args.requested_widget_features)])
         if args.offline:
             metadata_command.append('--offline')
             command.append('--offline')
@@ -737,6 +765,9 @@ def main(argv=None):
                  'profile': 'release' if args.release else 'debug',
                  'built_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                  'startup_environment': environment}
+        if args.package == 'cell':
+            # 记录真实请求，不把 Cargo 传递依赖或 Editor 固定全量配置冒充用户选择。
+            build['widget_features'] = list(args.requested_widget_features)
         if args.release:
             # 记录实际生效的 profile 覆盖值，便于复现与审计。
             build['cargo_release_overrides'] = {

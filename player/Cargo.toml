@@ -5,6 +5,15 @@ edition = "2024"
 description = "Shared application lifecycle and immutable runtime descriptors"
 
 [features]
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+border-beam = ["ui", "eui/border-beam", "cell_ui_eui/border-beam"]
+color-picker = ["ui", "eui/color-picker", "cell_ui_eui/color-picker"]
+date-picker = ["ui", "eui/date-picker", "cell_ui_eui/date-picker"]
+time-picker = ["ui", "eui/time-picker", "cell_ui_eui/time-picker"]
+math-formula = ["ui", "eui/math-formula", "cell_ui_eui/math-formula"]
+inspector = ["ui", "eui/inspector", "cell_ui_eui/inspector"]
+floating-window = ["ui", "eui/floating-window", "cell_ui_eui/floating-window"]
+retainer = ["ui", "eui/retainer", "cell_ui_eui/retainer"]
 default = []
 test-support = ["dep:serde_json"]
 functions = ["dep:math", "dep:cell_blueprint_function", "dep:cell_blueprint_function_wasm", "dep:sha2", "dep:web-time"]
@@ -22,7 +31,7 @@ sha2 = { workspace = true, optional = true }
 web-time = { workspace = true, optional = true }
 cell_ui = { workspace = true, optional = true }
 cell_ui_eui = { workspace = true, optional = true }
-eui = { path = "../eui", optional = true }
+eui = { path = "../eui", default-features = false, optional = true }
 math = { path = "../math", optional = true }
 cell_resources = { workspace = true, optional = true }
 db = { workspace = true, optional = true }

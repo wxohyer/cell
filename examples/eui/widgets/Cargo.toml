@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
-eui = { path = "../../../eui" }
+eui = { path = "../../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { path = "../../../eui_components" }
 eui_winit = { workspace = true }
 math = { path = "../../../math" }

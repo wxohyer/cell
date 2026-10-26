@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = { workspace = true }
 env_logger = { workspace = true }
-eui = { path = "../eui" }
+eui = { path = "../eui", default-features = false }
 input = { path = "../input", default-features = false }
 log = { workspace = true }
 math = { path = "../math" }

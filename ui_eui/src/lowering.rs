@@ -52,9 +52,19 @@ impl<R: Clone> UiTree<'_, R> {
             } else {
                 &node.tag
             };
-            let descriptor = registry
-                .descriptor(render_tag)
-                .ok_or_else(|| error("node.tag", format!("unknown widget {}", node.tag)))?;
+            let descriptor = registry.descriptor(render_tag).ok_or_else(|| {
+                if let Some(feature) = WidgetFactoryRegistry::unavailable_feature(render_tag) {
+                    error(
+                        "node.tag",
+                        format!(
+                            "{} is not compiled; enable the {feature} Cargo feature",
+                            node.tag
+                        ),
+                    )
+                } else {
+                    error("node.tag", format!("unknown widget {}", node.tag))
+                }
+            })?;
             let layout = registry
                 .layout_descriptor(render_tag)
                 .ok_or_else(|| error("node.tag", "missing layout descriptor"))?;
@@ -386,7 +396,10 @@ pub fn layout_bypass(key: &str) -> bool {
         )
 }
 fn control_size_field(tag: &str, key: &str) -> bool {
-    matches!(tag, "TextInput" | "TimePicker" | "Switch" | "ProgressBar") && key == "size"
+    matches!(
+        tag,
+        "TextInput" | "TimePicker" | "Switch" | "ProgressBar" | "BorderBeam"
+    ) && key == "size"
 }
 
 #[cfg(test)]
@@ -438,8 +451,8 @@ mod switch_author_tests {
         }
     }
 }
-/// TextInput, TimePicker and Switch size are enum presets, not external geometry. The owning parser
-/// still rejects vectors and invalid enum values before an author candidate applies.
+/// 控件档位与 BorderBeam 渐变方块边长由所属解析器消费，不作为外部布局尺寸剥离。
+/// 非法枚举、长度或预算在作者候选应用前由同一注册表拒绝。
 pub fn bypass_attribute_for(tag: &str, key: &str) -> bool {
     bypass_attribute(key) && !control_size_field(tag, key)
 }
@@ -613,7 +626,7 @@ mod text_input_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "time-picker"))]
 mod time_picker_tests {
     use super::*;
     fn validate(attributes: &[(&str, &str)], stylesheet: &str) -> Result<(), LayoutError> {

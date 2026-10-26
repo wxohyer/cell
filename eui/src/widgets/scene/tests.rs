@@ -4,14 +4,18 @@ use std::{
 };
 
 use super::*;
+#[cfg(feature = "color-picker")]
+use crate::ColorPicker;
+#[cfg(feature = "retainer")]
+use crate::RetainerPanel;
 use crate::layout::{DockItem, DockPanel, DockSize};
 use crate::renderer::Renderer;
 use crate::{
     style::ThemeMode,
     widgets::{
-        Button, ButtonStyle, Checkbox, ColorPicker, Drawer, Dropdown, DropdownTrigger, Label,
-        MenuEntry, Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage,
-        TabView, TextInput, UiActionKind, UiActionValue, VBox,
+        Button, ButtonStyle, Checkbox, Drawer, Dropdown, DropdownTrigger, Label, MenuEntry, Modal,
+        Panel, Popover, ScrollView, Select, SizeBox, TabPage, TabView, TextInput, UiActionKind,
+        UiActionValue, VBox,
         widget::{EventState, WidgetRef},
     },
 };
@@ -742,6 +746,7 @@ fn portal_animation_reuses_the_static_scene_mesh() {
 }
 
 #[test]
+#[cfg(feature = "retainer")]
 fn composite_protocol_reaches_retainer_and_scroll_children() {
     let button = Button::new("Nested");
     let button_id = button.id();
@@ -834,6 +839,7 @@ fn structure_preserving_widget_mutation_reuses_the_widget_index() {
 }
 
 #[test]
+#[cfg(feature = "retainer")]
 fn retainer_continuous_modes_keep_the_frame_scheduler_awake() {
     let mut retainer = RetainerPanel::new(Box::new(TestLeaf::default()));
     retainer.set_update_mode(crate::widgets::RetainerUpdateMode::Always);
@@ -1707,6 +1713,7 @@ fn select_popup_uses_scene_overlay_hit_path() {
 }
 
 #[test]
+#[cfg(feature = "color-picker")]
 fn color_picker_popup_uses_scene_overlay_hit_path() {
     let mut picker = ColorPicker::new();
     picker.set_open(true);

@@ -5,9 +5,14 @@ edition = "2024"
 description = "Application-facing composite widgets built on Cell EUI"
 readme = "README.md"
 
+[features]
+default = []
+all-widgets = ["eui/all-widgets", "retainer"]
+retainer = ["eui/retainer"]
+
 [dependencies]
 cell_graphics = { workspace = true }
-eui = { path = "../eui" }
+eui = { path = "../eui", default-features = false }
 math = { path = "../math" }
 serde = { workspace = true }
 thiserror = { workspace = true }

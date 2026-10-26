@@ -34,6 +34,24 @@ cargo run --locked -p cell -- --headless /path/to/project.cellapp --ticks 120
 cargo build --locked -p cell --release
 ```
 
+默认运行器不编译八类可选复杂控件：BorderBeam、ColorPicker、DatePicker、TimePicker、
+MathFormula、Inspector、浮动 Window 和 RetainerPanel。项目用到哪项，就在构建时显式选择：
+
+```bash
+cargo build --locked -p cell --release --features color-picker,math-formula
+# 需要完整控件集时显式启用：
+cargo build --locked -p cell --release --features all-widgets
+```
+
+macOS 打包同样可使用 `--widget-features color-picker,math-formula`，省略时保持精简；
+打包器在 `cell-dev-build.json` 记录规范化后的请求，详见[按需编译与打包](../../eui/docs/widget-features.md)。
+
+这些 feature 沿 `cell → cell_player / cell_ui_eui → eui` 转发；关闭时相关 Widget、
+工厂与注册入口不编译，不用隐藏控件或链接器裁剪冒充条件编译。
+缺失控件在项目 UI 准备阶段报出所需 feature，不能用空白占位继续运行。
+打包时选择的能力必须覆盖课件实际使用的控件，详见
+[EUI 条件编译合同](../../eui/docs/widget-features.md)。
+
 VS Code 可选择 `macOS: Debug Cell (.app)` 或 `macOS: Release Cell (.app)`，先调用共享
 macOS 打包脚本，再运行 `Cell.app` 内的 `cell`。Debug 包输出到
 `/Volumes/App/codex/cell-runtime/dev-app-bundles/Cell.app`，Release 包输出到

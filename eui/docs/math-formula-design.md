@@ -1,5 +1,8 @@
 # LaTeX 数学公式 Widget 设计
 
+当前实现需显式启用 `eui/math-formula` 或 `eui/all-widgets`，控件与公式 parser/layout 一起按需编译；
+见[控件按需编译](widget-features.md)。
+
 > 状态：已采纳；实际阶段与验收见 [实施记录](math-formula-implementation.md)。
 > 基线：2026-10-21，`a2a39b0799f93fd6a239290f33b6650d8e0b90f4`。
 > 本文按当前讨论的轻量自实现方向设计：支持明确的 LaTeX 数学子集，复用 EUI 字体、布局、

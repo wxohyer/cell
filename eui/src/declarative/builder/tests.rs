@@ -132,7 +132,10 @@ fn registry_owns_builtin_and_custom_widget_descriptors() {
     let mut registry = WidgetFactoryRegistry::new();
     assert!(registry.contains("Panel"));
     assert!(registry.contains("Button"));
-    assert!(registry.contains("DetailsPanel"));
+    assert_eq!(
+        registry.contains("DetailsPanel"),
+        cfg!(feature = "inspector")
+    );
     assert!(!registry.contains("ProductCard"));
 
     registry
@@ -145,6 +148,64 @@ fn registry_owns_builtin_and_custom_widget_descriptors() {
         .build(&StyleSheet::default(), &registry)
         .unwrap();
     assert!(output.id("card").is_some());
+}
+
+#[test]
+fn optional_feature_mapping_remains_available_when_widgets_are_enabled_or_disabled() {
+    for (tags, feature, enabled) in [
+        (
+            &["BorderBeam"][..],
+            "border-beam",
+            cfg!(feature = "border-beam"),
+        ),
+        (
+            &["ColorPicker"][..],
+            "color-picker",
+            cfg!(feature = "color-picker"),
+        ),
+        (
+            &["DatePicker"][..],
+            "date-picker",
+            cfg!(feature = "date-picker"),
+        ),
+        (
+            &["TimePicker"][..],
+            "time-picker",
+            cfg!(feature = "time-picker"),
+        ),
+        (
+            &["MathFormula"][..],
+            "math-formula",
+            cfg!(feature = "math-formula"),
+        ),
+        (
+            &["Inspector", "DetailsPanel"][..],
+            "inspector",
+            cfg!(feature = "inspector"),
+        ),
+        (
+            &["Window"][..],
+            "floating-window",
+            cfg!(feature = "floating-window"),
+        ),
+        (
+            &["Retainer", "RetainerPanel"][..],
+            "retainer",
+            cfg!(feature = "retainer"),
+        ),
+    ] {
+        for tag in tags {
+            assert_eq!(WidgetFactoryRegistry::optional_feature(tag), Some(feature));
+            assert_eq!(
+                WidgetFactoryRegistry::unavailable_feature(tag),
+                (!enabled).then_some(feature),
+            );
+        }
+    }
+    for tag in ["Panel", "Button", "ProductCard", "Unknown"] {
+        assert_eq!(WidgetFactoryRegistry::optional_feature(tag), None);
+        assert_eq!(WidgetFactoryRegistry::unavailable_feature(tag), None);
+    }
 }
 
 #[test]
@@ -211,7 +272,30 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 58);
+    let optional_counts = [
+        (cfg!(feature = "border-beam"), 1),
+        (cfg!(feature = "color-picker"), 1),
+        (cfg!(feature = "date-picker"), 1),
+        (cfg!(feature = "time-picker"), 1),
+        (cfg!(feature = "math-formula"), 1),
+        (cfg!(feature = "inspector"), 2),
+        (cfg!(feature = "floating-window"), 1),
+        (cfg!(feature = "retainer"), 2),
+    ];
+    let enabled_optional: usize = optional_counts
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(descriptors.len(), 49 + enabled_optional);
+    #[cfg(feature = "border-beam")]
+    {
+        let beam = registry.descriptor("BorderBeam").unwrap();
+        assert_eq!(beam.default_binding, None);
+        assert!(beam.binding_properties.is_empty());
+        assert!(beam.actions.is_empty());
+        assert_eq!(beam.child_policy, WidgetChildPolicy::Single);
+    }
     let splitter = registry.descriptor("Splitter").unwrap();
     assert_eq!(splitter.default_binding, None);
     assert!(splitter.binding_properties.is_empty());
@@ -234,11 +318,14 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
             .iter()
             .any(|property| property == "on-click")
     );
-    let formula = registry.descriptor("MathFormula").unwrap();
-    assert_eq!(formula.default_binding, Some(BindingProperty::Text));
-    assert_eq!(formula.binding_properties, vec![BindingProperty::Text]);
-    assert_eq!(formula.child_policy, WidgetChildPolicy::None);
-    assert!(formula.actions.is_empty());
+    #[cfg(feature = "math-formula")]
+    {
+        let formula = registry.descriptor("MathFormula").unwrap();
+        assert_eq!(formula.default_binding, Some(BindingProperty::Text));
+        assert_eq!(formula.binding_properties, vec![BindingProperty::Text]);
+        assert_eq!(formula.child_policy, WidgetChildPolicy::None);
+        assert!(formula.actions.is_empty());
+    }
     let typography = registry.descriptor("Typography").unwrap();
     assert_eq!(typography.default_binding, Some(BindingProperty::Text));
     assert!(
@@ -574,6 +661,7 @@ fn rejects_duplicate_declarative_tab_keys() {
     assert!(error.to_string().contains("duplicate Tab key 'same'"));
 }
 
+#[cfg(feature = "retainer")]
 #[test]
 fn builds_retainer_with_indexed_content() {
     let mut output = build(
@@ -972,6 +1060,7 @@ fn builds_auto_complete_with_free_text_and_options() {
     assert_eq!(input.text(), "ui.frame");
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn builds_tree_view_and_inspector_from_xml() {
     let mut output = build(
@@ -1160,6 +1249,7 @@ fn declarative_checkbox_switch_and_radio_share_checked_binding_contract() {
     );
 }
 
+#[cfg(feature = "time-picker")]
 #[test]
 fn builds_and_binds_time_picker() {
     let mut output = build(
@@ -1198,6 +1288,7 @@ fn builds_and_binds_time_picker() {
     assert_eq!(values["schedule.start"], UiValue::Text("09:10:00".into()));
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn builds_and_binds_date_picker() {
     let mut output = build(
@@ -1256,6 +1347,7 @@ fn builds_and_binds_date_picker() {
     );
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn rejects_reversed_date_picker_range() {
     let document =
@@ -1271,6 +1363,7 @@ fn rejects_reversed_date_picker_range() {
     );
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_custom_format_binding_roundtrips_and_invalid_values_preserve_selection() {
     let mut output =
@@ -1319,6 +1412,7 @@ fn date_picker_custom_format_binding_roundtrips_and_invalid_values_preserve_sele
     assert_eq!(selected(&scene), None);
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_confirmation_and_input_options_are_built_and_described() {
     let mut output = build(
@@ -1379,6 +1473,7 @@ fn date_picker_confirmation_and_input_options_are_built_and_described() {
     assert_eq!(descriptor.child_policy, WidgetChildPolicy::None);
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_rejects_invalid_confirmation_options_and_custom_format_values() {
     for source in [
@@ -1895,6 +1990,7 @@ fn builds_select_with_stable_values_search_and_disabled_option() {
     assert_eq!(select.value(), Some("desktop"));
 }
 
+#[cfg(feature = "color-picker")]
 #[test]
 fn builds_color_picker_with_compact_public_options() {
     let mut output = build(
@@ -2272,6 +2368,7 @@ fn post_style_transform_retains_fixed_root_and_rejects_replacing_the_source_iden
     );
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_partial_size_keeps_the_other_theme_dimension() {
     let ui = build(r#"<DatePicker width="210" value="2026-10-24"/>"#);
@@ -2296,6 +2393,7 @@ fn date_picker_partial_size_keeps_the_other_theme_dimension() {
     assert_eq!(picker.preferred_size().y, 40.);
 }
 
+#[cfg(feature = "time-picker")]
 #[test]
 fn time_picker_binding_is_canonical_and_rejects_invalid_host_values() {
     let mut output =
@@ -2351,6 +2449,7 @@ fn time_picker_binding_is_canonical_and_rejects_invalid_host_values() {
     );
 }
 
+#[cfg(feature = "time-picker")]
 #[test]
 fn time_picker_binding_accepts_legacy_current_format_but_always_outputs_canonical() {
     for format in ["HH.mm.ss", "HH时mm分ss秒"] {
@@ -2421,6 +2520,7 @@ fn time_picker_binding_accepts_legacy_current_format_but_always_outputs_canonica
     }
 }
 
+#[cfg(feature = "time-picker")]
 #[test]
 fn time_picker_initial_value_uses_the_same_format_parser_as_authoring() {
     for (format, value) in [("HH.mm.ss", "13.30.56"), ("HH时mm分ss秒", "13时30分56秒")] {
@@ -2442,6 +2542,7 @@ fn time_picker_initial_value_uses_the_same_format_parser_as_authoring() {
     }
 }
 
+#[cfg(feature = "time-picker")]
 #[test]
 fn time_picker_author_registry_matches_the_runtime_exact_slot_contract() {
     let registry = WidgetFactoryRegistry::new();

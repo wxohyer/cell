@@ -1,3 +1,4 @@
+#![cfg(feature = "floating-window")]
 use eui::*;
 use math::Vec2;
 

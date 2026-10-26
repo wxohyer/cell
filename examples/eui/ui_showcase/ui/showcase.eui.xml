@@ -51,13 +51,14 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 57" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 58" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
-            <CollapseItem key="components" label="EUI COMPONENTS" extra="7">
+            <CollapseItem key="components" label="EUI COMPONENTS" extra="8">
               <VBox class="nav-group">
-                <Button class="nav-button" text="General · 7" on-click="nav-general"/>
+                <Button class="nav-button" text="General · 8" on-click="nav-general"/>
+                <Button id="border-beam-navigation" class="nav-button" text="边框流光 · BorderBeam" on-click="nav-border-beam"/>
                 <Button class="nav-button" text="Navigation · 6" on-click="nav-navigation"/>
                 <Button class="nav-button" text="Data Entry · 11" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 6" on-click="nav-data-display"/>
@@ -88,9 +89,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">50 + 7</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="57" value="57"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 50</Label><Label class="tiny">Composites 7</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">51 + 7</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="58" value="58"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 51</Label><Label class="tiny">Composites 7</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -110,9 +111,9 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">API CAPABILITY</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="chip-row"><Label class="value-accent">ALL 57</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-accent">ALL 58</Label><Label class="value-chip">XML / CSS</Label></HBox>
             <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
-            <Label class="tiny">ALL 计数为本库展示的 50 EUI + 7 组合控件。</Label>
+            <Label class="tiny">ALL 计数为本库展示的 51 EUI + 7 组合控件。</Label>
           </VBox></Frame>
           <Label class="rail-section group-gap">CURRENT RUN</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
@@ -145,11 +146,11 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">57 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">58 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
-              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Typography</Label><Label class="accent-caption">7 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Typography · BorderBeam</Label><Label class="accent-caption">8 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Tabs · Breadcrumb</Label><Label class="accent-caption">6 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">11 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
@@ -644,7 +645,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 50 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 51 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><Label class="muted">实时数据仅更新 PassThrough StatOverlay，避免周期性重建基础场景。</Label><Label class="value">Dirty 模式显示 redraw cadence，不等同显示器刷新率。</Label></VBox></Frame>
           </VBox></Panel></Tab>
           <Tab title="图标资源"><Panel class="page-scroll"><VBox class="page">
@@ -768,6 +769,63 @@
             <ScrollView slot-width="100%" slot-height="72px" horizontal-scroll="true" vertical-scroll="false"><MathFormula id="plot-formula" font-size="26">y=\mathrm{sin}(x)</MathFormula></ScrollView>
             <Plot id="plot-preview" slot-width="100%" slot-height="440px"/>
             <Typography variant="paragraph">函数只在更新阶段按预算采样；绘制只读缓存。倒数与分段函数保留断点，未知定义域留空。此页通过公开 Rust API 设置函数，不依赖蓝图或项目。</Typography>
+          </VBox></ScrollView></Tab>
+          <Tab title="边框流光"><ScrollView id="beam-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page">
+            <Label class="eyebrow">BORDER BEAM · 装饰容器</Label>
+            <Label class="hero-title small-title">边框流光</Label>
+            <Typography variant="paragraph">流光沿圆角边框移动，不承载进度、焦点或校验语义。内部按钮、文字输入仍走原有控件；减少动态效果会隐藏流光。</Typography>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">基础与内容交互</Label>
+              <WrapBox class="beam-row"><Button id="beam-demo-all-start" class="demo-button" text="全部启动"/><Button id="beam-demo-all-stop" class="demo-button" text="全部停止"/><Button id="beam-demo-default" class="demo-button" text="恢复轻量展示"/><Button id="beam-demo-motion" class="demo-button" text="切换减少动态"/></WrapBox>
+              <Label id="beam-demo-state" class="tiny" bind="beam.state"/>
+              <WrapBox class="beam-row">
+                <BorderBeam id="beam-demo-main"><Frame class="beam-host"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content">
+                  <Label class="card-title">重点推荐面板</Label>
+                  <TextInput id="beam-demo-content-input" class="beam-input" bind="beam.note" semantics-label="流光容器内部输入"/>
+                  <Button id="beam-demo-content-button" class="demo-button" text="点击内部按钮"/>
+                  <Label id="beam-demo-clicks" class="tiny" bind="beam.clicks"/>
+                </VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-hover" hover-only="true" color="#722ed1"><Frame class="beam-host"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content"><Label class="card-title">仅悬停显示</Label><Label class="muted">鼠标进入时开始流动，离开后隐藏。</Label><Label class="muted">边框不会截获内部控件的输入。</Label></VBox></SizeBox></Frame></BorderBeam>
+              </WrapBox>
+              <WrapBox class="beam-row">
+                <Label class="value">束数</Label><InputNumber id="beam-demo-count" class="number-input" min="1" max="16" step="1" bind="beam.count" semantics-label="主流光束数"/>
+                <Label class="value">秒 / 圈</Label><InputNumber id="beam-demo-duration" class="number-input" min="0.1" max="60" step="1" bind="beam.duration" semantics-label="流光周期秒"/>
+                <Label class="value">尺寸</Label><InputNumber id="beam-demo-size" class="number-input" min="0" max="300" step="4" bind="beam.size" semantics-label="流光方形尺寸"/>
+                <Label class="value">线宽</Label><InputNumber id="beam-demo-width" class="number-input" min="0" max="12" step="1" bind="beam.width" semantics-label="流光线宽"/>
+              </WrapBox>
+              <WrapBox class="beam-row"><Button id="beam-demo-color" class="demo-button" text="主题色 / 海洋渐变"/><Button id="beam-demo-hover-toggle" class="demo-button" text="主样本切换悬停模式"/></WrapBox>
+              <Label class="muted">下方样本默认仅悬停播放；“全部启动”便于并排比较，“全部停止”用于观察静止帧。修改参数不重建内部内容。</Label>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">数量与配色</Label>
+              <WrapBox class="beam-row">
+                <BorderBeam id="beam-demo-count-one" count="1" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">1 束 · 主题色</Label><Label class="muted">默认 6 秒 / 圈</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-count-two" count="2" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">2 束 · 均匀分布</Label><Label class="muted">相隔半圈</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-count-three" count="3" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">3 束 · 均匀分布</Label><Label class="muted">相隔三分之一圈</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-ocean" hover-only="true" color-gradient="0:#1677ff,52:#36cfc9,100:#95de64"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">海洋渐变</Label><Label class="muted">0% 蓝 · 52% 青 · 100% 绿</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-sunset" hover-only="true" color-gradient="0:#ff4d4f,48:#fa8c16,100:#fadb14"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">落日渐变</Label><Label class="muted">红 · 橙 · 黄</Label></VBox></SizeBox></Frame></BorderBeam>
+              </WrapBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">速度、尺寸与线宽</Label>
+              <WrapBox class="beam-row">
+                <BorderBeam id="beam-demo-fast" duration="3" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">快速 · 3 秒</Label><Label class="muted">周期是完整一圈</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-slow" duration="12" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">舒缓 · 12 秒</Label><Label class="muted">减少长期视觉干扰</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-compact" size="56" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">紧凑 · size 56</Label><Label class="muted">更短的渐变覆盖范围</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-extended" size="160" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">延展 · size 160</Label><Label class="muted">更长的渐变覆盖范围</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-width-two" line-width="2" hover-only="true"><Frame class="beam-host-small beam-border-two"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 2</Label><Label class="muted">与容器边框相配</Label></VBox></SizeBox></Frame></BorderBeam>
+                <BorderBeam id="beam-demo-width-four" line-width="4" hover-only="true"><Frame class="beam-host-small beam-border-four"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 4</Label><Label class="muted">粗边框强调</Label></VBox></SizeBox></Frame></BorderBeam>
+              </WrapBox>
+              <Typography variant="paragraph">size 是移动渐变方形的边长，不是边框路径长度。尺寸过大可能同时覆盖相对边，建议小于容器短边的两倍。</Typography>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">圆角与裁剪</Label>
+              <WrapBox class="beam-row">
+                <BorderBeam id="beam-demo-radius" hover-only="true"><Frame class="beam-host-small beam-rounded"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">继承容器圆角 24</Label><Label class="muted">直接 Frame 子根</Label></VBox></SizeBox></Frame></BorderBeam>
+                <SizeBox width="260" height="116" padding="0"><ScrollView padding="0" horizontal-scroll="false" vertical-scroll="false"><BorderBeam id="beam-demo-clipped" outset="0" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">outset 0 · 裁剪容器</Label><Label class="muted">流光保留在容器边缘内</Label></VBox></SizeBox></Frame></BorderBeam></ScrollView></SizeBox>
+                <BorderBeam id="beam-demo-square" border-radius="0" outset="0" hover-only="true" color="#faad14"><Frame class="beam-host-small beam-square"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">直角 · 明确外扩 0</Label><Label class="muted">几何配置独立于内容</Label></VBox></SizeBox></Frame></BorderBeam>
+              </WrapBox>
+            </VBox></Frame>
           </VBox></ScrollView></Tab>
         </TabView>
         </SizeBox>

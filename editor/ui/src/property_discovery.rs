@@ -151,16 +151,22 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     } else if key == "font-size" {
         v["literal_type"] = json!("FiniteNumber");
         v["unit"] = json!("logical_pixels");
+        v["minimum_exclusive"] = json!(0);
+        #[cfg(feature = "math-formula")]
         if tag == "MathFormula" {
+            v.as_object_mut()
+                .expect("property contract object")
+                .remove("minimum_exclusive");
             v["minimum"] = json!(eui::MATH_FORMULA_MIN_FONT_SIZE);
             v["maximum"] = json!(eui::MATH_FORMULA_MAX_FONT_SIZE);
-        } else {
-            v["minimum_exclusive"] = json!(0);
         }
         v["example"] = json!("18");
     } else if tag == "MathFormula" && key == "semantics-label" {
         v["literal_type"] = json!("Text");
-        v["max_utf8_bytes"] = json!(eui::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES);
+        #[cfg(feature = "math-formula")]
+        {
+            v["max_utf8_bytes"] = json!(eui::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES);
+        }
     } else if key.contains("color")
         || matches!(
             key,
@@ -215,7 +221,70 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     if tag == "ProgressBar" {
         progress_contract(key, &mut v);
     }
+    #[cfg(feature = "border-beam")]
+    if tag == "BorderBeam" {
+        border_beam_contract(key, &mut v);
+    }
     v
+}
+
+/// 流光属性只是装饰参数；仍通过既有属性 Command 提交，不新增作者数据或业务事件。
+#[cfg(feature = "border-beam")]
+fn border_beam_contract(key: &str, value: &mut Value) {
+    match key {
+        "enabled" | "hover-only" => {
+            value["literal_type"] = json!("Boolean");
+            value["allowed"] = json!(["true", "false"]);
+            value["token_allowed"] = json!(false);
+        }
+        "count" => {
+            value["literal_type"] = json!("Integer");
+            value["minimum"] = json!(1);
+            value["maximum"] = json!(eui::BORDER_BEAM_MAX_COUNT);
+            value["syntax"] = json!("digits only; 1..16 equally spaced beams");
+        }
+        "duration" => {
+            value["literal_type"] = json!("FiniteNumber");
+            value["minimum"] = json!(0.1);
+            value["maximum"] = json!(3600);
+            value["unit"] = json!("seconds");
+        }
+        "size" | "line-width" => {
+            value["literal_type"] = json!("FiniteLength");
+            value["minimum"] = json!(0);
+            value["maximum"] = json!(if key == "line-width" { 256 } else { 4096 });
+            value["unit"] = json!("logical_pixels");
+            value["syntax"] = json!(if key == "size" {
+                "finite number, optionally px; moving gradient square side, not container size or path length"
+            } else {
+                "finite number, optionally px; zero hides the beam stroke"
+            });
+        }
+        "outset" | "border-radius" => {
+            value["literal_type"] = json!("FiniteLengthOrInherit");
+            value["minimum"] = json!(if key == "outset" { -4096 } else { 0 });
+            value["maximum"] = json!(4096);
+            value["unit"] = json!("logical_pixels");
+            value["syntax"] = json!(
+                "finite number, optionally px; inherit reads the immediate Frame content decoration"
+            );
+        }
+        "color" => {
+            value["literal_type"] = json!("ColorOrTheme");
+            value["syntax"] = json!(
+                "#RRGGBB/#RRGGBBAA or color token; theme follows accent; mutually exclusive with color-gradient"
+            );
+        }
+        "color-gradient" => {
+            value["literal_type"] = json!("Gradient");
+            value["maximum_items"] = json!(eui::BORDER_BEAM_MAX_GRADIENT_STOPS);
+            value["token_allowed"] = json!(false);
+            value["syntax"] = json!(
+                "percent:#color,...; 1..16 nondecreasing percentages in 0..100; explicit hexadecimal colors; mutually exclusive with color"
+            );
+        }
+        _ => {}
+    }
 }
 
 /// Progress 的属性提示复用正式解析语法和预算，不引入新的作者值类型或执行入口。
@@ -332,15 +401,20 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
         }
         fields.insert(key.clone(), contract(tag, key, styles.contains(key)));
     }
-    let mut result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}});
-    if tag == "MathFormula" {
-        result["author_fields"][1]["content_type"] = json!("latex_math_subset");
-        result["author_fields"][1]["max_utf8_bytes"] =
-            json!(eui::formula::FormulaLimits::default().max_source_bytes);
-        result["author_fields"][1]["operation"] = json!("ui.property_set");
-        result["author_fields"][1]["validation"] =
-            json!("shared bounded formula parser; invalid author candidates are rejected");
-    }
+    let result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}});
+    #[cfg(feature = "math-formula")]
+    let result = {
+        let mut result = result;
+        if tag == "MathFormula" {
+            result["author_fields"][1]["content_type"] = json!("latex_math_subset");
+            result["author_fields"][1]["max_utf8_bytes"] =
+                json!(eui::formula::FormulaLimits::default().max_source_bytes);
+            result["author_fields"][1]["operation"] = json!("ui.property_set");
+            result["author_fields"][1]["validation"] =
+                json!("shared bounded formula parser; invalid author candidates are rejected");
+        }
+        result
+    };
     result
 }
 
@@ -396,6 +470,7 @@ mod switch_property_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "time-picker")]
     #[test]
     fn time_picker_catalog_matches_runtime_and_has_no_fictitious_bounds() {
         let registry = WidgetFactoryRegistry::new();

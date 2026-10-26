@@ -3,6 +3,7 @@
 //! The product shell is declarative. Widgets that intentionally remain
 //! Rust-only are integrated through application-level custom factories.
 
+mod border_beam_demo;
 mod button_demo;
 mod checkbox_demo;
 mod formula_lab;

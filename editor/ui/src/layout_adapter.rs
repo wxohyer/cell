@@ -1739,6 +1739,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "time-picker")]
     #[test]
     fn time_picker_properties_are_atomic_and_survive_encode_reopen() {
         let (adapter, asset, mut doc, child) = fixture();
@@ -1816,7 +1817,11 @@ mod tests {
         assert_eq!(reopened.nodes[&child].attributes["format"], "HH:mm");
     }
 
-    #[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "memory-first-authoring",
+        feature = "time-picker",
+        not(target_arch = "wasm32")
+    ))]
     #[test]
     fn time_picker_project_command_save_and_cold_reopen_preserve_author_properties() {
         use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};

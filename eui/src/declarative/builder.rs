@@ -24,22 +24,37 @@ use crate::{
         ApplicationLayerHost, AutoComplete, AutoCompleteOption, Badge, BadgeRibbon,
         BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Breadcrumb,
         BreadcrumbItem, BreadcrumbStyle, Button, ButtonStyle, ButtonVisual, Checkbox, Collapse,
-        CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ColorFormat, ColorPicker,
-        ColorPickerMode, ColorPickerPlacement, ColorPickerSize, ColorPickerTrigger,
-        ColorPresetGroup, ContextMenu, DatePicker, DateValue, Divider, DividerOrientation, Drawer,
-        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer,
-        Icon, Image, ImageSource, InputNumber, Inspector, InspectorCategory, InspectorProperty,
-        InspectorStyle, InspectorValue, Label, LabelStyle, LayoutParticipation, ListItem, ListView,
-        ListViewStyle, Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message,
-        MessageConfig, MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel,
-        ScrollView, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
-        TabPage, TabView, Text, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
+        CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ContextMenu, Divider,
+        DividerOrientation, Drawer, DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger,
+        FrameClip, FrameContainer, Icon, Image, ImageSource, InputNumber, Label, LabelStyle,
+        LayoutParticipation, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
+        MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
+        ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
+        Popover, ProgressBar, RadioButton, ScrollView, SegmentedControl, Select, SelectOption,
+        Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput, TreeNode, TreeView,
         TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
         TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
-        Widget, WidgetId, WidgetRef, Window,
+        Widget, WidgetId, WidgetRef,
     },
 };
+
+#[cfg(feature = "retainer")]
+use crate::widgets::RetainerPanel;
+#[cfg(feature = "floating-window")]
+use crate::widgets::Window;
+#[cfg(feature = "color-picker")]
+use crate::widgets::{
+    ColorFormat, ColorPicker, ColorPickerMode, ColorPickerPlacement, ColorPickerSize,
+    ColorPickerTrigger, ColorPresetGroup,
+};
+#[cfg(feature = "date-picker")]
+use crate::widgets::{DatePicker, DateValue};
+#[cfg(feature = "inspector")]
+use crate::widgets::{
+    Inspector, InspectorCategory, InspectorProperty, InspectorStyle, InspectorValue,
+};
+#[cfg(feature = "time-picker")]
+use crate::widgets::{TimePicker, TimeValue};
 
 use super::document::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
 use super::{
@@ -48,6 +63,8 @@ use super::{
 };
 
 mod bindings;
+#[cfg(feature = "border-beam")]
+mod border_beam;
 mod builtins;
 mod frame_style;
 mod layout_slots;
@@ -769,7 +786,7 @@ impl Builder<'_> {
         let registration = self
             .factories
             .registration(&element.tag)
-            .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?;
+            .ok_or_else(|| WidgetFactoryRegistry::unavailable_widget_error(&element.tag))?;
         validate_child_count(element, registration.descriptor.child_policy)?;
         if !matches!(
             element.tag.as_str(),
@@ -1000,6 +1017,8 @@ fn validate_child_count(
     ))
 }
 
+#[cfg(feature = "inspector")]
+
 fn build_inspector_category(
     element: &UiElement,
     property_keys: &mut HashSet<String>,
@@ -1028,6 +1047,8 @@ fn build_inspector_category(
     }
     Ok(category)
 }
+
+#[cfg(feature = "inspector")]
 
 fn build_inspector_property(element: &UiElement) -> Result<InspectorProperty, DeclarativeError> {
     let key = element
@@ -1083,6 +1104,8 @@ fn build_inspector_property(element: &UiElement) -> Result<InspectorProperty, De
     Ok(property)
 }
 
+#[cfg(feature = "inspector")]
+
 fn parse_inspector_value(
     value_type: &str,
     raw: &str,
@@ -1134,6 +1157,8 @@ fn parse_inspector_value(
     }
 }
 
+#[cfg(feature = "inspector")]
+
 fn parse_inspector_number(
     raw: &str,
     element: &UiElement,
@@ -1150,6 +1175,8 @@ fn parse_inspector_number(
     }
     Ok(value)
 }
+
+#[cfg(feature = "inspector")]
 
 fn parse_inspector_numbers(
     raw: &str,

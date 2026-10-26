@@ -15,7 +15,7 @@ math = { path = "../math" }
 wgpu = { workspace = true }
 winit = { workspace = true }
 bytemuck = { workspace = true }
-eui = { path = "../eui" }
+eui = { path = "../eui", default-features = false }
 input = { path = "../input" }
 anyhow = { workspace = true }
 thiserror = { workspace = true }

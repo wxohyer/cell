@@ -185,3 +185,14 @@ Label { font-family: system-ui, sans-serif; }
 .progress-demo-line { width: 300; }
 .progress-demo-text-line { width: 200; height: 32; }
 .progress-demo-slider { width: 400; }
+
+/* 流光页面仅设置舞台布局；轨迹、渐变、圆角与动画由正式 BorderBeam 绘制。 */
+.beam-row { padding: 4 0; spacing: 16 12; }
+.beam-host { padding: 0; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 12; }
+.beam-host-small { padding: 0; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 12; }
+.beam-content { padding: 14; spacing: 10; background: #00000000; border-color: none; }
+.beam-input { width: 280; }
+.beam-border-two { border-width: 2; }
+.beam-border-four { border-width: 4; }
+.beam-rounded { corner-radius: 24; }
+.beam-square { corner-radius: 0; }

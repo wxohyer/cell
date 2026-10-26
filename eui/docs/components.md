@@ -233,6 +233,8 @@ Tab、MenuItem、SubMenu、CollapseItem 支持 icon-ref；这些条目静态属�
 
 ## Inspector / DetailsPanel
 
+需启用 `eui/inspector` 或 `eui/all-widgets`；默认构建不导出类型或注册标签，见[按需编译](widget-features.md)。
+
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，
 业务层消费 `InspectorEvent` 后写回自己的领域模型。控件不直接持有编辑器对象。
 
@@ -337,6 +339,8 @@ SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range�
 单色皮肤；普通 Frame 仍优先使用无纹理 analytic SDF。
 
 ## Retainer
+
+需启用 `eui/retainer` 或 `eui/all-widgets`；只裁剪此包装控件，不关闭 Scene 的通用缓存，见[按需编译](widget-features.md)。
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点
 必须包含且仅包含一个子控件；默认仅在自身或内容变脏时刷新，`clip-content` 控制是否

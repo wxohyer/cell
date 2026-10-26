@@ -1,3 +1,4 @@
+#![cfg(feature = "math-formula")]
 use eui::declarative::{StyleSheet, UiDocument, WidgetFactoryRegistry};
 use eui::*;
 use math::Vec2;

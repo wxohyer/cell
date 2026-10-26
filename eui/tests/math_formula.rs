@@ -1,3 +1,4 @@
+#![cfg(feature = "math-formula")]
 use eui::formula::{FormulaDiagnosticCode, MathStyle};
 use eui::*;
 use math::{Color32, Rect, Vec2};

@@ -2045,7 +2045,7 @@ mod root_slot_compatibility {
 
 #[cfg(test)]
 mod focus_activation_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "floating-window"))]
 #[path = "scene/multi_root_scope_tests.rs"]
 mod multi_root_scope_tests;
 
@@ -2565,10 +2565,12 @@ mod font_source_mesh_recovery_repro {
             at_down: at_down.clone(),
             portal: mode == "portal",
         };
-        let root: WidgetRef = if mode == "retainer" {
-            Box::new(crate::RetainerPanel::new(Box::new(counter)))
-        } else {
-            Box::new(counter)
+        let root: WidgetRef = match mode {
+            #[cfg(feature = "retainer")]
+            "retainer" => Box::new(crate::RetainerPanel::new(Box::new(counter))),
+            #[cfg(not(feature = "retainer"))]
+            "retainer" => unreachable!("Retainer 字体恢复用例需要 retainer feature"),
+            _ => Box::new(counter),
         };
         let atlas = FontAtlas::with_manager(fixture.manager.clone());
         let mut scene = UiScene::from_boxed_with_font(root, atlas);
@@ -2711,6 +2713,7 @@ mod font_source_mesh_recovery_repro {
         run("plain", false, false);
     }
     #[test]
+    #[cfg(feature = "retainer")]
     fn retainer_source_restore_keeps_hit_geometry_with_the_current_cpu_mesh() {
         run("retainer", false, false);
     }
@@ -2727,6 +2730,7 @@ mod font_source_mesh_recovery_repro {
         run("plain", false, true);
     }
     #[test]
+    #[cfg(feature = "retainer")]
     fn retainer_export_source_restore_preserves_normal_mesh_hit_geometry() {
         run("retainer", false, true);
     }

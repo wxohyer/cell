@@ -1,5 +1,7 @@
 # DatePicker：日期选择
 
+需显式启用 `eui/date-picker` 或 `eui/all-widgets`，默认不编译；见[控件按需编译](widget-features.md)。
+
 ## 核心职责与入口
 
 | 项目 | 说明 |

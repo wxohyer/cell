@@ -189,7 +189,7 @@ fn registered_text_outputs_describe_the_same_model_and_reject_nonfinite_or_wrong
             panic!()
         };
         assert_eq!(text, expected);
-        #[cfg(feature = "ui")]
+        #[cfg(feature = "math-formula")]
         eui::formula::validate_formula_source(text, Default::default()).unwrap();
     }
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {

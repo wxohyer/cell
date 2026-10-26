@@ -107,6 +107,7 @@ fn message_spinner_and_hover_only_paint_while_close_changes_geometry() {
     assert!(runtime.scene().overlay_manager().entries().is_empty());
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_color_theme_is_paint_only_and_metric_theme_reflows_real_text() {
     let mut picker = DatePicker::new();
@@ -173,6 +174,7 @@ fn date_picker_color_theme_is_paint_only_and_metric_theme_reflows_real_text() {
     assert!(std::sync::Arc::ptr_eq(&resized.mesh, &settled.mesh));
 }
 
+#[cfg(feature = "date-picker")]
 #[test]
 fn date_picker_theme_preserves_live_text_focus_and_ime_until_escape() {
     let mut picker = DatePicker::new();

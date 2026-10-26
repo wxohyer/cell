@@ -8,13 +8,17 @@ pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;
 pub mod badge;
+#[cfg(feature = "border-beam")]
+pub mod border_beam;
 pub mod breadcrumb;
 pub mod button;
 pub mod checkbox;
 pub mod collapse;
+#[cfg(feature = "color-picker")]
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
+#[cfg(feature = "date-picker")]
 pub mod date_picker;
 pub mod divider;
 pub mod drawer;
@@ -25,10 +29,13 @@ pub mod frame_container;
 pub mod icon;
 pub mod image;
 pub mod input_number;
+#[cfg(feature = "inspector")]
 pub mod inspector;
+#[cfg(feature = "inspector")]
 mod inspector_composite;
 pub mod label;
 pub mod list;
+#[cfg(feature = "math-formula")]
 pub mod math_formula;
 pub mod menu;
 pub mod message;
@@ -39,6 +46,7 @@ pub mod popover;
 mod pressable;
 pub mod progress_bar;
 pub mod radio_button;
+#[cfg(feature = "retainer")]
 pub mod retainer;
 pub mod scene;
 pub mod scroll_view;
@@ -49,11 +57,13 @@ pub mod switch;
 pub mod tab;
 pub mod text;
 pub mod text_input;
+#[cfg(feature = "time-picker")]
 pub mod time_picker;
 pub mod tree;
 pub mod typography;
 mod visual;
 pub mod widget;
+#[cfg(feature = "floating-window")]
 pub mod window;
 
 pub use crate::layout::{
@@ -72,6 +82,11 @@ pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,
 };
+#[cfg(feature = "border-beam")]
+pub use border_beam::{
+    BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
+    BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,
+};
 pub use breadcrumb::{Breadcrumb, BreadcrumbItem, BreadcrumbStyle};
 pub use button::{
     Button, ButtonEvent, ButtonIconPlacement, ButtonKind, ButtonShape, ButtonSize, ButtonStyle,
@@ -82,6 +97,7 @@ pub use collapse::{
     Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,
     CollapseStyle, CollapseTrigger,
 };
+#[cfg(feature = "color-picker")]
 pub use color_picker::{
     ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerMode, ColorPickerPart,
     ColorPickerPlacement, ColorPickerSize, ColorPickerStyle, ColorPickerTrigger, ColorPickerValue,
@@ -89,6 +105,7 @@ pub use color_picker::{
 };
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
+#[cfg(feature = "date-picker")]
 pub use date_picker::{DatePanelMode, DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
@@ -104,12 +121,14 @@ pub use image::{
     ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling, VerticalAlignment,
 };
 pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
+#[cfg(feature = "inspector")]
 pub use inspector::{
     DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorFilter, InspectorProperty,
     InspectorResponse, InspectorStyle, InspectorValue,
 };
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+#[cfg(feature = "math-formula")]
 pub use math_formula::{
     MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
     MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
@@ -136,6 +155,7 @@ pub use progress_bar::{
     ProgressPercentPosition, ProgressSize, ProgressStatus, ProgressSteps, ProgressStroke,
 };
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
+#[cfg(feature = "retainer")]
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
 pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
@@ -155,6 +175,7 @@ pub use text_input::{
     TextInput, TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
     TextInputVariant,
 };
+#[cfg(feature = "time-picker")]
 pub use time_picker::{
     TimePicker, TimePickerDisabledRules, TimePickerEvent, TimePickerPlacement, TimePickerSize,
     TimePickerStatus, TimePickerStyle, TimePickerVariant, TimeValue,
@@ -177,4 +198,5 @@ pub use widget::{
     UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInvalidation, WidgetRef,
     WidgetUpdate,
 };
+#[cfg(feature = "floating-window")]
 pub use window::{Window, WindowEvent, WindowStyle};

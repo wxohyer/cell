@@ -669,6 +669,7 @@ pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), 
 }
 
 /// 运行与作者校验共用解析器；禁用列表采用有界的逗号分隔整数。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_disabled_values(
     element: &UiElement,
     name: &str,
@@ -702,6 +703,7 @@ pub(super) fn time_picker_disabled_values(
     Ok(values)
 }
 /// 将声明状态解析为有限状态枚举；未知文本报错而不回退默认状态。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_status(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -717,6 +719,7 @@ pub(super) fn time_picker_status(
     }
 }
 /// 解析时间弹层放置方向，非法名称返回带源元素信息的错误。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_placement(
     element: &UiElement,
 ) -> Result<crate::TimePickerPlacement, DeclarativeError> {
@@ -733,6 +736,7 @@ pub(super) fn time_picker_placement(
     }
 }
 /// 解析候选列步长并检查支持范围，避免生成非法或无进展的时间列。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_step(
     element: &UiElement,
     name: &str,
@@ -756,6 +760,7 @@ pub(super) fn time_picker_step(
         .transpose()
 }
 /// 在声明格式下解析初始时间；空值保留 None，非法文本拒绝构建。
+#[cfg(feature = "time-picker")]
 pub(super) fn time_picker_value(
     element: &UiElement,
 ) -> Result<Option<TimeValue>, DeclarativeError> {
@@ -776,6 +781,7 @@ pub(super) fn time_picker_value(
         .ok_or_else(|| build_error(element, format!("invalid TimePicker value '{value}'")))
 }
 /// 纯校验时间格式、步长、禁用规则及功能参数，不创建内部 TextInput 或运行字体。
+#[cfg(feature = "time-picker")]
 pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     for name in ["min", "max"] {
         if element.attribute(name).is_some() {
@@ -822,6 +828,7 @@ pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(),
 }
 
 /// 分组预设只保存数据，不嵌入可执行 UI。
+#[cfg(feature = "color-picker")]
 fn color_picker_preset_color(
     element: &UiElement,
     value: &str,
@@ -831,6 +838,7 @@ fn color_picker_preset_color(
 }
 
 /// 将有界 JSON 预设组解析为纯数据，校验分组与颜色预算，不创建色板控件。
+#[cfg(feature = "color-picker")]
 fn parse_color_picker_preset_groups(
     element: &UiElement,
     value: &str,
@@ -1070,6 +1078,7 @@ impl Builder<'_> {
     }
 
     /// 以唯一内容创建 CPU 网格缓存容器；不创建离屏 GPU 纹理。
+    #[cfg(feature = "retainer")]
     pub(super) fn build_retainer(
         &mut self,
         element: &UiElement,
@@ -1872,6 +1881,7 @@ impl Builder<'_> {
     }
 
     /// 校验有限公式源码与样式后创建只读公式控件；静态非法源码拒绝构建。
+    #[cfg(feature = "math-formula")]
     pub(super) fn build_math_formula(
         &self,
         element: &UiElement,
@@ -2425,6 +2435,7 @@ impl Builder<'_> {
     }
 
     /// 解析分类、属性、过滤与锁定配置，检查分类和属性 key；领域写入仍由应用负责。
+    #[cfg(feature = "inspector")]
     pub(super) fn build_inspector(
         &self,
         element: &UiElement,
@@ -2706,6 +2717,7 @@ impl Builder<'_> {
     }
 
     /// 复用已验证的时间参数构建输入与候选面板；初始 value 不等于用户确认。
+    #[cfg(feature = "time-picker")]
     pub(super) fn build_time_picker(
         &self,
         element: &UiElement,
@@ -2777,6 +2789,7 @@ impl Builder<'_> {
     }
 
     /// 解析日期值、显示格式、范围与确认配置，构建单日期控件。
+    #[cfg(feature = "date-picker")]
     pub(super) fn build_date_picker(
         &self,
         element: &UiElement,
@@ -2935,6 +2948,7 @@ impl Builder<'_> {
     }
 
     /// 解析颜色／渐变及色板配置，按预算校验预设；无效初值拒绝构建。
+    #[cfg(feature = "color-picker")]
     pub(super) fn build_color_picker(
         &self,
         element: &UiElement,
@@ -3222,6 +3236,7 @@ impl Builder<'_> {
     }
 
     /// 构建浮动窗口、初始几何与内容；移动／缩放仍沿 Widget 正式事件更新布局。
+    #[cfg(feature = "floating-window")]
     pub(super) fn build_window(
         &mut self,
         element: &UiElement,

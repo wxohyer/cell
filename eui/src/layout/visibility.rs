@@ -225,6 +225,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "retainer")]
     fn hidden_retainer_updates_survive_unpainted_frames_and_show_fresh_mesh() {
         let before = math::Color32::from_rgb(231, 17, 19);
         let after = math::Color32::from_rgb(13, 227, 23);
@@ -318,6 +319,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "retainer")]
     fn invisible_content_suspends_animation_but_preserves_identity_and_resumes_on_show() {
         for state in [WidgetVisibility::Hidden, WidgetVisibility::Collapsed] {
             let mut input = crate::TextInput::new();

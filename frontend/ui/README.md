@@ -88,6 +88,9 @@
 
 ## 验证与专题
 
+两条图标/容量基线及历史文档链接已在后续[收尾记录](docs/baseline-closeout-2026-10-27.md)闭合。
+该快照的完整lib为203通过、1忽略、无失败或过滤；旧验收数字保留各自来源。
+
 ```bash
 python3 scripts/check_environment.py
 cargo test --locked -p ui_editor_frontend

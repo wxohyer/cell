@@ -1,0 +1,228 @@
+{
+  "evidence_kind": "ui-frontend-baseline-closeout",
+  "baseline": "30543066ae8d24c6c7ca2f1a3258dff3233d0ba4",
+  "validated_source_commit": "92281dd4f1ebb311265dd26d7860f5d3e3e09f00",
+  "qa_model": "gpt-6.1-sol",
+  "qa_reasoning_effort": "low",
+  "artifact_root": "/Volumes/App/codex/eui-frontend-baseline-fixes-2026-10-27",
+  "source_and_assets": [
+    {
+      "path": "frontend/ui/src/author_view.rs",
+      "sha256": "56b1efc97126731aba8c164d35fa15090d125e11c8c79e1a6a9d4a2a0680f5b1"
+    },
+    {
+      "path": "frontend/ui/src/runtime_instance/tests.rs",
+      "sha256": "f26e7f33a0267b2060692c9c1497489e6e3f489c3f6812fba739ae959b844718"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/border-beam.svg",
+      "sha256": "509b155232a2477986c89d34ac423684b503761dc8df76de0c118dd60148eb62"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/color-picker.svg",
+      "sha256": "40da4aea63df284520cfb54dc419e2b39b37be43ebbd65773a15b857a7b69356"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/progress-bar.svg",
+      "sha256": "ed92db21c66773b108a81cd886d5b496e91c5aab715dd9f0aba6cf6fb54a24d4"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/variants/16/border-beam.svg",
+      "sha256": "4a4a6c6aa2700f5af43568ed3137348d51cff0dfdfe79a00970e11959c65d336"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/variants/16/color-picker.svg",
+      "sha256": "d3adf3361deda1ffb24a0e043a764c06bf8affc4a55e26c39656463f4bd83603"
+    },
+    {
+      "path": "icons/packs/cell/assets/widgets/variants/16/progress-bar.svg",
+      "sha256": "c9ee52d00546a35f6be76df64c3dd23b4edbfa4bb53136dc97bf38fd823a283c"
+    },
+    {
+      "path": "icons/packs/cell/manifest.json",
+      "sha256": "281cc3c603e474151235386c3e58f977cb0d4590786c88e9758a21f9a81a371d"
+    },
+    {
+      "path": "icons/src/builtin.rs",
+      "sha256": "d3318a6a3efbb503669614c3763c912ce09016e1bdd566e9cf2c78e8b94251f0"
+    }
+  ],
+  "qa": {
+    "baseline_head": "30543066ae8d24c6c7ca2f1a3258dff3233d0ba4",
+    "model_role": "GPT-6.1 light independent QA",
+    "results": {
+      "icons-exact-after": {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "ui_editor_frontend",
+          "--lib",
+          "author_view::tests::layout_icons_are_specific_and_aliases_keep_their_semantics",
+          "--",
+          "--exact"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 25.874254941940308,
+        "source_stable": true
+      },
+      "capacity-exact-after": {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "ui_editor_frontend",
+          "--lib",
+          "runtime_instance::tests::runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events",
+          "--",
+          "--exact"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.9889767169952393,
+        "source_stable": true
+      },
+      "frontend-full-after": {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "ui_editor_frontend",
+          "--lib"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 7.186880111694336,
+        "source_stable": true
+      },
+      "cell-icons-after": {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "cell_icons",
+          "--features",
+          "builtin,test-fixtures"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 17.810220956802368,
+        "source_stable": true
+      },
+      "generate-check": {
+        "argv": [
+          "python3",
+          "scripts/generate_icons.py",
+          "--check"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 6.501805067062378,
+        "source_stable": true
+      },
+      "generate-tests": {
+        "argv": [
+          "python3",
+          "scripts/test_generate_icons.py"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.09123897552490234,
+        "source_stable": true
+      },
+      "docs-after": {
+        "argv": [
+          "python3",
+          "scripts/check_docs.py"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 1.1979162693023682,
+        "source_stable": true
+      },
+      "fmt-after": {
+        "argv": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 9.944087743759155,
+        "source_stable": true
+      },
+      "diff-after": {
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 0.04695010185241699,
+        "source_stable": true
+      },
+      "wasm-frontend-after": {
+        "argv": [
+          "cargo",
+          "check",
+          "--locked",
+          "-p",
+          "ui_editor_frontend",
+          "--target",
+          "wasm32-unknown-unknown"
+        ],
+        "exit_code": 0,
+        "elapsed_seconds": 15.425904035568237,
+        "source_stable": true
+      }
+    },
+    "counts": {
+      "exact_tests": 2,
+      "frontend": {
+        "passed": 203,
+        "ignored": 1,
+        "filtered": 0
+      },
+      "cell_icons": {
+        "passed": 44,
+        "doctest": 0
+      },
+      "generator_python": 6
+    },
+    "raster": "raster-summary.json",
+    "prior_reproduction": [
+      "icons-before.log",
+      "capacity-before.log",
+      "probe-result.log",
+      "author-tags.txt"
+    ],
+    "limitations": [
+      "No actual GUI interaction or Native startup in this task; raster diagnostics are CPU prepare_raster evidence",
+      "No workspace-wide tests or old 34 Project fixtures; outside requested focused scope"
+    ],
+    "new_failures": []
+  },
+  "visual": {
+    "kind": "Actual Cell IconRegistry CPU raster on light/dark backgrounds",
+    "requests": 18,
+    "logical_sizes": [
+      16,
+      24,
+      32
+    ],
+    "device_pixel_ratios": [
+      1,
+      2
+    ],
+    "diagnostic_png": "/Volumes/App/codex/eui-frontend-baseline-fixes-2026-10-27/glyph-raster/glyph-diagnostic.png",
+    "sha256": "d5b1523a3c73951a34ba95a84f52102d66f85d09607dda78e903b284b2d3c984",
+    "reviewed_by": [
+      "independent QA",
+      "primary integrator"
+    ]
+  },
+  "not_claimed": [
+    "New Native or Web interactive acceptance",
+    "Old Project lifecycle fixture repairs",
+    "Workspace all-targets pass"
+  ]
+}

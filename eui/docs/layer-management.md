@@ -252,3 +252,22 @@ Portal 只改变绘制阶段，不改变 Widget 的所有权、事件路径或�
 - [EUI 架构](architecture.md)；
 - [事件系统](event-system.md)；
 - [ADR-0011：统一 EUI 输入、事件、图层与焦点内核](../../docs/adr/0011-eui-runtime-foundations.md)。
+
+## 关闭候选与执行时校验
+
+Escape 和 outside-pointer 只选择当前作用域内的最顶层可关闭表面。
+Modal、Drawer、CustomModal 或显式 `focus_scope` 是屏障；上层不允许关闭时，
+不能跳过它去改变背景浮层。手动 Popup 在实际位置阻断指针时，也不能关闭下方父层；
+`PassThrough` 仍保持穿透，`BlockWithin` 的区域外仍可沿原输入路径处理。
+
+行内触发器通过 `overlay_trigger_bounds` 参与关闭例外。Select 已登记真实 field，
+再次点击只关闭一次，不先执行 OutsidePointer 后又打开。
+
+执行关闭前从当前保留树重新核对策略、屏障、最顶层 owner 和 outside 原始位置。
+查询后新打开的表面或新关闭的权限会使旧候选失效；不得重放同一用户输入绕过检查。
+成功关闭即使只返回 Action，也须请求 owner Paint，让既有事务收尾重新收集 manager、
+活动索引和焦点作用域；不能因同批后续预绘清掉脏标记而保留过期登记。
+
+Modal 的 Escape/背景关闭字段 setter 保留独立覆盖，初始 Scene 和 Theme 切换不覆盖。
+完整 `style_mut` 接管仍由调用方拥有整份样式。嵌套 Popup 一次 Escape 仅关闭一层，
+模态关闭后恢复原有效焦点；这不要求引入新的应用命令、作品历史或布局分支。

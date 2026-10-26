@@ -1128,6 +1128,7 @@ impl UiScene {
                     &self.widget_index,
                     &entry,
                     OverlayDismissReason::OutsidePointer,
+                    Some(position),
                     &mut frame,
                 );
             }
@@ -1409,6 +1410,7 @@ impl UiScene {
                             &self.widget_index,
                             &entry,
                             OverlayDismissReason::Escape,
+                            None,
                             &mut frame,
                         )
                     })

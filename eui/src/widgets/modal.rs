@@ -10,7 +10,7 @@ use super::{
         UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate, WidgetVisibility,
     },
 };
-use crate::{renderer::Renderer, style::Theme};
+use crate::{StyleOverride, renderer::Renderer, style::Theme};
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +44,8 @@ pub struct Modal {
     id: WidgetId,
     content: WidgetRef,
     style: ModalStyle,
+    dismiss_on_background_override: StyleOverride<bool>,
+    dismiss_on_escape_override: StyleOverride<bool>,
     bounds: Rect,
     content_bounds: Rect,
     visible: bool,
@@ -70,6 +72,8 @@ impl Modal {
             id: Uuid::new_v4(),
             content,
             style,
+            dismiss_on_background_override: StyleOverride::Inherited,
+            dismiss_on_escape_override: StyleOverride::Inherited,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: true,
@@ -115,6 +119,8 @@ impl Modal {
     pub fn style_mut(&mut self) -> &mut ModalStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
+        self.dismiss_on_background_override = StyleOverride::Inherited;
+        self.dismiss_on_escape_override = StyleOverride::Inherited;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -135,13 +141,17 @@ impl Modal {
         }
     }
 
-    /// 配置背景点击是否请求关闭，不改变当前可见性。
+    /// 静默覆盖背景点击关闭策略；保留其他主题字段，主题切换后仍保持该值。
     pub fn set_dismiss_on_background(&mut self, dismiss: bool) {
+        self.dismiss_on_background_override = StyleOverride::explicit(dismiss);
+        self.dirty |= self.style.dismiss_on_background != dismiss;
         self.style.dismiss_on_background = dismiss;
     }
 
-    /// 配置 Escape 是否请求关闭，不立即关闭。
+    /// 静默覆盖 Escape 关闭策略；保留其他主题字段，主题切换后仍保持该值。
     pub fn set_dismiss_on_escape(&mut self, dismiss: bool) {
+        self.dismiss_on_escape_override = StyleOverride::explicit(dismiss);
+        self.dirty |= self.style.dismiss_on_escape != dismiss;
         self.style.dismiss_on_escape = dismiss;
     }
 }
@@ -291,8 +301,10 @@ impl Widget for Modal {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -400,7 +412,13 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl Modal {
-    fn apply_resolved_style(&mut self, style: ModalStyle) {
+    fn apply_resolved_style(&mut self, mut style: ModalStyle) {
+        style.dismiss_on_background = self
+            .dismiss_on_background_override
+            .resolve(style.dismiss_on_background);
+        style.dismiss_on_escape = self
+            .dismiss_on_escape_override
+            .resolve(style.dismiss_on_escape);
         if self.style == style {
             return;
         }

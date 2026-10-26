@@ -583,9 +583,12 @@ pub(super) fn dismiss_overlay_entry(
     index: &WidgetTreeIndex,
     entry: &OverlayEntry,
     reason: OverlayDismissReason,
+    pointer: Option<Vec2>,
     frame: &mut UiFrame,
 ) -> bool {
-    if !entry.dismiss_policy.dismisses(reason) {
+    // 输入回调可能已更新浮层策略或打开新的模态层。执行使用当前树重新
+    // 校验屏障，不能把先前登记快照的关闭许可当作持续有效的输入权限。
+    if !collect_overlay_manager(root).allows_dismissal(entry.owner, reason, pointer) {
         return false;
     }
     let Some(path) = index.active_path(entry.owner) else {
@@ -597,6 +600,11 @@ pub(super) fn dismiss_overlay_entry(
         return false;
     };
     merge_widget_update(frame, update, entry.owner);
+    // 关闭可能只返回 Action，却已改变浮层登记、活动后代或焦点作用域。
+    // 必须沿事务收尾请求重新绘制与收集；否则同批后续事件的预绘会清掉
+    // Widget 脏标记，留下已关闭的旧 manager 候选，吞掉下一次 Escape。
+    frame.event_paint_requested = true;
+    frame.event_paint_owners.insert(entry.owner);
     true
 }
 
@@ -845,5 +853,190 @@ fn with_semantics_event_child_mut<R>(
             let child = widget.bounded_semantics_child_mut(slot?)?;
             (child.id() == child_id).then(|| f(child))
         }
+    }
+}
+
+#[cfg(test)]
+mod overlay_dismissal_conformance_tests {
+    use super::*;
+    use crate::{Label, Modal, OverlayPanel, OverlaySlot, Popover};
+
+    #[test]
+    fn stale_background_dismissal_is_rejected_after_a_new_modal_becomes_visible() {
+        for reason in [
+            OverlayDismissReason::Escape,
+            OverlayDismissReason::OutsidePointer,
+        ] {
+            let mut background = Popover::new("background");
+            background.set_visible(true);
+            let background_id = background.id();
+            let mut modal = Modal::new(Box::new(Label::new("modal")));
+            modal.set_visible(false);
+            modal.set_dismiss_on_escape(false);
+            modal.set_dismiss_on_background(false);
+            let modal_id = modal.id();
+            let mut root = OverlayPanel::new();
+            root.push(background, OverlaySlot::default()).unwrap();
+            root.push(modal, OverlaySlot::default()).unwrap();
+            let mut scene = UiScene::new(root);
+            scene.update(Vec2::new(500., 360.), UiInput::default());
+            let candidate = match reason {
+                OverlayDismissReason::Escape => scene.overlays.topmost_escape_dismissible(),
+                _ => scene
+                    .overlays
+                    .topmost_outside_pointer_dismissible(Vec2::splat(-100.)),
+            }
+            .unwrap()
+            .clone();
+            assert_eq!(candidate.owner, background_id);
+            scene
+                .with_widget_mut_preserving_structure(modal_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Modal>()
+                        .unwrap()
+                        .set_visible(true);
+                })
+                .unwrap();
+            let mut output = UiFrame::default();
+            assert!(!dismiss_overlay_entry(
+                scene.root.as_mut(),
+                &scene.widget_index,
+                &candidate,
+                reason,
+                (reason == OverlayDismissReason::OutsidePointer).then_some(Vec2::splat(-100.)),
+                &mut output,
+            ));
+            assert!(output.actions.is_empty());
+            assert_eq!(
+                scene.with_widget(background_id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<Popover>()
+                    .unwrap()
+                    .is_visible()),
+                Some(true)
+            );
+        }
+    }
+
+    #[test]
+    fn stale_modal_dismissal_rechecks_the_updated_owner_policy() {
+        let modal = Modal::new(Box::new(Label::new("modal")));
+        let id = modal.id();
+        let mut scene = UiScene::new(modal);
+        scene.update(Vec2::new(500., 360.), UiInput::default());
+        let candidate = scene.overlays.topmost_escape_dismissible().unwrap().clone();
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Modal>()
+                    .unwrap()
+                    .set_dismiss_on_escape(false);
+            })
+            .unwrap();
+        let mut output = UiFrame::default();
+        assert!(!dismiss_overlay_entry(
+            scene.root.as_mut(),
+            &scene.widget_index,
+            &candidate,
+            OverlayDismissReason::Escape,
+            None,
+            &mut output,
+        ));
+        assert!(output.actions.is_empty());
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Modal>()
+                .unwrap()
+                .is_visible()),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn stale_background_dismissal_is_rejected_after_a_nonmodal_popup_opens() {
+        for reason in [
+            OverlayDismissReason::Escape,
+            OverlayDismissReason::OutsidePointer,
+        ] {
+            let mut background = Popover::new("background");
+            background.set_visible(true);
+            let background_id = background.id();
+            let top = Popover::new("new popup");
+            let top_id = top.id();
+            let mut root = OverlayPanel::new();
+            root.push(background, OverlaySlot::default()).unwrap();
+            root.push(top, OverlaySlot::default()).unwrap();
+            let mut scene = UiScene::new(root);
+            scene.update(Vec2::new(500., 360.), UiInput::default());
+            let pointer =
+                (reason == OverlayDismissReason::OutsidePointer).then_some(Vec2::splat(-100.));
+            let candidate = match pointer {
+                Some(position) => scene.overlays.topmost_outside_pointer_dismissible(position),
+                None => scene.overlays.topmost_escape_dismissible(),
+            }
+            .unwrap()
+            .clone();
+            assert_eq!(candidate.owner, background_id);
+            scene
+                .with_widget_mut_preserving_structure(top_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Popover>()
+                        .unwrap()
+                        .set_visible(true);
+                })
+                .unwrap();
+            let mut output = UiFrame::default();
+            assert!(!dismiss_overlay_entry(
+                scene.root.as_mut(),
+                &scene.widget_index,
+                &candidate,
+                reason,
+                pointer,
+                &mut output
+            ));
+            assert!(output.actions.is_empty());
+            for id in [background_id, top_id] {
+                assert_eq!(
+                    scene.with_widget(id, |widget| widget
+                        .as_any()
+                        .downcast_ref::<Popover>()
+                        .unwrap()
+                        .is_visible()),
+                    Some(true)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn successful_action_only_dismissal_requests_owner_paint_and_scope_refresh() {
+        let mut popup = Popover::new("popup");
+        popup.set_visible(true);
+        let id = popup.id();
+        let mut scene = UiScene::new(popup);
+        scene.update(Vec2::new(500., 360.), UiInput::default());
+        let candidate = scene.overlays.topmost_escape_dismissible().unwrap().clone();
+        let mut output = UiFrame::default();
+        assert!(dismiss_overlay_entry(
+            scene.root.as_mut(),
+            &scene.widget_index,
+            &candidate,
+            OverlayDismissReason::Escape,
+            None,
+            &mut output
+        ));
+        assert!(output.event_paint_requested);
+        assert!(output.event_paint_owners.contains(&id));
+        assert!(
+            !output.post_interaction_layout,
+            "closing a popup does not resize its trigger"
+        );
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].source, id);
+        assert_eq!(output.actions[0].kind, crate::UiActionKind::Closed);
     }
 }

@@ -173,6 +173,15 @@ impl OverlayDescriptor {
 }
 
 impl OverlayEntry {
+    /// 模态或焦点作用域隔离下层输入，不能因自身拒绝关闭而跳过它。
+    fn blocks_dismissal_below(&self) -> bool {
+        self.focus_scope
+            || matches!(
+                self.kind,
+                OverlayKind::Modal | OverlayKind::Drawer | OverlayKind::CustomModal
+            )
+    }
+
     pub(crate) fn trigger_contains(&self, position: Vec2) -> bool {
         self.trigger_bounds.is_some_and(|bounds| {
             bounds.max.x > bounds.min.x
@@ -322,28 +331,55 @@ impl OverlayManager {
             .map(|entry| entry.owner)
     }
 
-    /// 返回允许由 Escape 关闭的最顶层浮层。
+    /// 返回当前作用域允许由 Escape 关闭的最顶层浮层，不越过模态屏障。
     pub fn topmost_escape_dismissible(&self) -> Option<&OverlayEntry> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|entry| entry.dismiss_policy.dismisses(OverlayDismissReason::Escape))
+        self.topmost_dismissible(OverlayDismissReason::Escape)
     }
 
     /// 仅当指针位于浮层外时，返回允许外部点击关闭的最顶层浮层。
     /// 点击嵌套浮层或最顶层浮层内部不会关闭下层父浮层。
     pub fn topmost_outside_pointer_dismissible(&self, position: Vec2) -> Option<&OverlayEntry> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|entry| {
-                entry
-                    .dismiss_policy
-                    .dismisses(OverlayDismissReason::OutsidePointer)
-            })
-            .filter(|entry| {
-                !rect_contains(entry.bounds, position) && !entry.trigger_contains(position)
-            })
+        for entry in self.entries.iter().rev() {
+            if entry.dismiss_policy.outside_pointer {
+                return (!rect_contains(entry.bounds, position)
+                    && !entry.trigger_contains(position))
+                .then_some(entry);
+            }
+            // 不能跳过实际接收本次指针的上层表面，关闭它背后的父层。
+            // PassThrough 以及指针范围之外的 BlockWithin 仍沿原路径穿过。
+            if entry.blocks_dismissal_below() || entry.blocks_pointer(position) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn topmost_dismissible(&self, reason: OverlayDismissReason) -> Option<&OverlayEntry> {
+        for entry in self.entries.iter().rev() {
+            if entry.dismiss_policy.dismisses(reason) {
+                return Some(entry);
+            }
+            if entry.blocks_dismissal_below() {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// 在执行前重新核对同一关闭来源与作用域；迟到的候选不能越过新屏障。
+    pub(crate) fn allows_dismissal(
+        &self,
+        owner: WidgetId,
+        reason: OverlayDismissReason,
+        pointer: Option<Vec2>,
+    ) -> bool {
+        let candidate = match reason {
+            OverlayDismissReason::OutsidePointer => {
+                pointer.and_then(|position| self.topmost_outside_pointer_dismissible(position))
+            }
+            _ => self.topmost_dismissible(reason),
+        };
+        candidate.is_some_and(|entry| entry.owner == owner)
     }
 }
 
@@ -554,5 +590,109 @@ mod tests {
             overlays.entries().last().map(|entry| entry.kind),
             Some(OverlayKind::DragPreview)
         );
+    }
+
+    #[test]
+    fn manual_popup_pointer_barrier_keeps_parent_open_but_respects_pass_through() {
+        for policy in [
+            OverlayPointerPolicy::BlockWithin,
+            OverlayPointerPolicy::BlockAll,
+            OverlayPointerPolicy::PassThrough,
+        ] {
+            let parent = Uuid::new_v4();
+            let child = Uuid::new_v4();
+            let mut manager = OverlayManager::default();
+            let context = manager.register(
+                parent,
+                OverlayKind::Select,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(40.)),
+                &[],
+                OverlayPointerPolicy::BlockAll,
+                OverlayDismissPolicy::POPUP,
+                false,
+            );
+            manager.register(
+                child,
+                OverlayKind::CustomPopup,
+                Rect::from_min_max(Vec2::splat(60.), Vec2::splat(100.)),
+                &context,
+                policy,
+                OverlayDismissPolicy::MANUAL,
+                false,
+            );
+            manager.finish();
+            let inside_child = Vec2::splat(80.);
+            let expected_inside = (policy == OverlayPointerPolicy::PassThrough).then_some(parent);
+            assert_eq!(
+                manager
+                    .topmost_outside_pointer_dismissible(inside_child)
+                    .map(|entry| entry.owner),
+                expected_inside,
+                "{policy:?}"
+            );
+            assert_eq!(
+                manager.allows_dismissal(
+                    parent,
+                    OverlayDismissReason::OutsidePointer,
+                    Some(inside_child)
+                ),
+                expected_inside.is_some(),
+                "{policy:?}"
+            );
+            let outside_both = Vec2::splat(200.);
+            let expected_outside = (policy != OverlayPointerPolicy::BlockAll).then_some(parent);
+            assert_eq!(
+                manager
+                    .topmost_outside_pointer_dismissible(outside_both)
+                    .map(|entry| entry.owner),
+                expected_outside,
+                "{policy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_dismissible_popup_retires_the_old_parent_candidate_for_each_input_source() {
+        let parent = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let mut manager = OverlayManager::default();
+        let context = manager.register(
+            parent,
+            OverlayKind::Select,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(40.)),
+            &[],
+            OverlayPointerPolicy::BlockAll,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        manager.finish();
+        assert!(manager.allows_dismissal(parent, OverlayDismissReason::Escape, None));
+        manager.register(
+            child,
+            OverlayKind::CustomPopup,
+            Rect::from_min_max(Vec2::splat(60.), Vec2::splat(100.)),
+            &context,
+            OverlayPointerPolicy::BlockAll,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        manager.finish();
+        assert!(!manager.allows_dismissal(parent, OverlayDismissReason::Escape, None));
+        assert!(manager.allows_dismissal(child, OverlayDismissReason::Escape, None));
+        assert!(!manager.allows_dismissal(
+            parent,
+            OverlayDismissReason::OutsidePointer,
+            Some(Vec2::splat(200.))
+        ));
+        assert!(manager.allows_dismissal(
+            child,
+            OverlayDismissReason::OutsidePointer,
+            Some(Vec2::splat(200.))
+        ));
+        assert!(!manager.allows_dismissal(
+            parent,
+            OverlayDismissReason::OutsidePointer,
+            Some(Vec2::splat(80.))
+        ));
     }
 }

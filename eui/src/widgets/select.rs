@@ -1003,6 +1003,10 @@ impl Widget for Select {
         })
     }
 
+    fn overlay_trigger_bounds(&self) -> Option<Rect> {
+        Some(self.field_bounds)
+    }
+
     fn dismiss_overlay(
         &mut self,
         _reason: super::overlay::OverlayDismissReason,

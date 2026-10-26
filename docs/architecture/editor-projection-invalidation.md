@@ -37,7 +37,7 @@ UiScene 的可变访问本身会标 dirty／索引失效，即使具体 setter �
 依赖行。比较不只看显示字符串，还包括类型、默认／主题／覆盖来源、mixed、可编辑性等
 影响该行展示的事实；数值显示格式与作者语义分开。不能把空 Diff 当 no-op 证明。
 
-## 行身份与两种 patch
+## 行身份与三类 patch
 
 行键由完整 Project／Asset／SemanticRef、property key、字段 schema／control variant 和
 必要 selection scope 组成。它与滚动下标、每次变化的 document revision 分开。多选使用

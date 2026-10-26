@@ -1,5 +1,16 @@
 # P2 作者结构与 P3 共享历史实施记录
 
+2026-10-26 已恢复：用户认可 P2–P6 修订方案，明确作者文档统一规范编码入库，先收口
+P3 热路径、保存和恢复，再完成 UI 属性面板按行更新；各阶段测试、实际运行验收、文档
+同步后独立提交。预览优化继续暂停。批准合同见
+[ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)，执行见
+[总体设计](../architecture/large-document-authoring-and-storage-design.md)和
+[实施计划](large-document-authoring-implementation-plan.md)。
+
+R0 将 Main 的代码候选统一为 A18 Core／B13 Host／最新独立测试；private 只读保留。
+这次集中使用原冻结字节，不把复制或旧收据转记为新版本通过。R0 设计提交与后续实现
+提交分开；当前长链预算与 canonical/Saved 实现仍须按新阶段完成。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与
@@ -25,7 +36,7 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 `codex/large-document-p1`。P1 已完成独立验收；后续层级临时分配优化分别提交于
 `89f962df` 和 `7568364d`，不是 P2／P3 的替代交付。
 
-依据：[已批准实施计划](large-document-authoring-implementation-plan.md)、
+依据：[实施计划（修订已批准）](large-document-authoring-implementation-plan.md)、
 [P0 冻结合同](../architecture/large-document-p0-contracts.md)、
 [ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)和
 [P1 实施记录](large-document-p1-progress.md)。
@@ -592,6 +603,75 @@ Core 六份从首个 SourceReady 起未改变。最终候选八份加保护二�
 此片不替代新格式创建／引用 WAL／无保存重开／故障或真实 GUI 验收。预览优化继续暂停。
 任务根的 `p3-entry-origin/source-ready-r5.json`、`source-review-r5.json`、各版原始日志
 与最终 QA／集成报告构成本片证据；Main 使用同一精确源码，不伪称第二次测试执行。
+
+## P3 新项目引用格式：实现与验收中
+
+按 [ADR-0035](../adr/0035-single-project-format-baseline.md)，后续项目只设新格式基线，
+不再把旧项目 reader、转换器、双 writer 或迁移握手作为退出门。新布局与预算见
+[项目引用状态格式](../architecture/project-reference-state-format.md)。以下为未提交候选的
+分版本证据，不能与前述已提交阶段混为一项完成结论。
+
+实际 Native 文件与真实 Chrome IDB 已跑通同一条双蓝图正式创建、Command 修改、WAL
+flush、不 Save 释放并重开、Undo／Redo、scoped Checkpoint／Preserve Save、UndoSave／
+RedoSave、再次重开的正向链路。比较包含完整作者与 Saved 正文、保存 pin、history
+summary、cursor、资产身份和未选 owner，并验证关键 Undo／Redo 行为；完整历史 entry ID
+顺序仍须另验。IDB 新连接不等于浏览器冷启动，同一逻辑双端通过不算两个
+独立用例。对应最终正向候选为 Core r11，不把之后的账本修改自动计为已通过。
+
+r11 Native 另通过一项 hash 与长度均有效、重新链接当前对象图的负例：冷开拒绝绕过
+已覆盖 Save proof 的 checkpoint。后续普通 checkpoint 中重绑定 Save terminal／结果
+前缀的 S2b 问题已进入新候选与独立负例，尚待该版本实际执行。
+
+Main r11 的四项真实 Native 保存并发用例均通过：Preparing 期间接受真实 tail、HEAD
+委托前后阻塞时拒绝重入、确认后原请求恢复与双完成安装幂等，以及遗漏 Host 完成后的
+原候选恢复。用例观察的是发布写次数，不是心跳或所有磁盘写入；尚无 Web 异步并发、
+进程 kill、电源故障或真实 GUI 通过结论。
+
+private r13 接入实际闭包账本与跨普通 flush ACK 的 WAL 累积计费。首个 Project
+feature all-targets 编译仅报告缺失 BTreeMap import，原失败保留；r14 只补该 import，
+三项 Project 检查（feature Native all-targets、默认 Native lib、feature Wasm lib）均通过，
+前后 55 源码加 9 配置 SHA 一致，尚未执行新账本的运行门。独立审查另发现 SavedSelection
+冷验证必读的历史 Catalog 没有计入闭包，已要求按实际对象浅强引用计费。未来重锚空间预留、Save-tail
+裁剪、大历史冷缓存、冷 WAL 对象覆盖、结果退役、创建同原 plan 的恢复，以及 Saved
+原始字节 pin 与语义 ImageId 的分离仍须闭合；P3 与 64 MiB 容量门均未完成。
+
+Main Host R10 的三个精确用例实际为二项通过、一项失败：非活动 B 的 dirty／重复创建
+guard 和 Draft／pending Run guard 通过；真实单节点 pointer 拖动在提交后被拒绝为
+`action has no persistent reference producer`，尚未实际接受或保存。修复应落在共享
+Command lowering，不把真实指针用例换成手工 MoveMany 后宣称 GUI 通过。原声明编辑用例
+仍未通过，不隐藏或替换该门。
+
+后续实际记录按候选分别保留：
+
+- A15 的正式双蓝图 full-pair 正向链路再次通过；admission 两例为一项通过、一项失败。
+  新 later-checkpoint 用例在修改准入就被拒绝，尚未执行篡改或 cold causal 断言，不能
+  宣称 S2b 负例通过；512 事件 Saved raw 回归也因此未运行。
+- 只增强原失败断言的诊断后，确认该拒绝发生在 cursor `9→9`，为
+  `BudgetExceeded: object visits / NeedsCold`。A16 保持 Hot 256 不变，增加八个固定阶段
+  的计数；原 exact 场景实测 charged 256，失败阶段 WalIndex，其 181 次 attempts 明显
+  高于 HistoryLedger 的 47 次。两次失败均保留，未靠提高预算、吞错或重试作者动作通过。
+- B11 把单节点 Move 在共享 lowerer 规范为既有 MoveMany 单元素批次，保留完整来源与
+  graph／node 身份，descriptor 和真实指针测试不变。领域目标实际十项通过（原七项加
+  新三项）。App 指针用例越过原 producer 拒绝，随后在 Save／recovery flush 协调处
+  因 `Save owns publication lane; recovery flush is paused` 失败，完整用例仍未通过。
+- 历史 Catalog 真实 CAS 的两项新回归使用正式 Core、合法测试领域和独立角色并集
+  oracle。首轮编译成功，两个运行均因测试领域标识符含非法连字符而失败；仅将常量改成
+  合法的 `qa.catalog_scalar` 后，同两例实际二项通过。验证 distinct／shared Catalog
+  精确字节账、物理 pin 与 B raw 不递归计费、旧 cold 账保持，以及 fresh provider 重开。
+  测试中的 history 对比是 summary／cursor；这些结果不算生产 Blueprint、Chrome、
+  完整 64 MiB 容量或 warm transition 验收。r1 失败及 r3 测试源均保留。
+
+任务目录 `cell-large-document-p2-p3-20261025/p3-new-format/` 中保留逐版 source-frozen、
+原始命令日志与 QA 收据；上述主要证据分别为 `compile-checkpoint-r11/qa-result.json`、
+`main-chrome-save-proof-r1/qa-result.json`、`main-save-concurrency-r2/qa-result.json`、
+`compile-checkpoint-r14/qa-result.json`、`main-host-fixture-r2/qa-result.json`、
+`main-native-core-r15-r1/qa-result.json`、`private-budget-diagnostic-r16-r1/qa-result.json`
+和 `main-single-move-r11-r1/qa-result.json`。
+Catalog 两例的真实结果另见 `main-ledger-real-cas-r2/qa-result.json`；它使用 A15 生产
+源码加受条件编译保护的 test-only mod，不包含私有 A16 预算诊断或 A17 的 WAL 索引修改。
+Inspector 按属性精确投影与行级失效仍是设计门，见
+[投影契约](../architecture/editor-projection-invalidation.md)；尚未改其 Rust 实现。
+PreviewDocumentSync 优化继续暂停。
 
 ## 前置证据与限制
 

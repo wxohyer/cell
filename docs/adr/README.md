@@ -69,3 +69,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 - [ADR-0034：大文档作者根、分块发布与受预算历史](0034-large-document-roots-and-chunk-storage.md)
 - [ADR-0035：项目存储采用新的单一格式基线](0035-single-project-format-baseline.md)
+
+- [ADR-0036：作者文档规范入库、精确 Saved 与分阶段持久投影](0036-canonical-author-documents-and-staged-persistence.md)

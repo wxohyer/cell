@@ -48,3 +48,10 @@ Web、文档与独立提交继续分阶段交付。此前历史计划中的兼�
 本 ADR 只批准兼容范围和单基线策略，不把尚未实现的新 reader、writer 或恢复链写成当前
 产品事实。当前代码／格式事实与阶段进度仍见[格式基线](../architecture/format-baseline.md)
 及[实施记录](../development/large-document-p2-p3-progress.md)。
+
+新布局、无环对象图、单 Head 发布与预算设计见
+[项目引用状态格式](../architecture/project-reference-state-format.md)。该设计已审查，实际读写纵切片
+仍在实现；未由设计文档冒称运行通过。
+
+作者canonical入库、精确Saved表示与热冷职责的后续批准见
+[ADR-0036](0036-canonical-author-documents-and-staged-persistence.md)。

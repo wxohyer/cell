@@ -14,6 +14,7 @@ pub mod actions {
     pub const PAUSE: IconRef = IconRef::from_static("cell/actions/pause");
     pub const PLAY: IconRef = IconRef::from_static("cell/actions/play");
     pub const REDO: IconRef = IconRef::from_static("cell/actions/redo");
+    pub const RESET: IconRef = IconRef::from_static("cell/actions/reset");
     pub const SAVE: IconRef = IconRef::from_static("cell/actions/save");
     pub const STEP_OVER: IconRef = IconRef::from_static("cell/actions/step-over");
     pub const STOP: IconRef = IconRef::from_static("cell/actions/stop");
@@ -239,6 +240,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/actions/play.svg" => include_bytes!("../packs/cell/assets/actions/play.svg"),
             // sha256: ea4534bb63422d221259ad752fe84eaea5e0938d55bac194fc0c405dc7414517
             "assets/actions/redo.svg" => include_bytes!("../packs/cell/assets/actions/redo.svg"),
+            // sha256: 7c200ef2de5538e8d4b39d3eb3afc07665c0e542e880ea513b3fb33909f272d8
+            "assets/actions/reset.svg" => include_bytes!("../packs/cell/assets/actions/reset.svg"),
             // sha256: 2e578ad4639aefe3549990b565a32769322697b4fec1fd7626c63afd89d48f32
             "assets/actions/save.svg" => include_bytes!("../packs/cell/assets/actions/save.svg"),
             // sha256: 6f3cb9efd58fa7beb3ceefa8993b14623e31e1a4cfd04004957990f8bbd72a65

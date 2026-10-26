@@ -433,6 +433,30 @@
       "license": "Cell-owned"
     },
     {
+      "name": "actions/reset",
+      "category": "actions",
+      "tags": [
+        "reset",
+        "重置",
+        "恢复默认"
+      ],
+      "description": "重置：恢复初始值或默认状态",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/reset.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "User-provided; upstream license unspecified"
+    },
+    {
       "name": "actions/undo",
       "category": "actions",
       "tags": [

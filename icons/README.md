@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 174 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 175 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -248,3 +248,10 @@ Cell-owned、Symbolic 圈形时钟，默认 24px 源采用 1.75px 圆角描边�
 表示 UI Slot 的横／纵拉伸：两条等长条形抵达两侧虚线参考边界，原 18px 几何迁为正式 SVG。
 资源为 Cell-owned、Symbolic，交由基础分段控件统一着色和光栅准备。
 Inspector 其余六向对齐复用已有 `align-left/center-x/right/top/center-y/bottom`，不再手工绘制。
+
+## 重置图标
+
+`cell/actions/reset`（`builtin::actions::RESET`）表示恢复初始值或默认状态，
+采用用户提供的 24×24 SVG 路径，使用 Symbolic 主题着色。保留原始几何，
+移除浏览器组件属性和固定字号；显示尺寸与颜色由消费控件决定。
+该引用与撤销 `actions/undo`、刷新 `navigation/refresh` 的语义独立。

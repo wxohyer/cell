@@ -5,6 +5,7 @@ enum SaveReviewBody {
     Reference(Arc<super::super::reference_save::SaveBinding>),
     ReferencePending(Arc<super::super::reference_save::ReferenceSaveFlight>),
     ReferenceSettled(crate::ProjectSessionSaveResult),
+    ReferenceNoop(crate::reference_format::LiveSource),
     Candidate(Arc<PreparedSessionSave>),
     Noop,
     Reconcile(Arc<Mutex<SaveFlight>>),
@@ -78,7 +79,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         history: crate::ProjectSessionSaveHistory,
     ) -> Result<ProjectPreparedSessionSave<G>, ProjectCommandError> {
         if self.reference.is_some() {
-            return self.reference_save_review(request, expected, history);
+            return self
+                .drive_reference_save_prepare(request, expected, history)
+                .await;
         }
         if history != crate::ProjectSessionSaveHistory::Checkpoint {
             return Err(ProjectCommandError::new(
@@ -95,11 +98,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         expected: ProjectEditCursor,
     ) -> Result<ProjectPreparedSessionSave<G>, ProjectCommandError> {
         if self.reference.is_some() {
-            return self.reference_save_review(
-                request,
-                expected,
-                crate::ProjectSessionSaveHistory::Checkpoint,
-            );
+            return self
+                .drive_reference_save_prepare(
+                    request,
+                    expected,
+                    crate::ProjectSessionSaveHistory::Checkpoint,
+                )
+                .await;
         }
         let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
             crate::diagnostics::ProjectPerformanceStage::SaveReview,
@@ -344,7 +349,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         })
     }
 
-    pub(super) fn reference_save_review(
+    pub(in crate::history) fn reference_save_review(
         &self,
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
@@ -424,13 +429,42 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "CID already belongs to an immutable accepted result",
                 ));
             }
-            let binding =
-                Arc::new(self.prepare_reference_save_binding(request, expected, history)?);
-            (
-                SaveReviewBody::Reference(binding.clone()),
-                binding.preview.clone(),
-                binding.requirements.clone(),
-            )
+            if self.reference_save_preflight(request, expected)? {
+                let mut requirements = std::collections::BTreeSet::new();
+                for owner in runtime
+                    .owners
+                    .keys()
+                    .filter(|owner| save_selects_asset(&request.command, **owner))
+                {
+                    for capability in ["asset.view", "project.domain.commit"] {
+                        requirements.insert(crate::AuthorizationRequirement::asset(
+                            &self.state.catalog,
+                            capability,
+                            *owner,
+                        ));
+                    }
+                }
+                (
+                    SaveReviewBody::ReferenceNoop(runtime.live_source()),
+                    crate::ProjectCommandPreview {
+                        command_id: request.command_id,
+                        expected_revision: request.expected_revision,
+                        changes: Vec::new(),
+                        affected_assets: Vec::new(),
+                        semantic_mapping: Vec::new(),
+                        imported_assets: Default::default(),
+                    },
+                    requirements.into_iter().collect(),
+                )
+            } else {
+                let binding =
+                    Arc::new(self.prepare_reference_save_binding(request, expected, history)?);
+                (
+                    SaveReviewBody::Reference(binding.clone()),
+                    binding.preview.clone(),
+                    binding.requirements.clone(),
+                )
+            }
         };
         Ok(ProjectPreparedSessionSave {
             project: self.state.catalog.project_id,
@@ -465,15 +499,49 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ));
             }
             SaveReviewBody::ReferenceSettled(result) => return Err(Box::new(result.clone())),
+            SaveReviewBody::ReferenceNoop(source) => {
+                let check = (|| {
+                    if self
+                        .reference
+                        .as_ref()
+                        .is_none_or(|runtime| runtime.live_source() != *source)
+                        || self.state_epoch != plan.epoch
+                        || self.review_allocation_epoch != plan.allocation
+                        || self.entrypoint_policy_generation != plan.policy
+                        || self.domain_adapters.len() != plan.adapters
+                    {
+                        return Err(ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "no-op Save original source changed",
+                        ));
+                    }
+                    if !self.reference_save_preflight(&plan.request, plan.expected)? {
+                        return Err(ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "no-op Save original source changed",
+                        ));
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = check {
+                    return Err(Box::new(self.save_failure(&plan.request, error)));
+                }
+                return Err(Box::new(ProjectSessionSaveResult {
+                    command: self.validated(&plan.request),
+                    saved_through: ProjectEditCursor {
+                        session: self.edit_session,
+                        seq: self.saved_through_seq,
+                    },
+                }));
+            }
             _ => None,
         };
         if let Some(binding) = reference_body {
             if binding.selected.is_empty() {
-                if self
-                    .reference
-                    .as_ref()
-                    .is_none_or(|r| r.state_root != binding.source)
-                    || self.state_epoch != binding.epoch
+                if self.reference.as_ref().is_none_or(|r| {
+                    r.live_source() != binding.live_source
+                        || r.projection_source().as_ref() != Some(&binding.source)
+                }) || self.state_epoch != binding.epoch
                     || self.edit_cursor() != binding.expected
                 {
                     return Err(Box::new(self.save_failure(

@@ -125,6 +125,17 @@ impl ControlReservation {
     /// explicit resume funds missing phase allowance from the SAME remaining
     /// job budget; consumed charges are never reset. Unused escrow is retained.
     pub(crate) fn allocate(&self, b: &mut Budget, logical: u64, refs: u64) -> Result<Budget> {
+        let amount = self.allowance(logical, refs)?;
+        b.take_allowance(
+            amount.visits,
+            amount.logical_io,
+            amount.work,
+            amount.stage,
+            amount.resident,
+        )
+    }
+    /// 纯计数的原 publication floor；组合锁定前可检查全部轴，不扣除预算。
+    pub(crate) fn allowance(&self, logical: u64, refs: u64) -> Result<codec::BudgetAllowance> {
         let controls = self
             .checkpoint
             .checked_add(self.plan)
@@ -147,13 +158,14 @@ impl ControlReservation {
             .checked_add(payload)
             .and_then(|n| n.checked_add(controls.checked_mul(8)?))
             .ok_or_else(|| budget("publication staging reserve"))?;
-        b.take_allowance(
-            refs.checked_add(16)
+        Ok(codec::BudgetAllowance {
+            visits: refs
+                .checked_add(16)
                 .ok_or_else(|| budget("publication visit reserve"))?,
-            io,
+            logical_io: io,
             work,
             stage,
-            4 * CONTROL_BYTES,
-        )
+            resident: 4 * CONTROL_BYTES,
+        })
     }
 }

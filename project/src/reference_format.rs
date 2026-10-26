@@ -8,8 +8,10 @@ pub(crate) use creation::{CreationRegistry, RegisteredTemplate, populate as popu
 mod flush;
 mod history;
 mod history_ledger;
+mod live_source;
 pub(crate) use flush::{FrozenFlush, PreparedFlush, notify_lane, read_mixed};
 pub(crate) use history_ledger::HistoryLedger;
+pub(crate) use live_source::{LiveSource, ProjectionSource};
 mod index;
 mod load;
 mod publication;
@@ -26,8 +28,11 @@ mod wal_reservation;
 pub(crate) use load::open as load;
 pub(crate) use result_budget::admit as admit_result_details;
 pub(crate) use wal_budget::admit as admit_wal_refs;
-pub(crate) use wal_projection::{ProjectionStep, WalProjectionJob};
-pub(crate) use wal_reservation::{PendingReservations, WalReservation};
+pub(crate) use wal_projection::{
+    FrozenPrefixProjection, PrefixProjectionCarrier, ProjectionBudgets, ProjectionStep,
+    ReferenceProjectionCompletion, WalProjectionJob,
+};
+pub(crate) use wal_reservation::{PendingReservations, ProjectedEvent, WalReservation};
 mod save_replay;
 mod save_witness;
 pub(crate) use save_replay::{
@@ -35,13 +40,16 @@ pub(crate) use save_replay::{
 };
 mod schema;
 
-pub(crate) use codec::{Budget, ObjectBatch, VisitPhase, decode, encode};
+pub(crate) use codec::{
+    Budget, BudgetAllowance, JsonShapeBounds, LockedProjectionBudgets, ObjectBatch,
+    RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode,
+};
 pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};
-pub(crate) use index::Index;
+pub(crate) use index::{Index, IndexProjectionStepper};
 pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
 pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
-pub(crate) use runtime::{PreparedEvent, Runtime, adapter, descriptor};
+pub(crate) use runtime::{AcceptedEventFacts, PreparedEvent, Runtime, adapter, descriptor};
 pub(crate) use schema::*;
 
 use crate::{ProjectCommandError, ProjectErrorCode};

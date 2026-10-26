@@ -16,12 +16,19 @@ use std::{
 
 #[derive(Default)]
 pub(crate) struct Lane {
+    pub(crate) projections: Vec<Arc<PrefixProjectionCarrier>>,
     #[cfg(feature = "memory-first-authoring")]
     pub(crate) save: Option<Arc<crate::history::reference_save::ReferenceSaveFlight>>,
     flight: Option<Arc<Flight>>,
     signal: Arc<ProgressSignal>,
 }
 impl Lane {
+    pub(crate) fn has_recovery_flight(&self) -> bool {
+        self.flight.is_some()
+    }
+    pub(crate) fn recovery_target_ordinal(&self) -> Option<u64> {
+        self.flight.as_ref().map(|f| f.source.through_sequence)
+    }
     pub(crate) fn acceptance_gate(&self) -> Result<()> {
         #[cfg(feature = "memory-first-authoring")]
         if let Some(save) = &self.save {
@@ -99,6 +106,26 @@ struct Snapshot {
     checkpoint: bool,
     history_ledger: HistoryLedger,
     expired_through: u64,
+}
+impl Snapshot {
+    fn projected_state(&self) -> Result<ObjectRef> {
+        match self.pending.last() {
+            Some(row) => row
+                .projected()
+                .map(|p| p.state.clone())
+                .ok_or_else(|| invalid("frozen prefix state is not projected")),
+            None => Ok(self.state.clone()),
+        }
+    }
+    fn projected_tip(&self) -> Result<Option<ObjectRef>> {
+        match self.pending.last() {
+            Some(row) => row
+                .projected()
+                .map(|p| Some(p.frame.clone()))
+                .ok_or_else(|| invalid("frozen prefix frame is not projected")),
+            None => Ok(self.tip.clone()),
+        }
+    }
 }
 #[derive(Clone)]
 struct CheckpointProjection {
@@ -280,14 +307,13 @@ impl Runtime {
         }
         let through_sequence = pending.last().map_or(self.sequence, |r| r.sequence);
         let through_cursor = pending.last().map_or(cursor, |r| r.cursor);
-        let state = pending
-            .last()
-            .map_or_else(|| self.state_root.clone(), |r| r.state.clone());
-        let tip = pending
-            .last()
-            .map(|r| r.frame.clone())
-            .or_else(|| self.latest_frame.clone())
+        let state = self.state_root.clone();
+        let tip = self
+            .latest_frame
+            .clone()
             .or_else(|| self.head.head.root_view.wal_tip.clone());
+        let task = self.freeze_prefix_projection_for(&pending, through_sequence, &mut lane)?;
+        let job = WalProjectionJob::new(task, self.wal_ledger.clone(), checkpoint)?;
         let snapshot = Arc::new(Snapshot {
             project: self.project,
             head: self.head.clone(),
@@ -311,7 +337,7 @@ impl Runtime {
             status: Mutex::new(Status::Pending),
             plan: Mutex::new(None),
             projection: Mutex::new(None),
-            job: Mutex::new(None),
+            job: Mutex::new(Some(job)),
             acknowledged: std::sync::atomic::AtomicBool::new(false),
             signal: Arc::new(ProgressSignal::default()),
             failure: Mutex::new(None),
@@ -396,6 +422,8 @@ impl Runtime {
             .lock()
             .map_err(|_| invalid("checkpoint projection poisoned"))?
             .clone();
+        let confirmed_state = source.projected_state()?;
+        let confirmed_tip = source.projected_tip()?;
         if source.checkpoint {
             require(
                 self.sequence == source.through_sequence,
@@ -445,6 +473,8 @@ impl Runtime {
             self.wal_ledger = exact;
         }
         self.pending_count -= source.pending_count;
+        self.state_root = confirmed_state;
+        self.latest_frame = confirmed_tip;
         self.head = confirmed;
         if self.sequence == source.through_sequence && self.head.head.root_view.wal_tip.is_none() {
             self.latest_frame = None;
@@ -464,6 +494,7 @@ impl Runtime {
             .acknowledged
             .store(true, std::sync::atomic::Ordering::Release);
         lane.flight = None;
+        lane.retire_projection_carriers(source.through_sequence);
         Ok(source.through_cursor.seq)
     }
 }
@@ -508,6 +539,8 @@ async fn checkpoint<S: AsyncStorage>(
     objects: &mut ObjectBatch,
     b: &mut Budget,
 ) -> Result<(ObjectRef, CheckpointProjection)> {
+    let state = source.projected_state()?;
+    let tip = source.projected_tip()?;
     let previous: Checkpoint = read_mixed(
         storage,
         objects,
@@ -524,12 +557,12 @@ async fn checkpoint<S: AsyncStorage>(
         Role::Checkpoint,
         &Checkpoint {
             save_proof: previous.save_proof,
-            source_state_digest: source.state.digest,
+            source_state_digest: state.digest,
             reanchored: Vec::new(),
-            state: source.state.clone(),
+            state: state.clone(),
             epoch: source.through_cursor.session,
             covered_sequence: source.through_sequence,
-            covered_frame_id: source.tip.as_ref().map(|r| r.digest),
+            covered_frame_id: tip.as_ref().map(|r| r.digest),
         },
         b,
     )?;
@@ -537,7 +570,7 @@ async fn checkpoint<S: AsyncStorage>(
         checkpoint,
         CheckpointProjection {
             images: source.images.clone(),
-            state: source.state.clone(),
+            state: state.clone(),
             history_ledger: source.history_ledger.clone(),
             expired_through: source.expired_through,
         },
@@ -672,16 +705,7 @@ impl PreparedFlush {
                     .job
                     .lock()
                     .map_err(|_| invalid("projection job poisoned"))?;
-                if slot.is_none() {
-                    *slot = Some(WalProjectionJob::new(
-                        source.project,
-                        source.base_wal.clone(),
-                        &source.pending,
-                        source.checkpoint,
-                        &source.control,
-                        Budget::cold(),
-                    )?);
-                }
+                require(slot.is_some(), "original projection job must remain owned")?;
                 slot.as_mut().expect("projection initialized").step()?
             };
             if step == ProjectionStep::Ready {
@@ -712,16 +736,23 @@ impl PreparedFlush {
         let plan = if let Some(plan) = existing {
             plan
         } else {
-            let mut objects = job.objects.clone();
+            let mut objects = job.publication_objects()?;
+            let source_state = source.projected_state()?;
+            let source_tip = source.projected_tip()?;
             let mut head = source.head.head.clone();
             head.root_view.last_sequence = source.through_sequence;
-            head.root_view.wal_tip = source.tip.clone();
+            head.root_view.wal_tip = source_tip.clone();
             let state = if source.checkpoint {
-                let (checkpoint, projection) =
-                    checkpoint(source, storage, &mut objects, &mut job.publication_budget).await?;
+                let (checkpoint, projection) = checkpoint(
+                    source,
+                    storage,
+                    &mut objects,
+                    &mut job.budgets_mut()?.publication,
+                )
+                .await?;
                 head.root_view.checkpoint = checkpoint;
                 head.root_view.covered_sequence = source.through_sequence;
-                head.root_view.covered_frame_id = source.tip.as_ref().map(|r| r.digest);
+                head.root_view.covered_frame_id = source_tip.as_ref().map(|r| r.digest);
                 head.root_view.wal_tip = None;
                 let state = projection.state.clone();
                 *self
@@ -732,7 +763,7 @@ impl PreparedFlush {
                     .map_err(|_| invalid("checkpoint projection poisoned"))? = Some(projection);
                 state
             } else {
-                source.state.clone()
+                source_state
             };
             let plan = Arc::new(publication::PreparedPublication::prepare(
                 source.project,
@@ -741,7 +772,7 @@ impl PreparedFlush {
                 SystemIdGenerator.generate(),
                 vec![state],
                 objects,
-                &mut job.publication_budget,
+                &mut job.budgets_mut()?.publication,
             )?);
             *self
                 .0
@@ -756,8 +787,8 @@ impl PreparedFlush {
         // phase allowance from this SAME job's remaining budget. No consumed
         // charge is reset, and exhausting that owner leaves Unknown intact.
         {
-            let job = &mut *job;
-            plan.fund_reconcile(&mut job.budget, &mut job.publication_budget)?;
+            let budgets = job.budgets_mut()?;
+            plan.fund_reconcile(&mut budgets.parent, &mut budgets.publication)?;
         }
         *self
             .0
@@ -766,16 +797,16 @@ impl PreparedFlush {
             .lock()
             .map_err(|_| invalid("flush flight poisoned"))? = Status::Writing;
         let confirmed = match plan
-            .reconcile(storage, &source.fence, &mut job.publication_budget)
+            .reconcile(storage, &source.fence, &mut job.budgets_mut()?.publication)
             .await?
         {
             Some(head) => head,
             None => {
                 {
-                    let job = &mut *job;
-                    plan.fund_persist(&mut job.budget, &mut job.publication_budget)?;
+                    let budgets = job.budgets_mut()?;
+                    plan.fund_persist(&mut budgets.parent, &mut budgets.publication)?;
                 }
-                plan.persist(storage, &source.fence, &mut job.publication_budget)
+                plan.persist(storage, &source.fence, &mut job.budgets_mut()?.publication)
                     .await?
             }
         };

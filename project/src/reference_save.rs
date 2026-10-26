@@ -7,6 +7,194 @@ use db::AssetId;
 use serde::Serialize;
 use std::sync::Mutex;
 
+pub(crate) enum ReferenceSavePrepareStep<G> {
+    Ready(crate::ProjectPreparedSessionSave<G>),
+    Project {
+        ticket: ReferenceSaveProjectionTicket,
+        task: refs::FrozenPrefixProjection,
+    },
+}
+pub(crate) struct ReferenceSaveProjectionTicket {
+    request: ProjectCommandRequest,
+    expected: ProjectEditCursor,
+    history: crate::ProjectSessionSaveHistory,
+    source: refs::LiveSource,
+    epoch: u64,
+    allocation: u64,
+    policy: u64,
+    adapters: usize,
+}
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(crate) fn begin_reference_save_prepare(
+        &self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+    ) -> Result<ReferenceSavePrepareStep<G>, ProjectCommandError> {
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("Save projection source missing"))?;
+        // Existing CID/flight facts and true no-ops never create projection work.
+        let has_save = {
+            runtime
+                .lane
+                .lock()
+                .map_err(|_| refs::invalid("Save lane poisoned"))?
+                .save
+                .is_some()
+        };
+        if runtime.saved_results.contains_key(&request.command_id) || has_save {
+            return self
+                .reference_save_review(request, expected, history)
+                .map(ReferenceSavePrepareStep::Ready);
+        }
+        let noop = self.reference_save_preflight(request, expected)?;
+        let immutable_cid = runtime
+            .results
+            .get(&request.command_id.to_string(), &mut refs::Budget::hot())?
+            .is_some();
+        if immutable_cid || noop || runtime.projection_source().is_some() {
+            return self
+                .reference_save_review(request, expected, history)
+                .map(ReferenceSavePrepareStep::Ready);
+        }
+        let ticket = ReferenceSaveProjectionTicket {
+            request: request.clone(),
+            expected,
+            history,
+            source: runtime.live_source(),
+            epoch: self.state_epoch,
+            allocation: self.review_allocation_epoch,
+            policy: self.entrypoint_policy_generation,
+            adapters: self.domain_adapters.len(),
+        };
+        let task = runtime.freeze_prefix_projection()?;
+        Ok(ReferenceSavePrepareStep::Project { ticket, task })
+    }
+    pub(crate) fn resume_reference_save_prepare(
+        &self,
+        ticket: ReferenceSaveProjectionTicket,
+        completion: refs::ReferenceProjectionCompletion,
+    ) -> Result<ReferenceSavePrepareStep<G>, ProjectCommandError> {
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("Save projection source missing"))?;
+        let projection = completion.projection_source()?;
+        if runtime.live_source() != ticket.source
+            || completion.source() != ticket.source
+            || runtime.projection_source().as_ref() != Some(&projection)
+            || self.state_epoch != ticket.epoch
+            || self.review_allocation_epoch != ticket.allocation
+            || self.entrypoint_policy_generation != ticket.policy
+            || self.domain_adapters.len() != ticket.adapters
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Save projection original source changed",
+            ));
+        }
+        // Recheck the original request and permissions before deriving IDs from N.
+        self.reference_save_review(&ticket.request, ticket.expected, ticket.history)
+            .map(ReferenceSavePrepareStep::Ready)
+    }
+    pub(super) async fn drive_reference_save_prepare(
+        &self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+    ) -> Result<crate::ProjectPreparedSessionSave<G>, ProjectCommandError> {
+        let mut step = self.begin_reference_save_prepare(request, expected, history)?;
+        loop {
+            step = match step {
+                ReferenceSavePrepareStep::Ready(prepared) => return Ok(prepared),
+                ReferenceSavePrepareStep::Project { ticket, task } => {
+                    let completion = task.drive().await?;
+                    self.resume_reference_save_prepare(ticket, completion)?
+                }
+            };
+        }
+    }
+    /// Checks original request/selected permissions without CAS materialization.
+    /// Returns true only for a semantic no-op; it allocates no saved IDs.
+    pub(super) fn reference_save_preflight(
+        &self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+    ) -> Result<bool, ProjectCommandError> {
+        self.validate_request(request)?;
+        self.authorize(&request.principal, "project.view")?;
+        refs::require(expected == self.edit_cursor(), "Save author cursor changed")?;
+        refs::require(
+            !request.dry_run && request.merge_key.is_none(),
+            "Save request flags",
+        )?;
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("Save reference source missing"))?;
+        let owner = match &request.command {
+            ProjectCommand::SaveAll => None,
+            ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
+            _ => {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "Save scope is outside scalar profile",
+                ));
+            }
+        };
+        if let Some(owner) = owner {
+            refs::require(
+                runtime.owners.contains_key(&owner),
+                "Save selected owner missing",
+            )?;
+        }
+        let mut noop = true;
+        for (id, author) in &runtime.owners {
+            if owner.is_some_and(|owner| owner != *id) {
+                continue;
+            }
+            for capability in ["asset.view", "project.domain.commit"] {
+                self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(&self.state.catalog, capability, *id),
+                )?;
+            }
+            let saved = runtime
+                .selections
+                .get(id)
+                .ok_or_else(|| refs::invalid("saved selection missing"))?;
+            let copy = self
+                .state
+                .working_copies
+                .get(id)
+                .ok_or_else(|| refs::invalid("selected author copy missing"))?;
+            refs::require(
+                copy.revision == author.revision && copy.dirty == (author.image != saved.image),
+                "selected author source metadata",
+            )?;
+            let domain = self.adapter_for(*id)?;
+            let descriptor = domain
+                .persistence_descriptor()
+                .ok_or_else(|| refs::invalid("selected domain profile absent"))?;
+            refs::require(
+                copy.bytes.size_upper_bound() as u64 <= descriptor.max_body_bytes,
+                "selected body bound before materialization",
+            )?;
+            noop &= saved.image == author.image;
+        }
+        Ok(noop)
+    }
+    pub(crate) fn reference_save_prepare_failure(
+        &self,
+        request: &ProjectCommandRequest,
+        error: ProjectCommandError,
+    ) -> crate::ProjectSessionSaveResult {
+        self.reference_save_failure(request, error)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct SaveSelection {
     pub owner: db::AssetId,
@@ -23,7 +211,8 @@ pub(super) struct SaveBinding {
     pub policy: crate::ProjectSessionSaveHistory,
     pub digest: db::BlobId,
     pub frozen_digest: db::BlobId,
-    pub source: refs::ObjectRef,
+    pub live_source: refs::LiveSource,
+    pub source: refs::ProjectionSource,
     pub epoch: u64,
     pub allocation: u64,
     pub policy_generation: u64,
@@ -86,8 +275,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .then_some(*id)
             })
             .collect();
+        let source = reference
+            .projection_source()
+            .ok_or_else(|| refs::invalid("Save N projection is pending"))?;
         let frozen_digest =
-            refs::frozen_save_binding(digest, &reference.state_root, &selected_ids, &mut budget)?;
+            refs::frozen_save_binding(digest, &source.state, &selected_ids, &mut budget)?;
         let namespace = cell_id::NamespacedIdGenerator::new(reference.project.into_raw());
         let mut selected = Vec::new();
         let mut requirements = BTreeSet::new();
@@ -179,7 +371,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy,
             digest,
             frozen_digest,
-            source: reference.state_root.clone(),
+            live_source: reference.live_source(),
+            source,
             epoch: self.state_epoch,
             allocation: self.review_allocation_epoch,
             policy_generation: self.entrypoint_policy_generation,
@@ -211,9 +404,11 @@ struct RuntimeCapture {
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
     sequence: u64,
-    tip: Option<refs::ObjectRef>,
-    state: refs::ObjectRef,
-    objects: refs::ObjectBatch,
+    state: Option<refs::ObjectRef>,
+    live_source: refs::LiveSource,
+    projection_source: Option<refs::ProjectionSource>,
+    pending: refs::PendingReservations,
+    control: refs::ControlReservation,
     projection: refs::HistoryProjection,
     expired: u64,
 }
@@ -239,9 +434,11 @@ impl RuntimeCapture {
             catalog: value.catalog.clone(),
             settings: value.settings.clone(),
             sequence: value.sequence,
-            tip: value.latest_frame.clone(),
-            state: value.state_root.clone(),
-            objects: value.pending.clone(),
+            state: value.projection_source().map(|source| source.state),
+            live_source: value.live_source(),
+            projection_source: value.projection_source(),
+            pending: value.pending_reservations.clone(),
+            control: value.control_reservation.clone(),
             projection: value.source_history.clone(),
             expired: value.expired_result_snapshots_through,
         })
@@ -309,9 +506,16 @@ pub(super) enum AcceptedTailKind {
 pub(super) struct AcceptedSaveTail {
     kind: AcceptedTailKind,
     entry: Option<db::operation_history::HistoryEntryLease<ProjectChangeSet>>,
-    before: refs::ObjectRef,
-    after: refs::ObjectRef,
-    frame: refs::ObjectRef,
+    before: Option<refs::ObjectRef>,
+    after: Option<refs::ObjectRef>,
+    live_before: refs::LiveSource,
+    live_after: refs::LiveSource,
+    frame: Option<refs::ObjectRef>,
+    reservation: refs::WalReservation,
+    command_id: crate::ProjectCommandId,
+    binding: db::BlobId,
+    terminal: refs::ObjectRef,
+    entry_ref: Option<refs::ObjectRef>,
     sequence: u64,
     from: ProjectEditCursor,
     to: ProjectEditCursor,
@@ -342,10 +546,48 @@ struct SaveFlightData {
     plan: Option<Arc<refs::PreparedPublication>>,
     candidate: Option<Arc<SaveCandidate>>,
     outcome: Option<Result<refs::ConfirmedHead, ProjectCommandError>>,
+    budgets: Option<refs::ProjectionBudgets>,
+    projection_task: Option<refs::FrozenPrefixProjection>,
+    prepublication_failure: bool,
 }
 pub(crate) struct ReferenceSaveFlight {
     capture: Arc<SaveCapture>,
     data: Mutex<SaveFlightData>,
+}
+/// Cancelling any async worker returns its consumed budget to the same flight.
+/// A projection task owns the slot while it is being driven and is retained
+/// separately in SaveFlightData so cancellation cannot erase that continuation.
+struct SaveBudgetLease<'a> {
+    flight: &'a ReferenceSaveFlight,
+    value: Option<refs::ProjectionBudgets>,
+}
+impl<'a> SaveBudgetLease<'a> {
+    fn take(flight: &'a ReferenceSaveFlight) -> Result<Self, ProjectCommandError> {
+        let value = flight
+            .data
+            .lock()
+            .map_err(|_| refs::invalid("Save flight poisoned"))?
+            .budgets
+            .take()
+            .ok_or_else(|| refs::invalid("Save budget already owned"))?;
+        Ok(Self {
+            flight,
+            value: Some(value),
+        })
+    }
+    fn budgets(&mut self) -> &mut refs::ProjectionBudgets {
+        self.value.as_mut().expect("Save budget lease owned")
+    }
+}
+impl Drop for SaveBudgetLease<'_> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            if let Ok(mut data) = self.flight.data.lock() {
+                debug_assert!(data.budgets.is_none());
+                data.budgets = Some(value);
+            }
+        }
+    }
 }
 struct SaveCandidate {
     images: refs::Index,
@@ -402,7 +644,10 @@ impl ReferenceSaveFlight {
                 matches!(
                     data.phase,
                     ReferenceSavePhase::Unknown | ReferenceSavePhase::Confirmed
-                )
+                ) || (matches!(
+                    data.phase,
+                    ReferenceSavePhase::Preparing | ReferenceSavePhase::Sealed
+                ) && data.publisher.upgrade().is_none())
             })
             .unwrap_or(true)
     }
@@ -491,7 +736,8 @@ fn replay_history(
 > {
     refs::require(tail.len() <= 256, "accepted Save tail bound")?;
     let mut original_history = capture.binding.history.clone();
-    let mut original_state = capture.binding.source.clone();
+    let mut original_state = capture.binding.source.state.clone();
+    let mut original_live = capture.binding.live_source.clone();
     let mut sequence = capture.live.runtime.sequence;
     let mut cursor = capture.binding.expected;
     let mut history = capture.binding.history.clone();
@@ -516,7 +762,9 @@ fn replay_history(
     for accepted in tail {
         refs::require(
             sequence.checked_add(1) == Some(accepted.sequence)
-                && accepted.before == original_state
+                && accepted.before.as_ref() == Some(&original_state)
+                && accepted.live_before == original_live
+                && accepted.live_after == original_live.next_event(accepted.sequence)?
                 && accepted.from == cursor
                 && accepted.before_history.shares_root_with(&original_history),
             "continuous actual accepted Save tail",
@@ -542,13 +790,18 @@ fn replay_history(
         }
         sequence = accepted.sequence;
         cursor = accepted.to;
-        original_state = accepted.after.clone();
+        original_state = accepted
+            .after
+            .clone()
+            .ok_or_else(|| refs::invalid("Save tail projection missing"))?;
+        original_live = accepted.live_after.clone();
         original_history = accepted.after_history.clone();
     }
     refs::require(
         sequence == live.runtime.sequence
             && cursor == live.cursor
-            && original_state == live.runtime.state
+            && live.runtime.state.as_ref() == Some(&original_state)
+            && original_live == live.runtime.live_source
             && original_history.shares_root_with(&live.history),
         "completion source is exact accepted tail, not refreshed freeze baseline",
     )?;
@@ -575,13 +828,27 @@ fn replay_history(
     Ok((history, selections))
 }
 
+/// Aggregate owning Arc metadata only after the original Save budget is leased.
+fn projected_prefix_objects(
+    pending: &refs::PendingReservations,
+    budget: &mut refs::Budget,
+) -> Result<refs::ObjectBatch, ProjectCommandError> {
+    let mut objects = refs::ObjectBatch::default();
+    for row in pending.ordered(budget)? {
+        let event = row
+            .projected()
+            .ok_or_else(|| refs::invalid("Save prefix projection pending"))?;
+        objects.merge_charged(&event.objects, budget)?;
+    }
+    Ok(objects)
+}
+
 /// Materialized frozen K, prepared before sealing the actual accepted tail.
 /// The one cold budget is moved into final construction; no phase borrows a
 /// fresh allowance for work already performed here.
 struct PreparedSelection {
     witness: refs::FrozenSaveWitness,
     baseline_updates: BTreeMap<AssetId, refs::ObjectRef>,
-    budget: refs::Budget,
     objects: refs::ObjectBatch,
     image_refs: Vec<(refs::ImageId, refs::ObjectRef)>,
     records: Vec<db::AssetRevision>,
@@ -593,20 +860,20 @@ impl ReferenceSaveFlight {
     async fn prepare_selected<S: AsyncStorage>(
         &self,
         storage: &S,
+        b: &mut refs::Budget,
     ) -> Result<PreparedSelection, ProjectCommandError> {
         let capture = &self.capture;
         let binding = &capture.binding;
         let project = binding.project;
         capture.live.runtime.fence.check(project)?;
-        let mut b = refs::Budget::cold();
-        let mut objects = capture.live.runtime.objects.clone();
+        let mut objects = projected_prefix_objects(&capture.live.runtime.pending, b)?;
         let header: refs::StateRoot = refs::read_mixed(
             storage,
             &objects,
-            &binding.source,
+            &binding.source.state,
             project,
             refs::Role::StateRoot,
-            &mut b,
+            b,
         )
         .await?;
         refs::require(header.cursor == binding.expected, "frozen header cursor")?;
@@ -618,13 +885,13 @@ impl ReferenceSaveFlight {
                 &owner.to_string(),
                 project,
                 &mut objects,
-                &mut b,
+                b,
             )?);
             saved_paths.push(capture.live.runtime.saved.membership(
                 &owner.to_string(),
                 project,
                 &mut objects,
-                &mut b,
+                b,
             )?);
             let saved = capture
                 .live
@@ -637,18 +904,17 @@ impl ReferenceSaveFlight {
                 if !image_paths.contains_key(&key) {
                     image_paths.insert(
                         key.clone(),
-                        capture.live.runtime.images.membership(
-                            &key,
-                            project,
-                            &mut objects,
-                            &mut b,
-                        )?,
+                        capture
+                            .live
+                            .runtime
+                            .images
+                            .membership(&key, project, &mut objects, b)?,
                     );
                 }
             }
         }
         let witness = refs::FrozenSaveWitness {
-            source: binding.source.clone(),
+            source: binding.source.state.clone(),
             header,
             author: author_paths,
             saved: saved_paths,
@@ -695,23 +961,17 @@ impl ReferenceSaveFlight {
                 canonical.len() as u64 <= descriptor.max_body_bytes,
                 "selected canonical byte budget",
             )?;
-            let raw = objects.raw(project, Arc::from(bytes), &mut b)?;
+            let raw = objects.raw(project, Arc::from(bytes), b)?;
             baseline_updates.insert(selection.owner, raw.clone());
             let old_image = capture
                 .live
                 .runtime
                 .images
-                .get(&selection.author.image.to_string(), &mut b)?
+                .get(&selection.author.image.to_string(), b)?
                 .ok_or_else(|| refs::invalid("frozen selected image missing"))?;
-            let mut image: refs::Image = refs::read_mixed(
-                storage,
-                &objects,
-                old_image,
-                project,
-                refs::Role::Image,
-                &mut b,
-            )
-            .await?;
+            let mut image: refs::Image =
+                refs::read_mixed(storage, &objects, old_image, project, refs::Role::Image, b)
+                    .await?;
             refs::require(
                 image.id == selection.author.image
                     && image.owner == selection.owner
@@ -723,7 +983,7 @@ impl ReferenceSaveFlight {
                 body: raw.clone(),
                 semantic_digest: db::BlobId::for_bytes(&canonical),
             };
-            let image_ref = objects.put(project, refs::Role::Image, &image, &mut b)?;
+            let image_ref = objects.put(project, refs::Role::Image, &image, b)?;
             objects.ledger_image(&image_ref, &image);
             image_refs.push((image.id, image_ref));
             let message = match &binding.request.command {
@@ -782,7 +1042,6 @@ impl ReferenceSaveFlight {
         Ok(PreparedSelection {
             witness,
             baseline_updates,
-            budget: b,
             objects,
             image_refs,
             records,
@@ -797,6 +1056,7 @@ impl ReferenceSaveFlight {
         live: LiveSnapshot,
         tail: &[AcceptedSaveTail],
         prepared: PreparedSelection,
+        b: &mut refs::Budget,
     ) -> Result<(Arc<refs::PreparedPublication>, Arc<SaveCandidate>), ProjectCommandError> {
         use db::ReversibleOperation;
         let capture = &self.capture;
@@ -810,7 +1070,6 @@ impl ReferenceSaveFlight {
         let PreparedSelection {
             witness,
             baseline_updates,
-            budget: mut b,
             objects: selected_objects,
             image_refs,
             records,
@@ -822,12 +1081,12 @@ impl ReferenceSaveFlight {
             live.runtime.results.len() < 4096,
             "settled result details need compaction/backpressure",
         )?;
-        let mut objects = live.runtime.objects.clone();
+        let mut objects = projected_prefix_objects(&live.runtime.pending, b)?;
         let prefix_objects: BTreeSet<_> = objects.refs.keys().cloned().collect();
         objects.merge(selected_objects);
         let mut images = live.runtime.images.clone();
         for (id, reference) in image_refs {
-            images = images.put(id.to_string(), reference, &mut b)?;
+            images = images.put(id.to_string(), reference, b)?;
         }
         let published_time = binding.at.max(live.catalog_time);
         physical.catalog.updated_at = published_time;
@@ -858,7 +1117,7 @@ impl ReferenceSaveFlight {
             &revision,
             project,
             refs::Role::PublishedCommit,
-            &mut b,
+            b,
         )
         .await?;
         let next_revision = ProjectRevision::new(
@@ -870,24 +1129,23 @@ impl ReferenceSaveFlight {
         physical
             .validate()
             .map_err(|e| refs::invalid(e.to_string()))?;
-        let catalog = objects.put(project, refs::Role::Catalog, &physical.catalog, &mut b)?;
+        let catalog = objects.put(project, refs::Role::Catalog, &physical.catalog, b)?;
         let settings = live.runtime.settings.clone();
         let mut physical_index = refs::Index::default();
         for (owner, selection) in &physical_selections {
-            let r = objects.put(project, refs::Role::SavedOwner, selection, &mut b)?;
-            physical_index = physical_index.put(owner.to_string(), r, &mut b)?;
+            let r = objects.put(project, refs::Role::SavedOwner, selection, b)?;
+            physical_index = physical_index.put(owner.to_string(), r, b)?;
         }
         let published = refs::PublishedCommit {
             parent: Some(live.runtime.head.head.root_view.published_commit.clone()),
             publication_generation: next_revision.value(),
             catalog: catalog.clone(),
             settings: settings.clone(),
-            owners: physical_index.project(project, &mut objects, &mut b)?,
+            owners: physical_index.project(project, &mut objects, b)?,
             principal: binding.request.principal.clone(),
             at: published_time,
         };
-        let published_ref =
-            objects.put(project, refs::Role::PublishedCommit, &published, &mut b)?;
+        let published_ref = objects.put(project, refs::Role::PublishedCommit, &published, b)?;
         let original = objects.put(
             project,
             refs::Role::Request,
@@ -896,7 +1154,7 @@ impl ReferenceSaveFlight {
                 expected: binding.expected,
                 history: binding.policy.into(),
             },
-            &mut b,
+            b,
         )?;
         let checkpoint_change = if binding.policy == crate::ProjectSessionSaveHistory::Checkpoint {
             let effect = refs::Effect::SavedSelection {
@@ -905,7 +1163,7 @@ impl ReferenceSaveFlight {
                 frozen_saved: capture.live.runtime.selections.values().cloned().collect(),
                 witness,
             };
-            let effect_ref = objects.put(project, refs::Role::Effect, &effect, &mut b)?;
+            let effect_ref = objects.put(project, refs::Role::Effect, &effect, b)?;
             let forward = selected
                 .iter()
                 .flat_map(|edge| {
@@ -967,7 +1225,7 @@ impl ReferenceSaveFlight {
                 reverse_requirements: binding.requirements.clone(),
                 charge: change.estimated_bytes() as u64,
             };
-            let reference = objects.put(project, refs::Role::HistoryEntry, &wire, &mut b)?;
+            let reference = objects.put(project, refs::Role::HistoryEntry, &wire, b)?;
             objects.ledger_entry(&reference, &wire, &effect);
             Some(change.with_reference_entry(refs::StoredEntry {
                 reference,
@@ -981,27 +1239,27 @@ impl ReferenceSaveFlight {
             replay_history(capture, &live, tail, checkpoint_change.as_ref(), &selected)?;
         let mut saved = live.runtime.saved.clone();
         for (owner, selection) in &selections {
-            let r = objects.put(project, refs::Role::SavedOwner, selection, &mut b)?;
-            saved = saved.put(owner.to_string(), r, &mut b)?;
+            let r = objects.put(project, refs::Role::SavedOwner, selection, b)?;
+            saved = saved.put(owner.to_string(), r, b)?;
         }
         let history_ref = live.runtime.projection.project(
             &history,
             project,
             published_ref.clone(),
             &mut objects,
-            &mut b,
+            b,
         )?;
         let mut history_baseline = live.runtime.history_baseline.clone();
         history_baseline.extend(baseline_updates);
         let history_ledger = live.runtime.history_ledger.transition(
             project,
-            objects.ledger_plan(&mut b)?,
+            objects.ledger_plan(b)?,
             history_ref.clone(),
             &history_baseline.values().cloned().collect::<Vec<_>>(),
-            &mut b,
+            b,
         )?;
         let changes = actual_selection_changes(&live, &selections)?;
-        let actual_diff = objects.put(project, refs::Role::Diff, &changes, &mut b)?;
+        let actual_diff = objects.put(project, refs::Role::Diff, &changes, b)?;
         let sequence = live
             .runtime
             .sequence
@@ -1027,45 +1285,43 @@ impl ReferenceSaveFlight {
             actual_diff: actual_diff.clone(),
             changed_images: Vec::new(),
         };
-        let terminal_ref = objects.put(project, refs::Role::TerminalResult, &terminal, &mut b)?;
+        let terminal_ref = objects.put(project, refs::Role::TerminalResult, &terminal, b)?;
         let result_ledger = refs::admit_result_details(
             &live.runtime.result_ledger,
             project,
             &[terminal.request.clone(), actual_diff, terminal_ref.clone()],
-            &mut b,
+            b,
         )?;
         let results = live.runtime.results.put(
             binding.request.command_id.to_string(),
             terminal_ref.clone(),
-            &mut b,
+            b,
         )?;
         let root = refs::StateRoot {
             expired_result_snapshots_through: sequence,
-            author: live.runtime.author.project(project, &mut objects, &mut b)?,
-            saved: saved.project(project, &mut objects, &mut b)?,
-            images: images.project(project, &mut objects, &mut b)?,
-            results: results.project(project, &mut objects, &mut b)?,
+            author: live.runtime.author.project(project, &mut objects, b)?,
+            saved: saved.project(project, &mut objects, b)?,
+            images: images.project(project, &mut objects, b)?,
+            results: results.project(project, &mut objects, b)?,
             history: history_ref,
             catalog: catalog.clone(),
             settings: settings.clone(),
             cursor: live.cursor,
             saved_through: binding.expected,
         };
-        let state = objects.put(project, refs::Role::StateRoot, &root, &mut b)?;
+        let state = objects.put(project, refs::Role::StateRoot, &root, b)?;
         let save = refs::SaveCompletion {
             original,
-            frozen_state: binding.source.clone(),
+            frozen_state: binding.source.state.clone(),
             frozen_binding: binding.frozen_digest,
             frozen_cursor: binding.expected,
             frozen_sequence: capture.live.runtime.sequence,
-            frozen_previous: capture
-                .live
+            frozen_previous: binding.source.previous_frame,
+            through_state: live
                 .runtime
-                .tip
-                .as_ref()
-                .map(|r| r.digest)
-                .or(capture.live.runtime.head.head.root_view.covered_frame_id),
-            through_state: live.runtime.state.clone(),
+                .state
+                .clone()
+                .ok_or_else(|| refs::invalid("Save M projection missing"))?,
             history: binding.policy.into(),
             selected: selected.clone(),
             records: records.clone(),
@@ -1073,12 +1329,23 @@ impl ReferenceSaveFlight {
                 .as_ref()
                 .and_then(|c| c.reference_entry())
                 .map(|e| e.reference.clone()),
-            tail: tail.iter().map(|t| t.frame.clone()).collect(),
+            tail: tail
+                .iter()
+                .map(|t| {
+                    t.frame
+                        .clone()
+                        .ok_or_else(|| refs::invalid("Save tail frame missing"))
+                })
+                .collect::<Result<_, _>>()?,
             published_commit: published_ref.clone(),
         };
         let frame = refs::WalFrame {
             save: Some(save),
-            source: live.runtime.state.clone(),
+            source: live
+                .runtime
+                .state
+                .clone()
+                .ok_or_else(|| refs::invalid("Save M projection missing"))?,
             entry: checkpoint_change
                 .as_ref()
                 .and_then(|c| c.reference_entry())
@@ -1091,12 +1358,12 @@ impl ReferenceSaveFlight {
                 .collect(),
             epoch: live.cursor.session,
             sequence,
-            previous: live.runtime.tip.as_ref().map(|r| r.digest).or(live
+            previous: live
                 .runtime
-                .head
-                .head
-                .root_view
-                .covered_frame_id),
+                .projection_source
+                .as_ref()
+                .ok_or_else(|| refs::invalid("Save M projection missing"))?
+                .previous_frame,
             command_id: binding.request.command_id,
             binding: binding.digest,
             kind: refs::WalKind::Save,
@@ -1105,7 +1372,7 @@ impl ReferenceSaveFlight {
             state: state.clone(),
             terminal: terminal_ref,
         };
-        let frame = objects.put(project, refs::Role::WalFrame, &frame, &mut b)?;
+        let frame = objects.put(project, refs::Role::WalFrame, &frame, b)?;
         let checkpoint = objects.put(
             project,
             refs::Role::Checkpoint,
@@ -1118,7 +1385,7 @@ impl ReferenceSaveFlight {
                 covered_sequence: sequence,
                 covered_frame_id: Some(frame.digest),
             },
-            &mut b,
+            b,
         )?;
         let mut head = live.runtime.head.head.clone();
         head.root_view.published_commit = published_ref;
@@ -1138,7 +1405,7 @@ impl ReferenceSaveFlight {
             binding.request.command_id,
             vec![state.clone()],
             objects,
-            &mut b,
+            b,
         )?);
         let candidate = Arc::new(SaveCandidate {
             images,
@@ -1179,13 +1446,26 @@ impl Drop for FrozenReferenceSave {
                 }
                 match data.phase {
                     ReferenceSavePhase::Preparing | ReferenceSavePhase::Sealed => {
-                        data.phase = ReferenceSavePhase::Complete;
                         if lane
                             .save
                             .as_ref()
                             .is_some_and(|f| Arc::ptr_eq(f, &self.flight))
                         {
-                            lane.save = None;
+                            let data = &mut *data;
+                            if lane
+                                .return_save_projection(
+                                    &self.flight.capture.binding.live_source,
+                                    &self.flight.capture.binding.source,
+                                    &mut data.projection_task,
+                                    &mut data.budgets,
+                                )
+                                .is_ok()
+                            {
+                                data.phase = ReferenceSavePhase::Complete;
+                                lane.save = None;
+                            }
+                            // A failed return keeps the original slots and lane.
+                            // The same CID may resume after this publisher drops.
                         }
                     }
                     ReferenceSavePhase::Writing => {
@@ -1219,6 +1499,22 @@ impl FrozenReferenceSave {
                         lane: self.lane.clone(),
                     };
                 }
+                // Once publication began, every unresolved error keeps the
+                // original plan and budget available for reconciliation.
+                if data.phase == ReferenceSavePhase::Writing
+                    && error.code != ProjectErrorCode::RecoveryRequired
+                {
+                    error = ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        format!("original Save publication remains unresolved: {error}"),
+                    );
+                }
+                // Preserve the pre-I/O fact before the wrapper records a terminal
+                // failure; KnownFailed alone must never authorize demotion.
+                data.prepublication_failure = matches!(
+                    data.phase,
+                    ReferenceSavePhase::Preparing | ReferenceSavePhase::Sealed
+                );
                 data.phase = if error.code == ProjectErrorCode::RecoveryRequired {
                     ReferenceSavePhase::Unknown
                 } else {
@@ -1232,6 +1528,108 @@ impl FrozenReferenceSave {
             flight: self.flight.clone(),
             lane: self.lane.clone(),
         }
+    }
+    async fn project_sealed_tail<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        live: &mut LiveSnapshot,
+        tail: &mut [AcceptedSaveTail],
+        budget: &mut SaveBudgetLease<'_>,
+    ) -> Result<(), ProjectCommandError> {
+        if tail
+            .iter()
+            .any(|accepted| accepted.reservation.projected().is_none())
+        {
+            let task = refs::FrozenPrefixProjection::with_budget(
+                live.runtime.live_source.clone(),
+                live.runtime.pending.clone(),
+                self.flight.capture.binding.source.clone(),
+                live.runtime.control.clone(),
+                &mut budget.value,
+            )?;
+            self.flight
+                .data
+                .lock()
+                .map_err(|_| refs::invalid("Save flight poisoned"))?
+                .projection_task = Some(task.clone());
+            let completion = task.drive().await?;
+            refs::require(
+                completion.source() == live.runtime.live_source,
+                "sealed Save M projection source",
+            )?;
+            budget.value = Some(completion.take_save_budget()?);
+            self.flight
+                .data
+                .lock()
+                .map_err(|_| refs::invalid("Save flight poisoned"))?
+                .projection_task = None;
+        }
+        let mut before = self.flight.capture.binding.source.state.clone();
+        let mut previous = self.flight.capture.binding.source.previous_frame;
+        for accepted in tail.iter_mut() {
+            // Deferred tickets already own and charge their facts/root graph.
+            // Exact fallback tickets retain only encoded objects, so the tail
+            // keeps fixed identity fields instead of another facts/root owner.
+            if let Some(facts) = accepted.reservation.facts() {
+                refs::require(
+                    facts.live_before == accepted.live_before
+                        && facts.live_after == accepted.live_after
+                        && facts.sequence == accepted.sequence
+                        && facts.from == accepted.from
+                        && facts.to == accepted.to
+                        && facts.command_id == accepted.command_id
+                        && facts.binding == accepted.binding
+                        && facts.terminal == accepted.terminal
+                        && facts.entry == accepted.entry_ref,
+                    "sealed Save tail facts identity",
+                )?;
+            }
+            let event = accepted
+                .reservation
+                .projected()
+                .ok_or_else(|| refs::invalid("sealed Save tail projection pending"))?;
+            let frame: refs::WalFrame = refs::read_mixed(
+                storage,
+                &event.objects,
+                &event.frame,
+                live.runtime.project,
+                refs::Role::WalFrame,
+                &mut budget.budgets().parent,
+            )
+            .await?;
+            refs::require(
+                frame.source == before
+                    && frame.previous == previous
+                    && frame.state == event.state
+                    && frame.epoch == live.cursor.session
+                    && frame.terminal == accepted.terminal
+                    && frame.save.is_none()
+                    && frame.sequence == accepted.sequence
+                    && frame.from == accepted.from
+                    && frame.to == accepted.to
+                    && frame.command_id == accepted.command_id
+                    && frame.binding == accepted.binding
+                    && frame.entry == accepted.entry_ref,
+                "sealed Save tail actual frame chain",
+            )?;
+            accepted.before = Some(frame.source);
+            accepted.after = Some(frame.state);
+            accepted.frame = Some(event.frame.clone());
+            before = event.state.clone();
+            previous = Some(event.frame.digest);
+        }
+        if let Some(last) = tail.last() {
+            let event = last
+                .reservation
+                .projected()
+                .ok_or_else(|| refs::invalid("sealed Save endpoint missing"))?;
+            live.runtime.state = Some(event.state.clone());
+            live.runtime.projection_source = Some(refs::ProjectionSource {
+                state: event.state.clone(),
+                previous_frame: Some(event.frame.digest),
+            });
+        }
+        Ok(())
     }
     async fn publish_checked<S: AsyncStorage>(
         &self,
@@ -1265,14 +1663,40 @@ impl FrozenReferenceSave {
             }
             data.plan.clone()
         };
+        let retained_task = self
+            .flight
+            .data
+            .lock()
+            .map_err(|_| refs::invalid("Save flight poisoned"))?
+            .projection_task
+            .clone();
+        if let Some(task) = retained_task {
+            let completion = task.drive().await?;
+            let budgets = completion.take_save_budget()?;
+            let mut data = self
+                .flight
+                .data
+                .lock()
+                .map_err(|_| refs::invalid("Save flight poisoned"))?;
+            refs::require(
+                data.budgets.is_none(),
+                "retained Save projection budget duplicated",
+            )?;
+            data.budgets = Some(budgets);
+            data.projection_task = None;
+        }
+        let mut budget = SaveBudgetLease::take(&self.flight)?;
         let plan = if let Some(plan) = existing {
             plan
         } else {
             // No lane/data mutex is held across reads or materialization.
             // The unique publisher owns the worker, while accepted commands
             // keep advancing data.live/tail under the original source proof.
-            let prepared = self.flight.prepare_selected(storage).await?;
-            let (live, tail) = {
+            let prepared = self
+                .flight
+                .prepare_selected(storage, &mut budget.budgets().parent)
+                .await?;
+            let (mut live, mut tail) = {
                 let lane = self
                     .lane
                     .lock()
@@ -1296,7 +1720,12 @@ impl FrozenReferenceSave {
                 data.phase = ReferenceSavePhase::Sealed;
                 (data.live.clone(), data.tail.clone())
             };
-            let (plan, candidate) = self.flight.build(storage, live, &tail, prepared).await?;
+            self.project_sealed_tail(storage, &mut live, &mut tail, &mut budget)
+                .await?;
+            let (plan, candidate) = self
+                .flight
+                .build(storage, live, &tail, prepared, &mut budget.budgets().parent)
+                .await?;
             let mut data = self
                 .flight
                 .data
@@ -1314,10 +1743,18 @@ impl FrozenReferenceSave {
                 .phase = ReferenceSavePhase::Writing;
         }
         let fence = &self.flight.capture.live.runtime.fence;
-        let mut budget = refs::Budget::cold();
-        let confirmed = match plan.reconcile(storage, fence, &mut budget).await? {
+        let budgets = budget.budgets();
+        plan.fund_reconcile(&mut budgets.parent, &mut budgets.publication)?;
+        let confirmed = match plan
+            .reconcile(storage, fence, &mut budgets.publication)
+            .await?
+        {
             Some(head) => head,
-            None => plan.persist(storage, fence, &mut budget).await?,
+            None => {
+                plan.fund_persist(&mut budgets.parent, &mut budgets.publication)?;
+                plan.persist(storage, fence, &mut budgets.publication)
+                    .await?
+            }
         };
         let mut data = self
             .flight
@@ -1334,6 +1771,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         binding: Arc<SaveBinding>,
     ) -> Result<FrozenReferenceSave, ProjectCommandError> {
+        self.reference_save_preflight(&binding.request, binding.expected)?;
+        for requirement in &binding.requirements {
+            self.authorize_requirement(&binding.request.principal, requirement)?;
+        }
         let reference = self
             .reference
             .as_ref()
@@ -1348,9 +1789,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "Save Busy: the original frozen publisher owns this lane; query/reconcile its original outcome",
             ));
         }
-        refs::require(!guard.occupied(), "another publication owns the lane")?;
+
         refs::require(
-            reference.state_root == binding.source
+            reference.live_source() == binding.live_source
+                && reference.projection_source().as_ref() == Some(&binding.source)
                 && self.state_epoch == binding.epoch
                 && self.review_allocation_epoch == binding.allocation
                 && self.entrypoint_policy_generation == binding.policy_generation
@@ -1385,6 +1827,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             physical,
             live: live.clone(),
         });
+        // Claim a ready project-only carrier under the original lane lock.
+        // An actual recovery publisher remains Busy and cannot be promoted.
+        let budgets = match guard.take_projection_budget_for_save(&capture.binding.live_source)? {
+            Some(budgets) => budgets,
+            None => refs::ProjectionBudgets::new_save(&reference.control_reservation)?,
+        };
         let publisher = Arc::new(());
         let flight = Arc::new(ReferenceSaveFlight {
             capture,
@@ -1396,6 +1844,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 plan: None,
                 candidate: None,
                 outcome: None,
+                budgets: Some(budgets),
+                projection_task: None,
+                prepublication_failure: false,
             }),
         });
         guard.save = Some(flight.clone());
@@ -1449,7 +1900,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             .as_ref()
                             .is_some_and(|f| Arc::ptr_eq(f, &completed.flight))
                         {
-                            lane.save = None;
+                            if let Ok(mut data) = completed.flight.data.lock() {
+                                let data = &mut *data;
+                                if data.prepublication_failure
+                                    && lane
+                                        .return_save_projection(
+                                            &binding.live_source,
+                                            &binding.source,
+                                            &mut data.projection_task,
+                                            &mut data.budgets,
+                                        )
+                                        .is_ok()
+                                {
+                                    lane.save = None;
+                                } else if data.prepublication_failure {
+                                    data.phase = ReferenceSavePhase::Preparing;
+                                }
+                            }
                         }
                     }
                 } else {
@@ -1481,7 +1948,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     && self.state_epoch == candidate.live.epoch
                     && self.entrypoint_policy_generation == candidate.live.policy
                     && self.review_allocation_epoch == candidate.live.allocation
-                    && runtime.state_root == candidate.live.runtime.state
+                    && runtime.live_source() == candidate.live.runtime.live_source
+                    && runtime.projection_source() == candidate.live.runtime.projection_source
                     && self.history.shares_root_with(&candidate.live.history)
                     && runtime.head.bytes.as_ref() == candidate.live.runtime.head.bytes.as_ref(),
                 "Save completion exact sealed current source changed",
@@ -1629,6 +2097,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .as_ref()
                 .is_some_and(|f| Arc::ptr_eq(f, &completed.flight))
             {
+                // Only the confirmed, installed Save retires its covered
+                // registry prefix; later carriers keep their original owner.
+                lane.retire_projection_carriers(candidate.sequence);
                 lane.save = None;
             }
         }
@@ -1702,7 +2173,13 @@ impl ReferenceSaveFlight {
             .as_ref()
             .ok_or_else(|| refs::invalid("Save tail reference authority missing"))?;
         refs::require(
-            data.live.runtime.state == runtime.state_root
+            data.live.runtime.live_source == runtime.live_source()
+                && data
+                    .live
+                    .runtime
+                    .projection_source
+                    .as_ref()
+                    .is_none_or(|source| runtime.projection_source().as_ref() == Some(source))
                 && data.live.cursor == session.edit_cursor()
                 && data.live.history.shares_root_with(&session.history),
             "accepted Save tail current source is discontinuous",
@@ -1710,6 +2187,21 @@ impl ReferenceSaveFlight {
         data.tail
             .try_reserve(1)
             .map_err(|_| refs::budget("accepted Save tail allocation"))?;
+        let reservation = event
+            .reservation
+            .clone()
+            .ok_or_else(|| refs::invalid("Save tail reservation missing"))?;
+        refs::require(
+            event.facts.live_before == runtime.live_source()
+                && event.facts.live_after == runtime.live_source().next_event(event.sequence)?,
+            "Save tail accepted facts source",
+        )?;
+        let pending = runtime.pending_reservations.append(reservation.clone())?;
+        let projected = reservation.projected();
+        let projection_source = projected.as_ref().map(|event| refs::ProjectionSource {
+            state: event.state.clone(),
+            previous_frame: Some(event.frame.digest),
+        });
         let metadata = RuntimeCapture {
             project: runtime.project,
             head: runtime.head.clone(),
@@ -1730,9 +2222,11 @@ impl ReferenceSaveFlight {
             catalog: runtime.catalog.clone(),
             settings: runtime.settings.clone(),
             sequence: event.sequence,
-            tip: Some(event.frame.clone()),
-            state: event.state_root.clone(),
-            objects: refs::ObjectBatch::default(),
+            state: projected.as_ref().map(|event| event.state.clone()),
+            live_source: event.facts.live_after.clone(),
+            projection_source,
+            pending,
+            control: runtime.control_reservation.clone(),
             projection: runtime.source_history.clone(),
             expired: runtime.expired_result_snapshots_through,
         };
@@ -1756,9 +2250,16 @@ impl ReferenceSaveFlight {
         let tail = AcceptedSaveTail {
             kind,
             entry,
-            before: runtime.state_root.clone(),
-            after: event.state_root.clone(),
-            frame: event.frame.clone(),
+            before: None,
+            after: projected.as_ref().map(|event| event.state.clone()),
+            live_before: runtime.live_source(),
+            live_after: next.runtime.live_source.clone(),
+            frame: projected.as_ref().map(|event| event.frame.clone()),
+            reservation,
+            command_id: event.facts.command_id,
+            binding: event.facts.binding,
+            terminal: event.facts.terminal.clone(),
+            entry_ref: event.facts.entry.clone(),
             sequence: event.sequence,
             from: result.from,
             to: result.to,
@@ -1767,7 +2268,6 @@ impl ReferenceSaveFlight {
         };
         // All allocations/proofs happen before the actual author acceptance.
         // The caller holds the SINGLE lane plus this flight guard until commit.
-        data.live.runtime.objects.merge(event.objects.clone());
         Ok(SaveAcceptance {
             data,
             after: next,
@@ -1777,7 +2277,6 @@ impl ReferenceSaveFlight {
 }
 impl SaveAcceptance<'_> {
     pub(super) fn commit(mut self) {
-        self.after.runtime.objects = std::mem::take(&mut self.data.live.runtime.objects);
         self.data.live = self.after;
         self.data.tail.push(self.tail);
     }
@@ -1810,17 +2309,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .data
                 .lock()
                 .map_err(|_| refs::invalid("original Save flight poisoned"))?;
+            let prepublication = matches!(
+                data.phase,
+                ReferenceSavePhase::Preparing | ReferenceSavePhase::Sealed
+            );
             refs::require(
                 matches!(
                     data.phase,
                     ReferenceSavePhase::Unknown | ReferenceSavePhase::Confirmed
-                ),
+                ) || prepublication,
                 "original Save is not awaiting reconciliation/installation",
             )?;
             refs::require(
                 data.publisher.upgrade().is_none(),
                 "original publisher is still active",
             )?;
+            if prepublication {
+                data.phase = ReferenceSavePhase::Preparing;
+            }
             let publisher = Arc::new(());
             data.publisher = Arc::downgrade(&publisher);
             publisher

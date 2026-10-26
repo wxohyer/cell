@@ -54,6 +54,100 @@ coverage-only恢复checkpoint保留已验证StateRoot/表示/历史/结果及最
 覆盖WAL前缀；不顺带全文materialize/reanchor、Image裁剪或结果退休。无新作者编辑时的
 维护可以消费原checkpoint工作。它不同于手动Save的可撤销历史checkpoint。
 
+## R1b-1：接受来源与投影来源
+
+后续持久投影延后先拆开两种进程内凭证。`LiveSource` 绑定原 publication lane 的弱身份、
+Project、WAL epoch 与原 event ordinal，不创建新的作者版本或延长 writer 生命周期。
+普通 ACK 不改变这个接受来源；ResultOnly/no-op 也推进原 ordinal，不能仅因作者 cursor
+相同就放行旧 prepared。`ProjectionSource` 保留确切 StateRoot 和有效 previous-frame
+摘要，表达已经编码的计划依赖，不声称这些对象已耐久。
+
+准备/维护/Save 同时复核两个来源，原权限、history、allocation、cursor 与 CID 检查继续
+有效。LiveSource 相等不替代已编码 WalFrame source/previous、Save witness/proof 或结果
+读取所要求的确切 CAS 关系。当前 coverage-only checkpoint 保持 exact StateRoot 与有效
+前驱映射；未来重表示若改变它们，必须重投影原固定事实或拒绝旧计划，不能只删除检查。
+
+ReadAuthority 额外绑定原 live 身份，保留原 head/state/revision/权限路径。Save N 与接受
+的 tail M 保留原来源连续性，同时仍核确切 before/after/frame 链。类型仅在进程内使用，
+不新增 wire、公开 ABI、第二 Session 或预算池。新增 Weak/坐标是有界捕获元数据，Save tail
+仍受原256事件约束；原64MiB pending模型不代表已计量全部SaveFlight驻留。不声称本片
+已移动派生索引计算或取得时延收益。
+实现与实际验证状态见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
+## R1b-2A1：Index 投影与强 root 上界
+
+未编码事实未来必须在接受前承诺可兑现费用。首片只在原Index不可变节点维护保守摘要，
+记录可能新增的IndexNode对象数、完整envelope编码字节和project walk访问数。插入、删除、
+旋转及冷加载的节点构造共同维护，查询本身不编码、不hash或遍历整树；原wire保持不变。
+
+root直接驻留模型覆盖整棵可达树、Arc布局与真实String/Vec容量，按每个票据可重复收费；
+stored根仍被强持有，不能因磁盘确认变成零。这里是类型/容量政策模型，不是allocator
+usable-size或RSS。stored只减少后续编码，保守祖先摘要在后续ACK后允许多计。
+
+该片不改变当前即时投影/接受时机，也没有把此摘要直接加入准入。StateRoot/WalFrame
+闭合shape、codec多遍成本、结果/历史及整个Session驻留另有边界；后续完整兑现后才能
+启用原worker延后投影，不能用Index一项上界宣称整事件预算已证明。
+
+## R1b-2A2：普通事件投影承诺与原作业划拨
+
+普通`save=None`事件使用借用facts、四个不可变Index及明确Wal形状计算承诺。计数器
+只表示封闭JSON形状，不Serialize、hash或发布占位对象。typed refs逐角色/长度计逻辑字节，
+不因共享owning buffer免除引用费用；含新StateRoot/WalFrame后仍受513 refs与原64MiB限制。
+SaveCompletion不属于该输入，不能把固定形状证明推广到保存完成或任意Serializer。
+
+Index沿A1上界，当前封闭DTO逐项满足native字符串、native item及lexical item不超过JSON
+字节，故真实put收费`S+N+4B+T`可由`7B`覆盖。StateRoot/普通WalFrame另逐字段计算bytes、
+两种items、depth和单字符串上界；最大帧不能只用bytes代替100000 items门。codec stage、
+原quota slice与facts metadata merge分别计费，测量本身在扫描前使用原预算收费。
+
+驻留承诺按原类型/容量政策覆盖facts和四个强root、future output maps/Vec/Weak/refs slice、
+累积Arc payload、当前Vec→Arc重叠、IndexNode临时clone及固定ID formatter scratch。
+它不包含外部history/cache/已有QuotaSet根的全部生命周期驻留，不是整个Session、allocator
+usable-size或实际RSS/峰值测量。B接入具体carrier时仍需计其持有和原根交接，不能由本片越过。
+
+publication费用公式由原ControlReservation单份提供。投影与发布额度先checked合并，再
+从同一个原job一次take_allowance，随后内部切分；不足/溢出不部分扣原预算，消费或丢弃
+子额度不复活父额度。未知发布仍遵守原plan/job，不创建fresh Cold或退款重试路径。
+该合成器尚未接入接受队列；B必须连同固定事实、前缀映射、Save N与tail M一起启用。
+
+## R1b-B：事实接受与派生投影
+
+实施候选将四个Index的project、StateRoot及WalFrame编码从普通接受前移到原作业。
+原请求/权限、领域准备、EntryArc、完整Diff、history投影/ledger与结果fact仍在接受前完成。
+`AcceptedEventFacts`只持原CID/binding、live前后ordinal、四个不可变Index、固定State字段
+及已编码fact，不强持前一事件；其成功OnceLock仅存该事实的派生输出，不是新的作者状态。
+
+`projection_source()`只在当前live的真实映射Ready时返回坐标，未就绪明确None，不借旧N
+冒当前M。普通Deferred候选不依赖尚未生成的CAS坐标，保live/history/epoch/allocation/
+policy/权限检查；Exact预备完成后继续守真实before CAS。未接受候选的输出仅归其facts
+Arc，不能按相同ordinal提前占全局位置或覆盖另一个已接受命令。
+
+原lane区分readonly Planning/Ready和实际publisher claim。Ready只代表CPU编码完成，不
+改变HEAD、RecoverySynced或作者；原FrozenFlush仍需自己的真实persist/ACK。逐节点stepper
+及State/Frame步骤保同预算，先fallible work后提交推进位置；More前归还材料/余额，再经
+原Host让出。Native有一次可观察Pending，Web仍宏任务；不由async签名推导CPU已离开UI线程。
+
+保存准备通过共享begin/resume step取得原N真实坐标，Host在await前释放Native Mutex或
+归还Web owned Resource，await后重验外改与原ticket，不刷新expected。真no-op保存仅冻结
+live，不造Root或占publisher；settled/Unknown仍先消费原事实/flight。Save启动后保留原
+EntryArc与tail facts，seal M后在同原预算解析真实帧，核完整CID/entry/terminal/source/
+previous/state/epoch/ordinal/cursor链，再走原witness、SaveCompletion和原发布。
+
+无持久写的Save取消/失败将partial task与原余额move归还Session carrier，成功后才清lane；
+已经Writing/Unknown不可demote或new Cold。Save真实确认安装后退休已确认carrier，晚到
+Applied仍按原SavedReceipt消费。registry容量显式覆盖base1+最多256目标与retain后512容量。
+
+队列仍256事件、logical和retained+metadata原64MiB；Deferred计四强root和未来输出，Exact
+已编码队列不再额外保留四root。完整prefix的publication逻辑费用包括Ready但未耐久行，
+codec只计missing；ordinary另计quota，coverage/SaveTail不机械重建quota，且同原job只锁
+一份publication floor。空CP无任何数据时跳过空publication clone，不凭空向零codec额收费；
+CP/Plan/HEAD仍走原control escrow，不增预算。
+
+**有限边界。** history projection/ledger仍在Hot。旧pre-Review visit耗尽时尚未构造候选，
+`Maintenance { prepared: None }`仍可能重做该阶段的domain准备；本片只保证已形成facts/
+原候选的投影、维护和Exact续接不重做语义/IDs，不宣称整个热路径已完全分层。实际验收和
+已通过/未运行项以[阶段记录](../../docs/development/large-document-p2-p3-progress.md)为准。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

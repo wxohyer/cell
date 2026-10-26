@@ -21,55 +21,311 @@ pub(super) struct Node {
     logical_bytes: u128,
     height: u32,
     stored: OnceLock<ObjectRef>,
+    projection: IndexProjectionBounds,
+    retained_bytes: u64,
 }
 enum Body {
     Leaf(Vec<(String, ObjectRef)>),
     Branch(Arc<Node>, Arc<Node>),
 }
-fn leaf(entries: Vec<(String, ObjectRef)>) -> Arc<Node> {
-    debug_assert!(!entries.is_empty() && entries.len() <= LEAF);
-    Arc::new(Node {
-        min: entries[0].0.clone(),
-        max: entries[entries.len() - 1].0.clone(),
-        count: entries.len() as u64,
-        logical_bytes: entries.iter().map(|(_, value)| value.length as u128).sum(),
-        height: 1,
-        body: Body::Leaf(entries),
-        stored: OnceLock::new(),
+/// 仅 Index::project 的对象引用数、编码字节与节点访问上界。
+/// 不含 StateRoot/WalFrame、codec 多遍 work、临时 clone 或 publication 费用。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct IndexProjectionBounds {
+    pub(crate) object_refs: u64,
+    pub(crate) encoded_bytes: u64,
+    pub(crate) node_visits: u64,
+}
+fn bound_add(a: u64, b: u64) -> Result<u64> {
+    a.checked_add(b)
+        .ok_or_else(|| budget("index bound addition overflow"))
+}
+fn bound_mul(a: u64, b: u64) -> Result<u64> {
+    a.checked_mul(b)
+        .ok_or_else(|| budget("index bound multiplication overflow"))
+}
+fn bound_usize(value: usize) -> Result<u64> {
+    u64::try_from(value).map_err(|_| budget("index bound usize overflow"))
+}
+fn bound_sum(values: impl IntoIterator<Item = u64>) -> Result<u64> {
+    values.into_iter().try_fold(0, bound_add)
+}
+
+// 闭合 JSON 长度计数，不分配编码 buffer，不构造或 hash 占位 ObjectRef。
+// ProjectId 使用 typed.rs 的 PREFIX:hyphenated-UUID；BlobId 使用 blob:64hex。
+// 两者当前都是 ASCII。数字按完整 u32/u64 宽度，覆盖 put 尚未校验的 ref。
+const PROJECT_JSON_BYTES: u64 = 2 + "project:".len() as u64 + 36;
+const BLOB_JSON_BYTES: u64 = 2 + "blob:".len() as u64 + 64;
+const U32_JSON_BYTES: u64 = 10;
+const U64_JSON_BYTES: u64 = 20;
+fn role_json_bytes(role: Role) -> u64 {
+    let name = match role {
+        Role::RawBody => "raw_body",
+        Role::Catalog => "catalog",
+        Role::Settings => "settings",
+        Role::PublishedCommit => "published_commit",
+        Role::Image => "image",
+        Role::IndexNode => "index_node",
+        Role::AuthorOwner => "author_owner",
+        Role::SavedOwner => "saved_owner",
+        Role::HistoryEntry => "history_entry",
+        Role::Effect => "effect",
+        Role::Delta => "delta",
+        Role::Diff => "diff",
+        Role::Request => "request",
+        Role::HistoryNode => "history_node",
+        Role::HistoryRoot => "history_root",
+        Role::TerminalResult => "terminal_result",
+        Role::StateRoot => "state_root",
+        Role::WalFrame => "wal_frame",
+        Role::Checkpoint => "checkpoint",
+        Role::PublicationPlan => "publication_plan",
+    };
+    name.len() as u64 + 2
+}
+fn json_string_bytes(value: &str) -> Result<u64> {
+    value.as_bytes().iter().try_fold(2, |sum, byte| {
+        // serde_json 的默认 UTF-8 writer：引号/反斜线与短控制转义占2字节，
+        // 其余 ASCII 控制字符为 \u00xx；非 ASCII 原字节保留。
+        let bytes = match *byte {
+            b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+            0..=0x1f => 6,
+            _ => 1,
+        };
+        bound_add(sum, bytes)
     })
 }
-fn branch(a: Arc<Node>, b: Arc<Node>) -> Arc<Node> {
-    Arc::new(Node {
-        min: a.min.clone(),
-        max: b.max.clone(),
-        count: a.count + b.count,
-        logical_bytes: a.logical_bytes + b.logical_bytes,
-        height: 1 + a.height.max(b.height),
-        body: Body::Branch(a, b),
-        stored: OnceLock::new(),
-    })
+fn ref_json_upper(role: Role) -> Result<u64> {
+    bound_sum([
+        r#"{"role":"#.len() as u64,
+        role_json_bytes(role),
+        r#","version":"#.len() as u64,
+        U32_JSON_BYTES,
+        r#","project":"#.len() as u64,
+        PROJECT_JSON_BYTES,
+        r#","digest":"#.len() as u64,
+        BLOB_JSON_BYTES,
+        r#","length":"#.len() as u64,
+        U64_JSON_BYTES,
+        1,
+    ])
 }
-fn balanced(a: Arc<Node>, b: Arc<Node>) -> Arc<Node> {
-    if a.height > b.height + 1 {
-        if let Body::Branch(x, y) = &a.body {
-            if x.height >= y.height {
-                return branch(x.clone(), branch(y.clone(), b));
+fn actual_ref_json_upper(value: &ObjectRef) -> Result<u64> {
+    // 新增字段时必须同步审查计数公式；角色和数值均无需在此改变合法性规则。
+    let ObjectRef {
+        role,
+        version: _,
+        project: _,
+        digest: _,
+        length: _,
+    } = value;
+    ref_json_upper(*role)
+}
+fn envelope_json_upper(payload: u64) -> Result<u64> {
+    bound_sum([
+        r#"{"role":"#.len() as u64,
+        role_json_bytes(Role::IndexNode),
+        r#","version":"#.len() as u64,
+        U32_JSON_BYTES,
+        r#","project":"#.len() as u64,
+        PROJECT_JSON_BYTES,
+        r#","payload":"#.len() as u64,
+        payload,
+        1,
+    ])
+}
+fn own_projection_bytes(node: &Node) -> Result<u64> {
+    let payload = match &node.body {
+        Body::Leaf(entries) => {
+            let mut bytes = r#"{"kind":"leaf","entries":["#.len() as u64;
+            for (at, (key, value)) in entries.iter().enumerate() {
+                bytes = bound_sum([
+                    bytes,
+                    u64::from(at > 0),
+                    3, // [key,reference] 的两个括号和逗号。
+                    json_string_bytes(key)?,
+                    actual_ref_json_upper(value)?,
+                ])?;
             }
-            if let Body::Branch(y1, y2) = &y.body {
-                return branch(branch(x.clone(), y1.clone()), branch(y2.clone(), b));
+            bound_add(bytes, "]}".len() as u64)?
+        }
+        Body::Branch(_, right) => bound_sum([
+            r#"{"kind":"branch","left":"#.len() as u64,
+            ref_json_upper(Role::IndexNode)?,
+            r#","right":"#.len() as u64,
+            ref_json_upper(Role::IndexNode)?,
+            r#","split_key":"#.len() as u64,
+            json_string_bytes(&right.min)?,
+            r#","min_key":"#.len() as u64,
+            json_string_bytes(&node.min)?,
+            r#","max_key":"#.len() as u64,
+            json_string_bytes(&node.max)?,
+            r#","count":"#.len() as u64,
+            U64_JSON_BYTES,
+            r#","height":"#.len() as u64,
+            U32_JSON_BYTES,
+            1,
+        ])?,
+    };
+    envelope_json_upper(payload)
+}
+
+// 与既有 retained_reservation 相同的保守 allocation policy：4个usize的
+// slack、Arc双atomic控制块及对齐。不是 allocator usable-size、peak 或 RSS。
+// Node inline 已包含 Vec/String/子Arc/OnceLock/摘要字段；下面只加其堆分配。
+const _: () = assert!(!std::mem::needs_drop::<ObjectRef>());
+fn allocation_slack() -> Result<u64> {
+    bound_mul(4, std::mem::size_of::<usize>() as u64)
+}
+fn string_retained_bytes(value: &String) -> Result<u64> {
+    if value.capacity() == 0 {
+        Ok(0)
+    } else {
+        bound_add(bound_usize(value.capacity())?, allocation_slack()?)
+    }
+}
+fn own_retained_bytes(node: &Node) -> Result<u64> {
+    let mut bytes = bound_sum([
+        std::mem::size_of::<Node>() as u64,
+        2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>() as u64,
+        (std::mem::align_of::<Node>() - 1) as u64,
+        allocation_slack()?,
+        string_retained_bytes(&node.min)?,
+        string_retained_bytes(&node.max)?,
+    ])?;
+    match &node.body {
+        Body::Leaf(entries) => {
+            bytes = bound_add(
+                bytes,
+                bound_mul(
+                    bound_usize(entries.capacity())?,
+                    std::mem::size_of::<(String, ObjectRef)>() as u64,
+                )?,
+            )?;
+            if entries.capacity() > 0 {
+                bytes = bound_add(bytes, allocation_slack()?)?;
+            }
+            for (key, _) in entries {
+                bytes = bound_add(bytes, string_retained_bytes(key)?)?;
             }
         }
-    } else if b.height > a.height + 1 {
-        if let Body::Branch(y, z) = &b.body {
-            if z.height >= y.height {
-                return branch(branch(a, y.clone()), z.clone());
+        Body::Branch(left, right) => {
+            bytes = bound_sum([bytes, left.retained_bytes, right.retained_bytes])?;
+        }
+    }
+    Ok(bytes)
+}
+fn finish_node(mut node: Node, b: &mut Budget) -> Result<Arc<Node>> {
+    // 只扫描本节点最多16个key或branch的3个key。计费发生在转义长度扫描前，
+    // 不遍历子树；子树投影和驻留费用直接读不可变摘要。
+    let key_bytes = match &node.body {
+        Body::Leaf(entries) => entries
+            .iter()
+            .try_fold(0, |sum, (key, _)| bound_add(sum, bound_usize(key.len())?))?,
+        Body::Branch(_, right) => bound_sum([
+            bound_usize(node.min.len())?,
+            bound_usize(node.max.len())?,
+            bound_usize(right.min.len())?,
+        ])?,
+    };
+    b.work(bound_add(
+        key_bytes,
+        std::mem::size_of::<IndexProjectionBounds>() as u64,
+    )?)?;
+    let mut projection = IndexProjectionBounds {
+        object_refs: 1,
+        encoded_bytes: own_projection_bytes(&node)?,
+        node_visits: 1,
+    };
+    if let Body::Branch(left, right) = &node.body {
+        for child in [left, right] {
+            let child = child.projection_bounds();
+            projection.object_refs = bound_add(projection.object_refs, child.object_refs)?;
+            projection.encoded_bytes = bound_add(projection.encoded_bytes, child.encoded_bytes)?;
+            projection.node_visits = bound_add(projection.node_visits, child.node_visits)?;
+        }
+    }
+    node.projection = projection;
+    node.retained_bytes = own_retained_bytes(&node)?;
+    // 保证 O(1) 的root查询能加上Index handle，不把checked失败延迟到接受之后。
+    bound_add(node.retained_bytes, std::mem::size_of::<Index>() as u64)?;
+    Ok(Arc::new(node))
+}
+fn leaf(entries: Vec<(String, ObjectRef)>, b: &mut Budget) -> Result<Arc<Node>> {
+    require(
+        !entries.is_empty() && entries.len() <= LEAF,
+        "index leaf size",
+    )?;
+    finish_node(
+        Node {
+            min: entries[0].0.clone(),
+            max: entries[entries.len() - 1].0.clone(),
+            count: entries.len() as u64,
+            logical_bytes: entries.iter().try_fold(0u128, |sum, (_, value)| {
+                sum.checked_add(value.length as u128)
+                    .ok_or_else(|| budget("index logical overflow"))
+            })?,
+            height: 1,
+            body: Body::Leaf(entries),
+            stored: OnceLock::new(),
+            projection: IndexProjectionBounds::default(),
+            retained_bytes: 0,
+        },
+        b,
+    )
+}
+fn branch(a: Arc<Node>, c: Arc<Node>, b: &mut Budget) -> Result<Arc<Node>> {
+    finish_node(
+        Node {
+            min: a.min.clone(),
+            max: c.max.clone(),
+            count: bound_add(a.count, c.count)?,
+            logical_bytes: a
+                .logical_bytes
+                .checked_add(c.logical_bytes)
+                .ok_or_else(|| budget("index logical overflow"))?,
+            height: a
+                .height
+                .max(c.height)
+                .checked_add(1)
+                .ok_or_else(|| budget("index height overflow"))?,
+            body: Body::Branch(a, c),
+            stored: OnceLock::new(),
+            projection: IndexProjectionBounds::default(),
+            retained_bytes: 0,
+        },
+        b,
+    )
+}
+fn balanced(a: Arc<Node>, c: Arc<Node>, b: &mut Budget) -> Result<Arc<Node>> {
+    if a.height > c.height + 1 {
+        if let Body::Branch(x, y) = &a.body {
+            if x.height >= y.height {
+                return branch(x.clone(), branch(y.clone(), c, b)?, b);
             }
             if let Body::Branch(y1, y2) = &y.body {
-                return branch(branch(a, y1.clone()), branch(y2.clone(), z.clone()));
+                return branch(
+                    branch(x.clone(), y1.clone(), b)?,
+                    branch(y2.clone(), c, b)?,
+                    b,
+                );
+            }
+        }
+    } else if c.height > a.height + 1 {
+        if let Body::Branch(y, z) = &c.body {
+            if z.height >= y.height {
+                return branch(branch(a, y.clone(), b)?, z.clone(), b);
+            }
+            if let Body::Branch(y1, y2) = &y.body {
+                return branch(
+                    branch(a, y1.clone(), b)?,
+                    branch(y2.clone(), z.clone(), b)?,
+                    b,
+                );
             }
         }
     }
-    branch(a, b)
+    branch(a, c, b)
 }
 fn insert(node: &Arc<Node>, key: String, value: ObjectRef, b: &mut Budget) -> Result<Arc<Node>> {
     b.visit()?;
@@ -81,17 +337,17 @@ fn insert(node: &Arc<Node>, key: String, value: ObjectRef, b: &mut Budget) -> Re
                 Err(at) => entries.insert(at, (key, value)),
             }
             if entries.len() <= LEAF {
-                leaf(entries)
+                leaf(entries, b)?
             } else {
                 let right = entries.split_off(entries.len() / 2);
-                branch(leaf(entries), leaf(right))
+                branch(leaf(entries, b)?, leaf(right, b)?, b)?
             }
         }
         Body::Branch(left, right) => {
             if key < right.min {
-                balanced(insert(left, key, value, b)?, right.clone())
+                balanced(insert(left, key, value, b)?, right.clone(), b)?
             } else {
-                balanced(left.clone(), insert(right, key, value, b)?)
+                balanced(left.clone(), insert(right, key, value, b)?, b)?
             }
         }
     })
@@ -108,30 +364,74 @@ fn remove(node: &Arc<Node>, key: &str, b: &mut Budget) -> Result<Option<Arc<Node
             if entries.is_empty() {
                 None
             } else {
-                Some(leaf(entries))
+                Some(leaf(entries, b)?)
             }
         }
         Body::Branch(a, c) => {
             if key < c.min.as_str() {
                 match remove(a, key, b)? {
                     None => Some(c.clone()),
-                    Some(x) => Some(balanced(x, c.clone())),
+                    Some(x) => Some(balanced(x, c.clone(), b)?),
                 }
             } else {
                 match remove(c, key, b)? {
                     None => Some(a.clone()),
-                    Some(x) => Some(balanced(a.clone(), x)),
+                    Some(x) => Some(balanced(a.clone(), x, b)?),
                 }
             }
         }
     })
 }
 impl Node {
+    fn projection_bounds(&self) -> IndexProjectionBounds {
+        if self.stored.get().is_some() {
+            // walk在缓存命中前仍调用visit。持久确认不减少root强持有量。
+            IndexProjectionBounds {
+                node_visits: 1,
+                ..Default::default()
+            }
+        } else {
+            // 子树稍后确认时，本摘要只会多计；无需反向修改共享祖先。
+            self.projection
+        }
+    }
     pub(super) fn confirm(&self, reference: ObjectRef) {
         let _ = self.stored.set(reference);
     }
 }
 impl Index {
+    /// 原索引的逐节点投影。只持不可变根；每次step最多编码一个闭合IndexNode。
+    pub(crate) fn projection_stepper(&self, b: &mut Budget) -> Result<IndexProjectionStepper> {
+        let retained = IndexProjectionStepper::retained_upper()?;
+        b.stage(retained)?;
+        b.work(retained)?;
+        let mut stack = Vec::with_capacity(65);
+        if let Some(root) = &self.0 {
+            stack.push(IndexProjectionVisit::Enter(root.clone()));
+        }
+        Ok(IndexProjectionStepper {
+            stack,
+            values: Vec::with_capacity(33),
+            count: self.len(),
+            completed: None,
+        })
+    }
+    pub(crate) fn projection_bounds(&self) -> IndexProjectionBounds {
+        self.0
+            .as_ref()
+            .map_or_else(IndexProjectionBounds::default, |node| {
+                node.projection_bounds()
+            })
+    }
+    /// 包含当前handle和全部reachable节点；跨票据共享可保守重复计费。
+    /// 只计已持有结构，不含project临时clone/编码输出或进程RSS。
+    pub(crate) fn retained_root_bytes(&self) -> u64 {
+        self.0
+            .as_ref()
+            .map_or(0, |node| node.retained_bytes)
+            .checked_add(std::mem::size_of::<Self>() as u64)
+            .expect("root handle overflow checked during node construction")
+    }
     pub(crate) fn logical_bytes(&self) -> u128 {
         self.0.as_ref().map_or(0, |node| node.logical_bytes)
     }
@@ -158,7 +458,7 @@ impl Index {
         require(!key.is_empty() && key.len() <= 256, "index key")?;
         let next = match &self.0 {
             Some(n) => insert(n, key, value, b)?,
-            None => leaf(vec![(key, value)]),
+            None => leaf(vec![(key, value)], b)?,
         };
         require(
             next.count <= MAX_COUNT && next.height <= 32,
@@ -294,7 +594,7 @@ impl Index {
                             entries.windows(2).all(|w| w[0].0 < w[1].0),
                             "index sorted unique keys",
                         )?;
-                        leaf(entries)
+                        leaf(entries, b)?
                     }
                     IndexNode::Branch {
                         left,
@@ -328,7 +628,7 @@ impl Index {
                                 && count <= MAX_COUNT,
                             "index branch count",
                         )?;
-                        branch(a, c)
+                        branch(a, c, b)?
                     }
                 };
                 let _ = node.stored.set(reference);
@@ -385,3 +685,117 @@ impl Index {
         Ok(out)
     }
 }
+
+#[derive(Clone)]
+enum IndexProjectionVisit {
+    Enter(Arc<Node>),
+    Leave(Arc<Node>),
+}
+pub(crate) struct IndexProjectionStepper {
+    stack: Vec<IndexProjectionVisit>,
+    values: Vec<ObjectRef>,
+    count: u64,
+    completed: Option<IndexRoot>,
+}
+impl IndexProjectionStepper {
+    pub(crate) fn retained_upper() -> Result<u64> {
+        bound_sum([
+            std::mem::size_of::<Self>() as u64,
+            bound_mul(65, std::mem::size_of::<IndexProjectionVisit>() as u64)?,
+            bound_mul(33, std::mem::size_of::<ObjectRef>() as u64)?,
+            bound_mul(2, allocation_slack()?)?,
+        ])
+    }
+    pub(crate) fn step(
+        &mut self,
+        project: ProjectId,
+        objects: &mut ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<ProjectionStep> {
+        if self.completed.is_some() {
+            return Ok(ProjectionStep::Ready);
+        }
+        let Some(visit) = self.stack.last().cloned() else {
+            require(
+                self.values.len() == usize::from(self.count > 0),
+                "index stepper result arity",
+            )?;
+            self.completed = Some(IndexRoot {
+                tree: self.values.pop(),
+                count: self.count,
+            });
+            return Ok(ProjectionStep::Ready);
+        };
+        match visit {
+            IndexProjectionVisit::Enter(node) => {
+                b.visit()?;
+                if let Some(reference) = node.stored.get() {
+                    reference.check(project, Role::IndexNode)?;
+                    self.stack.pop();
+                    self.values.push(reference.clone());
+                } else {
+                    match &node.body {
+                        Body::Leaf(entries) => {
+                            let reference = objects.put(
+                                project,
+                                Role::IndexNode,
+                                &IndexNode::Leaf {
+                                    entries: entries.clone(),
+                                },
+                                b,
+                            )?;
+                            objects
+                                .index_nodes
+                                .push((Arc::downgrade(&node), reference.clone()));
+                            self.stack.pop();
+                            self.values.push(reference);
+                        }
+                        Body::Branch(left, right) => {
+                            require(self.stack.len() + 2 <= 65, "index stepper stack bound")?;
+                            self.stack.pop();
+                            self.stack.push(IndexProjectionVisit::Leave(node.clone()));
+                            self.stack.push(IndexProjectionVisit::Enter(right.clone()));
+                            self.stack.push(IndexProjectionVisit::Enter(left.clone()));
+                        }
+                    }
+                }
+            }
+            IndexProjectionVisit::Leave(node) => {
+                let Body::Branch(_, right_node) = &node.body else {
+                    return Err(invalid("index leave is not branch"));
+                };
+                require(self.values.len() >= 2, "index stepper child pair")?;
+                let count = self.values.len();
+                let right = self.values[count - 1].clone();
+                let left = self.values[count - 2].clone();
+                let body = IndexNode::Branch {
+                    left,
+                    right,
+                    split_key: right_node.min.clone(),
+                    min_key: node.min.clone(),
+                    max_key: node.max.clone(),
+                    count: node.count,
+                    height: node.height,
+                };
+                let reference = objects.put(project, Role::IndexNode, &body, b)?;
+                objects
+                    .index_nodes
+                    .push((Arc::downgrade(&node), reference.clone()));
+                self.stack.pop();
+                self.values.truncate(count - 2);
+                self.values.push(reference);
+            }
+        }
+        require(self.values.len() <= 33, "index stepper values bound")?;
+        Ok(ProjectionStep::More)
+    }
+    pub(crate) fn result(&self) -> Result<IndexRoot> {
+        self.completed
+            .clone()
+            .ok_or_else(|| invalid("index projection not ready"))
+    }
+}
+
+#[cfg(test)]
+#[path = "index_bounds_tests.rs"]
+mod index_bounds_tests;

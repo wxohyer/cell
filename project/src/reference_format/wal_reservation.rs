@@ -2,22 +2,181 @@
 //! The complete typed-ref list and owning resident bytes are separate axes.
 use super::*;
 use std::sync::Arc;
+pub(crate) struct ProjectedEvent {
+    pub(crate) before: Option<ProjectionSource>,
+    pub(crate) state: ObjectRef,
+    pub(crate) frame: ObjectRef,
+    pub(crate) refs: Arc<[ObjectRef]>,
+    pub(crate) objects: Arc<ObjectBatch>,
+    pub(crate) logical: u64,
+    pub(crate) resident: u64,
+    pub(crate) metadata: u64,
+}
+#[derive(Clone)]
+enum ReservationPayload {
+    Deferred(Arc<AcceptedEventFacts>),
+    Exact(Arc<ProjectedEvent>),
+}
 #[derive(Clone)]
 pub(crate) struct WalReservation {
     pub sequence: u64,
     pub logical: u64,
-    /// Encoded owning buffers; independent of full typed-ref logical bytes.
     pub resident: u64,
-    /// Direct retained metadata model, including this ticket's queue node.
-    /// External author roots and shared projection-cache tables are excluded.
     pub metadata: u64,
-    pub refs: Arc<[ObjectRef]>,
-    pub state: ObjectRef,
-    pub frame: ObjectRef,
     pub cursor: crate::ProjectEditCursor,
-    pub objects: Arc<ObjectBatch>,
+    pub(crate) commitment: Option<RegularEventProjectionCommitment>,
+    payload: ReservationPayload,
 }
 impl WalReservation {
+    pub(crate) fn from_facts(facts: Arc<AcceptedEventFacts>, b: &mut Budget) -> Result<Self> {
+        let c = RegularEventProjectionCommitment::measure(
+            facts.project,
+            &facts.objects,
+            [
+                &facts.indexes[0],
+                &facts.indexes[1],
+                &facts.indexes[2],
+                &facts.indexes[3],
+            ],
+            RegularWalShape {
+                kind: facts.kind.clone(),
+                has_entry: facts.entry.is_some(),
+                has_previous: true,
+            },
+            b,
+        )?;
+        let metadata = Self::carrier_upper()?;
+        let total = c
+            .retained_peak_upper
+            .checked_add(metadata)
+            .ok_or_else(|| budget("deferred carrier retained overflow"))?;
+        if total > 64 << 20 {
+            return Err(budget("deferred carrier retained capacity"));
+        }
+        Ok(Self {
+            sequence: facts.sequence,
+            logical: c.logical_upper,
+            resident: c.retained_peak_upper,
+            metadata,
+            cursor: facts.to,
+            commitment: Some(c),
+            payload: ReservationPayload::Deferred(facts),
+        })
+    }
+    pub(crate) fn carrier_upper() -> Result<u64> {
+        // 每原事件最多产生一个只读前缀carrier；每carrier的rows最多256个Arc。
+        // 该保守上界与原queue共用64MiB，不能把新OnceLock/DFS/任务metadata隐去。
+        [
+            std::mem::size_of::<AcceptedEventFacts>() as u64,
+            std::mem::size_of::<ProjectedEvent>() as u64,
+            std::mem::size_of::<Node>() as u64,
+            arc_overhead::<AcceptedEventFacts>()?,
+            arc_overhead::<ProjectedEvent>()?,
+            arc_overhead::<Node>()?,
+            IndexProjectionStepper::retained_upper()?,
+            256 * std::mem::size_of::<WalReservation>() as u64,
+            256 * std::mem::size_of::<Arc<ProjectedEvent>>() as u64,
+            super::wal_projection::carrier_metadata_upper()?,
+        ]
+        .into_iter()
+        .try_fold(0u64, |sum, value| {
+            sum.checked_add(value)
+                .ok_or_else(|| budget("carrier metadata overflow"))
+        })
+    }
+    pub(crate) fn reserve_acceptance_metadata(objects: &ObjectBatch, b: &mut Budget) -> Result<()> {
+        let weight = retained_reservation::batch_retained_weight(objects)?;
+        let metadata = [
+            weight.metadata_bytes,
+            std::mem::size_of::<AcceptedEventFacts>() as u64,
+            std::mem::size_of::<Node>() as u64,
+            arc_overhead::<AcceptedEventFacts>()?,
+            arc_overhead::<Node>()?,
+            arc_overhead::<ObjectBatch>()?,
+        ]
+        .into_iter()
+        .try_fold(0u64, |n, v| {
+            n.checked_add(v)
+                .ok_or_else(|| budget("acceptance metadata overflow"))
+        })?;
+        // 只给实际新facts/queue/pending容器预收费；未来投影buffer仅进入承诺，
+        // 不把未来codec work或峰值先从Hot扣掉。
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(
+            weight
+                .payload_bytes
+                .checked_add(metadata)
+                .ok_or_else(|| budget("accepted fact resident overflow"))?,
+        )
+    }
+    pub(crate) fn facts(&self) -> Option<&Arc<AcceptedEventFacts>> {
+        match &self.payload {
+            ReservationPayload::Deferred(facts) => Some(facts),
+            ReservationPayload::Exact(_) => None,
+        }
+    }
+    pub(crate) fn projected(&self) -> Option<Arc<ProjectedEvent>> {
+        match &self.payload {
+            ReservationPayload::Deferred(facts) => facts.projected.get().cloned(),
+            ReservationPayload::Exact(value) => Some(value.clone()),
+        }
+    }
+    pub(crate) fn objects(&self) -> &Arc<ObjectBatch> {
+        match &self.payload {
+            ReservationPayload::Deferred(facts) => &facts.objects,
+            ReservationPayload::Exact(value) => &value.objects,
+        }
+    }
+    pub(crate) fn refs_upper(&self) -> u64 {
+        self.commitment.as_ref().map_or_else(
+            || {
+                self.projected()
+                    .expect("exact ticket projection")
+                    .refs
+                    .len() as u64
+            },
+            |c| c.typed_ref_upper,
+        )
+    }
+    pub(crate) fn from_projected(
+        sequence: u64,
+        cursor: crate::ProjectEditCursor,
+        value: Arc<ProjectedEvent>,
+    ) -> Result<Self> {
+        // Exact不再保四Index root，但未来fixed-prefix carrier仍真实存在。
+        // projected.metadata保持实际输出对象模型；ticket另保同队列的carrier费用。
+        let metadata = value
+            .metadata
+            .checked_add(Self::carrier_upper()?)
+            .ok_or_else(|| budget("exact ticket carrier metadata overflow"))?;
+        if value
+            .resident
+            .checked_add(metadata)
+            .is_none_or(|n| n > 64 << 20)
+        {
+            return Err(budget("exact ticket retained capacity"));
+        }
+        Ok(Self {
+            sequence,
+            cursor,
+            logical: value.logical,
+            resident: value.resident,
+            metadata,
+            commitment: None,
+            payload: ReservationPayload::Exact(value),
+        })
+    }
+    pub(crate) fn same_record(&self, other: &Self) -> bool {
+        self.sequence == other.sequence
+            && match (&self.payload, &other.payload) {
+                (ReservationPayload::Deferred(a), ReservationPayload::Deferred(b)) => {
+                    Arc::ptr_eq(a, b)
+                }
+                (ReservationPayload::Exact(a), ReservationPayload::Exact(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
     pub(crate) fn from_batch(
         project: db::ProjectId,
         sequence: u64,
@@ -27,6 +186,45 @@ impl WalReservation {
         cursor: crate::ProjectEditCursor,
         b: &mut Budget,
     ) -> Result<Self> {
+        Self::from_batch_at(project, sequence, objects, state, frame, cursor, None, b)
+    }
+    pub(crate) fn from_batch_at(
+        project: db::ProjectId,
+        sequence: u64,
+        objects: &ObjectBatch,
+        state: ObjectRef,
+        frame: ObjectRef,
+        cursor: crate::ProjectEditCursor,
+        before: Option<ProjectionSource>,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        let (logical, resident, metadata) = Self::batch_costs(project, objects, &state, &frame, b)?;
+        Ok(Self {
+            cursor,
+            sequence,
+            logical,
+            resident,
+            metadata,
+            commitment: None,
+            payload: ReservationPayload::Exact(Arc::new(ProjectedEvent {
+                before,
+                state,
+                frame,
+                logical,
+                resident,
+                metadata,
+                objects: Arc::new(objects.clone()),
+                refs: objects.refs.values().cloned().collect::<Vec<_>>().into(),
+            })),
+        })
+    }
+    fn batch_costs(
+        project: db::ProjectId,
+        objects: &ObjectBatch,
+        state: &ObjectRef,
+        frame: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<(u64, u64, u64)> {
         // refs is keyed by role/hash in the controlled batch. Check the full
         // identity, including the final frame, rather than summing owned bytes.
         require(objects.refs.len() <= 513, "reservation frame ref fanout")?;
@@ -63,6 +261,10 @@ impl WalReservation {
             .and_then(|n| n.checked_add(refs_arc))
             .and_then(|n| n.checked_add(node_arc))
             .ok_or_else(|| budget("reservation allocation overflow"))?;
+        let metadata = metadata
+            .checked_add(std::mem::size_of::<ProjectedEvent>() as u64)
+            .and_then(|n| n.checked_add(arc_overhead::<ProjectedEvent>().ok()?))
+            .ok_or_else(|| budget("projected event carrier metadata"))?;
         let retained = weight
             .payload_bytes
             .checked_add(metadata)
@@ -82,19 +284,44 @@ impl WalReservation {
         state.check(project, Role::StateRoot)?;
         frame.check(project, Role::WalFrame)?;
         require(
-            objects.refs.get(&(frame.role, frame.digest)) == Some(&frame),
+            objects.refs.get(&(frame.role, frame.digest)) == Some(frame),
             "reservation includes actual frame",
         )?;
+        Ok((logical, weight.payload_bytes, metadata))
+    }
+    pub(crate) fn from_owned_batch_at(
+        project: db::ProjectId,
+        sequence: u64,
+        objects: &mut Option<ObjectBatch>,
+        state: ObjectRef,
+        frame: ObjectRef,
+        cursor: crate::ProjectEditCursor,
+        before: Option<ProjectionSource>,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        let batch = objects
+            .as_ref()
+            .ok_or_else(|| invalid("owned projection batch missing"))?;
+        let (logical, resident, metadata) = Self::batch_costs(project, batch, &state, &frame, b)?;
+        let refs: Arc<[ObjectRef]> = batch.refs.values().cloned().collect::<Vec<_>>().into();
+        let batch = Arc::new(objects.take().expect("checked owned projection batch"));
         Ok(Self {
-            state,
-            frame,
-            cursor,
-            objects: Arc::new(objects.clone()),
             sequence,
+            cursor,
             logical,
-            resident: weight.payload_bytes,
+            resident,
             metadata,
-            refs: objects.refs.values().cloned().collect::<Vec<_>>().into(),
+            commitment: None,
+            payload: ReservationPayload::Exact(Arc::new(ProjectedEvent {
+                before,
+                state,
+                frame,
+                refs,
+                objects: batch,
+                logical,
+                resident,
+                metadata,
+            })),
         })
     }
 }
@@ -188,14 +415,14 @@ impl PendingReservations {
             nodes.push(node.clone());
             at = node.previous.as_ref();
         }
-        let mut refs = 0usize;
+        let mut refs = 0u64;
         let mut chosen = None;
         for node in nodes.into_iter().rev() {
             if node.value.sequence > through {
                 break;
             }
             let next = refs
-                .checked_add(node.value.refs.len())
+                .checked_add(node.value.refs_upper())
                 .ok_or_else(|| budget("worker ref batch"))?;
             if refs > 0 && next > 513 {
                 break;

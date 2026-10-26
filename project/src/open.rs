@@ -1261,6 +1261,24 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     crate::ProjectSessionSaveScope::Settings => ProjectCommand::SaveSettings,
                 },
             };
+            if resource.reference_runtime().is_some() {
+                drop(resource);
+                return self
+                    .prepare_reference_save_port(
+                        &request,
+                        expected_edit,
+                        history,
+                        "prepare session save",
+                    )
+                    .await?
+                    .map_err(|error| {
+                        ProjectSessionPortError::from_command(
+                            "prepare session save",
+                            error.code,
+                            error.message,
+                        )
+                    });
+            }
             pollster::block_on(resource.prepare_session_save_with_history(
                 &request,
                 expected_edit,
@@ -1361,16 +1379,20 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         history: crate::ProjectSessionSaveHistory,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
         Box::pin(async move {
-            let reconcile = {
+            let (reconcile, reference) = {
                 let resource = self.import_resource("save all session edits", false)?;
-                if resource.session_save_in_progress() {
+                // 引用保存由 Core 按原 CID 区分活动任务与可续接的原结果。
+                if resource.reference_runtime().is_none() && resource.session_save_in_progress() {
                     return Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Busy,
                         "save all session edits",
                         "another frozen save is active",
                     ));
                 }
-                resource.session_save_needs_reconciliation()
+                (
+                    resource.session_save_needs_reconciliation(),
+                    resource.reference_runtime().is_some(),
+                )
             };
             // Our own uncertain Head can look external to the watcher. Only the
             // original frozen request can reconcile; its exact old/new Head is checked.
@@ -1387,16 +1409,41 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 dry_run: false,
                 command: ProjectCommand::SaveAll,
             };
+            let reference_plan = if reference {
+                match self
+                    .prepare_reference_save_port(
+                        &request,
+                        expected_edit,
+                        history,
+                        "save all session edits",
+                    )
+                    .await?
+                {
+                    Ok(plan) => Some(plan),
+                    Err(error) => {
+                        let resource = self.import_resource("save all session edits", false)?;
+                        return Ok(resource.reference_save_prepare_failure(&request, error));
+                    }
+                }
+            } else {
+                None
+            };
             let frozen = {
                 let mut resource = self.import_resource("save all session edits", false)?;
-                if resource.session_save_in_progress() {
+                if reference_plan.is_none() && resource.session_save_in_progress() {
                     return Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Busy,
                         "save all session edits",
                         "another frozen save is active",
                     ));
                 }
-                match resource.freeze_session_save_with_history(&request, expected_edit, history) {
+                let prepared = match reference_plan {
+                    Some(plan) => resource.freeze_prepared_session_save(plan).map(Some),
+                    None => {
+                        resource.freeze_session_save_with_history(&request, expected_edit, history)
+                    }
+                };
+                match prepared {
                     Err(result) => return Ok(*result),
                     Ok(None) => {
                         let result = pollster::block_on(
@@ -1459,16 +1506,20 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
         Box::pin(async move {
-            let reconcile = {
+            let (reconcile, reference) = {
                 let resource = self.import_resource("save document session edits", false)?;
-                if resource.session_save_in_progress() {
+                // 引用保存由 Core 按原 CID 区分活动任务与可续接的原结果。
+                if resource.reference_runtime().is_none() && resource.session_save_in_progress() {
                     return Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Busy,
                         "save document session edits",
                         "another frozen save is active",
                     ));
                 }
-                resource.session_save_needs_reconciliation()
+                (
+                    resource.session_save_needs_reconciliation(),
+                    resource.reference_runtime().is_some(),
+                )
             };
             // Our own uncertain Head can look external to the watcher. Only the
             // original frozen request can reconcile; its exact old/new Head is checked.
@@ -1488,16 +1539,40 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     message: label,
                 },
             };
+            let reference_plan = if reference {
+                match self
+                    .prepare_reference_save_port(
+                        &request,
+                        expected_edit,
+                        crate::ProjectSessionSaveHistory::Checkpoint,
+                        "save document session edits",
+                    )
+                    .await?
+                {
+                    Ok(plan) => Some(plan),
+                    Err(error) => {
+                        let resource =
+                            self.import_resource("save document session edits", false)?;
+                        return Ok(resource.reference_save_prepare_failure(&request, error));
+                    }
+                }
+            } else {
+                None
+            };
             let frozen = {
                 let mut resource = self.import_resource("save document session edits", false)?;
-                if resource.session_save_in_progress() {
+                if reference_plan.is_none() && resource.session_save_in_progress() {
                     return Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Busy,
                         "save document session edits",
                         "another frozen save is active",
                     ));
                 }
-                match resource.freeze_session_save(&request, expected_edit) {
+                let prepared = match reference_plan {
+                    Some(plan) => resource.freeze_prepared_session_save(plan).map(Some),
+                    None => resource.freeze_session_save(&request, expected_edit),
+                };
+                match prepared {
                     Err(result) => return Ok(*result),
                     Ok(None) => {
                         let result = pollster::block_on(
@@ -2782,8 +2857,49 @@ mod asset_view_authorization_desktop_tests;
 #[path = "saved_resource_package_access_tests.rs"]
 mod saved_resource_package_access_tests;
 
+#[cfg(all(test, feature = "memory-first-authoring"))]
+#[path = "reference_save_projection_port_tests.rs"]
+pub(crate) mod reference_save_projection_port_tests;
+
 #[cfg(feature = "memory-first-authoring")]
 impl DesktopProjectSession {
+    // 只调度原 Core 的固定来源任务；投影等待期间归还整个会话。
+    async fn prepare_reference_save_port(
+        &self,
+        request: &ProjectCommandRequest,
+        expected: crate::ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+        operation: &'static str,
+    ) -> Result<
+        Result<crate::ProjectPreparedSessionSave, crate::ProjectCommandError>,
+        ProjectSessionPortError,
+    > {
+        let mut step = {
+            let resource = self.import_resource(operation, false)?;
+            resource.begin_reference_save_prepare(request, expected, history)
+        };
+        loop {
+            let next = match step {
+                Ok(next) => next,
+                Err(error) => return Ok(Err(error)),
+            };
+            match next {
+                crate::history::ReferenceSavePrepareStep::Ready(plan) => return Ok(Ok(plan)),
+                crate::history::ReferenceSavePrepareStep::Project { ticket, task } => {
+                    // 此处没有 Native 锁或 Web 取走的 Resource；沿原任务让出。
+                    let completion = match task.drive().await {
+                        Ok(completion) => completion,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    // 让出后重核 Host 外改信号；旧结果/Unknown 直接 Ready，不走此分支。
+                    let resource = self.import_resource(operation, true)?;
+                    // 复核原 N；不能读取当前游标后重建另一个保存请求。
+                    step = resource.resume_reference_save_prepare(ticket, completion);
+                }
+            }
+        }
+    }
+
     async fn run_reference_maintenance(
         &self,
         ticket: &crate::history::ReferenceMaintenanceTicket,
@@ -2836,21 +2952,36 @@ impl DesktopProjectSession {
         request: &crate::ProjectSessionEditRequest,
         operation: &'static str,
     ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
+        let mut prepared = None;
         for _ in 0..=256 {
             let step = {
+                // 每次让出后先重验 Host 外改，再续接同一候选；只有 None 才首次准备。
                 let mut resource = self.import_resource(operation, true)?;
-                resource.reference_prepare_step(request).map_err(|e| {
-                    ProjectSessionPortError::from_command(operation, e.code, e.message)
-                })?
+                match prepared.take() {
+                    Some(plan) => resource.continue_reference_prepared(plan),
+                    None => resource.reference_prepare_step(request),
+                }
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
             };
             match step {
                 crate::history::ReferencePrepareStep::Ready(plan) => return Ok(plan),
-                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                crate::history::ReferencePrepareStep::Project {
+                    prepared: plan,
+                    task,
+                } => {
+                    // 原 Mutex / Resource 已归还；投影不重跑 reducer 或重新分配作者 ID。
+                    task.drive().await.map_err(|e| {
+                        ProjectSessionPortError::from_command(operation, e.code, e.message)
+                    })?;
+                    prepared = Some(plan);
+                }
+                crate::history::ReferencePrepareStep::Maintenance {
+                    ticket,
+                    prepared: plan,
+                } => {
                     self.run_reference_maintenance(&ticket, request, operation)
                         .await?;
-                    if let Some(plan) = prepared {
-                        return Ok(plan);
-                    }
+                    prepared = plan;
                 }
             }
         }
@@ -2865,13 +2996,21 @@ impl DesktopProjectSession {
         request: &crate::ProjectSessionEditRequest,
         operation: &'static str,
     ) -> Result<crate::ProjectSessionEditResult, ProjectSessionPortError> {
+        let mut prepared = None;
         for _ in 0..=256 {
             let step = {
+                // 同一原请求与候选跨等待保留；重取原 Session 后才验证并继续。
                 let mut resource = self.import_resource(operation, true)?;
-                if let Some(result) = resource.reference_cached_edit(request) {
-                    return Ok(result);
-                }
-                match resource.reference_prepare_step(request) {
+                let step = match prepared.take() {
+                    Some(plan) => resource.continue_reference_prepared(plan),
+                    None => {
+                        if let Some(result) = resource.reference_cached_edit(request) {
+                            return Ok(result);
+                        }
+                        resource.reference_prepare_step(request)
+                    }
+                };
+                match step {
                     Ok(step) => step,
                     Err(error) => {
                         return Ok(resource.reference_failure_result(&request.command, error));
@@ -2886,15 +3025,24 @@ impl DesktopProjectSession {
                         resource.apply_prepared_session_edit(plan),
                     ));
                 }
-                crate::history::ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                crate::history::ReferencePrepareStep::Project {
+                    prepared: plan,
+                    task,
+                } => {
+                    // 此 await 不持有 Native 锁或 Web 的 owned Resource。
+                    if let Err(error) = task.drive().await {
+                        let resource = self.import_resource(operation, true)?;
+                        return Ok(resource.reference_failure_result(&request.command, error));
+                    }
+                    prepared = Some(plan);
+                }
+                crate::history::ReferencePrepareStep::Maintenance {
+                    ticket,
+                    prepared: plan,
+                } => {
                     self.run_reference_maintenance(&ticket, request, operation)
                         .await?;
-                    if let Some(plan) = prepared {
-                        let mut resource = self.import_resource(operation, true)?;
-                        return Ok(pollster::block_on(
-                            resource.apply_prepared_session_edit(plan),
-                        ));
-                    }
+                    prepared = plan;
                 }
             }
         }

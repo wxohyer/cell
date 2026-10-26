@@ -61,6 +61,147 @@ KnownFailed/Projecting取消两动态项按独立退出判定列P3-R3必补，�
 P4/P5只并行完成前置合同草稿；P6只读核验工具已独立提交789366cc，不是产品P6完成。
 下一步按用户顺序继续P3热路径后续/保存恢复收敛，再UI行级更新；Preview优化继续暂停。
 
+## P3-R1b-1 进程内来源合同
+
+R1a 独立提交为 `59b2766e`，P4/P5 前置合同为 `e9c0fb0b`，P6 只读工具为 `789366cc`。
+当前片从已包含这些提交的 `1b1542f7` 开始，8份Rust实现将进程内接受来源与确切投影
+坐标分开。`LiveSource` 使用原lane弱身份、Project、类型化epoch和原event ordinal；
+`ProjectionSource` 继续核确切StateRoot和有效previous-frame。prepare/maintenance/Save
+保双guard，ReadAuthority保原head/state/revision/权限检查，未改wire/预算或Input/GUI。
+普通ACK及当前coverage CP保合法来源；同cursor的ResultOnly仍令旧prepared失效。
+Save N的实际edit/no-op tail M保持原条目、CID及live/持久双链，不删除原proof检查。
+
+独立源码审查无阻断；唯一QA实际通过原6+新4共10项Native来源回归，Native默认lib、
+feature all-targets、wasm feature lib检查，以及Native正式pair和32edit一次publicflush。
+真实Chrome以各自fresh profile/origin执行同两条逻辑用例通过；旧复用profile的两次
+先行通过仅保留preliminary，不当正式fresh门。Native/Chrome是同组两例跨端复验，
+不重复计独立逻辑用例。fmt通过，103Rust/9config/33tools在运行前后全部匹配。
+
+本片实际运行门使用正式Command/Session、真实文件/IDB及fresh-provider重开；未重跑
+R1a的1000序列、OS窗口交互或新视觉门，不声称新GUI/进程冷开证据。它是后续延后投影
+的来源合同前置，尚未移动派生多索引/StateRoot计算，也不声称时延、容量或完整P3改善。
+R2 canonical/Saved anchor、R3故障补门、normal-project和UI行级更新继续按计划。
+
+证据在任务 `p3-r1b/`：`core-source-freeze.json`、`qa-frozen.json`、
+`source-review/r1b-independent-review-receipt.json`、`qa/run-r1/qa-result.json`及
+`final-hash-axes.json`；格式门134 families/118 headers、30组portable工具回归、最终文档/依赖/差异检查通过；
+本片Git结果及精确字节在收口收据分别绑定。
+新增模块需要同步封闭静态清单；工具更改只复核精确shape及针对性负例，不修改Rust/wire，
+因此不重跑未受影响运行链。两条历史ca75绝对链接修正单独提交`b1a40a69`，只改导航。
+
+并行的P4/P5验证准备完成24个测试自有模型正负例与正式Rust接缝清单，生成物位于任务
+`p4-p5-validation-prep/`。这些只是fixture/oracle自测，正式codec/分页/CAS闭包门均未运行，
+`deletion_authorized=false`。下一步接正式decode/Command观察，不能当P4/P5产品通过。
+PreviewDocumentSync优化继续暂停。
+
+## P3-R1b-2A1 Index 投影形状与直接持有上界
+
+从`130ee6d0`继续，仅在原Index节点维护refs、完整envelope编码字节、project walk访问
+上界和整棵强root的类型/真实capacity模型。put/remove/balance/load共用checked构造，
+O(1)读取摘要；stored只降低future投影，不消除仍被持有的根。祖先缓存允许保守多计。
+原wire、hardcaps、Runtime与WAL准入/接受时机保持原样。
+
+独立源码审查无阻断；唯一QA实际执行新8例Native与真实fresh Chrome/Wasm同组8例，
+原pending10例Native，默认Native/feature all-targets/wasm lib检查，Native与真实Chrome
+的public pair和32edit一次publicflush，全部通过；fmt通过。104Rust+9config+36tools
+共149项运行前后完全匹配，跨端同组用例不重复计为独立逻辑例。
+
+8例用实际ObjectBatch输出/refs和每次编码登记核上界，以真实容量为独立驻留下界；
+MemoryStorage的persist/load验证stored确认与共享摘要，浏览器运行另验证Wasm布局。
+实际IDB/文件保存重开由public pair/32flush证明，不能用MemoryStorage代替。未重跑
+1000序列、OS GUI或新视觉门，不声称codec多遍work/stage、临时峰值或整事件预算已兑现。
+
+证据在任务`p3-r1b2a/`的`source-candidate.json`、`index-bound-proof.md`、
+`source-review/index-bound-source-review.json`、`qa/run-r1/qa-result.json`，以及
+正式format/docs/dependencies检查和最终收口收据。格式基线仍134families/118headers，
+未改checker或registry。下一片A2组合StateRoot/WalFrame与完整作业费用，B才启用原worker
+延后投影及Save N/tail M映射。P4/P5仅验证准备，Preview继续暂停。
+
+## P3-R1b-2A2 普通事件投影承诺与原job划拨
+
+从A1提交`2815cdad`继续，新增普通`save=None`事件承诺合成器。四Index与StateRoot/
+WalFrame逐轴给refs、logical、codec bytes/native items/lexical items/depth/string边界，
+连原quota slice和metadata copy合成projection allowance，再同原Control publication
+floor一次原子取额。任一轴不足或溢出不部分扣款，子额度消费/丢弃不复活父预算。
+原Control公式只保一份，原10个受保护方法、encode语义、wire/registry/hardcaps保持。
+
+独立审查修正并复核facts反查最坏work、额外登记Vec复制、Blob/Audit formatter scratch、
+refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆盖facts、四root与
+输出/当前临时clone和Vec→Arc重叠，排除外部history/cache/quota根的整体生命周期，
+不称完整Session/RSS峰值。新type不提供作品/身份或领域有效性证明。
+
+唯一QA实际通过新增7例Native与真实fresh Chrome/Wasm同组7例；原Index8 Native、
+原allowance2 Native、默认/feature Native及wasm检查，Native/真实Chrome的public pair
+和32edit一次publicflush，fmt均通过。106Rust/9config/36tools在本运行窗前后全匹配。
+原pending10按未改来源guard复用上片证据，未重复运行；无1000/OS GUI/新视觉或实际
+峰值测量。跨端同组不重复计独立逻辑用例。
+
+证据在任务`p3-r1b2a2/`的`core-source-candidate.json`、`core-proof.md`、
+`source-review/a2-source-review-receipt.json`、`qa/run-r1/qa-result.json`及最终静态/
+文档/提交收据。codec新增私有helper边和声明已精确同步静态清单，工具与源码分轴绑定；正式134families/
+118headers、portable31组、最终文档/依赖/差异检查通过。
+本片未接接受队列；B仍须同immutable facts/roots/shape绑定、多事件固定前缀组合、
+具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
+P4/P5仍仅验证准备，Preview继续暂停。
+
+## P3-R1b-B 实际延后投影（有限阶段收口，2026-10-27）
+
+从`56eb210c`继续，完成普通事件的不可变facts/四Index/StateRoot/WalFrame原worker接线，
+Save N/tail M与Native/Web Host共享owned step，readonly准备不发布HEAD，未投影当前状态
+不返回假坐标。原wire/schema、creatorCID/EntryArc/Diff与hardcaps保持；不是R2 canonical/
+Saved anchor、R3全故障、normal-project、UI行级或P4/P5完成。详见
+[实施合同](../../project/docs/reference-wal-reservations.md#r1b-b事实接受与派生投影)。
+
+截至R5：Native新7+原来源10+实际Port4共21例通过，24个变更Rust前后hash一致；类型及
+测试目标编译通过。随后Native默认/feature与wasm检查、真实Chrome/IDB Port4、Native Save并发4/准入2均
+实际通过，冻结清单156条分组记录、155个唯一路径hash一致（registry在config/tools重复计入）。
+原公共4例随后在Native/真实Chrome各4/4通过，
+1000混合两端完整oracle/冷恢复均完成，Native观察22个自然CP。两长例并行耗时525.33s/
+720.80s只作功能用例墙钟，不作输入延迟/P95。同候选新Native/Web/CLI构包和签名/字节检查通过；实际Native/Web GUI与新进程冷开
+随后完成，均按真实输入/数据/视觉分轴记录，不以无窗口测试替代。代码/工具/测试代理按本对话最新模型策略分别推进。
+
+保留原红灯：r3新前6通过，但3072个合法Namespaced ResultOnly/48前缀自然stale输入
+未触发fallback，496.62s后NOT_REACHED，max refs182/retained1,551,901。原源码/日志归档，
+不算生产数据反例或fallback通过。R4改用独立受验证codeword Delta域，tiny请求/diff，
+实际Delta约36MiB，原cap不改；empty pending下A2保守peak超64而Exact单份fit，正式自动
+Project/continue/apply/flush/cold读在R4/R5实际通过，不冒称自然stale路径已触达。
+
+R4旧来源#8空CP报object pass work；独立定位是empty publication clone仍收空模型metadata，
+codec额为0。R5仅当rows与五类集合全空时返回Default，非空路径与CP control escrow原样；
+原red先复验通过后补齐Native21。没有提高阈值、Cold或访问信额掩盖失败。
+
+证据在任务`p3-r1b-b/`的各TYPE checkpoints、`qa/native-smoke-r1/`、
+`qa/native-smoke-r4/`、`qa/native-smoke-r5/`及分角色审查/源码收据。格式门纯数据同步由
+Sol/high完成、独立Sol/low验证134families/118headers与portable31，原10protected methods/
+validator算法/schema/registry不变；仍与后续真实运行分轴绑定。预览优化继续暂停。
+
+Native真实文本Draft更新/取消保持历史0/0，确认、恢复后工具栏Undo/Redo、手动Save
+独立checkpoint、UndoSave/自然Preserve/RedoSave、原B完整字节/pin不变通过。原68053
+normalQuit exit0，69454新进程同项目冷开，HEAD/fullhistory IDs+creatorCID/Saved pin/
+AB全文及完整author快照一致，实际Inspector120/0，再normalQuit exit0。
+
+Web在独立headed profile/origin50563以原ticket1正式创建项目，held-move Draft截图与
+readonly IDB证明未改HEAD/history，pointer-up前Escape取消；确认/Undo/Redo/manualSave/
+UndoSave/RedoSave与原B不变通过。页面reload和实际Ctrl+O重开原project通过；69553
+正常关闭不存在后70007新browser进程同profile冷开，再经真实picker确认原project，
+完整HEAD/state/history/AB正文及Saved原pin不变，实际Inspector120/80，最终正常关闭。
+本GUI顺序操作不冒称Save N/tail M并发，该项由实际Native/Web Port4单独证明。
+
+原Native两次CUA超时路由仍NOTPASS；只读端口一直响应，sample主线程Metal drawable
+等待，源码8关键文件同HEAD，未据此判Session死锁或B回归。解焦点后单次工具栏Undo
+有独立成功证据，B导航后fresh只读观察到实际生效。未改render/Preview/帧率/重建候选。
+Native atomic-drag中途Esc仍NOTRUN，与文本取消和Web held-drag取消分开。CUA quit后
+只读查询曾自动启动owned空窗口69431，已区分并正常清理，不拿空窗口误判cold失败。
+两次Native启动配方路径问题（SUN_LEN和symlink私有目录校验）保原件，最终用真实700
+短目录/Volumes/App/codex/r1bb5e，原任务e目录软链保历史引用；全部仍在授权任务生成根。
+
+最终构包证据`gui-candidate-r5/candidate-ready.json`、GUI总收据
+`gui-acceptance-r5/overall-receipt.json`绑定完整冻结清单/NativeCLIWeb字节，最终owned app/
+browser/server均清理。Final文档/静态/Git提交收据另绑定；本片退出不等于P3全部完成。
+
+旧HotHistoryStage在ReferenceReview形成前Budget耗尽的None维护分支仍可能重新domain
+准备，明确留R1后续收口；已形成原facts/候选后的worker/Exact/维护不重做语义/IDs已验证。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与
@@ -100,8 +241,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
   按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
-- 按本次用户指定，本对话所有子智能体最高采用 Astra／high，不使用更高推理档位。
-  Read scale review 协议审查已按此接续；编码 Sol／high、QA 原较低配置保持。
+- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，测试与 QA 使用 GPT-6.1 Sol／low；
+  复杂 Core 架构／状态机任务才使用 Astra／high，且不超过此上限。
 - 前一轮暂停的 UI PreviewDocumentSync 优化不纳入本次。P2 的 Blueprint 可见图切片
   按其独立设计推进，不借此修改 UI 预览同步算法。
 - 正式容量保持现有限制，5k／10k 及新大正文能力待 P4。原课件与历史不迁移、不删除；

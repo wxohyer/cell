@@ -17,8 +17,9 @@
    零用例、未运行、被前置阻断、合成单测和真实持久链必须明确区分。
 4. **阶段满足其退出条件即提交。** 用户可见接入须有同候选的真实应用门；纯内核/接口片
    可按自己的完整合同提交，但不能称产品启用。已耦合的新格式 WIP 不按文件机械拆成半成品交付。
-5. **不恢复 PreviewDocumentSync 优化。** 所有子代理最高 Astra/high；主代理负责整合与
-   证据复核，独立 QA 负责唯一构建/运行调度，真实窗口同时只交一个操作者。
+5. **不恢复 PreviewDocumentSync 优化。** 子代理默认 GPT-6.1 Sol/high，测试与QA用Sol/low；
+   复杂Core/状态机任务才用Astra/high且不超过此上限。主代理负责整合与证据复核，
+   独立QA负责唯一构建/运行调度，真实窗口同时只交一个操作者。
 6. **workspace 独立缓存。** 当前 Main 使用任务目录 `build/p3-history`，private 使用
    `build/p3-history-private`；后续固定各自目录，不交替复用。检查实际 exe、测试名单及候选身份。
 7. 所有可控构建缓存、日志、截图、QA 项目与下载物在 `/Volumes/App/codex` 的任务子目录；
@@ -71,6 +72,42 @@
 | P3-R3 发布与结果生命周期 | publication lane、creation recovery、结果查询、Headless/GUI调度；复用现有原plan和writerguard | Create/Save/flush/CP原plan Source/Intent/Final可判定；Unknown不重发，迟到成功不丢；缺完成/重复完成幂等；详情过期不重做旧CID；真实Native/IDB故障边界 |
 | P3-R4 正常项目能力与接入收口 | 实际领域descriptor/reducer/codec与Project操作，App/CLI/Agent同入口；移除只为首片存在的2-owner/无依赖限制或明确开发限定 | 当前合法规模下项目/资产/目录/设置、BP/UI/Scene及依赖的必需操作表齐备；真正不支持的项明确限制且不默认启用；同候选Native/Chrome及真实GUI/CLI新建、编辑、保存、冷开；文档与阶段提交 |
 
+### R1b-1：进程内来源与持久坐标分离
+
+R1a 已提交 `59b2766e`。R1b 先完成一个有限前置片：以原 Session publication lane 身份、
+Project、epoch 与已存在 event ordinal 表达进程内 LiveSource，不引入新的作者 revision、
+可写 Session 或 wire。普通 ACK 不推进该来源；ResultOnly/no-op 即使作者 cursor 不变，
+仍按其实际 event ordinal 改变来源。准备、维护与 Save 的来源检查共用这个含义。
+
+已经编码的 PreparedEvent、Save witness/proof、结果和 flush 继续持有并校验确切 CAS
+StateRoot／frame 映射。LiveSource 相等不允许忽略持久表示变化；若以后 checkpoint
+重表示，必须重投影原固定事实或证明等价映射，才能复用原语义候选。当前 coverage-only
+checkpoint 保留 exact StateRoot，本片验证这一事实，不将它描述为已有误失效缺陷。
+
+最小门为同 cursor 的 ResultOnly 使旧 prepare 失效、普通 ACK 与 coverage CP 保持合法
+映射、异 lane/epoch 拒绝、原 Save N/tail M 和完整双端公开循环。唯一 QA 在来源冻结后
+运行定向 Native、wasm 与真实 Chrome 验证；内部来源片复用未改变的 Input/GUI 合同，
+不声称 UI 性能或全面延后投影完成。下一片再移动派生索引/根的实际计算。
+
+### R1b-2：先闭合投影承诺，再启用延后
+
+R1b-1 已提交 `130ee6d0`。R1b-2A1 先在原不可变 Index 节点维护投影对象数、编码字节与
+walk 访问上界，以及完整强 root 的类型/容量驻留模型。insert/remove/balance/load共用
+checked构造；接受处读取摘要不递归扫描。stored确认可减少未来投影，但不能抹去强持有；
+祖先旧摘要允许多计，不得低估。编码形状覆盖Envelope、转义key、ObjectRef与整数宽度。
+
+A1只证明Index维度，不开放未投影接受、不增加预算。后续A2继续闭合StateRoot/WalFrame、
+实际codec多遍work/items/stage及输出峰值，随后B才接原worker的Live→Projection前缀映射、
+Save N准备投影和tail M真实帧链；这些必须一起通过，不能先承诺接受再因编码超限丢修改。
+每片按其有限合同独立验证和提交，UI与Preview范围不扩展。
+
+A1实际提交为`2815cdad`。A2直接实现普通事件投影承诺合成器：四Index和StateRoot/Frame
+闭合费用、原quota slice、受控输出驻留政策，以及同原job投影/publication一次原子锁额。
+原Control floor只保一份公式；SaveCompletion、外部history/cache/QuotaSet整体驻留、完整
+Session峰值不由这项政策证明。代码先作为可调用内核独立测试/真实运行/提交；B接队列时
+必须补具体carrier费用和根交接，再开放先接受后投影，禁止临时绕过Save消费者。
+
+
 P3-R1/R2 的验证使用批准的有限操作集合先封闭核心，不据此宣称 P3-R4 通用能力完成。
 若两owner/无依赖等首片限制仍在，只能标记 P3-core 受限候选，不能关闭 P3-R4、
 宣称 normal-project 完成或默认启用。
@@ -87,6 +124,13 @@ P3 的最终强门包含：1000 混合操作、无保存/每次保存/每10次�
 新Saved canonical anchor不漂移、同Image重新表示后仍能精确读取Saved、Undo/重开正确。
 测试不得私自修改正式触发条件或伪造盘面绕门；若 R0/R1 批准新增维护触发机制，须按
 新正式策略重新冻结两个真实 checkpoint 的验收，并保留原失败证据。
+
+R1b-B已完成本片4Index/StateRoot/WalFrame派生投影、fixed-prefix及Save N/tail M/Host
+接线，Native/Web测试、1000混合、实际GUI与进程冷开完成；具体限制与本片Git结果见
+[进展记录](large-document-p2-p3-progress.md)。HistoryProjection/Ledger仍Hot，旧pre-Review
+耗尽走None维护时可能重新domain准备，保留为R1后续；不因此重开已经冻结的R1b子集或
+冒称整个P3完成。接下来继续热路径剩余/保存恢复及R2 canonical/精确Saved锚点，按原
+阶段边界测试、运行、文档和提交；Preview与UI行级按用户指定顺序保持。
 
 ## 5. P2：用户可见的属性与结构增量
 

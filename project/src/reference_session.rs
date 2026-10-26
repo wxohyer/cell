@@ -8,7 +8,8 @@ pub(super) struct ReferenceReview<G> {
     pub(super) request: ProjectSessionEditRequest,
     pub(super) preview: crate::ProjectCommandPreview,
     pub(super) requirements: Vec<crate::AuthorizationRequirement>,
-    source: refs::ObjectRef,
+    live_source: refs::LiveSource,
+    projection_source: Option<refs::ProjectionSource>,
     epoch: u64,
     allocation: u64,
     policy: u64,
@@ -19,6 +20,57 @@ pub(super) struct ReferenceReview<G> {
     result: ProjectSessionEditResult,
     next_ids: G,
     next_epoch: Option<u64>,
+}
+impl<G> ReferenceReview<G> {
+    pub(super) fn needs_exact_projection(&self) -> bool {
+        self.event.reservation.is_none()
+    }
+    pub(super) fn exact_projection_ready(&self) -> bool {
+        self.event.facts.projected.get().is_some()
+    }
+    pub(super) fn check_live_source(
+        &self,
+        runtime: &refs::Runtime,
+    ) -> Result<(), ProjectCommandError> {
+        if self.live_source != runtime.live_source() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "prepared command original author source changed",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn check_admission(
+        &self,
+        runtime: &refs::Runtime,
+    ) -> Result<(), ProjectCommandError> {
+        runtime.check_prepared_event_admission(&self.event)
+    }
+    #[cfg(test)]
+    pub(super) fn event_for_test(&self) -> &refs::PreparedEvent {
+        &self.event
+    }
+    pub(super) fn projection_task(
+        &self,
+        runtime: &refs::Runtime,
+    ) -> Result<refs::FrozenPrefixProjection, ProjectCommandError> {
+        self.check_live_source(runtime)?;
+        runtime.prepare_event_projection(&self.event)
+    }
+    pub(super) fn refine_exact_projection(&mut self) -> Result<(), ProjectCommandError> {
+        // 只消费原事实的派生结果；领域候选、EntryArc、IDs 与 CID 保持原样。
+        // Exact frame 已编码 before/previous，因此接受时仍须核这个确切坐标。
+        let source = self
+            .event
+            .facts
+            .projected
+            .get()
+            .and_then(|projected| projected.before.clone())
+            .ok_or_else(|| refs::invalid("exact candidate projection source missing"))?;
+        self.event.refine_exact()?;
+        self.projection_source = Some(source);
+        Ok(())
+    }
 }
 enum Next {
     Execute(db::operation_history::PreparedHistoryExecution<ProjectChangeSet>),
@@ -40,10 +92,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )
             };
         }
-        match self.prepare_reference_edit(request) {
-            Ok(prepared) => self.apply_reference_edit(prepared),
-            Err(error) => self.edit_failure(&request.command, error),
-        }
+        self.execute_reference_request(request).await
     }
     pub(super) fn prepare_reference_edit(
         &self,
@@ -530,7 +579,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             request: request.clone(),
             preview,
             requirements,
-            source: reference.state_root.clone(),
+            live_source: reference.live_source(),
+            // 普通事件只绑定原作者事实；后台投影进展不使原候选失效。
+            projection_source: None,
             epoch: self.state_epoch,
             allocation: self.review_allocation_epoch,
             policy: self.entrypoint_policy_generation,
@@ -553,10 +604,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 || self.entrypoint_policy_generation != plan.policy
                 || !self.history.shares_root_with(&plan.history)
                 || self.edit_cursor() != plan.request.expected
-                || self
-                    .reference
-                    .as_ref()
-                    .is_none_or(|r| r.state_root != plan.source)
+                || self.reference.as_ref().is_none_or(|r| {
+                    r.live_source() != plan.live_source
+                        || plan
+                            .projection_source
+                            .as_ref()
+                            .is_some_and(|source| r.projection_source().as_ref() != Some(source))
+                })
             {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::RevisionConflict,
@@ -566,6 +620,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             let effective =
                 self.session_edit_command(&plan.request.command, plan.request.expected)?;
             self.validate_request(effective.as_ref())?;
+            // 延后期间权限仍按原候选的完整需求重验，不能以投影任务代替授权。
+            for requirement in &plan.requirements {
+                self.authorize_requirement(&plan.request.command.principal, requirement)?;
+            }
             self.reference
                 .as_ref()
                 .ok_or_else(|| refs::invalid("reference session missing"))?

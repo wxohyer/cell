@@ -20,7 +20,7 @@
 2. **Preview completion 的统计可能受 Full callback 到达顺序影响。** `finish` 把非 Pending 状态一律视为 late；若 Full 先将记录设为 Completed，随后正常到达的 Preview callback 也会被排除出 reached/pXX，即使没有 supersede、cancel 或 close。应补 Full-before-Preview 合同回归，或明确证明并约束该事件顺序。未将它写成已观测 Native 失败。
 3. **两种 NoOp API 的分母不同。** `no_op_now()` 只计 attempted/no_op_count；`mark_no_op_now(token)` 保留的记录仍进入 visible_retained 和 phase eligible。当前 Native 调用前者，因此不是当前 App 的确定缺陷；若后者继续作为公开 collector API，需统一或明确两者语义。
 
-上述定位均在 [navigation_diagnostics.rs](/Volumes/App/worktrees/ca75/Cell/arena/raytrace/src/navigation_diagnostics.rs) 的 `State::finish`、`State::snapshot`、`phase_summary`、`snapshot_at`、`close_snapshot_at` 与两个 NoOp 方法。WIP 正在变化，主体哈希见末尾；后续修改应复核，不能沿用本报告的源码通过判断。
+上述定位均在 [navigation_diagnostics.rs](../../../../arena/raytrace/src/navigation_diagnostics.rs) 的 `State::finish`、`State::snapshot`、`phase_summary`、`snapshot_at`、`close_snapshot_at` 与两个 NoOp 方法。WIP 正在变化，主体哈希见末尾；后续修改应复核，不能沿用本报告的源码通过判断。
 
 ## 核对结果
 

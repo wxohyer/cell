@@ -212,6 +212,10 @@ pub struct Image {
 }
 
 impl Image {
+    /// 单次平铺绘制允许检查的最大候选格子数，包含被边界裁掉的首行／首列。
+    /// 非有限、退化、低于坐标精度或超预算的平铺整次不提交图片 quad；背景仍按样式绘制。
+    pub const MAX_TILED_QUADS: usize = 16_384;
+
     /// 创建默认主题样式的图片控件，允许暂时没有来源。
     pub fn new(source: Option<ImageSource>) -> Self {
         Self {
@@ -440,87 +444,145 @@ impl Image {
         source: ImageSource,
         tiling: ImageTiling,
     ) {
-        let bounds = self.bounds;
-        let bounds_width = bounds.max.x - bounds.min.x;
-        let bounds_height = bounds.max.y - bounds.min.y;
-        if bounds_width <= 0.0 || bounds_height <= 0.0 {
-            return;
-        }
-
         let tile_size = tiling.tile_size.unwrap_or(source.size);
-        if tile_size.x <= 0.0 || tile_size.y <= 0.0 {
+        let Some(horizontal) = TiledAxis::new(
+            self.bounds.min.x,
+            self.bounds.max.x,
+            tile_size.x,
+            tiling.spacing.x,
+            tiling.offset.x,
+        ) else {
+            return;
+        };
+        let Some(vertical) = TiledAxis::new(
+            self.bounds.min.y,
+            self.bounds.max.y,
+            tile_size.y,
+            tiling.spacing.y,
+            tiling.offset.y,
+        ) else {
+            return;
+        };
+        if horizontal
+            .count
+            .checked_mul(vertical.count)
+            .is_none_or(|count| count > Self::MAX_TILED_QUADS)
+        {
             return;
         }
-        let step_x = tile_size.x + tiling.spacing.x;
-        let step_y = tile_size.y + tiling.spacing.y;
-        if step_x <= 0.0 || step_y <= 0.0 {
+        // 先验证完整的有界几何，再提交任何图片 quad。后续格子遇到浮点精度退化时，
+        // 不能让同一图片留下已经提交的半幅结果。
+        let (Some(columns), Some(rows)) = (horizontal.slices(), vertical.slices()) else {
             return;
-        }
-
-        let start_x = bounds.min.x - tiling.offset.x.rem_euclid(step_x);
-        let start_y = bounds.min.y - tiling.offset.y.rem_euclid(step_y);
-
-        let base_u_min = info.uv_min.x;
-        let base_u_max = info.uv_max.x;
-        let base_v_min = info.uv_min.y;
-        let base_v_max = info.uv_max.y;
-        let uv_width = base_u_max - base_u_min;
-        let uv_height = base_v_max - base_v_min;
-
-        let mut y = start_y;
-        while y < bounds.max.y {
-            let tile_bottom = y;
-            let tile_top = y + tile_size.y;
-            let draw_min_y = tile_bottom.max(bounds.min.y);
-            let draw_max_y = tile_top.min(bounds.max.y);
-            if draw_max_y <= draw_min_y {
-                y += step_y;
-                continue;
-            }
-            let v_start = ((draw_min_y - tile_bottom) / tile_size.y).clamp(0.0, 1.0);
-            let v_end = ((draw_max_y - tile_bottom) / tile_size.y).clamp(0.0, 1.0);
-
-            let mut x = start_x;
-            while x < bounds.max.x {
-                let tile_left = x;
-                let tile_right = x + tile_size.x;
-                let draw_min_x = tile_left.max(bounds.min.x);
-                let draw_max_x = tile_right.min(bounds.max.x);
-                if draw_max_x <= draw_min_x {
-                    x += step_x;
-                    continue;
-                }
-                let u_start = ((draw_min_x - tile_left) / tile_size.x).clamp(0.0, 1.0);
-                let u_end = ((draw_max_x - tile_left) / tile_size.x).clamp(0.0, 1.0);
-
-                let mut u_min = base_u_min + uv_width * u_start;
-                let mut u_max = base_u_min + uv_width * u_end;
-                let mut v_min = base_v_min + uv_height * v_start;
-                let mut v_max = base_v_min + uv_height * v_end;
-
+        };
+        let uv_width = info.uv_max.x - info.uv_min.x;
+        let uv_height = info.uv_max.y - info.uv_min.y;
+        for row in &rows {
+            for column in &columns {
+                let mut u_min = info.uv_min.x + uv_width * column.uv_min;
+                let mut u_max = info.uv_min.x + uv_width * column.uv_max;
+                let mut v_min = info.uv_min.y + uv_height * row.uv_min;
+                let mut v_max = info.uv_min.y + uv_height * row.uv_max;
+                // 先按完整子图反射，再取当前可见 fraction。只交换裁后的端点会让
+                // 边缘的半幅 tile 取到错误的半幅内容。
                 if source.flip_x {
-                    std::mem::swap(&mut u_min, &mut u_max);
+                    u_min = info.uv_max.x - uv_width * column.uv_min;
+                    u_max = info.uv_max.x - uv_width * column.uv_max;
                 }
                 if source.flip_y {
-                    std::mem::swap(&mut v_min, &mut v_max);
+                    v_min = info.uv_max.y - uv_height * row.uv_min;
+                    v_max = info.uv_max.y - uv_height * row.uv_max;
                 }
-
-                let rect = Rect::from_min_max(
-                    Vec2::new(draw_min_x, draw_min_y),
-                    Vec2::new(draw_max_x, draw_max_y),
-                );
                 renderer.draw_image_quad(
-                    rect,
+                    Rect::from_min_max(
+                        Vec2::new(column.min, row.min),
+                        Vec2::new(column.max, row.max),
+                    ),
                     Vec2::new(u_min, v_min),
                     Vec2::new(u_max, v_max),
                     self.style.tint,
                 );
-
-                x += step_x;
             }
-
-            y += step_y;
         }
+    }
+}
+
+/// 平铺只以整数索引推进；f64 计算中间坐标，最终提交前再验证 f32 可表示的正面积。
+struct TiledAxis {
+    min: f64,
+    max: f64,
+    start: f64,
+    tile: f64,
+    step: f64,
+    count: usize,
+}
+
+struct TiledSlice {
+    min: f32,
+    max: f32,
+    uv_min: f32,
+    uv_max: f32,
+}
+
+impl TiledAxis {
+    fn new(min: f32, max: f32, tile: f32, spacing: f32, offset: f32) -> Option<Self> {
+        if ![min, max, tile, spacing, offset]
+            .into_iter()
+            .all(f32::is_finite)
+            || max <= min
+            || tile <= 0.0
+        {
+            return None;
+        }
+        // 保留原 f32 步距和周期相位语义，包括有重叠的负 spacing。
+        let step = tile + spacing;
+        if !step.is_finite() || step <= 0.0 {
+            return None;
+        }
+        let phase = offset.rem_euclid(step);
+        if !phase.is_finite() {
+            return None;
+        }
+        let start = f64::from(min) - f64::from(phase);
+        let count = ((f64::from(max) - start) / f64::from(step)).ceil();
+        if !count.is_finite() || count < 1.0 || count > Image::MAX_TILED_QUADS as f64 {
+            return None;
+        }
+        Some(Self {
+            min: f64::from(min),
+            max: f64::from(max),
+            start,
+            tile: f64::from(tile),
+            step: f64::from(step),
+            count: count as usize,
+        })
+    }
+
+    fn slices(self) -> Option<Vec<TiledSlice>> {
+        let mut slices = Vec::with_capacity(self.count);
+        for index in 0..self.count {
+            let start = self.start + index as f64 * self.step;
+            let end = start + self.tile;
+            if !start.is_finite() || !end.is_finite() || end <= start {
+                return None;
+            }
+            let min = start.max(self.min);
+            let max = end.min(self.max);
+            if max <= min {
+                continue;
+            }
+            let (draw_min, draw_max) = (min as f32, max as f32);
+            if !draw_min.is_finite() || !draw_max.is_finite() || draw_max <= draw_min {
+                return None;
+            }
+            slices.push(TiledSlice {
+                min: draw_min,
+                max: draw_max,
+                uv_min: ((min - start) / self.tile).clamp(0.0, 1.0) as f32,
+                uv_max: ((max - start) / self.tile).clamp(0.0, 1.0) as f32,
+            });
+        }
+        Some(slices)
     }
 }
 

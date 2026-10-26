@@ -387,26 +387,42 @@ fn cancelled_ime_marker_does_not_swallow_direct_text_in_next_input_batch() {
 }
 #[test]
 fn runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_events() {
-    let (prepared, label, _, input) = fixture();
+    let (prepared, label, button, input) = fixture();
     let mut ui = instance(&prepared);
     let too_large = "x".repeat(MAX_RUNTIME_VALUE_BYTES + 1);
-    assert!(ui.set_text(label, &too_large).is_err());
+    let host_error = ui.set_text(label, &too_large).unwrap_err();
+    assert_eq!(host_error.field, "runtime.capacity");
     assert_eq!(ui.get_text(label).unwrap(), "0");
+    // 单值上限属于 Host/state 合同；先恢复再绘制，避免 1 MiB 字形候选
+    // 先命中独立字体呈现门，使输入回滚测试根本没有触及 runtime.capacity。
+    let at_limit = "x".repeat(MAX_RUNTIME_VALUE_BYTES);
+    ui.set_text(label, &at_limit).unwrap();
+    assert_eq!(ui.get_text(label).unwrap().len(), MAX_RUNTIME_VALUE_BYTES);
+    ui.set_text(label, "0").unwrap();
     ui.focus(input).unwrap();
     ui.arrange(Vec2::new(480., 400.)).unwrap();
-    let value = "x".repeat(MAX_RUNTIME_VALUE_BYTES);
-    ui.set_text(input, &value).unwrap();
-    assert!(
-        ui.update_event(
-            Vec2::new(480., 400.),
-            UiInput::default(),
-            UiEventKind::Text(eui::UiTextEvent {
-                text: "over".into()
-            })
-        )
-        .is_err()
-    );
+    let value = "seed";
+    ui.set_text(input, value).unwrap();
+    let retained = ui.retained_value_bytes();
+    ui.set_state_budget(retained).unwrap();
+    assert!(ui.scene().font_atlas().borrow().last_error().is_none());
+    let lease = ui.input_lease();
+    let problem = match ui.update_event(
+        Vec2::new(480., 400.),
+        UiInput::default(),
+        UiEventKind::Text(eui::UiTextEvent {
+            text: "over".into(),
+        }),
+    ) {
+        Err(problem) => problem,
+        Ok(_) => panic!("the input must reach and exceed the configured runtime budget"),
+    };
+    assert_eq!(problem.field, "runtime.capacity");
+    assert!(ui.scene().font_atlas().borrow().last_error().is_none());
     assert_eq!(ui.get_text(input).unwrap(), value);
+    assert_eq!(ui.get_text(label).unwrap(), "0");
+    assert_eq!(ui.get_text(button).unwrap(), "Add");
+    assert_eq!(ui.retained_value_bytes(), retained);
     assert_eq!(
         ui.scene()
             .with_widget(ui.widget_for(input).unwrap(), |widget| widget
@@ -414,10 +430,29 @@ fn runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_even
                 .downcast_ref::<eui::TextInput>()
                 .unwrap()
                 .text()
-                .len())
+                .to_owned())
             .unwrap(),
-        MAX_RUNTIME_VALUE_BYTES
+        value
     );
+    assert!(
+        ui.update_with_lease(
+            Vec2::new(480., 400.),
+            UiInput::default(),
+            Some(UiEventKind::Text(eui::UiTextEvent {
+                text: "late".into()
+            })),
+            lease,
+        )
+        .is_err_and(|problem| problem.field == "runtime.lease")
+    );
+    let next = ui
+        .update(Vec2::new(480., 400.), UiInput::default())
+        .unwrap();
+    assert!(next.events.is_empty());
+    assert!(next.frame.actions.is_empty());
+    assert!(next.frame.ui_events.is_empty());
+    assert_eq!(ui.get_text(input).unwrap(), value);
+    assert_eq!(ui.retained_value_bytes(), retained);
 }
 #[test]
 fn current_ui_materializes_without_writing_author_bytes_or_losing_slots() {

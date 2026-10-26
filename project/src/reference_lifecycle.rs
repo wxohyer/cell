@@ -7,7 +7,6 @@ use crate::reference_format as refs;
 pub(crate) struct ReferenceReadAuthority {
     pub(crate) receipt: crate::ProjectPublicationReceipt,
     head: refs::Head,
-    state: refs::ObjectRef,
     live_source: refs::LiveSource,
     revision: ProjectRevision,
     cursor: ProjectEditCursor,
@@ -16,7 +15,6 @@ pub(crate) struct ReferenceReadAuthority {
 impl ReferenceReadAuthority {
     pub(crate) fn same_source(&self, other: &Self) -> bool {
         self.head == other.head
-            && self.state == other.state
             && self.live_source == other.live_source
             && self.revision == other.revision
             && self.cursor == other.cursor
@@ -141,7 +139,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(ReferenceReadAuthority {
             receipt: self.reference_publication_receipt(),
             head: reference.head.head.clone(),
-            state: reference.state_root.clone(),
             live_source: reference.live_source(),
             revision: self.revision,
             cursor: self.edit_cursor(),

@@ -22,6 +22,21 @@ impl PartialEq for LiveSource {
 }
 impl Eq for LiveSource {}
 impl LiveSource {
+    pub(crate) fn project(&self) -> db::ProjectId {
+        self.project
+    }
+    pub(crate) fn epoch(&self) -> crate::ProjectEditSessionId {
+        self.epoch
+    }
+    pub(crate) fn ordinal(&self) -> u64 {
+        self.ordinal
+    }
+    pub(crate) fn at_ordinal(&self, ordinal: u64) -> Self {
+        Self {
+            ordinal,
+            ..self.clone()
+        }
+    }
     /// 只供同一已校验候选的接受前捕获；不分配 ID 或安装新的权威状态。
     pub(crate) fn next_event(&self, ordinal: u64) -> Result<Self> {
         require(
@@ -52,7 +67,7 @@ impl Runtime {
             ordinal: self.sequence,
         }
     }
-    pub(crate) fn projection_source(&self) -> ProjectionSource {
+    pub(crate) fn base_projection_source(&self) -> ProjectionSource {
         ProjectionSource {
             state: self.state_root.clone(),
             // Coverage ACK 清除 latest_frame，但保留同一个有效前驱。
@@ -62,5 +77,47 @@ impl Runtime {
                 .root_view
                 .covered_frame_id),
         }
+    }
+    pub(crate) fn projection_source(&self) -> Option<ProjectionSource> {
+        match self.pending_reservations.last() {
+            Some(last) if last.sequence == self.sequence => {
+                last.projected().map(|value| ProjectionSource {
+                    state: value.state.clone(),
+                    previous_frame: Some(value.frame.digest),
+                })
+            }
+            None if self.sequence == self.head.head.root_view.last_sequence => {
+                Some(self.base_projection_source())
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn current_projected_frame(&self) -> Option<ObjectRef> {
+        self.pending_reservations
+            .last()
+            .and_then(|row| row.projected())
+            .map(|value| value.frame.clone())
+            .or_else(|| {
+                if self.pending_count == 0 {
+                    self.latest_frame.clone()
+                } else {
+                    None
+                }
+            })
+    }
+    pub(crate) fn pending_projected_objects(&self) -> Result<ObjectBatch> {
+        let mut budget = Budget::hot();
+        let mut objects = ObjectBatch::default();
+        for row in self.pending_reservations.ordered(&mut budget)? {
+            let value = row
+                .projected()
+                .ok_or_else(|| invalid("pending projection is not ready"))?;
+            let metadata =
+                retained_reservation::batch_retained_weight(&value.objects)?.metadata_bytes;
+            budget.work(metadata)?;
+            budget.stage(metadata)?;
+            objects.merge(value.objects.as_ref().clone());
+        }
+        Ok(objects)
     }
 }

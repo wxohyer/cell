@@ -7,7 +7,10 @@ use crate::{
 use cell_id::{IdGenerator, IdGeneratorExt};
 use cell_storage::AsyncStorage;
 use db::{AssetId, BlobId, OperationHistory, ProjectId};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 pub(crate) struct Runtime {
     pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
@@ -453,11 +456,26 @@ impl Runtime {
         &self,
         event: &PreparedEvent,
     ) -> Result<(PendingReservations, u64)> {
-        let reservations = self.reserve_event(&event.reservation)?;
+        let reservation = event.reservation.as_ref().ok_or_else(|| {
+            budget("original candidate requires exact projection before acceptance")
+        })?;
+        let reservations = self.reserve_event(reservation)?;
         // An ordinary ACK preserves the author source but can remove objects
         // reused by this already-prepared event. Measure against CURRENT pending
         // before any author/history installation, never a prepare-time delta.
         Ok((reservations, self.pending_payload_after(&event.objects)?))
+    }
+    pub(crate) fn check_prepared_event_admission(&self, event: &PreparedEvent) -> Result<()> {
+        let reservation = event.reservation.as_ref().ok_or_else(|| {
+            budget("original candidate requires exact projection before acceptance")
+        })?;
+        require(
+            self.sequence.checked_add(1) == Some(reservation.sequence),
+            "prepared original event ordinal",
+        )?;
+        self.ensure_event_reservation(reservation)?;
+        self.pending_payload_after(&event.objects)?;
+        Ok(())
     }
     fn pending_payload_after(&self, objects: &ObjectBatch) -> Result<u64> {
         let additional = objects
@@ -587,20 +605,6 @@ impl Runtime {
             terminal_ref.clone(),
             b,
         )?;
-        b.phase(VisitPhase::StateIndex);
-        let root = StateRoot {
-            expired_result_snapshots_through: self.expired_result_snapshots_through,
-            author: author.project(self.project, &mut objects, b)?,
-            saved: saved.project(self.project, &mut objects, b)?,
-            images: images.project(self.project, &mut objects, b)?,
-            results: results.project(self.project, &mut objects, b)?,
-            history: history_ref,
-            catalog: self.catalog.clone(),
-            settings: self.settings.clone(),
-            cursor: result.to,
-            saved_through: self.saved_through,
-        };
-        let state_root = objects.put(self.project, Role::StateRoot, &root, b)?;
         let moved_entry = match kind {
             WalKind::Execute | WalKind::Redo => history.next_undo(),
             WalKind::Undo => history.next_redo(),
@@ -608,39 +612,44 @@ impl Runtime {
         }
         .and_then(|operation| operation.reference_entry())
         .map(|entry| entry.reference.clone());
-        require(objects.refs.len() <= 512, "WAL new-object fanout")?;
-        let frame = WalFrame {
-            save: None,
-            source: self.state_root.clone(),
-            entry: moved_entry,
-            new_objects: objects.refs.values().cloned().collect(),
-            epoch: result.to.session,
+        let source = self.live_source();
+        WalReservation::reserve_acceptance_metadata(&objects, b)?;
+        let facts = Arc::new(AcceptedEventFacts {
+            project: self.project,
+            live_before: source.clone(),
+            live_after: source.next_event(sequence)?,
+            indexes: [
+                author.clone(),
+                saved.clone(),
+                images.clone(),
+                results.clone(),
+            ],
+            history: history_ref,
+            catalog: self.catalog.clone(),
+            settings: self.settings.clone(),
+            saved_through: self.saved_through,
+            expired: self.expired_result_snapshots_through,
             sequence,
-            previous: self.latest_frame.as_ref().map(|r| r.digest).or(self
-                .head
-                .head
-                .root_view
-                .covered_frame_id),
             command_id: request.command.command_id,
             binding,
             kind,
             from: result.from,
             to: result.to,
-            state: state_root.clone(),
+            entry: moved_entry,
             terminal: terminal_ref,
+            objects: Arc::new(objects),
+            projected: OnceLock::new(),
+        });
+        let (reservation, projection_admission) = match WalReservation::from_facts(facts.clone(), b)
+        {
+            Ok(value) => (Some(value), None),
+            // 上界不足仍保原语义候选，等待原candidate的异步精确预备。
+            Err(error) if error.code == crate::ProjectErrorCode::BudgetExceeded => {
+                (None, Some(error))
+            }
+            Err(error) => return Err(error),
         };
-        let frame_ref = objects.put(self.project, Role::WalFrame, &frame, b)?;
-        let reservation = WalReservation::from_batch(
-            self.project,
-            sequence,
-            &objects,
-            state_root.clone(),
-            frame_ref.clone(),
-            result.to,
-            b,
-        )?;
-        self.ensure_event_reservation(&reservation)?;
-        self.pending_payload_after(&objects)?;
+        self.pending_payload_after(&facts.objects)?;
         Ok(PreparedEvent {
             author,
             images,
@@ -651,9 +660,10 @@ impl Runtime {
             saved,
             selections,
             owners,
-            objects,
-            frame: frame_ref,
-            state_root,
+            objects: facts.objects.clone(),
+            facts,
+            projection_admission,
+            exact_task: std::sync::Mutex::new(None),
             sequence,
         })
     }
@@ -666,19 +676,55 @@ impl Runtime {
         self.saved = event.saved;
         self.selections = event.selections;
         self.owners = event.owners;
-        self.pending.ledger_facts.extend(event.objects.ledger_facts);
-        self.pending.objects.extend(event.objects.objects);
-        self.pending.refs.extend(event.objects.refs);
-        self.pending.index_nodes.extend(event.objects.index_nodes);
+        self.pending
+            .ledger_facts
+            .extend(event.objects.ledger_facts.iter().cloned());
+        self.pending.objects.extend(
+            event
+                .objects
+                .objects
+                .iter()
+                .map(|(key, value)| (*key, value.clone())),
+        );
+        self.pending.refs.extend(
+            event
+                .objects
+                .refs
+                .iter()
+                .map(|(key, value)| (*key, value.clone())),
+        );
+        self.pending
+            .index_nodes
+            .extend(event.objects.index_nodes.iter().cloned());
         self.pending
             .history_nodes
-            .extend(event.objects.history_nodes);
-        self.latest_frame = Some(event.frame);
+            .extend(event.objects.history_nodes.iter().cloned());
         self.sequence = event.sequence;
-        self.state_root = event.state_root;
         self.pending_count += 1;
         self.pending_bytes = pending_bytes;
     }
+}
+/// 原接受事实与四个不可变索引根。projected只存派生成功结果，不是作者/发布权威。
+pub(crate) struct AcceptedEventFacts {
+    pub(crate) project: ProjectId,
+    pub(crate) live_before: LiveSource,
+    pub(crate) live_after: LiveSource,
+    pub(crate) indexes: [Index; 4],
+    pub(crate) history: ObjectRef,
+    pub(crate) catalog: ObjectRef,
+    pub(crate) settings: ObjectRef,
+    pub(crate) saved_through: crate::ProjectEditCursor,
+    pub(crate) expired: u64,
+    pub(crate) sequence: u64,
+    pub(crate) command_id: crate::ProjectCommandId,
+    pub(crate) binding: BlobId,
+    pub(crate) kind: WalKind,
+    pub(crate) from: crate::ProjectEditCursor,
+    pub(crate) to: crate::ProjectEditCursor,
+    pub(crate) entry: Option<ObjectRef>,
+    pub(crate) terminal: ObjectRef,
+    pub(crate) objects: Arc<ObjectBatch>,
+    pub(crate) projected: OnceLock<Arc<ProjectedEvent>>,
 }
 pub(crate) struct PreparedEvent {
     pub(crate) author: Index,
@@ -686,13 +732,14 @@ pub(crate) struct PreparedEvent {
     pub(crate) results: Index,
     pub(crate) result_ledger: QuotaSet,
     pub(crate) history_ledger: HistoryLedger,
-    pub(crate) reservation: WalReservation,
+    pub(crate) reservation: Option<WalReservation>,
     pub(crate) saved: Index,
     pub(crate) selections: BTreeMap<AssetId, SavedOwner>,
     pub(crate) owners: BTreeMap<AssetId, AuthorOwner>,
-    pub(crate) objects: ObjectBatch,
-    pub(crate) frame: ObjectRef,
-    pub(crate) state_root: ObjectRef,
+    pub(crate) objects: Arc<ObjectBatch>,
+    pub(crate) facts: Arc<AcceptedEventFacts>,
+    pub(crate) projection_admission: Option<crate::ProjectCommandError>,
+    pub(crate) exact_task: std::sync::Mutex<Option<FrozenPrefixProjection>>,
     pub(crate) sequence: u64,
 }
 

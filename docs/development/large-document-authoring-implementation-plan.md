@@ -17,8 +17,9 @@
    零用例、未运行、被前置阻断、合成单测和真实持久链必须明确区分。
 4. **阶段满足其退出条件即提交。** 用户可见接入须有同候选的真实应用门；纯内核/接口片
    可按自己的完整合同提交，但不能称产品启用。已耦合的新格式 WIP 不按文件机械拆成半成品交付。
-5. **不恢复 PreviewDocumentSync 优化。** 所有子代理最高 Astra/high；主代理负责整合与
-   证据复核，独立 QA 负责唯一构建/运行调度，真实窗口同时只交一个操作者。
+5. **不恢复 PreviewDocumentSync 优化。** 子代理默认 GPT-6.1 Sol/high，测试与QA用Sol/low；
+   复杂Core/状态机任务才用Astra/high且不超过此上限。主代理负责整合与证据复核，
+   独立QA负责唯一构建/运行调度，真实窗口同时只交一个操作者。
 6. **workspace 独立缓存。** 当前 Main 使用任务目录 `build/p3-history`，private 使用
    `build/p3-history-private`；后续固定各自目录，不交替复用。检查实际 exe、测试名单及候选身份。
 7. 所有可控构建缓存、日志、截图、QA 项目与下载物在 `/Volumes/App/codex` 的任务子目录；
@@ -123,6 +124,13 @@ P3 的最终强门包含：1000 混合操作、无保存/每次保存/每10次�
 新Saved canonical anchor不漂移、同Image重新表示后仍能精确读取Saved、Undo/重开正确。
 测试不得私自修改正式触发条件或伪造盘面绕门；若 R0/R1 批准新增维护触发机制，须按
 新正式策略重新冻结两个真实 checkpoint 的验收，并保留原失败证据。
+
+R1b-B已完成本片4Index/StateRoot/WalFrame派生投影、fixed-prefix及Save N/tail M/Host
+接线，Native/Web测试、1000混合、实际GUI与进程冷开完成；具体限制与本片Git结果见
+[进展记录](large-document-p2-p3-progress.md)。HistoryProjection/Ledger仍Hot，旧pre-Review
+耗尽走None维护时可能重新domain准备，保留为R1后续；不因此重开已经冻结的R1b子集或
+冒称整个P3完成。接下来继续热路径剩余/保存恢复及R2 canonical/精确Saved锚点，按原
+阶段边界测试、运行、文档和提交；Preview与UI行级按用户指定顺序保持。
 
 ## 5. P2：用户可见的属性与结构增量
 

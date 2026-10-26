@@ -20,6 +20,9 @@ pub(crate) struct JsonShapeBounds {
     pub(crate) depth: u16,
     pub(crate) max_string_bytes: u64,
 }
+fn budget_error(message: &str) -> crate::ProjectCommandError {
+    crate::reference_format::budget(message)
+}
 fn add(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b)
         .ok_or_else(|| budget("projection commitment addition overflow"))
@@ -405,10 +408,9 @@ impl RegularEventProjectionCommitment {
             roots = add(roots, index.retained_root_bytes())?;
         }
         let typed_ref_upper = sum([len(facts.refs.len())?, index_objects, 2])?;
-        require(
-            typed_ref_upper <= 513,
-            "ordinary projection frame ref fanout",
-        )?;
+        if typed_ref_upper > 513 {
+            return Err(budget_error("ordinary projection frame ref fanout"));
+        }
         let state_shape = state_shape(indexes)?;
         let frame_shape = frame_shape(&shape, typed_ref_upper - 1)?;
         let index_max = largest_index_shape()?;
@@ -435,7 +437,9 @@ impl RegularEventProjectionCommitment {
             frame_shape.encoded_bytes,
         ])?;
         let logical_upper = add(fact_logical, generated_bytes)?;
-        require(logical_upper <= 64 << 20, "ordinary projection logical cap")?;
+        if logical_upper > 64 << 20 {
+            return Err(budget_error("ordinary projection logical cap"));
+        }
         let largest_object = state_shape
             .encoded_bytes
             .max(frame_shape.encoded_bytes)
@@ -452,10 +456,9 @@ impl RegularEventProjectionCommitment {
             largest_object,
             typed_ref_upper,
         )?;
-        require(
-            retained_peak_upper <= 64 << 20,
-            "ordinary projection retained peak cap",
-        )?;
+        if retained_peak_upper > 64 << 20 {
+            return Err(budget_error("ordinary projection retained peak cap"));
+        }
         QuotaSet::validate_maintenance_slice()?;
         let legacy_copy = sum([
             mul(len(facts.objects.len())?, 256)?,

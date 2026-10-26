@@ -1,4 +1,4 @@
-//! R1a 接受/维护与 R1b 来源合同的独立 Native 回归。
+//! R1a 接受/维护与 R1b 延后投影、来源合同的独立 Native 回归。
 //! 作为 history.rs 的测试子模块，复用严格领域 fixture 与正式 Core 接口。
 //! 不引入公共观察 API，不复制预留/投影算法；执行结果以独立 QA 收据为准。
 use super::*;
@@ -28,6 +28,14 @@ const WORKING: &str = "qa.pending_scalar_working.v1";
 const OP: &str = "scalar.set";
 const SENTINEL: &str = "catalog-only-owner-must-not-be-traversed";
 const MAX: u64 = 4096;
+
+thread_local! {
+    // 仅测试线程内的领域解释计数；worker编码不能冒充重新解释原命令。
+    static REDUCER_INVOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+fn reducer_invocations() -> u64 {
+    REDUCER_INVOCATIONS.with(std::cell::Cell::get)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,6 +141,7 @@ impl ProjectDomainWorkingState for Body {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> std::result::Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        REDUCER_INVOCATIONS.with(|calls| calls.set(calls.get().checked_add(1).unwrap()));
         if owner != self.owner
             || request.target != target(owner)
             || request.operation.as_str() != OP
@@ -732,9 +741,21 @@ fn assert_same_tickets(
         assert_eq!(a.sequence, b.sequence);
         assert_eq!(a.logical, b.logical);
         assert_eq!(a.resident, b.resident);
+        assert_eq!(a.metadata, b.metadata);
         assert_eq!(a.cursor, b.cursor);
-        assert_eq!(a.refs, b.refs);
-        assert!(Arc::ptr_eq(&a.objects, &b.objects));
+        assert_eq!(a.refs_upper(), b.refs_upper());
+        assert_eq!(a.objects().refs, b.objects().refs);
+        assert!(Arc::ptr_eq(a.objects(), b.objects()));
+        match (a.facts(), b.facts()) {
+            (Some(a), Some(b)) => assert!(Arc::ptr_eq(a, b)),
+            (None, None) => {
+                assert!(Arc::ptr_eq(
+                    &a.projected().unwrap(),
+                    &b.projected().unwrap()
+                ));
+            }
+            _ => panic!("original reservation changed its facts/exact payload kind"),
+        }
     }
 }
 fn assert_same_history(
@@ -759,11 +780,22 @@ fn actual_typed_ref_reservation_keeps_logical_resident_axes_and_rejects_before_i
         let mut f = Fixture::new().await;
         let request = f.request(f.a, 1).await;
         f.accept(&request).await;
+        // 原typed-ref审计需要实际编码材料；只读Save review解析原N，不发布HEAD。
+        let review_request = source_save_request(&f);
+        let review = f
+            .session
+            .prepare_session_save(&review_request, f.session.edit_cursor())
+            .await
+            .unwrap();
+        drop(review);
         let source = f.session.reference.as_ref().unwrap();
         let tickets = reservations(&f.session);
         assert_eq!(tickets.len(), 1);
         let actual = &tickets[0];
-        let mut batch = (*actual.objects).clone();
+        let projected = actual
+            .projected()
+            .expect("readonly projection must resolve original ticket");
+        let mut batch = (*projected.objects).clone();
         let cached = source.catalog.clone();
         assert_eq!(cached.role, Role::Catalog);
         let hex = cached.digest.hex();
@@ -797,8 +829,8 @@ fn actual_typed_ref_reservation_keeps_logical_resident_axes_and_rejects_before_i
             source.project,
             actual.sequence,
             &batch,
-            actual.state.clone(),
-            actual.frame.clone(),
+            projected.state.clone(),
+            projected.frame.clone(),
             actual.cursor,
             &mut Budget::cold(),
         )
@@ -811,12 +843,19 @@ fn actual_typed_ref_reservation_keeps_logical_resident_axes_and_rejects_before_i
             rebuilt.resident,
             batch.objects.values().map(|b| b.len() as u64).sum::<u64>()
         );
-        assert!(rebuilt.refs.iter().any(|r| r == &cached));
-        assert!(!rebuilt.objects.objects.contains_key(&cached.digest));
+        assert!(
+            rebuilt
+                .projected()
+                .unwrap()
+                .refs
+                .iter()
+                .any(|r| r == &cached)
+        );
+        assert!(!rebuilt.objects().objects.contains_key(&cached.digest));
         let unique = crate::reference_format::admit_wal_refs(
             &crate::reference_format::QuotaSet::default(),
             source.project,
-            rebuilt.refs.iter().cloned(),
+            rebuilt.projected().unwrap().refs.iter().cloned(),
             &mut Budget::cold(),
         )
         .unwrap();
@@ -828,14 +867,14 @@ fn actual_typed_ref_reservation_keeps_logical_resident_axes_and_rejects_before_i
         let mut missing_frame = batch.clone();
         missing_frame
             .refs
-            .remove(&(actual.frame.role, actual.frame.digest));
+            .remove(&(projected.frame.role, projected.frame.digest));
         assert!(
             WalReservation::from_batch(
                 source.project,
                 actual.sequence,
                 &missing_frame,
-                actual.state.clone(),
-                actual.frame.clone(),
+                projected.state.clone(),
+                projected.frame.clone(),
                 actual.cursor,
                 &mut Budget::cold()
             )
@@ -858,8 +897,8 @@ fn actual_typed_ref_reservation_keeps_logical_resident_axes_and_rejects_before_i
                 source.project,
                 actual.sequence,
                 &wrong_length,
-                actual.state.clone(),
-                actual.frame.clone(),
+                projected.state.clone(),
+                projected.frame.clone(),
                 actual.cursor,
                 &mut Budget::cold()
             )
@@ -909,7 +948,13 @@ fn real_frozen_prefix_ack_preserves_same_cursor_noop_tail_and_failed_original_jo
             let gate = storage.gate.clone();
             let worker = Worker::spawn(gate.clone(), move || {
                 pollster::block_on(async {
+                    let calls = reducer_invocations();
                     let result = prepared.persist(&storage).await;
+                    assert_eq!(
+                        reducer_invocations(),
+                        calls,
+                        "the worker thread must not reinterpret the original command"
+                    );
                     (prepared, result)
                 })
             });
@@ -1003,6 +1048,30 @@ fn real_frozen_prefix_ack_preserves_same_cursor_noop_tail_and_failed_original_jo
     });
 }
 
+// 只驱动同一个owned候选的CPU续接；不重跑prepare/reducer，也不发布HEAD。
+async fn finish_owned_projection_steps(
+    session: &mut Session,
+    mut step: super::ReferencePrepareStep<SystemIdGenerator>,
+) -> super::ReferencePrepareStep<SystemIdGenerator> {
+    loop {
+        match step {
+            super::ReferencePrepareStep::Project { prepared, task } => {
+                let probe = task.probe().unwrap();
+                assert!(probe.parent.is_none() && probe.publication.is_none());
+                assert!(
+                    probe.projection.is_some(),
+                    "Project is the original candidate exact task"
+                );
+                let calls = reducer_invocations();
+                task.drive().await.unwrap();
+                assert_eq!(reducer_invocations(), calls);
+                step = session.continue_reference_prepared(prepared).unwrap();
+            }
+            other => return other,
+        }
+    }
+}
+
 #[test]
 fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source() {
     pollster::block_on(async {
@@ -1017,7 +1086,11 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
             let before = serde_json::to_value(&f.session.state).unwrap();
             let history = f.session.history.clone();
             let cursor = f.session.edit_cursor();
-            match f.session.reference_prepare_step(&original).unwrap() {
+            let step = f.session.reference_prepare_step(&original).unwrap();
+            match finish_owned_projection_steps(&mut f.session, step).await {
+                ReferencePrepareStep::Project { .. } => {
+                    unreachable!("owned projection was resolved")
+                }
                 ReferencePrepareStep::Ready(plan) => {
                     assert_eq!(plan.reference_request(), Some(&original));
                     assert_eq!(plan.expected_edit(), original.expected);
@@ -1127,7 +1200,11 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
                         .validate_reference_maintenance(&ticket, &original)
                         .unwrap();
                     assert!(f.session.reference_cached_edit(&original).is_none());
-                    match f.session.reference_prepare_step(&original).unwrap() {
+                    let step = f.session.reference_prepare_step(&original).unwrap();
+                    match finish_owned_projection_steps(&mut f.session, step).await {
+                        ReferencePrepareStep::Project { .. } => {
+                            unreachable!("owned projection was resolved")
+                        }
                         ReferencePrepareStep::Ready(plan) => {
                             ready = Some(plan);
                             break;
@@ -1712,7 +1789,7 @@ fn source_pair(
     session: &Session,
 ) -> (
     crate::reference_format::LiveSource,
-    crate::reference_format::ProjectionSource,
+    Option<crate::reference_format::ProjectionSource>,
 ) {
     let runtime = session.reference.as_ref().unwrap();
     (runtime.live_source(), runtime.projection_source())
@@ -1788,11 +1865,20 @@ fn live_and_projection_sources_survive_ordinary_ack_and_exact_coverage_checkpoin
         let mut f = Fixture::new().await;
         let first = f.request(f.a, 1).await;
         f.accept(&first).await;
+        // 接受N后没有伪造的current StateRoot；先用正式只读准备解析原N。
+        assert!(source_pair(&f.session).1.is_none());
+        let review_request = source_save_request(&f);
+        let review = f
+            .session
+            .prepare_session_save(&review_request, f.session.edit_cursor())
+            .await
+            .unwrap();
+        drop(review);
         let original = f.request(f.a, 2).await;
         let plan = f.session.prepare_session_edit(&original).await.unwrap();
         let ticket = f.session.capture_reference_maintenance(&original).unwrap();
         let before = source_pair(&f.session);
-        assert!(before.1.previous_frame.is_some());
+        assert!(before.1.as_ref().unwrap().previous_frame.is_some());
         let ordinary = f
             .session
             .freeze_recovery_batch()
@@ -1825,7 +1911,7 @@ fn live_and_projection_sources_survive_ordinary_ack_and_exact_coverage_checkpoin
         assert!(runtime.latest_frame.is_none());
         assert_eq!(
             runtime.head.head.root_view.covered_frame_id,
-            before.1.previous_frame
+            before.1.as_ref().unwrap().previous_frame
         );
         assert_eq!(
             source_pair(&f.session),
@@ -1966,3 +2052,6 @@ fn live_source_save_n_preserves_actual_tail_and_exact_saved_projection_on_cold_o
         f.assert_b_unchanged().await;
     });
 }
+
+#[path = "reference_deferred_projection_tests.rs"]
+mod reference_deferred_projection_tests;

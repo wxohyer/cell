@@ -26,6 +26,15 @@ enum SessionReviewBody<G> {
     Reference(super::reference_session::ReferenceReview<G>),
 }
 impl<G> ProjectPreparedSessionEdit<G> {
+    #[cfg(test)]
+    pub(crate) fn reference_event_for_test(
+        &self,
+    ) -> Option<&crate::reference_format::PreparedEvent> {
+        match &self.body {
+            SessionReviewBody::Reference(plan) => Some(plan.event_for_test()),
+            _ => None,
+        }
+    }
     fn request(&self) -> &ProjectCommandRequest {
         match &self.body {
             SessionReviewBody::Legacy(plan) => &plan.request,
@@ -143,18 +152,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectSessionEditRequest,
     ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
         if self.reference.is_some() {
-            let prepared = self.prepare_reference_edit(request)?;
-            return Ok(ProjectPreparedSessionEdit {
-                project: self.state.catalog.project_id,
-                expected: request.expected,
-                preview: prepared.preview.clone(),
-                requirements: prepared.requirements.clone(),
-                allocation_epoch: self.review_allocation_epoch,
-                policy_generation: self.entrypoint_policy_generation,
-                typed_bases: Default::default(),
-                no_op: false,
-                body: SessionReviewBody::Reference(prepared),
-            });
+            let mut prepared = self.prepare_reference_edit(request)?;
+            if prepared.needs_exact_projection() {
+                let runtime = self.reference.as_ref().expect("reference source");
+                if runtime.projection_source().is_none() {
+                    runtime.freeze_prefix_projection()?.drive().await?;
+                }
+                let task =
+                    prepared.projection_task(self.reference.as_ref().expect("reference source"))?;
+                task.drive().await?;
+                prepared.refine_exact_projection()?;
+            }
+            return Ok(self.wrap_reference_review(prepared));
         }
         let command = &request.command;
         self.validate_request(command)?;
@@ -495,6 +504,121 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         })
     }
 
+    fn wrap_reference_review(
+        &self,
+        prepared: super::reference_session::ReferenceReview<G>,
+    ) -> ProjectPreparedSessionEdit<G> {
+        ProjectPreparedSessionEdit {
+            project: self.state.catalog.project_id,
+            expected: prepared.request.expected,
+            preview: prepared.preview.clone(),
+            requirements: prepared.requirements.clone(),
+            allocation_epoch: self.review_allocation_epoch,
+            policy_generation: self.entrypoint_policy_generation,
+            typed_bases: Default::default(),
+            no_op: false,
+            body: SessionReviewBody::Reference(prepared),
+        }
+    }
+    pub(crate) fn continue_reference_prepared(
+        &mut self,
+        mut prepared: ProjectPreparedSessionEdit<G>,
+    ) -> Result<super::ReferencePrepareStep<G>, ProjectCommandError> {
+        use super::ReferencePrepareStep;
+        let SessionReviewBody::Reference(plan) = &mut prepared.body else {
+            return Ok(ReferencePrepareStep::Ready(prepared));
+        };
+        let request = plan.request.clone();
+        let effective = self.session_edit_command(&request.command, request.expected)?;
+        self.validate_request(effective.as_ref())?;
+        self.authorize(&request.command.principal, "project.view")?;
+        for required in &plan.requirements {
+            self.authorize_requirement(&request.command.principal, required)?;
+        }
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| crate::reference_format::invalid("prepared reference source missing"))?;
+        plan.check_live_source(runtime)?;
+        if plan.needs_exact_projection() && plan.exact_projection_ready() {
+            plan.refine_exact_projection()?;
+        }
+        if plan.needs_exact_projection() {
+            if runtime.pending_count == 0 {
+                let task = plan.projection_task(runtime)?;
+                return Ok(ReferencePrepareStep::Project { prepared, task });
+            }
+        } else {
+            match plan.check_admission(runtime) {
+                Ok(()) => return Ok(ReferencePrepareStep::Ready(prepared)),
+                Err(error)
+                    if error.code == ProjectErrorCode::BudgetExceeded
+                        && (runtime.pending_count > 0
+                            || runtime.sequence > runtime.head.head.root_view.covered_sequence) => {
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        // 原候选已经完成reducer/Entry/CID/IDs；维护后必须续它，不再次prepare。
+        let ticket = self.capture_reference_maintenance(&request)?;
+        self.request_reference_maintenance()?;
+        Ok(ReferencePrepareStep::Maintenance {
+            ticket,
+            prepared: Some(prepared),
+        })
+    }
+    async fn finish_reference_steps(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+        mut step: Result<super::ReferencePrepareStep<G>, ProjectCommandError>,
+    ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
+        use super::ReferencePrepareStep;
+        let mut maintenance = 0u16;
+        loop {
+            match step? {
+                ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                ReferencePrepareStep::Project { prepared, task } => {
+                    task.drive().await?;
+                    step = self.continue_reference_prepared(prepared);
+                }
+                ReferencePrepareStep::Maintenance { ticket, prepared } => {
+                    if maintenance > 256 {
+                        return Err(crate::reference_format::budget(
+                            "original maintenance continuation bound",
+                        ));
+                    }
+                    maintenance += 1;
+                    self.validate_reference_maintenance(&ticket, request)?;
+                    self.flush_recovery().await.map_err(|error| match error {
+                        crate::session_recovery::RecoveryLogError::Reference(error) => error,
+                        other => crate::reference_format::io(other),
+                    })?;
+                    self.validate_reference_maintenance(&ticket, request)?;
+                    step = match prepared {
+                        Some(plan) => self.continue_reference_prepared(plan),
+                        None => self.reference_prepare_step(request),
+                    };
+                }
+            }
+        }
+    }
+    pub(super) async fn execute_reference_request(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+    ) -> ProjectSessionEditResult {
+        let step = self.reference_prepare_step(request);
+        match self.finish_reference_steps(request, step).await {
+            Ok(plan) => match plan.body {
+                SessionReviewBody::Reference(plan) => self.apply_reference_edit(plan),
+                _ => self.edit_failure(
+                    &request.command,
+                    crate::reference_format::invalid("reference execution kind"),
+                ),
+            },
+            Err(error) => self.edit_failure(&request.command, error),
+        }
+    }
+
     /// Consumes the exact reviewed candidate; no command preparation or ID allocation.
     pub(crate) fn reference_prepare_step(
         &mut self,
@@ -509,17 +633,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let mut budget = crate::reference_format::Budget::hot();
         match self.prepare_reference_edit_budget(request, &mut budget) {
-            Ok(prepared) => Ok(ReferencePrepareStep::Ready(ProjectPreparedSessionEdit {
-                project: self.state.catalog.project_id,
-                expected: request.expected,
-                preview: prepared.preview.clone(),
-                requirements: prepared.requirements.clone(),
-                allocation_epoch: self.review_allocation_epoch,
-                policy_generation: self.entrypoint_policy_generation,
-                typed_bases: Default::default(),
-                no_op: false,
-                body: SessionReviewBody::Reference(prepared),
-            })),
+            Ok(prepared) => {
+                let plan = self.wrap_reference_review(prepared);
+                self.continue_reference_prepared(plan)
+            }
             Err(error)
                 if error.code == ProjectErrorCode::BudgetExceeded
                     && budget.visit_exhausted()
@@ -543,6 +660,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         plan: ProjectPreparedSessionEdit<G>,
     ) -> ProjectSessionEditResult {
+        if let SessionReviewBody::Reference(reference) = &plan.body {
+            let request = reference.request.clone();
+            let step = self.continue_reference_prepared(plan);
+            return match self.finish_reference_steps(&request, step).await {
+                Ok(plan) => match plan.body {
+                    SessionReviewBody::Reference(reference) => self.apply_reference_edit(reference),
+                    _ => self.edit_failure(
+                        &request.command,
+                        crate::reference_format::invalid("prepared reference kind changed"),
+                    ),
+                },
+                Err(error) => self.edit_failure(&request.command, error),
+            };
+        }
         let prepared = match plan.body {
             SessionReviewBody::Reference(prepared) => return self.apply_reference_edit(prepared),
             SessionReviewBody::Legacy(prepared) => prepared,

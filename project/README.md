@@ -7,10 +7,12 @@ Native/真实Chrome功能链、实际GUI与新进程冷开已验；normal-projec
 R2 canonical/Saved anchor及UI行优化仍待后续。下列较早codec/内存阶段说明保留其当时
 边界，不能替代本片证据。新策略以[ADR-0036](../docs/adr/0036-canonical-author-documents-and-staged-persistence.md)为准。
 
-R1b-1 来源双guard、R1b-2A1 Index形状/持有上界与A2普通事件投影承诺提供内部前置能力；
-[A2合同与限制](docs/reference-wal-reservations.md#r1b-2a2普通事件投影承诺与原作业划拨)和
-[实际验证记录](../docs/development/large-document-p2-p3-progress.md)分别说明计量与运行。
-接受队列仍未启用延后投影，完整Session/RSS、SaveCompletion与多事件接线不由单事件合成器证明。
+R1b-1 来源双guard、A1 Index上界与A2普通事件承诺之后，R1b-B候选已将四Index及
+StateRoot/WalFrame组装接入原worker，保fixed-prefix、原CID/Entry与Save N/tail M。
+[派生投影合同](docs/reference-wal-reservations.md#r1b-b事实接受与派生投影)和
+[实际验证记录](../docs/development/large-document-p2-p3-progress.md)分别绑定双端测试、
+1000完整链、同包实际GUI/进程冷开及保留限制。完整P3、History热路径后续、canonical、normal-project
+及UI行级仍有阶段边界；类型/容量政策不扩称完整Session或实际RSS。
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 

@@ -8,8 +8,8 @@ pub(crate) struct ReferenceMaintenanceTicket {
     binding: std::sync::Weak<()>,
     pub(crate) command_id: ProjectCommandId,
     input: db::BlobId,
+    // 维护只重验原接受事实；派生投影完成不改变同一作者来源。
     live_source: refs::LiveSource,
-    projection_source: refs::ProjectionSource,
     sequence: u64,
     cursor: ProjectEditCursor,
     epoch: u64,
@@ -19,6 +19,10 @@ pub(crate) struct ReferenceMaintenanceTicket {
 }
 pub(crate) enum ReferencePrepareStep<G> {
     Ready(crate::ProjectPreparedSessionEdit<G>),
+    Project {
+        prepared: crate::ProjectPreparedSessionEdit<G>,
+        task: refs::FrozenPrefixProjection,
+    },
     Maintenance {
         ticket: ReferenceMaintenanceTicket,
         prepared: Option<crate::ProjectPreparedSessionEdit<G>>,
@@ -80,7 +84,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             command_id: request.command.command_id,
             input: refs::author_binding(request, &mut refs::Budget::hot())?,
             live_source: runtime.live_source(),
-            projection_source: runtime.projection_source(),
             sequence: runtime.sequence,
             cursor: self.edit_cursor(),
             epoch: self.state_epoch,
@@ -105,7 +108,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 && ticket.command_id == request.command.command_id
                 && ticket.input == refs::author_binding(request, &mut refs::Budget::hot())?
                 && ticket.live_source == runtime.live_source()
-                && ticket.projection_source == runtime.projection_source()
                 && ticket.sequence == runtime.sequence
                 && ticket.cursor == self.edit_cursor()
                 && request.expected == ticket.cursor

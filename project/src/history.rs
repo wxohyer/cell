@@ -102,6 +102,8 @@ mod reference_selection;
 #[cfg(feature = "memory-first-authoring")]
 pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrepareStep};
 #[cfg(feature = "memory-first-authoring")]
+pub(crate) use reference_save::{ReferenceSavePrepareStep, ReferenceSaveProjectionTicket};
+#[cfg(feature = "memory-first-authoring")]
 #[path = "reference_session.rs"]
 mod reference_session;
 #[path = "session_edit.rs"]

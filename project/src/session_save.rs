@@ -1147,6 +1147,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
     ) -> ProjectSessionSaveResult {
+        if self.reference.is_some() {
+            return match self
+                .prepare_session_save_with_history(
+                    request,
+                    expected,
+                    crate::ProjectSessionSaveHistory::Checkpoint,
+                )
+                .await
+            {
+                Ok(plan) => self.apply_prepared_session_save(plan).await,
+                Err(error) => self.reference_save_prepare_failure(request, error),
+            };
+        }
         let frozen = match self.freeze_session_save(request, expected) {
             Err(result) => return *result,
             Ok(Some(frozen)) => frozen,

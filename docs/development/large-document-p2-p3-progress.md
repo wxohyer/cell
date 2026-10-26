@@ -144,6 +144,64 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R1b-B 实际延后投影（有限阶段收口，2026-10-27）
+
+从`56eb210c`继续，完成普通事件的不可变facts/四Index/StateRoot/WalFrame原worker接线，
+Save N/tail M与Native/Web Host共享owned step，readonly准备不发布HEAD，未投影当前状态
+不返回假坐标。原wire/schema、creatorCID/EntryArc/Diff与hardcaps保持；不是R2 canonical/
+Saved anchor、R3全故障、normal-project、UI行级或P4/P5完成。详见
+[实施合同](../../project/docs/reference-wal-reservations.md#r1b-b事实接受与派生投影)。
+
+截至R5：Native新7+原来源10+实际Port4共21例通过，24个变更Rust前后hash一致；类型及
+测试目标编译通过。随后Native默认/feature与wasm检查、真实Chrome/IDB Port4、Native Save并发4/准入2均
+实际通过，冻结清单156条分组记录、155个唯一路径hash一致（registry在config/tools重复计入）。
+原公共4例随后在Native/真实Chrome各4/4通过，
+1000混合两端完整oracle/冷恢复均完成，Native观察22个自然CP。两长例并行耗时525.33s/
+720.80s只作功能用例墙钟，不作输入延迟/P95。同候选新Native/Web/CLI构包和签名/字节检查通过；实际Native/Web GUI与新进程冷开
+随后完成，均按真实输入/数据/视觉分轴记录，不以无窗口测试替代。代码/工具/测试代理按本对话最新模型策略分别推进。
+
+保留原红灯：r3新前6通过，但3072个合法Namespaced ResultOnly/48前缀自然stale输入
+未触发fallback，496.62s后NOT_REACHED，max refs182/retained1,551,901。原源码/日志归档，
+不算生产数据反例或fallback通过。R4改用独立受验证codeword Delta域，tiny请求/diff，
+实际Delta约36MiB，原cap不改；empty pending下A2保守peak超64而Exact单份fit，正式自动
+Project/continue/apply/flush/cold读在R4/R5实际通过，不冒称自然stale路径已触达。
+
+R4旧来源#8空CP报object pass work；独立定位是empty publication clone仍收空模型metadata，
+codec额为0。R5仅当rows与五类集合全空时返回Default，非空路径与CP control escrow原样；
+原red先复验通过后补齐Native21。没有提高阈值、Cold或访问信额掩盖失败。
+
+证据在任务`p3-r1b-b/`的各TYPE checkpoints、`qa/native-smoke-r1/`、
+`qa/native-smoke-r4/`、`qa/native-smoke-r5/`及分角色审查/源码收据。格式门纯数据同步由
+Sol/high完成、独立Sol/low验证134families/118headers与portable31，原10protected methods/
+validator算法/schema/registry不变；仍与后续真实运行分轴绑定。预览优化继续暂停。
+
+Native真实文本Draft更新/取消保持历史0/0，确认、恢复后工具栏Undo/Redo、手动Save
+独立checkpoint、UndoSave/自然Preserve/RedoSave、原B完整字节/pin不变通过。原68053
+normalQuit exit0，69454新进程同项目冷开，HEAD/fullhistory IDs+creatorCID/Saved pin/
+AB全文及完整author快照一致，实际Inspector120/0，再normalQuit exit0。
+
+Web在独立headed profile/origin50563以原ticket1正式创建项目，held-move Draft截图与
+readonly IDB证明未改HEAD/history，pointer-up前Escape取消；确认/Undo/Redo/manualSave/
+UndoSave/RedoSave与原B不变通过。页面reload和实际Ctrl+O重开原project通过；69553
+正常关闭不存在后70007新browser进程同profile冷开，再经真实picker确认原project，
+完整HEAD/state/history/AB正文及Saved原pin不变，实际Inspector120/80，最终正常关闭。
+本GUI顺序操作不冒称Save N/tail M并发，该项由实际Native/Web Port4单独证明。
+
+原Native两次CUA超时路由仍NOTPASS；只读端口一直响应，sample主线程Metal drawable
+等待，源码8关键文件同HEAD，未据此判Session死锁或B回归。解焦点后单次工具栏Undo
+有独立成功证据，B导航后fresh只读观察到实际生效。未改render/Preview/帧率/重建候选。
+Native atomic-drag中途Esc仍NOTRUN，与文本取消和Web held-drag取消分开。CUA quit后
+只读查询曾自动启动owned空窗口69431，已区分并正常清理，不拿空窗口误判cold失败。
+两次Native启动配方路径问题（SUN_LEN和symlink私有目录校验）保原件，最终用真实700
+短目录/Volumes/App/codex/r1bb5e，原任务e目录软链保历史引用；全部仍在授权任务生成根。
+
+最终构包证据`gui-candidate-r5/candidate-ready.json`、GUI总收据
+`gui-acceptance-r5/overall-receipt.json`绑定完整冻结清单/NativeCLIWeb字节，最终owned app/
+browser/server均清理。Final文档/静态/Git提交收据另绑定；本片退出不等于P3全部完成。
+
+旧HotHistoryStage在ReferenceReview形成前Budget耗尽的None维护分支仍可能重新domain
+准备，明确留R1后续收口；已形成原facts/候选后的worker/Exact/维护不重做语义/IDs已验证。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与
@@ -183,8 +241,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
   按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
-- 按本次用户指定，本对话所有子智能体最高采用 Astra／high，不使用更高推理档位。
-  Read scale review 协议审查已按此接续；编码 Sol／high、QA 原较低配置保持。
+- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，测试与 QA 使用 GPT-6.1 Sol／low；
+  复杂 Core 架构／状态机任务才使用 Astra／high，且不超过此上限。
 - 前一轮暂停的 UI PreviewDocumentSync 优化不纳入本次。P2 的 Blueprint 可见图切片
   按其独立设计推进，不借此修改 UI 预览同步算法。
 - 正式容量保持现有限制，5k／10k 及新大正文能力待 P4。原课件与历史不迁移、不删除；

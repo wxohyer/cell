@@ -65,6 +65,40 @@ pub(crate) struct Budget {
     resident: u64,
 }
 impl Budget {
+    pub(crate) fn remaining_allowance(&self) -> BudgetAllowance {
+        BudgetAllowance {
+            visits: self.visits,
+            logical_io: self.logical_io,
+            work: self.work,
+            stage: self.staged,
+            resident: self.resident,
+        }
+    }
+    /// 两个已消费过的phase只补缺额，先原子锁定再转入；保留原phase的累计诊断。
+    pub(crate) fn fund_pair(
+        &mut self,
+        first: &mut Self,
+        first_need: BudgetAllowance,
+        second: &mut Self,
+        second_need: BudgetAllowance,
+    ) -> Result<()> {
+        let missing = |phase: &Self, need: BudgetAllowance| BudgetAllowance {
+            visits: need.visits.saturating_sub(phase.visits),
+            logical_io: need.logical_io.saturating_sub(phase.logical_io),
+            work: need.work.saturating_sub(phase.work),
+            stage: need.stage.saturating_sub(phase.staged),
+            resident: need.resident.saturating_sub(phase.resident),
+        };
+        let (a, b) = self.take_pair(missing(first, first_need), missing(second, second_need))?;
+        for (phase, extra) in [(first, a), (second, b)] {
+            phase.visits += extra.visits;
+            phase.logical_io += extra.logical_io;
+            phase.work += extra.work;
+            phase.staged += extra.staged;
+            phase.resident += extra.resident;
+        }
+        Ok(())
+    }
     /// 先核所有合计轴，再一次划拨。第二次切分由合计证明保证成功；没有退款路径。
     pub(crate) fn take_pair(
         &mut self,
@@ -434,6 +468,23 @@ pub(crate) struct ObjectBatch {
     )>,
 }
 impl ObjectBatch {
+    #[cfg(test)]
+    pub(crate) fn index_node_count(&self) -> usize {
+        self.index_nodes.len()
+    }
+    pub(crate) fn merge_charged(&mut self, other: &Self, b: &mut Budget) -> Result<()> {
+        let legacy = (other.objects.len() as u64)
+            .checked_mul(256)
+            .and_then(|n| n.checked_add((other.refs.len() as u64).checked_mul(256)?))
+            .and_then(|n| n.checked_add((other.ledger_facts.len() as u64).checked_mul(128)?))
+            .ok_or_else(|| budget("projection metadata merge overflow"))?;
+        let weight = super::retained_reservation::batch_retained_weight(other)?;
+        let metadata = legacy.max(weight.metadata_bytes);
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        self.merge(other.clone());
+        Ok(())
+    }
     pub fn raw(
         &mut self,
         project: ProjectId,

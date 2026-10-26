@@ -400,6 +400,22 @@ impl Node {
     }
 }
 impl Index {
+    /// 原索引的逐节点投影。只持不可变根；每次step最多编码一个闭合IndexNode。
+    pub(crate) fn projection_stepper(&self, b: &mut Budget) -> Result<IndexProjectionStepper> {
+        let retained = IndexProjectionStepper::retained_upper()?;
+        b.stage(retained)?;
+        b.work(retained)?;
+        let mut stack = Vec::with_capacity(65);
+        if let Some(root) = &self.0 {
+            stack.push(IndexProjectionVisit::Enter(root.clone()));
+        }
+        Ok(IndexProjectionStepper {
+            stack,
+            values: Vec::with_capacity(33),
+            count: self.len(),
+            completed: None,
+        })
+    }
     pub(crate) fn projection_bounds(&self) -> IndexProjectionBounds {
         self.0
             .as_ref()
@@ -667,6 +683,116 @@ impl Index {
             walk(n, &mut out, b)?;
         }
         Ok(out)
+    }
+}
+
+#[derive(Clone)]
+enum IndexProjectionVisit {
+    Enter(Arc<Node>),
+    Leave(Arc<Node>),
+}
+pub(crate) struct IndexProjectionStepper {
+    stack: Vec<IndexProjectionVisit>,
+    values: Vec<ObjectRef>,
+    count: u64,
+    completed: Option<IndexRoot>,
+}
+impl IndexProjectionStepper {
+    pub(crate) fn retained_upper() -> Result<u64> {
+        bound_sum([
+            std::mem::size_of::<Self>() as u64,
+            bound_mul(65, std::mem::size_of::<IndexProjectionVisit>() as u64)?,
+            bound_mul(33, std::mem::size_of::<ObjectRef>() as u64)?,
+            bound_mul(2, allocation_slack()?)?,
+        ])
+    }
+    pub(crate) fn step(
+        &mut self,
+        project: ProjectId,
+        objects: &mut ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<ProjectionStep> {
+        if self.completed.is_some() {
+            return Ok(ProjectionStep::Ready);
+        }
+        let Some(visit) = self.stack.last().cloned() else {
+            require(
+                self.values.len() == usize::from(self.count > 0),
+                "index stepper result arity",
+            )?;
+            self.completed = Some(IndexRoot {
+                tree: self.values.pop(),
+                count: self.count,
+            });
+            return Ok(ProjectionStep::Ready);
+        };
+        match visit {
+            IndexProjectionVisit::Enter(node) => {
+                b.visit()?;
+                if let Some(reference) = node.stored.get() {
+                    reference.check(project, Role::IndexNode)?;
+                    self.stack.pop();
+                    self.values.push(reference.clone());
+                } else {
+                    match &node.body {
+                        Body::Leaf(entries) => {
+                            let reference = objects.put(
+                                project,
+                                Role::IndexNode,
+                                &IndexNode::Leaf {
+                                    entries: entries.clone(),
+                                },
+                                b,
+                            )?;
+                            objects
+                                .index_nodes
+                                .push((Arc::downgrade(&node), reference.clone()));
+                            self.stack.pop();
+                            self.values.push(reference);
+                        }
+                        Body::Branch(left, right) => {
+                            require(self.stack.len() + 2 <= 65, "index stepper stack bound")?;
+                            self.stack.pop();
+                            self.stack.push(IndexProjectionVisit::Leave(node.clone()));
+                            self.stack.push(IndexProjectionVisit::Enter(right.clone()));
+                            self.stack.push(IndexProjectionVisit::Enter(left.clone()));
+                        }
+                    }
+                }
+            }
+            IndexProjectionVisit::Leave(node) => {
+                let Body::Branch(_, right_node) = &node.body else {
+                    return Err(invalid("index leave is not branch"));
+                };
+                require(self.values.len() >= 2, "index stepper child pair")?;
+                let count = self.values.len();
+                let right = self.values[count - 1].clone();
+                let left = self.values[count - 2].clone();
+                let body = IndexNode::Branch {
+                    left,
+                    right,
+                    split_key: right_node.min.clone(),
+                    min_key: node.min.clone(),
+                    max_key: node.max.clone(),
+                    count: node.count,
+                    height: node.height,
+                };
+                let reference = objects.put(project, Role::IndexNode, &body, b)?;
+                objects
+                    .index_nodes
+                    .push((Arc::downgrade(&node), reference.clone()));
+                self.stack.pop();
+                self.values.truncate(count - 2);
+                self.values.push(reference);
+            }
+        }
+        require(self.values.len() <= 33, "index stepper values bound")?;
+        Ok(ProjectionStep::More)
+    }
+    pub(crate) fn result(&self) -> Result<IndexRoot> {
+        self.completed
+            .clone()
+            .ok_or_else(|| invalid("index projection not ready"))
     }
 }
 

@@ -61,6 +61,39 @@ KnownFailed/Projecting取消两动态项按独立退出判定列P3-R3必补，�
 P4/P5只并行完成前置合同草稿；P6只读核验工具已独立提交789366cc，不是产品P6完成。
 下一步按用户顺序继续P3热路径后续/保存恢复收敛，再UI行级更新；Preview优化继续暂停。
 
+## P3-R1b-1 进程内来源合同
+
+R1a 独立提交为 `59b2766e`，P4/P5 前置合同为 `e9c0fb0b`，P6 只读工具为 `789366cc`。
+当前片从已包含这些提交的 `1b1542f7` 开始，8份Rust实现将进程内接受来源与确切投影
+坐标分开。`LiveSource` 使用原lane弱身份、Project、类型化epoch和原event ordinal；
+`ProjectionSource` 继续核确切StateRoot和有效previous-frame。prepare/maintenance/Save
+保双guard，ReadAuthority保原head/state/revision/权限检查，未改wire/预算或Input/GUI。
+普通ACK及当前coverage CP保合法来源；同cursor的ResultOnly仍令旧prepared失效。
+Save N的实际edit/no-op tail M保持原条目、CID及live/持久双链，不删除原proof检查。
+
+独立源码审查无阻断；唯一QA实际通过原6+新4共10项Native来源回归，Native默认lib、
+feature all-targets、wasm feature lib检查，以及Native正式pair和32edit一次publicflush。
+真实Chrome以各自fresh profile/origin执行同两条逻辑用例通过；旧复用profile的两次
+先行通过仅保留preliminary，不当正式fresh门。Native/Chrome是同组两例跨端复验，
+不重复计独立逻辑用例。fmt通过，103Rust/9config/33tools在运行前后全部匹配。
+
+本片实际运行门使用正式Command/Session、真实文件/IDB及fresh-provider重开；未重跑
+R1a的1000序列、OS窗口交互或新视觉门，不声称新GUI/进程冷开证据。它是后续延后投影
+的来源合同前置，尚未移动派生多索引/StateRoot计算，也不声称时延、容量或完整P3改善。
+R2 canonical/Saved anchor、R3故障补门、normal-project和UI行级更新继续按计划。
+
+证据在任务 `p3-r1b/`：`core-source-freeze.json`、`qa-frozen.json`、
+`source-review/r1b-independent-review-receipt.json`、`qa/run-r1/qa-result.json`及
+`final-hash-axes.json`；格式门134 families/118 headers、30组portable工具回归、最终文档/依赖/差异检查通过；
+本片Git结果及精确字节在收口收据分别绑定。
+新增模块需要同步封闭静态清单；工具更改只复核精确shape及针对性负例，不修改Rust/wire，
+因此不重跑未受影响运行链。两条历史ca75绝对链接修正单独提交`b1a40a69`，只改导航。
+
+并行的P4/P5验证准备完成24个测试自有模型正负例与正式Rust接缝清单，生成物位于任务
+`p4-p5-validation-prep/`。这些只是fixture/oracle自测，正式codec/分页/CAS闭包门均未运行，
+`deletion_authorized=false`。下一步接正式decode/Command观察，不能当P4/P5产品通过。
+PreviewDocumentSync优化继续暂停。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与

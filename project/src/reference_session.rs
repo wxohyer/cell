@@ -8,7 +8,8 @@ pub(super) struct ReferenceReview<G> {
     pub(super) request: ProjectSessionEditRequest,
     pub(super) preview: crate::ProjectCommandPreview,
     pub(super) requirements: Vec<crate::AuthorizationRequirement>,
-    source: refs::ObjectRef,
+    live_source: refs::LiveSource,
+    projection_source: refs::ProjectionSource,
     epoch: u64,
     allocation: u64,
     policy: u64,
@@ -530,7 +531,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             request: request.clone(),
             preview,
             requirements,
-            source: reference.state_root.clone(),
+            live_source: reference.live_source(),
+            projection_source: reference.projection_source(),
             epoch: self.state_epoch,
             allocation: self.review_allocation_epoch,
             policy: self.entrypoint_policy_generation,
@@ -553,10 +555,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 || self.entrypoint_policy_generation != plan.policy
                 || !self.history.shares_root_with(&plan.history)
                 || self.edit_cursor() != plan.request.expected
-                || self
-                    .reference
-                    .as_ref()
-                    .is_none_or(|r| r.state_root != plan.source)
+                || self.reference.as_ref().is_none_or(|r| {
+                    r.live_source() != plan.live_source
+                        || r.projection_source() != plan.projection_source
+                })
             {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::RevisionConflict,

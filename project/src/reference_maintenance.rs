@@ -8,7 +8,8 @@ pub(crate) struct ReferenceMaintenanceTicket {
     binding: std::sync::Weak<()>,
     pub(crate) command_id: ProjectCommandId,
     input: db::BlobId,
-    source: refs::ObjectRef,
+    live_source: refs::LiveSource,
+    projection_source: refs::ProjectionSource,
     sequence: u64,
     cursor: ProjectEditCursor,
     epoch: u64,
@@ -78,7 +79,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             binding: self.prepared_outcomes.source_binding(),
             command_id: request.command.command_id,
             input: refs::author_binding(request, &mut refs::Budget::hot())?,
-            source: runtime.state_root.clone(),
+            live_source: runtime.live_source(),
+            projection_source: runtime.projection_source(),
             sequence: runtime.sequence,
             cursor: self.edit_cursor(),
             epoch: self.state_epoch,
@@ -102,7 +104,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .ptr_eq(&self.prepared_outcomes.source_binding())
                 && ticket.command_id == request.command.command_id
                 && ticket.input == refs::author_binding(request, &mut refs::Budget::hot())?
-                && ticket.source == runtime.state_root
+                && ticket.live_source == runtime.live_source()
+                && ticket.projection_source == runtime.projection_source()
                 && ticket.sequence == runtime.sequence
                 && ticket.cursor == self.edit_cursor()
                 && request.expected == ticket.cursor

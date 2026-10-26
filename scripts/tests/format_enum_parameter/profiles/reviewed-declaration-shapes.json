@@ -87,6 +87,15 @@
       "attributes": []
     },
     {
+      "kind": "mod",
+      "head": [
+        "mod",
+        "live_source",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
       "kind": "use",
       "head": [
         "use",
@@ -114,6 +123,22 @@
         ":",
         ":",
         "HistoryLedger",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
+        "live_source",
+        ":",
+        ":",
+        "{",
+        "LiveSource",
+        ",",
+        "ProjectionSource",
+        "}",
         ";"
       ],
       "attributes": []

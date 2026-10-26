@@ -8,8 +8,10 @@ pub(crate) use creation::{CreationRegistry, RegisteredTemplate, populate as popu
 mod flush;
 mod history;
 mod history_ledger;
+mod live_source;
 pub(crate) use flush::{FrozenFlush, PreparedFlush, notify_lane, read_mixed};
 pub(crate) use history_ledger::HistoryLedger;
+pub(crate) use live_source::{LiveSource, ProjectionSource};
 mod index;
 mod load;
 mod publication;

@@ -54,6 +54,26 @@ coverage-only恢复checkpoint保留已验证StateRoot/表示/历史/结果及最
 覆盖WAL前缀；不顺带全文materialize/reanchor、Image裁剪或结果退休。无新作者编辑时的
 维护可以消费原checkpoint工作。它不同于手动Save的可撤销历史checkpoint。
 
+## R1b-1：接受来源与投影来源
+
+后续持久投影延后先拆开两种进程内凭证。`LiveSource` 绑定原 publication lane 的弱身份、
+Project、WAL epoch 与原 event ordinal，不创建新的作者版本或延长 writer 生命周期。
+普通 ACK 不改变这个接受来源；ResultOnly/no-op 也推进原 ordinal，不能仅因作者 cursor
+相同就放行旧 prepared。`ProjectionSource` 保留确切 StateRoot 和有效 previous-frame
+摘要，表达已经编码的计划依赖，不声称这些对象已耐久。
+
+准备/维护/Save 同时复核两个来源，原权限、history、allocation、cursor 与 CID 检查继续
+有效。LiveSource 相等不替代已编码 WalFrame source/previous、Save witness/proof 或结果
+读取所要求的确切 CAS 关系。当前 coverage-only checkpoint 保持 exact StateRoot 与有效
+前驱映射；未来重表示若改变它们，必须重投影原固定事实或拒绝旧计划，不能只删除检查。
+
+ReadAuthority 额外绑定原 live 身份，保留原 head/state/revision/权限路径。Save N 与接受
+的 tail M 保留原来源连续性，同时仍核确切 before/after/frame 链。类型仅在进程内使用，
+不新增 wire、公开 ABI、第二 Session 或预算池。新增 Weak/坐标是有界捕获元数据，Save tail
+仍受原256事件约束；原64MiB pending模型不代表已计量全部SaveFlight驻留。不声称本片
+已移动派生索引计算或取得时延收益。
+实现与实际验证状态见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

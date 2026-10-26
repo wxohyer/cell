@@ -469,11 +469,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         if let Some(binding) = reference_body {
             if binding.selected.is_empty() {
-                if self
-                    .reference
-                    .as_ref()
-                    .is_none_or(|r| r.state_root != binding.source)
-                    || self.state_epoch != binding.epoch
+                if self.reference.as_ref().is_none_or(|r| {
+                    r.live_source() != binding.live_source
+                        || r.projection_source() != binding.source
+                }) || self.state_epoch != binding.epoch
                     || self.edit_cursor() != binding.expected
                 {
                     return Err(Box::new(self.save_failure(

@@ -23,7 +23,8 @@ pub(super) struct SaveBinding {
     pub policy: crate::ProjectSessionSaveHistory,
     pub digest: db::BlobId,
     pub frozen_digest: db::BlobId,
-    pub source: refs::ObjectRef,
+    pub live_source: refs::LiveSource,
+    pub source: refs::ProjectionSource,
     pub epoch: u64,
     pub allocation: u64,
     pub policy_generation: u64,
@@ -179,7 +180,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy,
             digest,
             frozen_digest,
-            source: reference.state_root.clone(),
+            live_source: reference.live_source(),
+            source: reference.projection_source(),
             epoch: self.state_epoch,
             allocation: self.review_allocation_epoch,
             policy_generation: self.entrypoint_policy_generation,
@@ -213,6 +215,8 @@ struct RuntimeCapture {
     sequence: u64,
     tip: Option<refs::ObjectRef>,
     state: refs::ObjectRef,
+    live_source: refs::LiveSource,
+    projection_source: refs::ProjectionSource,
     objects: refs::ObjectBatch,
     projection: refs::HistoryProjection,
     expired: u64,
@@ -241,6 +245,8 @@ impl RuntimeCapture {
             sequence: value.sequence,
             tip: value.latest_frame.clone(),
             state: value.state_root.clone(),
+            live_source: value.live_source(),
+            projection_source: value.projection_source(),
             objects: value.pending.clone(),
             projection: value.source_history.clone(),
             expired: value.expired_result_snapshots_through,
@@ -311,6 +317,8 @@ pub(super) struct AcceptedSaveTail {
     entry: Option<db::operation_history::HistoryEntryLease<ProjectChangeSet>>,
     before: refs::ObjectRef,
     after: refs::ObjectRef,
+    live_before: refs::LiveSource,
+    live_after: refs::LiveSource,
     frame: refs::ObjectRef,
     sequence: u64,
     from: ProjectEditCursor,
@@ -491,7 +499,8 @@ fn replay_history(
 > {
     refs::require(tail.len() <= 256, "accepted Save tail bound")?;
     let mut original_history = capture.binding.history.clone();
-    let mut original_state = capture.binding.source.clone();
+    let mut original_state = capture.binding.source.state.clone();
+    let mut original_live = capture.binding.live_source.clone();
     let mut sequence = capture.live.runtime.sequence;
     let mut cursor = capture.binding.expected;
     let mut history = capture.binding.history.clone();
@@ -517,6 +526,8 @@ fn replay_history(
         refs::require(
             sequence.checked_add(1) == Some(accepted.sequence)
                 && accepted.before == original_state
+                && accepted.live_before == original_live
+                && accepted.live_after == original_live.next_event(accepted.sequence)?
                 && accepted.from == cursor
                 && accepted.before_history.shares_root_with(&original_history),
             "continuous actual accepted Save tail",
@@ -543,12 +554,14 @@ fn replay_history(
         sequence = accepted.sequence;
         cursor = accepted.to;
         original_state = accepted.after.clone();
+        original_live = accepted.live_after.clone();
         original_history = accepted.after_history.clone();
     }
     refs::require(
         sequence == live.runtime.sequence
             && cursor == live.cursor
             && original_state == live.runtime.state
+            && original_live == live.runtime.live_source
             && original_history.shares_root_with(&live.history),
         "completion source is exact accepted tail, not refreshed freeze baseline",
     )?;
@@ -603,7 +616,7 @@ impl ReferenceSaveFlight {
         let header: refs::StateRoot = refs::read_mixed(
             storage,
             &objects,
-            &binding.source,
+            &binding.source.state,
             project,
             refs::Role::StateRoot,
             &mut b,
@@ -648,7 +661,7 @@ impl ReferenceSaveFlight {
             }
         }
         let witness = refs::FrozenSaveWitness {
-            source: binding.source.clone(),
+            source: binding.source.state.clone(),
             header,
             author: author_paths,
             saved: saved_paths,
@@ -1054,7 +1067,7 @@ impl ReferenceSaveFlight {
         let state = objects.put(project, refs::Role::StateRoot, &root, &mut b)?;
         let save = refs::SaveCompletion {
             original,
-            frozen_state: binding.source.clone(),
+            frozen_state: binding.source.state.clone(),
             frozen_binding: binding.frozen_digest,
             frozen_cursor: binding.expected,
             frozen_sequence: capture.live.runtime.sequence,
@@ -1350,7 +1363,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         refs::require(!guard.occupied(), "another publication owns the lane")?;
         refs::require(
-            reference.state_root == binding.source
+            reference.live_source() == binding.live_source
+                && reference.projection_source() == binding.source
                 && self.state_epoch == binding.epoch
                 && self.review_allocation_epoch == binding.allocation
                 && self.entrypoint_policy_generation == binding.policy_generation
@@ -1481,7 +1495,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     && self.state_epoch == candidate.live.epoch
                     && self.entrypoint_policy_generation == candidate.live.policy
                     && self.review_allocation_epoch == candidate.live.allocation
-                    && runtime.state_root == candidate.live.runtime.state
+                    && runtime.live_source() == candidate.live.runtime.live_source
+                    && runtime.projection_source() == candidate.live.runtime.projection_source
                     && self.history.shares_root_with(&candidate.live.history)
                     && runtime.head.bytes.as_ref() == candidate.live.runtime.head.bytes.as_ref(),
                 "Save completion exact sealed current source changed",
@@ -1702,7 +1717,8 @@ impl ReferenceSaveFlight {
             .as_ref()
             .ok_or_else(|| refs::invalid("Save tail reference authority missing"))?;
         refs::require(
-            data.live.runtime.state == runtime.state_root
+            data.live.runtime.live_source == runtime.live_source()
+                && data.live.runtime.projection_source == runtime.projection_source()
                 && data.live.cursor == session.edit_cursor()
                 && data.live.history.shares_root_with(&session.history),
             "accepted Save tail current source is discontinuous",
@@ -1732,6 +1748,11 @@ impl ReferenceSaveFlight {
             sequence: event.sequence,
             tip: Some(event.frame.clone()),
             state: event.state_root.clone(),
+            live_source: runtime.live_source().next_event(event.sequence)?,
+            projection_source: refs::ProjectionSource {
+                state: event.state_root.clone(),
+                previous_frame: Some(event.frame.digest),
+            },
             objects: refs::ObjectBatch::default(),
             projection: runtime.source_history.clone(),
             expired: runtime.expired_result_snapshots_through,
@@ -1758,6 +1779,8 @@ impl ReferenceSaveFlight {
             entry,
             before: runtime.state_root.clone(),
             after: event.state_root.clone(),
+            live_before: runtime.live_source(),
+            live_after: next.runtime.live_source.clone(),
             frame: event.frame.clone(),
             sequence: event.sequence,
             from: result.from,

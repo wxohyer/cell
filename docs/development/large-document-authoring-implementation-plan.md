@@ -71,6 +71,23 @@
 | P3-R3 发布与结果生命周期 | publication lane、creation recovery、结果查询、Headless/GUI调度；复用现有原plan和writerguard | Create/Save/flush/CP原plan Source/Intent/Final可判定；Unknown不重发，迟到成功不丢；缺完成/重复完成幂等；详情过期不重做旧CID；真实Native/IDB故障边界 |
 | P3-R4 正常项目能力与接入收口 | 实际领域descriptor/reducer/codec与Project操作，App/CLI/Agent同入口；移除只为首片存在的2-owner/无依赖限制或明确开发限定 | 当前合法规模下项目/资产/目录/设置、BP/UI/Scene及依赖的必需操作表齐备；真正不支持的项明确限制且不默认启用；同候选Native/Chrome及真实GUI/CLI新建、编辑、保存、冷开；文档与阶段提交 |
 
+### R1b-1：进程内来源与持久坐标分离
+
+R1a 已提交 `59b2766e`。R1b 先完成一个有限前置片：以原 Session publication lane 身份、
+Project、epoch 与已存在 event ordinal 表达进程内 LiveSource，不引入新的作者 revision、
+可写 Session 或 wire。普通 ACK 不推进该来源；ResultOnly/no-op 即使作者 cursor 不变，
+仍按其实际 event ordinal 改变来源。准备、维护与 Save 的来源检查共用这个含义。
+
+已经编码的 PreparedEvent、Save witness/proof、结果和 flush 继续持有并校验确切 CAS
+StateRoot／frame 映射。LiveSource 相等不允许忽略持久表示变化；若以后 checkpoint
+重表示，必须重投影原固定事实或证明等价映射，才能复用原语义候选。当前 coverage-only
+checkpoint 保留 exact StateRoot，本片验证这一事实，不将它描述为已有误失效缺陷。
+
+最小门为同 cursor 的 ResultOnly 使旧 prepare 失效、普通 ACK 与 coverage CP 保持合法
+映射、异 lane/epoch 拒绝、原 Save N/tail M 和完整双端公开循环。唯一 QA 在来源冻结后
+运行定向 Native、wasm 与真实 Chrome 验证；内部来源片复用未改变的 Input/GUI 合同，
+不声称 UI 性能或全面延后投影完成。下一片再移动派生索引/根的实际计算。
+
 P3-R1/R2 的验证使用批准的有限操作集合先封闭核心，不据此宣称 P3-R4 通用能力完成。
 若两owner/无依赖等首片限制仍在，只能标记 P3-core 受限候选，不能关闭 P3-R4、
 宣称 normal-project 完成或默认启用。

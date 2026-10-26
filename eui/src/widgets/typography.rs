@@ -288,6 +288,9 @@ impl Typography {
         if self.variant != variant {
             self.variant = variant;
             self.refresh_managed_style();
+            // 即使调用方完整拥有样式，块级换行与标题字重仍依赖排版角色。
+            self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -296,7 +299,7 @@ impl Typography {
         self.tone
     }
 
-    /// 切换语义色调并刷新主题管理样式；现有实现同时请求 Layout 与重绘。
+    /// 切换语义色调；主题管理的颜色变化仅重绘，完整自定义样式继续由调用方拥有。
     pub fn set_tone(&mut self, tone: TypographyTone) {
         if self.tone != tone {
             self.tone = tone;
@@ -309,20 +312,34 @@ impl Typography {
         self.decorations
     }
 
-    /// 静默设置装饰组合，变化请求 Layout 与重绘。
+    /// 静默设置装饰；只有实际字体请求或内边距变化才重新布局，颜色与划线只重绘。
     pub fn set_decorations(&mut self, decorations: TypographyDecorations) {
         if self.decorations != decorations {
+            let padding = self.effective_padding();
+            let request = self.request();
             self.decorations = decorations;
             self.dirty = true;
-            self.layout_dirty = true;
+            self.layout_dirty |= padding != self.effective_padding() || request != self.request();
         }
     }
 
-    /// 静默设置禁用状态并推进编辑修订；门禁变化请求 Paint，不直接确认编辑。
+    /// 静默设置禁用状态并推进编辑修订；禁用会丢弃未确认编辑与按下，不产生提交。
+    /// 退出编辑改变内容和操作区时重新布局，单纯禁用配色变化只重绘。
     pub fn set_disabled(&mut self, disabled: bool) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.disabled != disabled {
             self.disabled = disabled;
+            if disabled {
+                self.layout_dirty |= self.editing;
+                self.editing = false;
+                self.edit_buffer.clear();
+                self.edit_original.clear();
+                self.preedit.clear();
+                self.cursor = 0;
+                self.caret_rect.set(None);
+                self.pressed_action = None;
+                self.copy_feedback_remaining = 0.0;
+            }
             self.dirty = true;
         }
     }
@@ -371,7 +388,7 @@ impl Typography {
     /// 静默开关行内编辑并推进修订；进入时复制正文为草稿，退出时清除组合文本及光标，不自动提交。
     pub fn set_editing(&mut self, editing: bool) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
-        if editing == self.editing || (editing && self.editable.is_none()) {
+        if editing == self.editing || (editing && (self.editable.is_none() || self.disabled)) {
             return;
         }
         if editing {
@@ -440,10 +457,12 @@ impl Typography {
 
     fn refresh_managed_style(&mut self) {
         if self.theme_managed {
-            self.style = TypographyStyle::from_theme(&self.theme, self.variant, self.tone);
+            self.apply_resolved_style(TypographyStyle::from_theme(
+                &self.theme,
+                self.variant,
+                self.tone,
+            ));
         }
-        self.dirty = true;
-        self.layout_dirty = true;
     }
 
     fn effective_padding(&self) -> Vec2 {
@@ -1085,12 +1104,17 @@ impl Widget for Typography {
     }
 
     fn is_focusable(&self) -> bool {
-        self.copyable.is_some()
-            || self.editable.is_some()
-            || self
-                .ellipsis
-                .as_ref()
-                .is_some_and(|ellipsis| ellipsis.expandable || ellipsis.collapsible)
+        !self.disabled
+            && (self.copyable.is_some()
+                || self.editable.is_some()
+                || self
+                    .ellipsis
+                    .as_ref()
+                    .is_some_and(|ellipsis| ellipsis.expandable || ellipsis.collapsible))
+    }
+
+    fn is_enabled(&self) -> bool {
+        !self.disabled
     }
 
     fn focus_policy(&self) -> FocusPolicy {
@@ -1107,6 +1131,15 @@ impl Widget for Typography {
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if self.disabled {
+            // Scene 会退休禁用来源；直接或迟到的投递也不得重新开始编辑或确认旧按下。
+            if matches!(&event.kind, UiEventKind::Pointer(pointer)
+                if matches!(pointer.kind, PointerEventKind::Up | PointerEventKind::Cancel))
+            {
+                ctx.release_pointer();
+            }
             return;
         }
         if matches!(

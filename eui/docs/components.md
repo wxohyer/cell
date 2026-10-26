@@ -36,6 +36,20 @@ strong/italic 通过 `FontRequest` 的真实 weight/style face 选择实现。�
 Regular/Semibold 与 Normal/Italic 组合；WASM 使用应用注册的字体 variant，缺失时按既有
 fallback 链回退，不通过重复描边伪造粗体。
 
+Typography 禁用会静默丢弃未确认编辑、IME/preedit 和按下状态，退出焦点资格；
+重新启用后，旧指针释放和旧剪贴板回执不能提交。色调、underline/delete/mark 等纯绘制
+变化只请求 Paint；字体度量和实际留边改变仍请求 Layout。Badge 相同文字的状态色切换
+同样只绘制，Processing 圆环不改变既有布局占位。
+
+## Image 平铺预算
+
+Rust `ImageStyle` 的 Tiled 平铺使用有界整数格子索引，不通过 f32 累加推进。
+`Image::MAX_TILED_QUADS` 为 **16,384** 个候选格子；两轴数量及乘积在分配和绘制前校验。
+参数必须有限、尺寸和步距必须为正，最终坐标必须能表达正面积。非法、超预算或精度退化时，
+本次整幅图片平铺不提交任何图片 quad，背景仍按原独立样式绘制，不留下半幅图片。
+正常负 spacing 的重叠、周期 offset、裁剪、透明 tint 与 UV 翻转保持。
+接口、降级和回归见[Image 文档](image.md)。
+
 ## Menu
 
 `Menu` 用于常驻导航，支持 horizontal、vertical 和 inline 模式。业务层通过稳定

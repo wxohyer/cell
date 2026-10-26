@@ -125,14 +125,17 @@ impl Badge {
         }
     }
 
-    /// 静默切换语义状态点与文本；内容变化时请求布局与绘制。
+    /// 静默切换语义状态点与文本；模式或文字改变时布局，同占位的状态颜色只重绘。
     pub fn set_status(&mut self, status: BadgeStatus, text: impl Into<String>) {
         let text = text.into();
         if self.indicator != BadgeIndicator::Status(status) || self.status_text != text {
+            let layout_changed =
+                !matches!(self.indicator, BadgeIndicator::Status(_)) || self.status_text != text;
             self.indicator = BadgeIndicator::Status(status);
             self.status_text = text;
             self.dirty = true;
-            self.layout_dirty = true;
+            // Processing 的外环在 render 内绘制，不改变原状态点与文字的布局占位。
+            self.layout_dirty |= layout_changed;
         }
     }
 

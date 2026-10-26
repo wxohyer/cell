@@ -1,8 +1,8 @@
-//! One identity-bound, pending wire intent. This is a paint projection, never an author graph.
+//! 唯一的身份绑定待处理连线意图；它是绘制投影，不是作者图。
 use super::*;
 use blueprint_editor::{BlueprintConnection, PinType};
 
-/// Indices are resolved against the retained author snapshot for this paint only.
+/// 索引只针对本次绘制保留的作者快照解析。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WirePreview {
     Connect(BlueprintConnection),
@@ -57,7 +57,7 @@ impl WirePreview {
     }
     pub(crate) fn hides(self, edge: &BlueprintConnection) -> bool {
         match self {
-            // Use the same flow/data replacement rule as the author reducer.
+            // 采用与作者 reducer 相同的执行流/数据流替换规则。
             Self::Connect(new) => edge.is_replaced_by(&new),
             Self::Disconnect {
                 node,
@@ -78,8 +78,7 @@ impl WirePreview {
         }
     }
 }
-/// Source-aware library compatibility is owned by Definition. A view without
-/// authorized declaration metadata cannot infer it from matching TypeIds.
+/// 带来源的库类型兼容规则归 Definition；缺少已授权声明元数据时，不能仅凭 TypeId 相同推断兼容。
 pub(super) fn pin_types_compatible(
     definition: Option<&blueprint_editor::BlueprintDefinition>,
     target: PinType,
@@ -99,7 +98,7 @@ pub(super) fn pin_types_compatible(
     }
     target.accepts(source)
 }
-/// Shared by cached drawing, fallback drawing and connected pin indicators.
+/// 缓存绘制、回退绘制及已连接 Pin 标记共用此规则。
 pub(crate) fn presented_edges(
     document: &BlueprintEditor,
     preview: Option<WirePreview>,
@@ -112,6 +111,7 @@ pub(crate) fn presented_edges(
         .chain(preview.and_then(WirePreview::added))
 }
 
+/// 唯一待处理连线意图的展示覆盖，保留冻结上下文及接受状态直到结果匹配。
 pub(super) struct PendingWire {
     pub context: BlueprintEditContext,
     pub kind: BlueprintEditKind,
@@ -151,7 +151,7 @@ impl State {
         }
     }
     pub(super) fn wire_submission_result(&mut self, action: &BlueprintEditAction, accepted: bool) {
-        // Keyboard/menu disconnects join the same feedback path as a pointer confirmation.
+        // 键盘与菜单断开操作和指针确认使用同一反馈路径。
         if accepted && self.pending_wire.is_none() {
             self.stage_wire(action.context, &action.kind);
         }
@@ -182,8 +182,7 @@ impl View {
                     .map(|metadata| metadata.definition.as_ref()),
             );
         }
-        // Press feedback is reversible and cannot publish an author edit. The existing
-        // captured gesture still checks owner/selection/geometry and release target.
+        // 按下反馈可逆，不能发布作者编辑；既有捕获手势仍核验所属来源、选择、几何及释放目标。
         match self.gesture.as_ref()? {
             Gesture::Disconnect { node, pin, .. } | Gesture::DisconnectWire { node, pin, .. }
                 if self.gesture_at_presented_bounds() =>

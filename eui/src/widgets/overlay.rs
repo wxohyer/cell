@@ -1,9 +1,10 @@
-//! Global overlay stack metadata shared by painting, hit testing, and focus.
+//! 绘制、命中测试与焦点服务共享的全局浮层栈元数据。
 
 use math::{Rect, Vec2};
 
 use super::WidgetId;
 
+/// 浮层种类对应的全局层级优先级；数值顺序由背景到前景。
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(u32)]
 pub enum OverlayLayer {
@@ -15,6 +16,7 @@ pub enum OverlayLayer {
     Drag = 60,
 }
 
+/// 浮层的语义类别，提供默认层级与策略分类，不持有控件本身。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OverlayKind {
     Dropdown,
@@ -39,6 +41,7 @@ pub enum OverlayKind {
 }
 
 impl OverlayKind {
+    /// 返回该浮层种类的全局优先层级。
     pub fn layer(self) -> OverlayLayer {
         match self {
             Self::Dropdown
@@ -59,6 +62,7 @@ impl OverlayKind {
     }
 }
 
+/// 浮层对指针命中的阻断策略：穿透、仅边界内阻断或全局阻断。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OverlayPointerPolicy {
     PassThrough,
@@ -66,6 +70,7 @@ pub enum OverlayPointerPolicy {
     BlockAll,
 }
 
+/// 浮层允许的关闭来源集合；仅声明策略，关闭动作仍由所有者落实。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct OverlayDismissPolicy {
     pub outside_pointer: bool,
@@ -103,6 +108,7 @@ impl OverlayDismissPolicy {
         timeout: true,
     };
 
+    /// 按当前策略检查指定关闭来源是否允许，不执行实际关闭。
     pub fn dismisses(self, reason: OverlayDismissReason) -> bool {
         match reason {
             OverlayDismissReason::OutsidePointer => self.outside_pointer,
@@ -113,6 +119,7 @@ impl OverlayDismissPolicy {
     }
 }
 
+/// Overlay Manager 选定的关闭原因，供所有者执行对应清理。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OverlayDismissReason {
     OutsidePointer,
@@ -121,22 +128,24 @@ pub enum OverlayDismissReason {
     Timeout,
 }
 
+/// 场景登记的浮层快照，保存所有者、最终边界、策略与层叠路径；不拥有控件内容。
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayEntry {
     pub owner: WidgetId,
     pub kind: OverlayKind,
     pub bounds: Rect,
-    /// Optional inline trigger after scene translation and ancestor clipping.
+    /// 经过场景平移与祖先裁剪后的可选行内触发区域。
     pub trigger_bounds: Option<Rect>,
     pub pointer_policy: OverlayPointerPolicy,
     pub dismiss_policy: OverlayDismissPolicy,
     pub focus_scope: bool,
     pub portal: bool,
     pub creates_stacking_context: bool,
-    /// Lexicographic stacking-context path, ordered back-to-front.
+    /// 按字典序比较的层叠上下文路径，顺序由后向前。
     pub stacking_path: Vec<u32>,
 }
 
+/// 控件发布的浮层描述，由 Scene 补充平移、裁剪、所有者和层叠顺序后入栈。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayDescriptor {
     pub kind: OverlayKind,
@@ -149,6 +158,7 @@ pub struct OverlayDescriptor {
 }
 
 impl OverlayDescriptor {
+    /// 构造普通 Popup 默认描述，保留给定种类和边界。
     pub fn popup(kind: OverlayKind, bounds: Rect) -> Self {
         Self {
             kind,
@@ -171,6 +181,7 @@ impl OverlayEntry {
         })
     }
 
+    /// 根据当前指针策略和浮层边界判断是否阻断，不执行输入路由。
     pub fn blocks_pointer(&self, position: Vec2) -> bool {
         match self.pointer_policy {
             OverlayPointerPolicy::PassThrough => false,
@@ -180,6 +191,7 @@ impl OverlayEntry {
     }
 }
 
+/// 维护本次场景收集的浮层栈，统一提供绘制排序、指针阻断与关闭候选查询；不直接修改控件。
 #[derive(Clone, Debug, Default)]
 pub struct OverlayManager {
     entries: Vec<OverlayEntry>,
@@ -187,16 +199,19 @@ pub struct OverlayManager {
 }
 
 impl OverlayManager {
+    /// 清空本次登记快照并复位顺序计数，不直接关闭实际控件。
     pub fn clear(&mut self) {
         self.entries.clear();
         self.next_order = 0;
     }
 
+    /// 返回当前登记顺序的浮层快照；调用 finish 后才保证层叠排序。
     pub fn entries(&self) -> &[OverlayEntry] {
         &self.entries
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// 按种类补充默认 Portal／层叠上下文属性并登记，返回可供后代继续登记的层叠路径。
     pub fn register(
         &mut self,
         owner: WidgetId,
@@ -233,6 +248,7 @@ impl OverlayManager {
         )
     }
 
+    /// 登记控件描述但不附带行内触发区，返回生成的层叠路径。
     pub fn register_descriptor(
         &mut self,
         owner: WidgetId,
@@ -242,6 +258,7 @@ impl OverlayManager {
         self.register_descriptor_with_trigger(owner, descriptor, context, None)
     }
 
+    /// 登记最终边界和可选触发区；消息／拖动浮层从全局层级起算，其余继承传入上下文。
     pub(crate) fn register_descriptor_with_trigger(
         &mut self,
         owner: WidgetId,
@@ -275,11 +292,13 @@ impl OverlayManager {
         stacking_path
     }
 
+    /// 按层叠路径排序已登记快照，建立后续绘制和逆序命中使用的顺序。
     pub fn finish(&mut self) {
         self.entries
             .sort_by(|left, right| left.stacking_path.cmp(&right.stacking_path));
     }
 
+    /// 逆序返回会阻断指定位置的最顶层浮层；不执行关闭或事件分发。
     pub fn topmost_blocking(&self, position: Vec2) -> Option<&OverlayEntry> {
         self.entries
             .iter()
@@ -287,6 +306,7 @@ impl OverlayManager {
             .find(|entry| entry.blocks_pointer(position))
     }
 
+    /// 逆序查找指定种类且边界包含位置的浮层，不考虑其他种类的阻断。
     pub fn topmost_kind_at(&self, kind: OverlayKind, position: Vec2) -> Option<&OverlayEntry> {
         self.entries
             .iter()
@@ -294,6 +314,7 @@ impl OverlayManager {
             .find(|entry| entry.kind == kind && rect_contains(entry.bounds, position))
     }
 
+    /// 按当前栈顺序迭代声明模态焦点作用域的所有者 ID。
     pub fn focus_scopes(&self) -> impl Iterator<Item = WidgetId> + '_ {
         self.entries
             .iter()
@@ -301,7 +322,7 @@ impl OverlayManager {
             .map(|entry| entry.owner)
     }
 
-    /// Returns the topmost overlay eligible for Escape dismissal.
+    /// 返回允许由 Escape 关闭的最顶层浮层。
     pub fn topmost_escape_dismissible(&self) -> Option<&OverlayEntry> {
         self.entries
             .iter()
@@ -309,9 +330,8 @@ impl OverlayManager {
             .find(|entry| entry.dismiss_policy.dismisses(OverlayDismissReason::Escape))
     }
 
-    /// Returns the topmost outside-pointer overlay only when the pointer is
-    /// outside that overlay. A click inside a nested/topmost overlay never
-    /// dismisses a lower parent overlay.
+    /// 仅当指针位于浮层外时，返回允许外部点击关闭的最顶层浮层。
+    /// 点击嵌套浮层或最顶层浮层内部不会关闭下层父浮层。
     pub fn topmost_outside_pointer_dismissible(&self, position: Vec2) -> Option<&OverlayEntry> {
         self.entries
             .iter()
@@ -464,7 +484,7 @@ mod tests {
                 Some(child)
             );
         }
-        // The gap between the field and panel remains outside; no union rectangle.
+        // 输入框与面板之间的间隙仍属于外部，不用包围矩形合并两者。
         for point in [Vec2::new(30.0, 50.0), Vec2::new(200.0, 200.0)] {
             assert_eq!(
                 overlays

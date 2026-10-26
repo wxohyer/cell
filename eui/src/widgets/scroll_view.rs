@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-/// 可滚动的视口控件，会裁剪子内容并按需显示滚动条。
+/// 拥有可选内容子树、视口与双轴滚动状态的容器；通过绘制平移和裁剪滚动，不改写子树布局坐标。
 pub struct ScrollView {
     id: WidgetId,
     style: PanelStyle,
@@ -104,24 +104,21 @@ impl ScrollView {
         self.content.as_mut()
     }
 
-    /// Mutably accesses content for a paint-only state change such as hover or
-    /// text selection. Callers must use [`Self::content_mut`] when preferred
-    /// size or child structure can change.
+    /// 可变访问内容，用于悬停或文本选择等仅影响绘制的状态变更。
+    /// 若期望尺寸或子树结构可能变化，必须使用 [`Self::content_mut`]。
     pub fn content_mut_preserving_layout(&mut self) -> Option<&mut WidgetRef> {
         self.dirty = true;
         self.content.as_mut()
     }
 
-    /// Mutably accesses content without invalidating the ScrollView. This is
-    /// intended for composite widgets that first ask the child whether a
-    /// mutation changed anything, then call [`Self::invalidate_content_layout`]
-    /// only for a real size change.
+    /// 可变访问内容但不使 ScrollView 失效。供组合控件先询问子节点是否实际变化，
+    /// 再仅在尺寸确实变化时调用 [`Self::invalidate_content_layout`]。
     pub fn content_mut_untracked(&mut self) -> Option<&mut WidgetRef> {
         self.content.as_mut()
     }
 
-    /// Invalidates content measurement after a mutation performed through
-    /// [`Self::content_mut_preserving_layout`] reports a real size change.
+    /// 经 [`Self::content_mut_preserving_layout`] 修改内容并确认尺寸实际变化后，
+    /// 使内容测量结果失效。
     pub fn invalidate_content_layout(&mut self) {
         self.dirty = true;
         self.layout_dirty = true;
@@ -170,6 +167,7 @@ impl ScrollView {
         &mut self.style
     }
 
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: PanelStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -180,6 +178,7 @@ impl ScrollView {
         }
     }
 
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -225,14 +224,14 @@ impl ScrollView {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
     }
 
-    /// Scroll by logical pixels, returning whether either axis changed.
+    /// 按逻辑像素滚动；任一轴位置变化时返回 true。
     pub fn scroll_by(&mut self, delta: Vec2) -> bool {
         let before = self.scroll_offset();
         self.set_scroll_offset(before + delta);
         (self.scroll_offset() - before).length_squared() > f32::EPSILON
     }
 
-    /// Returns the vertical scroll range in logical pixels.
+    /// 返回以逻辑像素表示的垂直滚动范围。
     pub fn vertical_scroll_range(&self) -> f32 {
         self.vertical.max_scroll
     }
@@ -534,14 +533,15 @@ impl ScrollView {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let right = (self.bounds.max.x - self.padding.x).max(self.bounds.min.x);
                 let track_min = Vec2::new(
-                    viewport_max.x + self.style.scrollbar.padding,
+                    (viewport_max.x + self.style.scrollbar.padding).min(right),
                     viewport_min.y,
                 );
                 (
                     track_min,
                     Vec2::new(
-                        track_min.x + self.style.scrollbar.thickness,
+                        (track_min.x + self.style.scrollbar.thickness).min(right),
                         viewport_min.y + viewport_height,
                     ),
                 )
@@ -581,15 +581,16 @@ impl ScrollView {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let bottom = (self.bounds.max.y - self.padding.y).max(self.bounds.min.y);
                 let track_min = Vec2::new(
                     viewport_min.x,
-                    viewport_max.y + self.style.scrollbar.padding,
+                    (viewport_max.y + self.style.scrollbar.padding).min(bottom),
                 );
                 (
                     track_min,
                     Vec2::new(
                         viewport_min.x + viewport_width,
-                        track_min.y + self.style.scrollbar.thickness,
+                        (track_min.y + self.style.scrollbar.thickness).min(bottom),
                     ),
                 )
             };
@@ -732,8 +733,8 @@ impl Widget for ScrollView {
         let mut reserved = [false, false];
         let mut viewport_size = padded;
         let mut desired = Vec2::ZERO;
-        // Each scrollbar can reserve space only once in this arrangement. A
-        // width-dependent child is remeasured at the reduced viewport width.
+        // 本次排列中每条滚动条最多预留一次空间；
+        // 依赖宽度的子控件按缩小后的视口宽度重新测量。
         for _ in 0..3 {
             viewport_size = Vec2::new(
                 (padded.x - if reserved[1] { scrollbar_space } else { 0.0 }).max(0.0),
@@ -928,8 +929,7 @@ impl Widget for ScrollView {
                         viewport_height
                     },
                 );
-                // Measure at the unscrolled origin. Translated bounds must never
-                // change the content extent or the following layout pass.
+                // 在未滚动的原点测量；平移后的边界不能改变内容范围或后续布局结果。
                 content.arrange(Rect::from_min_max(viewport_min, viewport_min + layout_size));
                 let bounds = content.bounds();
                 actual_size = Vec2::new(bounds.width().max(0.0), bounds.height().max(0.0));
@@ -1156,10 +1156,8 @@ impl Widget for ScrollView {
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
-        // Boundary events are routed through ancestors too. Moving from one
-        // descendant to another therefore emits Leave/Enter on this view even
-        // though the pointer never left the scroll container. Position-based
-        // hover state avoids the resulting scrollbar flicker.
+        // 边界事件也沿祖先路由；指针在后代间移动时，即使未离开滚动容器，
+        // 此视图仍会收到 Leave/Enter。按位置计算悬停可避免滚动条因此闪烁。
         let container_hover_changed = match pointer.kind {
             PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
             PointerEventKind::Leave if ctx.target() == self.id => {
@@ -1187,6 +1185,206 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use super::*;
+
+    fn property_rows(count: usize) -> crate::VBox {
+        let mut rows = crate::VBox::new();
+        rows.set_padding(Vec2::ZERO);
+        rows.set_spacing(2.0);
+        for index in 0..count {
+            let mut input = crate::TextInput::new();
+            input.set_text(format!("属性 {index}"));
+            rows.push(input);
+        }
+        rows
+    }
+
+    #[test]
+    fn default_scroll_view_keeps_real_property_rows_outside_the_scrollbar() {
+        for slot_layout in [false, true] {
+            let mut view = ScrollView::with_content(Box::new(property_rows(12)));
+            view.set_padding(Vec2::ZERO);
+            view.set_allow_horizontal_scroll(false);
+            let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(310.0, 140.0));
+            if slot_layout {
+                view.arrange_in_slot(rect);
+            } else {
+                view.layout(rect.min, rect.size());
+            }
+
+            assert!(!view.style().scrollbar.overlay);
+            let viewport = view.viewport_rect();
+            let track = view.vertical_scrollbar.track.expect("vertical scrollbar");
+            let gutter = view.style().scrollbar.padding + view.style().scrollbar.thickness;
+            assert_eq!(viewport.width(), rect.width() - gutter);
+            assert!(track.min.x >= viewport.max.x);
+            assert!(track.max.x <= rect.max.x);
+            let rows = view
+                .content()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<crate::VBox>()
+                .unwrap();
+            for row in rows.children() {
+                assert!(row.bounds().max.x <= viewport.max.x);
+                assert!(row.bounds().max.x <= track.min.x);
+            }
+            let last = rows.children().last().unwrap().bounds();
+            view.set_scroll_offset(Vec2::new(0.0, f32::MAX));
+            assert!((last.max.y + view.children_translation().y - viewport.max.y).abs() < 0.001);
+            assert_eq!(view.hit_test_children_clip(), Some(viewport));
+
+            // 悬停只影响轨道绘制；预留宽度与输入控件几何不发生往返变化。
+            view.set_scrollbar_container_hovered(true);
+            view.set_scrollbar_container_hovered(false);
+            assert_eq!(view.viewport_rect(), viewport);
+            if slot_layout {
+                view.arrange_in_slot(rect);
+            } else {
+                view.layout(rect.min, rect.size());
+            }
+            assert_eq!(view.viewport_rect(), viewport);
+            assert_eq!(view.vertical_scrollbar.track, Some(track));
+        }
+    }
+
+    #[test]
+    fn default_scroll_view_releases_gutters_when_content_fits() {
+        let mut view = ScrollView::with_content(Box::new(property_rows(12)));
+        view.set_padding(Vec2::ZERO);
+        view.set_allow_horizontal_scroll(false);
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(300.0, 120.0));
+        view.arrange_in_slot(rect);
+        assert!(view.vertical_scrollbar.track.is_some());
+        view.set_scroll_offset(Vec2::new(0.0, f32::MAX));
+
+        view.set_content(Box::new(property_rows(1)));
+        view.arrange_in_slot(rect);
+        assert_eq!(view.viewport_rect(), rect);
+        assert!(view.vertical_scrollbar.track.is_none());
+        assert!(view.horizontal_scrollbar.track.is_none());
+        assert_eq!(view.scroll_offset(), Vec2::ZERO);
+
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        assert_eq!(view.viewport_rect().size(), Vec2::ZERO);
+        assert!(view.vertical_scrollbar.track.is_none());
+        assert!(view.horizontal_scrollbar.track.is_none());
+        assert!(view.scroll_offset().x.is_finite() && view.scroll_offset().y.is_finite());
+    }
+
+    #[test]
+    fn default_scroll_view_reserves_both_tracks_and_keeps_overlay_an_explicit_choice() {
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 100.0));
+        for slot_layout in [false, true] {
+            let mut view = ScrollView::with_content(Box::new(LayoutProbe::new(Rc::default())));
+            view.set_padding(Vec2::ZERO);
+            if slot_layout {
+                view.arrange_in_slot(rect);
+            } else {
+                view.layout(rect.min, rect.size());
+            }
+            let gutter = view.style().scrollbar.padding + view.style().scrollbar.thickness;
+            let viewport = view.viewport_rect();
+            assert_eq!(viewport.size(), rect.size() - Vec2::splat(gutter));
+            let vertical = view.vertical_scrollbar.track.unwrap();
+            let horizontal = view.horizontal_scrollbar.track.unwrap();
+            assert!(vertical.min.x >= viewport.max.x);
+            assert!(horizontal.min.y >= viewport.max.y);
+            assert!(vertical.max.x <= rect.max.x && horizontal.max.y <= rect.max.y);
+
+            view.style_mut().scrollbar.overlay = true;
+            if slot_layout {
+                view.arrange_in_slot(rect);
+            } else {
+                view.layout(rect.min, rect.size());
+            }
+            assert_eq!(view.viewport_rect(), rect);
+        }
+    }
+
+    #[test]
+    fn reserved_scrollbar_tracks_stay_inside_tiny_containers() {
+        for padding in [Vec2::ZERO, Vec2::splat(8.0)] {
+            for size in [
+                Vec2::ZERO,
+                Vec2::new(5.0, 100.0),
+                Vec2::new(100.0, 5.0),
+                Vec2::splat(5.0),
+            ] {
+                let mut view = ScrollView::with_content(Box::new(LayoutProbe::new(Rc::default())));
+                view.set_padding(padding);
+                let origin = Vec2::new(13.0, 17.0);
+                view.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+                for track in [
+                    view.vertical_scrollbar.track,
+                    view.horizontal_scrollbar.track,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    assert!(track.min.x >= origin.x && track.min.y >= origin.y);
+                    assert!(track.max.x <= origin.x + size.x && track.max.y <= origin.y + size.y);
+                }
+            }
+        }
+    }
+
+    /// 受宽度影响的测试内容：竖条挤窄内容后需要更多行，验证使用新视口重测。
+    struct WrappingRowsProbe {
+        id: WidgetId,
+        bounds: Rect,
+    }
+
+    impl Widget for WrappingRowsProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(120.0, 120.0)
+        }
+        fn measure_with(&self, input: MeasureInput) -> Vec2 {
+            let width = input.known_outer_size[0]
+                .unwrap_or(input.constraints.max.x)
+                .min(120.0);
+            input
+                .constraints
+                .constrain(Vec2::new(width, if width < 115.0 { 240.0 } else { 120.0 }))
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn reserved_scrollbar_width_remeasures_wrapping_rows_without_layout_oscillation() {
+        let mut view = ScrollView::with_content(Box::new(WrappingRowsProbe {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        }));
+        view.set_padding(Vec2::ZERO);
+        view.set_allow_horizontal_scroll(false);
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 100.0));
+        for _ in 0..3 {
+            view.arrange_in_slot(rect);
+            assert_eq!(view.content_size.y, 240.0);
+            assert_eq!(view.viewport_rect().width(), 109.0);
+            assert_eq!(view.vertical.max_scroll, 140.0);
+            assert!(view.horizontal_scrollbar.track.is_none());
+        }
+    }
 
     #[test]
     fn managed_scroll_view_follows_theme_without_adding_a_shadow() {

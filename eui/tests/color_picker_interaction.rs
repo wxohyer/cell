@@ -216,7 +216,7 @@ fn binding_echo_preserves_capture_and_subbyte_hue_between_two_pickers() {
     let other = ui.output().id("b").unwrap();
     ui.runtime_mut().update(VIEW);
     let mut input = input::UiInputCollector::default();
-    // Palette target is computed from public layout/style, routing through the retained scene.
+    // 按公开布局／样式计算色板目标，并通过保留式场景路由输入。
     input.pointer_moved(palette_point(ui.runtime(), id, 0.4, 0.3));
     input.primary_pressed();
     let start = ui
@@ -653,7 +653,7 @@ fn bound_clear_after_focused_hex_edit_clears_model_label_and_both_pickers() {
         input.primary_released();
         bound_frame(&mut ui, &mut input);
         assert_eq!(ui.runtime().scene().focused_widget(), Some(field));
-        // Match the browser repro: reject an invalid buffer, then correct it.
+        // 复现浏览器场景：先拒绝无效缓冲区，再修正输入。
         input.command(input::UiInputCommand::SelectAll);
         input.insert_text("invalid");
         bound_frame(&mut ui, &mut input);
@@ -680,7 +680,7 @@ fn bound_clear_after_focused_hex_edit_clears_model_label_and_both_pickers() {
         let mut actions = bound_frame(&mut ui, &mut input).actions;
         input.primary_released();
         actions.extend(bound_frame(&mut ui, &mut input).actions);
-        // Include the following idle frame, where a delayed field receipt could arrive.
+        // 包含随后的空闲帧，延迟的字段回执可能在该帧到达。
         actions.extend(bound_frame(&mut ui, &mut input).actions);
         assert_eq!(
             ui.view_model().get("color"),
@@ -879,7 +879,7 @@ fn semantic_select_virtual_option_updates_parent_and_active_fields_in_same_frame
             action: SemanticsAction::Activate,
         });
         let changed = runtime.update(VIEW);
-        // There is deliberately no subsequent pointer, keyboard or idle frame.
+        // 此处刻意不再提供后续指针、键盘或空闲帧。
         assert_eq!(inspect(&runtime, id, ColorPicker::format), ColorFormat::Hex);
         assert_eq!(inspect(&runtime, id, ColorPicker::css_value), baseline);
         let (mut numbers, mut texts) = (0, 0);

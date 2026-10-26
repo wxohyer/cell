@@ -1,10 +1,11 @@
-//! Selection projects through author identity, while hover remains passive input state.
+//! 选择按作者身份投影；悬停仅为被动输入状态。
 use super::*;
 use cell_3d::projection::{PrimitiveKey, ProjectedComponentId, ProjectedEntity, StaticDraw};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use input::{UiInputCollector, UiInputKey};
 use math::core::Affine3d;
 
+/// 选择高亮回归夹具，保留两个作者实体及不同 Prefab 实例中的投影目标。
 struct Fixture {
     projection: SceneProjection,
     first: SceneEntityId,
@@ -55,8 +56,8 @@ fn fixture() -> Fixture {
             active: true,
         });
     }
-    // Two Prefab placements share the exact Model revision, primitive, node and source component.
-    // Their DrawIdentity differs only in the instance owning that source component.
+    // 两份 Prefab 放置共享同一 Model 修订、图元、节点与来源组件；
+    // DrawIdentity 只在所属实例身份上不同。
     for (instance, entity) in [
         (first_instance, first_prefab_leaf),
         (second_instance, second_prefab_leaf),

@@ -1,4 +1,4 @@
-//! Complete disposable Material candidates qualified by sealed root/dependency owners.
+//! 由 sealed 根/依赖 owner 校验资格的完整可丢弃材质候选。
 use super::*;
 use crate::material_inspector::MaterialDefinitionBaseline;
 use scene_editor::{
@@ -6,6 +6,7 @@ use scene_editor::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
+/// 完整材质草稿的只读候选，保存原基线、来源键、选项和候选代际。
 pub struct MaterialDefinitionPreviewCandidate {
     pub baseline: MaterialDefinitionBaseline,
     pub definition: MaterialDefinitionEdit,
@@ -15,6 +16,7 @@ pub struct MaterialDefinitionPreviewCandidate {
     pub kind: MaterialPreviewSourceKind,
 }
 #[derive(Clone, Debug)]
+/// 将完整候选绑定到 sealed 作者根及依赖 owner 的临时渲染资格，不拥有写入权。
 pub struct QualifiedMaterialDraft {
     anchor: Weak<AuthorMaterialAnchor>,
     dependencies: Weak<MaterialDraftDependencies>,
@@ -24,9 +26,9 @@ pub struct QualifiedMaterialDraft {
     metadata: Arc<MaterialAsset>,
 }
 impl QualifiedMaterialDraft {
-    /// Qualify a typed candidate without Project IO or body/Model/pixel hashing.
-    /// `baseline_author` must be the original complete owner when Begin captured
-    /// a SourceKey. A None Begin key must not gain a later Author proof here.
+    /// 不执行 Project I/O 或正文/模型/像素哈希即可校验类型化候选。
+    /// Begin 捕获 SourceKey 时，`baseline_author` 必须是原完整 owner；
+    /// Begin 键为 None 时不能在此补用后来 Author proof。
     pub fn new(
         anchor: &Arc<AuthorMaterialAnchor>,
         dependencies: &Arc<MaterialDraftDependencies>,
@@ -129,7 +131,7 @@ impl QualifiedMaterialDraft {
                     .chain([binding.transform.rotation]),
             )?;
             let id = binding.existing_id.clone().unwrap_or_else(|| {
-                // Renderer-local slot only. Never returned as a command/author identity.
+                // 仅供渲染器内部使用的槽位，不能作为命令/作者身份返回。
                 (0..=7)
                     .map(|suffix| {
                         LocalId::new(format!("draft-display-{ordinal}-{suffix}"))

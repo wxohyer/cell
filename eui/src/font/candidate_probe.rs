@@ -1,8 +1,8 @@
-//! One ignored test invocation is one cold process/scenario. No loop across scenarios.
+//! 一次忽略测试调用对应一个冷进程/场景，不跨场景循环。
 use super::*;
 use std::{collections::HashSet, io::Write, time::Instant};
 fn emit(value: serde_json::Value) {
-    // libtest can prefix a test name without a newline; every event starts a fresh JSONL line.
+    // libtest 可能在无换行情况下输出测试名前缀；每个事件另起一行 JSONL。
     println!("\n{value}");
     std::io::stdout().flush().unwrap();
 }
@@ -154,8 +154,8 @@ fn candidate_cold_scenario_probe() {
     );
     std::thread::sleep(std::time::Duration::from_secs(hold));
     std::hint::black_box((&sample_faces, &measured, &painted));
-    // Hash complete source bytes only after the sampling hold: hashing must not fault every
-    // TTC page into the timed/retained measurement phase or masquerade as font preparation.
+    // 采样保持阶段结束后才对完整源字节做哈希，
+    // 避免哈希将全部 TTC 页面带入计时/驻留测量阶段，或被误算为字体准备。
     let manifests: Vec<_> = sample_faces
         .iter()
         .map(|face| face.source_manifest().unwrap())

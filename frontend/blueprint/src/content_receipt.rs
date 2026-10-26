@@ -1,15 +1,15 @@
-//! Fixed-signature node content projected from one accepted owning-root lease.
+//! 从唯一已接受且精确授权的所属根投影固定签名节点内容。
 use crate::blueprint_actions::BlueprintEditContext;
 use blueprint_editor::{BlueprintNode, NodeId, NodeProperty};
 
-/// Compare the persisted scalar image, including the sign of floating zero.
-/// Numeric PartialEq is insufficient for an accepted author-source proof.
+/// 比较持久标量映像，包括浮点零的符号；普通数值 PartialEq 不足以证明作者来源一致。
 pub fn property_image_matches(a: &NodeProperty, b: &NodeProperty) -> bool {
     serde_json::to_string(a)
         .ok()
         .zip(serde_json::to_string(b).ok())
         .is_some_and(|(a, b)| a == b)
 }
+/// 固定签名节点的标题、启用和属性前后像，仅供精确展示补丁。
 #[derive(Clone, Debug)]
 pub struct BlueprintContentNodePatch {
     pub id: NodeId,
@@ -48,6 +48,7 @@ impl BlueprintContentNodePatch {
         }
     }
 }
+/// 已接受内容变化的前后上下文、编辑游标和根身份，绑定旧展示弱来源。
 #[derive(Clone, Debug)]
 pub struct BlueprintContentReceipt {
     pub before: BlueprintEditContext,

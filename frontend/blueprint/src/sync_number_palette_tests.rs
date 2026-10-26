@@ -1,6 +1,5 @@
-//! Presentation-level regression over a structurally verified readonly catalog.
-//! Real original WASM/package digest admission is covered by the Editor's
-//! sync_number_authoring Project integration test, not repeated in this layer.
+//! 对结构已验证只读目录的展示层回归。真实原始 WASM/包摘要接入由 Editor 的
+//! sync_number_authoring Project 集成测试覆盖，本层不重复。
 use super::*;
 use blueprint_editor::{
     BlueprintProjectAdapter, GraphTarget, NodeProperty, PinDirection, PinType,
@@ -52,8 +51,7 @@ fn descriptor() -> LibraryCatalogEntry {
             errors: vec![],
         }],
     });
-    // These opaque digest values model the verified catalog supplied by the
-    // composition root. Palette must preserve them without substituting a lib.
+    // 这些不透明摘要值模拟组合根提供的已验证目录；节点库须原样保留，不能替换库。
     let entry = LibraryCatalogEntry {
         reference: ExactCallableRef {
             identity: CallableIdentity {
@@ -173,9 +171,7 @@ fn sync_number_palette_uses_original_function_row_and_exact_library_call_command
     assert_eq!(planned_entry.library, entry.library);
     assert_eq!(planned_entry.reference, entry.reference);
     assert_eq!(planned_entry.package_source, entry.package_source);
-    // This layer owns the readonly palette/command projection, not Project
-    // source authorization. The Editor integration test admits the real package
-    // through ProjectSession; opaque catalog fixtures cannot replace that path.
+    // 本层负责只读节点库/命令投影，不负责 Project 来源授权；Editor 集成测试通过 ProjectSession 接入真实包，不透明目录夹具不能替代该路径。
     let mut projected_definition = definition.clone();
     blueprint_editor::function_library::create_call(
         &mut projected_definition,
@@ -230,8 +226,7 @@ fn sync_number_palette_uses_original_function_row_and_exact_library_call_command
         definition.library_imports[0].package_source,
         entry.package_source
     );
-    // The retained catalog and source bytes remain readonly until the Host
-    // admits the emitted command through its actual ProjectSession.
+    // Host 经真实 ProjectSession 接纳所发命令前，保留目录与来源字节始终只读。
     assert_eq!(blueprint_editor::encode_program(&document).unwrap(), bytes);
     palette.set_context(Some(context), Some(geometry), false);
     assert!(row.intent().is_none());

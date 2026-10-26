@@ -1,4 +1,4 @@
-//! Application-owned runtime state regressions use a tiny authorized-style snapshot with animated attachment and FX.
+//! 使用带动画附件和特效的微型授权快照，回归应用持有的运行状态。
 use super::*;
 use cell_3d::animation::{
     AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+/// Scene 运行回归夹具，持有只读场景快照与可选 Clip/Animator 身份。
 struct Fixture {
     snapshot: SceneResourceSnapshot,
     clip: Option<ResourceVersion>,
@@ -336,8 +337,8 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     }
 }
 
-// Preparation cancellation, late receipts and authority invalidation belong to ApplicationRun.
-// The composition-root tests exercise those contracts without this removed frontend facade.
+// 准备取消、迟到回执与授权失效由 ApplicationRun 负责；
+// 组合根测试直接覆盖这些合同，不依赖已移除的前端外壳。
 #[test]
 fn frozen_source_comparison_distinguishes_unrelated_revision_from_dependency_changes() {
     let source = fixture(true, true).snapshot;
@@ -434,7 +435,7 @@ fn explicit_exact_selection_overrides_author_order_without_rewriting_it() {
         unreachable!()
     };
     clips.push(alternate.asset);
-    // FX mapping intentionally exists only for the authored first clip: explicit alternate yields a warning.
+    // 特效映射有意只配置给作者首个 Clip；明确选择其他片段时产生警告。
     let source = Arc::new(f.snapshot);
     let mut automatic =
         RuntimeSceneState::new_with_options(source.clone(), BTreeMap::new(), true).unwrap();

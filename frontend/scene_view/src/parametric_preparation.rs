@@ -1,11 +1,12 @@
-//! View-owned derived preparation. No author revision, Command, history or storage is changed.
-//! At most one Native worker runs; later requests replace the desired candidate and cancel it.
+//! 视图持有的派生准备，不改变作者修订、命令、历史或存储。
+//! Native 最多运行一个 worker；后续请求替换目标候选并取消旧准备。
 use cell_3d::{document::*, projection::*};
 use scene_editor::SceneResourceSnapshot;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, PartialEq)]
+/// 参数候选准备键，包含项目/作者版本、资源驻留、需求与完整组件候选。
 struct Key {
     project: db::ProjectId,
     asset: db::AssetId,
@@ -17,17 +18,20 @@ struct Key {
     kind: SceneComponentKind,
 }
 #[derive(Clone)]
+/// 一个参数几何准备请求，将候选键绑定到精确不可变来源快照。
 struct Request {
     key: Key,
     source: Arc<SceneResourceSnapshot>,
 }
 #[cfg(not(target_arch = "wasm32"))]
+/// Native 后台准备任务的取消标记和结果通道，同一视图最多一个活动任务。
 struct Worker {
     key: Key,
     cancel: Arc<AtomicBool>,
     receiver: std::sync::mpsc::Receiver<Result<Arc<SceneResourceSnapshot>, String>>,
 }
 #[derive(Default)]
+/// 视图级派生准备状态，合并最新请求、取消旧任务并缓存同键结果，不修改作者。
 pub(crate) struct ParametricPreparation {
     desired: Option<Request>,
     ready: Option<(Key, Result<Arc<SceneResourceSnapshot>, String>)>,

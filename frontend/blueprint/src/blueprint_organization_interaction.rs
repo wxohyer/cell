@@ -1,7 +1,8 @@
-//! Bounded view Drafts for arrangement and real-member container dragging.
+//! 布局整理及真实成员容器拖动使用的有界视图草稿。
 use super::*;
 use std::collections::BTreeMap;
 
+/// 布局整理的有界预览，保留原图基线及节点/组预期坐标，确认后才生成作者动作。
 pub(crate) struct OrganizationLayoutDraft {
     pub(super) context: BlueprintEditContext,
     pub(super) scope: Option<PresentationId>,
@@ -15,6 +16,7 @@ enum RegionTarget {
     Group(PresentationId),
     Comment(PresentationId),
 }
+/// 注释或组连同真实成员的拖动草稿，保留捕获基线、待提交动作与结果反馈。
 pub(crate) struct OrganizationRegionDraft {
     target: RegionTarget,
     context: BlueprintEditContext,
@@ -253,7 +255,7 @@ impl View {
                     }
                     draft.accepted = true;
                 }
-                // Queueing is not Session acceptance. A cancelled queue cannot deliver.
+                // 排队不等于 Session 已接受；取消的队列项不可能产生交付。
                 if !draft.accepted
                     && state.cleared_edits_generation != draft.cleared_edits_generation
                 {
@@ -273,7 +275,7 @@ impl View {
                 let Some(target) = target else {
                     return true;
                 };
-                // Unrelated revisions must not retire a pending position preview.
+                // 无关修订不能退役仍在等待结果的位置预览。
                 state
                     .author_context
                     .is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
@@ -438,10 +440,8 @@ impl View {
                             context: draft.context,
                             kind,
                         };
-                        // Use the owner's reducer for the expected group geometry.
-                        // MoveMany derives its group delta from member subtraction,
-                        // whose f32 rounding can differ from adding the pointer delta.
-                        // This disposable projection is never installed as author state.
+                        // 预期组几何使用所属领域 reducer：MoveMany 通过成员差值求组位移，f32 舍入可能不同于直接加指针位移。
+                        // 此可丢弃投影不安装为作者状态。
                         let mut projected = (**document).clone();
                         let valid = match &action.kind {
                             BlueprintEditKind::MoveMany { positions } => {
@@ -491,8 +491,7 @@ impl View {
                                 }
                             };
                         if queued {
-                            // A retry can have identical context and arguments; an
-                            // old acknowledgement must not decide this new gesture.
+                            // 重试可能具有相同上下文和参数；旧确认回执不能决定本次新手势。
                             state.pointer_submission_ack = None;
                             draft.submitted = true;
                             draft.action = Some(action);

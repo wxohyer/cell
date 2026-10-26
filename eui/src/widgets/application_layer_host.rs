@@ -1,4 +1,4 @@
-//! Root-level application content and global overlay ownership.
+//! 根级应用内容与全局浮层的所有权。
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -10,10 +10,10 @@ use super::{
     LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetInvalidation, WidgetRef,
 };
 
-/// Owns one full-viewport content tree plus application-global overlay owners.
+/// 持有铺满视口的内容树及应用全局浮层的所有者。
 ///
-/// This host does not maintain a second layer stack. Overlay children still register
-/// their [`super::OverlayDescriptor`] with the scene-wide OverlayManager.
+/// 浮层子节点仍将 [`super::OverlayDescriptor`] 注册到场景统一的 OverlayManager，
+/// 此宿主不另建图层栈。
 pub struct ApplicationLayerHost {
     id: WidgetId,
     content: WidgetRef,
@@ -24,6 +24,7 @@ pub struct ApplicationLayerHost {
 }
 
 impl ApplicationLayerHost {
+    /// 接管内容子树并创建空的全局浮层所有者列表。
     pub fn new(content: WidgetRef) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -35,15 +36,18 @@ impl ApplicationLayerHost {
         }
     }
 
+    /// 返回当前保留内容的不可变引用。
     pub fn content(&self) -> &dyn Widget {
         self.content.as_ref()
     }
 
+    /// 可变访问内容子树并标记宿主失效，子树自身负责报告具体布局变化。
     pub fn content_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
         self.content.as_mut()
     }
 
+    /// 追加全局浮层所有者；仅接受 LayoutParticipation::Overlay 的控件。
     pub fn add_global_overlay(&mut self, overlay: WidgetRef) -> Result<WidgetId, &'static str> {
         if overlay.layout_participation() != LayoutParticipation::Overlay {
             return Err("global overlay widgets must use LayoutParticipation::Overlay");
@@ -54,7 +58,7 @@ impl ApplicationLayerHost {
         Ok(id)
     }
 
-    /// Suspend covered global UI without discarding its state or authoritative update targets.
+    /// 暂停被遮挡的全局 UI，保留其状态与权威更新目标。
     pub fn set_global_overlays_suspended(&mut self, suspended: bool) {
         if self.overlays_suspended != suspended {
             self.overlays_suspended = suspended;

@@ -1,7 +1,7 @@
 use super::*;
 
-// These overlays are arranged against the scene viewport by prepare_overlay.
-// A portal alone only defers painting and does not change its coordinate space.
+// 这些浮层由 prepare_overlay 相对场景视口排列。
+// Portal 本身只延迟绘制，不改变坐标空间。
 fn overlay_uses_scene_viewport(kind: OverlayKind) -> bool {
     matches!(
         kind,
@@ -13,8 +13,8 @@ fn overlay_uses_scene_viewport(kind: OverlayKind) -> bool {
     )
 }
 
-/// Fixed overlays begin a scene coordinate space for painting, routed input and
-/// platform caret geometry. Popups retain their owner's translated space.
+/// 固定浮层为绘制、路由输入和平台光标几何建立场景坐标空间；
+/// Popup 保留拥有者的平移空间。
 pub(super) fn overlay_owner_translation(widget: &dyn Widget, translation: Vec2) -> Vec2 {
     if widget
         .overlay_descriptor()
@@ -101,7 +101,7 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
         }
         let mut child_context = context.to_vec();
         let translation = overlay_owner_translation(widget, translation);
-        // Fixed overlays establish a new scene space, including their hit clip.
+        // 固定浮层建立新的场景空间，包括其命中裁剪。
         let inherited_hit_clip = if widget
             .overlay_descriptor()
             .is_some_and(|overlay| overlay_uses_scene_viewport(overlay.kind))
@@ -129,7 +129,7 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
             }
         }
 
-        // A normal hit must pass both every ancestor's bounds and its child clip.
+        // 普通命中必须同时通过每个祖先的边界与子节点裁剪。
         let owner_clip = translated_rect(widget.bounds(), translation);
         let child_hit_clip = inherited_hit_clip
             .map(|clip| intersect_rect(clip, owner_clip))
@@ -221,8 +221,8 @@ pub(super) fn overlay_owner_hit_path(
 ) -> Option<Vec<WidgetId>> {
     let owner_path = index.active_path(entry.owner)?;
     let relative = visit_widget_on_path(root, owner_path, |widget| {
-        // Detached popup hit testing may bypass ancestor clips. An opt-in
-        // inline trigger must not expose its clipped/scroll-hidden children.
+        // 脱离正文的 Popup 命中可绕过祖先裁剪；
+        // 显式启用的内联触发器不能因此暴露被裁剪或滚动隐藏的子输入。
         if widget.overlay_trigger_bounds().is_some()
             && !rect_contains(entry.bounds, position)
             && !entry.trigger_contains(position)
@@ -241,11 +241,10 @@ pub(super) fn overlay_owner_hit_path(
 }
 
 impl UiScene {
-    /// Keep all root entry points on the same compatibility boundary.
+    /// 全部根入口保持相同兼容边界。
     pub(super) fn arrange_root(&mut self, size: Vec2) {
-        // Arrange can consume a container's Layout invalidation. The old base
-        // still describes its previous geometry/visibility even if every
-        // Widget becomes clean, so a real layout always retires that cache.
+        // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
+        // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
         let rect = Rect::from_min_max(Vec2::ZERO, size);
         match self.root.layout_support() {
@@ -290,8 +289,7 @@ impl UiScene {
             self.rebuild_widget_index();
         }
         if needs_layout || tree.invalidation.needs_paint() {
-            // Layout already prepared overlay geometry before indexing. A
-            // paint-only change still needs one preparation pass of its own.
+            // 布局已在索引前准备浮层几何；仅绘制变化仍需单独准备一次。
             if !needs_layout {
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -300,17 +298,16 @@ impl UiScene {
         }
         self.dirty |= tree.invalidation.needs_paint();
         self.prepare_icons_after_layout();
-        // Public commands can start asynchronous widget work and immediately
-        // render its pending state. Painting cleans invalidation, so the next
-        // idle update must already know which widgets still need advancement.
+        // 公开命令可启动异步控件工作并立即绘制其等待状态。
+        // 绘制会清理失效，所以下次空闲更新前必须登记仍需推进的控件。
         self.active_widgets.clear();
         collect_active_widgets(self.root.as_ref(), &mut self.active_widgets);
         self.animations_active = !self.active_widgets.is_empty();
         self.render_after_layout(None)
     }
 
-    /// Captures the current UI as one mesh per painted widget while retaining
-    /// the widget parent/child relationships for diagnostics and DCC export.
+    /// 捕获当前 UI，每个已绘制控件对应一个网格，
+    /// 并保留父子关系，供诊断和 DCC 导出。
     pub fn mesh_snapshot(&mut self, size: Vec2) -> UiMeshSnapshot {
         let service = self.font.borrow_mut().measurement_service();
         crate::widgets::widget::with_font_measurement_service_context(service, || {
@@ -328,8 +325,8 @@ impl UiScene {
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.last_size = Some(size);
-            // The snapshot arranged the live Widget tree. Its previous final
-            // mesh no longer qualifies for the same-size render fast path.
+            // 快照已排列活动 Widget 树，
+            // 此前最终网格不再具备同尺寸 render 快速复用资格。
             self.dirty = true;
         }
         if !needs_layout {
@@ -455,9 +452,8 @@ impl UiScene {
         }
 
         let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
-        // A handler can explicitly request repaint without retaining a dirty
-        // flag. Respect its actual owner: Portal requests repaint only that
-        // layer; a base/retired source conservatively retires the base cache.
+        // 处理器可显式请求重绘而不保留脏标记。
+        // 尊重实际拥有者：Portal 只重绘该层；基础/已退役来源保守地退役基础缓存。
         let explicit_paint = paint_owners.is_some_and(|owners| !owners.is_empty());
         let explicit_base_paint = paint_owners.is_some_and(|owners| {
             owners.iter().any(|owner| {
@@ -489,9 +485,8 @@ impl UiScene {
                 Some(composition.images),
             )
         {
-            // Input routing may conservatively dirty the Scene without changing
-            // any paint. Do not COW-clone/truncate a shared final mesh or paint
-            // a static Portal again when its full composition is still valid.
+            // 输入路由可能保守标脏而未改变绘制。完整组合仍有效时，
+            // 不对共享最终网格执行写时复制/截断，也不重新绘制静态 Portal。
             self.dirty = false;
             self.last_mesh_reused = true;
             return Arc::clone(&self.cached_mesh);

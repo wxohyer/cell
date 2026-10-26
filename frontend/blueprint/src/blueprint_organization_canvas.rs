@@ -1,4 +1,4 @@
-//! Organization controls hold presentation leases and queue the shared author contract.
+//! 组织控件持有展示租约，并排队共享作者操作。
 use super::*;
 use crate::organization_view as projection;
 use blueprint_editor::organization::{
@@ -19,6 +19,7 @@ thread_local! {
     static CONTROLS: ParsedTemplate = ParsedTemplate::parse("blueprint", "organization", 1,
         include_str!("../ui/organization.eui.xml"), "").expect("organization controls");
 }
+/// 画布组织工具的保留式控件与模板，绑定当前图和展示上下文。
 pub(super) struct OrganizationControls {
     root: eui::WidgetRef,
     template: TemplateInstance,
@@ -162,6 +163,7 @@ pub(super) enum OrganizationIntent {
         pure: bool,
     },
 }
+/// 一次组织菜单打开时冻结的作者、作用域、相机及菜单项映射。
 #[derive(Clone)]
 pub(super) struct OrganizationMenuLease {
     context: BlueprintEditContext,
@@ -170,6 +172,7 @@ pub(super) struct OrganizationMenuLease {
     menu: WidgetId,
     items: Vec<(eui::MenuItemId, OrganizationIntent)>,
 }
+/// 组织按钮的冻结目标集合与几何租约，防止迟到控件动作改用新选择。
 #[derive(Clone)]
 pub(super) struct OrganizationControlLease {
     context: BlueprintEditContext,
@@ -186,6 +189,7 @@ pub(super) enum OrganizationHit {
     Group(PresentationId),
     Wire(NodeId, usize),
 }
+/// 单个 route point 的本地拖动候选，保存原点位及捕获时图/几何上下文。
 pub(super) struct OrganizationPointDraft {
     context: BlueprintEditContext,
     geometry: CanvasGeometry,
@@ -319,7 +323,7 @@ impl BlueprintViews {
             },
         )
     }
-    /// Composition root can expose the same tools in its own menu/toolbar.
+    /// 组合根可在自己的菜单或工具栏提供相同工具。
     pub fn submit_organization(
         &self,
         context: BlueprintEditContext,
@@ -1242,7 +1246,7 @@ impl View {
         }
         let (origin, scale) = self.transform(document);
         let scope = self.state.borrow().group_scope;
-        // Sockets are real-Pin aliases; let the ordinary wire intent handle them.
+        // 边界 socket 是真实 Pin 的别名，沿用普通连线意图处理。
         if self
             .hit_pin(document, pointer.position, origin, scale)
             .is_some()
@@ -1257,8 +1261,7 @@ impl View {
                 )
             })
         {
-            // Boundary cards have no logical NodeId and cannot be deleted or moved
-            // by ordinary node gestures. Their parameters bind through the menu.
+            // 边界卡片没有逻辑 NodeId，不能用普通节点手势删除或移动；参数通过菜单绑定。
             ctx.request_focus();
             ctx.stop_propagation();
             return true;
@@ -1602,8 +1605,7 @@ impl View {
                                     && !group.members.contains(&edge.from_node)
                             }
                         });
-                        // Unconnected exposures get a view-only binding stub.
-                        // Connected crossings are already drawn from their real edge.
+                        // 未连接的显式接口使用仅展示的绑定短线；已连接的跨边界连线仍绘制真实边。
                         if !crosses {
                             let inner = self.pin_position(node, index, origin, scale);
                             let (from, to) = if output {

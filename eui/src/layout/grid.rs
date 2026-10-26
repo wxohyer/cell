@@ -19,6 +19,7 @@ use crate::{
     widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
+/// 网格拥有的子控件及其行列和可选父侧 Slot，移动时整体保留。
 pub struct GridChild {
     widget: WidgetRef,
     row: usize,
@@ -26,6 +27,7 @@ pub struct GridChild {
     slot: Option<OverlaySlot>,
 }
 
+/// 只读网格子控件迭代器，隐藏行列与 Slot 存储细节。
 pub struct GridChildren<'a> {
     iter: Iter<'a, GridChild>,
 }
@@ -44,6 +46,7 @@ impl<'a> DoubleEndedIterator for GridChildren<'a> {
     }
 }
 
+/// 借用网格子控件的可变迭代器，节点所有权仍归容器。
 pub struct GridChildrenMut<'a> {
     iter: IterMut<'a, GridChild>,
 }
@@ -77,6 +80,7 @@ pub struct GridPanel {
 }
 
 impl GridPanel {
+    /// 创建空行列网格，默认轨道尺寸由内容测量决定。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -92,6 +96,7 @@ impl GridPanel {
         }
     }
 
+    /// 添加指定行列的 typed 子控件，保留旧式固有布局路径。
     pub fn add_child<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -113,6 +118,7 @@ impl GridPanel {
         id
     }
 
+    /// 接管指定单元中的动态控件，并使布局失效。
     pub fn add_child_box(&mut self, widget: WidgetRef, row: usize, column: usize) -> WidgetId {
         let id = widget.id();
         if self.children.iter().any(|child| child.widget.id() == id) {
@@ -129,7 +135,7 @@ impl GridPanel {
         id
     }
 
-    /// Opts a child into exact layout inside its parent-owned grid cell.
+    /// 让子节点在父容器拥有的网格单元内使用精确布局。
     pub fn add_child_with_slot<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -140,6 +146,7 @@ impl GridPanel {
         self.add_child_box_with_slot(Box::new(widget), row, column, slot)
     }
 
+    /// 先校验精确布局能力和 Slot，再把控件与策略加入指定单元。
     pub fn add_child_box_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -176,6 +183,7 @@ impl GridPanel {
             .and_then(|child| child.slot.as_ref())
     }
 
+    /// 校验新的单元 Slot 后再替换，失败保留旧布局。
     pub fn set_slot(&mut self, id: WidgetId, slot: OverlaySlot) -> Result<bool, LayoutError> {
         slot.validate()?;
         let Some(child) = self
@@ -205,6 +213,7 @@ impl GridPanel {
         true
     }
 
+    /// 验证四边留白并使网格布局失效。
     pub fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.padding_insets = Some(padding);
@@ -212,9 +221,8 @@ impl GridPanel {
         Ok(())
     }
 
-    /// Explicit cells provide a percentage basis. None retains intrinsic tracks.
-    /// Returns the last arranged cell allocation for an explicit-size grid.
-    /// Intrinsic cells cannot serve as a percentage basis.
+    /// 显式单元尺寸提供百分比基准；None 保留固有轨道尺寸。
+    /// 返回显式尺寸网格最近排列的单元分配；固有尺寸单元不能作为百分比基准。
     pub fn cell_rect(&self, row: usize, column: usize) -> Option<Rect> {
         self.cell_size?;
         self.arranged_cells.get(&(row, column)).copied()
@@ -224,6 +232,7 @@ impl GridPanel {
         self.cell_size
     }
 
+    /// 设置可选显式单元尺寸；显式尺寸为百分比提供基准，None 恢复固有轨道。
     pub fn set_cell_size(&mut self, size: Option<Vec2>) -> Result<(), LayoutError> {
         if size.is_some_and(|size| {
             !size.x.is_finite() || !size.y.is_finite() || size.x < 0.0 || size.y < 0.0
@@ -276,6 +285,7 @@ impl GridPanel {
         Ok((widths, heights))
     }
 
+    /// 验证测量输入后计算轨道和间距，再按父约束返回需求尺寸，不修改子几何。
     pub fn measure_checked(&self, input: MeasureInput) -> Result<Vec2, LayoutError> {
         input.validate()?;
         let pad = self.insets().total();
@@ -294,6 +304,7 @@ impl GridPanel {
         )))
     }
 
+    /// 计算完整单元与子 Slot 几何并校验后提交；固有轨道按可用空间受限排列。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         let content = self.insets().inset_rect(rect)?;
         let (mut widths, mut heights) = self.tracks(content.size())?;
@@ -389,6 +400,7 @@ impl GridPanel {
             .map(|child| child.widget.as_mut())
     }
 
+    /// 移出指定控件及其单元策略，存在时使布局失效。
     pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         let index = self
             .children
@@ -398,6 +410,7 @@ impl GridPanel {
         Some(self.children.remove(index).widget)
     }
 
+    /// 清空控件与单元布局记录，使后续布局重建。
     pub fn clear(&mut self) {
         if !self.children.is_empty() {
             self.children.clear();
@@ -734,7 +747,7 @@ mod tests {
     }
 }
 
-/// Shared cell geometry; row/column ownership stays in each grid container.
+/// 共享单元几何；行列状态仍由各网格容器拥有。
 pub(crate) mod slot_geometry {
     use super::*;
     use crate::layout::{Align, LayoutLength, SizeLimits};

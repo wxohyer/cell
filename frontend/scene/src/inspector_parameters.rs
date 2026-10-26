@@ -1,4 +1,4 @@
-//! Typed Scene light and camera parameter controls; no author writes live here.
+//! 类型化 Scene 灯光与相机参数控件；不执行作者写入。
 use cell_3d::document::{CameraProjection, SceneComponentKind};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
@@ -82,6 +82,7 @@ const NAMES: [&str; 13] = [
     "scene-param-far",
 ];
 
+/// 灯光与相机的保留参数控件，负责字段显隐、值投影和类型化编辑意图。
 pub struct ParameterControls {
     root: WidgetId,
     color_row: WidgetId,

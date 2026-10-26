@@ -9,7 +9,7 @@ const SIZES: [usize; 3] = [100, 1_000, 10_000];
 fn ui_source(widget_count: usize) -> String {
     let mut source = String::with_capacity(widget_count * 70);
     source.push_str("<VBox id=\"root\" class=\"document\">");
-    // The advertised widget count includes the root and stays within the node budget.
+    // 报告的控件数包含根节点，且不超过节点预算。
     for index in 0..widget_count.saturating_sub(1) {
         source.push_str("<Label class=\"row\">Row ");
         source.push_str(&index.to_string());

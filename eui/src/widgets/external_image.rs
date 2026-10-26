@@ -1,4 +1,4 @@
-//! A passive image surface whose process-local source is supplied by the rendering host.
+//! 被动图像显示区域，进程内图像来源由渲染宿主提供。
 
 use cell_graphics::paint_image::ExternalImageId;
 use math::{Color32, Rect, Vec2};
@@ -7,10 +7,10 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId};
 use crate::{LayoutConstraints, Renderer, WidgetInvalidation, WidgetSemantics};
 
-/// Stretches a host image over its arranged rectangle, independently of any atlas or pixel size.
+/// 将宿主图像拉伸至布局分配的矩形，不依赖图集或源像素尺寸。
 ///
-/// This is a Rust-only widget: a transient image ID cannot be persisted in a declarative document.
-/// The host owns image registration, replacement, and redraw scheduling when image content changes.
+/// 仅支持 Rust 构造：临时图像 ID 不能持久化到声明式文档。
+/// 宿主负责图像注册、替换，以及内容改变时的重绘调度。
 #[derive(Clone, Debug)]
 pub struct ExternalImage {
     id: WidgetId,
@@ -24,6 +24,7 @@ pub struct ExternalImage {
 }
 
 impl ExternalImage {
+    /// 创建引用指定进程内宿主图像的被动显示控件，不拥有 GPU 图像。
     pub fn new(image_id: ExternalImageId) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -41,6 +42,7 @@ impl ExternalImage {
         self.image_id
     }
 
+    /// 静默切换宿主图像引用，仅在变化时请求绘制。
     pub fn set_image_id(&mut self, image_id: ExternalImageId) {
         if self.image_id != image_id {
             self.image_id = image_id;
@@ -52,6 +54,7 @@ impl ExternalImage {
         self.tint
     }
 
+    /// 静默设置图像乘色，仅在变化时请求绘制。
     pub fn set_tint(&mut self, tint: Color32) {
         if self.tint != tint {
             self.tint = tint;
@@ -63,8 +66,8 @@ impl ExternalImage {
         self.desired_size
     }
 
-    /// Sets the preferred layout size; the parent still owns the final arranged rectangle.
-    /// Without a preferred size, legacy `layout` fills its finite available space.
+    /// 设置期望布局尺寸；最终排列矩形仍由父布局决定。
+    /// 未指定期望尺寸时，旧 `layout` 接口填满有限的可用空间。
     pub fn set_desired_size(&mut self, size: Option<Vec2>) {
         let size = size.map(finite_size);
         if self.desired_size != size {
@@ -78,6 +81,7 @@ impl ExternalImage {
         &self.alt
     }
 
+    /// 设置辅助技术描述，不改变图像内容与布局。
     pub fn set_alt(&mut self, alt: impl Into<String>) {
         let alt = alt.into();
         if self.alt != alt {

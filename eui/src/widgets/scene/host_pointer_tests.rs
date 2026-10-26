@@ -33,60 +33,96 @@ fn host_pointer_query_passes_paint_only_background_but_blocks_controls_and_disab
 }
 #[test]
 fn host_pointer_query_respects_scroll_translation_clip_and_explicit_scrollbar_capture() {
-    let mut content = VBox::new();
-    content.set_spacing(0.);
-    let mut spacer = SizeBox::new().with_child(Label::new("Blank"));
-    spacer.set_height(Some(80.));
-    content.push(spacer);
-    let button = content.push(Button::new("Scrolled action"));
-    let scroll = ScrollView::with_content(Box::new(content));
-    let scroll_id = scroll.id();
-    let mut viewport = SizeBox::new().with_child(scroll);
-    viewport.set_width(Some(160.));
-    viewport.set_height(Some(60.));
-    let mut root = Panel::new();
-    root.set_padding(0.);
-    root.push(viewport);
-    let mut scene = UiScene::new(root);
-    let size = Vec2::new(160., 60.);
-    scene.update(size, UiInput::default());
-    let raw = center(scene.widget(button).unwrap().bounds());
-    assert!(!scene.blocks_host_pointer_at(raw));
-    scene.with_widget_mut(scroll_id, |w| {
-        w.as_any_mut()
-            .downcast_mut::<ScrollView>()
+    for overlay in [false, true] {
+        let mut content = VBox::new();
+        content.set_spacing(0.);
+        let mut spacer = SizeBox::new().with_child(Label::new("Blank"));
+        spacer.set_height(Some(80.));
+        content.push(spacer);
+        let button = content.push(Button::new("Scrolled action"));
+        let mut scroll = ScrollView::with_content(Box::new(content));
+        scroll.style_mut().scrollbar.overlay = overlay;
+        let scroll_id = scroll.id();
+        let mut viewport = SizeBox::new().with_child(scroll);
+        viewport.set_width(Some(160.));
+        viewport.set_height(Some(60.));
+        let mut root = Panel::new();
+        root.style_mut().scrollbar.overlay = overlay;
+        root.set_padding(0.);
+        root.push(viewport);
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(160., 60.);
+        scene.update(size, UiInput::default());
+        let raw = center(scene.widget(button).unwrap().bounds());
+        assert!(!scene.blocks_host_pointer_at(raw));
+        scene.with_widget_mut(scroll_id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<ScrollView>()
+                .unwrap()
+                .set_scroll_offset(Vec2::new(0., 80.))
+        });
+        scene.update(size, UiInput::default());
+        let scroll = scene
+            .widget(scroll_id)
             .unwrap()
-            .set_scroll_offset(Vec2::new(0., 80.))
-    });
-    scene.update(size, UiInput::default());
-    let scroll = scene
-        .widget(scroll_id)
-        .unwrap()
-        .as_any()
-        .downcast_ref::<ScrollView>()
-        .unwrap();
-    let painted = center(scene.widget(button).unwrap().bounds()) - scroll.scroll_offset();
-    assert!(scene.blocks_host_pointer_at(painted));
-    assert!(!scene.blocks_host_pointer_at(raw));
-    let scrollbar = Vec2::new(
-        scroll.viewport_rect().max.x
-            - scroll.style().scrollbar.padding
-            - scroll.style().scrollbar.thickness * 0.5,
-        scroll.viewport_rect().min.y + 20.,
-    );
-    // Chrome is only interactive after the canonical hover route reveals it.
-    scene.update(
-        size,
-        UiInput {
-            pointer: Some(PointerState {
-                position: painted,
-                pressed: false,
-                released: false,
-            }),
-            ..Default::default()
-        },
-    );
-    assert!(scene.blocks_host_pointer_at(scrollbar));
+            .as_any()
+            .downcast_ref::<ScrollView>()
+            .unwrap();
+        let translation = scene.root().children_translation() + scroll.children_translation();
+        let button_bounds = scene.widget(button).unwrap().bounds();
+        let displayed = Rect::from_min_max(
+            button_bounds.min + translation,
+            button_bounds.max + translation,
+        );
+        let inner_clip = scroll.viewport_rect();
+        let outer_clip = scene.root().hit_test_children_clip().unwrap();
+        let visible = Rect::from_min_max(
+            Vec2::new(
+                displayed.min.x.max(inner_clip.min.x).max(outer_clip.min.x),
+                displayed.min.y.max(inner_clip.min.y).max(outer_clip.min.y),
+            ),
+            Vec2::new(
+                displayed.max.x.min(inner_clip.max.x).min(outer_clip.max.x),
+                displayed.max.y.min(inner_clip.max.y).min(outer_clip.max.y),
+            ),
+        );
+        // 仅选择实际绘制交集中的点。预留轨道后，按钮中心可能已被祖先或内层视口裁掉。
+        assert!(visible.width() > 0. && visible.height() > 0.);
+        let painted = center(visible);
+        assert!(
+            scene.blocks_host_pointer_at(painted),
+            "overlay={overlay}, visible={visible:?}"
+        );
+        assert!(!scene.blocks_host_pointer_at(raw));
+        let clipped = Vec2::new(painted.x, displayed.max.y - 1.);
+        assert!(clipped.y > inner_clip.max.y || clipped.y > outer_clip.max.y);
+        assert!(!scene.blocks_host_pointer_at(clipped));
+
+        // 内层轨道可被祖先裁剪；在最外层 Panel 的真实轨道验证显式捕获，
+        // 覆盖与预留两种模式分别从内容视口内侧、外侧计算位置。
+        let root = scene.root().as_any().downcast_ref::<Panel>().unwrap();
+        let viewport = root.viewport_rect();
+        let chrome = root.style().scrollbar;
+        let track_x = if overlay {
+            viewport.max.x - chrome.padding - chrome.thickness * 0.5
+        } else {
+            viewport.max.x + chrome.padding + chrome.thickness * 0.5
+        };
+        let scrollbar = Vec2::new(track_x, viewport.min.y + 20.);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: painted,
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(scene.root().captures_pointer_before_children(scrollbar));
+        assert!(scene.blocks_host_pointer_at(scrollbar));
+    }
 }
 #[test]
 fn host_pointer_query_keeps_actual_capture_outside_bounds_and_modal_barriers() {

@@ -11,6 +11,7 @@ use crate::{
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
+/// 选择不裁剪子内容，或按内容矩形、填充矩形裁剪。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FrameClip {
     #[default]
@@ -19,6 +20,7 @@ pub enum FrameClip {
     FillRect,
 }
 
+/// 逐字段保存显式框架覆盖，仅覆盖已声明字段，保留其余主题继承。
 #[derive(Clone, Copy, Debug, Default)]
 struct FrameOverrides {
     inner_margin: StyleOverride<Margin>,
@@ -57,10 +59,7 @@ impl FrameOverrides {
     }
 }
 
-/// 装饰型容器控件，使用 [`Frame`] 为内部子控件绘制背景、描边与阴影。
-///
-/// 容器会根据外层框架的边距调整子控件布局，同时在渲染阶段负责
-/// 绘制配置好的填充色、描边以及阴影效果。
+/// 用 [`Frame`] 装饰一个子控件，按框架边距排列内容，并管理裁剪和局部主题覆盖。
 pub struct FrameContainer {
     id: WidgetId,
     frame: Frame,
@@ -95,6 +94,7 @@ impl FrameContainer {
         }
     }
 
+    /// 按语义角色建立主题框架并接管内容子树，后续主题更新保留局部覆盖。
     pub fn themed(role: FrameRole, content: WidgetRef) -> Self {
         let theme = Theme::default();
         let mut container = Self::new(Frame::from_role(role, &theme), content);
@@ -117,12 +117,14 @@ impl FrameContainer {
         &mut self.frame
     }
 
+    /// 采用完整显式框架，清除主题角色与稀疏覆盖；边距或描边宽度变化才使布局失效。
     pub fn set_frame(&mut self, frame: Frame) {
         self.role = None;
         self.overrides = FrameOverrides::default();
         self.apply_frame(frame);
     }
 
+    /// 比较框架几何与外观，仅在边距或描边宽度改变时请求重新布局。
     fn apply_frame(&mut self, frame: Frame) {
         if self.frame == frame {
             return;
@@ -136,6 +138,7 @@ impl FrameContainer {
         self.layout_dirty |= layout_changed;
     }
 
+    /// 以指定主题重建语义角色基线，再叠加逐字段显式覆盖。
     pub(crate) fn frame_for_theme(&self, theme: &Theme) -> Frame {
         self.role.map_or(self.frame, |role| {
             self.overrides.apply(Frame::from_role(role, theme))
@@ -146,6 +149,7 @@ impl FrameContainer {
         self.role
     }
 
+    /// 切换主题角色并清空旧局部覆盖；None 保留当前框架外观。
     pub fn set_role(&mut self, role: Option<FrameRole>) {
         if self.role == role {
             return;
@@ -162,6 +166,7 @@ impl FrameContainer {
         self.clip
     }
 
+    /// 切换子内容裁剪策略，仅请求重新绘制。
     pub fn set_clip(&mut self, clip: FrameClip) {
         if self.clip != clip {
             self.clip = clip;
@@ -169,6 +174,7 @@ impl FrameContainer {
         }
     }
 
+    /// 设置内容内边距并记录该字段的主题覆盖，实际变化时重新布局。
     pub fn set_inner_margin(&mut self, margin: Margin) {
         if self.role.is_some() {
             self.overrides.inner_margin = StyleOverride::explicit(margin);
@@ -176,6 +182,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_inner_margin(margin));
     }
 
+    /// 设置框架外边距并记录该字段的主题覆盖，实际变化时重新布局。
     pub fn set_outer_margin(&mut self, margin: Margin) {
         if self.role.is_some() {
             self.overrides.outer_margin = StyleOverride::explicit(margin);
@@ -183,6 +190,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_outer_margin(margin));
     }
 
+    /// 设置可为空的填充色覆盖，同时恢复 brush 的继承；颜色变化只请求绘制。
     pub fn set_fill(&mut self, fill: Option<Color32>) {
         if self.role.is_some() {
             self.overrides.fill = StyleOverride::explicit(fill);
@@ -191,6 +199,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_fill(fill));
     }
 
+    /// 设置画刷覆盖，同时恢复 fill 的继承，不接管其他框架字段。
     pub fn set_brush(&mut self, brush: FrameBrush) {
         if self.role.is_some() {
             self.overrides.brush = StyleOverride::explicit(brush);
@@ -199,6 +208,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_brush(brush));
     }
 
+    /// 设置可为空的描边覆盖；描边宽度变化使布局失效，其他变化仅使绘制失效。
     pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
         if self.role.is_some() {
             self.overrides.stroke = StyleOverride::explicit(stroke);
@@ -206,6 +216,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_stroke(stroke));
     }
 
+    /// 设置局部圆角覆盖，仅在外观变化时请求绘制。
     pub fn set_rounding(&mut self, rounding: CornerRadii) {
         if self.role.is_some() {
             self.overrides.rounding = StyleOverride::explicit(rounding);
@@ -213,6 +224,7 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_rounding(rounding));
     }
 
+    /// 设置局部阴影覆盖，仅在外观变化时请求绘制。
     pub fn set_shadow(&mut self, shadow: Shadow) {
         if self.role.is_some() {
             self.overrides.shadow = StyleOverride::explicit(shadow);

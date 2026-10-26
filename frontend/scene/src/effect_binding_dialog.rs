@@ -1,5 +1,5 @@
-//! A disposable binding draft. Widgets never become Scene author state; confirmation dispatches
-//! exactly one revision-checked Project Command through the same controller as headless callers.
+//! 可丢弃的特效绑定草稿。Widget 不成为 Scene 作者状态；确认时经与无窗口调用方相同的控制器，
+//! 只派发一次经过修订校验的 Project Command。
 use crate::effect_binding_view::{
     EffectBindingForm, EffectBindingShell, effect_choice_row, effect_number_row, effect_text_row,
 };
@@ -25,8 +25,7 @@ use std::{
     sync::Arc,
 };
 
-/// Narrow authorized inputs and the one author-command submitter supplied by
-/// the application Host. The dialog owns only a disposable interaction Draft.
+/// 应用 Host 提供的窄授权读取与唯一作者命令提交端口；对话框只持有可丢弃的交互草稿。
 pub trait EffectBindingHost {
     fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot>;
     fn current_project_id(&self) -> Option<db::ProjectId>;
@@ -87,6 +86,7 @@ enum DynamicRowKind {
         control: Control,
     },
 }
+/// 一个动态绑定字段的稳定键、标签与编辑器种类，用于协调当前对话框的行集合。
 struct DynamicRow {
     key: FieldRowKey<DynamicTarget>,
     label: String,
@@ -102,16 +102,19 @@ enum DynamicTarget {
     },
 }
 #[derive(Clone)]
+/// 特效锚点下拉项：把可见标签关联到精确 EffectTarget。
 struct TargetChoice {
     label: String,
     target: EffectTarget,
 }
 #[derive(Clone)]
+/// 特效时钟选项及其可绑定 Clip 目录，不拥有动画播放状态。
 struct ClockChoice {
     label: String,
     target: EffectTarget,
     clips: Vec<(AssetRef, String)>,
 }
+/// 当前特效绑定的本地候选，保留资源版本、原始数字文字和只读诊断。
 struct Draft {
     component: Option<SceneComponentId>,
     binding: EffectComponent,
@@ -121,6 +124,7 @@ struct Draft {
     read_only: Option<String>,
     rebind_anchors: bool,
 }
+/// 打开绑定对话框时冻结的作者目标、版本、权限与只读快照。
 struct Baseline {
     target: SceneEditTarget,
     author_revision: u64,
@@ -128,6 +132,7 @@ struct Baseline {
     writable: bool,
     snapshot: Arc<SceneResourceSnapshot>,
 }
+/// 管理一次特效绑定交互的模板、目标基线和本地草稿；确认经 Host 提交，不自行写作者。
 pub struct EffectBindingDialog {
     pub modal: WidgetId,
     status: Option<WidgetId>,
@@ -190,7 +195,7 @@ impl EffectBindingDialog {
         }
         outputs
     }
-    /// Keep the existing authorized preview reader alive while this dialog owns its request.
+    /// 对话框持有请求期间，保留原有已授权预览读取器的存活。
     pub fn wants_preview_read(&self) -> bool {
         self.open && self.draft.as_ref().is_some_and(|d| d.definition.is_none()) && !self.stale
     }
@@ -672,8 +677,8 @@ impl EffectBindingDialog {
             )
         }
     }
-    /// Confirmation already transfers a complete request to Project and closes
-    /// this dialog. An open dialog owns only an unconfirmed local binding Draft.
+    /// 确认时已将完整请求交给 Project 并关闭对话框；
+    /// 仍打开的对话框只持有尚未确认的本地绑定草稿。
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) {
         if self.open {
             self.close(ui);

@@ -1,4 +1,4 @@
-//! Snapshot/camera handoff must not swallow a newly captured drag.
+//! 作者快照与相机交接不能吞掉刚捕获的拖动。
 use super::*;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;
@@ -83,7 +83,7 @@ fn drag_admission_receipt_before_down_does_not_require_a_paint_frame() {
                     Some(node),
                     "delivered".into(),
                 );
-                // Deliberately do not update/render after the author delivery.
+                // 作者交付后故意不调用更新或绘制。
                 let mut input = UiInputCollector::default();
                 input.pointer_moved(start);
                 input.primary_pressed();
@@ -206,8 +206,7 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
         frame(&mut runtime, &mut input);
         let edits = views.take_edit_actions();
         if changed_owner {
-            // UiRuntime prepares the dirty CPU paint before dispatching content
-            // input. The new owner is now painted and may admit exactly one drag.
+            // UiRuntime 在分派内容输入前准备脏 CPU 绘制；新所属来源已呈现，允许接入一次拖动。
             assert_eq!(
                 views.state.borrow().painted_canvas.unwrap().context,
                 Some(next)
@@ -219,14 +218,14 @@ fn drag_admission_context_without_graph_and_unpainted_owner_cannot_start() {
                 && (*position - original - Vec2::new(64., 32.) / g.scale).length() < 0.001));
             assert_eq!(graph.node(node).unwrap().position, original);
         } else {
-            // Painting cannot substitute for an undelivered author revision.
+            // 绘制不能代替尚未交付的作者修订。
             assert!(edits.is_empty());
         }
         assert!(view(&runtime).gesture.is_none());
     }
 }
 
-// CURSOR_TESTS: baseline execution installs only the independent input regressions above.
+// CURSOR_TESTS：基线执行只安装以上独立输入回归。
 #[test]
 fn drag_admission_cursor_is_grabbing_on_down_and_move_then_resets_on_up() {
     let (views, mut runtime, graph, node, _) = fixture();

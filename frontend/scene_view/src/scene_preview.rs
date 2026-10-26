@@ -1,4 +1,4 @@
-//! Window-owned preview composition. Author state and resource IO stay in ProjectSession.
+//! 窗口持有的预览组合；作者状态与资源 I/O 仍由 ProjectSession 管理。
 use cell_3d::{asset::*, gaussian::GaussianCloud, projection::ResourceVersion};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId},
@@ -23,6 +23,7 @@ use std::{
 };
 
 #[derive(Default)]
+/// 单视图预览协调器，保留观察相机、CPU/GPU 缓存、候选和拾取状态；不拥有项目写入。
 pub struct ScenePreview {
     pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
@@ -64,6 +65,7 @@ enum SceneEvaluationKey {
     Scene(Box<SceneEvaluation>),
 }
 #[derive(Clone, Debug, PartialEq)]
+/// CPU 场景求值缓存键，记录来源、Clip、时间样本及临时变换/几何覆盖。
 struct SceneEvaluation {
     source: SceneSourceKey,
     clip: Option<ResourceVersion>,
@@ -73,12 +75,14 @@ struct SceneEvaluation {
     parametric: Option<(SceneComponentId, SceneComponentKind)>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
+/// GPU 资源准备键，将 CPU 求值代际与驻留版本及显示需求分开。
 struct GpuPreparationKey {
     evaluation_revision: u64,
     residency: Option<u64>,
     demand: Option<cell_3d::display::ResourceDemand>,
 }
 #[derive(Clone, PartialEq)]
+/// 整帧提交失败的完整条件键，避免相同预算与来源下每帧重复失败。
 struct CommitFailureKey {
     source: Option<SceneSourceKey>,
     residency: Option<u64>,
@@ -102,6 +106,7 @@ fn reusable_commit_rejection(
     None
 }
 #[derive(Clone, Copy)]
+/// 最后成功编码完整帧的相机、视口与编辑视角，供观察快照及坐标映射使用。
 struct PresentedFrame {
     camera: StaticCamera,
     logical_size: Vec2,
@@ -125,12 +130,14 @@ impl PresentedFrame {
         ))
     }
 }
+/// 等待 GPU 接受的完整候选投影、来源与特效帧，未完成前不替换已呈现状态。
 struct PendingGpuScene {
     key: GpuPreparationKey,
     projection: SceneProjection,
     source: Option<Arc<SceneResourceSnapshot>>,
     effects: crate::scene_effects::SceneEffectsFrame,
 }
+/// 视图持有的 renderer、GPU 准备/接受状态及资源缓存，借用 Host 设备编码而不提交队列。
 struct PreviewGpu {
     scope: Option<(db::ProjectId, db::AssetId)>,
     device: Arc<wgpu::Device>,
@@ -161,6 +168,7 @@ struct PreviewGpu {
     )>,
 }
 #[derive(Clone)]
+/// 绑定精确作者身份的临时组件参数覆盖，只用于视图候选准备。
 pub struct ParameterPreview {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
@@ -171,7 +179,7 @@ pub struct ParameterPreview {
     pub kind: SceneComponentKind,
 }
 impl ScenePreview {
-    /// Capture the last successfully encoded complete image, never a pending navigation request.
+    /// 捕获最后成功编码的完整图像，不捕获待处理导航请求。
     pub fn capture_editor_view(&self) -> Result<crate::scene_camera::EditorViewSnapshot, String> {
         self.gpu
             .as_ref()
@@ -180,7 +188,7 @@ impl ScenePreview {
             .ok_or_else(|| "场景尚未呈现有效编辑视角".into())
     }
 
-    /// Bind capture to the selected document identity while retaining its last displayed revision.
+    /// 将捕获绑定到所选文档身份，同时保留其最后呈现的修订。
     pub fn capture_editor_view_for(
         &self,
         source: &SceneResourceSnapshot,
@@ -211,8 +219,8 @@ impl ScenePreview {
     pub fn observing_camera(&self) -> Option<cell_3d::document::SceneComponentId> {
         self.observing_camera
     }
-    /// Hidden editor views release only unfinished work. Accepted GPU/presented images and the
-    /// CPU evaluation/clock remain intact; the same source can restart preparation after Stop.
+    /// 隐藏编辑视图只释放未完成工作；已接受 GPU/呈现图像及 CPU 求值/时钟保持，
+    /// Stop 后同一来源仍可重新开始准备。
     pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             gpu.renderer.cancel_streamed_update();
@@ -323,8 +331,8 @@ impl ScenePreview {
             self.picker.clear();
             self.picker_scope = Some(scope);
         }
-        // Old geometry remains a legitimate pick dependency while its accepted image is shown.
-        // Retire it when a successful encode replaces that image, not at an earlier CPU descriptor batch.
+        // 已接受图像仍在显示时，旧几何仍是合法拾取依赖；
+        // 成功编码替换图像时才退役它，不能在更早的 CPU 描述批次中退役。
         if let Some(gpu) = self.gpu.as_ref().filter(|gpu| gpu.scope == Some(scope)) {
             let mut retained = snapshot.projection.clone();
             retained
@@ -407,7 +415,7 @@ impl ScenePreview {
         .hit(point))
     }
 
-    /// A disposable placement candidate for the author menu. It never changes the Scene.
+    /// 作者菜单使用的可丢弃放置候选，不修改 Scene。
     pub fn creation_transform(
         &self,
         viewport: Vec2,
@@ -741,7 +749,7 @@ impl ScenePreview {
                 None
             };
         if parametric.is_some() && transient.is_none() && self.parametric_preparation.pending() {
-            // The accepted external image, CPU source and picker stay one frozen generation.
+            // 已接受外部图像、CPU 来源与拾取数据保持同一冻结代际。
             return Ok(());
         }
         let snapshot = transient.as_ref().or(snapshot);
@@ -879,8 +887,8 @@ impl ScenePreview {
                 parametric: parametric.clone(),
             }))
         });
-        // Camera/highlight changes still run the view path below, but do not resample a frozen
-        // scene. Fit is a one-shot bounds request, not a true/false component of the saved key.
+        // 相机/高亮变化仍走下方视图路径，但不重新采样冻结场景；
+        // Fit 是一次性范围请求，不作为保存键中的布尔状态。
         if gpu.evaluation.as_ref() != Some(&requested) || self.fit_requested {
             if let Some(snapshot) = snapshot {
                 {
@@ -910,8 +918,8 @@ impl ScenePreview {
             gpu.evaluation = Some(requested);
             self.hover_key = None;
         }
-        // CPU evaluation and resource residency have independent keys. GPU acceptance is a
-        // third boundary: retain its projection/source/FX until all copies and commit succeed.
+        // CPU 求值与资源驻留使用独立键；GPU 接受是第三个边界，
+        // 所有复制和提交成功前保留旧投影、来源和特效。
         if let Some(snapshot) = snapshot {
             self.effects.refresh_resources(snapshot)?;
         }
@@ -920,9 +928,8 @@ impl ScenePreview {
             residency: snapshot.map(|s| s.residency_generation),
             demand: snapshot.map(|s| s.demand),
         };
-        // A quality upgrade must not first replace an accepted model with a partial
-        // projection just because its additional maps are still arriving. Keep rendering
-        // the previous complete resource set until the added demand is ready.
+        // 画质升级时，不能因新增贴图尚未到达就用不完整投影替换已接受模型；
+        // 新资源需求准备完成前继续绘制原完整资源集。
         let waiting_for_maps = snapshot.is_some_and(|snapshot| {
             gpu.accepted_source.as_ref().is_some_and(|old| {
                 old.project == snapshot.project
@@ -1001,8 +1008,8 @@ impl ScenePreview {
             {
                 Ok(true) => {
                     let mut accepted = gpu.pending_scene.take().unwrap();
-                    // The renderer also omits hidden (for example zero-scale animated) draws.
-                    // Keep its exact accepted identities instead of duplicating visibility rules.
+                    // renderer 也会省略隐藏绘制，例如动画零缩放对象；
+                    // 保留其精确接受身份，不复制可见性判定规则。
                     let identities: BTreeSet<_> =
                         gpu.renderer.scene_draw_identities().cloned().collect();
                     accepted
@@ -1045,8 +1052,8 @@ impl ScenePreview {
                 }
             }
         }
-        // A requested richer mode never starts sampling maps which are only CPU-ready or still
-        // being uploaded. Until GPU acceptance, the previous view's shading settings stay intact.
+        // 更丰富的模式不能采样仅 CPU 就绪或仍在上传的贴图；
+        // GPU 接受前保留上次视图的着色设置。
         if (gpu.prepared_demand.is_some_and(|d| d.covers(plan.demand)) || snapshot.is_none())
             && !plan
                 .apply_to_view_with_budget(&gpu.renderer, &mut gpu.view, frame.resources)
@@ -1420,13 +1427,14 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
         .iter()
         .map(|(id, animation)| (*id, animation.clip.name.clone()))
         .collect();
-    // Match resource pickers: author-visible name, then the complete stable version identity.
-    // Teaching-stage order belongs to the project Blueprint, not to clip-name conventions.
+    // 与资源选择器一致：先按作者可见名称，再按完整稳定版本身份排序；
+    // 教学阶段顺序属于项目 Blueprint，不按 Clip 名约定。
     clips.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     clips
 }
 
 pub use cell_player::scene::render_source::SnapshotSource;
+/// 无资源来源的 SceneRenderSource 实现，用于空预览而不触发项目读取。
 struct EmptySource;
 impl SceneRenderSource for EmptySource {
     fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
@@ -1543,7 +1551,7 @@ fn preview_pose(
     crate::scene_camera::orbit_pose(orbit, viewport, minimum_far)
 }
 
-// Projection parent chains preserve Prefab instance identity; geometry sharing does not imply selection.
+// 投影父链保留 Prefab 实例身份；几何共享不代表选择相同。
 fn author_owner(
     projection: &SceneProjection,
     mut entity: ProjectedEntityId,

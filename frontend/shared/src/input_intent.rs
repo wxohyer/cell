@@ -1,8 +1,8 @@
-//! Narrow adapter from EUI's normalized events to editor intent vocabulary.
+//! 将 EUI 归一化事件转换为编辑器输入词汇的窄适配层。
 //!
-//! Editor views consume these intent values instead of interpreting pointer buttons or
-//! platform key names themselves. The host/input configuration decides which device
-//! bindings produce the higher-level actions consumed by the application.
+//! 编辑器视图通过这些适配值处理输入，不各自解释平台事件。
+//! PointerIntent 仍保留按钮和修饰键信息，属于输入适配合同；
+//! 最终应用用例使用的高层动作及设备绑定由 Host/Input 配置决定。
 
 use eui::{PointerButton, PointerEventKind, UiEvent, UiEventKind, UiKey, UiModifiers};
 use math::Vec2;
@@ -18,6 +18,7 @@ pub enum PointerPhase {
     Leave,
 }
 
+/// 输入适配层的指针快照，保留阶段、位置和归一化按钮信息，不是作品命令。
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub struct PointerIntent {
@@ -46,6 +47,7 @@ pub fn selection_intent(pointer: &PointerIntent) -> SelectionIntent {
     }
 }
 
+/// 输入适配层的滚轮位置与增量；不持有视图状态，也不直接修改作品。
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub struct WheelIntent {
@@ -135,7 +137,7 @@ pub fn is_focus_out(event: &UiEvent) -> bool {
     )
 }
 
-/// Passive hover is suppressed while navigating/manipulating or outside a focused window.
+/// 导航、操作进行中或窗口未聚焦时，不提供被动悬停探测位置。
 pub fn scene_hover_probe(input: &input::UiInputFrame, window_focused: bool) -> Option<Vec2> {
     if !window_focused
         || input.window_focused() == Some(false)

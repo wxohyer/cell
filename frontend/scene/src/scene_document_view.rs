@@ -1,4 +1,4 @@
-//! Retained Scene document toolbar and anchored view presentation, without author ownership.
+//! 保留式 Scene 文档工具栏与锚定视图展示，不拥有作者状态。
 use cell_3d::document::SceneEntityId;
 use cell_graphics::paint_image::ExternalImageId;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
@@ -40,6 +40,7 @@ fn toolbar_template(theme: &Theme) -> TemplateInstance {
 }
 
 #[derive(Clone, Copy, Debug)]
+/// 一份 Scene 文档的视口、工具、显示及播放控件身份，用于跨区域协调。
 pub struct SceneCanvasIds {
     pub viewport: WidgetId,
     pub create_menu: WidgetId,
@@ -58,6 +59,7 @@ pub struct SceneCanvasIds {
     pub playback_loop: WidgetId,
 }
 
+/// 创建文档视图时交付的根 Widget、模板、图像和控件句柄，交由 Host 挂载。
 pub struct SceneViewParts {
     pub root: WidgetRef,
     pub image: ExternalImageId,
@@ -69,8 +71,8 @@ pub struct SceneViewParts {
     pub display_controls: scene_display::DisplayControls,
 }
 
-/// One mounted Scene document's retained view state. The Host owns the Tab and
-/// ProjectSession; this frontend owns display projection and interaction Draft.
+/// 一份已挂载 Scene 文档的保留视图状态。Host 拥有 Tab 和 ProjectSession；
+/// 前端只拥有展示投影与交互草稿。
 pub struct SceneDocumentView {
     pub image: ExternalImageId,
     pub ids: SceneCanvasIds,
@@ -162,8 +164,8 @@ impl SceneDocumentView {
     }
 }
 
-/// A read-only, authorized frame supplied by the Host. This frontend owns the
-/// resulting view projection and interaction lease, never ProjectSession state.
+/// Host 提供的只读授权帧；前端持有其展示投影和交互租约，
+/// 不拥有 ProjectSession 状态。
 pub struct SceneViewFrame<'a> {
     pub active: bool,
     pub current: Option<&'a SceneResourceSnapshot>,
@@ -229,8 +231,8 @@ pub fn sync_scene_document_view(
         None
     };
     if !frame.active && frame.busy && preview.interaction.has_submission() {
-        // Changing the author face cancels only the unfinished gesture. The submitted
-        // result stays visible/consumable until the authoritative snapshot arrives.
+        // 切换作者表面只取消未结束手势；
+        // 已提交结果保持可见、可消费，直到权威快照到达。
         preview.interaction.cancel_unconfirmed_draft();
     } else {
         preview.interaction.configure_frame(owner, frame.busy);

@@ -45,12 +45,14 @@ impl Default for Panel {
 }
 
 impl Panel {
+    /// 创建采用默认主题外观的垂直滚动面板。
     pub fn new() -> Self {
         let mut panel = Self::with_style(PanelStyle::from_theme(&Theme::default()));
         panel.theme_managed = true;
         panel
     }
 
+    /// 按显式样式创建空面板，初始化双轴滚动与滚动条状态。
     pub fn with_style(style: PanelStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -86,6 +88,7 @@ impl Panel {
         id
     }
 
+    /// 接管子控件并请求布局；子节点按面板内容流排列。
     pub fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         let id = widget.id();
         self.children.push(widget);
@@ -113,6 +116,7 @@ impl Panel {
         &mut self.children
     }
 
+    /// 移出指定子控件；成功时重新布局并更新滚动范围。
     pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         let index = self.children.iter().position(|child| child.id() == id)?;
         self.dirty = true;
@@ -127,6 +131,7 @@ impl Panel {
         child
     }
 
+    /// 清空子节点并请求布局，后续滚动几何由统一测量重新计算。
     pub fn clear(&mut self) {
         if !self.children.is_empty() {
             self.children.clear();
@@ -139,6 +144,7 @@ impl Panel {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
     }
 
+    /// 设置双轴逻辑偏移，通过同一滚动模型钳制到当前有效范围。
     pub fn set_scroll_offsets(&mut self, offset: Vec2) {
         self.set_scroll_offset(ScrollAxis::Horizontal, offset.x);
         self.set_scroll_offset(ScrollAxis::Vertical, offset.y);
@@ -148,6 +154,7 @@ impl Panel {
         self.horizontal.offset
     }
 
+    /// 设置水平逻辑偏移，通过共享滚动入口更新可见内容。
     pub fn set_horizontal_scroll_offset(&mut self, offset: f32) {
         self.set_scroll_offset(ScrollAxis::Horizontal, offset);
     }
@@ -156,6 +163,7 @@ impl Panel {
         self.vertical.offset
     }
 
+    /// 设置垂直逻辑偏移，通过共享滚动入口更新可见内容。
     pub fn set_vertical_scroll_offset(&mut self, offset: f32) {
         self.set_scroll_offset(ScrollAxis::Vertical, offset);
     }
@@ -177,7 +185,7 @@ impl Panel {
         self.vertical_scrollbar.is_visible() || self.horizontal_scrollbar.is_visible()
     }
 
-    /// Scroll by logical pixels, returning whether either axis changed.
+    /// 按逻辑像素滚动，返回任一轴是否改变。
     pub fn scroll_by(&mut self, delta: Vec2) -> bool {
         let before = self.scroll_offset();
         self.set_scroll_offsets(before + delta);
@@ -188,6 +196,7 @@ impl Panel {
         &self.style
     }
 
+    /// 取得显式样式可变借用并使布局/绘制失效，后续不由主题覆盖该样式。
     pub fn style_mut(&mut self) -> &mut PanelStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -196,6 +205,7 @@ impl Panel {
         &mut self.style
     }
 
+    /// 归一化留白，变化时使面板布局失效。
     pub fn set_padding(&mut self, padding: f32) {
         let padding = metrics::extent(padding);
         if (self.padding - padding).abs() > f32::EPSILON {
@@ -205,6 +215,7 @@ impl Panel {
         }
     }
 
+    /// 归一化子节点间距，变化时重新排列内容。
     pub fn set_spacing(&mut self, spacing: f32) {
         let spacing = metrics::extent(spacing);
         if (self.spacing - spacing).abs() > f32::EPSILON {
@@ -287,10 +298,8 @@ impl Panel {
                 continue;
             }
 
-            // Keep the intrinsic width for genuinely wide content, then
-            // remeasure height at the width that arrange will actually use.
-            // Wrapped text and other width-sensitive children cannot reuse the
-            // height returned by an unconstrained preferred-size query.
+            // 真正宽内容保留固有宽度，再按 arrange 实际使用的宽度重测高度。
+            // 换行文本及其他宽度敏感子节点不能复用无约束首选尺寸查询的高度。
             let intrinsic = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
             let width = intrinsic.x.max(viewport_width);
             let measured = child.measure(LayoutConstraints::loose(Vec2::new(width, f32::INFINITY)));
@@ -725,14 +734,15 @@ impl Widget for Panel {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let right = (self.bounds.max.x - self.padding).max(self.bounds.min.x);
                 let track_min = Vec2::new(
-                    viewport_max.x + self.style.scrollbar.padding,
+                    (viewport_max.x + self.style.scrollbar.padding).min(right),
                     viewport_min.y,
                 );
                 (
                     track_min,
                     Vec2::new(
-                        track_min.x + self.style.scrollbar.thickness,
+                        (track_min.x + self.style.scrollbar.thickness).min(right),
                         viewport_min.y + viewport_height,
                     ),
                 )
@@ -772,15 +782,16 @@ impl Widget for Panel {
                     Vec2::new(max_x, max_y),
                 )
             } else {
+                let bottom = (self.bounds.max.y - self.padding).max(self.bounds.min.y);
                 let track_min = Vec2::new(
                     viewport_min.x,
-                    viewport_max.y + self.style.scrollbar.padding,
+                    (viewport_max.y + self.style.scrollbar.padding).min(bottom),
                 );
                 (
                     track_min,
                     Vec2::new(
                         viewport_min.x + viewport_width,
-                        track_min.y + self.style.scrollbar.thickness,
+                        (track_min.y + self.style.scrollbar.thickness).min(bottom),
                     ),
                 )
             };

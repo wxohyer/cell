@@ -1,100 +1,58 @@
-# Recipe 作者前端
+# 渲染配方编辑
 
-`registration::RENDER_RECIPE` 贡献独立 `EditorKind::RenderRecipe`、文档 chrome 与
-Workbench Inspector Tab。Inspector id前缀为 `rr-`，不复用Material/Scene的控件或作品正文。
+`RenderRecipeInspector` 编辑一份完整 `AuthorRecipeDefinition` Draft，
+通过 `registration::RENDER_RECIPE` 提供独立文档与 Workbench 属性页，不复用 Material/Scene 正文。
+源码：[表单](../src/render_recipe_inspector.rs)、[文档](../src/render_recipe_document.rs)。
 
-## 统一候选
+## 模块与类型
 
-`RenderRecipeInspector` 只有一个完整 `AuthorRecipeDefinition` Draft，包含source、environment
-和原camera/trace/output/stage/lighting五组 settings。相机origin保持f64，position/optics等按
-原f32合同验证；有限f64到f32越界拒绝，不clamp；宽/高/SPP拒绝小数与越界。
-相机origin经已有f64位词codec进入命令。InputNumber显示格式不替代原始作者值；进入编辑
-使用EUI已有的完整数值编辑缓冲。未展开参数、显式nullable与自定义完整Stage/Studio不会被重建。
+| 类型 | 职责 |
+| --- | --- |
+| `RecipeInspectorFrame` | Host 提供已授权作者正文、权限、来源选项、代际和消费能力说明 |
+| `RecipeAuthorVersion` / `RecipeViewLease` | 项目/资产/修订及会话、视图租约 |
+| `RenderRecipeInspector` | 来源、环境及 camera/trace/output/stage/lighting 五组设置的完整 Draft |
+| `RecipeApplyRequest` | 冻结原身份、cursor、选项代际和完整定义的一次确认 |
+| `RecipePreviewCandidate` | Author/Draft/Submitted 的只读候选，绑定完整版本、租约和候选代际 |
+| `RenderRecipeDocument` | 文档工具、来源反馈与预览接入；不负责项目 I/O |
 
-目前可操作：Model和HDR来源选择、固定相机frame/optics、环境强度/旋转、输出二维尺寸/SPP/
-曝光、五项光追质量参数、八种Stage与八种Studio预设。预设选择保存完整生成参数，其他修改保留自定义内容。
-None来源显式保存，永不制造AssetId；Renderer不支持或尚未接入能力由Host提供说明，表单仍保存合法参数。
+## 字段范围
 
-## Host API
+提供 Model/HDR 来源、固定相机 frame/optics、环境强度/旋转、输出尺寸/SPP/曝光、
+光追质量参数及八种 Stage、八种 Studio 预设。修改普通字段保留未展开、自定义及 nullable 设置。
+None 来源显式保存，不制造 AssetId；预设保存完整生成参数。
 
-`RecipeInspectorFrame` 借用当前授权ProjectAuthorDocument，携带Project/Asset/ProjectRevision、
-`RecipeViewLease(session_generation,view_generation)`、writable/pending/error、Model/HDR选项、
-options_generation与消费capability说明。选项是完整AssetRef+展示label，数组key仅临时控件选择。
-Host负责真实kind、权限、exact pin和环境角色；frontend不自报Principal，Domain仍再次验证。
-列表上限各256、label512bytes；来源、选项顺序/版本、权限、body owner或视图lease变化均退休旧输入。
+相机 origin 保持 f64，position/optics 等按原 f32 合同验证；越界或非有限转换拒绝，不夹取。
+28 个数字控件包含最大反弹 1–32、漫反射/光泽反弹及轮盘起始深度 0–32、
+每批像素 1–1048576；宽/高/SPP 和整数质量项拒绝小数，不偷偷取整。
+非法编辑恢复最后合法显示，保留已有合法完整 Draft，不让过期数值 segment 卡住后续 Apply。
 
-`new(BuildOutput)` 从共享Workbench contribution定位容器；`sync` 更新同一UiScene的keyed rows；
-`action`只接受UiAction，数值Begin/Update/Confirm建立租约；`cancel_draft`对应统一取消意图。
-`outputs_mut`交给Workbench主题更新。稳定author owner只decode一次，完整定义缓存为Arc；
-100次同baseline Draft sync不重解码、不重建Widget或写Project。缓存不提供权限与作者权威。
+## 草稿、授权与回执
 
-`has_unconfirmed_draft` 只报告临时字段segment、完整Draft或尚未确定完成的submitted请求。
-Workbench 用此提示暂停普通自动保存，避免其他已确认修改的定时发布推进当前表单基线、
-间接退休尚未确认的配方候选；结束交互后沿共享静默期恢复自动保存。恢复日志仍照常同步，
-显式保存、授权、身份校验和实际 Command 回执仍由 ProjectSession 决定。提示不形成作者正文或历史。
+`sync` 按稳定键更新同一 UiScene；未变 baseline 不重解码或重建控件。
+来源选项最多各 256 项、标签 512 字节，真实种类、读取权限、精确 pin 和环境角色由 Host/领域再次验证。
+原身份、正文 owner、选项顺序/代际、权限或视图租约变化退役旧输入，不把新来源借给旧候选。
 
-`RecipeInspectorDecision::Apply(RecipeApplyRequest)` 为一次完整确认；请求绑定full root SemanticRef、
-Project/Asset/原PR/作者rev/viewlease/options_generation和整个Definition。semantic_request生成唯一
-render_recipe.definition_set / render_recipe.definition Object；prepare复用已有SessionPort与原baseline。
-Host 先重新验证当前 Session/View lease 与授权选项 generation；默认 Cell Editor 以原作者 cursor
-调用 `prepare_session_edit` / `apply_prepared_session_edit`，始终消费真实命令回执。
-确认返回 `AcceptedInSession`，显式 Save 才发布；PublishedOnly 仍使用其正式发布计划入口。
+连续输入只改变 Draft。Apply 发出一次 `render_recipe.definition_set`，
+Host 使用原 cursor 进入 `prepare_session_edit` / `apply_prepared_session_edit`；
+默认先 `AcceptedInSession`，显式 Save 才发布。PublishedOnly 保留正式发布路径。
+交互提示可暂停普通自动保存，结束后沿既有静默期恢复，恢复日志照常同步。
 
-`complete(version,lease,result)`只更新presentation：Applied等待新author，NoChange无候选事务；
-同baseline Rejected恢复完整Draft，pending退出不丢候选；目标/权限/版本失效仍退休。
-此处 Applied 是表单完成反馈，也用于 Host 已确定的 AcceptedInSession，不代表耐久发布。
-Unknown 保留原 submitted 且禁 retry，等待原 Session 的确定结果；会话接受未知不制造 durable
-ticket，也不能使用发布恢复重置历史。迟到接受/发布回执即使 complete 返回 false 也必须由 Host 消费。
-取消仅取消未提交Draft，不撤销已确认请求，没有第二份Session/Undo/持久化。
-保存及 Undo/Redo 后，Host 的原作者读取通道重新取得正文、cursor、saved revision 与 dirty 状态，
-使仍打开的表单刷新到实际作者版本。
+Cancel 只取消未提交值；Unknown 保留 submitted、禁止重试，等待原 Session 确定结果。
+表单 `Applied` 是完成反馈，不等于耐久发布；迟到回执即使当前表单不接受仍须由 Host 消费。
+保存、Undo/Redo 后通过原作者读通道刷新正文、cursor、saved revision 和 dirty。
 
-`preview_candidate`只读借用完整合法Definition，显式Author/Draft/Submitted、完整version/lease与
-临时generation；数值segment取消恢复整个Definition并增代，Begin/Apply/已知回执的阶段转换、
-完整取消、来源/nullable/projection选择和options变代也退休旧candidate。相同version/lease/generation
-不会对应不同Definition。Applied尚未取得新author时为None。它不是保存快照、Blob或资源授权。
+## 预览与验证
 
-## Document 与消费边界
+`PreviewProjectPort` 的作者读取/重试/预览方法是窄 Host 边界，旧 Host 默认 Unsupported。
+显式重读与每帧 memoized 兴趣分开，避免逐帧 I/O；完整 baseline、候选与租约决定显示资格。
+配方参数可保存与当前渲染器能消费分别判断；feature-off 仍可编辑光追质量，并明确说明光栅只保留设置。
 
-`RenderRecipeDocument`提供ViewportTools、独立ExternalImageId、重新读取意图与当前来源反馈。
-PreviewProjectPort新增request_render_recipe_author与render_recipe_author_frame，默认返回Unsupported，
-retry_render_recipe_author默认转request；显式重新读取走独立retry意图，Host解除缓存错误并重读，
-常规sync继续复用request兴趣，避免每frame I/O。
-旧Host继续编译。Document不会将Material或旧Saved模型伪装成Recipe输入；读取失败/隐藏时资格清空，
-set_candidate只接受当前完整version/viewlease，不读Project、不改作者。
+- [光栅预览](render-recipe-preview.md)：固定相机、Model/HDR 与输出显示。
+- [文档光追模式](trace-recipe-document.md)：工具栏、预算、调度与退休。
+- [光追生产者](trace-recipe-preview.md)：有限任务编码、回读和来源归属。
 
-Document现在接入[Recipe光栅预览](render-recipe-preview.md)，复用现StaticSceneRenderer；
-Host提供原Session冻结的Model+Env输入与独立完整baseline，前端不新建授权或Project读写。
-已支持与未消费参数分别反馈，Renderer实际安装/清除由完整key过滤。CPU paint与离屏GPU不代表
-Native/Web窗口验收或配方已经消费全部字段。
+```bash
+cargo test --locked -p asset_preview --no-default-features --lib render_recipe
+```
 
-## 验证
-
-`cargo test --locked -p asset_preview --no-default-features --lib render_recipe`：完整Definition通过正式
-reducer、所有预设、精度/范围、Draft/取消/Rejected/Unknown/late receipt、身份/权限/选项退休，
-28数值Widget真实layout与CPU字形绘制、默认Unsupported与Document资格、注册/facade。
-受影响的旧PreviewDocument chrome测试也单独检查；共享/Web需wasm check。
-实际App、键盘/鼠标、保存重开和GPU/窗口视觉仍需Host独立验收。
-
-## 光追质量参数
-
-原23个数值索引保留，追加最大反弹数（1–32）、漫反射反弹数（0–32）、光泽反弹数（0–32）、
-轮盘起始深度（0–32）和每批像素数（1–1048576），合计28个数字控件。轮盘0沿现正式作者
-validator合同，不修改schema或把原0改成1。整数显示、step=1，但文本输入不会被偷偷取整。
-
-新增五控件不设置会先clamp输入的Widget min/max；Inspector 的设备无关数值意图先检查finite、fract和
-字段范围，非法值明确拒绝；确认仍经正式领域reducer校验。非法ValueChanged保留最后合法Draft；Widget已结束的非法
-EditConfirmed对全部28个数值字段结束对应segment并恢复最后合法显示，保留先前合法完整Draft，
-不让后续Apply或其它字段因过期segment卡住。尺寸/SPP小数、相机范围和五项质量参数共享
-这一恢复合同；非法ValueChanged仍保持本次编辑租约。真实Widget、正式reducer及双端实际
-操作见[审查修复记录](../../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
-
-所有质量参数沿同一完整DefinitionDraft与一次definition_set确认。不自动联动反弹数或轮盘
-深度，不代用户提高参数，不改相机/source/environment或未展开设置。feature-off仍允许
-编辑并保存；caption明确“这些参数用于光追；光栅预览保留设置。”新增控件不代表薄片或
-透射渲染已实现。消费能力由Host/Renderer如实提供。
-
-CPU回归覆盖真实Widget一次update的所有actions按序分发（包括EditStarted/Changed/
-Submitted/Confirmed）、小数/越界拒绝后恢复和再输入确认、合法轮盘0与最大batch、完整
-领域reducer输出与编码重解码、28真实bounds/数字字形、100次新质量scalar更新复用rows/已解码作者、
-取消/身份退休/Unknown保提交。GUI实际输入和保存重开仍由App独立验收。
+验证精度、完整请求、取消、Unknown、身份退休和真实控件动作；CPU/离屏结果不代替 App 输入与保存重开。

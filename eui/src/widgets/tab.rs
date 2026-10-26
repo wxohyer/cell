@@ -33,6 +33,7 @@ impl Default for TabId {
 }
 
 impl TabId {
+    /// 生成新的稳定页面身份。
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
@@ -54,7 +55,7 @@ pub enum TabEvent {
     CloseRequested(TabId),
 }
 
-/// 单个选项卡页面，包含标题、可关闭性与内容。
+/// 拥有单页稳定身份、标题、图标与内容子树；移动或切换页面时保留内容状态。
 pub struct TabPage {
     id: TabId,
     key: Option<String>,
@@ -67,10 +68,12 @@ pub struct TabPage {
 }
 
 impl TabPage {
+    /// 接管具体 Widget 为保留页面内容，初始不固定、不可关闭且不是预览页。
     pub fn new<W: Widget + 'static>(title: impl Into<String>, content: W) -> Self {
         Self::with_widget(title, Box::new(content))
     }
 
+    /// 接管盒装 Widget 为保留页面内容，并生成稳定页面身份。
     pub fn with_widget(title: impl Into<String>, content: WidgetRef) -> Self {
         Self {
             id: TabId::new(),
@@ -88,6 +91,7 @@ impl TabPage {
         self.id
     }
 
+    /// 返回应用指定的稳定 key。
     pub fn key(&self) -> Option<&str> {
         self.key.as_deref()
     }
@@ -97,18 +101,22 @@ impl TabPage {
         self
     }
 
+    /// 设置页面应用 key；页面自身不管理宿主失效，应通过 TabView 的可变页面入口修改。
     pub fn set_key(&mut self, key: Option<String>) {
         self.key = key;
     }
 
+    /// 返回当前标题文本。
     pub fn title(&self) -> &str {
         &self.title
     }
 
+    /// 替换页面标题；宿主排列和失效由取得页面的 TabView 可变入口负责。
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.title = title.into();
     }
 
+    /// 返回当前图标引用。
     pub fn icon(&self) -> Option<&IconRef> {
         self.icon.as_ref()
     }
@@ -118,22 +126,27 @@ impl TabPage {
         self
     }
 
+    /// 替换页面图标引用；保留页面内容身份，不直接请求场景资源准备。
     pub fn set_icon(&mut self, icon: Option<IconRef>) {
         self.icon = icon;
     }
 
+    /// 兼容的图标引用设置入口，与 set_icon 保持同一路径。
     pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
         self.set_icon(icon);
     }
 
+    /// 设置页面关闭入口标记，不直接移除页面或内容。
     pub fn set_closable(&mut self, closable: bool) {
         self.closable = closable;
     }
 
+    /// 查询页面是否显示关闭入口。
     pub fn is_closable(&self) -> bool {
         self.closable
     }
 
+    /// 设置固定标记；固定页面同时取消预览标记。
     pub fn set_pinned(&mut self, pinned: bool) {
         self.pinned = pinned;
         if pinned {
@@ -141,14 +154,17 @@ impl TabPage {
         }
     }
 
+    /// 查询页面是否固定。
     pub fn is_pinned(&self) -> bool {
         self.pinned
     }
 
+    /// 设置预览标记；固定页面不能进入预览状态。
     pub fn set_preview(&mut self, preview: bool) {
         self.preview = preview && !self.pinned;
     }
 
+    /// 查询页面是否为预览页。
     pub fn is_preview(&self) -> bool {
         self.preview
     }
@@ -172,7 +188,7 @@ impl TabPage {
         )
     }
 
-    /// Detaches a page without dropping its registered icon or content state.
+    /// 移出页面，同时保留已注册图标与内容状态。
     pub fn into_parts_with_icon(
         self,
     ) -> (
@@ -207,6 +223,7 @@ fn tab_icon_space(page: &TabPage) -> f32 {
     }
 }
 
+/// 控制页签栏是否显示；隐藏页签栏不移除页面内容或身份。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TabBarVisibility {
     #[default]
@@ -225,7 +242,7 @@ pub struct TabStyle {
     pub bar_content_gap: f32,
     pub font_size: f32,
     pub tab_min_width: f32,
-    /// Optional header width limit. The minimum width wins if the limits conflict.
+    /// 可选页签宽度上限；上下限冲突时优先满足最小宽度。
     pub tab_max_width: Option<f32>,
     pub tab_bar_height: f32,
     pub tab_vertical_inset: f32,
@@ -265,6 +282,7 @@ impl TabStyle {
         }
     }
 
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -302,7 +320,7 @@ impl TabStyle {
     }
 }
 
-// Use the same font measurement context as layout, preserving the full page title.
+// 与布局共用字体测量上下文，并保留完整页面标题。
 fn ellipsize_tab_title(title: &str, font_size: f32, width: f32) -> String {
     if estimate_text_size(title, font_size).x <= width {
         return title.to_owned();
@@ -329,6 +347,7 @@ fn ellipsize_tab_title(title: &str, font_size: f32, width: f32) -> String {
     format!("{}…", &title[..boundaries[low]])
 }
 
+/// 单个页签的派生栏内几何与文字位置，用于绘制和命中。
 struct TabLayout {
     bounds: Rect,
     icon_rect: Option<Rect>,
@@ -338,7 +357,7 @@ struct TabLayout {
     close_rect: Option<Rect>,
 }
 
-/// 选项卡视图控件，管理多个页面并支持切换与关闭事件。
+/// 拥有全部页面、当前活动页和栏内滚动状态的宿主；非活动页仍保留对象与内容状态。
 pub struct TabView {
     id: WidgetId,
     pages: Vec<TabPage>,
@@ -362,18 +381,20 @@ pub struct TabView {
 }
 
 impl TabView {
-    /// Replaces the complete style with accurate Paint/Layout invalidation.
-    /// Like `style_mut`, this gives the caller ownership over theme propagation.
+    /// 替换完整样式，并准确请求 Paint／Layout 失效。
+    /// 与 `style_mut` 一样，调用方由此接管样式，不再随主题传播覆盖。
     pub fn set_style(&mut self, style: TabStyle) {
         self.theme_managed = false;
         self.declarative_managed = false;
         self.apply_resolved_style(style);
     }
 
+    /// 创建默认主题管理的空页面宿主，默认显示页签栏。
     pub fn new() -> Self {
         Self::themed(TabStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(style: TabStyle) -> Self {
         Self::themed(style, false)
     }
@@ -406,10 +427,12 @@ impl TabView {
         self.id
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &TabStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TabStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -418,10 +441,12 @@ impl TabView {
         &mut self.style
     }
 
+    /// 返回页签栏显示策略。
     pub fn tab_bar_visibility(&self) -> TabBarVisibility {
         self.tab_bar_visibility
     }
 
+    /// 静默切换页签栏显示并请求 Layout；保留全部页面和当前活动页。
     pub fn set_tab_bar_visibility(&mut self, visibility: TabBarVisibility) {
         if self.tab_bar_visibility != visibility {
             self.tab_bar_visibility = visibility;
@@ -431,6 +456,7 @@ impl TabView {
         }
     }
 
+    /// 接管页面并返回稳定 ID；首个页面成为活动页，清理页签按压并请求 Layout，不产生 Selected。
     pub fn push_page(&mut self, page: TabPage) -> TabId {
         let id = page.id();
         if self.active.is_none() {
@@ -444,6 +470,7 @@ impl TabView {
         id
     }
 
+    /// 将下标钳到集合长度后插入并激活新页；保留其他内容对象，清理页签暂态并请求 Layout。
     pub fn insert_page(&mut self, index: usize, page: TabPage) -> TabId {
         let id = page.id();
         let index = index.min(self.pages.len());
@@ -461,10 +488,12 @@ impl TabView {
         id
     }
 
+    /// 以盒装保留内容创建并追加页面，行为与 push_page 相同。
     pub fn push(&mut self, title: impl Into<String>, content: WidgetRef) -> TabId {
         self.push_page(TabPage::with_widget(title, content))
     }
 
+    /// 接管具体 Widget 为页面内容并追加，首个页面自动激活。
     pub fn push_with_widget<W: Widget + 'static>(
         &mut self,
         title: impl Into<String>,
@@ -473,32 +502,39 @@ impl TabView {
         self.push_page(TabPage::new(title, content))
     }
 
+    /// 返回全部保留页面，包含非活动页。
     pub fn pages(&self) -> &[TabPage] {
         &self.pages
     }
 
+    /// 可变访问全部页面，同时请求 Layout 与重绘；未活动页面内容仍保留。
     pub fn pages_mut(&mut self) -> &mut [TabPage] {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.pages
     }
 
+    /// 返回保留页面数量。
     pub fn len(&self) -> usize {
         self.pages.len()
     }
 
+    /// 查询当前集合或结果是否为空。
     pub fn is_empty(&self) -> bool {
         self.pages.is_empty()
     }
 
+    /// 返回当前活动页面的稳定 ID。
     pub fn active(&self) -> Option<TabId> {
         self.active.map(|index| self.pages[index].id())
     }
 
+    /// 返回当前活动页面的应用 key。
     pub fn active_key(&self) -> Option<&str> {
         self.active.and_then(|index| self.pages[index].key())
     }
 
+    /// 按稳定页面 ID 静默切换；未知 ID 忽略，变化请求 Layout 并将页签滚入可见区域。
     pub fn set_active(&mut self, id: TabId) {
         if let Some(index) = self.pages.iter().position(|page| page.id() == id)
             && self.active != Some(index)
@@ -510,6 +546,7 @@ impl TabView {
         }
     }
 
+    /// 按应用 key 静默切换；找到页面即返回 true，同值不重复布局，未知 key 返回 false。
     pub fn set_active_key(&mut self, key: &str) -> bool {
         let Some(index) = self.pages.iter().position(|page| page.key() == Some(key)) else {
             return false;
@@ -523,10 +560,12 @@ impl TabView {
         true
     }
 
+    /// 移出页面并交回内容所有权；邻页恢复选择和失效沿 take_page 处理。
     pub fn remove(&mut self, id: TabId) -> Option<WidgetRef> {
         self.take_page(id).map(|page| page.content)
     }
 
+    /// 按 ID 移出完整页面并保留图标及内容；必要时选择相邻页，清除暂态并请求 Layout。
     pub fn take_page(&mut self, id: TabId) -> Option<TabPage> {
         if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
             let previous_active = self.active();
@@ -590,20 +629,24 @@ impl TabView {
         self.pressed_close = None;
     }
 
+    /// 按稳定 ID 可变访问页面，同时请求 Layout 与重绘；未知 ID 返回 None。
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut TabPage> {
         self.dirty = true;
         self.layout_dirty = true;
         self.pages.iter_mut().find(|page| page.id() == id)
     }
 
+    /// 返回当前页签栏布局边界。
     pub fn tab_bar_bounds(&self) -> Rect {
         self.tab_bar_bounds
     }
 
+    /// 返回已排列内容区域。
     pub fn content_bounds(&self) -> Rect {
         self.content_bounds
     }
 
+    /// 查找任一页面的直接内容根并借出可变引用，不递归查找后代，也不额外标记宿主失效。
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
         for page in &mut self.pages {
             if page.content.id() == id {
@@ -809,7 +852,7 @@ impl Widget for TabView {
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if let UiEventKind::Wheel(wheel) = &event.kind {
             if ctx.phase() == UiEventPhase::Target && self.accepts_wheel_input_at(wheel.position) {
-                // A horizontal strip also accepts an ordinary mouse wheel.
+                // 水平页签栏也接收普通鼠标滚轮。
                 let delta = if wheel.delta.x.abs() >= wheel.delta.y.abs() {
                     wheel.delta.x
                 } else {
@@ -1110,7 +1153,7 @@ impl Widget for TabView {
                 .arrange(Rect::from_min_max(content_min, content_min + content_size));
         }
 
-        // Layout may update child content, but only mark dirty when geometry changed.
+        // 布局可以更新子内容，但仅在几何变化时标脏。
     }
 
     fn bounds(&self) -> Rect {
@@ -1173,7 +1216,7 @@ impl Widget for TabView {
             }
 
             if layout.text_clip.width() > 0.0 {
-                // Keep titles on one line; the clip also handles partially scrolled tabs.
+                // 标题保持单行；裁剪同时处理仅部分滚入可见区的页签。
                 renderer.push_clip(layout.text_clip);
                 renderer.draw_text(
                     layout.text_origin,
@@ -1327,6 +1370,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl TabView {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: TabStyle) {
         if self.style == style {
             return;
@@ -1335,6 +1379,7 @@ impl TabView {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: TabStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1343,6 +1388,7 @@ impl TabView {
 }
 
 impl TabStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.container.border_width == other.container.border_width
             && self.container.corner_radii == other.container.corner_radii
@@ -1365,6 +1411,7 @@ impl TabStyle {
 }
 
 impl TabView {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

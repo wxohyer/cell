@@ -12,17 +12,15 @@ use super::{
     BuildOutput, DeclarativeError, StyleSheet, UiDocument, UiValue, WidgetFactoryRegistry,
 };
 
-/// Reusable runtime state for an XML/CSS EUI document.
-///
-/// It keeps the widget runtime, declarative metadata and ViewModel together,
-/// while the scene itself owns viewport layout and binding synchronization.
+/// XML/CSS 文档的运行组合入口，持有 Widget 运行时、声明式索引与 ViewModel。
+/// 视口布局和绑定同步沿同一 Scene 执行，不保存作品正文或项目历史。
 pub struct DeclarativeUi {
     runtime: UiRuntime,
     output: BuildOutput,
     view_model: BTreeMap<String, UiValue>,
 }
 
-/// Shared atlases used to construct a declarative scene without duplicating resources.
+/// 声明式场景复用的字体、图片与图标资源，避免构建时重复创建图集。
 #[derive(Clone)]
 pub struct DeclarativeUiResources {
     pub font: SharedFontAtlas,
@@ -31,6 +29,7 @@ pub struct DeclarativeUiResources {
 }
 
 impl DeclarativeUiResources {
+    /// 组合共享字体与图片图集句柄；图标上下文可另行附加，不在此分配资源。
     pub fn new(font: SharedFontAtlas, images: SharedImageAtlas) -> Self {
         Self {
             font,
@@ -38,12 +37,14 @@ impl DeclarativeUiResources {
             icons: None,
         }
     }
+    /// 附加共享图标资源上下文；调用方负责先注册所需图标包。
     pub fn with_icons(mut self, icons: crate::SharedIconResources) -> Self {
         self.icons = Some(icons);
         self
     }
 }
 
+/// 声明式构建的分段计时标签，不改变构建执行顺序。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarativeBuildStage {
     XmlParse,
@@ -55,6 +56,7 @@ pub enum DeclarativeBuildStage {
 }
 
 impl DeclarativeBuildStage {
+    /// 返回稳定构建阶段名称，供诊断和计时输出使用。
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::XmlParse => "xml_parse",
@@ -68,16 +70,17 @@ impl DeclarativeBuildStage {
 }
 
 impl DeclarativeUi {
+    /// 读取当前运行场景的主题副本。
     pub fn theme(&self) -> Theme {
         self.runtime.theme()
     }
 
+    /// 为自身构建结果准备主题补丁，全部成功后切换 Scene 主题并应用；准备失败保留旧界面。
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), DeclarativeError> {
         self.set_theme_with_mounted_outputs(theme, &mut [])
     }
 
-    /// Rebind the Workbench and all declarative documents mounted in its one
-    /// UiScene. All token/style patches are prepared before the scene changes.
+    /// 先为同一 UiScene 中的工作台与所有已挂载文档准备主题补丁，全部成功后再切换场景。
     pub fn set_theme_with_mounted_outputs(
         &mut self,
         theme: Theme,
@@ -100,6 +103,8 @@ impl DeclarativeUi {
         Ok(())
     }
 
+    /// 使用独占字体图集和指定背景构建运行界面，并在首帧前投影初始 ViewModel。
+    /// XML、CSS 或构建错误直接返回，不向调用方发布部分运行时。
     pub fn new(
         xml: &str,
         css: &str,
@@ -111,9 +116,7 @@ impl DeclarativeUi {
         Self::new_profiled(xml, css, factories, view_model, background, font, |_, _| {})
     }
 
-    /// Builds a declarative tree against the selected theme before the first
-    /// rendered frame. The root canvas and CSS `token(...)` values use the same
-    /// theme, so callers do not need a separate background color argument.
+    /// 首帧前按指定主题构建控件树；根画布与 CSS `token(...)` 读取同一主题。
     pub fn new_with_theme(
         xml: &str,
         css: &str,
@@ -133,6 +136,7 @@ impl DeclarativeUi {
         ))
     }
 
+    /// 沿普通构建路径逐阶段回报耗时；观察回调不代替校验，失败阶段不发布部分运行时。
     pub fn new_profiled(
         xml: &str,
         css: &str,
@@ -153,6 +157,7 @@ impl DeclarativeUi {
         )
     }
 
+    /// 复用已有字体、图片和可选图标资源构建界面；初始模型在 Scene 创建后同步。
     pub fn with_shared_resources(
         xml: &str,
         css: &str,
@@ -172,6 +177,8 @@ impl DeclarativeUi {
         )
     }
 
+    /// 以指定主题和共享资源构建界面，使令牌、默认外观与根画布从首帧一致。
+    /// 构建或主题校验失败不返回部分 DeclarativeUi。
     pub fn with_shared_resources_and_theme(
         xml: &str,
         css: &str,
@@ -194,6 +201,7 @@ impl DeclarativeUi {
         ))
     }
 
+    /// 复用共享资源并记录解析、构建、资源挂载与绑定耗时；不创建第二套绑定路径。
     pub fn with_shared_resources_profiled(
         xml: &str,
         css: &str,
@@ -221,6 +229,7 @@ impl DeclarativeUi {
         )
     }
 
+    /// 先完成文档和根装饰构建，再创建资源场景并同步初始绑定，按阶段报告耗时。
     fn build_profiled(
         xml: &str,
         css: &str,
@@ -237,6 +246,7 @@ impl DeclarativeUi {
         Ok(Self::finish_build(scene, output, view_model, &mut observe))
     }
 
+    /// 向新 Scene 投影初始模型后组合运行时；绑定诊断保留在 BuildOutput，不转成作品命令。
     fn finish_build(
         mut scene: UiScene,
         output: BuildOutput,
@@ -253,41 +263,50 @@ impl DeclarativeUi {
         }
     }
 
+    /// 借用正式 UiRuntime，供调用方推进输入帧或绘制。
     pub fn runtime(&self) -> &UiRuntime {
         &self.runtime
     }
 
+    /// 可变借用正式运行时；修改须保持 BuildOutput 索引引用的控件身份有效。
     pub fn runtime_mut(&mut self) -> &mut UiRuntime {
         &mut self.runtime
     }
 
+    /// 借用当前树的声明式身份、样式、绑定与命令索引。
     pub fn output(&self) -> &BuildOutput {
         &self.output
     }
 
+    /// 借用运行 ViewModel；它是界面同步数据，不是项目作品权威。
     pub fn view_model(&self) -> &BTreeMap<String, UiValue> {
         &self.view_model
     }
 
+    /// 可变借用模型；修改后须显式 apply_bindings 才投影到控件。
     pub fn view_model_mut(&mut self) -> &mut BTreeMap<String, UiValue> {
         &mut self.view_model
     }
 
+    /// 按本帧有序 Action 回收受支持字段到 ViewModel，返回模型是否变化；不执行作品命令。
     pub fn capture_bindings(&mut self, frame: &UiFrame) -> bool {
         self.output
             .capture_bindings(self.runtime.scene(), frame, &mut self.view_model)
     }
 
+    /// 把当前模型静默投影到仍存在的绑定控件，返回控件是否变化；非法值保留诊断。
     pub fn apply_bindings(&mut self) -> bool {
         self.output
             .apply_bindings(self.runtime.scene_mut(), &self.view_model)
     }
 
+    /// 查询控件对应的应用命令名称；实际派发与授权由调用方负责。
     pub fn command_for(&self, widget: WidgetId) -> Option<&str> {
         self.output.commands().command_for(widget)
     }
 }
 
+/// 顺序解析 XML、CSS、构建控件并添加背景 Frame；原根身份由 BuildOutput 持续索引。
 fn build_root_profiled(
     xml: &str,
     css: &str,
@@ -310,6 +329,7 @@ fn build_root_profiled(
     Ok((root, output))
 }
 
+/// 先校验主题，再按同一主题解析令牌和构建 Canvas 装饰；不要求特定 XML 根类型。
 fn build_root_with_theme(
     xml: &str,
     css: &str,

@@ -9,6 +9,7 @@ use cell_project::ProjectRevision;
 use eui::{Theme, UiActionKind, UiActionValue, UiSelectionKey, font::FontAtlas};
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
+/// 组件属性回归夹具：组合授权快照、两个独立组件、材质上下文与真实声明式界面。
 struct Fixture {
     snapshot: SceneResourceSnapshot,
     entity: SceneEntityId,
@@ -890,7 +891,7 @@ fn three_controller_panels_emit_full_owner_intents_and_remove_camera_describes_c
             f.groups.parameter_action(&remove).unwrap().intent,
             ParameterIntent::RemoveComponent
         );
-        // A replacement retires the old component/Widget identities, including queued field input.
+        // 替换操作退役旧组件及 Widget 身份，也包括排队中的字段输入。
         f.snapshot.scene.components.remove(&controller);
         f.snapshot
             .scene
@@ -995,7 +996,7 @@ fn scene_main_camera_action_uses_document_affordance_and_prefab_hides_that_actio
         f.groups.parameter_action(&action).unwrap().intent,
         ParameterIntent::SetMainCamera
     );
-    // Consume the same domain-owned owner projection used for real Prefab frames.
+    // 使用真实 Prefab 帧所用的同一份领域 Owner 投影。
     f.groups.capabilities = Some(
         scene_editor::SceneProjectAdapter::new()
             .current_authoring_snapshot(
@@ -1058,7 +1059,7 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
         let mut f = camera_fixture(Some(kind));
         let mut factories = eui::WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories).unwrap();
-        // A real finite Inspector Tab viewport; no expanded test canvas and no collapsed components.
+        // 使用真实有限的属性 Tab 视口，不扩大测试画布，也不折叠组件。
         let xml = format!(
             "<TabView id=\"inspector-tabs\" tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>",
             crate::INSPECTOR_TEMPLATE
@@ -1119,7 +1120,7 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
         );
         let mut collector = input::UiInputCollector::default();
         collector.pointer_moved(wheel_point);
-        // Collector Wheel is already normalized content delta. Negative moves upward at the top.
+        // Collector Wheel 已是归一化内容位移；顶部的负值向上滚动。
         collector.scroll(math::Vec2::new(0., -120.));
         let frame = f.ui.runtime_mut().update_with_input(
             size,
@@ -1305,8 +1306,8 @@ fn cube_bounded_inspector_fixture() -> Fixture {
 fn mount_cube_bounded_inspector(mut f: Fixture) -> Fixture {
     let mut factories = eui::WidgetFactoryRegistry::new();
     eui_components::register_declarative_factories(&mut factories).unwrap();
-    // Same production owner/secondary host/hidden-tab chain, with the actual
-    // Scene Inspector template and dynamically mounted component template.
+    // 沿用生产 Owner、次级 Host 和隐藏 Tab 链，
+    // 挂载实际 Scene 属性模板及动态组件模板。
     let xml = format!(
         r#"<ApplicationLayerHost><Content>
       <Workbench primary-visible="false" secondary-visible="true" panel-visible="false" secondary-size="300">
@@ -1551,8 +1552,8 @@ fn bounded_cube_inspector_leaf_uses_real_shell_templates_identity_scroll_and_vis
             .with_widget_bounded(number, Default::default(), Widget::id),
         Ok(number)
     );
-    // Same source IDs survive a serialized author reopen; view Widget IDs do not
-    // become project authority and observations do not dirty the author bytes.
+    // 作者正文序列化重开后保持来源 ID；
+    // 视图 Widget ID 不成为项目权威，观察不改作者字节。
     let reopened: SceneDocument = serde_json::from_slice(&author).unwrap();
     assert_eq!(reopened, f.snapshot.scene);
     f.snapshot.scene = reopened;

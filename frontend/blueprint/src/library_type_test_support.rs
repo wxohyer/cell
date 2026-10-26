@@ -1,8 +1,9 @@
-//! Readonly descriptor fixtures. These are deliberately uninstalled publications.
+//! 只读描述符测试夹具；有意模拟未安装的发布。
 use blueprint_editor::function_library_contract::*;
 use blueprint_editor::*;
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 
+/// 复合库类型测试的只读未安装描述符和稳定字段/变体 ID 集合。
 pub(crate) struct LibraryTypes {
     pub library: LibraryImport,
     pub root: TypeId,

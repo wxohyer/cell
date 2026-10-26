@@ -1,6 +1,7 @@
-//! Submitted property text is a bounded presentation overlay, never an author graph.
+//! 已提交属性文字只形成有界展示覆盖，不成为作者图。
 use super::*;
 
+/// 原字段租约、编辑意图和已提交文字的临时反馈，保留到作者交付或终态拒绝。
 pub(super) struct PendingField {
     pub lease: FieldLease,
     pub kind: BlueprintEditKind,
@@ -48,8 +49,7 @@ impl State {
         value: String,
         kind: BlueprintEditKind,
     ) {
-        // At most one submitted edit, correlated by original identity + typed parameters.
-        // There is no implicit rebase, retry, parallel write or private author copy here.
+        // 最多保留一次提交，以原身份和类型化参数关联；不隐式换基线、重试、并行写入或复制作者正文。
         if let Some(pending) = PendingMove::from_kind(lease.context, &kind) {
             self.pending_move = Some(pending);
         }
@@ -67,8 +67,7 @@ impl State {
     }
 }
 impl View {
-    /// Preserve the actual focused TextInput across a successful author handoff. Busy
-    /// invalidates admission, not already-submitted display. A failed command rolls back once.
+    /// 作者成功交接时保留实际聚焦的 TextInput；Busy 使接入失效，不清除已提交展示，失败命令只回退一次。
     pub(super) fn reconcile_submitted_field(&mut self) -> bool {
         if !self.field_submitted {
             return false;

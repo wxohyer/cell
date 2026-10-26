@@ -255,8 +255,8 @@ fn bone_animation_changes_joint_palette_while_mesh_world_stays_fixed() {
         [0., 0., 0., 1.]
     );
     assert_eq!(model.document.nodes[1].transform.translation, [0.; 3]);
-    // The current canonical projection transforms primitive bounds by mesh-node world only.
-    // A moving joint changes rendered vertices but is not yet a deformed-vertex bounds oracle.
+    // 当前规范投影只按网格节点世界变换更新图元包围盒。
+    // 移动关节会改变渲染顶点，但尚不提供变形顶点的精确包围盒。
     assert_eq!(posed.bounds, rest.bounds);
 }
 #[test]

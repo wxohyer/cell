@@ -1,5 +1,5 @@
-//! Device-independent Scene creation choices shared by viewport and hierarchy menus.
-//! The application maps a choice to a domain command; this module owns no author data.
+//! 视口和层级菜单共用的设备无关场景创建选项。
+//! 选项由应用映射为领域命令；本模块不持有作者数据。
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum SceneCreateKind {
@@ -29,6 +29,7 @@ pub enum SceneCreateKind {
     FlyCamera,
 }
 
+/// 场景创建菜单的静态分组，集中提供标签、图标与可选对象种类。
 pub struct SceneCreateGroup {
     pub label: &'static str,
     pub icon: &'static str,

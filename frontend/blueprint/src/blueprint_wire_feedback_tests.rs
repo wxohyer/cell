@@ -83,7 +83,7 @@ fn library_wire_draft_and_drag_preview_share_definition_source_compatibility() {
         graph.connections, before,
         "preview is not a second connection authority"
     );
-    // Shape and TypeId remain the same; a different immutable publication must not fit.
+    // 形状与 TypeId 相同，但不同不可变发布不能匹配。
     for reference in &mut definition.library_imports[0].callables {
         let blueprint_editor::function_library_contract::ImplementationRef::Builtin {
             implementation_release,
@@ -129,6 +129,7 @@ fn library_wire_draft_and_drag_preview_share_definition_source_compatibility() {
     ));
     assert_eq!(graph.connections, before);
 }
+/// 连线反馈测试夹具，组合真实保留画布、作者展示图和连线端点。
 struct Fixture {
     views: BlueprintViews,
     scene: eui::UiScene,
@@ -239,7 +240,7 @@ fn deliver(f: &mut Fixture, graph: BlueprintEditor) {
 fn visible(f: &Fixture) -> Vec<blueprint_editor::BlueprintConnection> {
     presented_edges(&f.graph, view(f).wire_preview(&f.graph)).collect()
 }
-/// Exercise the actual fallback wire pass, including exclusion of the animated edge.
+/// 验证真实回退连线绘制，包括排除正在动画的边。
 fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     let v = view(f);
     let (origin, scale) = v.transform(&f.graph);
@@ -288,7 +289,7 @@ fn slow_connect_has_one_body_before_during_and_after_author_handoff() {
     let mut font = eui::FontAtlas::default();
     for context in [Some(action.context), None, Some(action.context)] {
         f.views.set_edit_context(context, false, true);
-        // Includes slow IO far beyond the complete 0.36 second decoration lifetime.
+        // 包含远超完整 0.36 秒装饰生命周期的慢 IO。
         for dt in [0.11, 0.13, 0.18, 1.] {
             edit_view(&mut f, |v| {
                 v.update_frame(dt, eui::MotionTheme::default());
@@ -658,5 +659,5 @@ fn pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output() 
     let edges: Vec<_> = presented_edges(&graph, Some(redirected)).collect();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].to_node, other);
-    assert_eq!(graph.connections.len(), 1); // Paint-only draft has no author effect.
+    assert_eq!(graph.connections.len(), 1); // 纯绘制草稿不影响作者状态。
 }

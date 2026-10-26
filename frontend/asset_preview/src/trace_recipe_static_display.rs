@@ -1,4 +1,4 @@
-//! Static controlled TraceImage display, independent of the constrained Job presentation path.
+//! 受控静态 TraceImage 显示，独立于受限 Job presentation 路径。
 use super::{Active, TraceRecipeFrameWork};
 use cell_3d::render_recipe::RecipeDisplayProfile;
 use cell_graphics::paint_image::ExternalImageId;
@@ -14,17 +14,20 @@ use std::sync::{
 };
 use wgpu::util::DeviceExt;
 #[derive(Clone, Copy, PartialEq)]
+/// 受控静态光追图的采样 epoch、曝光和显示 profile 身份。
 struct DisplayKey {
     epoch: u32,
     exposure: u32,
     profile: RecipeDisplayProfile,
 }
 #[derive(Default)]
+/// 受控 CPU 光追图的前台、待提交和已就绪 GPU 显示目标。
 pub(super) struct StaticDisplay {
     front: Option<(DisplayKey, Arc<ExternalImageTarget>)>,
     pending: Option<(DisplayKey, Arc<AtomicU8>, Arc<ExternalImageTarget>)>,
     ready: Option<(DisplayKey, Arc<ExternalImageTarget>)>,
 }
+/// 受控显示上传的完成守卫；提交或放弃后记录结果并唤醒 Host。
 struct Completion {
     state: Arc<AtomicU8>,
     finished: bool,

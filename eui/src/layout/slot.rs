@@ -1,8 +1,7 @@
-//! Validated, widget-independent values and geometry for parent-owned layout slots.
+//! 经校验且与具体控件无关的布局值与几何，由父容器拥有。
 //!
-//! Percentages use the parent's already resolved content rectangle. A slot may
-//! overflow that rectangle when its minimum size or explicit request requires it;
-//! clipping is a separate responsibility of the parent container.
+//! 百分比以父级已解析的内容矩形为基准。最小尺寸或显式请求可能使 Slot 溢出；
+//! 裁剪由父容器另行负责。
 
 use std::{error::Error, fmt};
 
@@ -10,7 +9,7 @@ use math::{Rect, Vec2};
 
 use crate::LayoutConstraints;
 
-/// A rejected layout field. The owning container can add the child's identity.
+/// 被拒绝的布局字段；拥有该 Slot 的容器可补充子节点身份。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutError {
     pub field: String,
@@ -43,13 +42,13 @@ impl fmt::Display for LayoutError {
 
 impl Error for LayoutError {}
 
-/// A requested widget extent, excluding its slot margin.
+/// 控件请求尺寸，不含 Slot 外边距。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum LayoutLength {
     #[default]
     Auto,
     Pixels(f32),
-    /// A fraction in the inclusive range 0..=1.
+    /// 闭区间 0..=1 内的比例。
     Percent(f32),
 }
 
@@ -63,14 +62,14 @@ impl LayoutLength {
     }
 }
 
-/// Placement of a requested extent inside the parent's allocated region.
+/// 请求尺寸在父级分配区域中的放置方式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     #[default]
     Start,
     Center,
     End,
-    /// Fills the available region only when the corresponding length is Auto.
+    /// 仅在对应长度为 Auto 时填满可用区域。
     Stretch,
 }
 
@@ -88,7 +87,7 @@ impl Align {
     }
 }
 
-/// Nonnegative logical-pixel edges used for padding or margins.
+/// 供内外边距使用的非负逻辑像素四边值。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Insets {
     pub left: f32,
@@ -108,14 +107,13 @@ impl Insets {
         Ok(())
     }
 
-    /// Sum of the horizontal and vertical edges of validated insets.
-    ///
-    /// Validate public-field configurations before using this unchecked accessor.
+    /// 已校验 Insets 的水平和垂直总量。
+    /// 此访问器不检查输入，公开字段配置须先校验。
     pub fn total(&self) -> Vec2 {
         Vec2::new(self.left + self.right, self.top + self.bottom)
     }
 
-    /// Insets a finite rectangle, collapsing exhausted axes within its bounds.
+    /// 内缩有限矩形，空间耗尽的轴在原边界内折叠。
     pub fn inset_rect(&self, rect: Rect) -> Result<Rect, LayoutError> {
         self.validate()?;
         validate_rect(rect, "rect")?;
@@ -127,6 +125,7 @@ impl Insets {
     }
 }
 
+/// 横纵两轴的请求长度组合，解析时不包含 Slot 外边距。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutSize {
     pub width: LayoutLength,
@@ -144,7 +143,7 @@ impl LayoutSize {
     }
 }
 
-/// Hard logical-pixel limits; maxima are absent rather than stored as infinity.
+/// 逻辑像素硬限制；缺失的最大值用 None 表达，不存为无穷大。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SizeLimits {
     pub min: Vec2,
@@ -179,6 +178,7 @@ impl SizeLimits {
     }
 }
 
+/// 父容器拥有的子节点请求尺寸、边距和硬尺寸限制。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ItemLayout {
     pub size: LayoutSize,
@@ -200,7 +200,7 @@ impl ItemLayout {
     }
 }
 
-/// Per-axis point positioning or a nonempty normalized anchor interval.
+/// 逐轴点定位或非空归一化锚区间。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnchorAxis {
     Point {
@@ -252,6 +252,7 @@ impl AnchorAxis {
     }
 }
 
+/// 锚定容器中单个子节点的锚区间、偏移及通用布局策略。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnchorSlot {
     pub item: ItemLayout,
@@ -294,7 +295,7 @@ impl AnchorSlot {
         Ok(())
     }
 
-    /// Resolves the widget rectangle against a definite parent content box.
+    /// 相对已确定的父内容框解析控件矩形。
     pub fn resolve(&self, parent_content: Rect, intrinsic: Vec2) -> Result<Rect, LayoutError> {
         self.validate()?;
         validate_rect(parent_content, "parent_content")?;
@@ -327,6 +328,7 @@ impl AnchorSlot {
     }
 }
 
+/// 覆盖堆叠容器中单个子节点的布局策略，不声明全局浮层。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OverlaySlot {
     pub item: ItemLayout,
@@ -339,7 +341,7 @@ impl OverlaySlot {
         self.item.validate().map_err(|error| error.prefixed("item"))
     }
 
-    /// Resolves percentages before subtracting the child's own margins.
+    /// 先解析百分比，再减去子节点自身外边距。
     pub fn resolve(&self, parent_content: Rect, intrinsic: Vec2) -> Result<Rect, LayoutError> {
         self.validate()?;
         validate_rect(parent_content, "parent_content")?;
@@ -370,10 +372,8 @@ impl OverlaySlot {
     }
 }
 
-/// Measurement limits plus axes already decided by the parent slot solver.
-///
-/// A finite maximum alone never supplies a percentage basis. Known dimensions
-/// must fit their constraints, including zero; unbounded maxima are permitted.
+/// 测量限制及父 Slot 求解器已经决定的轴尺寸。
+/// 有限最大值本身不构成百分比基准。已知尺寸必须满足约束，包括零；允许无界最大值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeasureInput {
     pub constraints: LayoutConstraints,
@@ -381,7 +381,7 @@ pub struct MeasureInput {
 }
 
 impl MeasureInput {
-    /// Constructs an indefinite measurement request without normalizing bad input.
+    /// 构造未定尺寸测量请求，不归一化非法输入。
     pub fn loose(max: Vec2) -> Self {
         Self {
             constraints: LayoutConstraints {
@@ -392,7 +392,7 @@ impl MeasureInput {
         }
     }
 
-    /// Constructs a definite request. Call validate before entering measurement.
+    /// 构造确定尺寸请求；进入测量前须调用 validate。
     pub fn tight(size: Vec2) -> Self {
         Self {
             constraints: LayoutConstraints {
@@ -446,7 +446,7 @@ impl MeasureInput {
     }
 }
 
-/// Whether a widget accepts the exact rectangle resolved by its parent slot.
+/// 控件是否接受父 Slot 解析出的精确矩形。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutSupport {
     #[default]

@@ -9,12 +9,14 @@ use crate::{
     style::Theme,
 };
 
+/// 指定分隔线沿水平或垂直方向绘制。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DividerOrientation {
     Horizontal,
     Vertical,
 }
 
+/// 按布局约束绘制水平或垂直分隔线，并保留方向与局部样式。
 #[derive(Clone, Debug)]
 pub struct Divider {
     id: WidgetId,
@@ -28,12 +30,14 @@ pub struct Divider {
 }
 
 impl Divider {
+    /// 按默认主题创建指定方向的分隔线。
     pub fn new(orientation: DividerOrientation) -> Self {
         let mut divider = Self::with_style(orientation, DividerStyle::default());
         divider.theme_managed = true;
         divider
     }
 
+    /// 按显式样式创建分隔线，不自动跟随主题。
     pub fn with_style(orientation: DividerOrientation, style: DividerStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -51,6 +55,7 @@ impl Divider {
         self.orientation
     }
 
+    /// 切换分隔方向；变化时重新布局并绘制。
     pub fn set_orientation(&mut self, orientation: DividerOrientation) {
         if self.orientation != orientation {
             self.orientation = orientation;
@@ -59,10 +64,12 @@ impl Divider {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &DividerStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut DividerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -168,6 +175,7 @@ impl Widget for Divider {
     }
 }
 
+/// 配置分隔线的粗细、长度、颜色、内边距与边框。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DividerStyle {
     pub thickness: f32,
@@ -192,6 +200,7 @@ impl Default for DividerStyle {
 }
 
 impl DividerStyle {
+    /// 从主题解析分隔线的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             thickness: 1.0,
@@ -213,6 +222,7 @@ impl Divider {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: DividerStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -221,6 +231,7 @@ impl Divider {
 }
 
 impl DividerStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.thickness == other.thickness
             && self.length == other.length
@@ -230,6 +241,7 @@ impl DividerStyle {
 }
 
 impl Divider {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

@@ -1,7 +1,6 @@
-//! Canonical public re-exports for EUI widgets and layout containers.
+//! EUI 控件与布局容器的统一公开重导出。
 //!
-//! The crate root and prelude both consume this module so their public widget
-//! surface cannot drift through two independently maintained lists.
+//! crate 根和 prelude 都使用本模块，避免分别维护两份公开控件列表而发生漂移。
 
 pub use crate::layout::{
     Align, AnchorAxis, AnchorPanel, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength,
@@ -34,19 +33,22 @@ pub use crate::widgets::{
     MenuStyle, Message, MessageCloseReason, MessageConfig, MessageEvent, MessageId, MessageItem,
     MessageKind, MessageStyle, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem,
     NavigationSubMenu, OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry,
-    OverlayKind, OverlayLayer, OverlayManager, OverlayPointerPolicy, Panel, PointerButton,
+    OverlayKind, OverlayLayer, OverlayManager, OverlayPointerPolicy, PROGRESS_MAX_COLORS,
+    PROGRESS_MAX_GRADIENT_STOPS, PROGRESS_MAX_STEPS, PROGRESS_MAX_TEXT_BYTES, Panel, PointerButton,
     PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState, Popconfirm,
-    PopconfirmStyle, Popover, PopoverStyle, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
-    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
-    SegmentedOrientation, SegmentedShape, SegmentedSize, SegmentedStyle, Select, SelectEvent,
-    SelectOption, SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox, Slider,
-    SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
-    SliderTooltipVisibility, Splitter, SplitterCollapseIconMode, SplitterError,
-    SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize, SplitterStyle, Switch,
-    SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId, TabPage, TabStyle,
-    TabView, Text, TextEditState, TextInput, TextInputCountMode, TextInputEvent, TextInputSize,
-    TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, TimePicker,
+    PopconfirmStyle, Popover, PopoverStyle, ProgressBar, ProgressBarStyle, ProgressConfig,
+    ProgressConfigError, ProgressGapPlacement, ProgressGradientStop, ProgressInfoAlign,
+    ProgressInfoPlacement, ProgressKind, ProgressLinecap, ProgressPercentPosition, ProgressSize,
+    ProgressStatus, ProgressSteps, ProgressStroke, RadioButton, RadioButtonEvent, RadioButtonStyle,
+    RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual,
+    SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedOrientation, SegmentedShape,
+    SegmentedSize, SegmentedStyle, Select, SelectEvent, SelectOption, SelectStyle, SemanticsNode,
+    SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape, SliderMark, SliderOrientation,
+    SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter, SplitterCollapseIconMode,
+    SplitterError, SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize,
+    SplitterStyle, Switch, SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId,
+    TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputCountMode, TextInputEvent,
+    TextInputSize, TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, TimePicker,
     TimePickerDisabledRules, TimePickerEvent, TimePickerPlacement, TimePickerSize,
     TimePickerStatus, TimePickerStyle, TimePickerVariant, TimeValue, TreeNode, TreeNodeIcon,
     TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle, Typography,

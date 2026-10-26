@@ -1,4 +1,4 @@
-//! Immediate single selection with stable item identity and constrained layout.
+//! 具有稳定条目身份和受约束布局的即时单选控件。
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
@@ -19,6 +19,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
+/// 分段条目的稳定身份；重排时保持选择与语义映射，不以标签或数组位置代替。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentId(Uuid);
 impl Default for SegmentId {
@@ -27,6 +28,7 @@ impl Default for SegmentId {
     }
 }
 impl SegmentId {
+    /// 生成新的稳定分段身份。
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
@@ -38,6 +40,7 @@ impl SegmentId {
     }
 }
 
+/// 分段控件的尺寸预设，用于推导留边、字体和最小尺寸。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SegmentedSize {
     Small,
@@ -75,6 +78,7 @@ impl SegmentedSize {
         style.icon_size = font;
     }
 }
+/// 分段条目的排列方向，同时决定布局主轴和键盘导航方向。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SegmentedOrientation {
     #[default]
@@ -96,6 +100,7 @@ impl SegmentedOrientation {
         }
     }
 }
+/// 分段控件及选中背景的形状预设。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SegmentedShape {
     #[default]
@@ -118,7 +123,7 @@ impl SegmentedShape {
     }
 }
 
-/// IDs are caller-owned identity, not translated labels or current positions.
+/// 分段选项的展示与动作数据；稳定 ID 由调用方维护，不随翻译标签或当前位置变化。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentItem {
     pub id: SegmentId,
@@ -126,8 +131,11 @@ pub struct SegmentItem {
     pub enabled: bool,
     pub icon: Option<IconRef>,
     pub semantics_label: Option<String>,
+    /// 可选的应用动作载荷；省略时保持下标与稳定 ID 协议。
+    pub selection_value: Option<UiActionValue>,
 }
 impl SegmentItem {
+    /// 创建启用条目并生成稳定 ID，初始无图标和独立动作载荷。
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             id: SegmentId::new(),
@@ -135,6 +143,7 @@ impl SegmentItem {
             enabled: true,
             icon: None,
             semantics_label: None,
+            selection_value: None,
         }
     }
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
@@ -145,12 +154,18 @@ impl SegmentItem {
         self.semantics_label = Some(label.into());
         self
     }
+    /// 仅适配输出值，不改变项身份、选择规则或通用绑定的默认行为。
+    pub fn with_selection_value(mut self, value: UiActionValue) -> Self {
+        self.selection_value = Some(value);
+        self
+    }
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 }
 
+/// 一次分段交互的选择结果，同时携带稳定身份与当前集合下标。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum SegmentedEvent {
     #[default]
@@ -161,6 +176,7 @@ pub enum SegmentedEvent {
     },
 }
 
+/// 拥有分段集合、稳定选择及局部按压／过渡状态的即时单选控件；布局文本和选中背景几何均为派生状态。
 #[derive(Clone, Debug)]
 pub struct SegmentedControl {
     id: WidgetId,
@@ -178,6 +194,7 @@ pub struct SegmentedControl {
     text_origins: Vec<Vec2>,
     icon_bounds: Vec<Rect>,
     selected: Option<SegmentId>,
+    controlled: bool,
     hovered: Option<SegmentId>,
     pressed: Option<SegmentId>,
     cursor: Option<SegmentId>,
@@ -198,9 +215,11 @@ pub struct SegmentedControl {
 }
 
 impl SegmentedControl {
+    /// 为标签生成稳定条目并创建主题管理的即时单选控件。
     pub fn new(labels: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::from_items(labels.into_iter().map(SegmentItem::new))
     }
+    /// 接管条目集合并协调重复 ID；默认选择首项，空集合保持无选择。
     pub fn from_items(items: impl IntoIterator<Item = SegmentItem>) -> Self {
         let mut segments: Vec<_> = items.into_iter().collect();
         unique_item_ids(&mut segments);
@@ -221,6 +240,7 @@ impl SegmentedControl {
             text_origins: Vec::new(),
             icon_bounds: Vec::new(),
             selected,
+            controlled: false,
             hovered: None,
             pressed: None,
             cursor: None,
@@ -240,18 +260,22 @@ impl SegmentedControl {
             layout_dirty: true,
         }
     }
+    /// 为现有控件配置调用方完整拥有的显式样式并返回自身，后续默认主题不覆盖样式。
     pub fn with_style(mut self, style: SegmentedStyle) -> Self {
         self.set_style(style);
         self
     }
+    /// 接管完整显式样式；应用时按布局字段差异区分 Layout 与 Paint，不产生选择 Action。
     pub fn set_style(&mut self, style: SegmentedStyle) {
         self.theme_managed = false;
         self.declarative_managed = false;
         self.apply_resolved_style(style);
     }
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &SegmentedStyle {
         &self.style
     }
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SegmentedStyle {
         self.retire_press();
         self.theme_managed = false;
@@ -260,9 +284,11 @@ impl SegmentedControl {
         self.layout_dirty = true;
         &mut self.style
     }
+    /// 返回保留的分段条目集合。
     pub fn segments(&self) -> &[SegmentItem] {
         &self.segments
     }
+    /// 退役按压并复位指示器动画后暴露条目切片；立即使 Layout 失效，后续布局会协调重复身份。
     pub fn segments_mut(&mut self) -> &mut [SegmentItem] {
         self.retire_press();
         self.indicator_from = None;
@@ -272,8 +298,8 @@ impl SegmentedControl {
         self.layout_dirty = true;
         &mut self.segments
     }
-    /// Reconcile by stable ID. Missing selection follows the existing neighboring-index fallback.
-    /// This is Host configuration and never emits a user SelectionChanged.
+    /// 按稳定 ID 同步集合；默认沿邻项策略恢复失效选择，受控模式保留无选择。
+    /// 这是宿主配置，不发出用户 SelectionChanged。
     pub fn set_segments(&mut self, mut segments: Vec<SegmentItem>) {
         unique_item_ids(&mut segments);
         if self.segments == segments {
@@ -282,11 +308,16 @@ impl SegmentedControl {
         let old_index = self.selected_index().unwrap_or(0);
         self.retire_press();
         self.segments = segments;
-        if !self.selected.is_some_and(|id| self.index_of(id).is_some()) {
-            self.selected = self
-                .segments
-                .get(old_index.min(self.segments.len().saturating_sub(1)))
-                .map(|s| s.id);
+        if self.selected.is_some_and(|id| self.index_of(id).is_none())
+            || (!self.controlled && self.selected.is_none())
+        {
+            self.selected = if self.controlled {
+                None
+            } else {
+                self.segments
+                    .get(old_index.min(self.segments.len().saturating_sub(1)))
+                    .map(|s| s.id)
+            };
         }
         self.cursor = self.default_cursor();
         self.hovered = None;
@@ -296,18 +327,20 @@ impl SegmentedControl {
         self.dirty = true;
         self.layout_dirty = true;
     }
+    /// 静默追加条目，冲突 ID 会重新生成；退役按压，必要时补默认选择并请求 Layout。
     pub fn push_segment(&mut self, mut segment: SegmentItem) {
         while self.index_of(segment.id).is_some() {
             segment.id = SegmentId::new();
         }
         self.retire_press();
         self.segments.push(segment);
-        if self.selected.is_none() {
+        if !self.controlled && self.selected.is_none() {
             self.selected = self.segments.first().map(|s| s.id);
         }
         self.dirty = true;
         self.layout_dirty = true;
     }
+    /// 按稳定 ID 静默移除条目；不存在则不动，选择恢复沿 set_segments 的规则执行。
     pub fn remove_segment(&mut self, id: SegmentId) {
         if let Some(index) = self.index_of(id) {
             let mut items = self.segments.clone();
@@ -318,17 +351,38 @@ impl SegmentedControl {
     pub fn selected(&self) -> Option<SegmentId> {
         self.selected.filter(|id| self.index_of(*id).is_some())
     }
+    /// 返回当前稳定选择在集合中的下标。
     pub fn selected_index(&self) -> Option<usize> {
         self.selected.and_then(|id| self.index_of(id))
     }
+    /// 按稳定 ID 静默投影选择；无效 ID 忽略，有效变更退役按压并请求 Paint。
     pub fn set_selected(&mut self, id: SegmentId) {
-        if self.index_of(id).is_some() && self.selected != Some(id) {
+        self.set_selection(Some(id));
+    }
+    /// 静默投影宿主值；None 表示未选择或混合值，不自动选中第一项。
+    /// 无效 ID 不改变当前值；同值投影保留正在进行的交互。
+    pub fn set_selection(&mut self, selected: Option<SegmentId>) {
+        if selected.is_some_and(|id| self.index_of(id).is_none()) || self.selected == selected {
+            return;
+        }
+        self.retire_press();
+        self.selected = selected;
+        self.cursor = self.default_cursor();
+        self.dirty = true;
+    }
+    /// 受控模式只输出用户选择意图，选中外观由宿主确认后的投影决定。
+    /// 默认关闭，保留基础控件即时更新自身选择的行为。
+    pub fn set_controlled(&mut self, controlled: bool) {
+        if self.controlled != controlled {
             self.retire_press();
-            self.selected = Some(id);
-            self.cursor = self.default_cursor();
-            self.dirty = true;
+            self.controlled = controlled;
         }
     }
+    /// 查询是否由宿主确认选择投影。
+    pub fn is_controlled(&self) -> bool {
+        self.controlled
+    }
+    /// 按当前下标静默选择，越界返回 false；返回值表示选择是否变化。
     pub fn set_selected_index(&mut self, index: usize) -> bool {
         let Some(id) = self.segments.get(index).map(|s| s.id) else {
             return false;
@@ -337,6 +391,7 @@ impl SegmentedControl {
         self.set_selected(id);
         changed
     }
+    /// 静默更新指定条目门禁并退役按压、重选导航游标；不存在或同值返回 false，变化只请求 Paint。
     pub fn set_segment_enabled(&mut self, id: SegmentId, enabled: bool) -> bool {
         let Some(index) = self.index_of(id) else {
             return false;
@@ -350,9 +405,25 @@ impl SegmentedControl {
         self.dirty = true;
         true
     }
+    /// 更换同尺寸图标仅重绘；图标出现或消失会重新测量内容。
+    pub fn set_segment_icon(&mut self, id: SegmentId, icon: Option<IconRef>) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.segments[index].icon == icon {
+            return false;
+        }
+        self.retire_press();
+        self.layout_dirty |= self.segments[index].icon.is_some() != icon.is_some();
+        self.segments[index].icon = icon;
+        self.dirty = true;
+        true
+    }
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
+    /// 静默更新整体门禁；禁用时退役按压并清除悬停与焦点展示，不改变已选身份。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -369,6 +440,7 @@ impl SegmentedControl {
     pub fn size(&self) -> SegmentedSize {
         self.size
     }
+    /// 应用尺寸预设并退役按压；变化请求 Layout 与重绘。
     pub fn set_size(&mut self, size: SegmentedSize) {
         if self.size != size {
             self.retire_press();
@@ -378,9 +450,11 @@ impl SegmentedControl {
             self.layout_dirty = true;
         }
     }
+    /// 返回当前排列方向。
     pub fn orientation(&self) -> SegmentedOrientation {
         self.orientation
     }
+    /// 切换布局主轴并退役按压；变化请求 Layout 与重绘。
     pub fn set_orientation(&mut self, value: SegmentedOrientation) {
         if self.orientation != value {
             self.retire_press();
@@ -389,18 +463,22 @@ impl SegmentedControl {
             self.layout_dirty = true;
         }
     }
+    /// 返回当前形状预设。
     pub fn shape(&self) -> SegmentedShape {
         self.shape
     }
+    /// 切换形状预设；变化只请求 Paint。
     pub fn set_shape(&mut self, value: SegmentedShape) {
         if self.shape != value {
             self.shape = value;
             self.dirty = true;
         }
     }
+    /// 查询是否填满可用主轴。
     pub fn is_block(&self) -> bool {
         self.block
     }
+    /// 切换是否填满可用主轴；变化退役按压并请求 Layout。
     pub fn set_block(&mut self, value: bool) {
         if self.block != value {
             self.retire_press();
@@ -409,23 +487,27 @@ impl SegmentedControl {
             self.layout_dirty = true;
         }
     }
+    /// 返回独立辅助功能名称。
     pub fn semantics_label(&self) -> Option<&str> {
         self.semantics_label.as_deref()
     }
+    /// 静默设置独立辅助功能名称；变化请求 Paint，不改显示标签或选择。
     pub fn set_semantics_label(&mut self, label: Option<String>) {
         if self.semantics_label != label {
             self.semantics_label = label;
             self.dirty = true;
         }
     }
+    /// 返回实际可交互的控件表面边界。
     pub fn control_bounds(&self) -> Rect {
         self.control_bounds
     }
+    /// 按稳定 ID 返回对应条目的当前布局边界。
     pub fn segment_bounds(&self, id: SegmentId) -> Option<Rect> {
         self.index_of(id)
             .and_then(|i| self.segment_bounds.get(i).copied())
     }
-    /// Derived visible text after constrained layout; the original label remains on SegmentItem.
+    /// 受约束布局后派生的可见文本；原始标签仍由 SegmentItem 保留。
     pub fn display_label(&self, id: SegmentId) -> Option<&str> {
         self.index_of(id)
             .and_then(|i| self.display_labels.get(i).map(String::as_str))
@@ -446,14 +528,15 @@ impl SegmentedControl {
                     .map(|s| s.id)
             })
     }
+    /// 清理进行中的指针／键盘按压；保留旧入口的物理按下锁存，避免按住时宿主变更制造新按压。
     fn retire_press(&mut self) {
         if self.pressed.is_some() || self.space_pressed.is_some() {
             self.dirty = true;
         }
         self.pressed = None;
         self.space_pressed = None;
-        // Keep the legacy physical-down latch until a matching release. A Host
-        // mutation cannot turn an already-held pointer into a new Down.
+        // 保留旧入口的物理按下锁存，直到收到对应释放；
+        // 宿主修改不能把已经按住的指针变成一次新 Down。
     }
     fn user_select(&mut self, id: SegmentId) -> SegmentedEvent {
         let Some(index) = self.index_of(id).filter(|_| self.item_enabled(id)) else {
@@ -463,7 +546,9 @@ impl SegmentedControl {
         if self.selected == Some(id) {
             return SegmentedEvent::None;
         }
-        self.selected = Some(id);
+        if !self.controlled {
+            self.selected = Some(id);
+        }
         self.dirty = true;
         SegmentedEvent::SelectionChanged { id, index }
     }
@@ -472,10 +557,13 @@ impl SegmentedControl {
             SegmentedEvent::None => WidgetUpdate::default(),
             SegmentedEvent::SelectionChanged { id, index } => WidgetUpdate::default().with_action(
                 UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index,
-                        key: Some(UiSelectionKey::StableId(id.as_uuid())),
-                    },
+                    self.segments[index]
+                        .selection_value
+                        .clone()
+                        .unwrap_or_else(|| UiActionValue::Selection {
+                            index,
+                            key: Some(UiSelectionKey::StableId(id.as_uuid())),
+                        }),
                 ),
             ),
         }
@@ -638,11 +726,15 @@ impl SegmentedControl {
     }
     fn update_geometry(&mut self) {
         let previous_geometry = self.segment_bounds.clone();
-        // The legacy mutable slice cannot enforce ID uniqueness while borrowed.
-        // Reconcile before publishing new geometry or virtual item identities.
+        // 旧的可变切片在借用期间无法强制 ID 唯一；
+        // 发布新几何或虚拟条目身份前先协调集合。
         unique_item_ids(&mut self.segments);
         if self.selected.is_some() && self.selected_index().is_none() {
-            self.selected = self.segments.first().map(|s| s.id);
+            self.selected = if self.controlled {
+                None
+            } else {
+                self.segments.first().map(|s| s.id)
+            };
         }
         let natural = self.compute_preferred();
         let size = Vec2::new(
@@ -745,7 +837,7 @@ impl SegmentedControl {
             self.display_labels.push(display);
         }
         if previous_geometry != self.segment_bounds {
-            // Mount/resize/reorder establishes new geometry, not a selection gesture.
+            // 挂载、缩放或重排只建立新几何，不表示选择手势。
             self.snap_indicator();
         }
         self.layout_dirty = false;
@@ -769,7 +861,7 @@ impl SegmentedControl {
         } else {
             let retarget = self.indicator_target != target;
             if retarget {
-                // Retarget from the painted rectangle, including an interrupted flight.
+                // 从当前已绘制矩形重新设定目标，包括过渡中断的情况。
                 self.indicator_from = before;
                 self.indicator_target = target;
                 self.selection_motion.snap_to(0.);
@@ -781,7 +873,7 @@ impl SegmentedControl {
                 ),
                 ..theme
             };
-            // The elapsed interval before the new selection must not consume its animation.
+            // 新选择之前经过的时间不能抵扣该选择的动画时长。
             self.selection_motion
                 .update(1., if retarget { 0. } else { delta_seconds }, timing);
         }
@@ -1057,8 +1149,8 @@ impl Widget for SegmentedControl {
                 {
                     self.emit_select(ctx, id);
                 }
-                // Composite owners synchronize retained child state on Bubble.
-                // Selection is already interpreted here; ancestors do not repeat it.
+                // 组合控件在 Bubble 阶段同步保留的子状态；
+                // 此处已解释选择操作，祖先无需重复处理。
             }
             UiEventKind::Key(key) if key.key == UiKey::Space && focused => {
                 if ctx.is_semantic_activation() {
@@ -1330,8 +1422,8 @@ impl Widget for SegmentedControl {
     }
 }
 impl SegmentedControl {
-    /// Aggregate compatibility path retained for InspectorHeader. A press is
-    /// anchored on its first edge and cannot migrate across items while held.
+    /// 为 InspectorHeader 保留的聚合状态兼容入口。按压在首次按下时锚定条目，
+    /// 按住期间不能转移到其他条目。
     pub fn update_interaction(&mut self, interaction: EventState) -> SegmentedEvent {
         if !self.enabled {
             self.retire_press();
@@ -1436,8 +1528,7 @@ pub struct SegmentVisualSet {
     pub disabled: SegmentVisual,
 }
 
-/// 分段控件的整体样式。
-/// 分段控件的整体样式配置，包括圆角、间距与视觉集。
+/// 分段控件的整体外观配置，包括圆角、留边、间距及各交互状态视觉集。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentedStyle {
     pub background: Color32,
@@ -1465,6 +1556,7 @@ pub struct SegmentedStyle {
 }
 
 impl SegmentedStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         Self::from_theme_size(theme, SegmentedSize::Medium)
     }
@@ -1536,6 +1628,7 @@ impl Default for SegmentedStyle {
 }
 
 impl SegmentedControl {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: SegmentedStyle) {
         if self.style == style {
             return;
@@ -1544,6 +1637,7 @@ impl SegmentedControl {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: SegmentedStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1552,6 +1646,7 @@ impl SegmentedControl {
 }
 
 impl SegmentedStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.rounding == other.rounding
@@ -1573,6 +1668,7 @@ impl SegmentedStyle {
 }
 
 impl SegmentedControl {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.theme_managed && !self.declarative_managed
     }

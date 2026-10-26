@@ -12,7 +12,7 @@ use crate::image::ImageHandle;
 use crate::renderer::{Renderer, StrokeStyle};
 use crate::style::Theme;
 
-/// 基础图标控件，支持字体符号渲染与背景装饰。
+/// 持有图标来源与局部外观，绘制字体符号、图片、SVG 或场景注册图标。
 #[derive(Clone, Debug)]
 pub struct Icon {
     id: WidgetId,
@@ -29,6 +29,7 @@ pub struct Icon {
     layout_dirty: bool,
 }
 
+/// 区分空图标、字体符号、图集图片、SVG 数据与场景注册表引用。
 #[derive(Clone, Debug)]
 enum IconContent {
     Empty,
@@ -39,11 +40,13 @@ enum IconContent {
 }
 
 impl Icon {
+    /// 按默认主题创建字体符号图标。
     pub fn new(symbol: impl Into<String>) -> Self {
         let mut icon = Self::with_style(symbol, IconStyle::from_theme(&Theme::default()));
         icon.theme_managed = true;
         icon
     }
+    /// 以显式图标样式创建字体符号，不自动跟随主题。
     pub fn with_style(symbol: impl Into<String>, style: IconStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -60,31 +63,37 @@ impl Icon {
             layout_dirty: true,
         }
     }
+    /// 用图集句柄创建默认主题图标。
     pub fn from_image(handle: ImageHandle) -> Self {
         let mut icon = Self::image_with_style(handle, IconStyle::from_theme(&Theme::default()));
         icon.theme_managed = true;
         icon
     }
+    /// 用图集句柄及显式样式创建图标。
     pub fn image_with_style(handle: ImageHandle, style: IconStyle) -> Self {
         let mut icon = Self::with_style("", style);
         icon.content = IconContent::Image(handle);
         icon
     }
+    /// 以共享 SVG 数据创建默认主题图标。
     pub fn from_svg(svg: Arc<SvgIcon>) -> Self {
         let mut icon = Self::svg_with_style(svg, IconStyle::from_theme(&Theme::default()));
         icon.theme_managed = true;
         icon
     }
+    /// 以共享 SVG 数据和显式样式创建图标。
     pub fn svg_with_style(svg: Arc<SvgIcon>, style: IconStyle) -> Self {
         let mut icon = Self::with_style("", style);
         icon.content = IconContent::Svg(svg);
         icon
     }
+    /// 创建使用场景注册表引用的资源图标，采用紧凑资源样式。
     pub fn from_ref(reference: crate::IconRef) -> Self {
         let mut icon = Self::empty_resource();
         icon.content = IconContent::Ref(reference);
         icon
     }
+    /// 创建尚无来源的资源图标，预留后续注册表引用入口。
     pub fn empty_resource() -> Self {
         let mut icon = Self::new("");
         icon.content = IconContent::Empty;
@@ -92,6 +101,7 @@ impl Icon {
         icon.style = icon.resolved_theme_style(&Theme::default());
         icon
     }
+    /// 解析图标主题基线，叠加资源图标约定及显式尺寸。
     pub(crate) fn resolved_theme_style(&self, theme: &Theme) -> IconStyle {
         let mut style = IconStyle::from_theme(theme);
         if self.resource_style {
@@ -111,6 +121,7 @@ impl Icon {
             None
         }
     }
+    /// 静默替换注册表引用；None 清空当前来源，变化时仅请求绘制。
     pub fn set_ref(&mut self, reference: Option<crate::IconRef>) {
         if self.icon_ref() == reference.as_ref()
             && (reference.is_some() || matches!(self.content, IconContent::Empty))
@@ -122,12 +133,14 @@ impl Icon {
             .unwrap_or(IconContent::Empty);
         self.dirty = true;
     }
+    /// 记录显式图标规格并更新逻辑尺寸，随后请求布局。
     pub fn size(mut self, size: crate::IconSize) -> Self {
         self.explicit_size = Some(size.pixels() as f32);
         self.style.size = size.pixels() as f32;
         self.layout_dirty = true;
         self
     }
+    /// 返回控件的稳定运行身份。
     pub fn id(&self) -> WidgetId {
         self.id
     }
@@ -138,6 +151,7 @@ impl Icon {
             ""
         }
     }
+    /// 替换为字体符号来源，变化时请求布局与绘制。
     pub fn set_symbol(&mut self, symbol: impl Into<String>) {
         let symbol = symbol.into();
         if matches!(&self.content,IconContent::Glyph(s) if s==&symbol) {
@@ -154,6 +168,7 @@ impl Icon {
             None
         }
     }
+    /// 替换为图集图片来源；None 清空图标，变化时重新布局。
     pub fn set_image(&mut self, handle: Option<ImageHandle>) {
         if self.image() == handle
             && (handle.is_some() || matches!(self.content, IconContent::Empty))
@@ -171,6 +186,7 @@ impl Icon {
             None
         }
     }
+    /// 替换为 SVG 来源或清空，并请求布局与绘制。
     pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
         self.content = icon.map(IconContent::Svg).unwrap_or(IconContent::Empty);
         self.dirty = true;
@@ -183,14 +199,17 @@ impl Icon {
     pub fn svg_options(&self) -> SvgIconOptions {
         self.svg_options
     }
+    /// 设置 SVG 绘制参数并退出样式前景色着色，仅请求绘制。
     pub fn set_svg_options(&mut self, options: SvgIconOptions) {
         self.svg_options = options;
         self.svg_uses_style_color = false;
         self.dirty = true;
     }
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &IconStyle {
         &self.style
     }
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut IconStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -355,6 +374,7 @@ impl Widget for Icon {
     }
 }
 
+/// 配置图标尺寸、前景色及可选背景装饰。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconStyle {
     pub size: f32,
@@ -376,6 +396,7 @@ impl Default for IconStyle {
 }
 
 impl IconStyle {
+    /// 从主题解析图标的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             size: 32.0,
@@ -401,6 +422,7 @@ impl Icon {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: IconStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -409,6 +431,7 @@ impl Icon {
 }
 
 impl IconStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.font_size == other.font_size
@@ -420,6 +443,7 @@ impl IconStyle {
 }
 
 impl Icon {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

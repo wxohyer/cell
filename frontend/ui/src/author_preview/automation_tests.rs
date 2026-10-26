@@ -280,7 +280,7 @@ fn preview_automation_scrolls_through_existing_semantics_and_reports_clip_and_hi
     let budget = LayoutBudget::default();
     let mut document = LayoutDocument::new("scroll", UiLayoutNode::new("ScrollView"));
     let root = document.root;
-    // Single-content roots must be assembled as one complete valid fixture.
+    // 单内容根节点必须一次性组装为完整、合法的测试夹具。
     let content = UiLayoutNode::new("VBox");
     let body = content.id;
     let slot = document.default_slot(root, &registry).unwrap();
@@ -419,8 +419,8 @@ fn preview_automation_password_equal_and_different_values_have_no_equality_oracl
     assert_ne!(different.generation, equal.generation);
     assert_eq!(different.nodes, equal.nodes);
     assert_eq!(preview.revision, original_revision);
-    // Even a caller who knows the counter cannot distinguish the secret-dependent edit
-    // revision: with the same action epoch, all public lease material is exactly identical.
+    // 即使调用方知道计数器，也不能区分依赖秘密值的编辑修订；
+    // 动作代际相同时，所有公开的租约材料均完全一致。
     preview.automation_epoch = equal_epoch;
     assert_eq!(
         preview.observe_automation().unwrap().generation,
@@ -445,7 +445,7 @@ fn preview_automation_gui_edit_transactions_invalidate_leases_without_effect_dep
         preview.observe_automation().unwrap().generation,
         baseline.generation
     );
-    // A real text-edit transaction counts once even if the resulting protected text is identical.
+    // 即使受保护文本的最终值未变，真实的文本编辑事务也只计数一次。
     preview
         .update(
             size,

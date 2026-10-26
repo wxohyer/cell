@@ -26,6 +26,7 @@ use crate::{
 /// 树节点的唯一标识。
 pub type TreeNodeId = Uuid;
 
+/// 树节点类型图标的来源描述，支持注册资源、字形及共享 SVG，不拥有全局图标图集。
 #[derive(Clone, Debug)]
 pub enum TreeNodeIcon {
     Ref(IconRef),
@@ -97,13 +98,14 @@ impl TreeNodeIcon {
     }
 }
 
+/// 按应用稳定 key 保存的主选择与展开集合快照，供外部恢复展示状态。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TreeViewState {
     pub selected_key: Option<String>,
     pub expanded_keys: Vec<String>,
 }
 
-/// 树形视图中的节点，支持嵌套子节点。
+/// 树控件拥有的展示节点，保存稳定身份、文案、图标、展开／启用状态及子节点。
 #[derive(Clone, Debug)]
 pub struct TreeNode {
     pub id: TreeNodeId,
@@ -113,7 +115,7 @@ pub struct TreeNode {
     pub badge: Option<String>,
     pub tooltip: Option<String>,
     pub icon: Option<TreeNodeIcon>,
-    /// Optional type icon used while this node is expanded.
+    /// 节点展开时使用的可选类型图标。
     pub expanded_icon: Option<TreeNodeIcon>,
     pub children: Vec<TreeNode>,
     pub expanded: bool,
@@ -121,6 +123,7 @@ pub struct TreeNode {
 }
 
 impl TreeNode {
+    /// 生成稳定节点 ID，默认以其字符串作为 key，节点初始启用且展开。
     pub fn new(label: impl Into<String>) -> Self {
         let id = Uuid::new_v4();
         Self {
@@ -206,7 +209,7 @@ pub struct TreeViewEvent {
     pub hover_changed: bool,
 }
 
-/// 树形结构展示控件，支持展开、选择等交互。
+/// 拥有节点展示树、选择集合、展开状态和按压草稿的树控件；行几何为派生缓存，应用业务对象仍由宿主维护。
 #[derive(Clone, Debug)]
 pub struct TreeView {
     id: WidgetId,
@@ -233,6 +236,7 @@ pub struct TreeView {
     dirty: bool,
 }
 
+/// 从展开节点派生的可见行快照，保存命中区域、缩进和绘制数据，不替代源节点树。
 #[derive(Clone, Debug)]
 struct RowInfo {
     id: TreeNodeId,
@@ -260,10 +264,12 @@ impl Default for TreeView {
 }
 
 impl TreeView {
+    /// 创建默认主题管理的空树，默认单选并保留节点展示状态。
     pub fn new() -> Self {
         Self::themed(TreeViewStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(style: TreeViewStyle) -> Self {
         Self::themed(style, false)
     }
@@ -295,10 +301,12 @@ impl TreeView {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &TreeViewStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TreeViewStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -320,6 +328,7 @@ impl TreeView {
         }
     }
 
+    /// 追加展示根并返回其 ID；使尺寸缓存失效并请求 Layout，不产生选择 Action。
     pub fn add_root(&mut self, node: TreeNode) -> TreeNodeId {
         let id = node.id;
         self.roots.push(node);
@@ -329,6 +338,7 @@ impl TreeView {
         id
     }
 
+    /// 静默替换整棵展示树，裁剪失效选择并清理悬停与未完成按压；使尺寸缓存和 Layout 失效。
     pub fn set_roots(&mut self, roots: Vec<TreeNode>) {
         self.roots = roots;
         self.prune_selection();
@@ -339,14 +349,17 @@ impl TreeView {
         self.dirty = true;
     }
 
+    /// 静默清空展示树，沿 set_roots 清理选择和交互状态。
     pub fn clear_roots(&mut self) {
         self.set_roots(Vec::new());
     }
 
+    /// 返回保留的展示根节点集合。
     pub fn roots(&self) -> &[TreeNode] {
         &self.roots
     }
 
+    /// 可变访问根节点切片，同时使期望尺寸缓存及 Layout 失效；应用须保持稳定身份有效。
     pub fn roots_mut(&mut self) -> &mut [TreeNode] {
         self.cached_preferred_size.set(None);
         self.layout_dirty = true;
@@ -358,12 +371,13 @@ impl TreeView {
         self.selected
     }
 
+    /// 静默替换单项选择和范围锚点；选择过滤规则由 replace_selection 统一处理。
     pub fn set_selected(&mut self, id: Option<TreeNodeId>) {
         self.replace_selection(id.into_iter().collect(), id);
         self.selection_anchor = id;
     }
 
-    /// Enable additive and range selection. The default is single selection.
+    /// 启用追加选择与范围选择；默认仅允许单选。
     pub fn set_multi_select(&mut self, enabled: bool) {
         if self.multi_select != enabled {
             self.multi_select = enabled;
@@ -374,11 +388,12 @@ impl TreeView {
         }
     }
 
+    /// 查询是否允许追加和范围选择。
     pub fn multi_select(&self) -> bool {
         self.multi_select
     }
 
-    /// Selected stable keys in document order, including collapsed descendants.
+    /// 按文档顺序返回已选稳定 key，包括折叠的后代节点。
     pub fn selected_keys(&self) -> Vec<String> {
         self.selected_nodes()
             .into_iter()
@@ -386,14 +401,15 @@ impl TreeView {
             .collect()
     }
 
+    /// 返回当前主选择的稳定应用 key。
     pub fn primary_key(&self) -> Option<&str> {
         self.selected
             .and_then(|id| find_node(&self.roots, id))
             .map(|node| node.key.as_str())
     }
 
-    /// Replace the selection by stable keys. Missing and disabled nodes are ignored.
-    /// If primary is absent or not selected, the first selected document node is primary.
+    /// 按稳定 key 替换选择，忽略不存在或禁用的节点。
+    /// primary 缺失或未选中时，以文档顺序中的首个已选节点作为主选择。
     pub fn set_selected_keys(&mut self, keys: &[String], primary: Option<&str>) {
         let requested = keys.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let mut selected = Vec::new();
@@ -412,6 +428,7 @@ impl TreeView {
         self.selection_anchor = primary;
     }
 
+    /// 静默清空选择集合与范围锚点，不发出用户 SelectionChanged。
     pub fn clear_selection(&mut self) {
         self.set_selected(None);
     }
@@ -502,9 +519,9 @@ impl TreeView {
         }
     }
 
-    /// Discard the unfinished click/toggle when a composite parent takes over a drag.
-    /// Selection, expanded nodes and hover remain unchanged. The parent still owns capture
-    /// and must consume the remaining pressed pointer stream until release or cancellation.
+    /// 组合父控件接管拖动时，丢弃未完成的点击／展开切换。
+    /// 选择、展开集合和悬停保持不变；父控件仍拥有捕获，
+    /// 必须消费该次按下的剩余指针流，直到释放或取消。
     pub fn cancel_pointer_interaction(&mut self) {
         self.pointer_down = false;
         self.press_target = None;
@@ -512,6 +529,7 @@ impl TreeView {
         self.press_modifiers = UiModifiers::default();
     }
 
+    /// 按节点 ID 静默改变展开状态，未知 ID 忽略；有效变化使尺寸缓存及 Layout 失效。
     pub fn set_node_expanded(&mut self, id: TreeNodeId, expanded: bool) {
         if let Some(node) = find_node_mut(&mut self.roots, id)
             && node.expanded != expanded
@@ -523,6 +541,7 @@ impl TreeView {
         }
     }
 
+    /// 按应用 key 导出主选择与展开集合快照；展开 key 排序后返回，不导出按压暂态。
     pub fn state(&self) -> TreeViewState {
         let mut expanded_keys = Vec::new();
         collect_expanded_keys(&self.roots, &mut expanded_keys);
@@ -535,6 +554,7 @@ impl TreeView {
         }
     }
 
+    /// 按稳定 key 静默恢复展开集合与主选择，忽略缺失选择并使尺寸缓存及 Layout 失效。
     pub fn restore_state(&mut self, state: &TreeViewState) {
         let expanded = state
             .expanded_keys
@@ -581,7 +601,7 @@ impl TreeView {
             .map(|row| row.bounds)
     }
 
-    /// Name slot in content coordinates, excluding disclosure, icon and trailing metadata.
+    /// 内容坐标中的名称槽，排除展开按钮、图标和尾部元数据。
     pub fn label_bounds_for_key(&self, key: &str) -> Option<Rect> {
         self.rows
             .iter()
@@ -589,8 +609,8 @@ impl TreeView {
             .map(|row| row_label_bounds(row, &self.style))
     }
 
-    /// Reserve the name slot for an editor owned by a composite parent.
-    /// The complete label remains available to accessibility and the tree model.
+    /// 为组合父控件拥有的编辑器预留名称槽；
+    /// 辅助功能和树模型仍可访问完整标签。
     pub fn set_inline_edit_key(&mut self, key: Option<&str>) {
         if self.inline_edit_key.as_deref() != key {
             self.inline_edit_key = key.map(str::to_owned);
@@ -847,10 +867,8 @@ impl TreeView {
                 let text_y = row_rect.min.y
                     + (style.row_height - style.font_size) * 0.5
                     + style.text_padding.y;
-                // Text drawing starts from the font layout origin rather than its
-                // visual midpoint. Center the disclosure button on the measured
-                // label so it stays aligned when a caller adjusts vertical text
-                // padding or the active fallback font has taller glyph metrics.
+                // 文本从字体布局原点绘制，而非视觉中点。展开按钮按测得的标签居中，
+                // 确保调整垂直留边或后备字体字形度量较高时仍然对齐。
                 let label_height = estimate_text_size(&node.label, style.font_size).y;
                 let label_center_y = text_y + label_height * 0.5;
                 let toggle = if node.children.is_empty() {
@@ -865,8 +883,7 @@ impl TreeView {
                         Vec2::new(content_x + offset_x + size, min_y + size),
                     ))
                 };
-                // Disclosure and type icon have independent slots for both
-                // parent and leaf rows, so labels retain their alignment.
+                // 父行和叶行都为展开按钮与类型图标保留独立槽，使标签始终对齐。
                 let text_x = content_x + (indicator_size + style.icon_gap) * 2.0;
                 rows.push(RowInfo {
                     id: node.id,
@@ -958,9 +975,8 @@ fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
     let mut center = (toggle.min + toggle.max) * 0.5;
     let radius = toggle_size * 0.25;
     if expanded {
-        // Two arms end at the tail and one at the tip. Shift the construction
-        // by one sixth of its height so that its visible stroke centroid, not
-        // merely its bounding box, sits on the row's vertical center.
+        // 两条线臂的两个端点在尾部、一个交点在尖端；构造位置偏移高度的六分之一，
+        // 使可见笔画质心而非仅包围盒中心位于行的垂直中心。
         center.y += radius / 6.0;
         [
             Vec2::new(center.x - radius, center.y - radius * 0.5),
@@ -1430,6 +1446,7 @@ impl Widget for TreeView {
 }
 
 impl TreeViewStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -1620,6 +1637,7 @@ fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {
 }
 
 impl TreeView {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: TreeViewStyle) {
         if self.style == style {
             return;
@@ -1628,6 +1646,7 @@ impl TreeView {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: TreeViewStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1636,6 +1655,7 @@ impl TreeView {
 }
 
 impl TreeViewStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.corner_radii == other.corner_radii
@@ -1662,6 +1682,7 @@ impl TreeViewStyle {
 }
 
 impl TreeView {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -1767,7 +1788,7 @@ mod tests {
             position,
             modifiers,
         );
-        // Modifier changes while held must not reinterpret the original gesture.
+        // 按住期间修饰键变化不能重新解释原手势。
         pointer_event(
             tree,
             PointerEventKind::Up,

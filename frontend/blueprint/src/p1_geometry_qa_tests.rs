@@ -123,8 +123,7 @@ fn independent_geometry_move_undo_redo_preserves_two_owned_caches_and_exact_opti
         );
         current = change.after;
     }
-    // UI-only owner revisions while the Blueprint surface is hidden retain the
-    // same immutable graph allocation. Returning requalifies its context only.
+    // 蓝图表面隐藏时，仅 UI 修改引起的所属修订变化保留同一不可变图分配；返回时只重新校验上下文。
     for _ in 0..2 {
         current.document_revision += 1;
         for view in &views {

@@ -1,4 +1,4 @@
-//! One disposable full-definition Draft. The Host owns authorization, tasks and history.
+//! 一份可丢弃的完整定义 Draft；授权、任务和历史由 Host 持有。
 use cell_3d::{asset::AssetRef, render_recipe::*};
 use cell_project::{
     ProjectAuthorDocument, ProjectPreparedCommand, ProjectRevision, ProjectSessionErrorCode,
@@ -85,6 +85,7 @@ fn form() -> String {
 }
 thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("asset-preview","render-recipe-form",1,&form(),INSPECTOR_STYLES).expect("valid recipe form");}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// 配方作者的项目、资产、项目修订与作者修订身份。
 pub struct RecipeAuthorVersion {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -92,16 +93,18 @@ pub struct RecipeAuthorVersion {
     pub author_revision: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// 配方表单的会话/视图代际租约，防止旧控件修改新来源。
 pub struct RecipeViewLease {
     pub session_generation: u64,
     pub view_generation: u64,
 }
-/// Entries are supplied only after Host authorization; labels are presentation, not identity.
+/// 选项仅由 Host 授权后提供；标签只供展示，不代表身份。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipeAssetOption {
     pub reference: AssetRef,
     pub label: String,
 }
+/// Host 当前授权的配方正文、权限、来源选项和能力反馈。
 pub struct RecipeInspectorFrame<'a> {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -114,10 +117,11 @@ pub struct RecipeInspectorFrame<'a> {
     pub models: &'a [RecipeAssetOption],
     pub environments: &'a [RecipeAssetOption],
     pub options_generation: u64,
-    /// Human-readable consumer capability, e.g. a renderer is unavailable. Never write authority.
+    /// 面向用户的消费能力说明，例如渲染器不可用；不构成写入授权。
     pub capability: &'a str,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 冻结完整配方定义、原作者身份、租约和选项代际的一次命令请求。
 pub struct RecipeApplyRequest {
     pub options_generation: u64,
     pub version: RecipeAuthorVersion,
@@ -206,7 +210,7 @@ pub enum RecipeSubmissionResult {
     Applied,
     NoChange,
     Rejected(String),
-    /// Keep the submitted request until the Host establishes a known result.
+    /// 保留已提交请求，直到 Host 确定其结果。
     Unknown(String),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +220,7 @@ pub enum RecipeCandidateKind {
     Submitted,
 }
 #[derive(Clone, Copy, Debug)]
+/// 借用完整合法配方的只读预览候选，保持原版本、租约、种类与代际。
 pub struct RecipePreviewCandidate<'a> {
     pub version: RecipeAuthorVersion,
     pub lease: RecipeViewLease,
@@ -224,10 +229,12 @@ pub struct RecipePreviewCandidate<'a> {
     pub definition: &'a AuthorRecipeDefinition,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// 配方动态属性行的作者版本与视图租约组合身份。
 struct Identity {
     version: RecipeAuthorVersion,
     lease: RecipeViewLease,
 }
+/// 完整渲染配方表单，管理本地候选、稳定字段和提交反馈，不执行项目写入。
 pub struct RenderRecipeInspector {
     status: WidgetId,
     container: WidgetId,
@@ -298,8 +305,8 @@ impl RenderRecipeInspector {
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
     }
-    /// A disposable field interaction keeps its author baseline until completion or cancellation.
-    /// This hint only gates ordinary publication; recovery and explicit commands stay authoritative.
+    /// 临时字段交互在完成或取消前保持原作者基线。
+    /// 此提示仅控制普通发布调度，恢复和显式命令仍遵循正式权威。
     pub fn has_unconfirmed_draft(&self) -> bool {
         self.draft.is_some() || self.segment.is_some() || self.submitted.is_some()
     }
@@ -665,7 +672,7 @@ impl RenderRecipeInspector {
             }
             return None;
         };
-        // Opening/searching/closing a Select popup is presentation input, not a selection.
+        // 打开、搜索或关闭 Select 浮层属于展示输入，不是选项确认。
         if SELECTS
             .iter()
             .any(|(field, _)| key == format!("rr-{field}"))
@@ -727,9 +734,8 @@ impl RenderRecipeInspector {
                     } else if let UiActionValue::Number(v) = action.value {
                         let mut d = self.draft.clone().unwrap_or(base);
                         if set_number(&mut d, index, v).is_err() || d.validate().is_err() {
-                            // The widget has ended its edit on Confirm. Retire
-                            // only this numeric segment; retain every prior
-                            // legal Draft field and restore its visible value.
+                            // 控件在 Confirm 时已结束编辑；只退役此次数字编辑段，
+                            // 保留此前所有合法 Draft 字段，并恢复其显示值。
                             if action.kind == UiActionKind::EditConfirmed {
                                 self.segment = None;
                                 self.generation = self.generation.wrapping_add(1);
@@ -786,7 +792,7 @@ impl RenderRecipeInspector {
         self.sync_widgets(ui);
         Some(decision)
     }
-    /// Host drains every Applied receipt even when this visible lease has retired.
+    /// 即使当前可见租约已退役，Host 仍须消费每个 Applied 回执。
     pub fn complete(
         &mut self,
         version: RecipeAuthorVersion,

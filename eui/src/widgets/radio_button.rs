@@ -26,7 +26,7 @@ pub enum RadioButtonEvent {
     Selected,
 }
 
-/// 单选按钮控件，通常需要结合外部逻辑互斥使用
+/// 持有单个选中值和按钮交互状态的单选控件；同组互斥由外部所有者协调。
 #[derive(Clone, Debug)]
 pub struct RadioButton {
     id: WidgetId,
@@ -47,6 +47,7 @@ pub struct RadioButton {
 }
 
 impl RadioButton {
+    /// 创建接受默认主题传播、初始未选中的启用单选按钮。
     pub fn new(label: impl Into<String>) -> Self {
         Self::themed(
             label.into(),
@@ -55,6 +56,7 @@ impl RadioButton {
         )
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(label: impl Into<String>, style: RadioButtonStyle) -> Self {
         Self::themed(label.into(), style, false)
     }
@@ -79,10 +81,12 @@ impl RadioButton {
         }
     }
 
+    /// 返回原始显示标签。
     pub fn label(&self) -> &str {
         &self.label
     }
 
+    /// 静默替换标签；内容变化请求 Layout 与重绘。
     pub fn set_label(&mut self, label: impl Into<String>) {
         let new_label = label.into();
         if self.label != new_label {
@@ -92,10 +96,12 @@ impl RadioButton {
         }
     }
 
+    /// 查询当前是否选中。
     pub fn is_selected(&self) -> bool {
         self.selected
     }
 
+    /// 静默投影选中值并将选中动画吸附到目标；仅请求 Paint，不发出 Selected。
     pub fn set_selected(&mut self, selected: bool) {
         if self.selected != selected {
             self.selected = selected;
@@ -104,10 +110,12 @@ impl RadioButton {
         }
     }
 
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 静默切换启用状态；禁用时清除按钮交互并复位交互动画，不改变选中值。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -119,10 +127,12 @@ impl RadioButton {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &RadioButtonStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut RadioButtonStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -139,6 +149,7 @@ impl RadioButton {
         }
     }
 
+    /// 应用聚合事件状态；有效激活仅将未选按钮设为选中并返回 Selected，同组互斥由宿主处理。
     pub fn update_interaction(&mut self, interaction: EventState) -> RadioButtonEvent {
         let before = (
             self.interaction.hovered(),
@@ -381,9 +392,8 @@ impl Widget for RadioButton {
     }
 }
 
-/// 单选按钮不同状态下的视觉风格
+/// 单选按钮在一种交互状态下的背景、边框、圆点和标签颜色。
 #[derive(Clone, Copy, Debug, PartialEq)]
-/// 单选按钮在不同状态下的视觉参数集合。
 pub struct RadioVisual {
     pub background: Color32,
     pub border_color: Color32,
@@ -416,8 +426,7 @@ impl RadioVisual {
     }
 }
 
-/// 单选按钮样式配置
-/// 单选按钮的外观配置，包括不同状态的颜色与尺寸。
+/// 单选按钮各状态视觉参数与尺寸配置，不持有选中状态。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RadioButtonStyle {
     pub normal: RadioVisual,
@@ -435,6 +444,7 @@ pub struct RadioButtonStyle {
 }
 
 impl RadioButtonStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -477,6 +487,7 @@ impl Default for RadioButtonStyle {
 }
 
 impl RadioButton {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: RadioButtonStyle) {
         if self.style == style {
             return;
@@ -485,6 +496,7 @@ impl RadioButton {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: RadioButtonStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -493,6 +505,7 @@ impl RadioButton {
 }
 
 impl RadioButtonStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.padding == other.padding
@@ -505,6 +518,7 @@ impl RadioButtonStyle {
 }
 
 impl RadioButton {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

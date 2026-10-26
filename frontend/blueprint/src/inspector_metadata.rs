@@ -1,10 +1,10 @@
-//! Authorized author declarations and actual Host signatures, projected by the
-//! composition root. This is immutable Inspector input, never an author store.
+//! 组合根投影的已授权作者声明与真实 Host 签名；它是不可变属性输入，不是作者存储。
 use crate::blueprint_actions::BlueprintEditContext;
 use blueprint::HostOperationSpec;
 use blueprint_editor::{BlueprintDefinition, DefinitionLimits, GraphTarget};
 use std::sync::Arc;
 
+/// 已授权共享 Definition、Host 操作目录及库绑定的不可变属性输入。
 #[derive(Clone, Debug)]
 pub struct BlueprintInspectorMetadata {
     pub context: BlueprintEditContext,
@@ -37,8 +37,7 @@ impl BlueprintInspectorMetadata {
         Ok(self)
     }
 
-    /// The Host must obtain this definition through the authorized owner read
-    /// at the supplied revision.
+    /// Host 必须按给定修订通过已授权所属来源读取取得该定义。
     pub fn new(
         context: BlueprintEditContext,
         definition: Arc<BlueprintDefinition>,
@@ -297,8 +296,7 @@ mod choice_tests {
                 )
                 .identity
         );
-        // The projected graph still has its original unbound property; only the Host's
-        // Project Command can apply the queued value.
+        // 投影图仍保留原未绑定属性；只有 Host 的 Project Command 能应用排队值。
         assert_eq!(
             views
                 .inspector_snapshot()

@@ -1,5 +1,5 @@
-//! Disposable scalar Drafts for Material authoring. The Host owns the session,
-//! authorized author snapshots, command tasks, receipts and all author history.
+//! 材质作者编辑的可丢弃标量 Draft。
+//! 会话、授权作者快照、命令任务、回执及全部作者历史均归 Host。
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::material_overlay::{MaterialPreviewCandidate, MaterialPreviewSourceKind};
@@ -60,13 +60,14 @@ const NUMBER_IDS: [&str; 11] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// 材质作者来源的项目、资产、项目修订和作者修订身份。
 pub struct MaterialAuthorVersion {
     pub project: ProjectId,
     pub asset: AssetId,
     pub project_revision: ProjectRevision,
     pub author_revision: u64,
 }
-/// The Host supplies currently authorized author data, never preview-model data.
+/// Host 提供当前已授权作者数据，不能用预览模型数据替代。
 pub struct MaterialInspectorFrame<'a> {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -77,6 +78,7 @@ pub struct MaterialInspectorFrame<'a> {
     pub error: Option<&'a str>,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 基础 PBR 参数的一次确认，保留完整语义目标和原作者版本。
 pub struct MaterialApplyRequest {
     pub version: MaterialAuthorVersion,
     pub target: SemanticRef,
@@ -130,7 +132,7 @@ impl MaterialApplyRequest {
             dry_run: false,
         })
     }
-    /// No new session or Principal: preparation retains the original read baseline.
+    /// 不新建会话或 Principal；准备阶段保留原读取基线。
     pub async fn prepare(
         &self,
         port: &dyn ProjectSessionPort,
@@ -161,12 +163,13 @@ pub enum MaterialSubmissionResult {
     Applied,
     NoChange,
     Rejected(String),
-    /// Host could not establish the outcome. Keep the exact submitted request
-    /// locked until the original Session resolves it; never turn it into Draft.
+    /// Host 尚不能确定结果；锁定精确 submitted 请求直到原 Session 核实，
+    /// 不能转回 Draft。
     Unknown(String),
 }
 
 type RowKey = FieldRowKey<MaterialAuthorVersion>;
+/// 基础 PBR 标量表单，管理未提交 Draft、冻结基线和提交反馈，不拥有作品历史。
 pub struct MaterialInspector {
     status: WidgetId,
     container: WidgetId,
@@ -237,7 +240,7 @@ impl MaterialInspector {
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
     }
-    /// Only legal scalar candidates; no author body, dependency reads or writes.
+    /// 仅提供合法标量候选，不含作者正文、依赖读取或写入。
     pub fn preview_candidate(&self) -> Option<MaterialPreviewCandidate> {
         if self.awaiting_author {
             return None;
@@ -258,8 +261,8 @@ impl MaterialInspector {
             parameters,
         })
     }
-    /// Device-independent cancellation of only the unsubmitted form Draft.
-    /// A previously emitted Apply remains owned and drained by the Host.
+    /// 设备无关取消仅丢弃未提交表单草稿；
+    /// 已经发出的 Apply 仍由 Host 持有并消费结果。
     pub fn cancel_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         if self.submitted.is_some() {
             return false;
@@ -375,9 +378,8 @@ impl MaterialInspector {
             self.generation = self.generation.wrapping_add(1);
         } else if self.blocked != (blocked || self.awaiting_author) {
             self.preview_generation = self.preview_generation.wrapping_add(1);
-            // Entering a busy scope cancels unsubmitted edits. Leaving it after
-            // a known rejection keeps the same-baseline candidate restored by
-            // complete(), so the user can correct it or explicitly Apply again.
+            // 进入 busy 作用域会取消未提交编辑；确定拒绝后离开 busy 时，
+            // 保留 complete() 恢复的同基线候选，供用户修正或明确再次 Apply。
             if blocked {
                 self.draft = None;
             }
@@ -607,8 +609,8 @@ impl MaterialInspector {
         self.sync_widgets(ui);
         Some(decision)
     }
-    /// Presentation receipt only. The Host must drain Applied even when this
-    /// returns false because another document now owns the visible Inspector.
+    /// 仅为展示回执；即使可见属性面板已归其它文档、此处返回 false，
+    /// Host 仍须消费 Applied。
     pub fn complete(
         &mut self,
         version: MaterialAuthorVersion,

@@ -1,10 +1,12 @@
 use super::TimeValue;
 
+/// 已校验时间格式的一段，保存格式标记及宽度或字面文本。
 #[derive(Clone, Debug)]
 pub(super) enum Part {
     Token(char, usize),
     Literal(String),
 }
+/// 有界时间格式的解析结果；显示与输入解析共用这些片段，不拥有当前时间值。
 #[derive(Clone, Debug)]
 pub(super) struct TimeFormat {
     pub parts: Vec<Part>,
@@ -71,8 +73,8 @@ impl TimeFormat {
         if twelve != period {
             return Err("12 小时格式需要 h/hh 和 a/A 配对".into());
         }
-        // A one-digit token has variable output width (H=1 or 13). Its
-        // boundary must be explicit; fixed-width HHmmss remains reversible.
+        // 单数字格式标记的输出宽度可变（H 可为 1 或 13），因此边界必须明确；
+        // 定宽 HHmmss 仍可逆解析。
         for pair in parts.windows(2) {
             if matches!(pair[0], Part::Token('H' | 'h' | 'm' | 's', 1))
                 && (matches!(pair[1], Part::Token('H' | 'h' | 'm' | 's', _))

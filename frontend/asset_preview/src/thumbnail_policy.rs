@@ -1,5 +1,5 @@
-//! Disposable thumbnail pixels, failure/retry policy and bounded hidden-first LRU.
-//! Every caller must verify the exact key with ProjectSession before installation.
+//! 可丢弃缩略图像素、失败/重试策略及优先淘汰隐藏项的有界 LRU。
+//! 安装前，调用方须按 ProjectSession 校验精确键。
 use std::collections::BTreeMap;
 
 use cell_3d::projection::ResourceVersion;
@@ -16,6 +16,7 @@ pub const CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const CACHE_ENTRIES: usize = 128;
 pub const TRANSIENT_RETRIES: u8 = 3;
 
+/// 内存缩略图像素、原请求键、依赖及最近访问序号。
 pub struct CachedThumbnail {
     pub key: ThumbnailRequestKey,
     pub raster: ImageRaster,
@@ -24,6 +25,7 @@ pub struct CachedThumbnail {
 }
 
 #[derive(Default)]
+/// 有界缩略图 LRU、失败和重试策略，优先淘汰隐藏资源。
 pub struct ThumbnailMemoryPolicy {
     cache: BTreeMap<AssetId, CachedThumbnail>,
     failures: BTreeMap<AssetId, (AssetRevisionId, String)>,

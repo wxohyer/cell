@@ -1,5 +1,5 @@
-//! Disposable image-view interest, bounded CPU pixels and retry policy.
-//! The Host alone authorizes Catalog/blob reads and owns task cancellation.
+//! 可丢弃图像兴趣、有界 CPU 像素及重试策略；
+//! Catalog/blob 读取授权和任务取消仅由 Host 负责。
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -16,6 +16,7 @@ const VISIBLE_INTEREST_LIMIT: usize = 192;
 const TRANSIENT_RETRIES: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 图像读取兴趣的项目、项目修订及代际作用域。
 pub struct ImageScope {
     pub project: ProjectId,
     pub revision: ProjectRevision,
@@ -23,6 +24,7 @@ pub struct ImageScope {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 绑定图像作用域、资产精确修订和完整预览需求的请求键。
 pub struct ImageRequestKey {
     pub scope: ImageScope,
     pub asset: AssetId,
@@ -30,6 +32,7 @@ pub struct ImageRequestKey {
     pub full: bool,
 }
 
+/// 保留原精确请求键、解码预览和最近访问序号的 CPU 缓存项。
 struct CachedImage {
     key: ImageRequestKey,
     preview: ImagePreview,
@@ -37,6 +40,7 @@ struct CachedImage {
 }
 
 #[derive(Default)]
+/// 管理可见/固定图像兴趣、有界 CPU 像素缓存和瞬时重试，不执行授权读取。
 pub struct ImagePreviewInterest {
     visible: Vec<AssetId>,
     pinned: BTreeSet<AssetId>,
@@ -140,9 +144,8 @@ impl ImagePreviewInterest {
         self.retries.retain(|asset, _| current(*asset).is_some());
     }
 
-    /// The Host has proved a complete unrelated-author revision bridge and
-    /// rechecked the Catalog. Only previously authorized, unchanged pixels move
-    /// to that scope; this method grants no new source-read authority.
+    /// Host 已证明完整的无关作者修订桥并复核 Catalog。
+    /// 只有先前已授权且未变化的像素可移到新作用域；本方法不授予新来源读取权。
     pub fn advance_verified_scope(
         &mut self,
         from: ImageScope,

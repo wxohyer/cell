@@ -1,7 +1,7 @@
-//! Bounded mathematical boxes rendered through the existing text atlas.
+//! 通过现有文字图集绘制、具有资源上限的数学排版盒。
 //!
-//! Intermediate coordinates are relative to a mathematical baseline. Only the
-//! final preparation translates the complete advance/ink union to a zero origin.
+//! 中间坐标相对于数学基线；仅在最终准备阶段，
+//! 才将完整前进范围与墨迹的联合边界平移至零原点。
 
 use std::sync::Arc;
 
@@ -21,9 +21,10 @@ const MAX_PATH_POINTS: usize = 8192;
 const MAX_PREPARED_BYTES: usize = 512 * 1024;
 const MAX_DIMENSION: f32 = 65536.0;
 
+/// 描述可由现有 Renderer 绘制的逻辑文字、横线或采样路径。
 #[derive(Clone, Debug)]
 pub(crate) enum FormulaPaint {
-    /// The shared logical result has no UVs; origin places it in formula coordinates.
+    /// 共享逻辑测量结果不含 UV；origin 将它放入公式坐标系。
     Text {
         measured: Arc<MeasuredText>,
         origin: Vec2,
@@ -38,6 +39,7 @@ pub(crate) enum FormulaPaint {
 }
 
 impl FormulaPaint {
+    /// 平移绘制项的公式坐标，文字逻辑测量结果本身保持共享。
     fn translate(&mut self, offset: Vec2) {
         match self {
             Self::Text { origin, .. } => *origin += offset,
@@ -54,18 +56,19 @@ impl FormulaPaint {
     }
 }
 
+/// 保存归一化后的公式尺寸、基线及有界绘制项，不持有像素图集。
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedFormula {
     pub(crate) size: Vec2,
-    /// Baseline measured downward from the normalized top edge.
+    /// 自归一化顶边向下测量的基线位置。
     pub(crate) baseline: f32,
     pub(crate) items: Vec<FormulaPaint>,
 }
 
 impl PreparedFormula {
-    /// A transient source failure may have produced a valid fallback formula.
-    /// Keep its current metrics, but remeasure on the next request so a source
-    /// that recovers under the same catalog stamp can regain its original face.
+    /// 临时来源失败可能得到有效的后备公式；保留当前度量，
+    /// 但下一次请求仍需重新测量，使同一目录标记下恢复的来源
+    /// 能够重新使用原始字体 face。
     pub(crate) fn is_reusable(&self) -> bool {
         self.items.iter().all(|item| match item {
             FormulaPaint::Text { measured, .. } => measured.is_reusable(),
@@ -74,6 +77,7 @@ impl PreparedFormula {
     }
 }
 
+/// 决定根表达式、分式和嵌套上下标的字号等级与紧凑间距。
 #[derive(Clone, Copy)]
 enum Level {
     Display,
@@ -83,6 +87,7 @@ enum Level {
 }
 
 impl Level {
+    /// 将公开根数学样式映射为内部排版等级。
     fn root(style: MathStyle) -> Self {
         match style {
             MathStyle::Display => Self::Display,
@@ -90,6 +95,7 @@ impl Level {
         }
     }
 
+    /// 降低上下标排版等级，最深维持 ScriptScript。
     fn script(self) -> Self {
         match self {
             Self::Display | Self::Text => Self::Script,
@@ -97,6 +103,7 @@ impl Level {
         }
     }
 
+    /// 按父级选择分式子项等级：展示式降为正文，其余进入上下标级。
     fn fraction_child(self) -> Self {
         match self {
             Self::Display => Self::Text,
@@ -104,6 +111,7 @@ impl Level {
         }
     }
 
+    /// 按等级缩放根字号，嵌套字号最低保持 3.5 个逻辑像素。
     fn font_size(self, root: f32) -> f32 {
         let scale = match self {
             Self::Display | Self::Text => 1.0,
@@ -118,14 +126,14 @@ impl Level {
     }
 }
 
-/// Coordinates are relative to baseline y=0; advance may be negative for `\!`.
+/// 坐标相对于 y=0 基线；`\!` 可使前进量为负。
 #[derive(Default)]
 struct FormulaBox {
     advance: f32,
     ascent: f32,
     descent: f32,
     ink: Option<Rect>,
-    /// Raster/AA envelope is kept separate from structural math ink.
+    /// 栅格／抗锯齿包围范围与结构性数学墨迹分开保存。
     paint: Option<Rect>,
     items: Vec<FormulaPaint>,
 }
@@ -142,11 +150,13 @@ impl FormulaBox {
         self.paint = Some(self.paint.map_or(rect, |old| union(old, rect)));
     }
 
+    /// 取结构边界与栅格／抗锯齿包围范围的并集。
     fn paint_bounds(&self) -> Rect {
         self.paint
             .map_or_else(|| self.bounds(), |paint| union(self.bounds(), paint))
     }
 
+    /// 平移并合入子盒的墨迹、绘制包围范围和绘制项。
     fn append_at(&mut self, mut child: Self, offset: Vec2) {
         self.ascent = self.ascent.max(child.ascent - offset.y);
         self.descent = self.descent.max(child.descent + offset.y);
@@ -170,6 +180,7 @@ impl FormulaBox {
         self.ink.map_or(advance, |ink| union(advance, ink))
     }
 
+    /// 拒绝非有限、负升降部或超过有限几何上限的排版盒。
     fn validate(&self) -> Result<(), FormulaDiagnostic> {
         let bounds = self.paint_bounds();
         if !self.advance.is_finite()
@@ -195,6 +206,7 @@ impl FormulaBox {
     }
 }
 
+/// 累计整棵公式的布局节点、行、字形、绘制项、路径点和保留字节预算。
 #[derive(Default)]
 struct Budget {
     nodes: usize,
@@ -206,6 +218,7 @@ struct Budget {
 }
 
 impl Budget {
+    /// 在加入绘制项前同时扣除项数、路径点数与保留字节预算。
     fn paint(&mut self, points: usize, extra_bytes: usize) -> Result<(), FormulaDiagnostic> {
         let bytes = extra_bytes
             .checked_add(std::mem::size_of::<FormulaPaint>() * 2)
@@ -223,16 +236,18 @@ impl Budget {
     }
 }
 
+/// 借用统一逻辑字体测量服务，将公式树转换为共享预算下的数学排版盒。
 struct LayoutEngine<'a> {
     service: &'a LogicalMeasurementService,
     request: &'a FontRequest,
     font_size: f32,
-    /// Raster edge allowance and path AA feather, both in logical pixels.
+    /// 栅格边缘余量与路径抗锯齿羽化范围，均使用逻辑像素。
     feather: f32,
     budget: Budget,
     limits: FormulaLimits,
 }
 
+/// 校验 8..128 的有限字号和已准备字体上下文，布局完成后将绘制包围范围归一到零原点。
 pub(crate) fn prepare_formula(
     node: &Node,
     service: &LogicalMeasurementService,
@@ -276,6 +291,7 @@ pub(crate) fn prepare_formula(
 }
 
 impl LayoutEngine<'_> {
+    /// 在整树预算与递归深度约束内，将语法节点分派到对应排版规则。
     fn node(
         &mut self,
         node: &Node,
@@ -291,7 +307,7 @@ impl LayoutEngine<'_> {
             Node::Row(children) => self.row(children, level, upright, depth + 1),
             Node::Atom { character, .. } => {
                 let mut encoded = [0; 4];
-                // Variables use math italic; numbers and operators must use the main face.
+                // 变量使用数学斜体；数字与运算符必须使用正文字体。
                 let character = if *character == '-' { '−' } else { *character };
                 self.text(
                     character.encode_utf8(&mut encoded),
@@ -351,6 +367,7 @@ impl LayoutEngine<'_> {
         level.font_size(self.font_size)
     }
 
+    /// 通过共享逻辑服务塑形与测量，显式拒绝缺字并为字形展开和保留几何计入预算。
     fn text(
         &mut self,
         text: &str,
@@ -365,9 +382,9 @@ impl LayoutEngine<'_> {
             return Err(budget_error());
         }
         self.budget.glyphs += glyphs;
-        // Semantic atoms keep their own face/style selection and do not shape
-        // across mathematical boundaries. Explicit text nodes remain text runs,
-        // preserving the common shaper's standard kerning, ligatures and marks.
+        // 语义原子保留自身字体与样式选择，不跨数学边界进行塑形；
+        // 显式文本节点仍作为文本 run，
+        // 保留共享塑形器的标准字偶距、连字与附加标记。
         let mut request = self.request.clone();
         if request.families.is_none() {
             request.families = Some(FontFamilyList::new([FontFamily::named(MATH_FAMILY)]));
@@ -400,9 +417,9 @@ impl LayoutEngine<'_> {
                     "Formula font preparation failed",
                 )
             })?;
-        // Coverage alone cannot prove that a shaped cluster exists. Preserve
-        // the formula's explicit missing-glyph diagnostic instead of accepting
-        // the text service's ordinary-UI replacement glyph.
+        // 字符覆盖不能单独证明塑形簇存在；保留公式明确的缺字诊断，
+        // 不能直接接受文字服务为普通 UI 提供的
+        // 替代字形。
         if !measured.missing_clusters.is_empty()
             || measured.glyphs.iter().any(|glyph| glyph.missing)
         {
@@ -411,15 +428,15 @@ impl LayoutEngine<'_> {
                 "The configured fonts cannot shape a formula character",
             ));
         }
-        // Count a 1:n shaping expansion as well as source characters. A long
-        // text node and many separate atoms share the same whole-tree budget.
+        // 同时计入 1:n 塑形展开和源码字符；长文本节点与多个独立原子
+        // 共享同一整树预算。
         let extra_glyphs = measured.glyphs.len().saturating_sub(glyphs);
         if extra_glyphs > self.limits.max_glyphs.saturating_sub(self.budget.glyphs) {
             return Err(budget_error());
         }
         self.budget.glyphs += extra_glyphs;
-        // An Arc is only the handle: charge the retained glyph/run/geometry
-        // allocations conservatively for every paint item, even when shared.
+        // Arc 只是句柄；即使实际共享，也保守地为每个绘制项计入
+        // 其保留的字形、run 和几何分配。
         self.budget.paint(0, measured.conservative_bytes())?;
         let Some(line) = measured.geometry.lines.first() else {
             return Err(diagnostic(
@@ -453,6 +470,7 @@ impl LayoutEngine<'_> {
         Ok(result)
     }
 
+    /// 按数学原子语义插入间距，沿同一基线排列各子盒。
     fn row(
         &mut self,
         children: &[Node],
@@ -499,6 +517,7 @@ impl LayoutEngine<'_> {
         Ok(result)
     }
 
+    /// 分别布局分子和分母，按可见墨迹留出横线间隙并居中。
     fn fraction(
         &mut self,
         numerator: &Node,
@@ -543,6 +562,7 @@ impl LayoutEngine<'_> {
         Ok(result)
     }
 
+    /// 将上下标附着于基底前进量，考虑斜体外伸并保持上下标墨迹间隙。
     fn scripts(
         &mut self,
         base: &Node,
@@ -561,8 +581,8 @@ impl LayoutEngine<'_> {
             .transpose()?;
         let em = self.em(level);
         let base_ink = result.bounds();
-        // Attach to the glyph's advance, applying only its actual italic overhang.
-        // A font's ascender is a line metric, not the visible top of x/h/parentheses.
+        // 按字形前进量附着，仅补偿实际斜体外伸。
+        // 字体上升部属于行度量，不代表 x、h 或括号的可见顶边。
         let sup_x = result.advance.max(base_ink.max.x);
         let sub_x = result.advance;
         let mut sup_y = superscript
@@ -581,7 +601,7 @@ impl LayoutEngine<'_> {
         }
         let mut right = result.advance;
         if let Some(sup) = superscript {
-            // Remove side bearing from the attachment, without moving any visible ink left.
+            // 从附着位置扣除侧边距，不向左移动可见墨迹。
             let x = sup_x - sup.bounds().min.x;
             right = right.max(x + sup.advance);
             result.append_at(sup, Vec2::new(x, sup_y));
@@ -595,6 +615,7 @@ impl LayoutEngine<'_> {
         Ok(result)
     }
 
+    /// 为根式内容保留可见间距，再生成有预算限制的根号路径与顶线。
     fn sqrt(
         &mut self,
         body: &Node,
@@ -625,6 +646,7 @@ impl LayoutEngine<'_> {
         Ok(result)
     }
 
+    /// 按内容高度生成左右定界符，并将内容排列在其间。
     fn delimited(
         &mut self,
         left: Option<char>,
@@ -662,6 +684,7 @@ impl LayoutEngine<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// 先限制输出点数，再生成适配内容高度的采样定界符轮廓。
     fn delimiter(
         &mut self,
         result: &mut FormulaBox,
@@ -672,7 +695,7 @@ impl LayoutEngine<'_> {
         bottom: f32,
         em: f32,
     ) -> Result<(), FormulaDiagnostic> {
-        // Bound the exact output before constructing the small sampled contour.
+        // 构造小型采样轮廓之前，先约束确切输出规模。
         const CURVE_POINTS: usize = 33;
         let mut points = [Vec2::ZERO; CURVE_POINTS];
         let count = match character {
@@ -740,6 +763,7 @@ impl LayoutEngine<'_> {
         self.path(result, &points[..count], (em * 0.035).max(0.5))
     }
 
+    /// 按两列对齐规则布局各行，并让整个环境相对数学轴居中。
     fn lines(
         &mut self,
         kind: LineKind,
@@ -795,7 +819,7 @@ impl LayoutEngine<'_> {
         if rows.is_empty() {
             return Ok(FormulaBox::default());
         }
-        // The entire environment is centered on the surrounding math axis.
+        // 整个环境相对于周围数学轴居中。
         let offset = Vec2::new(0.0, -y * 0.5 - em * 0.25);
         for item in &mut result.items {
             item.translate(offset);
@@ -811,6 +835,7 @@ impl LayoutEngine<'_> {
         }
     }
 
+    /// 检查绘制预算后向排版盒追加实心线段。
     fn rule(&mut self, result: &mut FormulaBox, rect: Rect) -> Result<(), FormulaDiagnostic> {
         self.budget.paint(0, 0)?;
         result.include_ink(rect);
@@ -821,6 +846,7 @@ impl LayoutEngine<'_> {
         Ok(())
     }
 
+    /// 检查点数和字节预算后追加描边路径，抗锯齿扩边只计入绘制范围。
     fn path(
         &mut self,
         result: &mut FormulaBox,
@@ -840,8 +866,8 @@ impl LayoutEngine<'_> {
                 ));
             }
         }
-        // Reuse the renderer's miter math. AA padding is only a final paint envelope,
-        // never another structural gap when radicals or delimiters are nested.
+        // 复用渲染器的斜接计算；抗锯齿留边只属于最终绘制包围范围，
+        // 嵌套根号或定界符时，不将其再次计入结构间距。
         let ink = cell_graphics::paint::open_polyline_aa_bounds(points, width, 0.0)
             .ok_or_else(|| diagnostic(FormulaDiagnosticCode::Layout, "Invalid formula stroke"))?;
         let paint = cell_graphics::paint::open_polyline_aa_bounds(points, width, self.feather)
@@ -891,8 +917,8 @@ fn atom_spacing(left: AtomClass, right: AtomClass, compact: bool) -> f32 {
 }
 
 fn diagnostic(code: FormulaDiagnosticCode, message: &str) -> FormulaDiagnostic {
-    // The parser owns precise source spans; a preparation failure describes the
-    // complete expression rather than inventing offsets absent from the tree.
+    // 精确源码范围由解析器提供；准备失败描述整个表达式，
+    // 不虚构语法树未保存的偏移。
     FormulaDiagnostic {
         code,
         span: 0..0,

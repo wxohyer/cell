@@ -1,4 +1,4 @@
-//! UI author layout tree projection for the shared hierarchy Widget.
+//! 将 UI 作者布局树只读投影到共用层级控件。
 use cell_icons::IconRef;
 use eui::{TreeNode, TreeNodeIcon};
 #[allow(unused_imports)]
@@ -99,8 +99,8 @@ mod tests {
                     .unwrap()
             })
             .collect::<Vec<_>>();
-        // Exercise the existing defensive projection of an unavailable child.
-        // The link remains in its original position; later children must survive.
+        // 验证子节点缺失时的防御性投影。
+        // 父边仍处于原顺序中；后续有效子节点必须继续显示。
         document.nodes.remove(&children[32]);
         let projected = roots(&document);
         let keys = projected[0]

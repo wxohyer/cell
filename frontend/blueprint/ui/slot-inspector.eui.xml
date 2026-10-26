@@ -1,11 +1,18 @@
 <VBox spacing="8" padding="0">
- <Label id="slot-heading" text="宿主实例参数"/>
- <Select id="slot-entry"/>
- <Label text="值路径"/><Select id="slot-path"/>
- <TextInput id="slot-value"/>
- <Select id="slot-choice"/>
- <HBox spacing="6"><Button id="slot-add" text="追加元素"/><Button id="slot-remove" text="移除末项"/></HBox>
- <HBox spacing="6"><Button id="slot-apply" text="确认参数"/><Button id="slot-reset" text="恢复默认值"/></HBox>
- <Button id="slot-cancel" text="取消参数修改"/>
- <Label id="slot-status" text="实例参数与共享代码分别保存。"/>
+  <Label id="slot-heading" text="宿主实例参数"/>
+  <Select id="slot-entry"/>
+  <Label text="值路径"/>
+  <Select id="slot-path"/>
+  <TextInput id="slot-value"/>
+  <Select id="slot-choice"/>
+  <HBox spacing="6">
+    <Button id="slot-add" text="追加元素"/>
+    <Button id="slot-remove" text="移除末项"/>
+  </HBox>
+  <HBox spacing="6">
+    <Button id="slot-apply" text="确认参数"/>
+    <Button id="slot-reset" text="恢复默认值"/>
+  </HBox>
+  <Button id="slot-cancel" text="取消参数修改"/>
+  <Label id="slot-status" text="实例参数与共享代码分别保存。"/>
 </VBox>

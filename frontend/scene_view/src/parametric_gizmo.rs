@@ -1,5 +1,5 @@
-//! Disposable parameter handles. The frozen solver returns candidates; it owns no author state.
-//! The input adapter resolves a hit and a local position before sending an editor intent.
+//! 可丢弃的参数手柄；冻结求解器只返回候选，不持有作者状态。
+//! 输入适配器先解析命中与局部位置，再发送编辑器意图。
 use cell_3d::{
     document::SceneComponentKind,
     parametric::{BezierShape, CurvePointId, HandleSide, NurbsShape},
@@ -58,16 +58,17 @@ impl ParameterHandle {
 }
 
 #[derive(Clone, Copy, Debug)]
+/// 作者组件的一个稳定参数手柄，记录局部位置、轴/比例和可选点权重。
 pub struct LocalHandle {
     pub handle: ParameterHandle,
     pub position: V3,
-    /// NURBS weight belongs to the point; it is included in feedback, never an anonymous index.
+    /// NURBS 权重属于持久控制点，参与反馈，不使用无名索引标识。
     pub weight: Option<f64>,
     axis: Option<usize>,
     factor: f64,
 }
 
-/// Bounded handles from the actual author component. Circle templates expose only their radius.
+/// 从真实作者组件生成有界手柄；圆模板只提供半径。
 pub fn local_handles(kind: &SceneComponentKind) -> Vec<LocalHandle> {
     use Dimension::*;
     let mut result = Vec::new();
@@ -103,7 +104,7 @@ pub fn local_handles(kind: &SceneComponentKind) -> Vec<LocalHandle> {
         SceneComponentKind::ConeMesh(v) => {
             dimension(BottomRadius, [v.bottom_radius, -v.height * 0.5, 0.], 0, 1.);
             dimension(TopRadius, [v.top_radius, v.height * 0.5, 0.], 0, 1.);
-            // Keep the height handle separate from a zero-radius apex handle.
+            // 高度手柄与零半径顶点手柄保持分离。
             dimension(
                 Height,
                 [-v.bottom_radius.max(v.top_radius), v.height * 0.5, 0.],
@@ -179,7 +180,7 @@ fn visible_handles(kind: &SceneComponentKind, controls: bool) -> Vec<LocalHandle
         .collect()
 }
 
-/// A device-independent edit, carrying a stable target and a position in local metres.
+/// 设备无关编辑，携带稳定目标和以局部米为单位的位置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParameterIntent {
     Begin(ParameterHandle),
@@ -188,7 +189,7 @@ pub enum ParameterIntent {
     Cancel,
 }
 
-/// Candidate-only editor use case. The caller retains the Project/author revision lease.
+/// 只生成候选的编辑用例；Project/作者修订租约由调用方持有。
 #[derive(Default)]
 pub struct ParameterDraft {
     original: Option<SceneComponentKind>,
@@ -237,7 +238,7 @@ impl ParameterDraft {
     }
 }
 
-/// Pure candidate solver. It preserves component identity, surface and point identities.
+/// 纯候选求解器，保留组件、表面和控制点身份。
 pub fn candidate_at(
     original: &SceneComponentKind,
     handle: ParameterHandle,
@@ -379,6 +380,7 @@ fn set_dimension(
 }
 
 #[derive(Clone)]
+/// 冻结组件、相机和仿射基底的参数手柄几何，用于一致绘制、命中与局部求解。
 pub struct ParameterGeometry {
     original: SceneComponentKind,
     world: Affine3d,
@@ -423,7 +425,7 @@ impl ParameterGeometry {
     pub fn supports_curve_controls(&self) -> bool {
         supports_curve_controls(&self.original)
     }
-    /// Pure view configuration. It neither changes the component nor allocates point identities.
+    /// 纯视图配置，不修改组件或分配控制点身份。
     pub fn with_curve_controls(mut self, enabled: bool) -> Self {
         self.curve_controls = enabled && self.supports_curve_controls();
         self.handles = visible_handles(&self.original, self.curve_controls);
@@ -481,7 +483,7 @@ impl ParameterGeometry {
         drag.start = drag.solve(position)?;
         Ok(drag)
     }
-    /// Draw only edit helpers. Runtime Line/Tube output is generated in the domain pipeline.
+    /// 仅绘制编辑辅助图形；运行 Line/Tube 由领域管线生成。
     pub fn mesh(
         &self,
         candidate: Option<&SceneComponentKind>,
@@ -544,7 +546,7 @@ impl ParameterGeometry {
             let radius = if matches!(h.handle, ParameterHandle::BezierTangent(..)) {
                 4.
             } else {
-                // Bounded visual weight indication; the actual weight is never changed by selection.
+                // 有界的可视权重提示；选择本身不改变实际权重。
                 5.5 + h.weight.map_or(0., |w| w.log2().clamp(-1.5, 1.5) as f32)
             };
             marker(
@@ -563,7 +565,7 @@ impl ParameterGeometry {
         }
     }
     fn relative(&self, local: V3) -> V3 {
-        // Rebase translation before adding small local lengths; large world origins stay precise.
+        // 先重定位平移再加局部小长度，保持巨大世界原点附近的精度。
         add(
             sub(self.world.columns()[3], self.camera.origin),
             self.world.transform_vector(local),
@@ -575,7 +577,7 @@ impl ParameterGeometry {
             let forward = normalize(self.camera.forward)?;
             let cosine = dot(axis, forward);
             if 1. - cosine * cosine < 0.005 {
-                // An unsolvable dimension cannot hide the TRS centre or claim navigation.
+                // 不可求解的尺寸不能遮蔽 TRS 中心或抢占导航。
                 return None;
             }
         }
@@ -586,7 +588,7 @@ impl ParameterGeometry {
                 .find(|h| h.handle == ParameterHandle::BezierAnchor(id))?;
             let anchor_pixel = self.project(anchor.position)?.0;
             if (pixel - anchor_pixel).length_squared() < 9. {
-                // A zero tangent stays selectable without inventing a world-space tangent direction.
+                // 零切线仍可选中，不凭空生成世界空间切线方向。
                 pixel =
                     anchor_pixel + Vec2::new(if side == HandleSide::Left { -16. } else { 16. }, 0.);
             }
@@ -632,13 +634,14 @@ impl ParameterGeometry {
     }
 }
 
+/// 一次参数手柄拖动的冻结几何、目标和起点，仅求局部候选位置。
 pub struct ParameterDrag {
     geometry: ParameterGeometry,
     target: LocalHandle,
     start: V3,
 }
 impl ParameterDrag {
-    /// Input-only pixel solver. Editor use cases consume the resulting local metre position.
+    /// 仅用于输入的像素求解器；编辑用例消费求得的局部米制位置。
     pub fn local_position(&self, pixel: Vec2) -> Result<V3, String> {
         let difference = sub(self.solve(pixel)?, self.start);
         let local_delta = self.geometry.inverse_linear.transform_vector(difference);

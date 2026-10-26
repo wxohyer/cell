@@ -1,7 +1,7 @@
-//! Presentation contracts shared by editor frontends and the Cell shell.
+//! 各编辑器前端与 Cell 外壳共用的展示合同。
 //!
-//! This crate does not own author state, ProjectSession, rendering devices, or
-//! a universal domain controller. Domain frontends contribute their own views.
+//! 本包不拥有作者状态、ProjectSession 或渲染设备，也不提供万能领域控制器。
+//! 各领域前端贡献自己的视图，外壳通过本包的注册与模板合同装配。
 
 pub mod color_editor;
 pub mod field_rows;
@@ -17,8 +17,8 @@ use eui::{
     WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
 
-/// Parsed XML/CSS shared by instances of one frontend template. Its version is
-/// a template/schema version, independent of project and author revisions.
+/// 同一前端模板各实例共用的已解析 XML/CSS。
+/// 此处版本仅表示模板结构版本，独立于项目和作者修订，不持有运行状态。
 pub struct ParsedTemplate {
     module: &'static str,
     name: &'static str,
@@ -57,9 +57,8 @@ impl ParsedTemplate {
     }
 }
 
-/// Keeps command and binding metadata with a dynamically mounted editor view.
-/// The shell installs the root into its one UiScene; this value never owns a
-/// second runtime or ProjectSession.
+/// 保存动态挂载视图的命令、绑定元数据及展示值。
+/// 根控件由外壳安装到共用 UiScene；本类型不另建运行器或 ProjectSession。
 pub struct TemplateInstance {
     output: BuildOutput,
     values: BTreeMap<String, UiValue>,
@@ -78,8 +77,7 @@ impl TemplateInstance {
         })
     }
 
-    /// The shell includes this output in a single theme transaction together
-    /// with the root document and all other mounted frontend templates.
+    /// 外壳将此构建结果与根文档及其他已挂载模板纳入同一次主题事务。
     pub fn output_mut(&mut self) -> &mut BuildOutput {
         &mut self.output
     }
@@ -133,6 +131,7 @@ pub enum EditorKind {
     Asset,
 }
 
+/// 编辑器的静态标识和展示文案，不承载文档实例或作者状态。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EditorDescriptor {
     pub kind: EditorKind,
@@ -140,22 +139,23 @@ pub struct EditorDescriptor {
     pub summary: &'static str,
 }
 
+/// 前端贡献的属性面板模板与样式，由 Workbench 负责装配和挂载。
 #[derive(Clone, Copy)]
 pub struct EditorInspectorContribution {
     pub xml: &'static str,
     pub css: &'static str,
 }
 
-/// Domain-owned content inside the Workbench's shared sidebar pages. The
-/// Workbench owns docking; each frontend owns the hierarchy/library structure.
+/// 前端贡献到 Workbench 共用侧栏页的领域内容。
+/// 停靠布局归 Workbench；层级与组件库的界面结构归各前端。
 #[derive(Clone, Copy)]
 pub struct EditorSidebarContribution {
     pub hierarchy: &'static str,
     pub library: Option<&'static str>,
 }
 
-/// A compile-time frontend contribution. Matching reads Catalog metadata only;
-/// opening an asset still requires the Shell's authorized ProjectSession.
+/// 编译期注册的前端贡献；资源匹配只读取 Catalog 元数据。
+/// 打开资产仍须经外壳已授权的 ProjectSession，注册本身不授予作品访问权限。
 #[derive(Clone, Copy)]
 pub struct EditorModuleRegistration {
     pub descriptor: EditorDescriptor,

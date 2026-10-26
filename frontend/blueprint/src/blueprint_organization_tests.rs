@@ -162,8 +162,7 @@ fn actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision() {
         .organization_menu
         .clone()
         .expect("real secondary menu");
-    // Menus also contain local previews. Pick the actual semantic edit, not
-    // whichever item happened to occupy ordinal zero before those were added.
+    // 菜单也包含本地预览项；选择实际语义编辑，不能假设它仍处于新增预览项之前的第零位。
     let (index, (item, _)) = lease
         .items
         .iter()

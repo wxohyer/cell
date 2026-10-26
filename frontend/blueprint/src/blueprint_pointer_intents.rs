@@ -1,11 +1,10 @@
-//! View-local pointer intentions. Neither marquee nor a waiting drag owns author data.
-//!
-//! A busy press is retained instead of silently losing its Begin event. Before it
-//! becomes a Draft/Command, the delivered target must match and any revision advance
-//! must be explained by an exact local Applied receipt, never an arbitrary refresh.
+//! 视图局部指针意图；框选和等待中的拖动都不拥有作者数据。
+//! Busy 时保留按下意图，避免丢失 Begin。转为 Draft/Command 前须匹配已交付目标；
+//! 修订推进只能由精确本地 Applied 回执证明，不能以任意刷新替代。
 use super::*;
 use editor_input::{PointerIntent, PointerPhase, SelectionIntent};
 
+/// Busy 期间仍保留的节点按下/拖动意图；来源连续性校验后才转为作者草稿或命令。
 #[derive(Clone)]
 pub(super) struct DeferredNodeDrag {
     pub expected: BlueprintNode,
@@ -67,6 +66,7 @@ impl DeferredNodeDrag {
     }
 }
 
+/// 视图局部框选草稿，冻结起始选择、相机和选择策略，不修改作者图。
 pub(super) struct Marquee {
     source: BlueprintEditContext,
     down: Vec2,
@@ -174,7 +174,7 @@ impl View {
             return;
         }
         let mut expected = node.clone();
-        // Include already released local intentions, without changing the author graph.
+        // 包含已释放的本地意图，但不改变作者图。
         expected.position = self.node_position(node);
         let others = state
             .document
@@ -207,8 +207,7 @@ impl View {
         }
         if include_released && !self.queued_drags.is_empty() {
             let mut s = self.state.borrow_mut();
-            // Promotion into the UI dispatch queue is not acceptance by ProjectSession.
-            // Cancel only our matching unaccepted action; an accepted write still finishes.
+            // 进入 UI 分派队列不等于 ProjectSession 已接受；只取消匹配的未接受动作，已接受写入仍须完成。
             if s.pending_move.as_ref().is_some_and(|pending| {
                 !pending.accepted
                     && self.queued_drags.iter().any(|d| {
@@ -319,8 +318,7 @@ impl View {
         }) {
             self.cancel_pointer_intents(false);
         }
-        // Keep a released intention until the dispatcher acknowledges it. A read task
-        // may start between promotion and process_frame and clear unaccepted UI edits.
+        // 释放后的意图保留到分派器确认；升级到队列与 process_frame 之间启动的读取任务可能清除未接受编辑。
         let acknowledgement = self.queued_drags.front().and_then(|d| {
             let context = d.dispatched?;
             self.state
@@ -392,8 +390,7 @@ impl View {
         let Some(context) = context.filter(|_| delivered) else {
             return;
         };
-        // Follow only exact local receipts, one predecessor at a time. Keep the original
-        // source for diagnosis. These are still pointer intentions, not revision-rebased writes.
+        // 逐条跟随精确本地前驱回执并保留原来源供诊断；这些仍是指针意图，不是重新设置版本基线的写入。
         let mut unexplained = false;
         for d in self
             .deferred_drag
@@ -429,8 +426,7 @@ impl View {
             }
             front.dispatched = None;
         }
-        // Earlier released drags own the next slot. Nothing writes until the previous
-        // Applied author has been installed. Target comparison includes all node fields.
+        // 较早释放的拖动优先取得下一个处理位置；前次 Applied 作者状态安装前不得写入，目标比较包含所有节点字段。
         let Some(waiting) = self.queued_drags.front().or(self.deferred_drag.as_ref()) else {
             return;
         };

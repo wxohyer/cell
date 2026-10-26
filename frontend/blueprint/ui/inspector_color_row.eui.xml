@@ -1,21 +1,40 @@
-<SizeBox height="34" padding="0"><OverlayPanel>
-  <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
-    <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 6px)"/>
-    <SizeBox padding="0" slot-x="point(0, 92px)" slot-y="point(0, 0px)" slot-width="26px" slot-height="26px"><ColorPicker id="blueprint-row-color" show-text="false"/></SizeBox>
-    <TextInput id="blueprint-row-text" class="bp-inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 124px, 12px)" slot-y="point(0, 0px)" slot-height="26px"/>
-  </AnchorPanel>
-  <Modal id="blueprint-color-modal" visible="false"><Frame class="color-editor-frame" padding="14"><VBox spacing="8" padding="0">
-    <Label id="blueprint-color-title" text="选择颜色" class="color-editor-title"/>
-    <ColorPicker id="blueprint-color-palette" show-text="false"/>
-    <HBox spacing="8" padding="0"><Label text="RGBA" class="color-editor-label"/><TextInput id="blueprint-color-source" class="color-editor-input" submit-on-blur="false" slot-grow="1"/></HBox>
-    <HBox spacing="6" padding="0">
-      <Label text="R" class="color-editor-label"/><TextInput id="blueprint-color-r" class="color-editor-channel" submit-on-blur="false"/>
-      <Label text="G" class="color-editor-label"/><TextInput id="blueprint-color-g" class="color-editor-channel" submit-on-blur="false"/>
-      <Label text="B" class="color-editor-label"/><TextInput id="blueprint-color-b" class="color-editor-channel" submit-on-blur="false"/>
-      <Label text="A" class="color-editor-label"/><TextInput id="blueprint-color-a" class="color-editor-channel" submit-on-blur="false"/>
-    </HBox>
-    <Label text="RGBA 0–1 · Alpha 0 为全透明 · 确认后保存" class="color-editor-note"/>
-    <Label id="blueprint-color-error" text="" class="color-editor-error"/>
-    <HBox spacing="8" padding="0"><Button id="blueprint-color-none" text="全透明" class="color-editor-button"/><Button id="blueprint-color-cancel" text="取消" class="color-editor-button"/><Button id="blueprint-color-confirm" text="确认" type="primary" class="color-editor-button"/></HBox>
-  </VBox></Frame></Modal>
-</OverlayPanel></SizeBox>
+<SizeBox height="34" padding="0">
+  <OverlayPanel>
+    <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
+      <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 6px)"/>
+      <SizeBox padding="0" slot-x="point(0, 92px)" slot-y="point(0, 0px)" slot-width="26px" slot-height="26px">
+        <ColorPicker id="blueprint-row-color" show-text="false"/>
+      </SizeBox>
+      <TextInput id="blueprint-row-text" class="bp-inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 124px, 12px)" slot-y="point(0, 0px)" slot-height="26px"/>
+    </AnchorPanel>
+    <Modal id="blueprint-color-modal" visible="false">
+      <Frame class="color-editor-frame" padding="14">
+        <VBox spacing="8" padding="0">
+          <Label id="blueprint-color-title" text="选择颜色" class="color-editor-title"/>
+          <ColorPicker id="blueprint-color-palette" show-text="false"/>
+          <HBox spacing="8" padding="0">
+            <Label text="RGBA" class="color-editor-label"/>
+            <TextInput id="blueprint-color-source" class="color-editor-input" submit-on-blur="false" slot-grow="1"/>
+          </HBox>
+          <HBox spacing="6" padding="0">
+            <Label text="R" class="color-editor-label"/>
+            <TextInput id="blueprint-color-r" class="color-editor-channel" submit-on-blur="false"/>
+            <Label text="G" class="color-editor-label"/>
+            <TextInput id="blueprint-color-g" class="color-editor-channel" submit-on-blur="false"/>
+            <Label text="B" class="color-editor-label"/>
+            <TextInput id="blueprint-color-b" class="color-editor-channel" submit-on-blur="false"/>
+            <Label text="A" class="color-editor-label"/>
+            <TextInput id="blueprint-color-a" class="color-editor-channel" submit-on-blur="false"/>
+          </HBox>
+          <Label text="RGBA 0–1 · Alpha 0 为全透明 · 确认后保存" class="color-editor-note"/>
+          <Label id="blueprint-color-error" text="" class="color-editor-error"/>
+          <HBox spacing="8" padding="0">
+            <Button id="blueprint-color-none" text="全透明" class="color-editor-button"/>
+            <Button id="blueprint-color-cancel" text="取消" class="color-editor-button"/>
+            <Button id="blueprint-color-confirm" text="确认" type="primary" class="color-editor-button"/>
+          </HBox>
+        </VBox>
+      </Frame>
+    </Modal>
+  </OverlayPanel>
+</SizeBox>

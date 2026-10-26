@@ -90,7 +90,7 @@ fn manual_ir_keys_are_preserved_and_fallbacks_skip_all_declared_keys() {
         assert!(first.source_widget(SourceElementKey::new(key)).is_some());
         assert!(second.source_widget(SourceElementKey::new(key)).is_some());
     }
-    // Build-local fallback assignment must not mutate the caller's author IR.
+    // 构建时补齐后备 key 不得修改调用方的作者 IR。
     assert!(document.root.source_key.is_none());
     assert!(document.root.children[1].source_key.is_none());
 }

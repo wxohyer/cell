@@ -1,4 +1,4 @@
-//! Unpublished, per-viewport transform gesture. ProjectSession remains the only author.
+//! 每视口尚未发布的变换手势；作者权威仍归 ProjectSession。
 use crate::parametric_gizmo::{
     ParameterDraft, ParameterDrag, ParameterGeometry, ParameterHandle, ParameterIntent,
 };
@@ -14,6 +14,7 @@ use scene_editor::SceneResourceSnapshot;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 一次 Scene 交互的完整项目、资产、项目修订、作者修订与实体身份。
 pub struct Lease {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
@@ -32,6 +33,7 @@ impl Lease {
         }
     }
 }
+/// 当前已呈现的交互基线，冻结来源、手柄几何、相机、视口及可选参数手柄。
 struct Presented {
     lease: Lease,
     snapshot: Arc<SceneResourceSnapshot>,
@@ -41,24 +43,27 @@ struct Presented {
     camera: StaticCamera,
     parameter: Option<(SceneComponentId, ParameterGeometry)>,
 }
+/// 只读控制点观察的独立租约与几何，不赋予可写 Gizmo Owner 资格。
 struct ReadonlyCurveView {
     lease: Lease,
     snapshot: Arc<SceneResourceSnapshot>,
     component: SceneComponentId,
     geometry: Option<ParameterGeometry>,
 }
+/// 一次变换拖动的纯求解器、手柄与临时候选，不持久化作者变换。
 struct Drag {
     solver: TransformDrag,
     handle: Handle,
     value: Option<SceneTransform>,
 }
 #[derive(Default)]
+/// 单视口 Gizmo/参数交互状态机，保留草稿、提交展示和输入抑制，正式写入归 Host。
 pub struct SceneInteraction {
     pub owner: Option<Lease>,
     tool: Tool,
     unavailable: Option<String>,
     presented: Option<Presented>,
-    /// Observation lease only; this must never populate `owner` or an author Draft.
+    /// 仅为观察租约，不能设置 owner 或创建作者草稿。
     readonly_curve_view: Option<ReadonlyCurveView>,
     drag: Option<Drag>,
     parameter_drag: Option<ParameterDrag>,
@@ -68,11 +73,11 @@ pub struct SceneInteraction {
     curve_control_mode: Option<SceneComponentId>,
     parameter_submitted: Option<(Lease, SceneComponentId, SceneComponentKind)>,
     parameter_commit_pending: bool,
-    /// Released input awaiting its authoritative snapshot, never an author document.
+    /// 已释放输入正在等待权威快照，不是作者文档。
     submitted: Option<(Lease, SceneTransform)>,
     busy: bool,
     hover: Option<Handle>,
-    /// Retained through release so legacy Activate/Drag for this press cannot reach camera.
+    /// 保留至释放，阻止本次按下的旧 Activate/Drag 再传给相机。
     suppressed: bool,
     suppress_activation: bool,
     pressed: bool,
@@ -113,14 +118,14 @@ impl SceneInteraction {
     pub fn configure_frame(&mut self, owner: Option<Lease>, busy: bool) {
         self.configure(owner);
         self.busy = busy;
-        // Scene busy includes the follow-up snapshot query. Rejected/no-op work
-        // can finish without changing its revision and must not leave a ghost.
+        // Scene busy 包括后续快照查询；拒绝或无改动可在修订不变时结束，
+        // 不能留下幽灵覆盖。
         if !busy && self.has_submission() {
             self.cancel();
         }
     }
-    /// Read-authorized observation target, separate from the write-authorized Gizmo owner.
-    /// Call after configure_frame; passing None retires its point selection and view mode.
+    /// 只读授权的观察目标，独立于可写 Gizmo Owner；
+    /// 在 configure_frame 后调用，传 None 会退役控制点选择与视图模式。
     pub fn configure_readonly_curve_view(
         &mut self,
         snapshot: Option<&SceneResourceSnapshot>,
@@ -157,7 +162,7 @@ impl SceneInteraction {
         {
             return;
         }
-        // A changed readonly source invalidates only the disposable view lease.
+        // 只读来源变化只使可丢弃的视图租约失效。
         self.cancel_active();
         self.curve_control_mode = None;
         self.selected_control_point = None;
@@ -169,7 +174,7 @@ impl SceneInteraction {
                 geometry: None,
             });
     }
-    /// Inspector and Gizmo share the same disposable, unconfirmed visual overlay.
+    /// 属性面板与 Gizmo 共用未确认、可丢弃的视觉覆盖。
     pub fn submit_inspector_transform(&mut self, lease: Lease, value: SceneTransform) {
         self.configure(Some(lease));
         self.cancel_active();
@@ -199,7 +204,7 @@ impl SceneInteraction {
             .or_else(|| self.submitted.map(|(_, value)| value))
     }
 
-    /// Complete candidate component for the same temporary projection used by the Inspector.
+    /// 完整候选组件，与属性面板使用同一临时投影。
     pub fn visual_component_edit(&self) -> Option<(SceneComponentId, SceneComponentKind)> {
         self.owner?;
         self.presented
@@ -214,7 +219,7 @@ impl SceneInteraction {
             })
     }
 
-    /// Delivered once after semantic Confirm. The caller submits one versioned Project Command.
+    /// 语义 Confirm 后仅交付一次；调用方提交一次带版本的 Project Command。
     pub fn take_parameter_commit(
         &mut self,
     ) -> Option<(Lease, SceneComponentId, SceneComponentKind)> {
@@ -245,7 +250,7 @@ impl SceneInteraction {
         self.curve_control_mode
     }
 
-    /// View mode only: no component mutation, author revision, dirty state or transaction.
+    /// 仅切视图模式，不改组件、作者修订、dirty 或事务。
     pub fn set_curve_control_mode(&mut self, component: SceneComponentId, enabled: bool) {
         let target = self
             .presented
@@ -285,8 +290,8 @@ impl SceneInteraction {
         }
     }
 
-    /// Explicit Escape intent. Pointer Cancel also represents hover exit, so it cannot exit mode.
-    /// Returns true when this view consumed Escape.
+    /// 明确的 Escape 意图；指针 Cancel 也可表示悬停离开，不能据此退出模式。
+    /// 返回本视图是否消费了 Escape。
     pub fn escape_curve_controls(&mut self) -> bool {
         if self.has_active_gesture() {
             self.cancel_active();
@@ -300,7 +305,7 @@ impl SceneInteraction {
         false
     }
 
-    /// View selection only. An Inspector selection never creates an author transaction.
+    /// 仅为视图选择；属性面板选择不创建作者事务。
     pub fn select_curve_control_point(
         &mut self,
         component: SceneComponentId,
@@ -342,8 +347,8 @@ impl SceneInteraction {
                 })
             })
     }
-    /// Retire an unconfirmed viewport gesture when its author surface is hidden.
-    /// Released input still awaiting Project completion remains consumable.
+    /// 作者表面隐藏时退役未确认视口手势；
+    /// 已经释放、仍等待 Project 完成的输入继续可消费。
     pub fn cancel_unconfirmed_draft(&mut self) {
         self.cancel_active();
         self.presented = None;
@@ -358,8 +363,8 @@ impl SceneInteraction {
         self.cancel_active();
     }
     fn cancel_active(&mut self) {
-        // Only an already claimed Gizmo press stays suppressed. Camera changes during an
-        // ordinary blank-canvas drag must not claim that press on the next rendered frame.
+        // 只有已被 Gizmo 接管的按下保持抑制；普通画布空白拖动期间相机变化，
+        // 不能在下一呈现帧抢占该次按下。
         self.drag = None;
         self.parameter_drag = None;
         self.parameter_draft = ParameterDraft::default();
@@ -406,7 +411,7 @@ impl SceneInteraction {
             return Ok(());
         }
         if !self.has_active_gesture() {
-            // A selected entity behind the camera simply has no visible handles.
+            // 选中实体位于相机后方时不显示手柄。
             self.presented = match Geometry::new(snapshot, lease.entity, camera, bounds.size()) {
                 Ok(geometry) => {
                     let parameter = snapshot
@@ -642,8 +647,8 @@ impl SceneInteraction {
                     if let Some((component, geometry)) = &p.parameter
                         && let Some(handle) = geometry.hit(position)
                     {
-                        // This narrow Input adapter resolves physical mapping and hit geometry.
-                        // The editor Draft receives only stable handles/local metre positions.
+                        // 窄 Input 适配器解释物理映射与命中几何；
+                        // 编辑器草稿只接收稳定手柄和局部米制位置。
                         self.suppressed = true;
                         let solver = geometry.begin(handle, position)?;
                         let original = &p.snapshot.scene.components[component].kind;
@@ -704,8 +709,8 @@ impl SceneInteraction {
                     .as_ref()
                     .zip(self.drag.as_ref())
                     .and_then(|(p, d)| d.value.map(|v| (p.lease, v)));
-                // End the input lease, but keep its last rendered matrices until
-                // the host installs the new snapshot in the same presentation pass.
+                // 结束输入租约，但保留最后呈现矩阵，
+                // 直到 Host 在同一展示流程中安装新快照。
                 self.submitted = result;
                 self.cancel_active();
                 self.pressed = false;
@@ -739,7 +744,7 @@ impl SceneInteraction {
                     self.suppressed = true;
                 }
             }
-            Update { .. } => {} // Observation has no Drag, candidate or mutation intent.
+            Update { .. } => {} // 只读观察没有拖动、候选值或修改意图。
             End { .. } => {
                 self.suppress_activation = self.suppressed;
                 self.pressed = false;
@@ -1017,7 +1022,7 @@ mod tests {
         assert_eq!(interaction.curve_control_mode(), Some(component));
         assert!(interaction.visual_component_edit().is_none());
         assert!(interaction.take_parameter_commit().is_none());
-        // A pointer hover exit is not Escape, and must permit moving to the Inspector.
+        // 指针悬停离开不等于 Escape，必须允许移向属性面板。
         interaction.gesture(A::Cancel).unwrap();
         assert_eq!(interaction.curve_control_mode(), Some(component));
         assert!(interaction.escape_curve_controls());
@@ -1073,7 +1078,7 @@ mod tests {
         let mut interaction = SceneInteraction::default();
         interaction.configure_frame(None, false);
         interaction.configure_readonly_curve_view(Some(&snapshot), Some(entity));
-        // Enabling uses the frozen readonly component identity, before any writable presentation.
+        // 启用操作使用冻结的只读组件身份，发生于任何可写展示之前。
         interaction.set_curve_control_mode(component, true);
         assert_eq!(interaction.curve_control_mode(), Some(component));
         interaction

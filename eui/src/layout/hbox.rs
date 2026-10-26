@@ -18,21 +18,24 @@ pub struct HBox {
 }
 
 impl HBox {
+    /// 创建空水平流式容器，子节点与父侧 Slot 由共享线性内核拥有。
     pub fn new() -> Self {
         Self {
             inner: LinearPanel::new(Orientation::Horizontal),
         }
     }
 
+    /// 包装 typed 控件并交给统一子节点添加入口。
     pub fn push<W: Widget + 'static>(&mut self, widget: W) -> WidgetId {
         self.inner.push(widget)
     }
 
+    /// 接管动态控件并使线性布局失效。
     pub fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         self.inner.add_child(widget)
     }
 
-    /// Adds a child with validated parent-owned flow policy.
+    /// 添加子节点，并校验由父容器拥有的流式布局策略。
     pub fn add_child_with_slot(
         &mut self,
         widget: WidgetRef,
@@ -41,6 +44,7 @@ impl HBox {
         self.inner.add_child_with_slot(widget, slot)
     }
 
+    /// 先校验父侧 Slot，再替换指定项策略；失败保留已有布局。
     pub fn set_slot(&mut self, id: WidgetId, slot: LinearSlot) -> Result<bool, LayoutError> {
         self.inner.set_slot(id, slot)
     }
@@ -49,6 +53,7 @@ impl HBox {
         self.inner.slot(id)
     }
 
+    /// 设置主轴剩余空间的分配位置并使布局失效。
     pub fn set_distribution(&mut self, distribution: LinearDistribution) {
         self.inner.set_distribution(distribution);
     }
@@ -57,6 +62,7 @@ impl HBox {
         self.inner.distribution()
     }
 
+    /// 按共享线性求解器先验证完整计划，再统一排列子节点。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         self.inner.arrange_checked(rect)
     }
@@ -69,18 +75,22 @@ impl HBox {
         self.inner.children()
     }
 
+    /// 取得子集合可变借用并使结构/布局失效；高频纯值修改应走 Scene 保留结构入口。
     pub fn children_mut(&mut self) -> &mut [WidgetRef] {
         self.inner.children_mut()
     }
 
+    /// 移出指定控件及其 Slot，成功时使布局失效。
     pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         self.inner.remove_child(id)
     }
 
+    /// 移出最后一个控件及对应 Slot，成功时请求重新布局。
     pub fn pop(&mut self) -> Option<WidgetRef> {
         self.inner.pop()
     }
 
+    /// 移除全部子控件与父侧策略，变化时请求重新布局。
     pub fn clear(&mut self) {
         self.inner.clear();
     }
@@ -89,11 +99,12 @@ impl HBox {
         self.inner.padding()
     }
 
+    /// 归一化兼容留白，变化时使布局失效。
     pub fn set_padding(&mut self, padding: Vec2) {
         self.inner.set_padding(padding);
     }
 
-    /// Explicit four-sided padding activates the Slot layout path.
+    /// 显式四边留白启用 Slot 布局路径。
     pub fn set_padding_insets(&mut self, padding: crate::Insets) -> Result<(), crate::LayoutError> {
         self.inner.set_padding_insets(padding)
     }
@@ -106,6 +117,7 @@ impl HBox {
         self.inner.spacing()
     }
 
+    /// 验证有限非负主轴间距后设置，非法值保留此前间距。
     pub fn set_gap(&mut self, gap: f32) -> Result<(), crate::LayoutError> {
         if !gap.is_finite() || gap < 0.0 {
             return Err(crate::LayoutError::new(
@@ -117,6 +129,7 @@ impl HBox {
         Ok(())
     }
 
+    /// 兼容入口归一化主轴间距，变化时请求重新布局。
     pub fn set_spacing(&mut self, spacing: f32) {
         self.inner.set_spacing(spacing);
     }

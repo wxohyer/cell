@@ -1,4 +1,4 @@
-//! Click/drag arbitration uses the same input and single-command contract.
+//! 点击与拖动仲裁遵守同一输入和单次命令合同。
 use super::*;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;
@@ -110,7 +110,7 @@ fn value_drag_is_not_remembered_as_a_double_click() {
             input.pointer_moved(start + Vec2::new(40., 20.));
             frame(&mut runtime, &mut input);
         } else {
-            // End can carry a displacement even without intermediate Move events.
+            // 即使没有中间 Move 事件，End 也可以携带位移。
             runtime.scene_mut().update(
                 SIZE,
                 eui::UiInput {

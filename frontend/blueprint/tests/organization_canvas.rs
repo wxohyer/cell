@@ -1,4 +1,4 @@
-//! Public retained-widget integration gate, independent of unrelated lib-test migrations.
+//! 公开保留式 Widget 集成门禁，独立于无关库测试迁移。
 use blueprint_editor::organization::{
     Alignment, OrganizationAxis, OrganizationOperation, apply_organization, new_presentation_id,
 };
@@ -27,6 +27,7 @@ mod formal_context {
     };
     use cell_semantics::SemanticActionRequest;
 
+    /// 组织画布集成测试的项目会话与资产身份夹具，不是生产项目模型。
     struct Project {
         source: cell_project::ProjectSessionHandle,
         asset: db::AssetId,

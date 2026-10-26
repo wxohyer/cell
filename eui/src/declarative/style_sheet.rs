@@ -6,7 +6,7 @@ use crate::style::Theme;
 
 use super::{DeclarativeError, UiElement};
 
-/// Origin of one effective declarative field after CSS cascading.
+/// CSS 级联后字段的作者来源，用于区分继承、字面值和主题令牌。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum StyleSource {
     #[default]
@@ -16,6 +16,7 @@ pub enum StyleSource {
 }
 
 impl StyleSource {
+    /// 识别 token(...) 来源，其他输入作为去除首尾空白的字面值；此时不验证令牌名称。
     pub fn parse(value: &str) -> Self {
         let value = value.trim();
         match value
@@ -27,6 +28,7 @@ impl StyleSource {
         }
     }
 
+    /// 按主题解析来源；继承返回 None，未知令牌报错，字面值原样返回。
     pub fn resolve(&self, theme: &Theme) -> Result<Option<String>, DeclarativeError> {
         match self {
             Self::Inherited => Ok(None),
@@ -38,6 +40,7 @@ impl StyleSource {
     }
 }
 
+/// 级联后的样式值及各字段作者来源，供构建和主题重绑定复用。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedStyle {
     properties: BTreeMap<String, String>,
@@ -45,22 +48,27 @@ pub struct ResolvedStyle {
 }
 
 impl ResolvedStyle {
+    /// 借用已经解析的样式字面值；缺失时返回 None，不在读取时重新解析令牌。
     pub fn get(&self, name: &str) -> Option<&str> {
         self.properties.get(name).map(String::as_str)
     }
 
+    /// 读取当前主题下解析后的字段值集合。
     pub fn properties(&self) -> &BTreeMap<String, String> {
         &self.properties
     }
 
+    /// 读取字段作者来源；未声明字段返回 Inherited。
     pub fn source(&self, name: &str) -> StyleSource {
         self.sources.get(name).cloned().unwrap_or_default()
     }
 
+    /// 读取保留的字段来源集合，用于后续主题重算而非保存派生值。
     pub fn sources(&self) -> &BTreeMap<String, StyleSource> {
         &self.sources
     }
 
+    /// 按指定主题解析全部字段来源，完整成功后返回值与来源；未知令牌不生成部分样式。
     pub fn from_sources(
         sources: BTreeMap<String, StyleSource>,
         theme: &Theme,
@@ -77,8 +85,7 @@ impl ResolvedStyle {
         })
     }
 
-    /// XML style attributes have the same precedence over CSS as factory
-    /// property lookups. Resolving preserves their expression for later themes.
+    /// XML 样式属性按控件属性的相同规则覆盖 CSS，并保留表达式供后续主题重算。
     pub(crate) fn override_attribute(
         &mut self,
         name: &str,
@@ -93,7 +100,7 @@ impl ResolvedStyle {
         Ok(())
     }
 
-    /// Display text is literal author data: preserve whitespace and token-like text.
+    /// 显示文本属于作者字面数据，保留空白及形似 token 的内容。
     pub(crate) fn override_literal_attribute(&mut self, name: &str, value: &str) {
         self.properties.insert(name.to_owned(), value.to_owned());
         self.sources
@@ -101,6 +108,7 @@ impl ResolvedStyle {
     }
 }
 
+/// 支持类型、id 与 class 的已解析选择器，计算匹配与特异度。
 #[derive(Clone, Debug)]
 struct Selector {
     tag: Option<String>,
@@ -109,6 +117,7 @@ struct Selector {
 }
 
 impl Selector {
+    /// 解析当前支持的类型、id 与 class 组合，拒绝未支持的选择器语法。
     fn parse(source: &str) -> Result<Self, DeclarativeError> {
         let source = source.trim();
         if source.is_empty() {
@@ -159,6 +168,7 @@ impl Selector {
         Ok(Self { tag, id, classes })
     }
 
+    /// 返回 id、class、类型的特异度元组，供同一规则集稳定级联。
     fn specificity(&self) -> (usize, usize, usize) {
         (
             usize::from(self.id.is_some()),
@@ -167,6 +177,7 @@ impl Selector {
         )
     }
 
+    /// 匹配当前元素的类型、id 和全部 class；不遍历祖先或后代节点。
     fn matches(&self, element: &UiElement) -> bool {
         if let Some(tag) = &self.tag
             && !tag.eq_ignore_ascii_case(&element.tag)
@@ -185,6 +196,7 @@ impl Selector {
     }
 }
 
+/// 单条 CSS 规则及源顺序，决定同特异度字段的覆盖次序。
 #[derive(Clone, Debug)]
 struct StyleRule {
     selector: Selector,
@@ -200,6 +212,7 @@ pub struct StyleSheet {
 }
 
 impl StyleSheet {
+    /// 解析轻量 CSS 规则、选择器与声明；任一语法错误不返回部分样式表，不执行控件工厂。
     pub fn parse(source: &str) -> Result<Self, DeclarativeError> {
         let source = strip_comments(source)?;
         let mut rules = Vec::new();
@@ -230,14 +243,18 @@ impl StyleSheet {
         Ok(Self { rules })
     }
 
+    /// 读取 UTF-8 CSS 文件后走统一解析流程；读取与语法错误直接返回。
     pub fn load(path: impl AsRef<Path>) -> Result<Self, DeclarativeError> {
         Self::parse(&fs::read_to_string(path)?)
     }
 
+    /// 使用默认主题执行同一规则级联；需要首帧自定义主题时调用 resolve_with_theme。
     pub fn resolve(&self, element: &UiElement) -> Result<ResolvedStyle, DeclarativeError> {
         self.resolve_with_theme(element, &Theme::default())
     }
 
+    /// 按特异度和出现顺序级联规则，再叠加行内 style 并解析主题令牌。
+    /// 仅返回候选样式，不修改源元素或运行控件。
     pub fn resolve_with_theme(
         &self,
         element: &UiElement,
@@ -267,6 +284,7 @@ impl StyleSheet {
     }
 }
 
+/// 将已支持的语义颜色、尺寸或排版令牌解析为字面值；未知令牌明确报错。
 fn resolve_theme_token(value: &str, theme: &Theme) -> Result<String, DeclarativeError> {
     let value = value.trim();
     let Some(name) = value
@@ -340,6 +358,7 @@ fn strip_comments(source: &str) -> Result<String, DeclarativeError> {
     Ok(result)
 }
 
+/// 解析分号分隔的字段声明，同名字段以后者覆盖；非法声明返回语法错误。
 fn parse_declarations(source: &str) -> Result<BTreeMap<String, String>, DeclarativeError> {
     let mut declarations = BTreeMap::new();
     for declaration in source.split(';') {

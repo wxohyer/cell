@@ -73,7 +73,7 @@ fn tga_uses_extension_hint_without_magic_signature() {
 fn jpeg_exif_orientation_is_applied_to_preview_geometry() {
     let source = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(2, 3, Rgb([180, 80, 30])));
     let bytes = encode(source, ImageFormat::Jpeg);
-    // EXIF little-endian TIFF IFD with orientation=6 (rotate 90 degrees clockwise).
+    // EXIF 小端 TIFF IFD，orientation=6，表示顺时针旋转 90 度。
     let exif = [
         b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0,
         0, 6, 0, 0, 0, 0, 0, 0, 0,
@@ -163,7 +163,7 @@ fn malformed_headers_and_pixel_budgets_fail_before_large_allocation() {
         assert!(checked_rgba_len(width, height).is_err());
     }
     assert!(preview_from_rgba(Arc::from([0u8; 3]), 1, 1, "RGBA", "RGBA8").is_err());
-    // Tiny TGA header declares 65535²; decoder must reject before allocating pixels.
+    // 极小 TGA 头部声明 65535² 尺寸；解码器须在分配像素前拒绝。
     let mut tga = [0; 18];
     tga[2] = 2;
     tga[12..16].fill(255);

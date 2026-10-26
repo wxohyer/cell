@@ -1,5 +1,5 @@
-//! Reusable value/range slider. Pointer leases, keyboard edits and overlays use
-//! the shared EUI routing boundary; visual transitions never interpolate values.
+//! 可复用的单值／区间滑块。指针租约、键盘编辑和浮层共用 EUI 路由边界；
+//! 视觉过渡不对实际数值插值。
 use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
@@ -18,12 +18,14 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use std::cell::Cell;
 use uuid::Uuid;
 
+/// 滑块轨道方向，确定布局和输入映射的主轴。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SliderOrientation {
     #[default]
     Horizontal,
     Vertical,
 }
+/// 滑块数值提示的显示策略，不改变数值或编辑生命周期。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SliderTooltipVisibility {
     #[default]
@@ -31,12 +33,14 @@ pub enum SliderTooltipVisibility {
     Always,
     Hidden,
 }
+/// 具名刻度值；可作为独立于步长网格的精确选择候选。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderMark {
     pub value: f32,
     pub label: String,
 }
 impl SliderMark {
+    /// 保存刻度值与标签；范围筛选、去重和预算在 Slider::set_marks 中执行。
     pub fn new(value: f32, label: impl Into<String>) -> Self {
         Self {
             value,
@@ -45,6 +49,7 @@ impl SliderMark {
     }
 }
 
+/// 拥有单值／区间值、范围约束及指针／键盘编辑基线的滑块；确认与取消通过统一动作流交付宿主。
 #[derive(Clone, Debug)]
 pub struct Slider {
     id: WidgetId,
@@ -86,9 +91,11 @@ pub struct Slider {
     layout_dirty: bool,
 }
 impl Slider {
+    /// 创建默认主题管理的单值滑块；非有限边界回退后排序，初值为归一范围下限。
     pub fn new(min: f32, max: f32) -> Self {
         Self::themed(min, max, SliderStyle::from_theme(&Theme::default()), true)
     }
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(min: f32, max: f32, style: SliderStyle) -> Self {
         Self::themed(min, max, style, false)
     }
@@ -139,9 +146,11 @@ impl Slider {
     pub fn value(&self) -> f32 {
         self.value
     }
+    /// 区间模式下返回当前有序端点，单值模式返回 None。
     pub fn range_values(&self) -> Option<[f32; 2]> {
         self.range.then_some([self.value, self.upper])
     }
+    /// 按当前范围、步长和刻度规则归一化值；非有限输入保留当前值，不修改状态。
     pub fn normalize_value(&self, value: f32) -> f32 {
         if value.is_finite() {
             self.quantize(value)
@@ -149,8 +158,8 @@ impl Slider {
             self.value
         }
     }
-    /// Host echoes may replay earlier values from the same ordered frame. They do
-    /// not retire the pointer lease; owners explicitly call cancel_edit on retirement.
+    /// 宿主回显可能重放同一有序帧中的较早值，不会退役指针租约；
+    /// 所有者退役编辑时须显式调用 `cancel_edit`。
     pub fn set_value(&mut self, value: f32) {
         let mut value = self.normalize_value(value);
         if self.range {
@@ -161,6 +170,7 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 静默切换单值／区间模式，变化时退役编辑并将上端重置为最大值，仅请求 Paint。
     pub fn set_range(&mut self, range: bool) {
         if self.range != range {
             self.cancel_edit();
@@ -171,6 +181,7 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 静默启用区间并对有限端点量化和排序；含非有限值时整体忽略，进入区间模式时退役编辑。
     pub fn set_range_values(&mut self, values: [f32; 2]) {
         if !values.iter().all(|v| v.is_finite()) {
             return;
@@ -190,6 +201,7 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 静默设置正有限步长，其他值等同 None；变化退役编辑、重新量化两端并请求 Paint。
     pub fn set_step(&mut self, step: Option<f32>) {
         let step = step.filter(|s| s.is_finite() && *s > 0.);
         if self.step != step {
@@ -200,6 +212,7 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 切换轨道方向并退役编辑；主题管理样式交换期望宽高，变化请求 Layout。
     pub fn set_orientation(&mut self, value: SliderOrientation) {
         if self.orientation != value {
             self.cancel_edit();
@@ -212,9 +225,11 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 返回当前排列方向。
     pub fn orientation(&self) -> SliderOrientation {
         self.orientation
     }
+    /// 切换数值与轨道方向的映射；变化退役编辑并请求 Paint。
     pub fn set_reverse(&mut self, value: bool) {
         if self.reverse != value {
             self.cancel_edit();
@@ -222,21 +237,25 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 切换已选区间填充，变化只请求 Paint。
     pub fn set_included(&mut self, value: bool) {
         if self.included != value {
             self.included = value;
             self.dirty = true;
         }
     }
+    /// 配置区间整段拖动能力，不启动或提交编辑。
     pub fn set_draggable_track(&mut self, value: bool) {
         self.draggable_track = value;
     }
+    /// 切换离散点绘制，变化只请求 Paint。
     pub fn set_dots(&mut self, value: bool) {
         if self.dots != value {
             self.dots = value;
             self.dirty = true;
         }
     }
+    /// 丢弃非有限或越界刻度，排序去重并限为 128 项，每标签最多 256 字符；变化退役编辑、量化值并请求 Layout。
     pub fn set_marks(&mut self, mut marks: Vec<SliderMark>) {
         marks.retain(|m| m.value.is_finite() && m.value >= self.min && m.value <= self.max);
         marks.sort_by(|a, b| a.value.total_cmp(&b.value));
@@ -261,6 +280,7 @@ impl Slider {
         self.dirty = true;
         self.layout_dirty = true;
     }
+    /// 切换仅允许刻度值的模式；变化退役编辑、重新量化两端并请求 Paint。
     pub fn set_marks_only(&mut self, value: bool) {
         if self.marks_only != value {
             self.cancel_edit();
@@ -270,19 +290,23 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 设置数值提示策略；变化只请求 Paint，不改变当前编辑。
     pub fn set_tooltip_visibility(&mut self, value: SliderTooltipVisibility) {
         if self.tooltip_visibility != value {
             self.tooltip_visibility = value;
             self.dirty = true;
         }
     }
+    /// 保存最多 256 字符的提示格式并请求 Paint，不改变数值。
     pub fn set_tooltip_format(&mut self, value: impl Into<String>) {
         self.tooltip_format = value.into().chars().take(256).collect();
         self.dirty = true;
     }
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
+    /// 静默切换门禁；变化退役编辑并清除悬停和焦点视觉，不发出确认或取消 Action。
     pub fn set_enabled(&mut self, value: bool) {
         if self.enabled != value {
             self.cancel_edit();
@@ -294,15 +318,18 @@ impl Slider {
             self.dirty = true;
         }
     }
+    /// 静默退役指针／键盘编辑标志并请求 Paint；不回滚当前值，也不发出 EditCancelled。
     pub fn cancel_edit(&mut self) {
         self.dragging = false;
         self.dragging_track = false;
         self.keyboard_key = None;
         self.dirty = true;
     }
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &SliderStyle {
         &self.style
     }
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SliderStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -356,13 +383,13 @@ impl Slider {
             return value;
         }
         if let Some(step) = self.step {
-            // Compute against the minimum in f64, then return the existing f32 API.
+            // 以 f64 相对最小值计算，再转换回现有 f32 接口。
             let min = canonical(self.min);
             let step = canonical(step);
             let candidate = min + ((canonical(value) - min) / step).round() * step;
             let mut snapped = (candidate as f32).clamp(self.min, self.max);
             let distance = |v: f32| (canonical(v) - canonical(value)).abs();
-            // Marks are valid choices even when they do not lie on the step grid.
+            // 刻度标记即使不在步长网格上也是有效候选值。
             for mark in &self.marks {
                 if distance(mark.value) < distance(snapped) {
                     snapped = mark.value;
@@ -685,8 +712,8 @@ impl Slider {
             }
             if self.dragging {
                 let axis = self.axis(pointer.position);
-                // A handle Down keeps its accepted value exactly; only movement
-                // along the rail remaps it. Perpendicular motion cannot introduce jitter.
+                // 滑块手柄 Down 时精确保留已接受值，只有沿轨道移动才重新映射；
+                // 垂直于轨道的移动不能引入抖动。
                 if (response.drag_started && (handle.is_none() || self.dragging_track))
                     || (!response.drag_started && axis != self.last_axis)
                 {
@@ -748,6 +775,7 @@ impl Slider {
         }
         output
     }
+    /// 取消用户编辑并按编辑基线恢复值，返回生命周期 Action；与静默退役 cancel_edit 区分。
     fn cancel(&mut self) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         if self.dragging || self.keyboard_key.is_some() {
@@ -840,7 +868,7 @@ impl Slider {
         if value != 0. && (value.abs() < 1e-6 || value.abs() >= 1e9) {
             return format!("{value:e}");
         }
-        // An off-grid mark is an exact selectable value, not a rounded step label.
+        // 网格外刻度是可精确选择的值，不是经过步长舍入的标签。
         if self.marks_only || self.marks.iter().any(|mark| mark.value == value) {
             return raw;
         }
@@ -871,7 +899,7 @@ impl Slider {
                 text.pop();
             }
         }
-        // A small but finite value must never masquerade as zero in its tooltip.
+        // 提示不能把很小的有限值显示成零。
         if value != 0. && text.parse::<f64>().ok() == Some(0.) {
             return raw;
         }
@@ -1399,8 +1427,8 @@ impl Widget for Slider {
                 self.style.handle_color
             };
             if matches!(self.style.handle_shape, SliderHandleShape::Circle { .. }) {
-                // The configured 10/12px shape is the white core. Like AntD's
-                // outer box-shadow, its 2/2.5px ring never shrinks that core.
+                // 配置的 10/12px 尺寸表示白色内核；与 AntD 的外侧 box-shadow 一致，
+                // 2/2.5px 外环不会缩小内核。
                 if let Some(border) = border {
                     let outer = Rect::from_min_max(
                         rect.min - Vec2::splat(border_width),
@@ -1547,6 +1575,7 @@ impl Widget for Slider {
     }
 }
 
+/// 滑块轨道、填充、手柄、刻度和提示的外观配置，不持有交互值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderStyle {
     pub preferred_size: Vec2,
@@ -1587,6 +1616,7 @@ pub struct SliderStyle {
     pub dot_size: f32,
 }
 impl SliderStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let p = theme.palette;
         let light = theme.mode == crate::style::ThemeMode::Light;
@@ -1635,6 +1665,7 @@ impl SliderStyle {
             dot_size: 8.,
         }
     }
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.preferred_size == other.preferred_size
             && self.padding == other.padding
@@ -1646,6 +1677,7 @@ impl Default for SliderStyle {
         Self::from_theme(&Theme::default())
     }
 }
+/// 一次内部滑块更新的标量结果与拖动边沿，由路由适配层转换为 Action。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SliderResponse {
     pub changed: bool,
@@ -1724,6 +1756,7 @@ impl SliderHandleShape {
 }
 
 impl Slider {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: SliderStyle) {
         if self.style == style {
             return;
@@ -1732,6 +1765,7 @@ impl Slider {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: SliderStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1740,6 +1774,7 @@ impl Slider {
 }
 
 impl Slider {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

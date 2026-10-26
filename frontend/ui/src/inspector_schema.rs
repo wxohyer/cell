@@ -1,5 +1,5 @@
-//! Typed, read-only UI Inspector projection from the one author document.
-//! Widget IDs, focus and edit leases belong to the mounted frontend view.
+//! 从唯一作者文档生成类型化、只读的 UI 属性字段投影。
+//! 控件身份、焦点和编辑租约由已挂载的前端视图管理。
 use std::collections::BTreeSet;
 #[allow(unused_imports)]
 use ui_editor::layout_document::EuiSlotExt;
@@ -11,6 +11,7 @@ use ui_editor::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// 字段所需的展示编辑器种类，不包含命令执行或作者存储规则。
 pub enum UiInspectorEditorKind {
     Text,
     Formula,
@@ -30,6 +31,7 @@ pub enum UiInspectorEditorKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// 属性值的作者来源；混合来源用于多选展示，不将求值结果写回正文。
 pub enum UiInspectorValueSource {
     Default,
     CssLiteral,
@@ -40,6 +42,7 @@ pub enum UiInspectorValueSource {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// 属性来源、重置资格和枚举选项；重置表示删除控件覆盖，而非写入当前默认值。
 pub struct UiInspectorAttribute {
     pub source: UiInspectorValueSource,
     pub resettable: bool,
@@ -48,6 +51,7 @@ pub struct UiInspectorAttribute {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// 单个属性行的只读展示描述；字段键由前端映射到现有领域编辑入口。
 pub struct UiInspectorFieldSpec {
     pub choices: Vec<(String, String)>,
     pub key: String,
@@ -75,6 +79,7 @@ fn field(
     }
 }
 
+/// 使用正式作者注册表投影选择项字段；不创建 Widget，也不修改文档。
 pub fn project_inspector_fields(
     document: &LayoutDocument,
     selected: Option<UiNodeId>,
@@ -326,7 +331,7 @@ pub fn project_inspector_fields_with_registry(
     rows
 }
 
-/// Identify anchors independently of offsets, size and pivot, which are separate fields.
+/// 仅识别锚点；偏移、尺寸和轴心由各自独立字段表达。
 fn same_anchor_pattern(left: StoredSlot, right: StoredSlot) -> bool {
     if anchor_preset_name(left) != anchor_preset_name(right) {
         return false;
@@ -386,6 +391,7 @@ fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<Sto
         .map(|child| child.slot)
 }
 
+/// 可开放属性的静态展示白名单，描述适用标签、选项与默认提示；真实校验仍使用控件注册表。
 struct AttributeDefinition {
     key: &'static str,
     label: &'static str,

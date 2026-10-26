@@ -1,9 +1,10 @@
-//! A retained choice Draft; only explicit confirmation enters the author queue.
+//! 保留式选择草稿；只有明确确认才进入作者队列。
 use super::*;
 use crate::blueprint_surface::{BlueprintInspectorChoice, BlueprintInspectorSnapshot};
 use blueprint_editor::inspector_schema::FieldSpec;
 use cell_semantics::SemanticValue;
 
+/// 业务错误模式选择的本地草稿，冻结选项、原上下文与提交反馈。
 pub(super) struct ErrorModeDraft {
     pub(super) key: FieldRowKey<Target>,
     context: BlueprintEditContext,
@@ -37,7 +38,7 @@ impl BlueprintInspectorRows {
             return false;
         };
         self.library_value_errors.remove(&draft.key);
-        // A dispatched action stays with BlueprintViews and its original receipt.
+        // 已分派动作及其原回执继续由 BlueprintViews 持有。
         if !draft.dispatching && self.submitted.as_ref() == Some(&draft.key) {
             self.submitted = None;
         }
@@ -297,8 +298,7 @@ impl BlueprintInspectorRows {
         } else {
             return true;
         }
-        // Submission changes pending admission immediately. Never classify the
-        // pre-action snapshot as a terminal rejection of the action just queued.
+        // 提交会立即改变待处理接入状态；不能将动作前快照误判为刚排队动作的终态拒绝。
         let latest = views.inspector_snapshot();
         let latest_spec = latest.as_ref().and_then(|snapshot| {
             snapshot

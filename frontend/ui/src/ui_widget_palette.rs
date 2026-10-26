@@ -1,4 +1,4 @@
-//! UI component library composed from retained TextInput, ScrollView, and Collapse.
+//! 由保留式 TextInput、ScrollView 和 Collapse 组合而成的 UI 组件库面板。
 use super::*;
 use editor_ui_shared::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
@@ -12,6 +12,7 @@ fn muted() -> Color32 {
     Color32::from_rgb(143, 153, 171)
 }
 
+/// 组件库面板：组合搜索、滚动和分类卡片，复用文档状态中的控件创建资格。
 pub(super) struct UiWidgetPalette {
     id: WidgetId,
     bounds: Rect,
@@ -126,7 +127,7 @@ impl UiWidgetPalette {
         true
     }
 }
-// Product groups are populated from the approved design; registry supplies creation eligibility.
+// 产品分组遵循已批准的设计；能否创建控件由注册表决定。
 fn groups(tags: &[String]) -> Vec<(&'static str, Vec<String>)> {
     let layout = [
         "Canvas",
@@ -250,7 +251,7 @@ impl Widget for UiWidgetPalette {
         Some(self.bounds)
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, _: &UiEvent) {
-        // A prior diagnostic snapshot is not an acknowledgement of later input.
+        // 先前的诊断快照不能充当后续输入的确认。
         if ctx.phase() == UiEventPhase::Bubble {
             self.rendered.set(false);
         }
@@ -268,8 +269,8 @@ impl Widget for UiWidgetPalette {
         self.dirty
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        // Content/filter and width changes are reported by ScrollView/Collapse.
-        // This wrapper's own dirty bit only changes its fixed chrome paint.
+        // 内容、过滤条件与宽度变化由 ScrollView/Collapse 报告；
+        // 此包装控件自身的 dirty 标记仅影响固定外壳的绘制。
         if self.dirty {
             eui::WidgetInvalidation::Paint
         } else {
@@ -314,6 +315,7 @@ impl Widget for UiWidgetPalette {
         r.pop_clip();
     }
 }
+/// 同分类卡片的响应式排列容器，只在实际绘制后确认本轮脏状态。
 struct PaletteRows {
     id: WidgetId,
     bounds: Rect,
@@ -398,12 +400,14 @@ impl Widget for PaletteRows {
     }
 }
 #[derive(Clone, Copy, PartialEq)]
+/// 卡片按下时冻结的作者目标与代际，用于阻止切换目标后继续执行旧创建动作。
 struct Lease {
     root: UiNodeId,
     parent: UiNodeId,
     revision: u64,
     epoch: u64,
 }
+/// 单个控件创建卡片，持有标签、按压租约和绘制代际；不直接修改作品文档。
 struct PaletteRow {
     id: WidgetId,
     bounds: Rect,
@@ -576,8 +580,8 @@ impl Widget for PaletteRow {
         self.dirty || self.painted != self.state.borrow().epoch
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        // Eligibility/author epochs affect appearance and input leases, not
-        // card measurement. Bounds and labels have fixed layout ownership.
+        // 创建资格和作者状态代际仅影响外观与输入租约，不影响卡片测量；
+        // 卡片边界与标签的布局归属保持固定。
         if self.is_dirty() {
             eui::WidgetInvalidation::Paint
         } else {
@@ -729,7 +733,7 @@ mod tests {
         assert!(palette.scroll.invalidation().needs_layout());
         let mut font = eui::FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
-        palette.render(&mut renderer); // diagnostic snapshot, no live cleanup yet
+        palette.render(&mut renderer); // 仅生成诊断快照，尚未清理实际控件状态。
         palette.layout(Vec2::ZERO, Vec2::new(210., 500.));
         palette.mark_clean();
         assert!(
@@ -815,7 +819,8 @@ mod tests {
         assert_eq!(flattened, expected);
 
         let mut palette = UiWidgetPalette::new(views.state.clone());
-        for (width, columns) in [(260., 2), (210., 1)] {
+        // 竖向轨道预留后以真实内容宽度决定列数，不能用容器外宽推断双列。
+        for (width, columns) in [(280., 2), (260., 1), (210., 1)] {
             palette.layout(Vec2::ZERO, Vec2::new(width, 500.));
             let collapse = palette
                 .scroll
@@ -830,6 +835,13 @@ mod tests {
                 .as_any()
                 .downcast_ref::<PaletteRows>()
                 .unwrap();
+            let viewport = palette.scroll.viewport_rect();
+            assert!(rows.bounds.max.x <= viewport.max.x);
+            assert!(
+                rows.rows
+                    .iter()
+                    .all(|row| row.bounds.max.x <= viewport.max.x)
+            );
             assert_eq!(rows.rows[0].bounds.size(), Vec2::new(116., 40.));
             assert_eq!(
                 rows.preferred_size().y,
@@ -889,7 +901,7 @@ mod tests {
         let mut row = PaletteRow::new("Button".into(), views.state.clone());
         let lease = row.lease().unwrap();
         let id = row.semantics_children()[0].id;
-        // A real nested preview frame uses this same collection path.
+        // 真实的嵌套预览帧也使用同一条收集路径。
         let mut frame = eui::UiFrame::default();
         frame.mesh_changed = true;
         views.state.borrow_mut().collect_platform(frame);

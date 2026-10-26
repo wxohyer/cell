@@ -31,6 +31,7 @@ pub struct ListItem {
 }
 
 impl ListItem {
+    /// 创建带新稳定 ID 的可用列表项，初始没有应用 key 与辅助说明。
     pub fn new(label: impl Into<String>) -> Self {
         let id = Uuid::new_v4();
         Self {
@@ -42,16 +43,19 @@ impl ListItem {
         }
     }
 
+    /// 为列表项附加应用稳定 key，不改变其内部 ID。
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
         self.key = key.into();
         self
     }
 
+    /// 为列表项附加第二行说明。
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
         self.secondary = Some(secondary.into());
         self
     }
 
+    /// 设置列表项是否可交互。
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -95,10 +99,12 @@ impl Default for ListView {
 }
 
 impl ListView {
+    /// 创建采用默认主题的空列表，初始没有选中项。
     pub fn new() -> Self {
         Self::themed(ListViewStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式视觉样式创建空列表，不自动跟随主题。
     pub fn with_style(style: ListViewStyle) -> Self {
         Self::themed(style, false)
     }
@@ -124,6 +130,7 @@ impl ListView {
         }
     }
 
+    /// 按输入顺序创建默认主题列表并追加全部条目。
     pub fn from_items(items: impl IntoIterator<Item = ListItem>) -> Self {
         let mut view = Self::new();
         for item in items {
@@ -132,6 +139,7 @@ impl ListView {
         view
     }
 
+    /// 追加条目并返回稳定 ID，随后请求布局与绘制。
     pub fn add_item(&mut self, item: ListItem) -> ListItemId {
         let id = item.id;
         self.items.push(item);
@@ -145,6 +153,7 @@ impl ListView {
         id
     }
 
+    /// 清空列表、条目几何、选择与悬停状态，并请求布局。
     pub fn clear_items(&mut self) {
         self.items.clear();
         self.item_bounds.clear();
@@ -156,10 +165,12 @@ impl ListView {
         self.dirty = true;
     }
 
+    /// 返回当前保留条目，顺序与布局一致。
     pub fn items(&self) -> &[ListItem] {
         &self.items
     }
 
+    /// 可变访问条目并预先请求布局与绘制。
     pub fn items_mut(&mut self) -> &mut [ListItem] {
         self.layout_dirty = true;
         self.dirty = true;
@@ -170,6 +181,7 @@ impl ListView {
         self.selected.map(|index| self.items[index].id)
     }
 
+    /// 按稳定 ID 静默设置选择；未知 ID 或 None 清空选择，变化仅请求绘制。
     pub fn set_selected(&mut self, id: Option<ListItemId>) {
         let new_index = id.and_then(|target| self.items.iter().position(|item| item.id == target));
         if self.selected != new_index {
@@ -182,10 +194,12 @@ impl ListView {
         self.hovered.map(|index| self.items[index].id)
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ListViewStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ListViewStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -206,6 +220,7 @@ impl ListView {
         }
     }
 
+    /// 按指针输入推进列表高亮、按压和滚动，返回本次条目事件。
     pub fn update_interaction(&mut self, interaction: EventState) -> ListViewEvent {
         let mut event = ListViewEvent::default();
         let mut hovered_changed = false;
@@ -615,6 +630,7 @@ pub struct ListViewStyle {
 }
 
 impl ListViewStyle {
+    /// 从主题解析列表的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -666,6 +682,7 @@ impl ListView {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ListViewStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -674,6 +691,7 @@ impl ListView {
 }
 
 impl ListViewStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.corner_radii == other.corner_radii
@@ -693,6 +711,7 @@ impl ListViewStyle {
 }
 
 impl ListView {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

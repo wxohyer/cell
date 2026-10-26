@@ -88,8 +88,8 @@ pub(super) fn settle_focus(focus: &mut FocusManager, index: &WidgetTreeIndex) ->
     if focus.current().is_none()
         && let Some(scope) = focus.active_scope()
     {
-        // Begin inside the task itself even when an earlier external root has
-        // a lower TabIndex/document order (for example a toolbar Stop button).
+        // 从任务自身内部开始，即使更早的外部根具有更低 TabIndex/文档顺序，
+        // 例如工具栏 Stop 按钮。
         let initial = navigate_focus(index, None, 1, Some(&[scope]))
             .or_else(|| navigate_focus(index, None, 1, focus.active_roots()));
         changed |= focus.set_programmatic_focus(initial);
@@ -98,9 +98,8 @@ pub(super) fn settle_focus(focus: &mut FocusManager, index: &WidgetTreeIndex) ->
 }
 
 impl UiScene {
-    /// Retire editing and deferred clipboard leases before an explicit host
-    /// transition. Call before hiding/removing an ancestor so the old path exists.
-    /// Does not alter logical focus or generate user actions.
+    /// 显式宿主切换前退役编辑和延后剪贴板租约。
+    /// 须在隐藏/移除祖先前调用，使旧路径仍存在；不改逻辑焦点，也不产生用户动作。
     pub fn retire_widget_edit_session(
         &mut self,
         widget: WidgetId,
@@ -124,10 +123,9 @@ impl UiScene {
         true
     }
 
-    /// Queue an accepted programmatic focus transfer without committing the
-    /// previous field. Invalid targets and idle same-target requests have no
-    /// retirement side effects. A newer same-target request cancels a queued
-    /// transfer. Ordinary request_focus retains normal user blur behavior.
+    /// 排队已接受的程序化焦点转移，不提交前一字段。
+    /// 无效目标和空闲同目标请求不退役任何状态；较新同目标请求取消已排队转移。
+    /// 普通 request_focus 仍保留正常用户失焦行为。
     pub fn request_focus_silent(&mut self, widget: WidgetId) -> bool {
         self.rebuild_widget_index();
         if !self
@@ -142,8 +140,8 @@ impl UiScene {
             return false;
         }
         if self.focus.current() == Some(widget) {
-            // A newer same-owner request cancels an earlier queued transfer.
-            // Release its one-shot suppression so the next real user blur submits.
+            // 较新的同拥有者请求取消先前排队的转移；
+            // 释放其一次性抑制，让下一次真实用户失焦可以提交。
             if self.focus.take_request().is_some() {
                 self.retire_widget_edit_session(widget, false);
                 self.request_focus(widget);
@@ -168,10 +166,9 @@ pub(super) fn preserves_activation_focus(index: &WidgetTreeIndex, path: &[Widget
 }
 
 impl UiScene {
-    /// Highest-priority interactive overlay owning the keyboard context. A
-    /// capturing overlay routes the stream to itself; a focus scope routes to
-    /// its normal focused descendant. Hosts may choose semantic input contexts
-    /// using this same read-only query before editor intents are dispatched.
+    /// 拥有键盘上下文的最高优先级交互浮层。捕获型浮层将事件流路由给自身，
+    /// 焦点作用域则路由给其正常聚焦后代。宿主可在编辑器意图分发前
+    /// 使用同一只读查询选择语义输入上下文。
     pub fn interaction_keyboard_owner(&self) -> Option<WidgetId> {
         let scopes = collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
         let scope = scopes.last();
@@ -219,7 +216,7 @@ impl UiScene {
     }
 }
 
-/// Build one shared modal-root policy for focus routing and keyboard arbitration.
+/// 为焦点路由和键盘仲裁构造共享的模态根策略。
 pub(super) fn collect_modal_focus_scopes(
     root: &dyn Widget,
     index: &WidgetTreeIndex,
@@ -241,8 +238,7 @@ pub(super) fn collect_modal_focus_scopes(
             visit_widget_on_path(root, index.active_path(owner)?, |widget| {
                 for extra in widget.overlay_focus_roots() {
                     let allowed = index.active_path(*extra).is_some_and(|path| {
-                        // External roots cannot reopen a different modal's subtree.
-                        // The owner's own subtree remains allowed independently.
+                        // 外部根不能重新开放另一模态的子树；拥有者自身子树始终独立允许。
                         path.contains(&owner)
                             || !owners
                                 .iter()

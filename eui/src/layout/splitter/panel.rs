@@ -1,6 +1,6 @@
 use super::*;
 
-/// Initial size and limits use logical pixels or a fraction of the whole Splitter.
+/// 初始尺寸和限制使用逻辑像素或整个 Splitter 的比例。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SplitterSize {
     Pixels(f32),
@@ -44,6 +44,7 @@ impl SplitterSize {
     }
 }
 
+/// 单面板初始尺寸、上下限、可调整与可折叠策略，进入 Splitter 前统一校验。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitterPanelConfig {
     pub default_size: Option<SplitterSize>,
@@ -86,7 +87,7 @@ impl SplitterPanelConfig {
     }
 }
 
-/// Retained single-content region. Splitter alone owns its arranged extent and collapse.
+/// 保留单个正文的区域。排列尺寸与折叠状态只由 Splitter 拥有。
 pub struct SplitterPanel {
     pub(super) id: WidgetId,
     pub(super) content: WidgetRef,
@@ -96,9 +97,11 @@ pub struct SplitterPanel {
     pub(super) restore_size: f32,
 }
 impl SplitterPanel {
+    /// 以 typed 正文创建保留面板，默认配置交由 Splitter 统一校验。
     pub fn new<W: Widget + 'static>(content: W) -> Self {
         Self::with_widget(Box::new(content))
     }
+    /// 接管动态正文并为面板建立稳定身份，排列尺寸仍由 Splitter 决定。
     pub fn with_widget(content: WidgetRef) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -109,6 +112,7 @@ impl SplitterPanel {
             restore_size: 0.,
         }
     }
+    /// 保存待使用配置；加入 Splitter 或修改正式配置时再统一校验。
     pub fn with_config(mut self, config: SplitterPanelConfig) -> Self {
         self.config = config;
         self

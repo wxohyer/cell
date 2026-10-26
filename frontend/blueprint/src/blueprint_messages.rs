@@ -1,7 +1,8 @@
-//! Canvas-scoped presentation of standard EUI messages in the global overlay layer.
+//! 在全局浮层中展示具有画布作用域的标准 EUI 消息。
 use eui::{Message, Widget, WidgetId};
 use math::{Rect, Vec2};
 
+/// 将指定运行的消息投影到画布关联的全局浮层，切换运行时隔离旧输出。
 pub struct BlueprintMessages {
     pub message: Message,
     pub viewport: Option<Rect>,
@@ -25,7 +26,7 @@ impl BlueprintMessages {
         self.runtime_scope
     }
 
-    /// Presentation lease only. A different run never inherits previous screen output.
+    /// 仅为展示租约；不同运行不能继承之前的屏幕输出。
     pub fn set_runtime_scope(&mut self, scope: Option<blueprint::RunId>) {
         if self.runtime_scope != scope {
             self.message.destroy(None);

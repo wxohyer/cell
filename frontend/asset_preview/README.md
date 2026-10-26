@@ -1,222 +1,85 @@
-# Asset Preview frontend
+# 资源预览与作者表单
 
-Owns Image, Model, Gaussian, Material, Effect, Prefab and RenderRecipe document views, their document
-toolbars, the transient Material parameter Inspector, image decoding, and the derived thumbnail generator/cache protocol. `PreviewProjectPort`
-is a narrow request/read boundary; the Cell Editor host retains its one ProjectSession,
-author commands and GPU submission. Scene editing and Prefab preview reuse `scene_view`;
-CPU content and static GPU representations reuse `editor_resources` and DeviceResources.
-No cached thumbnail is author state or a permission token. Validate with
-`cargo test --locked -p asset_preview`, Cell Editor integration tests and the M4 browser
-acceptance paths in `docs/development/cell-editor-modularization-m4-2026-09-25.md`.
-`thumbnail_interest` owns bounded visible/raw interests, context memoization,
-source kind/version projection and exact key visibility checks. The Host passes
-Catalog-authorized metadata and still verifies each actual read, GPU completion
-and cache write against its one ProjectSession. `thumbnail_policy` owns the
-16 MiB/128-entry hidden-first memory LRU, exact dependency reauthorization,
-bounded transient retry and raster validation. The Host retains the in-flight
-read/GPU/write task runners and supplies only identity-checked completions.
-`thumbnail_jobs` holds disposable read→GPU identities and ready snapshot handoff;
-project reset clears display authority but leaves unconsumed job keys until the
-Host drains their receipts. Session queries, actual GPU work and disk writes
-remain in the Host.
-`thumbnail_coordinator` now composes interest, memory policy and job identities
-as the single read-only presentation state. It also tracks exact derived-cache
-misses for the visible source, so idle generation skips a second disk probe and
-scope changes retire old probe identities. Host authorization and task admission
-are unchanged; a cached image is still never a permission token.
-`thumbnail_write_queue` keeps at most 32 already-authorized GPU results for
-best-effort derived-cache writes, replacing duplicate exact identities and
-preserving a later result while an earlier write is in flight. Cache I/O and
-its failure logs remain in the Host; writes do not block thumbnail reads.
-The coordinator exposes cumulative derived-cache hit/miss and read/write-error
-counts plus a bounded last error; a failed cache lookup remains eligible for
-authorized source generation and is logged by the Host.
-`model_request` owns the disposable Model/Gaussian/Prefab/Effect preview interest,
-exact generation key and bounded Busy retry policy. The Host retains the one
-ProjectSession, task runner, cancellation token and all authorized reads; an old
-project or switched-model completion cannot replace current preview data.
-`material_request` applies the same exact-result rule to the material plus its
-optional preview-model version, while preserving its existing terminal-error
-behavior. Both use `preview_read` for normalized read failures.
-`image_request` owns Image/Texture visible and pinned interest, the bounded CPU
-raster cache, full-preview demotion, and transient retry state. The Host still
-reads the authorized exact resource version and checks late read receipts before
-installing disposable pixels.
-Image pixels survive a complete, verified unrelated-author revision bridge only
-after Catalog and dependency checks; unknown changes retain the full reread path.
-Thumbnail reauthorization includes both visible interests and bounded resident
-entries, so temporarily hidden pixels remain eligible for LRU reuse.
-`PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
-and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
-and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
-Repeated Image/Texture document sync compares the current Host projection before a mutable
-Scene visit. Identical pixel identity, dimensions and metadata, or identical loading/error
-messages, leave the retained mesh clean. A new Host source, metadata change or permission
-retirement still updates the canvas; the comparison grants no resource authority.
-`EffectPreview` reuses only its most recent successful sample of the complete `TimeSample`
-(tick, fraction and request generation). Installing a different authorized source or author
-program, and clearing preview resources, retires that sample. Evaluation remains a pure
-projection with the default Effect instance; failures never become cached successes.
-`registration` contributes asset routing descriptors to the Shell.
-Canonical HDR Texture display uses the shared pure `image_decode` helper with a
-fixed Reinhard/EV policy, Host-declared residency admission and finite half checks.
-The original Texture remains linear half data; only the disposable raster is RGBA8.
-See [HDR display](docs/hdr-texture-display.md) for the exact memory/identity and
-cancellation boundaries. Ordinary file images and RGBA8 retain their existing path.
+`asset_preview` 负责资源文档的预览界面、材质/特效/渲染配方的临时作者表单，以及派生缩略图协调。
+它将 Host 已授权的数据投影为可丢弃视图；作品修改仍经原 ProjectSession，GPU 设备和提交仍归 Host。
 
-## RenderRecipe author form
+## 职责与范围
 
-Recipe controls compare projected text, options, values and enabled state before mutable
-Scene access. Identical frames keep the UI mesh and layout clean; source changes and
-rejected local values still reconcile against the Host-supplied frame. Image document
-reflow changes its reserved toolbar height only when the measured height changes.
+- 显示 Image/Texture、Model/Gaussian、Material、Effect、Prefab 和 RenderRecipe 文档。
+- 提供图像导航、3D 视口、播放/逐帧、材质展示台及配方预览工具。
+- 管理作者表单 Draft、一次确认、取消及提交反馈；不建立另一份作品正文或历史。
+- 协调可见缩略图兴趣、内存缓存、读取/GPU任务身份和派生缓存写入队列。
+- 通过可选 `pathtrace` 接入共享光追任务；不另建渲染内核、调度器或发布格式。
 
-`render_recipe_inspector` retains one complete disposable Definition Draft and emits one
-`render_recipe.definition_set` request. It edits authorized source/environment choices, fixed
-camera, environment strength/rotation, output and eight Stage/Studio presets while preserving
-all five shared settings groups. Its Frame comes from the Host's existing authorized session;
-read versions, permissions, source options and view leases retire stale Widget actions.
-`render_recipe_document` supplies independent chrome/source feedback and the existing static-renderer
-[Recipe Raster preview](docs/render-recipe-preview.md). The Host supplies a frozen Model and prepared HDR
-source with a complete author/candidate/baseline key; no saved snapshot or GPU completion is fabricated.
-Unsupported Stage/Studio and trace-only settings have explicit capability feedback.
-With the optional `pathtrace` feature, the [Trace Recipe producer](docs/trace-recipe-preview.md)
-accepts one trusted frozen CPU handoff, encodes finite batches in the Host's shared frame,
-and keeps raw working, pending publication and displayed-source identities separate.
-The existing document toolbar selects 光栅 (default) or 光追, with pause/resume and cancel;
-these choices are disposable view state. The [document contract](docs/trace-recipe-document.md)
-describes full-source qualification, shared CPU admission, bounded Interactive batches and
-hidden-job retirement. Native/Web rendering and application-wide acceptance remain separate checks.
-[Recipe frontend contract](docs/render-recipe-authoring.md) describes the API, full candidate,
-receipt/cancellation and actual Host rendering/GUI acceptance still required.
+## 核心模块与类型
 
-## Complete Material author form
+| 模块 | 核心类型 | 作用 |
+| --- | --- | --- |
+| [文档入口](src/document.rs)、[注册](src/registration.rs) | `PreviewDocument`、`EditorModuleRegistration` | 按资源种类装配文档，向 Shell 贡献注册信息 |
+| [通用资源](src/asset_document.rs)、[图像状态](src/image_view_state.rs) | `AssetDocument`、`ImageViewState` | 图像画布、导航、背景、元数据和工具栏 |
+| [模型](src/model_document.rs)、[Prefab](src/prefab_document.rs) | `ModelDocument`、`PrefabDocument` | 模型/Gaussian、动画与 Prefab 文档视图；3D 视口复用 `scene_view` |
+| [材质](src/material_document.rs)、[展示台](src/material_preview.rs) | `MaterialDocument`、`MaterialPreview` | 球体、圆柱或项目模型的材质预览，以及当前来源状态 |
+| [材质表单](src/material_inspector.rs) | `MaterialInspector`、`MaterialDefinitionInspector` | 基础 PBR 或完整材质定义的临时编辑；同一容器只挂一种表单 |
+| [特效文档](src/effect_document.rs)、[作者表单](src/effect_author_inspector.rs) | `EffectDocument`、`EffectPreview`、`EffectAuthorInspector` | 特效回放、参数 Draft 和一次 Apply |
+| [配方文档](src/render_recipe_document.rs)、[表单](src/render_recipe_inspector.rs) | `RenderRecipeDocument`、`RenderRecipeInspector` | 配方相机、来源、环境、质量、展示及输出设置 |
+| [配方渲染](src/render_recipe_preview.rs)、[光追生产者](src/trace_recipe_preview.rs) | `RenderRecipePreview`、`TraceRecipePreview` | 复用光栅渲染器或在 Host 帧中编码有限光追批次 |
+| [读取端口](src/project_port.rs)、各 `*_request` 模块 | `PreviewProjectPort`、`ImagePreviewInterest`、`ModelPreviewInterest`、`MaterialPreviewInterest` | 只读兴趣、精确版本、迟到结果过滤和有界重试 |
+| [缩略图协调](src/thumbnail_coordinator.rs) | `ThumbnailCoordinator` | 组合兴趣、内存策略、任务身份和缓存健康状态 |
+| [图像解码](src/image_decode.rs) | `ImagePreview`、`ImageRaster` | 有界 CPU 解码、HDR 显示映射与缩略图生成 |
 
-`MaterialDefinitionInspector` edits base PBR, IOR/specular, clearcoat, anisotropy strength
-and rotation in radians, cloth sheen, subsurface parameters, thin/solid transmission, volume absorption, Alpha, double-sided and seven
-texture roles in one bounded Definition Draft. The Host selects this form or the existing
-base Inspector as its one mounted row owner. An authorized cached baseline binds cursor,
-read fingerprint, saved/dirty state and view lease; pixels are optional for author editing.
-One Apply builds `material.definition_set`, and Unknown preserves the submitted request
-until the original Host can verify it. The existing scalar consumer previews base-only Drafts;
-its other fields keep the accepted Author image until Apply. Hosts can use
-`definition_preview_candidate` with sealed Anchor/dependency owners for the separate
-[complete Draft preview](docs/material-draft-preview.md). See the
-[complete Material form contract](docs/material-definition-inspector.md).
-Anisotropy controls retain rotation while strength is zero and use the same Draft/Apply/Cancel
-boundary. The [anisotropy author contract](../../editor/scene/docs/material-anisotropy-authoring.md)
-defines strict numeric ranges, the independent headless command and the initial pure-metal
-rendering admission limits. Authoring support does not establish GPU or GUI acceptance.
-CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
+## 边界与依赖
 
-The complete Material form opts its retained root VBox into viewport paint culling. Only flow rows
-intersecting the current scroll clip plus 32 logical pixels generate shapes, text and glyph quads;
-initial measurement, full geometry, Widget IDs, focus, edit leases and Draft values remain retained.
-Scrolling reuses that geometry. Detached Select popups and complete Widget mesh exports keep their
-existing paths; this is bounded visible-row painting, not unmounting or recycling author controls.
+| 依赖或协作方 | 分工 |
+| --- | --- |
+| `cell_project`、`db`、`cell_semantics` | 查询/命令与版本身份；Host 保留唯一会话、授权、回执和保存职责 |
+| [`editor_resources`](../../editor/resources/README.md) | CPU 资源内容、精确版本与共享资源准备 |
+| [`scene_editor`](../../editor/scene/README.md)、`cell_3d` / `cell_3d_tools` | 3D 作者规则、材质/配方定义、资源快照与模型工具 |
+| [`scene_view`](../scene_view/README.md) | Scene 编辑与 Prefab 预览共用的只读 3D 视口 |
+| [`effect_render_shared`](../effect_runtime/README.md) | 已授权特效的 CPU 绑定与呈现数据 |
+| [`editor_ui_shared`](../shared/README.md)、`eui` / `eui_components` | 模板、稳定字段行、输入、主题和组合控件 |
+| `render`、`eui_winit`、`wgpu` | 在 Host 共享帧中准备/编码显示；本包不提交 GPU 队列 |
+| `cell_storage`、图像/纹理解码库 | 派生缓存协议和解码；实际项目读取和缓存任务仍由 Host 调度 |
 
-## Material parameter Inspector
+Scene、Blueprint、UI 高层编辑前端不互相依赖；本包复用窄共享模块。
+预览像素、缩略图、缓存命中和比较用 baseline 都不是授权凭据。
+完整 key、项目/资产、精确依赖和当前租约必须由 Host 复核，旧项目或旧视图结果不能覆盖当前视图。
 
-`material_inspector` contributes the `material` Workbench Inspector tab. The Host creates
-`MaterialInspector` from the Shell's shared `BuildOutput`, passes a currently authorized
-`ProjectAuthorDocument` through `MaterialInspectorFrame`, and handles `MaterialInspectorDecision`.
-The Inspector retains only the eleven f64 scalar channels of six basic PBR fields, their
-read baseline, transient candidates and input leases. Its weak source-byte pointer is a
-decode-cache hint; it neither retains an author body nor grants permission.
+## 作者表单与预览规则
 
-Numeric Begin/Update/Confirm actions adjust a temporary form Draft. The **应用参数** button
-freezes one `MaterialApplyRequest`; **取消草稿** discards it. The request carries the complete
-Project/Asset/root SemanticRef and both project and author revisions. The Host can use its
-`semantic_request` or `prepare` method, which reuses
-`ThreeDResourceAdapter::prepare_material_action` against the already open `ProjectSessionPort`.
-The Host applies the prepared command, drains its receipt and calls `complete` for presentation.
-No new Session, WorkingCopy, persistence or Undo/Redo authority is introduced. An unchanged Apply
-uses the backend's same no-change contract and creates no transaction.
+连续输入仅改变本地 Draft；Apply 冻结原基线并请求一次正式命令，Cancel 仅丢弃未提交候选。
+`AcceptedInSession` 与保存发布分开；表单的完成反馈不能解释成已耐久发布。
+Unknown 保留原请求并禁止盲重试，切视图后 Host 仍消费原请求的确定回执。
 
-Color channels remain linear f64, including emissive values greater than one; no eight-bit
-picker or normalized RGBA conversion replaces stored values. Texture bindings, alpha and
-double-sided values are preserved by the shared parameter action. Texture author controls and
-advanced PBR groups are subsequent stages. Non-PBR resources have an explicit read-only explanation.
-Changed targets, read versions, permission or busy gates retire dynamic Widget IDs and unconfirmed
-Drafts; stale actions cannot edit the replacement resource. A late Applied receipt is still consumed
-by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
-in Workbench theme updates.
+材质来源显式区分 Saved、AuthorParameters、完整 Author、Draft 和 Unavailable。
+未取得完整依赖时可显示真实作者基础参数，但不能把它标成完整纹理预览或偷偷回落到 Saved。
+合法作者参数与 renderer 支持的画面能力分别判定；不支持的来源或功能明确反馈并清理旧输出。
 
-`material_data::MaterialPreviewSource` distinguishes Saved, sealed AuthorParameters roots,
-complete sealed Author and sealed Draft origins. `MaterialPreviewInput` combines an origin
-with a same-ProjectRevision Model. `AuthorParameters` holds the real `AuthorMaterialAnchor`
-and shows its strictly GPU-representable basic PBR parameters while complete textures are
-being prepared. Its separate render-only slot preserves actual Alpha and double-sided values,
-uses neutral advanced groups and has no project texture access. The original author metadata
-and bindings stay intact; no partial snapshot is labelled FULL or Saved. The status explicitly
-says “作者基础参数 · 贴图准备中”. A later complete Author source restores all original bindings
-even when the root metadata Arc is shared, while retaining the studio geometry.
-The Host owns root authorization, exact key/current lease checks, task retry/wake and retirement;
-it supplies the matching `Ok(None)` overlay until a complete candidate is qualified. Reuse one
-current Anchor Arc rather than deriving a new owner on every frame. Busy waits do not grant
-fresh root permission or an automatic Saved fallback.
-The existing Saved DTO remains supported. `QualifiedMaterialAuthor::from_author_snapshot` consumes
-already parsed, bounded Author metadata, complete source key, whole proof owner and Host lease;
-its Saved constructor retains the narrower same-binding checks. Author Alpha, double-sided and
-texture bindings use the proof's real dependency closure. The Host must reauthorize that closure
-and capture its complete key at Draft Begin; `overlay_author` cannot replace a stale Draft key
-with the latest key. No author body or hash is rebuilt on each scalar update.
-The complete Draft pipeline uses `QualifiedMaterialDraft` and its own verified dependency path;
-the scalar overlay does not qualify new bindings. Non-representable GPU f32 values remain explicit errors
-while author f64 values stay intact.
+缩略图默认内存上限为 16 MiB / 128 项，优先淘汰隐藏项；派生写队列最多 32 项。
+磁盘缓存使用 `thumbnails/v1`，索引/像素对象分别为 `cell.thumbnail_index` / `cell.thumbnail_object` v1。
+非法缓存头只算缓存未命中；读写任务、真实 I/O 和日志归 Host。
 
-`MaterialDocument::set_material_source` selects Saved/AuthorParameters/Author/Draft/Unavailable explicitly; an error
-clears output eligibility and never falls back to Saved. `MaterialPreview::encode_source` checks
-the whole source owner and live lease, even without a scalar overlay. Existing Saved encode
-is retained for current callers. A real factory-backed 192-square Metal regression verifies
-changed Author texture pixels, Draft/Cancel recovery and owner/lease retirement; it does not
-prove App GUI routing or isolated alpha/back-face visual behavior.
-Unavailable source/lease images are unregistered at the next document encode even while hidden;
-the Host must keep retired documents in that cleanup pass or explicitly retire their image IDs.
+## 专题导航
 
-`MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
-Unavailable choice. `preview_source_status` reports source eligibility separately from actual
-GPU completion. Streamed GPU preparation transitions publish one status refresh, including completion
-without further input; an unchanged ready frame does not sustain a feedback redraw loop.
-The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted; after Applied it waits
-for the fresh author snapshot rather than relabelling old values Author.
-Cancel returns to the accepted Author. `MaterialPreview` retains an independent studio geometry,
-floor, projection and verified primitive cache; continuous parameter edits change a private
-transient material slot and reuse the original immutable texture/mip sources. These transient
-identities are internal to the studio and never enter Catalog, Blob storage or persistence.
-The neutral floor remains independent of the subject material.
+- [HDR 贴图显示](docs/hdr-texture-display.md)
+- [完整材质属性表单](docs/material-definition-inspector.md)与[完整材质草稿预览](docs/material-draft-preview.md)
+- [特效参数编辑](docs/effect-authoring.md)
+- [渲染配方编辑](docs/render-recipe-authoring.md)与[配方光栅预览](docs/render-recipe-preview.md)
+- [配方文档光追模式](docs/trace-recipe-document.md)与[光追生产者](docs/trace-recipe-preview.md)
 
-CPU form/reducer/source/cache tests are not native-window or rendered-image
-acceptance. Run the focused tests with `cargo test --locked -p asset_preview material_inspector --lib`;
-actual Cell Editor installation, permission/task routing and Native/Web interaction are Host gates.
-The ignored `gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement` test requires
-exclusive real GPU execution and `CELL_MATERIAL_OVERLAY_OUTPUT` pointing to the task artifact
-directory. It checks actual Draft pixels, Cancel recovery, dirty Author retention, fixed-pin
-texture and geometry reuse, invalid-source clearing and a clean device validation scope.
+## 功能开关与验证
 
-Derived thumbnail indices and pixel-object headers require distinct
-`cell.thumbnail_index` / `cell.thumbnail_object` identities and format version 1.
-The current storage namespace is `thumbnails/v1`, with separate `index` and `objects`
-directories. Generator/profile versions retain algorithm semantics. Invalid headers are read-only cache misses; warm-hit
-authorization, hash, dependency, capacity and reopen checks still apply.
+`pathtrace` 启用配方/暂停模型光追；`pathtrace-denoise-oidn` 继续启用渲染器 OIDN 依赖，
+不意味着本包配方生产者已支持 OIDN。`gpu-acceptance` 提供显式 GPU 验证所需依赖。
+模型播放使用光栅；暂停的节点动画可请求冻结姿态光追，蒙皮仍明确不支持。
 
-## Effect author form
+从工作区根目录执行：
 
-Effect documents include a transient volume parameter form with basic and advanced controls.
-The Host reads the authorized current author document and confirms `effect.replace_document`
-on the same ProjectSession with the original cursor, author revision, hash and view lease.
-Draft updates only recompile a disposable preview candidate on the same authorized resource
-closure; Apply confirms once and Save publishes. Unknown results retain their original command
-and can be explicitly verified without replay. See [Effect authoring](docs/effect-authoring.md)
-for the field scope, identity contract and regression entrypoints.
+```bash
+python3 scripts/check_environment.py
+cargo test --locked -p asset_preview
+cargo check --locked -p asset_preview --target wasm32-unknown-unknown
+python3 scripts/check_docs.py
+```
 
-Project-enabled paused Model tracing reuses `RecipeTraceView` and its original producer, CPU peak
-admission, fair GPU permits and retirement protocol. The Host supplies authorized project settings
-and frozen Model input through `PreviewProjectPort`; ModelDocument only owns the orbit camera and
-transient request parameters. No authored RenderRecipe or Scene is generated. See
-[Model viewer](../../docs/development/model-previewer.md#项目光追选项).
-
-A node-animated Model may trace its selected clip at the current paused time. Playback uses Raster
-and withdraws Trace work; pausing requests a new immutable pose. The Host validates clip provenance
-and samples through the same canonical `AnimationClip::apply_model_pose` used by Raster; only
-descriptors are derived, with geometry/texture proofs shared. Skinning remains explicitly unsupported.
+CPU、编译、离屏 GPU、实际 Native/Web 交互和保存重开分别验收；上述命令不是本次运行通过声明。
+详见[验证矩阵](../../docs/development/validation-matrix.md)。

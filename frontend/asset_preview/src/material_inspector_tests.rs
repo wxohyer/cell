@@ -34,6 +34,7 @@ fn unknown_submission_stays_locked_until_original_host_resolves_it() {
     assert!(fixture.view.awaiting_author);
 }
 
+/// 基础材质表单测试夹具，组合真实声明式界面、作者正文与待测表单。
 struct Fixture {
     ui: DeclarativeUi,
     view: MaterialInspector,
@@ -403,8 +404,8 @@ fn rejected_submission_survives_busy_exit_without_retrying_and_retires_old_contr
     let explicitly_retried = f.apply();
     assert_eq!(explicitly_retried, submitted);
     assert_eq!(f.view.submitted.as_ref(), Some(&explicitly_retried));
-    // Losing permissions or changing the author baseline still retires a
-    // restored candidate; a rejected receipt grants no additional write right.
+    // 权限丢失或作者基线变化仍会退役已恢复候选；
+    // 拒绝回执不会额外授予写权限。
     assert!(f.view.complete(
         explicitly_retried.version,
         MaterialSubmissionResult::Rejected("拒绝".into())
@@ -514,7 +515,7 @@ fn preview_candidate_distinguishes_author_draft_submitted_cancel_and_new_author(
         f.view.preview_candidate().is_none(),
         "old accepted values must not become Author after Applied"
     );
-    // No fresh authoritative snapshot yet: it must not label old values Author.
+    // 尚无新的权威快照，不能把旧值标成 Author。
     f.view.sync(&mut f.ui, None).unwrap();
     assert!(f.view.preview_candidate().is_none());
     let mut doc = AssetDocument::decode(&f.author.document.bytes).unwrap();

@@ -1,4 +1,4 @@
-//! One retained declarative section per author component instance.
+//! 每个作者组件实例对应一个保留式声明属性组。
 use crate::inspector_camera_controller::ControllerControls;
 use crate::inspector_material::*;
 use crate::inspector_parameters::{ParameterControls, ParameterIntent};
@@ -20,6 +20,7 @@ thread_local! {
 }
 type Target = (ProjectId, AssetId, SceneEntityId, SceneComponentId);
 type Key = FieldRowKey<Target>;
+/// 一个实际组件的保留展示，持有折叠组、能力、专用控件与概况缓存。
 struct ComponentView {
     collapse: WidgetId,
     remove: WidgetId,
@@ -42,6 +43,7 @@ struct ComponentView {
     parameter_frame: Option<(cell_project::ProjectRevision, u64, SceneComponentKind)>,
 }
 #[derive(Clone, Debug)]
+/// 冻结作者版本、实体、组件及候选配置的参数意图，供 Host 做最终授权与命令提交。
 pub struct ParameterAction {
     pub version: (ProjectId, AssetId, cell_project::ProjectRevision, u64),
     pub entity: SceneEntityId,
@@ -49,6 +51,7 @@ pub struct ParameterAction {
     pub kind: SceneComponentKind,
     pub intent: ParameterIntent,
 }
+/// 组件组同步所需的授权快照、当前选择、材质上下文和作者可用状态。
 pub struct ComponentInspectorFrame<'a> {
     pub snapshot: Option<&'a SceneResourceSnapshot>,
     pub selected: Option<SceneEntityId>,
@@ -57,6 +60,7 @@ pub struct ComponentInspectorFrame<'a> {
     pub pointer_down: bool,
     pub author_ready: bool,
 }
+/// 按完整组件目标协调动态属性组，保留控件身份与事件能力，不拥有作者正文。
 pub struct ComponentInspectors {
     container: WidgetId,
     rows: KeyedFieldRows<Target>,
@@ -132,8 +136,8 @@ impl ComponentInspectors {
                     is_prefab,
                 )
                 .ok()?;
-            // This disposable menu projection retains only exact targets and formal affordances.
-            // The resource snapshot remains the only author-body display basis.
+            // 可丢弃菜单投影只保留精确目标及正式能力；
+            // 作者正文的展示始终以资源快照为依据。
             capabilities
                 .nodes
                 .retain(|node| node.reference.kind.as_str().starts_with("scene."));
@@ -770,8 +774,8 @@ impl ComponentInspectors {
             )
         })
     }
-    /// Resolve an edit lifecycle against the same frozen frame target as its scalar updates.
-    /// Does not fabricate a value event or infer completion from aggregate pointer state.
+    /// 编辑生命周期与标量更新使用同一个冻结帧目标；
+    /// 不伪造值事件，也不根据聚合指针状态推断确认。
     pub fn parameter_edit_target(&self, source: WidgetId) -> Option<ParameterAction> {
         self.order.iter().find_map(|key| {
             let view = self.views.get(key)?;

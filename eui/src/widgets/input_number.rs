@@ -13,7 +13,7 @@ use super::{
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
         EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetInvalidation,
-        WidgetSemantics, WidgetUpdate, estimate_text_size,
+        WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     style::Theme,
 };
 
+/// 报告数字输入的值变化及用户增减操作。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum InputNumberEvent {
     #[default]
@@ -31,6 +32,7 @@ pub enum InputNumberEvent {
     Decremented(f64),
 }
 
+/// 标识数字输入框的文本区、递增按钮与递减按钮命中区域。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputRegion {
     Field,
@@ -38,6 +40,7 @@ enum InputRegion {
     Decrement,
 }
 
+/// 缓存数字文本的测量依据、布局几何和测量标记，供光标与命中复用。
 #[derive(Clone, Debug)]
 struct NumberGeometry {
     text: String,
@@ -50,8 +53,8 @@ struct NumberGeometry {
     origin: Vec2,
 }
 
-/// Widget-capture export is an observer of author-independent paint state;
-/// its fresh geometry must not replace the normal Scene's current hit snapshot.
+/// 控件捕获导出只观察独立于作者状态的绘制状态；
+/// 新生成的几何不得替换常规 Scene 当前的命中快照。
 struct RestoreNumberExport<'a> {
     input: &'a InputNumber,
     caret: Option<Rect>,
@@ -71,8 +74,8 @@ impl Drop for RestoreNumberExport<'_> {
     }
 }
 
-// Use shortest decimal operands so repeated decimal steps do not accumulate binary tails.
-// Checked bounded arithmetic falls back to IEEE arithmetic for unrepresentable extremes.
+// 使用最短十进制操作数，避免重复十进制步进累积二进制尾差。
+// 受限算术执行溢出检查；无法表示的极值回退到 IEEE 运算。
 fn decimal_parts(value: f64) -> Option<(i128, i32)> {
     let text = value.to_string();
     let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((&text, "0"));
@@ -99,6 +102,7 @@ fn decimal_step(base: f64, step: f64, count: f64) -> f64 {
     exact().unwrap_or(base + step * count)
 }
 
+/// 保留数字运行值、文本草稿和编辑租约，组合文本选择与整步按钮拖动。
 #[derive(Clone, Debug)]
 pub struct InputNumber {
     id: WidgetId,
@@ -159,10 +163,12 @@ impl Default for InputNumber {
 }
 
 impl InputNumber {
+    /// 按默认主题创建值为零、步长为一的可用数字输入。
     pub fn new() -> Self {
         Self::themed(InputNumberStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式字段与步进按钮样式创建数字输入，不自动跟随主题。
     pub fn with_style(style: InputNumberStyle) -> Self {
         Self::themed(style, false)
     }
@@ -223,11 +229,12 @@ impl InputNumber {
         input
     }
 
+    /// 返回当前数字运行值，不解析未确认文本缓冲区。
     pub fn value(&self) -> f64 {
         self.value
     }
 
-    /// Normalize a host value using the same constraints as set_value, without mutation.
+    /// 按与 set_value 相同的约束归一化宿主值，不修改控件状态。
     pub fn normalize_value(&self, value: f64) -> f64 {
         if value.is_finite() {
             self.clamp_value(value)
@@ -236,23 +243,26 @@ impl InputNumber {
         }
     }
 
+    /// 按有限值与上下限静默设置运行值；相同回显保留草稿，实际变化替换文本缓冲区。
     pub fn set_value(&mut self, value: f64) {
         let clamped = self.normalize_value(value);
         if self.value != clamped {
             self.value = clamped;
-            // A changed authoritative value supersedes the current draft, including while focused.
-            // Reapplying the unchanged value leaves an in-progress draft intact.
+            // 权威值变化会替换当前草稿，聚焦期间也如此。
+            // 重复设置相同值保留进行中的草稿。
             self.sync_buffer_with_value();
             self.dirty = true;
         }
     }
 
+    /// 保存可选上下限，再按同一约束重新接纳当前运行值，不产生用户动作。
     pub fn set_bounds(&mut self, min: Option<f64>, max: Option<f64>) {
         self.min = min;
         self.max = max;
         self.set_value(self.value);
     }
 
+    /// 仅接受有限正步长；有效更新结束当前拖动，必要时约束运行值。
     pub fn set_step(&mut self, step: f64) {
         if step.is_finite() && step > 0.0 {
             self.step = step;
@@ -270,19 +280,19 @@ impl InputNumber {
         }
     }
 
-    /// Compatibility setting: dragging the right-hand controls always uses whole `step`s.
-    /// Text selection never changes the value, including for legacy `false` callers.
+    /// 兼容设置：右侧按钮拖动始终按完整 `step` 调整。
+    /// 文本选择不会改值，旧接口传入 `false` 时也遵守此规则。
     pub fn set_drag_snap_to_step(&mut self, _snap: bool) {}
 
     pub fn drag_snap_to_step(&self) -> bool {
         true
     }
 
-    /// Sets the display format. Supported formats are decimal patterns such as
-    /// `0.00`, `#.##`, `%.2f` and `{:.2}`. An absent format shows integers
-    /// without a fractional part and other values with up to six decimal places (or the step precision).
-    /// `roundtrip` retains the finite value in shortest form, using scientific
-    /// notation for very small/large magnitudes.
+    /// 设置显示格式，支持以下十进制模式：
+    /// `0.00`、`#.##`、`%.2f` 和 `{:.2}`。未指定格式时，整数不显示小数部分，
+    /// 其他值最多显示六位小数，或按步长精度显示。
+    /// `roundtrip` 用最短形式保留有限值，
+    /// 极小／极大数量级使用科学计数法。
     pub fn set_format(&mut self, format: impl Into<String>) {
         let format = format.into();
         let format = format.trim();
@@ -293,12 +303,13 @@ impl InputNumber {
         }
     }
 
+    /// 返回当前显示格式配置。
     pub fn format(&self) -> Option<&str> {
         self.format.as_deref()
     }
 
-    /// Sets a fixed leading label column, independent of the numeric editing buffer.
-    /// An empty prefix removes the column. Clicking this column places the text caret at the start.
+    /// 设置固定的前置标签列，独立于数字编辑缓冲区。
+    /// 空前缀会移除此列；点击该列将文本光标置于开头。
     pub fn set_prefix(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.prefix != text {
@@ -308,11 +319,12 @@ impl InputNumber {
         }
     }
 
+    /// 返回独立于数字缓冲区的前置标签。
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
 
-    /// Overrides the leading label color; disabled fields use the theme's disabled text.
+    /// 覆盖前置标签颜色；禁用字段使用主题的禁用文字色。
     pub fn set_prefix_color(&mut self, color: Color32) {
         if self.prefix_color != Some(color) {
             self.prefix_color = Some(color);
@@ -320,8 +332,8 @@ impl InputNumber {
         }
     }
 
-    /// Appends a display-only unit after the formatted number while not editing.
-    /// Units never participate in parsing, selection, or clipboard text.
+    /// 非编辑状态下，在格式化数字后追加仅供显示的单位。
+    /// 单位不参与解析、文本选择或剪贴板内容。
     pub fn set_suffix(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.suffix != text {
@@ -330,6 +342,7 @@ impl InputNumber {
         }
     }
 
+    /// 返回仅用于显示的后置单位。
     pub fn suffix(&self) -> &str {
         &self.suffix
     }
@@ -338,7 +351,7 @@ impl InputNumber {
         if self.prefix.is_empty() {
             0.0
         } else {
-            // X, Y and Z retain the same column even in proportional fonts.
+            // 即使使用比例字体，X、Y、Z 仍占相同列宽。
             measured_width.max(self.style.font_size) + 6.0
         }
     }
@@ -406,10 +419,12 @@ impl InputNumber {
         self.focused && self.enabled && !self.read_only
     }
 
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 切换可用性并提高编辑代际；禁用时退役编辑、拖动、文本选择和焦点，恢复运行值文本。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled == enabled {
             return;
@@ -430,8 +445,8 @@ impl InputNumber {
         self.dirty = true;
     }
 
-    /// Cancel a stale owner/basis gesture without changing availability or stealing focus.
-    /// This is not a commit and never emits a ValueChanged action.
+    /// 取消所有者或依据已过期的手势，不改变可用性，也不抢占焦点。
+    /// 此操作不提交数值，也不发出 ValueChanged 动作。
     pub fn cancel_edit(&mut self) {
         self.edit_session = false;
         self.pointer_selecting = false;
@@ -440,10 +455,12 @@ impl InputNumber {
         self.sync_buffer_with_value();
     }
 
+    /// 返回数字字段当前只读状态。
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
 
+    /// 切换只读状态并提高编辑代际；清除编辑与指针暂态，恢复运行值文本但不抢占焦点。
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only != read_only {
             self.edit_revision = self.edit_revision.wrapping_add(1);
@@ -457,12 +474,13 @@ impl InputNumber {
         }
     }
 
+    /// 返回当前逻辑焦点状态。
     pub fn is_focused(&self) -> bool {
         self.focused
     }
 
-    /// True only for an actual numeric draft or unconfirmed IME composition.
-    /// Focus, navigation, selection and display rounding alone are not edits.
+    /// 仅在存在实际数字草稿或未确认 IME 组合文本时返回 true。
+    /// 单纯聚焦、导航、选择或显示舍入不算编辑。
     pub fn has_unconfirmed_edit(&self) -> bool {
         self.is_editing()
             && (self.composition_pending
@@ -470,14 +488,17 @@ impl InputNumber {
                 || (self.dragging && self.value.to_bits() != self.drag_start_value.to_bits()))
     }
 
+    /// 返回当前是否需要绘制键盘焦点环。
     pub fn is_focus_visible(&self) -> bool {
         self.focus_visible
     }
 
+    /// 返回当前错误说明。
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
+    /// 裁剪错误说明首尾空白；空文本等价于清除错误，实际变化请求布局与绘制。
     pub fn set_error(&mut self, message: impl Into<String>) {
         let message = message.into();
         let message = message.trim();
@@ -492,6 +513,7 @@ impl InputNumber {
         }
     }
 
+    /// 清除错误说明，仅在原有错误存在时请求布局与绘制。
     pub fn clear_error(&mut self) {
         if self.error.take().is_some() {
             self.dirty = true;
@@ -499,10 +521,12 @@ impl InputNumber {
         }
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &InputNumberStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut InputNumberStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -580,8 +604,8 @@ impl InputNumber {
     fn sync_buffer_with_value(&mut self) {
         self.composition_pending = false;
         self.edit_revision = self.edit_revision.wrapping_add(1);
-        // Display precision is not an edit. Enter/blur must round-trip the accepted
-        // value exactly until the user actually changes the numeric buffer.
+        // 显示精度变化不算编辑；用户实际修改数字缓冲区之前，
+        // Enter／失焦必须精确保留已接受值的可回读精度。
         self.buffer_modified = false;
         self.edit_buffer = self.format_value();
         self.cursor = self.edit_buffer.len();
@@ -764,8 +788,8 @@ impl InputNumber {
         origin: Vec2,
         placement_reusable: bool,
     ) {
-        // Prefix metrics determine the text origin too. A transient failure in
-        // either measurement must be retried even when the catalog stamp stays.
+        // 前缀度量也决定文本起点；任一测量发生临时失败时，
+        // 即使目录标记未变化，也必须重试。
         *self.text_geometry.borrow_mut() = (placement_reusable && layout.is_reusable())
             .then(|| self.make_geometry(text, layout, origin));
     }
@@ -842,6 +866,7 @@ impl InputNumber {
                 .is_some_and(|value| value.is_finite() && value != self.value)
     }
 
+    /// 解析并接纳有效文本候选，无效或非有限输入恢复运行值文本，不冒充有效提交。
     fn commit_edit_buffer(&mut self) -> Option<InputNumberEvent> {
         if !self.buffer_modified {
             return None;
@@ -866,7 +891,7 @@ impl InputNumber {
         None
     }
 
-    /// Selected byte range in the ASCII numeric editing buffer.
+    /// ASCII 数字编辑缓冲区内已选择的字节范围。
     pub fn selection_range(&self) -> Option<Range<usize>> {
         let anchor = self.selection_anchor?;
         (anchor != self.cursor).then(|| anchor.min(self.cursor)..anchor.max(self.cursor))
@@ -874,8 +899,8 @@ impl InputNumber {
 
     fn delete_selection(&mut self) -> bool {
         let Some(range) = self.selection_range() else {
-            // Shift navigation can return the cursor to its anchor. Ordinary deletion must
-            // discard that collapsed anchor before moving the cursor or shortening the buffer.
+            // Shift 导航可使光标回到锚点；普通删除在移动光标或缩短缓冲区前，
+            // 必须清除该已折叠的选择锚点。
             self.selection_anchor = None;
             return false;
         };
@@ -912,8 +937,8 @@ impl InputNumber {
         }
         if !self.read_only {
             if let Some(insert) = &edit.insert {
-                // Validate against the text that will remain after replacement. The selected
-                // decimal point and sign must not suppress those in the new numeric value.
+                // 按替换后实际保留的文本验证；被选中的小数点与符号
+                // 不得抑制新数值中的小数点与符号。
                 let range = self.selection_range().unwrap_or(self.cursor..self.cursor);
                 let mut remaining = self.edit_buffer.clone();
                 remaining.drain(range.clone());
@@ -979,6 +1004,7 @@ impl InputNumber {
         changed || before != (self.cursor, self.selection_anchor)
     }
 
+    /// 处理数字文本与步进按钮输入，返回本次数字变化；编辑生命周期由统一路由回执承载。
     pub fn update_interaction(&mut self, interaction: EventState) -> InputNumberEvent {
         self.submitted_value = None;
         let mut result = InputNumberEvent::None;
@@ -1000,7 +1026,7 @@ impl InputNumber {
             return InputNumberEvent::None;
         }
 
-        // Focus before pointer hit testing: formatting must not erase a new selection.
+        // 先聚焦再做指针命中测试，防止格式化清除新选择。
         if !self.focused && interaction.focus {
             self.focused = true;
             self.sync_buffer_with_value();
@@ -1019,7 +1045,7 @@ impl InputNumber {
                     self.selection_anchor = Some(self.cursor);
                     self.pointer_selecting = true;
                 } else if region.is_some() && !self.read_only {
-                    // Continue a text draft from its typed value before applying a step.
+                    // 应用步进前，先按已输入值延续文本草稿。
                     result = self.commit_edit_buffer().unwrap_or(result);
                     self.dragging = true;
                     self.drag_moved = false;
@@ -1178,8 +1204,8 @@ impl Widget for InputNumber {
         if let Some(mut interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            // A Move from a previously held button is not a new editing edge after Cancel,
-            // blur or owner retirement. Only a routed Down may acquire a fresh pointer lease.
+            // 取消、失焦或所有者退役后，旧持键产生的 Move 不能开启新编辑；
+            // 只有路由后的 Down 才能取得新指针租约。
             if matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Move)
                 && self.active.is_none()
                 && let Some(pointer) = &mut interaction.pointer
@@ -1189,8 +1215,8 @@ impl Widget for InputNumber {
             let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
             if self.dragging {
-                // Down owns the pointer immediately, but remains a click until
-                // vertical movement reaches the existing whole-step threshold.
+                // Down 立即取得指针所有权，但仍按单击处理，
+                // 直到纵向移动达到完整步进的既有阈值。
                 ctx.set_cursor_icon(if self.drag_moved {
                     crate::CursorIcon::NsResize
                 } else {
@@ -1387,8 +1413,8 @@ impl Widget for InputNumber {
             && value_before == self.value
             && !self.edited_buffer_changes_value()
         {
-            // Rejected text and navigation are not authoring transactions. Accepting a
-            // rounded display is a real edit even when its characters remain unchanged.
+            // 被拒绝的文本与导航不构成作者事务；接受已舍入显示值属于实际编辑，
+            // 即使显示字符没有变化也是如此。
             begin = false;
             self.edit_session = false;
         }
@@ -1438,8 +1464,8 @@ impl Widget for InputNumber {
                 .actions
                 .push(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)));
         }
-        // Submitted is the explicit Enter event exposed to runtime behaviors. It is distinct
-        // from the generic editing receipt (which also covers drag Up and ordinary blur).
+        // Submitted 是向运行行为公开的显式 Enter 事件，
+        // 独立于通用编辑回执（后者还覆盖拖动 Up 和普通失焦）。
         if let Some(value) = self.submitted_value.take() {
             update.actions.push(
                 UiAction::new(self.id, UiActionKind::Submitted)
@@ -1616,8 +1642,8 @@ impl Widget for InputNumber {
             );
         }
 
-        // Internal spinner surfaces are intentionally painted first. Keeping the
-        // outer stroke last prevents opaque hover/pressed fills from covering it.
+        // 先绘制内部步进按钮表面，最后绘制外描边，
+        // 防止不透明的悬停／按压填充覆盖描边。
         if self.style.border_width > 0.0 {
             let half = self.style.border_width * 0.5;
             let border_bounds = Rect::from_min_max(
@@ -1860,6 +1886,7 @@ impl Widget for InputNumber {
     }
 }
 
+/// 汇集单个步进按钮的悬停与按压状态，供绘制和动画采样。
 #[derive(Clone, Copy)]
 struct SpinnerInteraction {
     hovered: bool,
@@ -1908,8 +1935,8 @@ fn draw_spinner_button(
         (rect.min.x + rect.max.x) * 0.5,
         (rect.min.y + rect.max.y) * 0.5,
     );
-    // AntD uses a 7px icon box. Keep the chevron's size independent of the
-    // animated 50%/60% button height so the glyph itself does not inflate.
+    // AntD 使用 7px 图标框；箭头尺寸独立于
+    // 动画中 50%／60% 的按钮高度，避免字形自身膨胀。
     let half_width = 3.0_f32.min((rect.width() - 2.0).max(0.0) * 0.5);
     let half_height = 1.5_f32.min((rect.height() - 2.0).max(0.0) * 0.5);
     let direction = if increment { -1.0 } else { 1.0 };
@@ -1929,8 +1956,8 @@ fn draw_spinner_button(
     );
 }
 
-// Validate the entire replacement as a numeric draft. Filtering individual
-// characters can silently turn e.g. "1e999" or "12oops" into another number.
+// 将整个替换内容作为数字草稿验证；逐字符过滤可能悄悄将
+// “1e999”或“12oops”等内容变成另一个数字。
 fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
     let insert = insert.trim();
     if buffer.len().saturating_add(insert.len()) > 1024 || !buffer.is_char_boundary(cursor) {
@@ -1978,6 +2005,7 @@ fn numeric_draft(text: &str) -> bool {
     i == bytes.len()
 }
 
+/// 配置数字输入框的尺寸、文本、装饰、步进按钮与状态颜色。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputNumberStyle {
     pub size: Vec2,
@@ -2013,11 +2041,12 @@ pub struct InputNumberStyle {
     pub error_font_size: f32,
     pub error_gap: f32,
     pub drag_sensitivity: f32,
-    /// Legacy style key retained for compatibility; drag deltas are no longer overlaid on text.
+    /// 为兼容保留的旧样式键；拖动增量不再叠加到文本上。
     pub drag_delta_color: Color32,
 }
 
 impl InputNumberStyle {
+    /// 从主题解析数字字段与步进按钮的默认视觉参数。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -2091,6 +2120,7 @@ impl InputNumber {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: InputNumberStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -2099,6 +2129,7 @@ impl InputNumber {
 }
 
 impl InputNumberStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.corner_radii == other.corner_radii
@@ -2117,6 +2148,7 @@ impl InputNumberStyle {
 }
 
 impl InputNumber {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -2400,7 +2432,7 @@ mod tests {
             input.clipboard_snapshot().unwrap().selected_text.as_deref(),
             Some("12.50")
         );
-        // Decoration updates must not replace a draft or invalidate its clipboard lease.
+        // 装饰更新不得替换草稿，也不得使其剪贴板租约失效。
         let revision = input.edit_revision;
         input.set_prefix("Y");
         input.set_suffix(" rad");
@@ -2746,6 +2778,7 @@ mod drag_snap_tests {
     fn frame(runtime: &mut UiRuntime, collector: &mut UiInputCollector) -> crate::UiFrame {
         runtime.update_with_input(SIZE, &collector.next_frame_with_delta(None, 0.))
     }
+    /// 返回当前数字运行值，不解析未确认文本缓冲区。
     fn value(runtime: &UiRuntime, id: WidgetId) -> f64 {
         runtime
             .scene()
@@ -3142,7 +3175,7 @@ mod measurement_context_tests {
                 assert_eq!(input.cursor_from_pointer(Vec2::new(-10000., 0.)), 0);
                 assert_eq!(super::super::widget::font_measurement_stamp(), stamp);
             }
-            // A healthy measurement may again be retained under the same stamp.
+            // 测量恢复正常后，可在相同标记下重新保留结果。
             input.cache_geometry(&input.edit_buffer, &primary, origin, true);
             let cache = input.text_geometry.borrow();
             let recovered = cache.as_ref().unwrap();

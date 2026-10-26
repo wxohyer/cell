@@ -1,4 +1,7 @@
-//! Retained UI Inspector rows mounted in the Workbench's one UiScene.
+//! 挂载到 Workbench 共用 UiScene 的保留式 UI 属性行。
+//!
+//! 字段结构由 `inspector_schema` 投影，行身份与模板挂载复用共享 `KeyedFieldRows`。
+//! 此处管理本地草稿、焦点、编辑租约和提交反馈；作者动作由 Host 进入正式命令路径。
 use std::collections::{BTreeMap, BTreeSet};
 #[allow(unused_imports)]
 use ui_editor::layout_document::EuiSlotExt;
@@ -71,12 +74,13 @@ const MAX_SUBMISSION_FIELDS: usize = 128;
 #[derive(Clone, Debug)]
 pub enum UiInspectorDispatchResult {
     Pending,
-    /// Dispatch finished (including a no-op or session-only acceptance).
-    /// This presentation signal is not a durable Project Applied receipt.
+    /// 分派已结束，包括无改动或仅会话接受的情况。
+    /// 此展示信号不等于已耐久发布的 Project Applied 回执。
     Completed,
     Rejected(String),
 }
 
+/// 已发送字段候选的展示记录，用原修订、值和诊断判断回执；不拥有项目请求。
 struct PendingField {
     revision: u64,
     value: String,
@@ -85,13 +89,14 @@ struct PendingField {
 }
 
 #[derive(Default)]
+/// 单字段的待处理或拒绝反馈，保留候选文字以便用户明确重新确认。
 struct FieldSubmission {
     pending: Option<PendingField>,
     rejected: Option<(String, String)>,
 }
 
-// Disposable presentation only: all author identity/value/permission fields are
-// compared, rather than treating an author revision as a complete display key.
+/// 可丢弃的属性展示缓存：比较完整作者身份、值和权限字段，
+/// 不能把作者修订号单独作为完整展示键。
 struct InspectorPresentation {
     snapshot: Option<(
         (ProjectId, AssetId),
@@ -131,6 +136,7 @@ impl InspectorPresentation {
     }
 }
 
+/// 管理动态属性行及尚未确认的交互；不拥有作品正文、历史或独立运行实例。
 pub struct UiInspectorRows {
     container: WidgetId,
     presentation: Option<InspectorPresentation>,
@@ -200,8 +206,8 @@ impl UiInspectorRows {
         self.rows.outputs_mut()
     }
 
-    /// Exact metadata from the Host's authorized UiAuthorSnapshot; never infer
-    /// a ProjectRevision from the unrelated document revision.
+    /// 接收 Host 已授权 UiAuthorSnapshot 的精确元数据；
+    /// 不能从不同含义的文档修订号推导 ProjectRevision。
     pub fn set_author_project_context(&mut self, revision: Option<cell_project::ProjectRevision>) {
         self.author_project_revision = revision;
     }
@@ -220,10 +226,10 @@ impl UiInspectorRows {
             project_revision: self.author_project_revision,
             theme: ui.theme(),
         };
-        // Pending receipts and modal color candidates retain their existing reducer
-        // path. Stable projections must avoid even no-op mutable Widget visits:
-        // UiScene's mutation API conservatively requests a repaint.
-        let reusable = self.color_draft.is_none()
+        // 待处理回执和模态颜色候选值继续走原状态归并路径。
+        // 稳定投影应避免无改动的可变 Widget 访问：
+        // UiScene 的可变访问接口会保守地请求重绘。
+        let reusable = self.color_can_reuse_presentation(ui.runtime().scene())
             && self.formula_draft.is_none()
             && self
                 .submitted
@@ -237,9 +243,8 @@ impl UiInspectorRows {
                 .is_some_and(|old| old.matches(&presentation))
             && self.unfocused_text_matches(ui)
         {
-            // A selection can leave and return between two projections. The
-            // author view retires its title handle on that transition, even
-            // when the final displayed snapshot is identical.
+            // 两次投影之间可能先切走再恢复原选择。
+            // 即使最终展示快照相同，作者视图也已在切换时退役标题句柄。
             let title_key = self
                 .current
                 .iter()
@@ -658,17 +663,16 @@ impl UiInspectorRows {
                     _ => {
                         let id = row.id("ui-row-text").expect("text control");
                         let focused = ui.runtime().scene().focused_widget() == Some(id);
-                        // Escape, lost window focus and an unfinished IME composition do not
-                        // produce a Submitted action. Their transient text must not survive
-                        // a later row reconciliation as if it were an accepted edit.
+                        // Escape、窗口失焦及未完成的输入法组合不会产生 Submitted 动作。
+                        // 后续协调属性行时，不能把这些临时文字当作已接受的修改保留。
                         let mut refresh_from_author = false;
                         if let Some(submission) = self.submitted.get_mut(key)
                             && let Some(pending) = &mut submission.pending
                         {
                             pending.saw_busy |= snapshot.busy;
                             if snapshot.busy {
-                                // Track in-flight diagnostics so the same error from a
-                                // previous attempt is distinguishable from this result.
+                                // 跟踪请求处理中的诊断，以区分上一次尝试的相同错误
+                                // 与本次请求的实际结果。
                                 pending.baseline_error = snapshot.error.clone();
                             }
                             if !snapshot.busy
@@ -763,9 +767,10 @@ impl UiInspectorRows {
             }
         }
         self.sync_color_draft(ui, views);
+        self.sync_color_feedback(ui);
         self.sync_formula_draft(ui, views);
         if reusable
-            && self.color_draft.is_none()
+            && self.color_can_reuse_presentation(ui.runtime().scene())
             && self.formula_draft.is_none()
             && self
                 .submitted
@@ -778,9 +783,8 @@ impl UiInspectorRows {
         Ok(())
     }
 
-    // An unfocused buffer can have been changed by a platform retirement or
-    // direct control integration without an Inspector action. Preserve the
-    // existing author-restoration behavior instead of hiding it behind a cache.
+    // 平台退役或直接控件接入可能在没有属性动作时改变未聚焦的缓冲。
+    // 保留既有的作者值恢复行为，不能让展示缓存掩盖这种变化。
     fn unfocused_text_matches(&mut self, ui: &DeclarativeUi) -> bool {
         let focused = ui.runtime().scene().focused_widget();
         for key in &self.current {
@@ -822,8 +826,8 @@ impl UiInspectorRows {
         true
     }
 
-    /// A batch is one Host frame, so Enter and blur cannot re-confirm the same
-    /// candidate twice even when the first dispatch fails synchronously.
+    /// 一个批次对应一个 Host 帧；即使首次分派同步失败，
+    /// Enter 和失焦也不能在同批次重复确认同一候选值。
     pub fn begin_action_batch(&mut self, views: &UiAuthorViews) {
         self.batch_submissions.clear();
         let snapshot = views.inspector_snapshot();
@@ -870,8 +874,8 @@ impl UiInspectorRows {
         }
     }
 
-    /// Focus alone is not a Draft. A dispatched candidate remains Pending/Unknown,
-    /// while additional local edits or IME composition are unconfirmed.
+    /// 仅有焦点不算草稿。已发送候选值保持 Pending/Unknown，
+    /// 额外的本地编辑或输入法组合才属于尚未确认的内容。
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
         if self.formula_draft.is_some() {
             return self.formula_has_unconfirmed_draft()
@@ -887,9 +891,9 @@ impl UiInspectorRows {
                 });
         }
         if self.color_draft.is_some() {
-            // Modal channel inputs have their own candidate baseline. Merely
-            // focusing "A = 1" must not compare it with the author's HEX field.
+            // 原生弹层的通道输入有独立候选基线；不与隐藏的作者源码输入比较。
             return self.color_has_unconfirmed_draft()
+                || self.color_has_unconfirmed_native_edit(scene)
                 || scene.focused_widget().is_some_and(|id| {
                     scene
                         .with_widget(id, |widget| {
@@ -933,8 +937,8 @@ impl UiInspectorRows {
             .unwrap_or(false)
     }
 
-    /// Editor Input's semantic cancellation discards only the focused local
-    /// candidate. It neither cancels nor compensates any dispatched command.
+    /// Editor Input 的语义取消仅丢弃当前聚焦的本地候选值，
+    /// 不取消或补偿任何已发送的命令。
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &UiAuthorViews) -> bool {
         if !self.cancel_focused_draft_for_transition(ui, views) {
             return false;
@@ -945,8 +949,8 @@ impl UiInspectorRows {
         true
     }
 
-    /// Restore/suppress blur first; App performs the final surface focus handoff.
-    /// Submitted Pending/Unknown presentation and its Project request remain intact.
+    /// 先恢复缓冲并抑制取消引起的失焦提交，最终表面焦点交接由 App 完成。
+    /// 已提交的 Pending/Unknown 展示状态及其 Project 请求保持完整。
     pub fn cancel_focused_draft_for_transition(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -973,6 +977,15 @@ impl UiInspectorRows {
             return false;
         };
         if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
+            return false;
+        }
+        // 颜色触发器也属于同一字段；只有源码 TextInput 才有可取消的文字缓冲。
+        if ui
+            .runtime()
+            .scene()
+            .with_widget(source, |widget| widget.as_any().is::<eui::TextInput>())
+            != Some(true)
+        {
             return false;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
@@ -1008,14 +1021,14 @@ impl UiInspectorRows {
                 input.set_text_silent(value);
                 input.retire_edit_session(true);
                 input.clear_error();
-                // The formal one-shot retirement suppresses only the cancelled blur.
+                // 正式的一次性退役只抑制本次取消引起的失焦提交。
             });
         self.cancelled_blurs.insert(source);
         true
     }
 
-    /// Forget retired sources after their focus transition. The declared blur
-    /// policy remains unchanged; TextInput consumes one-shot suppression itself.
+    /// 焦点切换后清理已退役来源；声明的失焦策略保持不变，
+    /// 一次性抑制由 TextInput 自行消费。
     pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
         self.cancelled_blurs.retain(|id| {
             ui.runtime()
@@ -1054,8 +1067,8 @@ impl UiInspectorRows {
                     submission.rejected =
                         Some((pending.value, format!("{error}；尚未接受，请重新确认")));
                 } else if let Some((_, diagnostic)) = &mut submission.rejected {
-                    // A synchronous Host refresh may already have observed a
-                    // mismatch. Prefer its precise dispatch reason for this source.
+                    // Host 的同步刷新可能已观察到不匹配；
+                    // 优先使用它为此来源给出的精确分派原因。
                     *diagnostic = format!("{error}；尚未接受，请重新确认");
                 }
             }
@@ -1097,8 +1110,8 @@ impl UiInspectorRows {
         mounted_nodes.sort();
         mounted_nodes.dedup();
         if current_nodes != mounted_nodes {
-            // A same-frame selection switch can precede row reconciliation.
-            // The old Widget source must never acquire the new selection's lease.
+            // 同帧选择切换可能先于属性行协调发生。
+            // 旧 Widget 来源绝不能取得新选择的编辑租约。
             return true;
         }
         if key.variant == "event-v1" {
@@ -1453,8 +1466,8 @@ impl UiInspectorRows {
     }
 }
 
-/// Compare field projections through the same pure Slot parser, including units,
-/// floating-point formatting and one-value margin expansion. Text stays exact.
+/// 使用同一个纯 Slot 解析器比较字段投影，统一单位、浮点格式和单值边距展开。
+/// 文本字段保持精确比较。
 fn matches_field_value(spec: &UiInspectorFieldSpec, candidate: &str) -> bool {
     if spec.value == candidate {
         return true;
@@ -1732,8 +1745,8 @@ mod tests {
             "receipt does not retry a rejected candidate"
         );
         rows.begin_action_batch(&views);
-        // A new explicit confirmation uses a newly established lease, without
-        // rebasing the previous request or retrying it in the background.
+        // 新的明确确认使用新建立的租约，
+        // 不替换前次请求的基线，也不在后台重试前次请求。
         rows.handle_action(
             &UiAction::new(content, UiActionKind::Submitted)
                 .with_value(UiActionValue::Text("欢迎登录".into())),
@@ -1921,7 +1934,7 @@ mod tests {
         next.nodes.get_mut(&node).unwrap().name = "First".into();
         views.set_document(Some(Arc::new(next)), 8);
         views.set_selection(Some(node));
-        // These actions were produced in the same Input frame at revision 7.
+        // 这些动作产生于修订号为 7 的同一个 Input 帧。
         confirm(&mut rows, &views, &mut ui, content, "Second");
         assert!(views.drain_actions().is_empty());
         assert!(text(&ui, content).1.unwrap().contains("基线"));
@@ -1975,7 +1988,7 @@ mod tests {
         assert!(rows.submitted.is_empty());
         assert!(views.drain_actions().is_empty());
         assert!(rows.cancelled_blurs.is_empty());
-        // The normal template policy resumes after that single cancelled blur.
+        // 这一次取消引起的失焦被抑制后，恢复模板的正常策略。
         ui.runtime_mut().scene_mut().request_focus(input);
         ui.runtime_mut()
             .scene_mut()
@@ -2298,8 +2311,8 @@ mod tests {
         assert!(views.drain_actions().is_empty());
         let original_name = original.nodes[&node].name.clone();
 
-        // The field is kept while the editor is focused, but an intervening
-        // author revision invalidates the lease established at first input.
+        // 编辑器聚焦时保留字段；期间出现的作者修订变化，
+        // 会使首次输入时建立的租约失效。
         let next = (*original).clone();
         views.set_document(Some(Arc::new(next)), 8);
         views.set_selection(Some(node));
@@ -2951,8 +2964,8 @@ mod tests {
         let menu = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
         rows.begin_action_batch(&views);
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(13)));
-        // Exercise the actual non-selectable Dropdown. It emits Activated(Text),
-        // rather than the SelectionChanged action used by a Select control.
+        // 验证真实的非选择型 Dropdown：它发出 Activated(Text)，
+        // 而非 Select 控件使用的 SelectionChanged 动作。
         let actions = ui
             .runtime_mut()
             .scene_mut()
@@ -3263,14 +3276,20 @@ mod tests {
         assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
     }
 
-    fn inspector_color_open(
+    fn inspector_color_event(
         rows: &mut UiInspectorRows,
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
-    ) {
-        rows.begin_action_batch(views);
-        let swatch = control(rows, "attribute.background", "ui-row-color");
-        assert!(rows.handle_action(&UiAction::new(swatch, UiActionKind::Opened), views, ui));
+        kind: UiActionKind,
+        rgba: [u8; 4],
+    ) -> WidgetId {
+        let picker = control(rows, "attribute.background", "ui-row-color");
+        rows.handle_action(
+            &UiAction::new(picker, kind).with_value(UiActionValue::Color { rgba, source: None }),
+            views,
+            ui,
+        );
+        picker
     }
 
     fn inspector_color_change(
@@ -3278,156 +3297,112 @@ mod tests {
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
         rgba: [u8; 4],
-    ) {
-        let palette = control(rows, "attribute.background", "ui-color-palette");
-        rows.handle_action(
-            &UiAction::new(palette, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Color { rgba, source: None }),
-            views,
-            ui,
-        );
-        rows.handle_action(
-            &UiAction::new(palette, UiActionKind::Completed)
-                .with_value(UiActionValue::Color { rgba, source: None }),
-            views,
-            ui,
-        );
+    ) -> WidgetId {
+        rows.begin_action_batch(views);
+        inspector_color_event(rows, views, ui, UiActionKind::EditStarted, rgba);
+        let picker = inspector_color_event(rows, views, ui, UiActionKind::ValueChanged, rgba);
+        inspector_color_event(rows, views, ui, UiActionKind::Completed, rgba);
+        picker
     }
 
     #[test]
-    fn inspector_color_palette_is_local_until_one_explicit_confirmation() {
+    fn inspector_color_native_confirmation_submits_once_and_preserves_source_path() {
         let (views, mut ui, mut rows, document, node, _) = fixture("OverlayPanel");
-        inspector_color_open(&mut rows, &views, &mut ui);
-        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
-        inspector_color_change(&mut rows, &views, &mut ui, [30, 40, 50, 64]);
-        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        let rgba = [17, 24, 39, 128];
+        let picker = inspector_color_change(&mut rows, &views, &mut ui, rgba);
         assert!(views.drain_actions().is_empty());
         assert!(!document.nodes[&node].attributes.contains_key("background"));
-        assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
         assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
-        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
+        for _ in 0..2 {
+            inspector_color_event(
+                &mut rows,
+                &views,
+                &mut ui,
+                UiActionKind::EditConfirmed,
+                rgba,
+            );
+        }
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
         rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
-            &views,
-            &mut ui,
-        );
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
-            &views,
-            &mut ui,
-        );
-        // The retained HEX row may emit Enter/blur in the same Host batch.
-        // Its source differs from the modal button, but the pending field/value
-        // identity must still prevent a second author command.
-        let text = control(&mut rows, "attribute.background", "ui-row-text");
-        rows.handle_action(
-            &UiAction::new(text, UiActionKind::Submitted)
+            &UiAction::new(source, UiActionKind::Submitted)
                 .with_value(UiActionValue::Text("#11182780".into())),
             &views,
             &mut ui,
         );
         assert!(
-            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 7 }] if edits.len() == 1 && edits[0].node == node && edits[0].property == "attribute.background" && edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 7 }] if edits.len() == 1 && edits[0].node == node && edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
         );
-        rows.finish_dispatch(confirm, UiInspectorDispatchResult::Completed);
+        rows.finish_dispatch(picker, UiInspectorDispatchResult::Completed);
         rows.sync_color_draft(&mut ui, &views);
         assert!(!rows.color_has_unconfirmed_draft());
     }
 
     #[test]
-    fn inspector_color_cancel_and_modal_dismiss_never_queue_author_changes() {
+    fn inspector_color_cancel_close_and_surface_transition_discard_only_local_candidate() {
         let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
-        for dismissed in [false, true] {
-            inspector_color_open(&mut rows, &views, &mut ui);
+        for kind in [UiActionKind::EditCancelled, UiActionKind::Closed] {
             inspector_color_change(&mut rows, &views, &mut ui, [10, 20, 30, 128]);
-            let source = control(
-                &mut rows,
-                "attribute.background",
-                if dismissed {
-                    "ui-color-modal"
-                } else {
-                    "ui-color-cancel"
-                },
-            );
-            rows.handle_action(
-                &UiAction::new(
-                    source,
-                    if dismissed {
-                        UiActionKind::Dismissed
-                    } else {
-                        UiActionKind::Activated
-                    },
-                ),
-                &views,
-                &mut ui,
-            );
+            inspector_color_event(&mut rows, &views, &mut ui, kind, [10, 20, 30, 128]);
             assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
             assert!(views.drain_actions().is_empty());
         }
-        inspector_color_open(&mut rows, &views, &mut ui);
         inspector_color_change(&mut rows, &views, &mut ui, [10, 20, 30, 128]);
         assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
-        assert!(views.drain_actions().is_empty());
         assert!(!rows.color_has_unconfirmed_draft());
-    }
-
-    #[test]
-    fn inspector_color_invalid_hex_rejects_then_exact_alpha_can_confirm() {
-        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
-        inspector_color_open(&mut rows, &views, &mut ui);
-        let input = control(&mut rows, "attribute.background", "ui-color-hex");
-        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
-        rows.handle_action(
-            &UiAction::new(input, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text("bad hex".into())),
-            &views,
-            &mut ui,
-        );
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
-            &views,
-            &mut ui,
-        );
         assert!(views.drain_actions().is_empty());
-        assert!(rows.color_has_unconfirmed_draft());
-        rows.handle_action(
-            &UiAction::new(input, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text("#11182780".into())),
-            &views,
-            &mut ui,
-        );
-        let alpha = control(&mut rows, "attribute.background", "ui-color-a");
-        rows.handle_action(
-            &UiAction::new(alpha, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text("0.5".into())),
-            &views,
-            &mut ui,
-        );
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
-            &views,
-            &mut ui,
-        );
-        assert!(
-            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
-        );
     }
 
     #[test]
-    fn inspector_color_open_close_preserves_css_token_and_document_identity() {
+    fn inspector_color_source_entry_keeps_exact_hex_token_and_rejects_invalid_value() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let toggle = control(&mut rows, "attribute.background", "ui-color-source-toggle");
+        rows.handle_action(
+            &UiAction::new(toggle, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
+        for value in ["bad hex", "#11182780"] {
+            rows.begin_action_batch(&views);
+            rows.handle_action(
+                &UiAction::new(source, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text(value.into())),
+                &views,
+                &mut ui,
+            );
+            rows.handle_action(
+                &UiAction::new(source, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text(value.into())),
+                &views,
+                &mut ui,
+            );
+            let actions = views.drain_actions();
+            if value == "bad hex" {
+                assert!(actions.is_empty());
+            } else {
+                assert!(
+                    matches!(actions.as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inspector_color_open_close_and_format_selection_preserve_css_source() {
         let (views, mut ui, mut rows, mut document, node, owner) = fixture("OverlayPanel");
         Arc::make_mut(&mut document).stylesheet =
             "Button { background: token(color.accent); }".into();
         views.set_document(Some(document.clone()), 7);
         views.set_selection(Some(node));
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
-        inspector_color_open(&mut rows, &views, &mut ui);
-        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
-            &views,
-            &mut ui,
-        );
+        rows.begin_action_batch(&views);
+        for kind in [
+            UiActionKind::Opened,
+            UiActionKind::SelectionChanged,
+            UiActionKind::Closed,
+        ] {
+            inspector_color_event(&mut rows, &views, &mut ui, kind, [22, 119, 255, 255]);
+        }
         assert!(views.drain_actions().is_empty());
         assert_eq!(
             document.stylesheet,
@@ -3438,16 +3413,99 @@ mod tests {
     }
 
     #[test]
-    fn inspector_color_busy_candidate_requires_explicit_reconfirmation() {
-        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
-        inspector_color_open(&mut rows, &views, &mut ui);
-        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
-        views.set_busy(true);
-        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
+    fn inspector_color_noop_confirmation_preserves_literal_token_and_none() {
+        for source in ["#00112233", "token(color.accent)", "none"] {
+            let (views, mut ui, mut rows, mut document, node, owner) = fixture("OverlayPanel");
+            Arc::make_mut(&mut document)
+                .nodes
+                .get_mut(&node)
+                .unwrap()
+                .attributes
+                .insert("background".into(), source.into());
+            views.set_document(Some(document.clone()), 7);
+            views.set_selection(Some(node));
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            let rgba = editor_ui_shared::color_editor::css_color(source, &ui.theme())
+                .unwrap()
+                .to_rgba();
+            rows.begin_action_batch(&views);
+            for kind in [
+                UiActionKind::Opened,
+                UiActionKind::EditStarted,
+                UiActionKind::SelectionChanged,
+                UiActionKind::EditConfirmed,
+                UiActionKind::Closed,
+            ] {
+                inspector_color_event(&mut rows, &views, &mut ui, kind, rgba);
+            }
+            assert!(views.drain_actions().is_empty());
+            assert_eq!(document.nodes[&node].attributes["background"], source);
+        }
+    }
+
+    #[test]
+    fn inspector_color_mixed_selection_clear_is_one_atomic_none_request() {
+        let (views, mut ui, mut rows, mut document, node, owner) = fixture("OverlayPanel");
+        let doc = Arc::make_mut(&mut document);
+        doc.nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("background".into(), "#112233".into());
+        let mut other = UiLayoutNode::new("Button");
+        other
+            .attributes
+            .insert("background".into(), "#445566".into());
+        let other_id = other.id;
+        doc.nodes.insert(other_id, other);
+        let mut edge = doc.nodes[&doc.root].children[0].clone();
+        edge.child = other_id;
+        doc.nodes.get_mut(&doc.root).unwrap().children.push(edge);
+        views.set_document(Some(document), 7);
+        views.set_selections(Some(node), vec![node, other_id]);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(
+            views
+                .inspector_snapshot()
+                .unwrap()
+                .fields
+                .iter()
+                .find(|field| field.key == "attribute.background")
+                .unwrap()
+                .mixed
+        );
+        rows.begin_action_batch(&views);
+        inspector_color_event(
+            &mut rows,
             &views,
             &mut ui,
+            UiActionKind::Cleared,
+            [0, 0, 0, 0],
+        );
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            [0, 0, 0, 0],
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 7 }] if edits.len() == 2 && edits.iter().all(|edit| edit.value == cell_semantics::SemanticValue::Text("none".into())))
+        );
+    }
+
+    #[test]
+    fn inspector_color_busy_candidate_requires_new_explicit_gesture() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let rgba = [17, 24, 39, 128];
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        views.set_busy(true);
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
         );
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
         assert!(views.drain_actions().is_empty());
@@ -3455,11 +3513,13 @@ mod tests {
         views.set_busy(false);
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
         assert!(views.drain_actions().is_empty());
-        rows.begin_action_batch(&views);
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
             &views,
             &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
         );
         assert!(
             matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("#11182780".into()))
@@ -3467,27 +3527,131 @@ mod tests {
     }
 
     #[test]
-    fn inspector_color_none_is_a_literal_and_revision_change_discards_draft() {
-        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
-        inspector_color_open(&mut rows, &views, &mut ui);
-        let none = control(&mut rows, "attribute.background", "ui-color-none");
-        rows.handle_action(
-            &UiAction::new(none, UiActionKind::Activated),
+    fn inspector_color_stable_rejection_reuses_layout_mesh_and_keeps_candidate() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let rgba = [17, 24, 39, 128];
+        let picker = inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
             &views,
             &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
         );
-        let confirm = control(&mut rows, "attribute.background", "ui-color-confirm");
-        rows.handle_action(
-            &UiAction::new(confirm, UiActionKind::Activated),
+        assert_eq!(views.drain_actions().len(), 1);
+        rows.finish_dispatch(
+            picker,
+            UiInspectorDispatchResult::Rejected("测试拒绝".into()),
+        );
+        let size = Vec2::new(700., 650.);
+        for _ in 0..3 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
+        let retained = text(&ui, source);
+        assert_eq!(retained.0, "#11182780");
+        assert!(retained.1.is_some());
+        for _ in 0..3 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+            assert!(frame.timings.base_mesh_reused);
+            assert_eq!(text(&ui, source), retained);
+            assert!(views.drain_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn inspector_color_closed_pending_keeps_late_rejection_visible() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let rgba = [17, 24, 39, 128];
+        let picker = inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
             &views,
             &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
+        );
+        assert_eq!(views.drain_actions().len(), 1);
+        rows.finish_dispatch(picker, UiInspectorDispatchResult::Pending);
+        inspector_color_event(&mut rows, &views, &mut ui, UiActionKind::Closed, rgba);
+        assert!(rows.color_draft.is_none());
+        rows.finish_dispatch(
+            picker,
+            UiInspectorDispatchResult::Rejected("晚到拒绝".into()),
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
+        let visibility = control(&mut rows, "attribute.background", "ui-color-source-editor");
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(visibility, |widget| widget.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert_eq!(text(&ui, source).0, "#11182780");
+        assert!(text(&ui, source).1.unwrap().contains("晚到拒绝"));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn inspector_color_revision_mismatch_keeps_rejected_candidate_visible() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let rgba = [17, 24, 39, 128];
+        let picker = inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
+        );
+        assert_eq!(views.drain_actions().len(), 1);
+        rows.finish_dispatch(picker, UiInspectorDispatchResult::Pending);
+        views.set_document(Some(document.clone()), 8);
+        views.set_selection(Some(node));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
+        let visibility = control(&mut rows, "attribute.background", "ui-color-source-editor");
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(visibility, |widget| widget.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert_eq!(text(&ui, source).0, "#11182780");
+        assert!(text(&ui, source).1.unwrap().contains("字段未匹配"));
+        assert!(!document.nodes[&node].attributes.contains_key("background"));
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn inspector_color_clear_is_none_and_new_revision_retires_unconfirmed_candidate() {
+        let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
+        let rgba = [17, 24, 39, 128];
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(&mut rows, &views, &mut ui, UiActionKind::Cleared, rgba);
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
         );
         assert!(
             matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, .. }] if edits[0].value == cell_semantics::SemanticValue::Text("none".into()))
         );
         rows.cancel_color_draft(&mut ui);
-        inspector_color_open(&mut rows, &views, &mut ui);
-        inspector_color_change(&mut rows, &views, &mut ui, [17, 24, 39, 128]);
+        rows.submitted.clear();
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
         views.set_document(Some(document), 8);
         views.set_selection(Some(node));
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
@@ -3496,65 +3660,125 @@ mod tests {
     }
 
     #[test]
-    fn inspector_color_modal_uses_global_portal_and_palette_is_inline_in_light_theme() {
+    fn inspector_color_source_row_keeps_rgb_readable_in_narrow_inspector() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        for (name, keys) in [
+            ("ui-slot-group", vec![]),
+            ("ui-attribute-group", vec!["attributes"]),
+        ] {
+            let id = ui.output().id(name).unwrap();
+            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_active_keys(keys);
+            });
+        }
+        let size = Vec2::new(300., 650.);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        let picker = control(&mut rows, "attribute.background", "ui-row-color");
+        let source_toggle = control(&mut rows, "attribute.background", "ui-color-source-toggle");
+        let reset = control(&mut rows, "attribute.background", "ui-row-reset");
+        let picker_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(picker, |w| w.bounds())
+            .unwrap();
+        let toggle_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(source_toggle, |w| w.bounds())
+            .unwrap();
+        assert!(toggle_bounds.min.y >= picker_bounds.max.y);
+        let reset_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(reset, |w| w.bounds())
+            .unwrap();
+        assert!(reset_bounds.min.y >= picker_bounds.max.y);
+        assert!(toggle_bounds.max.x <= reset_bounds.min.x);
+        ui.runtime()
+            .scene()
+            .with_widget(picker, |widget| {
+                let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                let style = picker.style();
+                let text_width = picker_bounds.width()
+                    - style.trigger_padding.x * 2.
+                    - style.swatch_size
+                    - style.trigger_gap;
+                let required =
+                    eui::widgets::widget::estimate_text_size("rgb(22, 119, 255)", style.font_size)
+                        .x;
+                assert!(
+                    text_width >= required,
+                    "RGB 文本不能被源码辅助入口挤成省略号：picker={picker_bounds:?}, text_width={text_width}, required={required}, source_toggle={toggle_bounds:?}"
+                );
+            })
+            .unwrap();
+        rows.handle_action(
+            &UiAction::new(source_toggle, UiActionKind::Activated),
+            &views,
+            &mut ui,
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        let source = control(&mut rows, "attribute.background", "ui-row-text");
+        let source_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(source, |w| w.bounds())
+            .unwrap();
+        let toggle_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(source_toggle, |w| w.bounds())
+            .unwrap();
+        assert!(source_bounds.max.x <= toggle_bounds.min.x);
+        assert!(source_bounds.height() > 0.);
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn inspector_color_native_popup_escapes_scroll_clip_and_drag_sync_preserves_candidate() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
         ui.set_theme_with_mounted_outputs(Theme::light(), &mut rows.outputs_mut())
             .unwrap();
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
-        let size = Vec2::new(700.0, 650.0);
-        let slots = ui.output().id("ui-slot-group").unwrap();
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(slots, |widget| {
+        let size = Vec2::new(700., 650.);
+        for (name, keys) in [
+            ("ui-slot-group", vec![]),
+            ("ui-attribute-group", vec!["attributes"]),
+        ] {
+            let id = ui.output().id(name).unwrap();
+            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                 widget
                     .as_any_mut()
                     .downcast_mut::<eui::Collapse>()
                     .unwrap()
-                    .set_active_keys(std::iter::empty::<&str>());
+                    .set_active_keys(keys);
             });
-        let attributes = ui.output().id("ui-attribute-group").unwrap();
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(attributes, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Collapse>()
-                    .unwrap()
-                    .set_active_keys(["attributes"]);
-            });
+        }
         ui.runtime_mut().scene_mut().update(
             size,
             eui::UiInput {
-                delta_seconds: 1.0,
+                delta_seconds: 1.,
                 ..Default::default()
             },
         );
         ui.runtime_mut().scene_mut().render(size);
-        let swatch = control(&mut rows, "attribute.background", "ui-row-color");
-        let text = control(&mut rows, "attribute.background", "ui-row-text");
-        let label = control(&mut rows, "attribute.background", "ui-row-label");
-        let swatch_bounds = ui
+        let picker = control(&mut rows, "attribute.background", "ui-row-color");
+        let bounds = ui
             .runtime()
             .scene()
-            .with_widget(swatch, |widget| widget.bounds())
+            .with_widget(picker, |widget| widget.bounds())
             .unwrap();
-        assert_eq!(swatch_bounds.size(), Vec2::splat(24.0));
-        let text_bounds = ui
-            .runtime()
-            .scene()
-            .with_widget(text, |widget| widget.bounds())
-            .unwrap();
-        assert!(text_bounds.width() > 24.0 && text_bounds.height() > 0.0);
-        let label_bounds = ui
-            .runtime()
-            .scene()
-            .with_widget(label, |widget| widget.bounds())
-            .unwrap();
-        assert!(label_bounds.width() > 0.0 && label_bounds.height() > 0.0);
-
-        // Bring the real entry into the scroll viewport and assert its hit target.
-        // This must fail for the previous zero-size AnchorPanel; a fabricated
-        // Opened action must never stand in for clickable production geometry.
+        assert!(bounds.width() > 100. && bounds.height() == 24.);
+        assert!(bounds.max.x <= size.x);
         let scroll = ui.output().id("ui-inspector-scroll").unwrap();
         ui.runtime_mut()
             .scene_mut()
@@ -3563,8 +3787,8 @@ mod tests {
                     .as_any_mut()
                     .downcast_mut::<eui::widgets::ScrollView>()
                     .unwrap();
-                let y = (swatch_bounds.min.y - scroll.viewport_rect().min.y - 32.0).max(0.0);
-                scroll.set_scroll_offset(Vec2::new(0.0, y));
+                let y = (bounds.min.y - scroll.viewport_rect().min.y - 32.).max(0.);
+                scroll.set_scroll_offset(Vec2::new(0., y));
             });
         ui.runtime_mut().scene_mut().render(size);
         let offset = ui
@@ -3578,8 +3802,8 @@ mod tests {
                     .scroll_offset()
             })
             .unwrap();
-        let point = (swatch_bounds.min + swatch_bounds.max) * 0.5 - offset;
-        assert_eq!(ui.runtime().scene().hit_test_widget(point), Some(swatch));
+        let point = (bounds.min + bounds.max) * 0.5 - offset;
+        assert_eq!(ui.runtime().scene().hit_test_widget(point), Some(picker));
         rows.begin_action_batch(&views);
         let frame = ui.runtime_mut().scene_mut().update(
             size,
@@ -3597,7 +3821,7 @@ mod tests {
             frame
                 .actions
                 .iter()
-                .any(|action| action.source == swatch && action.kind == UiActionKind::Opened)
+                .any(|action| action.source == picker && action.kind == UiActionKind::Opened)
         );
         for action in &frame.actions {
             rows.handle_action(action, &views, &mut ui);
@@ -3617,47 +3841,66 @@ mod tests {
             rows.handle_action(action, &views, &mut ui);
         }
         ui.runtime_mut().scene_mut().render(size);
-        let modal = control(&mut rows, "attribute.background", "ui-color-modal");
-        let palette = control(&mut rows, "attribute.background", "ui-color-palette");
-        ui.runtime()
-            .scene()
-            .with_widget(modal, |widget| {
-                let descriptor = widget.overlay_descriptor().unwrap();
-                assert!(descriptor.portal && descriptor.focus_scope);
-                assert_eq!(descriptor.bounds.width(), 700.0);
-            })
-            .unwrap();
-        let alpha_point = ui
+        let entry = ui
             .runtime()
             .scene()
-            .with_widget(palette, |widget| {
-                let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
-                assert!(picker.inline_palette());
-                assert!(picker.overlay_descriptor().is_none());
-                assert!(picker.bounds().width() >= 280.0);
-                let bounds = picker.bounds();
-                let style = picker.style();
-                Vec2::new(
-                    (bounds.min.x + bounds.max.x) * 0.5,
-                    bounds.min.y
-                        + style.popup_padding.y
-                        + style.palette_height
-                        + style.section_gap
-                        + style.bar_height
-                        + style.bar_gap
-                        + style.bar_height * 0.5,
-                )
+            .overlay_manager()
+            .entries()
+            .iter()
+            .find(|entry| entry.owner == picker)
+            .unwrap();
+        assert!(entry.focus_scope);
+        assert_eq!(entry.kind, eui::OverlayKind::ColorPicker);
+        assert!(
+            ui.runtime()
+                .scene()
+                .with_widget(picker, |widget| widget.overlay_escapes_parent_clip())
+                .unwrap()
+        );
+        assert!(entry.bounds.width() >= 280. && entry.bounds.width() < size.x);
+        assert!(entry.bounds.min.x >= 0. && entry.bounds.max.x <= size.x);
+        let popup = entry.bounds;
+        let style = ui
+            .runtime()
+            .scene()
+            .with_widget(picker, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::ColorPicker>()
+                    .unwrap()
+                    .style()
+                    .clone()
             })
             .unwrap();
-        assert_eq!(
-            ui.runtime().scene().hit_test_widget(alpha_point),
-            Some(palette)
-        );
+        ui.runtime()
+            .scene()
+            .with_widget(picker, |widget| {
+                let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                assert!(!picker.allow_clear(), "属性颜色弹层不显示顶部清空按钮");
+                // 对照同一样式开启清空入口的高度，确认关闭后连同标题留白一起收回。
+                let mut with_clear = picker.clone();
+                with_clear.set_allow_clear(true);
+                let expanded = with_clear.popup_bounds().unwrap();
+                assert!(expanded.height() > popup.height() + style.section_gap);
+            })
+            .unwrap();
+        let alpha = popup.min
+            + Vec2::new(
+                popup.width() * 0.5,
+                style.popup_padding.y
+                    + style.palette_height
+                    + style.section_gap
+                    + style.bar_height
+                    + style.bar_gap
+                    + style.bar_height * 0.5,
+            );
+        assert_eq!(ui.runtime().scene().hit_test_widget(alpha), Some(picker));
+        rows.begin_action_batch(&views);
         let frame = ui.runtime_mut().scene_mut().update(
             size,
             eui::UiInput {
                 pointer: Some(eui::PointerState {
-                    position: alpha_point,
+                    position: alpha,
                     pressed: true,
                     released: false,
                 }),
@@ -3665,27 +3908,82 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(
-            frame.actions.iter().any(|action| action.source == palette
-                && action.kind == UiActionKind::ValueChanged
-                && matches!(
-                    action.value,
-                    UiActionValue::Color {
-                        rgba: [_, _, _, 128],
-                        ..
-                    }
-                )),
-            "Alpha hit {alpha_point:?}, actions {:?}, picker {}",
-            frame.actions,
-            ui.runtime()
-                .scene()
-                .with_widget(palette, |widget| {
-                    format!(
-                        "{:?}",
-                        widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap()
-                    )
-                })
-                .unwrap(),
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        let value = ui
+            .runtime()
+            .scene()
+            .with_widget(picker, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::ColorPicker>()
+                    .unwrap()
+                    .value()
+            })
+            .unwrap();
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        for _ in 0..3 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            // 兼容 UiInput 的 pointer=None 明确表示设备离开并发送 Cancel；
+            // 普通按住空帧保留指针位置和按下状态，不重复发送 pressed 边沿。
+            let frame = ui.runtime_mut().scene_mut().update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: alpha,
+                        pressed: true,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert!(
+                !frame
+                    .actions
+                    .iter()
+                    .any(|action| action.kind == UiActionKind::EditCancelled)
+            );
+            for action in &frame.actions {
+                rows.handle_action(action, &views, &mut ui);
+            }
+            assert_eq!(
+                ui.runtime()
+                    .scene()
+                    .with_widget(picker, |widget| widget
+                        .as_any()
+                        .downcast_ref::<eui::ColorPicker>()
+                        .unwrap()
+                        .value())
+                    .unwrap(),
+                value
+            );
+            assert!(views.drain_actions().is_empty());
+        }
+        // 真实丢失指针应恢复作者值并丢弃候选，不能伪装成一次提交。
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert!(frame.actions.iter().any(|action| action.source == picker && action.kind == UiActionKind::EditCancelled));
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        assert!(views.drain_actions().is_empty());
+        // 同一弹层中下一次真实手势仍能正常确认一次。
+        rows.begin_action_batch(&views);
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: alpha,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
         );
         for action in &frame.actions {
             rows.handle_action(action, &views, &mut ui);
@@ -3694,7 +3992,7 @@ mod tests {
             size,
             eui::UiInput {
                 pointer: Some(eui::PointerState {
-                    position: alpha_point,
+                    position: alpha,
                     pressed: false,
                     released: true,
                 }),
@@ -3704,22 +4002,80 @@ mod tests {
         for action in &frame.actions {
             rows.handle_action(action, &views, &mut ui);
         }
-        assert!(rows.color_has_unconfirmed_draft());
-        assert!(views.drain_actions().is_empty());
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 7 }] if edits.len() == 1)
+        );
         assert_eq!(views.inspector_snapshot().unwrap().revision, 7);
         assert!(!document.nodes[&node].attributes.contains_key("background"));
-        let frame = ui.runtime_mut().scene_mut().update(
-            size,
-            eui::UiInput {
-                cancel: true,
-                ..Default::default()
-            },
-        );
-        for action in &frame.actions {
-            rows.handle_action(action, &views, &mut ui);
-        }
-        assert!(!rows.color_has_unconfirmed_draft());
+    }
+
+    #[test]
+    fn inspector_color_trigger_focus_without_draft_is_safe_to_cancel() {
+        let (views, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+        let picker = control(&mut rows, "attribute.background", "ui-row-color");
+        ui.runtime_mut().scene_mut().request_focus(picker);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(700., 650.), Default::default());
+        assert!(!rows.cancel_focused_draft_for_transition(&mut ui, &views));
         assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn inspector_color_accepted_revision_keeps_popup_and_next_gesture_uses_new_lease() {
+        let (views, mut ui, mut rows, mut document, node, owner) = fixture("OverlayPanel");
+        let picker = control(&mut rows, "attribute.background", "ui-row-color");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(picker, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::ColorPicker>()
+                    .unwrap()
+                    .set_open(true)
+            });
+        let rgba = [17, 24, 39, 128];
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
+        );
+        assert_eq!(views.drain_actions().len(), 1);
+        Arc::make_mut(&mut document)
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .attributes
+            .insert("background".into(), "#11182780".into());
+        views.set_document(Some(document), 8);
+        views.set_selection(Some(node));
+        rows.finish_dispatch(picker, UiInspectorDispatchResult::Completed);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert!(
+            ui.runtime()
+                .scene()
+                .with_widget(picker, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::ColorPicker>()
+                    .unwrap()
+                    .is_popup_visible())
+                .unwrap()
+        );
+        let rgba = [30, 40, 50, 64];
+        inspector_color_change(&mut rows, &views, &mut ui, rgba);
+        inspector_color_event(
+            &mut rows,
+            &views,
+            &mut ui,
+            UiActionKind::EditConfirmed,
+            rgba,
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [crate::UiAuthorAction::SetProperties { edits, revision: 8 }] if edits[0].value == cell_semantics::SemanticValue::Text("#1E283240".into()))
+        );
     }
 
     #[test]
@@ -3754,8 +4110,8 @@ mod tests {
         let input = control(&mut rows, "widget.name", "ui-row-text");
         let original = text(&ui, input).0;
         let size = Vec2::new(360., 600.);
-        // Direct control integrations can change an unfocused buffer without
-        // an Inspector action; the next synchronization must still restore it.
+        // 直接控件接入可能在没有属性动作时改变未聚焦的缓冲；
+        // 下一次同步仍须恢复其作者值。
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(input, |w| {
@@ -3833,7 +4189,7 @@ mod tests {
             .unwrap()
             .attributes
             .insert("type".into(), "primary".into());
-        // Do not use revision alone as the projection cache identity.
+        // 不能单独使用修订号标识投影缓存。
         views.set_document(Some(Arc::new(changed)), 8);
         views.set_selection(Some(first));
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
@@ -3906,8 +4262,8 @@ mod tests {
         assert_eq!(rejected.0, "invalid margin");
         assert!(rejected.1.is_some());
         let size = Vec2::new(360., 600.);
-        // A rejected submission requests focus. Settle that real focus handoff
-        // and its projection before measuring repeated unchanged error display.
+        // 被拒绝的提交会请求焦点；测量重复的同值错误展示前，
+        // 先完成真实焦点交接及其投影同步。
         for _ in 0..2 {
             rows.sync(&mut ui, &views, Some(owner)).unwrap();
             ui.runtime_mut()
@@ -3931,5 +4287,76 @@ mod tests {
             views.drain_actions().as_slice(),
             [crate::UiAuthorAction::SetSlots { .. }]
         ));
+    }
+
+    #[test]
+    fn alignment_real_pointer_routes_one_frozen_slot_intent_and_rejection_keeps_author_value() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let alignment = control(&mut rows, "slot.overlay.horizontal", "ui-row-alignment");
+        let size = Vec2::new(360., 600.);
+        ui.runtime_mut().update(size);
+        let point = ui
+            .runtime()
+            .scene()
+            .with_widget(alignment, |widget| {
+                let bounds = widget.bounds();
+                // End is the third of four compact options; stay away from borders.
+                Vec2::new(
+                    bounds.min.x + bounds.width() * 0.625,
+                    (bounds.min.y + bounds.max.y) * 0.5,
+                )
+            })
+            .unwrap();
+        rows.begin_action_batch(&views);
+        ui.runtime_mut().pointer_moved(point);
+        ui.runtime_mut().pointer_pressed();
+        ui.runtime_mut().pointer_released();
+        let frame = ui.runtime_mut().update(size);
+        let selections: Vec<_> = frame
+            .actions
+            .iter()
+            .filter(|action| {
+                action.source == alignment && action.kind == UiActionKind::SelectionChanged
+            })
+            .collect();
+        assert_eq!(selections.len(), 1, "real retained control must emit once");
+        assert_eq!(selections[0].value, UiActionValue::Text("End".into()));
+        assert!(rows.handle_action(selections[0], &views, &mut ui));
+        let actions = views.drain_actions();
+        assert!(
+            matches!(actions.as_slice(), [crate::UiAuthorAction::SetSlots {
+            revision: 7, edits, generation: None,
+        }] if matches!(edits.as_slice(), [(target, StoredSlot::Overlay {
+            horizontal: StoredAlign::End, vertical: StoredAlign::Start, ..
+        })] if *target == node))
+        );
+        assert!(matches!(
+            original.layout(node),
+            Some(StoredSlot::Overlay {
+                horizontal: StoredAlign::Start,
+                ..
+            })
+        ));
+        rows.finish_dispatch(
+            alignment,
+            UiInspectorDispatchResult::Rejected("denied".into()),
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let selected = ui
+            .runtime()
+            .scene()
+            .with_widget(alignment, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<AlignmentStripWidget>()
+                    .unwrap()
+                    .selected()
+            })
+            .unwrap();
+        assert_eq!(selected, Some(AlignmentChoice::Start));
+        assert!(
+            views.drain_actions().is_empty(),
+            "projection cannot retry rejected command"
+        );
     }
 }

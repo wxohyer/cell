@@ -1,13 +1,15 @@
-//! Unicode 10 compatibility wrapper. Data and algorithm: xi-unicode via Fontdue 0.8.0,
+//! Unicode 10 兼容包装；数据与算法来自经 Fontdue 0.8.0 引入的 xi-unicode。
 //! Copyright 2016 The xi-editor Authors, Apache-2.0; see LICENSE-APACHE and NOTICE.
 mod tables;
 use tables::*;
+/// 当前标量之前的断行机会：无、软断行或硬换行。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Opportunity {
     None,
     Soft,
     Hard,
 }
+/// Unicode 10 兼容断行状态机；每个文本流独立保存当前表状态。
 pub(super) struct Linebreaker {
     state: u8,
 }
@@ -15,7 +17,7 @@ impl Linebreaker {
     pub fn new() -> Self {
         Self { state: 0 }
     }
-    /// Break opportunity immediately before this scalar. Input uses Rust's safe char iterator.
+    /// 返回当前标量之前的断行机会；输入使用 Rust 安全 char 迭代器。
     pub fn next(&mut self, scalar: char) -> Opportunity {
         let cp = scalar as usize;
         let class = if cp < 0x800 {

@@ -1,4 +1,4 @@
-//! Semantic text presentation normalized around Ant Design Typography roles.
+//! 围绕 Ant Design Typography 角色统一的语义文本展示。
 
 use std::cell::Cell;
 
@@ -17,6 +17,7 @@ use crate::{
     widgets::{UiActionKind, UiActionValue},
 };
 
+/// 文本、段落或标题的排版角色，用于选择主题字阶及块级布局。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TypographyVariant {
     #[default]
@@ -26,6 +27,7 @@ pub enum TypographyVariant {
 }
 
 impl TypographyVariant {
+    /// 返回当前标题文本。
     pub fn title(level: u8) -> Self {
         Self::Title(level.clamp(1, 5))
     }
@@ -35,6 +37,7 @@ impl TypographyVariant {
     }
 }
 
+/// 文本的语义色调，用于选择主题调色板颜色。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TypographyTone {
     #[default]
@@ -45,6 +48,7 @@ pub enum TypographyTone {
     Danger,
 }
 
+/// 文本装饰开关集合；只描述展示，不持有正文。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TypographyDecorations {
     pub mark: bool,
@@ -56,16 +60,19 @@ pub struct TypographyDecorations {
     pub italic: bool,
 }
 
+/// 可复制配置，可选文本覆盖实际复制内容；复制结果仍须等待宿主回执。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypographyCopyable {
     pub text: Option<String>,
 }
 
+/// 行内编辑配置，声明最大长度，不持有编辑缓冲。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TypographyEditable {
     pub max_length: Option<usize>,
 }
 
+/// 多行省略与展开／收起配置，拥有后缀和操作文案，不持有实际展开状态。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypographyEllipsis {
     pub rows: u16,
@@ -89,6 +96,7 @@ impl Default for TypographyEllipsis {
     }
 }
 
+/// 排版控件装饰区的局部操作身份，用于命中及激活判定。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TypographyAction {
     Copy,
@@ -98,6 +106,7 @@ enum TypographyAction {
 
 const COPY_FEEDBACK_SECONDS: f32 = 1.5;
 
+/// 排版测量的派生结果，保存显示文本、裁切状态及操作区域，不改写正文。
 #[derive(Clone, Debug)]
 struct TypographyLayout {
     size: Vec2,
@@ -107,6 +116,7 @@ struct TypographyLayout {
     action_bounds: Vec<(TypographyAction, Rect)>,
 }
 
+/// 排版文字、块级留白及装饰表面的视觉配置。
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypographyStyle {
     pub color: Color32,
@@ -124,6 +134,7 @@ pub struct TypographyStyle {
 }
 
 impl TypographyStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme, variant: TypographyVariant, tone: TypographyTone) -> Self {
         let token = match variant {
             TypographyVariant::Text => theme.typography.text,
@@ -164,6 +175,7 @@ impl TypographyStyle {
     }
 }
 
+/// 拥有展示正文、行内编辑缓冲和展开／复制反馈状态的语义排版控件；宿主通过 Action 接收变更与剪贴板请求。
 pub struct Typography {
     id: WidgetId,
     text: String,
@@ -198,18 +210,22 @@ pub struct Typography {
 }
 
 impl Typography {
+    /// 以默认主题创建普通文本角色，复制、编辑与省略能力默认关闭。
     pub fn text(text: impl Into<String>) -> Self {
         Self::new(text, TypographyVariant::Text)
     }
 
+    /// 以默认主题创建块级段落角色。
     pub fn paragraph(text: impl Into<String>) -> Self {
         Self::new(text, TypographyVariant::Paragraph)
     }
 
+    /// 返回当前标题文本。
     pub fn title(level: u8, text: impl Into<String>) -> Self {
         Self::new(text, TypographyVariant::title(level))
     }
 
+    /// 按给定角色创建主题管理的正文控件，初始未编辑且未展开。
     pub fn new(text: impl Into<String>, variant: TypographyVariant) -> Self {
         let theme = Theme::default();
         Self {
@@ -246,10 +262,12 @@ impl Typography {
         }
     }
 
+    /// 返回已保存的展示正文，不读取当前编辑草稿。
     pub fn text_content(&self) -> &str {
         &self.text
     }
 
+    /// 静默投影正文并推进编辑修订，令旧延后剪贴板编辑失效；文本变化请求 Layout。
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         let text = text.into();
@@ -260,10 +278,12 @@ impl Typography {
         }
     }
 
+    /// 返回当前展示形态。
     pub fn variant(&self) -> TypographyVariant {
         self.variant
     }
 
+    /// 切换排版角色并刷新主题管理样式；变化请求 Layout。
     pub fn set_variant(&mut self, variant: TypographyVariant) {
         if self.variant != variant {
             self.variant = variant;
@@ -271,10 +291,12 @@ impl Typography {
         }
     }
 
+    /// 返回当前语义色调。
     pub fn tone(&self) -> TypographyTone {
         self.tone
     }
 
+    /// 切换语义色调并刷新主题管理样式；现有实现同时请求 Layout 与重绘。
     pub fn set_tone(&mut self, tone: TypographyTone) {
         if self.tone != tone {
             self.tone = tone;
@@ -282,10 +304,12 @@ impl Typography {
         }
     }
 
+    /// 返回当前文本装饰配置。
     pub fn decorations(&self) -> TypographyDecorations {
         self.decorations
     }
 
+    /// 静默设置装饰组合，变化请求 Layout 与重绘。
     pub fn set_decorations(&mut self, decorations: TypographyDecorations) {
         if self.decorations != decorations {
             self.decorations = decorations;
@@ -294,6 +318,7 @@ impl Typography {
         }
     }
 
+    /// 静默设置禁用状态并推进编辑修订；门禁变化请求 Paint，不直接确认编辑。
     pub fn set_disabled(&mut self, disabled: bool) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.disabled != disabled {
@@ -302,6 +327,7 @@ impl Typography {
         }
     }
 
+    /// 设置复制配置；关闭时清空复制反馈计时，变化请求 Layout。
     pub fn set_copyable(&mut self, copyable: Option<TypographyCopyable>) {
         if self.copyable != copyable {
             self.copyable = copyable;
@@ -313,10 +339,12 @@ impl Typography {
         }
     }
 
+    /// 返回当前复制配置。
     pub fn copyable(&self) -> Option<&TypographyCopyable> {
         self.copyable.as_ref()
     }
 
+    /// 设置编辑配置并推进编辑修订；关闭时结束编辑并清除组合文本，变化请求 Layout。
     pub fn set_editable(&mut self, editable: Option<TypographyEditable>) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.editable != editable {
@@ -330,14 +358,17 @@ impl Typography {
         }
     }
 
+    /// 返回当前行内编辑配置。
     pub fn editable(&self) -> Option<TypographyEditable> {
         self.editable
     }
 
+    /// 查询当前是否处于行内编辑。
     pub fn is_editing(&self) -> bool {
         self.editing
     }
 
+    /// 静默开关行内编辑并推进修订；进入时复制正文为草稿，退出时清除组合文本及光标，不自动提交。
     pub fn set_editing(&mut self, editing: bool) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if editing == self.editing || (editing && self.editable.is_none()) {
@@ -356,6 +387,7 @@ impl Typography {
         self.layout_dirty = true;
     }
 
+    /// 设置省略策略，将行数至少设为 1，复位展开状态并请求 Layout。
     pub fn set_ellipsis(&mut self, ellipsis: Option<TypographyEllipsis>) {
         if self.ellipsis != ellipsis {
             self.ellipsis = ellipsis.map(|mut config| {
@@ -368,18 +400,22 @@ impl Typography {
         }
     }
 
+    /// 返回当前省略策略配置。
     pub fn ellipsis(&self) -> Option<&TypographyEllipsis> {
         self.ellipsis.as_ref()
     }
 
+    /// 查询最近布局是否实际省略了文本。
     pub fn is_ellipsized(&self) -> bool {
         self.ellipsized
     }
 
+    /// 查询当前展开状态。
     pub fn expanded(&self) -> bool {
         self.expanded
     }
 
+    /// 静默投影展开状态；变化请求 Layout 与重绘。
     pub fn set_expanded(&mut self, expanded: bool) {
         if self.expanded != expanded {
             self.expanded = expanded;
@@ -388,10 +424,12 @@ impl Typography {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &TypographyStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TypographyStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -1274,6 +1312,7 @@ impl Widget for Typography {
 }
 
 impl Typography {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: TypographyStyle) {
         if self.style == style {
             return;
@@ -1282,6 +1321,7 @@ impl Typography {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: TypographyStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1290,6 +1330,7 @@ impl Typography {
 }
 
 impl TypographyStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.font_size == other.font_size
             && self.line_height == other.line_height
@@ -1303,6 +1344,7 @@ impl TypographyStyle {
 }
 
 impl Typography {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

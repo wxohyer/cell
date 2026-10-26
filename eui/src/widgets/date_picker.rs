@@ -35,19 +35,23 @@ pub struct DateValue {
 }
 
 impl DateValue {
+    /// 仅在年份与公历月日均有效时构造无时区日期，否则返回 None。
     pub fn from_ymd(year: u16, month: u8, day: u8) -> Option<Self> {
         (year > 0 && month > 0 && month <= 12 && day > 0 && day <= days_in_month(year, month))
             .then_some(Self { year, month, day })
     }
 
+    /// 返回日期的公历年份。
     pub const fn year(self) -> u16 {
         self.year
     }
 
+    /// 返回 1..12 的公历月份。
     pub const fn month(self) -> u8 {
         self.month
     }
 
+    /// 返回该月内从 1 开始的日期。
     pub const fn day(self) -> u8 {
         self.day
     }
@@ -66,6 +70,7 @@ impl DateValue {
     }
 }
 
+/// 报告用户确认的日期变化、清空、浏览年月与弹层打开状态变化。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum DatePickerEvent {
     #[default]
@@ -89,6 +94,7 @@ pub enum DatePanelMode {
     Year,
 }
 
+/// 组合文本输入与日历面板，分别保留已确认日期、导航位置和待确认草稿。
 #[derive(Clone)]
 pub struct DatePicker {
     id: WidgetId,
@@ -142,10 +148,12 @@ impl Default for DatePicker {
 }
 
 impl DatePicker {
+    /// 按默认主题创建空日期输入与关闭的日历弹层。
     pub fn new() -> Self {
         Self::themed(DatePickerStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式日期输入与日历样式创建控件，不自动跟随主题。
     pub fn with_style(style: DatePickerStyle) -> Self {
         Self::themed(style, false)
     }
@@ -172,7 +180,7 @@ impl DatePicker {
             draft: None,
             need_confirm: false,
             pressed_cell: None,
-            input: TextInput::new(),
+            input: TextInput::with_style(TextInputStyle::from_theme(&Theme::default())),
             input_dirty: false,
             input_pointer_capture: false,
             input_read_only: false,
@@ -199,10 +207,12 @@ impl DatePicker {
         }
     }
 
+    /// 返回当前已确认日期，不包含待确认草稿。
     pub fn value(&self) -> Option<DateValue> {
         self.value
     }
 
+    /// 静默替换已确认值并同步输入与草稿；非空日期同时更新浏览年月。
     pub fn set_value(&mut self, value: Option<DateValue>) {
         if self.value != value {
             self.value = value;
@@ -216,6 +226,7 @@ impl DatePicker {
         }
     }
 
+    /// 接受非空格式并刷新已确认日期文本；不改变日期值。
     pub fn set_format(&mut self, format: impl Into<String>) {
         let format = format.into();
         if !format.trim().is_empty() && self.format != format {
@@ -225,10 +236,12 @@ impl DatePicker {
         }
     }
 
+    /// 返回当前显示格式配置。
     pub fn format(&self) -> &str {
         &self.format
     }
 
+    /// 静默同步标准输入框的占位文本，不改变日期。
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
         let placeholder = placeholder.into();
         if self.placeholder != placeholder {
@@ -242,6 +255,7 @@ impl DatePicker {
         &self.placeholder
     }
 
+    /// 设置清空入口是否可用，变化时请求绘制。
     pub fn set_allow_clear(&mut self, allow_clear: bool) {
         if self.allow_clear != allow_clear {
             self.allow_clear = allow_clear;
@@ -253,6 +267,7 @@ impl DatePicker {
         self.allow_clear
     }
 
+    /// 设置今天入口可见性，变化时更新日历弹层边界。
     pub fn set_show_today(&mut self, show_today: bool) {
         if self.show_today != show_today {
             self.show_today = show_today;
@@ -265,6 +280,7 @@ impl DatePicker {
         self.show_today
     }
 
+    /// 同步输入可用性；禁用时关闭日历，恢复已确认文本并清理指针、选择和悬停暂态。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -282,10 +298,12 @@ impl DatePicker {
         }
     }
 
+    /// 返回控件当前可用状态。
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// 设置可选最早日期并约束浏览面板与光标，不主动改写已确认值。
     pub fn set_min_date(&mut self, value: Option<DateValue>) {
         if self.min_date != value {
             self.min_date = value;
@@ -298,6 +316,7 @@ impl DatePicker {
         self.min_date
     }
 
+    /// 设置可选最晚日期并约束浏览面板与光标，不主动改写已确认值。
     pub fn set_max_date(&mut self, value: Option<DateValue>) {
         if self.max_date != value {
             self.max_date = value;
@@ -310,6 +329,7 @@ impl DatePicker {
         self.max_date
     }
 
+    /// 静默调整日历可见性；禁用时不能打开，关闭时丢弃未确认草稿并恢复已确认文本。
     pub fn set_open(&mut self, open: bool) {
         let open = open && self.enabled;
         if self.open != open {
@@ -333,18 +353,22 @@ impl DatePicker {
         }
     }
 
+    /// 返回当前目标打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 返回当前浏览面板的年份与月份。
     pub fn panel_date(&self) -> (u16, u8) {
         (self.panel_year, self.panel_month)
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &DatePickerStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut DatePickerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -353,10 +377,12 @@ impl DatePicker {
         &mut self.style
     }
 
+    /// 仅在日历打开时返回当前弹层矩形。
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
     }
 
+    /// 注入弹层可用视口，变化时重新计算日历位置。
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
@@ -515,6 +541,7 @@ impl DatePicker {
         self.format_value(value)
     }
 
+    /// 推进日期字段与日历输入，返回值确认、清空、导航和打开状态回执。
     pub fn update_interaction(&mut self, interaction: EventState) -> DatePickerEvent {
         if !self.enabled {
             return DatePickerEvent::None;
@@ -540,7 +567,7 @@ impl DatePicker {
                     self.set_open(false);
                     return DatePickerEvent::Cleared;
                 }
-                // Text area retains the open popup while placing the text caret.
+                // 文本区定位光标时保持弹层打开。
                 if !self.open || pointer.position.x >= self.field_bounds.max.x - 26. {
                     self.set_open(!self.open);
                     return if self.open {
@@ -743,7 +770,7 @@ impl Widget for DatePicker {
             }
             crate::SemanticsAction::SetValue(text) => {
                 let date = self.parse_text(text).filter(|v| self.date_is_enabled(*v))?;
-                // Setting a semantic value is an explicit confirmation, like typing Enter.
+                // 语义设置值与输入 Enter 一样，属于显式确认。
                 self.draft = Some(date);
                 self.input_dirty = false;
                 self.confirm()
@@ -759,6 +786,7 @@ impl Widget for DatePicker {
         self.style.size
     }
 
+    /// 安排日期字段、日历锚点和内嵌输入，集中执行真实几何更新。
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = Vec2::new(
             self.style.size.x.min(max_size.x),
@@ -771,6 +799,8 @@ impl Widget for DatePicker {
         );
         self.update_popup_bounds();
         self.update_input_style();
+        self.input
+            .layout(self.field_bounds.min, self.field_bounds.size());
         self.layout_dirty = false;
     }
 
@@ -879,10 +909,12 @@ impl Widget for DatePicker {
     fn is_dirty(&self) -> bool {
         self.dirty || self.input.is_dirty()
     }
+    /// 合并内部编辑器的失效，防止字体或尺寸变化被降为纯绘制更新。
     fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        if self.layout_dirty {
+        let input = self.input.invalidation();
+        if self.layout_dirty || input.needs_layout() {
             crate::WidgetInvalidation::Layout
-        } else if self.dirty || self.input.is_dirty() {
+        } else if self.dirty || input.needs_paint() {
             super::widget::WidgetInvalidation::Paint
         } else {
             super::widget::WidgetInvalidation::Clean
@@ -900,6 +932,7 @@ impl Widget for DatePicker {
     }
 }
 
+/// 配置日期输入框、日历弹层及其导航和选中态的视觉参数。
 #[derive(Clone, Debug, PartialEq)]
 pub struct DatePickerStyle {
     pub size: Vec2,
@@ -937,6 +970,7 @@ pub struct DatePickerStyle {
 }
 
 impl DatePickerStyle {
+    /// 从主题解析日期输入与日历弹层的默认视觉参数。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -1085,6 +1119,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl DatePicker {
+    /// 应用日期字段最终样式，并同步内嵌输入；尺寸变化由下一次正式布局处理。
     fn apply_resolved_style(&mut self, style: DatePickerStyle) {
         if self.style == style {
             return;
@@ -1094,6 +1129,7 @@ impl DatePicker {
         self.update_input_style();
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: DatePickerStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1102,6 +1138,7 @@ impl DatePicker {
 }
 
 impl DatePickerStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.padding == other.padding
@@ -1123,6 +1160,7 @@ impl DatePickerStyle {
 }
 
 impl DatePicker {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

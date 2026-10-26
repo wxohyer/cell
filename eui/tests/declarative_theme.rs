@@ -325,8 +325,8 @@ fn button_color_themes_preserve_final_geometry_across_presets_and_author_overrid
                 let expected_padding = if !geometry_attribute.is_empty() {
                     Vec2::new(10., 20.)
                 } else if size_attribute.is_empty() && font_attribute.is_empty() {
-                    // With no style sources the declarative builder leaves the
-                    // button theme-managed; apply_theme uses the Medium preset.
+                    // 没有样式来源时，声明式构建器保留按钮的主题管理状态，
+                    // apply_theme 使用 Medium 预设。
                     Vec2::new(15., 0.)
                 } else {
                     padding
@@ -348,8 +348,8 @@ fn button_color_themes_preserve_final_geometry_across_presets_and_author_overrid
                         widget.bounds()
                     })
                     .unwrap();
-                // Repeated applications must be clean, including overrides that
-                // differ from the preset, rather than repainting or relaying out.
+                // 重复应用相同设置必须保持清洁；即使覆盖值与预设不同，
+                // 也不能重复请求绘制或布局。
                 for (theme, invalidation) in [
                     (Theme::light(), WidgetInvalidation::Paint),
                     (Theme::light(), WidgetInvalidation::Clean),
@@ -488,7 +488,7 @@ fn button_theme_update_preserves_pending_paint_and_layout_invalidation() {
                 assert_eq!(button.invalidation(), expected);
             })
             .unwrap();
-        // An identical theme is also unable to discard pending work.
+        // 应用相同主题也不能丢弃待处理工作。
         for theme in [Theme::dark(), Theme::light()] {
             ui.set_theme(theme).unwrap();
             assert_eq!(

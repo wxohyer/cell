@@ -1,4 +1,4 @@
-//! Candidate LTR layout over shaped runs. Measurements contain no bitmap or UV.
+//! 基于已整形文本段的候选 LTR 布局；测量结果不包含位图或 UV。
 use super::backend::{
     BackendError, BackendFace, BackendLimits, Bounds, GlyphBounds, InstanceKey, Result, RunScript,
     ShapedRun, is_ignorable,
@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod linebreak;
 use linebreak::{Linebreaker, Opportunity};
 
+/// 一次 LTR 测量的字号、物理倍率、换行参数与行/段/重整形预算。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LayoutOptions {
     pub font_size: f32,
@@ -36,16 +37,17 @@ impl Default for LayoutOptions {
         }
     }
 }
+/// 内部整形布局的字形，记录来源面、簇、实例及逻辑绘制范围；尚未分配图集位置。
 #[derive(Clone, Debug)]
 pub(super) struct MeasuredGlyph {
-    /// Index in the supplied immutable face list; F2 maps it to manager-local FontId.
+    /// 传入不可变字体面列表中的索引；F2 将其映射为管理器本地 FontId。
     pub face: usize,
     pub source: uuid::Uuid,
     pub collection_index: u32,
     pub glyph: u32,
     pub cluster: Range<usize>,
     pub instance: InstanceKey,
-    /// Logical pixels, baseline origin (offset applied once by shaping).
+    /// 逻辑像素，相对基线原点；偏移已在整形时应用一次。
     pub x: f32,
     pub y: f32,
     pub advance: f32,
@@ -54,6 +56,7 @@ pub(super) struct MeasuredGlyph {
     pub missing: bool,
     pub script: RunScript,
 }
+/// 本次段落测量拥有的行几何、字形与诊断，后续转换为共享逻辑缓存结果。
 #[derive(Clone, Debug)]
 pub(super) struct MeasuredText {
     pub geometry: Arc<TextGeometry>,
@@ -67,6 +70,7 @@ pub(super) struct MeasuredText {
     pub compatibility_clusters: Vec<Range<usize>>,
     pub source_diagnostics: Vec<SourceDiagnostic>,
 }
+/// 后备测量中失败字体面的来源身份和后端错误。
 #[derive(Clone, Debug)]
 pub(super) struct SourceDiagnostic {
     pub face: usize,
@@ -87,6 +91,7 @@ impl MeasuredText {
             + self.source_diagnostics.capacity() * std::mem::size_of::<SourceDiagnostic>()
     }
 }
+/// 不可拆分的字素字节区间及选定字体、脚本和软断点信息。
 #[derive(Clone)]
 struct Unit {
     bytes: Range<usize>,
@@ -94,6 +99,7 @@ struct Unit {
     script: RunScript,
     soft: bool,
 }
+/// 单行最终整形的暂存结果，拥有各段字形和编辑边界，供测量结果归并。
 struct LineShape {
     runs: Vec<(usize, ShapedRun)>,
     boundaries: Vec<TextBoundary>,
@@ -103,8 +109,8 @@ struct LineShape {
     new_line_size: f32,
 }
 
-/// Face order is the existing resolved fallback order. Empty-face author validation belongs
-/// to the existing no-font context and must not call this real-font entry point.
+/// 字体面顺序沿用已解析的后备顺序。
+/// 空字体作者校验属于已有无字体上下文，不得调用此真实字体入口。
 pub(super) fn measure(
     text: &str,
     faces: &[BackendFace],
@@ -148,8 +154,8 @@ pub(super) fn measure(
     if !inverse_scale.is_finite() {
         return Err(BackendError::Invalid("layout scale reciprocal"));
     }
-    // Normalized coordinates belong to the primary source/face axis order. Distinct
-    // fallback faces use their default location; an unrelated axis array is never reused.
+    // 归一化坐标属于主来源/字体面的轴顺序。
+    // 不同后备字体面使用默认位置，不复用无关轴数组。
     let mut instances = Vec::new();
     instances
         .try_reserve_exact(faces.len())
@@ -167,8 +173,8 @@ pub(super) fn measure(
     }
     measure_with_instances(text, faces, options, &instances, limits)
 }
-/// Explicit per-face normalized locations. Each instance is validated against that face's
-/// own axes when used; callers map user-space axis tags before entering this layer.
+/// 逐字体面显式归一化位置。使用时按该面自身轴校验每个实例；
+/// 调用方须在进入本层前映射用户空间轴标签。
 pub(super) fn measure_with_instances(
     text: &str,
     faces: &[BackendFace],
@@ -230,7 +236,7 @@ pub(super) fn measure_with_instances(
     let mut lines = Vec::new();
     let mut ink_cache = HashMap::<(usize, u32), GlyphBounds>::new();
     let mut paragraph_start = 0;
-    // Grapheme iteration keeps CRLF atomic and does not split ZWJ/combining sequences.
+    // 按字素迭代，保持 CRLF 原子性，不拆开 ZWJ/组合字符序列。
     for (at, grapheme) in text.grapheme_indices(true) {
         if is_hard_break(grapheme) {
             paragraph(
@@ -246,8 +252,8 @@ pub(super) fn measure_with_instances(
                 &mut ink_cache,
             )?;
             if paragraph_start == at {
-                // F0 has no printable boundary on an empty hard-break line: its lone
-                // canonical stop consumes the entire terminator (including CRLF).
+                // F0 的空硬换行行没有可打印边界：
+                // 唯一规范停点消耗整个终止符，包括 CRLF。
                 if let Some(boundary) = lines
                     .last_mut()
                     .and_then(|line| line.boundaries.first_mut())
@@ -272,9 +278,8 @@ pub(super) fn measure_with_instances(
             &mut ink_cache,
         )?;
     }
-    // A nonempty trailing hard-break line ends at its existing pre-terminator
-    // canonical stop. caret(text.len()) naturally clamps there; adding a second
-    // stop at the same x would break caret -> hit_test round trips.
+    // 非空的末尾硬换行行在已有终止符前规范停点结束。
+    // caret(text.len()) 自然钳制到此；同 x 增加第二停点会破坏 caret → hit_test 往返。
     if !result.height.is_finite() {
         return Err(BackendError::Budget("layout height"));
     }
@@ -326,7 +331,7 @@ fn paragraph(
             soft: opportunity != Opportunity::None,
         });
     }
-    // Resolve coverage in batches: one system source mapping per face, never per scalar.
+    // 批量解析覆盖：每字体面只映射一次系统来源，不逐标量映射。
     let mut remaining = Vec::new();
     remaining
         .try_reserve_exact(units.len())
@@ -415,8 +420,8 @@ fn paragraph(
             ink_cache,
         );
     }
-    // Paragraph shaping gives a fixed width estimate. Each final line is shaped again with
-    // its true context, so unsafe breaks and breaks inside a ligature never reuse stale glyphs.
+    // 段落整形给出固定宽度估计；最终每行按真实上下文重新整形，
+    // 不安全断点和连字内部断点不复用过期字形。
     let initial = shape_units(
         text,
         &units,
@@ -530,8 +535,8 @@ fn shape_units(
             unit.script,
             limits,
         )?;
-        // cmap coverage is not proof of a usable shaped cluster. Retry the entire affected
-        // run on a later face, never change only its paint face after metrics are published.
+        // cmap 覆盖不证明整形簇可用。
+        // 须用后续字体面重试整个受影响段，不能发布度量后只换绘制字体面。
         while run.glyphs.iter().any(|glyph| glyph.missing) {
             selected += 1;
             if selected >= faces.len() {
@@ -556,8 +561,8 @@ fn shape_units(
                 break;
             }
         }
-        // If every readable candidate lacks this cluster, retain the original face's
-        // deterministic .notdef glyph and byte/grapheme geometry, with an explicit diagnostic.
+        // 所有可读候选都缺失此簇时，保留原字体面确定性的 .notdef 字形
+        // 及字节/字素几何，并附显式诊断。
         if run.glyphs.iter().any(|glyph| glyph.missing) {
             selected = face_index;
         }
@@ -672,8 +677,8 @@ fn publish_line(
     {
         return Err(BackendError::Budget("measured glyph count"));
     }
-    // Sparse deduplication is scoped to this measured text. Batch each face mapping,
-    // retain only bounds, and drop each single-glyph path before preparing the next.
+    // 稀疏去重局限于本次测量文本。每字体面批量映射，仅保留边界；
+    // 准备下个字形前先释放当前单字形路径。
     for (face_index, face) in faces.iter().enumerate() {
         let mut needed = Vec::new();
         for (_, run) in line.runs.iter().filter(|(index, _)| *index == face_index) {
@@ -704,8 +709,7 @@ fn publish_line(
             if result.glyphs.len() >= limits.glyphs {
                 return Err(BackendError::Budget("measured glyph count"));
             }
-            // Exact hinted ink and painting use the same ppem, location and target.
-            // No bitmap allocation takes place during measurement.
+            // 精确 hint 墨迹与绘制使用相同 ppem、位置和目标；测量期间不分配位图。
             let instance = &instances[face_index];
             let outline = ink_cache
                 .get(&(face_index, glyph.glyph))
@@ -843,9 +847,8 @@ fn is_hard_break(grapheme: &str) -> bool {
 fn is_zero_control(grapheme: &str) -> bool {
     grapheme.chars().all(|ch| ch.is_ascii_control())
 }
-/// Primary product scope is LTR Latin/CJK and mathematical symbols. Common/inherited
-/// scalars adopt their preceding script. Automatic Bidi and other script shapers need
-/// a separate product contract; their presence produces a diagnostic here.
+/// 主要产品范围为 LTR 拉丁/CJK 与数学符号。Common/inherited 标量采用前一个脚本。
+/// 自动 Bidi 和其他脚本整形需要独立产品合同；此处遇到它们只产生诊断。
 fn classify(grapheme: &str) -> Result<Option<RunScript>> {
     let mut script = None;
     for ch in grapheme.chars() {

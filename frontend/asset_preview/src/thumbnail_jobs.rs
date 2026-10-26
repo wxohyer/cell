@@ -1,5 +1,5 @@
-//! Disposable thumbnail read/GPU handoff identities. The Host still owns
-//! ProjectTaskHost, cancellation tokens, ProjectSession and GPU submission.
+//! 可丢弃的缩略图读取/GPU 交接身份。
+//! ProjectTaskHost、取消令牌、ProjectSession 和 GPU 提交仍归 Host。
 use std::{collections::BTreeMap, sync::Arc};
 
 use cell_3d::projection::ResourceVersion;
@@ -9,6 +9,7 @@ use scene_editor::AssetResourceSnapshot;
 use crate::asset_thumbnail::ThumbnailRequestKey;
 
 #[derive(Default)]
+/// 缩略图读取、就绪快照和 GPU 任务的精确交接身份，Host 负责实际执行。
 pub struct ThumbnailJobs {
     pending_read: Option<ThumbnailRequestKey>,
     ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
@@ -68,7 +69,7 @@ impl ThumbnailJobs {
         self.gpu_dependencies = Some(dependencies);
     }
 
-    /// An unrelated or late receipt cannot release another job's serial gate.
+    /// 无关或迟到回执不能释放另一任务的串行门禁。
     pub fn finish_gpu(
         &mut self,
         key: &ThumbnailRequestKey,
@@ -84,8 +85,8 @@ impl ThumbnailJobs {
         self.finish_gpu(key).is_some()
     }
 
-    /// Reset presentation authority but keep in-flight read/GPU keys until the
-    /// Host consumes their receipts. Neither old key can free a newer gate.
+    /// 重置展示资格时保留进行中的读取/GPU 键，直到 Host 消费回执。
+    /// 旧键不能释放新任务的门禁。
     pub fn reset_view(&mut self) {
         self.ready = None;
         self.gpu_dependencies = None;

@@ -37,7 +37,7 @@ fn segmented_control_basic_flow() {
     control.layout(Vec2::new(0.0, 0.0), Vec2::new(400.0, 100.0));
     assert_eq!(control.segment_bounds.len(), 3);
 
-    // Simulate pointer selecting the second segment.
+    // 模拟指针选择第二个分段。
     let bounds = control.segment_bounds[1];
     let pointer = EventState {
         pointer: Some(PointerState {

@@ -1,9 +1,10 @@
-//! Host-private UV sphere. Its transient resource identity is never published to Project/Catalog.
+//! Host 私有 UV 球体；临时资源身份不发布到 Project/Catalog。
 use cell_3d::{asset::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use db::BlobId;
 use std::sync::Arc;
 
+/// 缩略图使用的私有 UV 球体，持有临时模型、字节和已校验图元。
 pub(crate) struct PreviewSphere {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
@@ -21,9 +22,8 @@ impl PreviewSphere {
         let mut indices = Vec::new();
         for row in 0..=ROWS {
             let v = row as f32 / ROWS as f32;
-            // A UV seam duplicates attributes, never geometric positions. Use
-            // mathematical endpoints so closed-medium validation can weld the
-            // same canonical sphere without a renderer-specific repair mesh.
+            // UV 接缝仅复制属性，不改变几何位置。采用数学端点，
+            // 让闭合介质校验焊接同一规范球体，无需渲染器专用修补网格。
             let (sin_phi, cos_phi) = match row {
                 0 => (0., 1.),
                 ROWS => (0., -1.),
@@ -86,8 +86,8 @@ impl PreviewSphere {
                     positions,
                     normals: Some(normals),
                     tangents: Some(tangents),
-                    // Materials may address any supported UV set. A sphere has one unwrap;
-                    // all four sets share that immutable stream without duplicated blob bytes.
+                    // 材质可引用任意受支持 UV 集；球体只有一套展开，
+                    // 四个集合共享同一不可变流，不复制 blob 字节。
                     texcoords: vec![uv; 4],
                     colors: None,
                     joints: None,

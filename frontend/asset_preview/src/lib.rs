@@ -1,7 +1,5 @@
-//! Previews, transient Material parameter forms and derived thumbnail generation.
-//!
-//! ProjectSession authorization, editor documents, GPU device and frame submission
-//! remain with the host. All view state is disposable.
+//! 资源预览、临时材质参数表单与派生缩略图生成。
+//! ProjectSession 授权、编辑器文档、GPU 设备和帧提交仍归 Host；视图状态均可丢弃。
 
 pub mod asset_document;
 pub mod asset_thumbnail;

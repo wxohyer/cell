@@ -19,6 +19,7 @@ use crate::{
     style::Theme,
 };
 
+/// 选择消息的语义等级及对应提示图标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageKind {
     Info,
@@ -28,19 +29,23 @@ pub enum MessageKind {
     Loading,
 }
 
+/// 标识消息队列中的单个保留条目，供更新、关闭与动作关联使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MessageId(u64);
 
 impl MessageId {
+    /// 返回消息标识的原始整数。
     pub const fn get(self) -> u64 {
         self.0
     }
 
+    /// 包装原始消息标识，不验证其是否仍在队列中。
     pub const fn from_raw(value: u64) -> Self {
         Self(value)
     }
 }
 
+/// 区分消息超时、用户关闭、容量淘汰与显式销毁。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageCloseReason {
     Expired,
@@ -49,6 +54,7 @@ pub enum MessageCloseReason {
     Destroyed,
 }
 
+/// 按消息身份报告打开、点击和关闭回执。
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum MessageEvent {
     #[default]
@@ -68,6 +74,7 @@ pub enum MessageEvent {
     },
 }
 
+/// 描述消息内容、持续时间、稳定 key 及关闭和悬停策略。
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageConfig {
     pub content: String,
@@ -82,6 +89,7 @@ pub struct MessageConfig {
 }
 
 impl MessageConfig {
+    /// 创建指定语义类型的消息配置，默认显示三秒且不提供关闭按钮。
     pub fn new(content: impl Into<String>, kind: MessageKind) -> Self {
         Self {
             content: content.into(),
@@ -94,37 +102,44 @@ impl MessageConfig {
         }
     }
 
+    /// 仅有限正秒数启用超时；其他值配置为持续显示。
     pub fn with_duration(mut self, seconds: f32) -> Self {
         self.duration = (seconds > 0.0 && seconds.is_finite()).then_some(seconds);
         self
     }
 
+    /// 取消自动超时，消息持续到显式销毁或用户关闭。
     pub fn persistent(mut self) -> Self {
         self.duration = None;
         self
     }
 
+    /// 设置可用于原地更新的应用 key。
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
     }
 
+    /// 设置消息是否显示用户关闭入口。
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
     }
 
+    /// 设置悬停期间是否暂停该消息的存活倒计时。
     pub fn pause_on_hover(mut self, pause: bool) -> Self {
         self.pause_on_hover = pause;
         self
     }
 
+    /// 覆盖此消息文字颜色，不改变宿主其他消息的样式。
     pub fn with_text_color(mut self, color: Color32) -> Self {
         self.text_color = Some(color);
         self
     }
 }
 
+/// 保留单条消息的内容、剩余显示时间及绘制与关闭按钮几何。
 #[derive(Clone, Debug)]
 pub struct MessageItem {
     id: MessageId,
@@ -140,27 +155,32 @@ pub struct MessageItem {
 }
 
 impl MessageItem {
+    /// 返回消息条目的稳定 ID。
     pub const fn id(&self) -> MessageId {
         self.id
     }
 
+    /// 返回消息文字内容。
     pub fn content(&self) -> &str {
         &self.content
     }
 
-    /// Explicit content color; None uses the Message host's resolved style.
+    /// 显式文字颜色；None 使用 Message 宿主解析后的样式。
     pub const fn text_color(&self) -> Option<Color32> {
         self.text_color
     }
 
+    /// 返回消息的语义等级。
     pub const fn kind(&self) -> MessageKind {
         self.kind
     }
 
+    /// 返回消息的可选应用 key。
     pub fn key(&self) -> Option<&str> {
         self.key.as_deref()
     }
 
+    /// 返回该消息剩余秒数；None 表示持续显示。
     pub const fn remaining(&self) -> Option<f32> {
         self.remaining
     }
@@ -176,6 +196,7 @@ impl MessageItem {
     }
 }
 
+/// 管理屏幕级消息队列、按 key 更新、超时退场与用户关闭。
 #[derive(Clone, Debug)]
 pub struct Message {
     id: WidgetId,
@@ -203,10 +224,12 @@ impl Default for Message {
 }
 
 impl Message {
+    /// 按默认主题创建空消息队列，默认三秒超时且最多保留五条。
     pub fn new() -> Self {
         Self::themed(MessageStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 以显式消息样式创建空队列，不自动跟随主题。
     pub fn with_style(style: MessageStyle) -> Self {
         Self::themed(style, false)
     }
@@ -236,20 +259,24 @@ impl Message {
         &self.items
     }
 
+    /// 返回当前是否没有保留条目。
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
+    /// 只接受有限非负秒数；零表示后续采用默认时长的消息持续显示。
     pub fn set_default_duration(&mut self, seconds: f32) {
         if seconds.is_finite() && seconds >= 0.0 {
             self.default_duration = seconds;
         }
     }
 
+    /// 返回后续新消息采用的默认持续秒数。
     pub fn default_duration(&self) -> f32 {
         self.default_duration
     }
 
+    /// 将容量至少设为一，立即淘汰超额旧消息并排队 Evicted 回执。
     pub fn set_max_count(&mut self, max_count: usize) {
         self.max_count = max_count.max(1);
         while self.items.len() > self.max_count {
@@ -258,10 +285,12 @@ impl Message {
         self.relayout_items();
     }
 
+    /// 返回消息队列当前容量上限。
     pub fn max_count(&self) -> usize {
         self.max_count
     }
 
+    /// 仅接受有限非负顶部间距，实际变化时重新排列消息。
     pub fn set_top(&mut self, top: f32) {
         if top.is_finite() && top >= 0.0 && (self.top - top).abs() > f32::EPSILON {
             self.top = top;
@@ -269,14 +298,17 @@ impl Message {
         }
     }
 
+    /// 返回消息队列相对视口顶部的间距。
     pub fn top(&self) -> f32 {
         self.top
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &MessageStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut MessageStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -285,6 +317,7 @@ impl Message {
         &mut self.style
     }
 
+    /// 更新消息队列的场景可用矩形，变化时重新排列条目。
     pub fn set_available_bounds(&mut self, viewport: Rect) {
         if self.viewport != viewport {
             self.viewport = viewport;
@@ -292,6 +325,7 @@ impl Message {
         }
     }
 
+    /// 同 key 消息原地更新并保留 ID；新消息排队 Opened，超额时淘汰队首并更新布局。
     pub fn open(&mut self, mut config: MessageConfig) -> MessageId {
         if config.duration == Some(3.0) && (self.default_duration - 3.0).abs() > f32::EPSILON {
             config.duration = (self.default_duration > 0.0).then_some(self.default_duration);
@@ -331,30 +365,37 @@ impl Message {
         id
     }
 
+    /// 以默认超时打开普通信息消息，返回其 ID。
     pub fn info(&mut self, content: impl Into<String>) -> MessageId {
         self.open(MessageConfig::new(content, MessageKind::Info))
     }
 
+    /// 以默认超时打开成功消息，返回其 ID。
     pub fn success(&mut self, content: impl Into<String>) -> MessageId {
         self.open(MessageConfig::new(content, MessageKind::Success))
     }
 
+    /// 以默认超时打开警告消息，返回其 ID。
     pub fn warning(&mut self, content: impl Into<String>) -> MessageId {
         self.open(MessageConfig::new(content, MessageKind::Warning))
     }
 
+    /// 以默认超时打开错误消息，返回其 ID。
     pub fn error(&mut self, content: impl Into<String>) -> MessageId {
         self.open(MessageConfig::new(content, MessageKind::Error))
     }
 
+    /// 打开持续显示的加载消息，调用方负责结束或替换。
     pub fn loading(&mut self, content: impl Into<String>) -> MessageId {
         self.open(MessageConfig::new(content, MessageKind::Loading).persistent())
     }
 
+    /// 移除指定 ID 的消息并排队 Dismissed 回执，返回是否找到。
     pub fn close_id(&mut self, id: MessageId) -> bool {
         self.remove_where(|item| item.id == id, MessageCloseReason::Dismissed)
     }
 
+    /// 销毁指定 key 的消息；None 销毁全部，排队 Destroyed 回执并返回移除数。
     pub fn destroy(&mut self, key: Option<&str>) -> usize {
         let before = self.items.len();
         if let Some(key) = key {
@@ -370,6 +411,7 @@ impl Message {
         before - self.items.len()
     }
 
+    /// 推进存活计时与加载图标；仅消息增删改变布局，旋转动画只更新绘制。
     pub fn advance(&mut self, delta_seconds: f32) -> Vec<MessageEvent> {
         let delta = if delta_seconds.is_finite() {
             delta_seconds.max(0.0)
@@ -398,11 +440,11 @@ impl Message {
         {
             self.spinner_phase = (self.spinner_phase + delta * 4.0) % std::f32::consts::TAU;
             self.dirty = true;
-            self.layout_dirty = true;
         }
         self.take_events()
     }
 
+    /// 处理消息悬停、点击与关闭；悬停只影响绘制及暂停计时。
     pub fn update_interaction(&mut self, interaction: EventState) -> Vec<MessageEvent> {
         let Some(pointer) = interaction.pointer else {
             self.hovered = None;
@@ -418,7 +460,6 @@ impl Message {
         if self.hovered != hit {
             self.hovered = hit;
             self.dirty = true;
-            self.layout_dirty = true;
         }
         if pointer.pressed && self.pointer_down.is_none() {
             self.pointer_down = hit;
@@ -448,6 +489,7 @@ impl Message {
         self.take_events()
     }
 
+    /// 按当前消息矩形绘制文本、装饰与加载指示器，不推进计时。
     pub fn render_overlay(&self, renderer: &mut Renderer) {
         for item in &self.items {
             renderer.draw_rounded_rect_with_shadow(
@@ -494,6 +536,7 @@ impl Message {
         }
     }
 
+    /// 返回当前消息条目联合边界；空队列返回 None。
     pub fn overlay_bounds(&self) -> Option<Rect> {
         let first = self.items.front()?.bounds;
         Some(self.items.iter().skip(1).fold(first, |bounds, item| {
@@ -510,6 +553,7 @@ impl Message {
         }))
     }
 
+    /// 仅命中实际消息矩形，不把条目之间的空白视为消息。
     pub fn hit_test(&self, position: Vec2) -> bool {
         self.items
             .iter()
@@ -742,6 +786,7 @@ impl Widget for Message {
         self.set_available_bounds(viewport);
     }
 
+    /// 按当前消息矩形绘制文本、装饰与加载指示器，不推进计时。
     fn render_overlay(&self, renderer: &mut Renderer) {
         Message::render_overlay(self, renderer);
     }
@@ -805,6 +850,7 @@ fn message_action(source: WidgetId, event: MessageEvent) -> Option<UiAction> {
     )
 }
 
+/// 配置消息队列布局、各语义等级的颜色及消息装饰。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MessageStyle {
     pub min_width: f32,
@@ -833,6 +879,7 @@ pub struct MessageStyle {
 }
 
 impl MessageStyle {
+    /// 从主题解析消息队列的默认视觉参数。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -887,6 +934,7 @@ impl Message {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: MessageStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -895,6 +943,7 @@ impl Message {
 }
 
 impl MessageStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.min_width == other.min_width
             && self.max_width == other.max_width
@@ -913,6 +962,7 @@ impl MessageStyle {
 }
 
 impl Message {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

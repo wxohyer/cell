@@ -170,7 +170,7 @@ fn two_scenes_and_retainer_rebase_growth_and_repaint_after_reset() {
     assert_first_glyph(&reset.mesh, &mut font.borrow_mut());
     let current = first.update(SIZE, UiInput::default());
     assert!(!current.mesh_changed);
-    // Ordinary pixel additions leave retained geometry reusable.
+    // 普通像素追加后，保留的几何仍可复用。
     font.borrow_mut().layout_text("B", 18.0, Vec2::ZERO, None);
     assert!(!first.update(SIZE, UiInput::default()).mesh_changed);
 }

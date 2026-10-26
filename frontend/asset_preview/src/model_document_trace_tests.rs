@@ -1,8 +1,9 @@
-//! CPU lifecycle regressions: a real static Mesh fixture, without claiming rendered pixels.
+//! CPU 生命周期回归：使用真实静态 Mesh 夹具，不据此声称已渲染像素。
 use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use std::collections::BTreeMap;
 
+/// 模型光追测试 Host，记录项目设置、冻结姿态请求与资源清理。
 struct Port {
     setting: Result<Option<bool>, String>,
     mesh: Arc<ModelPreviewData>,
@@ -75,7 +76,7 @@ impl PreviewProjectPort for Port {
     fn material_preview_models(&self) -> Vec<(AssetId, String)> {
         vec![]
     }
-    // Viewing is intentionally exercised through a read-only host.
+    // 有意通过只读 Host 验证查看行为。
     fn can_modify_project(&self) -> bool {
         false
     }
@@ -136,7 +137,7 @@ fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
     ui.runtime_mut()
         .scene_mut()
         .update(Vec2::new(900., 650.), eui::UiInput::default());
-    // GPU raster fit is independently covered by runtime acceptance; set its completed state.
+    // GPU 光栅适配由独立运行验收覆盖；此处设置其完成状态。
     doc.sync(&mut ui, &mut port, asset, true);
     doc.preview.fit_requested = false;
     (ui, doc, port, asset)
@@ -193,8 +194,8 @@ fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
     let action = ImageViewportAction::PrimaryDrag(Vec2::new(70., 20.)).to_ui(doc.viewport);
     assert!(doc.action(&mut ui, &mut port, asset, &action));
     assert!(!doc.trace.view.qualified);
-    // The real document dispatcher does not sync read-only viewport navigation.
-    // One semantic Orbit must itself request the fresh immutable Trace camera.
+    // 真实文档分派器不为只读视口导航触发同步；
+    // 一次语义 Orbit 必须自行请求新的不可变光追相机。
     assert_eq!(port.requests.len(), requests_before_navigation + 1);
     let (after, next) = port.requests.last().unwrap();
     assert_ne!(before.camera, after.camera);
@@ -333,7 +334,7 @@ fn gaussian_project_opt_in_preserves_raster_and_disables_studio_light() {
                 .is_enabled())
             .unwrap()
     );
-    // Explicitly selecting Trace on unsupported data also keeps the raster available.
+    // 对不支持数据明确选择光追时，仍保留光栅可用。
     press(&mut ui, &mut doc, &mut port, asset, 1);
     assert!(!doc.trace.view.enabled);
     assert!(port.requests.is_empty());
@@ -357,7 +358,7 @@ fn first_raster_fit_hands_off_exactly_one_sync_before_host_wake_takes_over() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(port.requests.is_empty());
     assert!(!doc.trace.resync_after_fit);
-    // This is the same production decision used before the raster encode path.
+    // 与生产光栅编码前使用同一个判断入口。
     assert!(doc.model_trace_needs_raster_fit());
     assert!(!doc.trace.resync_after_fit);
     let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -365,7 +366,7 @@ fn first_raster_fit_hands_off_exactly_one_sync_before_host_wake_takes_over() {
     doc.set_host_waker(Arc::new(move || {
         observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }));
-    // Simulate the synchronous Raster fit finishing, without an async GPU receipt.
+    // 模拟光栅适配同步完成，不伪造异步 GPU 回执。
     doc.notify_raster_fit_completed();
     doc.notify_raster_fit_completed();
     assert_eq!(wakes.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -484,7 +485,7 @@ fn paused_node_animation_traces_exact_selected_pose_and_playback_stays_raster() 
         })
         .collect::<Vec<_>>();
     let second_clip = clips[1].version;
-    // This is a genuine node channel with a non-rest pose at the seeked time.
+    // 真实节点动画通道在定位时间处产生非静止姿态。
     assert_eq!(
         clips[1].clip.clip.tracks[0]
             .translation
@@ -560,7 +561,7 @@ fn paused_node_animation_traces_exact_selected_pose_and_playback_stays_raster() 
     assert!(port.requests.last().unwrap().1 > generation);
     assert_eq!(port.poses.last().unwrap().clip, Some(second_clip));
     assert_eq!(port.poses.last().unwrap().time, 1.);
-    // Explicit Trace while playing pauses playback and freezes that same exact pose.
+    // 播放中明确选择光追会暂停播放，并冻结同一精确姿态。
     assert!(doc.action(
         &mut ui,
         &mut port,
@@ -583,8 +584,8 @@ fn surface_unavailability_preserves_sampling_and_explicit_user_pause_policy() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
-    // Model the already qualified producer immediately before the surface is
-    // unavailable. No GPU job is needed to inspect its real pause control.
+    // 模拟 surface 即将不可用前已取得资格的生产者；
+    // 检查其真实暂停控制无需创建 GPU job。
     doc.trace.view.qualified = true;
     doc.trace.view.producer.set_paused(false);
     let requests = port.requests.len();
@@ -594,8 +595,8 @@ fn surface_unavailability_preserves_sampling_and_explicit_user_pause_policy() {
         !crate::trace_recipe_preview::tests::producer_paused(&doc.trace.view.producer),
         "temporary surface loss must not persistently pause a running producer"
     );
-    // The next available Host turn has no input change requiring a document
-    // synchronization. Its producer must still be runnable on that encode.
+    // 下一可用 Host 轮次没有需要文档同步的输入变化，
+    // 生产者仍须能在该次 encode 继续运行。
     assert!(!doc.service_trace_view(&mut ui, &mut port, asset));
     assert_eq!(port.requests.len(), requests);
     assert!(!crate::trace_recipe_preview::tests::producer_paused(

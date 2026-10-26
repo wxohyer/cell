@@ -1,4 +1,4 @@
-//! CPU structural/lifecycle tests use the formal bridge/prepare, not App or Arena.
+//! CPU 结构/生命周期测试使用正式桥和准备入口，不依赖 App 或 Arena。
 use super::*;
 
 pub(crate) fn producer_paused(preview: &TraceRecipePreview) -> bool {
@@ -21,6 +21,7 @@ use render::{
     },
     three_d::*,
 };
+/// 测试中向正式桥提供真实验证几何和模型 owner 的资源源。
 struct Source {
     geometry: geometry::PreviewGeometry,
     owner: Arc<ModelAsset>,
@@ -345,7 +346,7 @@ fn publication_slots_retain_exact_pending_owner_across_later_working_changes() {
     owners.working = (2, b);
     owners.encoded(true);
     owners.working = (3, c.clone());
-    owners.encoded(true); // cannot overwrite the one in-flight owner with C
+    owners.encoded(true); // 不能用 C 覆盖唯一在途 owner
     owners.retire(true, Some(1));
     assert_eq!(owners.pending.as_ref().unwrap().1.key(), &b_key);
     owners.retire(false, Some(2));
@@ -356,7 +357,7 @@ fn publication_slots_retain_exact_pending_owner_across_later_working_changes() {
     owners.retire(false, Some(3));
     assert!(b_weak.upgrade().is_none());
     assert!(Arc::ptr_eq(&owners.front.as_ref().unwrap().1, &c));
-    // A discarded receipt cannot overwrite the accepted front.
+    // 丢弃的回执不能覆盖已接受的 front 图。
     owners.working = (4, a);
     owners.encoded(true);
     owners.retire(false, Some(3));

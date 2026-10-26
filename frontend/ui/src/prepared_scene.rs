@@ -1,4 +1,4 @@
-//! Author preparation adapter. The running instance and materializer live in Player.
+//! 作者文档的运行准备适配；运行实例与控件物化由共享 Player 实现。
 pub use cell_player::ui::prepared_scene::PreparedUiNode;
 use eui::layout::LayoutError;
 use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry};
@@ -6,6 +6,7 @@ use ui_editor::layout_document::{LayoutBudget, LayoutDocument};
 type RuntimePrepared =
     cell_player::ui::prepared_scene::PreparedUiDocument<cell_project::ProjectDomainAssetReference>;
 #[derive(Clone)]
+/// 将作者文档转换结果接入 Player 的准备数据，不另建运行文档格式。
 pub struct PreparedUiDocument(pub RuntimePrepared);
 impl std::ops::Deref for PreparedUiDocument {
     type Target = RuntimePrepared;
@@ -51,8 +52,8 @@ impl PreparedUiDocument {
         Self::from_layout(&document, revision, registry, budget)
     }
 }
-/// Constructor namespace which injects the author-only placeholder into the
-/// shared materializer. It returns Player's scene rather than a second scene type.
+/// 为共享物化器注入作者专用占位控件的构造入口。
+/// 返回 Player 的场景，不定义第二套场景类型。
 pub(crate) struct PreparedUiScene;
 impl PreparedUiScene {
     pub fn build(

@@ -32,5 +32,5 @@ KaTeX npm 软件包的根许可证为 MIT，完整保存在
 ## 集成
 
 `FontManager::new()` 在原有 5 个 face 之后追加 Regular / Italic，保留原 FontId。
-face 注册仅保留字体字节与 metadata，继续由 `ParsedFaceCache` 按需准备字形。
+face 注册仅保留字体字节与元数据，由 `BackendFaceCache` 按需准备后端状态与字形。
 `build_support/font_validation.rs` 统一检查本目录字体是否缺失、是 LFS pointer 或 SFNT 损坏。

@@ -1,5 +1,5 @@
-//! Scene display controls are a projection of ScenePreview's single transient request.
-//! Widgets hold no author document, undo stack, execution clock or second settings authority.
+//! Scene 显示控件投影 ScenePreview 的唯一临时显示请求。
+//! Widget 不持有作者正文、Undo 栈、执行时钟或第二份设置权威。
 use cell_3d::display::{
     DisplayPreset, DisplayRequest, LightingSource, QualityProfile, ShadingMode, ViewPurpose,
 };
@@ -73,6 +73,7 @@ pub fn default_panel_state() -> eui_components::FloatingToolPanelState {
         ..Default::default()
     }
 }
+/// 保留显示设置模板与控件句柄，将局部选项映射为唯一 ScenePreview 显示请求。
 pub struct DisplayControls {
     template: TemplateInstance,
     panel: WidgetId,
@@ -162,7 +163,7 @@ impl DisplayControls {
     pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
-    /// Stable control IDs for cross-crate Workbench integration tests.
+    /// 用于跨 crate Workbench 集成测试的稳定控件身份。
     pub fn test_ids(&self) -> [(&'static str, WidgetId); 12] {
         [
             ("panel", self.panel),
@@ -304,8 +305,8 @@ impl DisplayControls {
                 .scene()
                 .with_widget(id, |w| {
                     let control = w.as_any().downcast_ref::<eui::Select>().unwrap();
-                    // The custom preset is a disabled display option. Compare
-                    // the selection that set_value can actually install.
+                    // custom 预设是禁用的展示选项；
+                    // 比较 set_value 实际可安装的选择。
                     let selected = control
                         .options()
                         .iter()
@@ -507,7 +508,7 @@ mod tests {
             }),
             Some("正在准备显示资源 · 保留原画面".into())
         );
-        // A rejected local selection must restore even if the request is unchanged.
+        // 即使请求未变化，被拒绝的本地选择仍须恢复。
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(controls.shading, |w| {
@@ -544,8 +545,8 @@ mod tests {
                 }),
             Some("阴影：没有投影物体".into())
         );
-        // Exposure differs from every preset: the preset selector stays empty,
-        // rather than trying to install the disabled "custom" option each frame.
+        // 曝光不匹配任何预设时，预设选择器保持空值，
+        // 不能每帧尝试安装禁用的 custom 选项。
         for _ in 0..3 {
             ui.runtime_mut()
                 .scene_mut()

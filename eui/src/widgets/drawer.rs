@@ -83,6 +83,7 @@ impl Default for DrawerStyle {
 }
 
 impl DrawerStyle {
+    /// 从主题解析抽屉的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             size: 378.0,
@@ -141,10 +142,12 @@ impl Drawer {
     pub const DEFAULT_SIZE: f32 = 378.0;
     pub const LARGE_SIZE: f32 = 736.0;
 
+    /// 按默认主题接管内容子树，创建初始关闭的抽屉。
     pub fn new(content: WidgetRef) -> Self {
         Self::themed(content, DrawerStyle::default(), true)
     }
 
+    /// 以显式样式接管内容子树，创建不自动跟随主题的关闭抽屉。
     pub fn with_style(content: WidgetRef, style: DrawerStyle) -> Self {
         Self::themed(content, style, false)
     }
@@ -177,10 +180,12 @@ impl Drawer {
         }
     }
 
+    /// 返回当前标题文本。
     pub fn title(&self) -> &str {
         &self.title
     }
 
+    /// 静默更新标题；变化时重新布局标题区与内容。
     pub fn set_title(&mut self, title: impl Into<String>) {
         let title = title.into();
         if self.title != title {
@@ -190,33 +195,37 @@ impl Drawer {
         }
     }
 
+    /// 返回当前保留内容的不可变引用。
     pub fn content(&self) -> &WidgetRef {
         &self.content
     }
 
+    /// 可变访问或替换内容引用，并预先请求布局与绘制。
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.content
     }
 
-    /// Mutably accesses content without invalidating the Drawer. Composite
-    /// wrappers use this for child setters that perform their own no-op check
-    /// and report invalidation through the retained subtree.
+    /// 可变访问内容，但不直接使 Drawer 失效。组合包装器借此调用子控件 setter，
+    /// 由子控件自行检查无变化更新，并通过保留子树报告失效。
     pub fn content_mut_untracked(&mut self) -> &mut WidgetRef {
         &mut self.content
     }
 
+    /// 替换整个内容子树，并请求布局与绘制。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
         self.layout_dirty = true;
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &DrawerStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut DrawerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -229,6 +238,7 @@ impl Drawer {
         self.placement
     }
 
+    /// 改变抽屉停靠边缘，变化时重新排列面板与内容。
     pub fn set_placement(&mut self, placement: DrawerPlacement) {
         if self.placement != placement {
             self.placement = placement;
@@ -241,6 +251,7 @@ impl Drawer {
         self.style.size
     }
 
+    /// 将尺寸归一为有限值且不小于非负最小尺寸，再按实际变化请求布局。
     pub fn set_size(&mut self, size: f32) {
         let size = finite_extent(size).max(self.style.min_size.max(0.0));
         if (self.style.size - size).abs() > f32::EPSILON {
@@ -250,10 +261,12 @@ impl Drawer {
         }
     }
 
+    /// 返回当前目标打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// 改变目标打开状态并清除关闭按钮与遮罩按压，返回程序化来源的状态事件；不直接输出 Action。
     pub fn set_open(&mut self, open: bool) -> Option<DrawerEvent> {
         if self.open == open {
             return None;
@@ -263,9 +276,8 @@ impl Drawer {
         self.close_pressed = false;
         self.mask_pressed = false;
         self.dirty = true;
-        // A fully collapsed Drawer is absent from the active widget index and
-        // has no prepared viewport. Opening it needs exactly one layout pass;
-        // reversing an active transition does not.
+        // 完全收起的 Drawer 不在活动控件索引内，也没有已准备的视口。
+        // 打开它需要一次布局；反转进行中的过渡则无需重新布局。
         self.layout_dirty |= open && !was_visible;
         Some(if open {
             DrawerEvent::Opened
@@ -278,6 +290,7 @@ impl Drawer {
         self.mask
     }
 
+    /// 设置是否绘制遮罩，仅在变化时请求绘制。
     pub fn set_mask(&mut self, mask: bool) {
         if self.mask != mask {
             self.mask = mask;
@@ -285,6 +298,7 @@ impl Drawer {
         }
     }
 
+    /// 设置点击遮罩是否允许关闭，不改变当前打开状态。
     pub fn set_mask_closable(&mut self, closable: bool) {
         self.mask_closable = closable;
     }
@@ -293,6 +307,7 @@ impl Drawer {
         self.mask_closable
     }
 
+    /// 设置 Escape 是否可关闭抽屉，不立即关闭。
     pub fn set_dismiss_on_escape(&mut self, dismiss: bool) {
         self.dismiss_on_escape = dismiss;
     }
@@ -301,6 +316,7 @@ impl Drawer {
         self.dismiss_on_escape
     }
 
+    /// 设置标题关闭按钮可见性；变化时清理其悬停／按压并重新布局。
     pub fn set_closable(&mut self, closable: bool) {
         if self.closable != closable {
             self.closable = closable;
@@ -323,8 +339,8 @@ impl Drawer {
         translated_rect(self.content_bounds, self.motion_offset())
     }
 
-    /// Insets the scene viewport before attaching the Drawer to its placement
-    /// edge. Application shells use this to preserve status bars or safe areas.
+    /// 先内缩场景视口，再将 Drawer 贴到指定边缘，
+    /// 供应用外壳为状态栏或安全区域留位。
     pub fn set_viewport_insets(&mut self, insets: Margin) {
         if self.viewport_insets != insets {
             self.viewport_insets = insets;
@@ -559,9 +575,8 @@ impl Widget for Drawer {
             return;
         }
 
-        // The content is arranged once at its settled edge position. Animation
-        // only translates the emitted panel mesh, avoiding a full root layout
-        // and child reflow on every transition frame.
+        // 内容只在最终停靠位置排列一次；动画仅平移输出的面板网格，
+        // 避免每个过渡帧都重新布局根节点与子内容。
         renderer.render_translated_clipped(
             self.viewport_bounds,
             self.motion_offset(),
@@ -693,9 +708,9 @@ impl Widget for Drawer {
             self.dirty = true;
         }
         WidgetUpdate {
-            // Translation is paint-only. A closing transition requests layout
-            // once, when it becomes fully collapsed, so overlay/focus indexes
-            // drop the Drawer without relaying out every animation sample.
+            // 平移只使绘制失效；关闭过渡仅在完全收起时请求一次布局，
+            // 让浮层／焦点索引移除 Drawer，
+            // 无需为每个动画采样重新布局。
             layout_requested: was_visible != self.visible_for_layout(),
             ..WidgetUpdate::default()
         }
@@ -857,6 +872,7 @@ impl Drawer {
         self.style = style;
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: DrawerStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -865,6 +881,7 @@ impl Drawer {
 }
 
 impl DrawerStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.min_size == other.min_size
@@ -879,6 +896,7 @@ impl DrawerStyle {
 }
 
 impl Drawer {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

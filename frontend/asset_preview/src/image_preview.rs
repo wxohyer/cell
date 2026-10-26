@@ -1,4 +1,4 @@
-//! Read-only image viewer. Decoded pixels and navigation are disposable view projections.
+//! 只读图像查看器；解码像素和导航均为可丢弃视图投影。
 
 use crate::{
     image_decode::{ImagePreview, ImageRaster},
@@ -17,6 +17,7 @@ use uuid::Uuid;
 const FOOTER_HEIGHT: f32 = 66.0;
 
 #[derive(Clone)]
+/// 单个画布当前显示的像素与元数据，不承担独立文档或作者权威。
 struct PreviewImage {
     raster: ImageRaster,
     source_size: (u32, u32),
@@ -25,7 +26,7 @@ struct PreviewImage {
     note: String,
 }
 
-/// One tab's pixels and view state. Nothing here is author state or an independent image document.
+/// 单个标签页的像素与视图状态，不构成作者状态或独立图像文档。
 pub struct ImagePreviewCanvas {
     id: WidgetId,
     image: Option<PreviewImage>,
@@ -66,8 +67,8 @@ impl ImagePreviewCanvas {
         }
     }
 
-    /// Compare only with the Host's current authorized projection. Pixel identity
-    /// is a display equality hint; it never substitutes for a Project read lease.
+    /// 只与 Host 当前授权投影比较；像素身份仅用于判断显示相等，
+    /// 不能代替 Project 读取租约。
     pub(crate) fn presents_source(
         &self,
         preview: Option<&ImagePreview>,
@@ -105,7 +106,7 @@ impl ImagePreviewCanvas {
         });
     }
 
-    /// Compatibility for callers that only have decoded pixels and original dimensions.
+    /// 兼容仅持有解码像素与原始尺寸的调用方。
     #[cfg(test)]
     pub fn set_image(&mut self, raster: ImageRaster, source_size: (u32, u32)) {
         self.install(PreviewImage {
@@ -192,12 +193,12 @@ impl ImagePreviewCanvas {
         self.apply_intent(ImageViewIntent::Original);
     }
 
-    /// Current reserved toolbar area above the image viewport.
+    /// 图像视口上方当前预留的工具栏区域。
     pub fn toolbar_height(&self) -> f32 {
         self.toolbar_height
     }
 
-    /// Toolbar wrapping changes only the available view area, never the source dimensions.
+    /// 工具栏换行只改变视图可用区域，不改变源图尺寸。
     pub fn set_toolbar_height(&mut self, height: f32) -> bool {
         if !height.is_finite() || (self.toolbar_height - height.max(0.0)).abs() < 0.5 {
             return false;
@@ -441,7 +442,7 @@ fn paint_checker(renderer: &mut Renderer, visible: Rect) {
     if visible.width() <= 0.0 || visible.height() <= 0.0 {
         return;
     }
-    // Work is bounded by the visible screen, including extreme source aspect and zoom.
+    // 工作量按可见屏幕限制，极端来源宽高比或缩放也不例外。
     let cell = ((visible.width() * visible.height() / 4096.0).sqrt()).max(16.0);
     let rows = (visible.height() / cell).ceil() as usize;
     let columns = (visible.width() / cell).ceil() as usize;

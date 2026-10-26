@@ -1,6 +1,8 @@
-# EUI 复合控件参考
+# EUI 控件用法参考
 
-本页只记录复合控件的稳定语义；完整字段和类型以 Rustdoc 与源码为准。
+本页介绍 eui 内部控件的组合用法与稳定语义；完整清单见[中文控件总表](component-catalog.md)，
+全部专题见[文档索引](README.md)。此处的组合不等于 eui_components 应用级组件层，
+后者见[独立模块](../../eui_components/README.md)。完整字段与类型以 Rust API 和源码为准。
 
 ## Typography
 
@@ -38,6 +40,11 @@ fallback 链回退，不通过重复描边伪造粗体。
 
 `Menu` 用于常驻导航，支持 horizontal、vertical 和 inline 模式。业务层通过稳定
 字符串 key 读取选择、展开和点击事件。临时右键菜单使用 `ContextMenu`。
+
+Menu / Dropdown 的 XML 条目使用 MenuItem、SubMenu、MenuGroup 和 MenuDivider 数据节点。
+ContextMenu 的 Rust `MenuItem::with_children` 支持级联；当前 XML 工厂只读取直接 MenuItem，
+不能据此声称 XML 已覆盖级联配置。菜单数据与选择状态没有标准 ViewModel 值绑定，
+应用通过稳定 key Action 与 Rust API 管理。Menu 可按 key 更新叶子项 enabled / extra。
 
 ## Breadcrumb
 
@@ -139,7 +146,8 @@ success、processing、default、error 与 warning。声明式 `bind` 默认把�
 和秒。默认格式为 `HH:mm:ss`，支持 `format`、`hour-step`、`minute-step`、`second-step`、
 `use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从统一 `UiAction`
 流返回 `ValueChanged` 或 `Cleared`，时间负载使用 `UiActionValue::Time`；声明式 `bind` 默认
-使用 `UiValue::Text`，值格式由 `format` 决定。
+使用 `UiValue::Text`，统一输出完整 `HH:mm:ss`；`format` 只决定显示与输入格式，
+不截断绑定中的秒值。空值使用空字符串。完整规则见[TimePicker](time-picker.md)。
 
 ```xml
 <TimePicker id="start-time" bind="schedule.start" value="09:30:00"
@@ -187,7 +195,29 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 Collapse 和 TreeView 的展开指示器以标题文字的可视中心为基准；展开和收起的箭头使用相同的
 光学中心，避免在不同字体、行高或展开状态下显得上下偏移。
 
-## Icon 与简单 SVG
+## Icon 与图标资源
+
+应用选择图标包并设置资源上下文；EUI 不隐式加载全部内置图标。启用 cell_icons 的 builtin
+feature 后可这样注册：
+
+```rust,ignore
+let mut registry = cell_icons::IconRegistry::default();
+registry.register_pack(cell_icons::builtin::pack()?)?;
+let resources = eui::IconResourceContext::shared(registry);
+let icon = eui::Icon::from_ref(cell_icons::builtin::actions::SAVE);
+let mut scene = eui::UiScene::new(icon);
+scene.set_icon_resources(resources);
+```
+
+声明式通过 DeclarativeUiResources::with_icons 使用相同上下文。Icon 的 `icon-ref` 与
+`icon-size="sm|md|lg|xl"` 对应 16/20/24/32 逻辑像素，也可使用明确 size；两种尺寸配置互斥。
+资源引用与旧字符／SVG path 属性互斥。`bind-property="icon-ref"` 支持动态引用；空字符串
+清空，非法 key 报绑定错误并保留原值。TreeNode 支持 icon-ref / expanded-icon-ref，
+Tab、MenuItem、SubMenu、CollapseItem 支持 icon-ref；这些条目静态属性不等于动态绑定。
+
+自定义 Widget 通过 collect_icon_requests 声明资源，Scene 准备后由 Renderer::draw_icon 绘制。
+上下文按来源修订、DPR 与图集身份维护缓存，缺失／失败显示后备图形并提供诊断。
+图标包格式、预算和维护见[Cell Icons](../../icons/README.md)。
 
 `Icon` 支持字体符号、图片以及预解析的 `SvgIcon`。声明式界面可直接提供 SVG 的 path
 数据，EUI 会在构建阶段解析一次，并在渲染阶段复用生成的几何：
@@ -318,8 +348,13 @@ SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range�
 分隔线，`splitter-highlight-size` 控制 hover/active 时以原边界为中心覆盖的 sash 宽度，
 `splitter-hit-extend` 只向中心内容区扩展透明拖拽区域，不侵入相邻面板的滚动条与内容。
 默认值对应 VS Code 的 4 px 静态 sash 槽、同宽蓝色激活态和中间三个分离的圆点手柄；
-hover 与 active 颜色分别由对应 splitter 属性控制。`Panel` 与 `ScrollView` 的滚动条默认以 overlay 方式绘制，
-不改变 viewport 尺寸；仅在指针进入所属滚动容器或正在拖拽时显示。
+hover 与 active 颜色分别由对应 splitter 属性控制。
+
+`Panel` 与 `ScrollView` 默认为实际溢出的滚动轴预留轨道空间，竖条不覆盖行尾控件，横条不覆盖末行。
+无溢出时不保留空槽；出现一条滚动条后，内容按缩小的 viewport 重新测量，必要时再出现另一轴。
+布局、裁剪、命中与滚动范围使用同一内容 viewport。轨道只在指针进入容器或正在拖拽时显示，
+但悬停显隐不反复增减预留空间。确实需要覆盖效果的 Rust 调用方可显式设置
+`style.scrollbar.overlay = true`；常规属性面板使用默认非覆盖行为。
 
 ## Modal、Popover 与 Popconfirm
 
@@ -365,8 +400,8 @@ semantic region 定制尚未进入本阶段公共契约，后续可在不改变�
 新增或修改控件时同时更新 `examples/eui/widgets` 中的可视验证页面，并运行：
 
 ```bash
-cargo test -p eui
-cargo run -p widgets
+cargo test --locked -p eui
+cargo run --locked -p widgets
 ```
 
 ## MathFormula

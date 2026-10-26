@@ -1,4 +1,4 @@
-//! Bounded shared backend metadata owners. No Fontdue font or outline expansion exists here.
+//! 有界共享后端元数据缓存，不在此持有 Fontdue 字体或展开轮廓。
 use super::{
     FontLoadError,
     backend::{BackendError, BackendFace, BackendLimits, BackendStats},
@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
+/// 共享字体后端的累计工作计数和临时峰值，用于区分缓存命中、准备、栅格化与驱逐。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BackendCacheStats {
     pub metadata_faces: usize,
@@ -20,7 +21,7 @@ pub struct BackendCacheStats {
     pub shaper_builds: u64,
     pub style_builds: u64,
     pub hint_builds: u64,
-    /// Glyph-local unhinted retries after a typed strict-hint CVT index failure.
+    /// 严格 hint 的类型化 CVT 索引失败后，仅对该字形禁用 hint 重试的次数。
     pub hint_compatibility_retries: u64,
     pub outline_draws: u64,
     pub rasterizations: u64,
@@ -36,7 +37,7 @@ pub struct BackendCacheStats {
     pub prepared_evictions: u64,
     pub auto_sweeps_deferred: u64,
 }
-/// Current cache-owned residency. Known payload is not transitive heap or OS footprint.
+/// 当前由缓存拥有的驻留量。已知载荷不等于传递堆大小或操作系统占用。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BackendCacheResidency {
     pub active_scopes: usize,
@@ -54,17 +55,19 @@ pub struct BackendCacheResidency {
     pub owner_value_bytes: usize,
     pub hint_slots_payload_bytes: usize,
     pub hint_key_coords_capacity_bytes: usize,
-    /// Per-reference coordinate payload plus shared Arc/value block; includes the
-    /// previous capacity field, so do not add both. Not deduplicated physical heap.
+    /// 按引用计入坐标载荷与共享 Arc/值块，已包含前述容量字段，不能重复相加；
+    /// 不代表去重后的物理堆。
     pub hint_key_coordinate_owner_conservative_bytes: usize,
     pub opaque_heap_bytes: Option<usize>,
 }
+/// 一个来源的后端结果、验证状态和最近访问时钟；弱来源引用避免额外固定目录。
 struct Entry {
     source: Weak<FaceData>,
     value: Result<Arc<BackendFace>, FontLoadError>,
     used: u64,
     validated: bool,
 }
+/// 后端缓存锁内的条目、活动作用域计数与累计统计。
 #[derive(Default)]
 struct State {
     entries: BTreeMap<uuid::Uuid, Entry>,
@@ -72,6 +75,8 @@ struct State {
     active_scopes: usize,
     totals: BackendCacheStats,
 }
+/// 按不可变来源 UUID 共享后端字体面的有界缓存。
+/// 互斥状态拥有条目与统计，调用者 Arc 租约及活动作用域共同阻止过早驱逐。
 pub(super) struct BackendFaceCache {
     state: Mutex<State>,
     ready_limit: usize,
@@ -112,12 +117,12 @@ impl BackendFaceCache {
             })
             .clone()
     }
-    /// Only required table validation is synchronous; shaper/hint data stays lazy.
+    /// 仅必需表校验同步执行；整形/hint 数据保持惰性。
     pub fn acquire(&self, source: &Arc<FaceData>) -> Result<Arc<BackendFace>, FontLoadError> {
         self.acquire_with_validator(source, |face| face.validate(BackendLimits::default()))
     }
-    /// Candidate registration preserves source identity without opening its bytes. Layout
-    /// coverage validates only faces it actually needs; explicit app registration uses acquire.
+    /// 候选注册保留源身份，不打开字节。布局覆盖查询只验证实际需要的字体；
+    /// 显式应用注册使用 acquire。
     pub fn acquire_candidate(
         &self,
         source: &Arc<FaceData>,
@@ -177,7 +182,7 @@ impl BackendFaceCache {
                 state.totals.metadata_builds = state.totals.metadata_builds.saturating_add(1);
                 Arc::new(BackendFace::new(source.clone()))
             };
-            // Lock order is metadata cache -> backend owner. Backend never reenters this cache.
+            // 锁顺序为元数据缓存 → 后端拥有者；后端不得重入本缓存。
             let validated = validate(&face);
             let stable = matches!(
                 validated,
@@ -189,8 +194,8 @@ impl BackendFaceCache {
             if result.is_err() {
                 state.totals.failures = state.totals.failures.saturating_add(1);
             }
-            // A temporarily unavailable source, allocation failure or resource refusal must
-            // be retried through the same stable source once the caller explicitly retries.
+            // 字体源暂不可用、分配失败或资源拒绝不能永久缓存为损坏；
+            // 调用者显式重试时应通过同一稳定源重试。
             if stable {
                 state.entries.insert(
                     source.key,
@@ -204,8 +209,8 @@ impl BackendFaceCache {
             }
             result
         })();
-        // The returned Arc is still a live lease, so this cannot retire the admitted face.
-        // This sweep also runs for register-only users and failed acquisition.
+        // 返回的 Arc 仍是活动租约，因此本次清理不能退役刚准入的字体。
+        // 仅注册的调用方和获取失败也会执行清理。
         self.retire_idle();
         result
     }
@@ -221,7 +226,7 @@ impl BackendFaceCache {
         drop(state);
         BackendCacheScope(self.clone())
     }
-    /// Keep the actual shaped faces most recent before retiring unleased candidates.
+    /// 退役未租用候选前，把实际参与整形的字体标为最近使用。
     pub fn touch(&self, keys: impl IntoIterator<Item = uuid::Uuid>) {
         let mut state = self
             .state
@@ -246,10 +251,9 @@ impl BackendFaceCache {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Full-chain collection pins its front entries before later prepared faces are
-        // reacquired. Sweeping here would evict the latter solely because the cold front
-        // is pinned. Final scope Drop sweeps after leases end; direct/unscoped callers
-        // still converge and explicit pressure trim keeps its original lease protection.
+        // 收集完整链时会先固定前部条目，之后才重新获取后部已准备字体。
+        // 此时清理会仅因前部冷候选被固定而驱逐后部。最后一个作用域 Drop 在租约结束后清理；
+        // 直接/无作用域调用仍会收敛，显式压力裁减保留原租约保护。
         if !all && state.active_scopes != 0 {
             state.totals.auto_sweeps_deferred = state.totals.auto_sweeps_deferred.saturating_add(1);
             return 0;
@@ -372,7 +376,7 @@ impl BackendFaceCache {
     }
 }
 
-/// Declared before temporary face leases, so every exit path releases them before sweeping.
+/// 先于临时字体租约声明，确保所有退出路径都先释放租约再清理。
 pub(super) struct BackendCacheScope(Arc<BackendFaceCache>);
 impl Drop for BackendCacheScope {
     fn drop(&mut self) {
@@ -387,8 +391,8 @@ impl Drop for BackendCacheScope {
                 .checked_sub(1)
                 .expect("unbalanced backend scope");
         }
-        // retire() rechecks under its mutex in case a new concurrent scope began after
-        // decrement-to-zero. Never reuse an unlocked 'last scope' decision.
+        // retire() 在互斥锁内重查，防止计数降为零后并发新建作用域；
+        // 不得复用锁外“最后作用域”的判断。
         self.0.retire_idle();
     }
 }
@@ -643,8 +647,8 @@ mod scoped_retirement_tests {
             barrier.wait();
             assert_eq!(cache.residency().active_scopes, 1);
             assert_eq!(cache.residency().ready_faces, 6);
-            // retire() must recheck the scope under its own mutex, regardless of which
-            // thread requested it or whether some previous scope just reached Drop.
+            // 无论由哪个线程请求、此前哪个作用域是否刚 Drop，
+            // retire() 都必须在自己的互斥锁内重新检查活动作用域。
             assert_eq!(cache.retire_idle(), 0);
             barrier.wait();
         });
@@ -721,7 +725,7 @@ mod coordinate_owner_residency_tests {
             aggregate.hint_key_coordinate_owner_conservative_bytes,
             resident.hint_key_coordinate_owner_conservative_bytes
         );
-        // Content-equal default and reserved-empty instances reuse the original slot.
+        // 内容相等的默认实例与预留空容量实例复用原槽。
         let empty = InstanceKey::new(18.25, &[], true).unwrap();
         let before = face.stats().hint_builds;
         face.outline(run.glyphs[0].glyph, &empty, BackendLimits::default())

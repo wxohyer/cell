@@ -1,9 +1,10 @@
-//! Scene Inspector widget IDs and presentation-only updates.
+//! Scene 属性控件身份与仅用于展示的更新。
 use cell_3d::document::SceneTransform;
 use eui::{BuildOutput, DeclarativeError, DeclarativeUi, UiValue, WidgetId};
 
 use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanvasIds};
 
+/// 固定 Scene 属性控件的句柄集合，只同步展示、工具可用性和临时 TRS。
 pub struct SceneInspectorWidgets {
     transform_inputs: [WidgetId; 9],
     entity_active: WidgetId,
@@ -15,6 +16,7 @@ pub struct SceneInspectorWidgets {
     pub transform_menu: WidgetId,
 }
 
+/// 从授权 Scene 状态导出的只读控件投影，说明当前显示值、目标变化及编辑门禁。
 pub struct SceneInspectorWidgetState {
     pub active: bool,
     pub inspector_is_editor: bool,
@@ -176,7 +178,7 @@ impl SceneInspectorWidgets {
                     }
                     input.set_enabled(state.enabled);
                     input.set_value(value);
-                    // Pending author acceptance is read-only, not an unavailable target.
+                    // 等待作者接受时只读，不代表目标不存在。
                     input.set_read_only(!state.ready || state.submitted);
                 });
         }

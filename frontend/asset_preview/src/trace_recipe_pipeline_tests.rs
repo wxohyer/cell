@@ -1,4 +1,4 @@
-//! CPU view-lifecycle regressions; no fake GPU completion or pipeline is installed.
+//! CPU 视图生命周期回归，不安装伪造的 GPU 完成结果或管线。
 use super::*;
 use std::sync::{
     Mutex,
@@ -6,11 +6,13 @@ use std::sync::{
 };
 
 #[derive(Default)]
+/// 测试异步管线的实际完成/错误及句柄释放记录，不伪造 GPU 管线。
 struct Completion {
     settled: AtomicBool,
     error: Mutex<Option<String>>,
     dropped_handles: AtomicUsize,
 }
+/// 测试管线准备 owner，记录取消与句柄释放，模拟真实生命周期边界。
 struct Owner {
     completion: Arc<Completion>,
     cancelled: bool,
@@ -75,7 +77,7 @@ fn pipeline_cancel_keeps_input_and_handle_until_real_settlement() {
     assert!(weak.upgrade().is_some());
     assert_eq!(slots.slots(), 1);
     assert_eq!(completion.dropped_handles.load(Ordering::SeqCst), 0);
-    // A cancelled owner can report a stale failure before the Promise settles.
+    // 已取消 owner 可能在 Promise 完成前报告过期失败。
     *completion.error.lock().unwrap() = Some("old device failure".into());
     assert!(!slots.poll(2, None).unwrap());
     assert_eq!(completion.dropped_handles.load(Ordering::SeqCst), 0);
@@ -96,7 +98,7 @@ fn stale_generation_never_consumes_ready_for_replacement_view() {
     assert!(slots.ready(1, Some(&input)));
     assert!(slots.take_ready(2, 1, &input).is_none());
     assert!(!slots.ready(2, Some(&input)));
-    // Polling with the new generation retires rather than rebinding the old handle.
+    // 按新代际轮询会退役旧句柄，不会把它重新绑定到新视图。
     slots.poll(2, Some(&input)).unwrap();
     assert!(slots.current.is_none());
     assert!(slots.retiring.as_ref().unwrap().owner.is_cancelled());
@@ -120,7 +122,7 @@ fn exact_input_and_domain_both_gate_ready_consumption() {
     assert!(slots.take_ready(1, 7, &replacement).is_none());
     let ready = slots.take_ready(1, 7, &input).unwrap();
     assert_eq!(completion.dropped_handles.load(Ordering::SeqCst), 0);
-    // NewJob construction can keep this exact Ready owner alive across its cache hit.
+    // NewJob 构造期间保留这个精确 Ready owner，直至命中原缓存。
     assert!(ready.owner.is_settled());
     drop(ready);
     assert_eq!(completion.dropped_handles.load(Ordering::SeqCst), 1);
@@ -137,7 +139,7 @@ fn current_and_unwanted_preparation_share_the_two_job_slots() {
     assert!(slots.can_start(0));
     assert!(!slots.can_start(1));
     slots.current = Some(entry(input.clone(), 2, 1, &second));
-    // A third view cannot drop either unresolved owner to obtain a free slot.
+    // 第三个视图不能通过丢弃未完成 owner 来提前腾出槽位。
     slots.unwant_current();
     assert_eq!(slots.slots(), 2);
     assert!(!slots.can_start(0));
@@ -146,7 +148,7 @@ fn current_and_unwanted_preparation_share_the_two_job_slots() {
     first.settled.store(true, Ordering::SeqCst);
     assert!(slots.poll(3, Some(&input)).unwrap());
     assert_eq!(slots.slots(), 1);
-    assert!(slots.can_start(0)); // one retired owner remains; only one new slot is free
+    assert!(slots.can_start(0)); // 仍有一个退休 owner，仅余一个新槽位
     second.settled.store(true, Ordering::SeqCst);
     assert!(slots.poll(3, Some(&input)).unwrap());
     assert_eq!(slots.slots(), 0);

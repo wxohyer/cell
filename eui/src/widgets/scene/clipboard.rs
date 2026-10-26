@@ -6,27 +6,27 @@ impl UiScene {
         self.clipboard.session()
     }
 
-    /// Rebind a retained scene when moving it to another platform window.
+    /// 将保留场景移动到另一平台窗口时重新绑定剪贴板会话。
     pub fn reset_clipboard_session(&mut self) {
         self.clipboard.reset(ClipboardSessionId::new());
         self.clipboard_completions.clear();
     }
 
-    /// Application-owned copies use the same acknowledgement path as editors.
+    /// 应用拥有的复制与编辑控件使用同一确认路径。
     pub fn request_clipboard_copy(&mut self, text: String) -> ClipboardRequest {
         self.clipboard
             .request(None, ClipboardOperation::Copy, Some(text))
     }
 
-    /// Queue a platform result. It is evaluated after pending input, so a later
-    /// focus, selection or text change wins over an asynchronous completion.
+    /// 将平台结果排队，在待处理输入之后评估，
+    /// 使后续焦点、选择或文本变化优先于异步完成。
     pub fn complete_clipboard(&mut self, completion: ClipboardCompletion) {
         self.clipboard_completions.push(completion);
         self.dirty = true;
     }
 
-    /// A synchronous browser copy event may use this selection only while no
-    /// subsequent editing/focus input has been collected by the host.
+    /// 仅在宿主尚未收集后续编辑/焦点输入时，
+    /// 同步浏览器复制事件才能使用该选区。
     pub fn clipboard_offer(&self) -> Option<(ClipboardTarget, ClipboardSnapshot)> {
         let target = self.clipboard_target()?;
         Some((

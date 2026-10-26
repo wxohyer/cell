@@ -40,11 +40,11 @@ impl PanelStyle {
     }
 }
 
+/// 滚动条轨道、滑块、可见性与交互尺寸的共享外观配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarStyle {
-    /// Draw the scrollbar above content instead of reserving layout space.
-    /// This is the default editor-style behavior and keeps the viewport stable
-    /// when an axis starts or stops overflowing.
+    /// 显式开启时将滚动条覆盖在内容上；默认关闭，按实际溢出为轨道预留布局空间。
+    /// 是否预留仅由溢出决定，鼠标悬停和拖动显隐不会改变内容视口。
     pub overlay: bool,
     pub thickness: f32,
     pub padding: f32,
@@ -68,12 +68,12 @@ impl Default for ScrollbarStyle {
 impl ScrollbarStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            overlay: true,
+            overlay: false,
             thickness: 8.0,
             padding: 3.0,
             min_thumb_size: 24.0,
-            // Keep the track visually quiet, like VS Code. The thumb supplies
-            // the affordance after the pointer enters the scroll container.
+            // 参考 VS Code 保持轨道低干扰；
+            // 指针进入滚动容器后由滑块提供可操作提示。
             track_color: Color32::transparent(),
             thumb_color: with_alpha(theme.palette.muted, 132),
             thumb_hover_color: with_alpha(theme.palette.muted, 205),

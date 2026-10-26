@@ -1,4 +1,4 @@
-//! Retained EUI controls must keep library input edits in the same author queue.
+//! 保留式 EUI 控件必须让库输入编辑沿用同一作者队列。
 use super::tests::{control, fixture_for};
 use super::*;
 use blueprint_editor::function_library_contract::*;
@@ -11,6 +11,7 @@ use cell_semantics::SemanticValue;
 use math::Vec2;
 use std::sync::Arc;
 
+/// 标量库字段属性测试夹具，提供真实保留控件及输入/参数的作者字段身份。
 struct Fixture {
     views: BlueprintViews,
     ui: DeclarativeUi,

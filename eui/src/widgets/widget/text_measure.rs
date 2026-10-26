@@ -7,6 +7,7 @@ use crate::font::{
     MeasurementStamp, SharedFontAtlas, TextLayoutOptions,
 };
 
+/// 当前线程作用域中的逻辑字体测量服务句柄；不持有像素图集或平台字体发现策略。
 #[derive(Clone)]
 struct FontMeasurementContext {
     service: LogicalMeasurementService,
@@ -18,6 +19,7 @@ thread_local! {
 
 fn with_context<R>(context: FontMeasurementContext, operation: impl FnOnce() -> R) -> R {
     let previous = ACTIVE_FONT_CONTEXT.with(|active| active.replace(Some(context)));
+    /// 保存上一层字体测量上下文的 RAII 守卫，退出作用域或展开 panic 时恢复。
     struct Restore(Option<FontMeasurementContext>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -34,16 +36,15 @@ pub(crate) fn with_font_measurement_context<R>(
     atlas: &SharedFontAtlas,
     operation: impl FnOnce() -> R,
 ) -> R {
-    // Scene enters the scope before constructing Renderer. Once acquired, this
-    // handle measures from the same derived catalog while Renderer borrows atlas.
+    // Scene 在构造 Renderer 前进入此作用域；取得服务句柄后，
+    // 即使 Renderer 正在借用图集，也可从同一派生字体目录测量。
     let service = atlas.borrow_mut().measurement_service();
     with_font_measurement_service_context(service, operation)
 }
 
-/// Install a prepared logical service without borrowing an atlas. Renderer uses
-/// this boundary around widget paint so render-time measurement resolves exactly
-/// the same catalog even for direct Scene render and mesh snapshot entry points.
-/// Nesting and panic restore the previous context through the same RAII guard.
+/// 安装已准备的逻辑测量服务而不借用图集。Renderer 在控件绘制外围使用此边界，
+/// 确保直接 Scene 绘制与网格快照入口也从同一字体目录测量。
+/// 嵌套或 panic 时由同一 RAII 守卫恢复先前上下文。
 pub(crate) fn with_font_measurement_service_context<R>(
     service: LogicalMeasurementService,
     operation: impl FnOnce() -> R,
@@ -59,15 +60,15 @@ pub(crate) fn with_active_font_measurement_service<R>(
     Some(operation(&service))
 }
 
-/// Author validation needs factory/property diagnostics, not runtime geometry.
-/// This private empty service never discovers platform fonts or owns bitmap data.
-/// RAII restores the surrounding runtime/validation context after nesting or panic.
+/// 作者校验只需要工厂／属性诊断，不需要运行几何。
+/// 此私有空服务不发现平台字体，也不拥有位图；
+/// 嵌套或 panic 后由 RAII 恢复外围运行／校验上下文。
 pub(crate) fn with_author_validation_font_context<R>(operation: impl FnOnce() -> R) -> R {
     with_font_measurement_service_context(LogicalMeasurementService::empty(), operation)
 }
 
 fn default_measurement_service() -> LogicalMeasurementService {
-    // The core owns the process-wide OnceLock and the single bounded cache.
+    // 字体内核拥有进程级 OnceLock 及唯一的有界缓存。
     LogicalMeasurementService::platform_default()
 }
 
@@ -91,8 +92,8 @@ pub(crate) fn font_measurement_stamp() -> MeasurementStamp {
     measurement_service().measurement_stamp()
 }
 
-/// Consume failures from the Scene-external measurement facade. Scene contexts
-/// write to their own shared atlas/Host error slot instead of this default slot.
+/// 取出并消费 Scene 外测量入口的失败；
+/// Scene 上下文写入自身共享图集／Host 错误槽，不使用此默认槽。
 pub fn take_default_font_measurement_error() -> Option<FontLoadError> {
     default_measurement_service().take_error()
 }
@@ -140,8 +141,8 @@ fn measure_with_request(
         .inspect_err(|error| service.record_error(*error))
 }
 
-/// Shared origin-independent editing geometry. Failures stay explicit and are
-/// also latched into the active Host (or the default service outside a Scene).
+/// 共享且与原点无关的文本编辑几何。失败显式返回，并记录到活动 Host；
+/// Scene 外则记录到默认测量服务。
 pub(crate) fn editing_text_layout_with_request(
     text: &str,
     font_size: f32,

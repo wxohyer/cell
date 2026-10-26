@@ -1,6 +1,10 @@
-<SizeBox height="46" padding="0"><AnchorPanel>
-  <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-  <SizeBox slot-x="stretch(0, 1, 104px, 38px)" slot-y="point(0, 0px)" slot-height="24px" padding="0"><Select id="ui-row-choice" class="ui-inspector-choice"/></SizeBox>
-  <Button id="ui-row-reset" text="重置" class="ui-inspector-reset" focus-policy="none" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px"/>
-  <Label id="ui-row-source" class="ui-inspector-source" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
-</AnchorPanel></SizeBox>
+<SizeBox height="46" padding="0">
+  <AnchorPanel>
+    <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+    <SizeBox slot-x="stretch(0, 1, 104px, 38px)" slot-y="point(0, 0px)" slot-height="24px" padding="0">
+      <Select id="ui-row-choice" class="ui-inspector-choice"/>
+    </SizeBox>
+    <Button id="ui-row-reset" text="重置" class="ui-inspector-reset" focus-policy="none" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px"/>
+    <Label id="ui-row-source" class="ui-inspector-source" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
+  </AnchorPanel>
+</SizeBox>

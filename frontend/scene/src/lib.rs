@@ -1,4 +1,4 @@
-//! Scene viewport, Gizmo, tools, Effect frames and runtime presentation.
+//! Scene 作者前端：视口、工具栏、层级与组件属性；共享三维预览和 Player 运行能力。
 
 use editor_ui_shared::{
     EditorDescriptor, EditorInspectorContribution, EditorKind, EditorModuleRegistration,
@@ -30,7 +30,7 @@ pub use scene_view::{
     parametric_gizmo, scene_camera, scene_effects, scene_gizmo, scene_interaction, scene_preview,
 };
 
-/// Declarative Scene Inspector contribution mounted into the shared Workbench.
+/// 挂载到共用 Workbench 的声明式 Scene 属性面板。
 pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");

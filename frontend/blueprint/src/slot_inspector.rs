@@ -1,4 +1,4 @@
-//! Typed Slot Draft editor. Nested paths come from validated metadata, never raw IDs.
+//! 类型化 Slot 草稿编辑器；嵌套路径来自已验证元数据，不接受裸 ID。
 use blueprint_editor::{
     AuthorValue, BlueprintDefinition, FieldId, ImportId, LibraryImport, LibraryImportId, PinType,
     PublicInterfaceSignature, TypeDeclaration, TypeDeclarationKind, VariantId,
@@ -11,13 +11,14 @@ use eui::{
 };
 use std::collections::BTreeMap;
 thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","slot-inspector",1,include_str!("../ui/slot-inspector.eui.xml"),"").expect("slot template");}
+/// 嵌套值编辑可用的已验证本地、导入与库类型目录，不表示实现已安装。
 #[derive(Clone, Default)]
 pub struct SlotTypes {
     pub local: Vec<TypeDeclaration>,
     pub imported: BTreeMap<ImportId, Vec<TypeDeclaration>>,
-    /// Complete readonly descriptors; presence does not prove an implementation is installed.
+    /// 完整只读描述符；存在描述符不表示实现已安装。
     pub libraries: Vec<LibraryImport>,
-    /// Public forwarding retains both the outer import and real library import identity.
+    /// 公开转发同时保留外层导入及真实库导入身份。
     pub imported_libraries: BTreeMap<ImportId, Vec<LibraryImport>>,
     pub bindings: Vec<(String, blueprint_editor::BindingId, bool)>,
 }
@@ -40,8 +41,7 @@ impl SlotTypes {
                     .iter()
                     .flat_map(|contract| &contract.types),
             ) {
-                // ImportedType has no inner source selector. Preserve the existing
-                // explicit ambiguity refusal rather than flattening two origins.
+                // ImportedType 没有内层来源选择器；保留明确拒绝歧义的行为，不把两个来源展平。
                 import
                     .signature
                     .unique_definition_type_address(declaration.id)
@@ -55,14 +55,12 @@ impl SlotTypes {
         }
         Ok(value)
     }
-    /// For an actual readonly export signature before an outer public import is authored.
+    /// 用于尚未创建外层公开导入时的真实只读导出签名。
     pub fn from_public_signature(signature: &PublicInterfaceSignature) -> Result<Self, String> {
         signature.validate().map_err(|e| e.to_string())?;
         let mut imported: BTreeMap<ImportId, Vec<TypeDeclaration>> = BTreeMap::new();
         for contract in &signature.required_import_types {
-            // Validation has already rejected TypeId ambiguity across origins.
-            // Forwarding may legitimately use one outer import for disjoint
-            // Definition closures; its complete signature retains their sources.
+            // 校验已拒绝不同来源间的 TypeId 歧义；转发可合法地为不相交 Definition 闭包复用同一外层导入，完整签名仍保留各来源。
             imported
                 .entry(contract.import)
                 .or_default()
@@ -81,8 +79,7 @@ impl SlotTypes {
                     .ok_or("公开端口缺少完整库类型合同")?;
                 let descriptors = imported_libraries.entry(import).or_default();
                 if !descriptors.iter().any(|existing| existing.id == library) {
-                    // Only actual ports authorize this exporter-inner address.
-                    // Retain its whole contract for nested/default declarations.
+                    // 只有真实端口才能授权此导出方内部地址；为嵌套/默认声明保留完整合同。
                     descriptors.push(descriptor.clone());
                 }
             }
@@ -106,6 +103,7 @@ pub enum SlotEditorKind {
     Resource(Vec<(String, SemanticValue)>),
     Local(Vec<(String, SemanticRef)>),
 }
+/// 单个 Slot 值编辑目标的语义引用、标签与编辑器描述。
 #[derive(Clone)]
 pub struct SlotEntry {
     pub target: SemanticRef,
@@ -117,17 +115,20 @@ enum PathPart {
     Index(usize),
     Field(FieldId),
 }
+/// 嵌套作者值中可编辑叶子的类型化路径及显示标签。
 #[derive(Clone)]
 struct ValuePath {
     parts: Vec<PathPart>,
     label: String,
 }
+/// Slot 表单确认产生的语义目标、操作及参数，由外层适配正式命令。
 #[derive(Clone)]
 pub struct SlotRequest {
     pub target: SemanticRef,
     pub operation: SemanticName,
     pub arguments: BTreeMap<SemanticName, SemanticValue>,
 }
+/// 有界嵌套值保留式表单，持有本地候选、路径和校验反馈，确认前不写作者。
 pub struct SlotInspector {
     template: TemplateInstance,
     entries: Vec<SlotEntry>,
@@ -480,8 +481,7 @@ impl SlotInspector {
                 })
                 .unwrap_or(false)
     }
-    /// End only local IME/edit qualification; an outer Host may still own the
-    /// exact source/model of a submitted or unknown request.
+    /// 仅结束本地输入法/编辑资格；外层 Host 仍可能持有已提交或未知请求的精确来源与模型。
     pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
         if let Some(id) = self.template.id("slot-value") {
             ui.runtime_mut()
@@ -591,8 +591,7 @@ impl SlotInspector {
         }
         Some(ty)
     }
-    // Presentation follows the actual declaration width. The candidate keeps
-    // its complete bits; ordinary binary64 and Vector never get shortened as f32.
+    // 展示遵循真实声明位宽；候选保留完整位模式，普通 binary64 与 Vector 不按 f32 缩短。
     fn current_numeric(&self) -> Option<&blueprint_editor::NumericContract> {
         let SlotEditorKind::Value { ty, types, .. } = &self.entries.get(self.selected)?.editor
         else {

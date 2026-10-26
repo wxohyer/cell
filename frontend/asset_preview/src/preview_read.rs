@@ -1,4 +1,4 @@
-//! Normalized, disposable preview read failures; ProjectSession remains authoritative.
+//! 统一预览读取错误的可丢弃表示；ProjectSession 仍是权威来源。
 use cell_project::{ProjectSessionErrorCode, ProjectSessionPortError};
 
 #[derive(Debug)]

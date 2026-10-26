@@ -62,7 +62,7 @@ fn dpi_has_per_scene_identity_and_does_not_change_logical_icon_bounds() {
     let before = first.root().bounds();
     assert!(second.set_scale_factor(2.0));
     second.update(SIZE, UiInput::default());
-    // Shared FontAtlas already has 2x: icon DPR must still change in the first scene.
+    // 共享 FontAtlas 已设为 2x，首个场景的图标 DPR 仍必须随之变化。
     assert!(first.set_scale_factor(2.0));
     let frame = first.update(SIZE, UiInput::default());
     assert!(frame.mesh_changed);
@@ -465,8 +465,8 @@ fn atlas_domains_follow_atlas_lifetime_and_preserve_shared_scene_bindings() {
     assert_eq!(resources.borrow().stats().atlas_domains, 0);
 }
 
-// A non-portal owner paints normal content in the retained tree and a separate
-// icon in the global preview pass, like a Workbench drag owner.
+// 非 Portal 所有者在保留树内绘制普通内容，并像 Workbench 拖动所有者一样，
+// 在全局预览阶段单独绘制图标。
 struct PreviewIconOwner {
     icon: Icon,
     content: Icon,

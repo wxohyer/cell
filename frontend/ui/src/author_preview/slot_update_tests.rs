@@ -208,7 +208,7 @@ fn invalid_batch_preserves_slots_and_bounds_and_expires_old_geometry() {
             },
             pivot: [0.0, 0.0],
         },
-        // Individually valid values overflow only when the real EUI solver combines them.
+        // 各值单独合法，只有真实 EUI 求解器组合计算时才会溢出。
         AnchorSlot {
             x: AnchorAxis::Point {
                 at: 0.0,
@@ -243,7 +243,7 @@ fn invalid_batch_preserves_slots_and_bounds_and_expires_old_geometry() {
         }
         assert_eq!(before, identities(&preview));
     }
-    // A successful edit after rejection proves rollback did not poison layout invalidation.
+    // 拒绝之后仍能成功编辑，证明回滚未破坏布局失效标记。
     preview
         .apply_layout_slots(&[(first, fixed_slot("AnchorPanel", 160.0))], viewport)
         .unwrap();
@@ -281,12 +281,13 @@ fn grid_cell_and_dock_region_changes_require_rebuild() {
     }
 }
 
-/// cargo test --locked -p cell_editor --release --lib retained_author_drag_release -- --ignored --nocapture --test-threads=1
+/// 显式运行 Release 性能夹具，不据此声称 GPU 或帧率验收通过：
+/// `cargo test --locked -p ui_editor_frontend --release --lib retained_author_drag_release -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "explicit Release performance acceptance; no GPU/FPS claim"]
 fn retained_author_drag_release() {
     use std::{hint::black_box, time::Instant};
-    // Keep this guard at runtime so the ignored fixture still compiles in debug builds.
+    // 保留运行时守卫，使这个忽略执行的夹具仍能在 Debug 构建中编译。
     assert!(
         !black_box(cfg!(debug_assertions)),
         "run this fixture with --release"

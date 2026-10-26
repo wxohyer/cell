@@ -8,8 +8,7 @@ use crate::{
     style::Theme,
 };
 
-/// Shared styling options for layout containers that need to draw a
-/// background, border, or shadow behind their children.
+/// 布局容器共享的外观配置，用于在子节点背后绘制背景、边框或阴影。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContainerStyle {
     pub background: Option<Color32>,
@@ -37,7 +36,7 @@ impl ContainerStyle {
     }
 }
 
-/// Render a container background using the provided renderer and style.
+/// 使用给定渲染器和样式绘制容器背景。
 pub fn draw_container_background(renderer: &mut Renderer, bounds: Rect, style: &ContainerStyle) {
     let stroke = style
         .border_color

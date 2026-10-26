@@ -73,6 +73,7 @@ pub struct UiShowcase {
     segmented_demo: crate::segmented_demo::SegmentedDemo,
     splitter_demo: crate::splitter_demo::SplitterDemo,
     switch_demo: crate::switch_demo::SwitchDemo,
+    progress_demo: ProgressDemo,
     text_input_demo: crate::text_input_demo::TextInputDemo,
     time_picker_demo: crate::time_picker_demo::TimePickerDemo,
     icon_clipboard: Option<String>,
@@ -202,6 +203,7 @@ impl UiShowcase {
         crate::segmented_demo::SegmentedDemo::configure(&mut declarative);
         crate::splitter_demo::SplitterDemo::configure(&mut declarative);
         crate::switch_demo::SwitchDemo::configure(&mut declarative);
+        ProgressDemo::configure(&mut declarative);
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
         let font_resolution = declarative
@@ -257,6 +259,7 @@ impl UiShowcase {
             segmented_demo: crate::segmented_demo::SegmentedDemo::default(),
             splitter_demo: crate::splitter_demo::SplitterDemo::default(),
             switch_demo: crate::switch_demo::SwitchDemo::default(),
+            progress_demo: ProgressDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
             icon_clipboard: None,
@@ -343,6 +346,7 @@ impl UiShowcase {
             ThemeMode::Light => ThemeDefinition::light(),
         }
         .with_density(density)
+        .with_reduced_motion(self.declarative.theme().motion.reduced_motion)
         .resolve()
         .expect("valid showcase theme");
         self.declarative
@@ -1037,7 +1041,7 @@ impl EuiApplication for UiShowcase {
                 "navigation" => Some((3, "Navigation")),
                 "data-entry" => Some((4, "Data Entry")),
                 "data-display" => Some((5, "Data Display")),
-                "feedback" => Some((6, "Feedback & Overlay")),
+                "feedback" | "progress" => Some((6, "Feedback & Overlay")),
                 "layout" => Some((7, "Layout & Container")),
                 "composites" => Some((8, "eui_components")),
                 "diagnostics" => Some((9, "Diagnostics")),
@@ -1296,6 +1300,9 @@ impl EuiApplication for UiShowcase {
             .splitter_demo
             .sync(&mut self.declarative, &frame.actions);
         let switch_changed = self.switch_demo.sync(&mut self.declarative, &frame.actions);
+        let progress_changed = self
+            .progress_demo
+            .sync(&mut self.declarative, &frame.actions);
         let text_input_changed = self
             .text_input_demo
             .sync(&mut self.declarative, &frame.actions);
@@ -1309,6 +1316,7 @@ impl EuiApplication for UiShowcase {
             || segmented_changed
             || splitter_changed
             || switch_changed
+            || progress_changed
             || checkbox_changed
             || text_input_changed
             || time_picker_changed
@@ -1503,7 +1511,6 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
                 "inspector",
                 "details",
                 "collapse",
-                "progress",
                 "展示",
             ],
         ),
@@ -1512,6 +1519,10 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
             "Feedback & Overlay",
             &[
                 "feedback",
+                "progress",
+                "circle",
+                "dashboard",
+                "进度",
                 "overlay",
                 "message",
                 "modal",
@@ -1601,6 +1612,19 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ),
         ("demo.enabled".into(), UiValue::Bool(true)),
         ("demo.progress".into(), UiValue::Number(62.0)),
+        ("progress.value".into(), UiValue::Number(62.0)),
+        ("progress.gap-degree".into(), UiValue::Number(90.0)),
+        ("progress.gap-placement".into(), UiValue::Text("top".into())),
+        ("progress.steps-count".into(), UiValue::Number(5.0)),
+        ("progress.steps-gap".into(), UiValue::Number(8.0)),
+        (
+            "progress.summary".into(),
+            UiValue::Text("当前 62% · Slider Change 0 · 按钮赋值 0 · 进度事件 0".into()),
+        ),
+        (
+            "progress.motion".into(),
+            UiValue::Text("活动高光：关闭 · 减少动态效果：关闭".into()),
+        ),
         ("demo.slider-value".into(), UiValue::Number(35.0)),
         ("demo.color-value".into(), UiValue::Text("#1677FF80".into())),
         (
@@ -2754,3 +2778,223 @@ mod segmented_demo_tests;
 #[cfg(test)]
 #[path = "splitter_demo_tests.rs"]
 mod splitter_demo_tests;
+
+/// Observes ordinary application state; the Progress widgets remain read-only projections.
+#[derive(Default)]
+struct ProgressDemo {
+    slider_changes: usize,
+    host_assignments: usize,
+    progress_actions: usize,
+}
+
+impl ProgressDemo {
+    fn configure(ui: &mut DeclarativeUi) {
+        for name in [
+            "decrease",
+            "increase",
+            "zero",
+            "complete",
+            "reset",
+            "active-toggle",
+            "motion-toggle",
+        ] {
+            let id = ui
+                .output()
+                .id(&format!("progress-demo-{name}"))
+                .expect("Progress demo button");
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .expect("Progress driver Button")
+                        .set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                });
+        }
+    }
+
+    fn update_config(
+        ui: &mut DeclarativeUi,
+        name: &str,
+        update: impl FnOnce(&mut eui::ProgressConfig),
+    ) {
+        let id = ui.output().id(name).expect("Progress configuration target");
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let progress = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::ProgressBar>()
+                    .expect("Progress configuration target type");
+                let mut config = progress.config().clone();
+                update(&mut config);
+                progress
+                    .set_config(config)
+                    .expect("bounded demo Progress configuration");
+            });
+    }
+
+    fn sync(&mut self, ui: &mut DeclarativeUi, actions: &[eui::UiAction]) -> bool {
+        let mut changed = false;
+        for action in actions {
+            if ui.output().id("progress-demo-slider") == Some(action.source)
+                && action.kind == UiActionKind::ValueChanged
+            {
+                self.slider_changes += 1;
+                changed = true;
+            }
+            if ["line", "circle", "dashboard", "motion"]
+                .iter()
+                .any(|name| ui.output().id(&format!("progress-demo-{name}")) == Some(action.source))
+            {
+                self.progress_actions += 1;
+                changed = true;
+            }
+            if matches!(
+                action.kind,
+                UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
+            ) && let UiActionValue::Number(value) = action.value
+                && value.is_finite()
+            {
+                if ui.output().id("progress-demo-gap-degree") == Some(action.source) {
+                    Self::update_config(ui, "progress-demo-gap-top", |config| {
+                        config.gap_degree = value.clamp(0.0, 295.0) as f32;
+                    });
+                    changed = true;
+                }
+                for (name, count) in [("steps-count", true), ("steps-gap", false)] {
+                    if ui.output().id(&format!("progress-demo-{name}")) == Some(action.source) {
+                        Self::update_config(ui, "progress-demo-circle-steps", |config| {
+                            let steps = config.steps.as_mut().expect("configured circle steps");
+                            if count {
+                                steps.count = value.round().clamp(1.0, 256.0) as usize;
+                            } else {
+                                steps.gap = value.clamp(0.0, 24.0) as f32;
+                            }
+                        });
+                        if count {
+                            ui.view_model_mut().insert(
+                                "progress.steps-count".into(),
+                                UiValue::Number(value.round().clamp(1.0, 256.0)),
+                            );
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            if ui.output().id("progress-demo-gap-placement") == Some(action.source)
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+                && let Some(placement) = [
+                    eui::ProgressGapPlacement::Top,
+                    eui::ProgressGapPlacement::Bottom,
+                    eui::ProgressGapPlacement::Start,
+                    eui::ProgressGapPlacement::End,
+                ]
+                .get(index)
+                .copied()
+            {
+                Self::update_config(ui, "progress-demo-gap-top", |config| {
+                    config.gap_placement = placement
+                });
+                changed = true;
+            }
+            if action.kind != UiActionKind::Activated {
+                continue;
+            }
+            for (name, delta, absolute) in [
+                ("decrease", -10.0, None),
+                ("increase", 10.0, None),
+                ("zero", 0.0, Some(0.0)),
+                ("complete", 0.0, Some(100.0)),
+                ("reset", 0.0, Some(62.0)),
+            ] {
+                if ui.output().id(&format!("progress-demo-{name}")) == Some(action.source) {
+                    let value = match ui.view_model().get("progress.value") {
+                        Some(UiValue::Number(value)) => *value,
+                        _ => 62.0,
+                    };
+                    ui.view_model_mut().insert(
+                        "progress.value".into(),
+                        UiValue::Number(absolute.unwrap_or(value + delta).clamp(0.0, 100.0)),
+                    );
+                    self.host_assignments += 1;
+                    changed = true;
+                }
+            }
+            if ui.output().id("progress-demo-active-toggle") == Some(action.source) {
+                let id = ui
+                    .output()
+                    .id("progress-demo-motion")
+                    .expect("motion Progress");
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |widget| {
+                        let progress = widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::ProgressBar>()
+                            .expect("motion ProgressBar");
+                        let mut config = progress.config().clone();
+                        config.status = if config.status == eui::ProgressStatus::Active {
+                            eui::ProgressStatus::Normal
+                        } else {
+                            eui::ProgressStatus::Active
+                        };
+                        progress
+                            .set_config(config)
+                            .expect("valid demo Progress config");
+                    });
+                changed = true;
+            }
+            if ui.output().id("progress-demo-motion-toggle") == Some(action.source) {
+                let theme = ui.theme();
+                ui.set_theme(theme.with_reduced_motion(!theme.motion.reduced_motion))
+                    .expect("valid reduced motion theme");
+                changed = true;
+            }
+        }
+        if changed {
+            let value = match ui.view_model().get("progress.value") {
+                Some(UiValue::Number(value)) => *value,
+                _ => 62.0,
+            };
+            ui.view_model_mut().insert(
+                "progress.summary".into(),
+                UiValue::Text(format!(
+                    "当前 {value:.0}% · Slider Change {} · 按钮赋值 {} · 进度事件 {}",
+                    self.slider_changes, self.host_assignments, self.progress_actions,
+                )),
+            );
+            let active = ui
+                .output()
+                .id("progress-demo-motion")
+                .and_then(|id| {
+                    ui.runtime().scene().with_widget(id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::ProgressBar>()
+                            .expect("motion ProgressBar")
+                            .config()
+                            .status
+                            == eui::ProgressStatus::Active
+                    })
+                })
+                .unwrap_or(false);
+            let reduced = ui.theme().motion.reduced_motion;
+            ui.view_model_mut().insert(
+                "progress.motion".into(),
+                UiValue::Text(format!(
+                    "活动高光：{} · 减少动态效果：{}",
+                    if active { "开启" } else { "关闭" },
+                    if reduced { "开启" } else { "关闭" },
+                )),
+            );
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+#[path = "progress_tests.rs"]
+mod progress_tests;

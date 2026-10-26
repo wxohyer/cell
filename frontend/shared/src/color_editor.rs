@@ -1,7 +1,6 @@
-//! Shared presentation-only RGBA candidates and retained color controls.
-//! Domain frontends keep target/revision leases and submit one Command on Confirm.
-//! Values retain the established straight RGBA display convention. This layer does
-//! not apply gamma conversion or premultiply alpha; the existing GPU boundary does.
+//! 各前端共用的 RGBA 本地候选值和保留式颜色控件同步。
+//! 目标与修订租约由领域前端管理，明确确认后才提交一次 Command。
+//! 数值沿用非预乘 RGBA 展示约定；伽马转换和 Alpha 预乘仍由既有 GPU 边界处理。
 use eui::{ColorPicker, DeclarativeUi, Label, TextInput, Theme, WidgetId};
 use math::Color32;
 
@@ -9,12 +8,13 @@ pub const STYLES: &str = include_str!("../ui/color_editor.eui.css");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorSourceFormat {
-    /// UI CSS keeps its exact HEX/token/none source and its established 8-bit encoding.
+    /// UI CSS 保留精确的 HEX/token/none 源码及既有 8 位编码。
     Css,
-    /// Blueprint constants keep their existing normalized float4 source and precision.
+    /// 蓝图常量保留既有归一化 float4 源码与精度。
     NormalizedRgba,
 }
 
+/// 颜色编辑的本地基线、候选值与校验反馈，不持有作品目标、版本或写入端口。
 #[derive(Clone, Debug)]
 pub struct ColorEditController {
     pub baseline: String,
@@ -117,7 +117,7 @@ impl ColorEditController {
     pub fn color32(&self) -> Color32 {
         normalized_to_color32(self.rgba)
     }
-    /// True only for changed local candidates; never a Project/author dirty flag.
+    /// 仅表示本地候选值发生变化，不能当作项目或作者正文的脏标记。
     pub fn is_modified(&self) -> bool {
         self.modified
     }
@@ -161,7 +161,7 @@ impl ColorEditController {
         match parse_channels(values, self.format) {
             Ok(rgba) => {
                 if self.format == ColorSourceFormat::Css {
-                    // CSS is intentionally the old 8-bit format. Float4 authors never use this path.
+                    // CSS 有意保留既有 8 位格式；float4 作者值不走此路径。
                     self.set_palette(normalized_to_color32(rgba).to_rgba());
                 } else {
                     self.update(rgba, float_source(rgba));
@@ -199,6 +199,7 @@ impl ColorEditController {
     }
 }
 
+/// 调色板、源码、通道及错误控件的可选身份集合，用于同步已有界面而不另建控件树。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ColorEditorControls {
     pub palette: Option<WidgetId>,
@@ -207,7 +208,7 @@ pub struct ColorEditorControls {
     pub error: Option<WidgetId>,
 }
 impl ColorEditorControls {
-    /// Synchronize without resetting the active text cursor or gray-color HSV hue.
+    /// 同步候选值，保留当前文字光标与灰色状态下的 HSV 色相。
     pub fn sync(
         &self,
         ui: &mut DeclarativeUi,

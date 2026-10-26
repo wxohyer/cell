@@ -25,6 +25,7 @@ impl ColorPicker {
             .map(ColorPickerValue::to_css)
             .unwrap_or_default()
     }
+    /// 解析 CSS 纯色／渐变并沿规范值入口静默设置；非法文本或模式不匹配返回错误。
     pub fn set_css_value(&mut self, text: &str) -> Result<(), String> {
         let value = ColorPickerValue::parse_css(text)?;
         if self.set_picker_value(value) {
@@ -33,6 +34,7 @@ impl ColorPicker {
             Err("color value is invalid or unavailable in this mode".into())
         }
     }
+    /// 只校验并归一化候选值，不修改控件；拒绝非法渐变或模式冲突，禁用 Alpha 时去除透明度。
     pub fn normalize_picker_value(
         &self,
         mut value: Option<ColorPickerValue>,
@@ -65,6 +67,7 @@ impl ColorPicker {
         }
         Ok(value)
     }
+    /// 静默接收有效规范值；保持等价绑定回显的精度，实际替换时重置活动色标并同步字段。
     pub fn set_picker_value(&mut self, value: Option<ColorPickerValue>) -> bool {
         let Ok(value) = self.normalize_picker_value(value) else {
             return false;
@@ -72,7 +75,7 @@ impl ColorPicker {
         if self.picker_value == value {
             return true;
         }
-        // Legacy and canonical binding echoes preserve sub-byte hue/alpha.
+        // 旧接口与规范绑定的回显均保留低于一个字节精度的色相／Alpha。
         if value
             .as_ref()
             .is_some_and(|v| v.to_css() == self.css_value())
@@ -94,9 +97,11 @@ impl ColorPicker {
         }
         true
     }
+    /// 返回当前模式配置。
     pub fn mode(&self) -> ColorPickerMode {
         self.mode
     }
+    /// 静默切换纯色／渐变能力，必要时恢复对应缓存值并更新弹层布局。
     pub fn set_mode(&mut self, mode: ColorPickerMode) {
         if self.mode != mode {
             self.mode = mode;
@@ -108,6 +113,7 @@ impl ColorPicker {
             self.dirty = true;
         }
     }
+    /// 设置是否允许纯色与渐变切换，通过 set_mode 复用状态转换。
     pub fn set_allow_gradient(&mut self, allow: bool) {
         self.set_mode(if allow {
             ColorPickerMode::Both
@@ -115,9 +121,11 @@ impl ColorPicker {
             ColorPickerMode::Single
         })
     }
+    /// 返回当前尺寸等级。
     pub fn size(&self) -> ColorPickerSize {
         self.size
     }
+    /// 静默应用触发器高度、色块、圆角与字号预设，变化时请求布局。
     pub fn set_size(&mut self, size: ColorPickerSize) {
         if self.size != size {
             self.size = size;
@@ -144,12 +152,14 @@ impl ColorPicker {
     pub fn trigger(&self) -> ColorPickerTrigger {
         self.trigger
     }
+    /// 设置弹层以点击或悬停触发，不立即打开。
     pub fn set_trigger(&mut self, trigger: ColorPickerTrigger) {
         self.trigger = trigger;
     }
     pub fn placement(&self) -> ColorPickerPlacement {
         self.placement
     }
+    /// 设置浮层首选位置并在变化时重新定位。
     pub fn set_placement(&mut self, placement: ColorPickerPlacement) {
         if self.placement != placement {
             self.placement = placement;
@@ -160,6 +170,7 @@ impl ColorPicker {
     pub fn arrow(&self) -> bool {
         self.arrow
     }
+    /// 设置弹层箭头是否显示，仅请求绘制。
     pub fn set_arrow(&mut self, arrow: bool) {
         if self.arrow != arrow {
             self.arrow = arrow;
@@ -169,6 +180,7 @@ impl ColorPicker {
     pub fn disabled_format(&self) -> bool {
         self.disabled_format
     }
+    /// 禁止或恢复格式切换；禁用时关闭格式子弹层，并更新字段布局。
     pub fn set_disabled_format(&mut self, disabled: bool) {
         if self.disabled_format != disabled {
             self.disabled_format = disabled;
@@ -180,6 +192,7 @@ impl ColorPicker {
             self.dirty = true;
         }
     }
+    /// 限额裁剪分组及预设数量，替换平铺预设并同步展开状态与布局。
     pub fn set_preset_groups(&mut self, mut groups: Vec<ColorPresetGroup>) {
         groups.truncate(16);
         let mut remaining = 256;
@@ -209,6 +222,7 @@ impl ColorPicker {
     pub fn active_stop(&self) -> usize {
         self.active_stop
     }
+    /// 仅在有效渐变色标索引内静默切换活动项，并同步 HSVA 与字段。
     pub fn set_active_stop(&mut self, index: usize) -> bool {
         if let Some(ColorPickerValue::Gradient { stops, .. }) = &self.picker_value {
             if index < stops.len() {
@@ -221,6 +235,7 @@ impl ColorPicker {
         }
         false
     }
+    /// 在 0..1 的有限位置插入插值色标；仅渐变且少于 16 个色标时成功。
     pub fn add_stop(&mut self, position: f32) -> bool {
         if !position.is_finite() || !(0.0..=1.).contains(&position) {
             return false;
@@ -240,6 +255,7 @@ impl ColorPicker {
         }
         false
     }
+    /// 渐变至少保留两个色标；成功移除后修正活动索引并同步字段。
     pub fn remove_active_stop(&mut self) -> bool {
         if let Some(ColorPickerValue::Gradient { stops, .. }) = &mut self.picker_value {
             if stops.len() <= 2 {
@@ -319,13 +335,14 @@ impl ColorPicker {
             _ => self.picker_value = Some(ColorPickerValue::Single(color)),
         }
     }
+    /// 保存规范值、活动色标和高精度 HSVA，作为当前编辑段的取消基线。
     pub(super) fn begin_edit(&mut self) {
         self.baseline = self.picker_value.clone();
         self.baseline_stop = self.active_stop;
         self.baseline_hsva = [self.hue, self.saturation, self.brightness, self.alpha];
     }
-    /// Accept an authoritative host replacement without committing or rolling back the old draft.
-    /// Binding echoes must not call this method.
+    /// 接受宿主权威值替换，不确认或回滚旧草稿。
+    /// 绑定回显不得调用此方法。
     pub fn retire_edit_candidate(&mut self) {
         self.dragging = None;
         self.pointer_down = false;
@@ -340,6 +357,7 @@ impl ColorPicker {
     pub fn has_unconfirmed_edit(&self) -> bool {
         self.dragging.is_some() || self.editing_field.is_some()
     }
+    /// 将活动编辑段恢复至基线，退役字段租约并清理错误，返回 EditCancelled 动作；无编辑时无操作。
     pub fn cancel_edit(&mut self) -> WidgetUpdate {
         if self.dragging.take().is_none() && self.editing_field.is_none() {
             return WidgetUpdate::default();
@@ -381,6 +399,7 @@ impl ColorPicker {
             None => UiActionValue::Text(String::new()),
         }
     }
+    /// 生成当前颜色的完成与编辑确认回执，不写入宿主作品。
     pub(super) fn complete_update(&self) -> WidgetUpdate {
         WidgetUpdate::default()
             .with_action(
@@ -543,6 +562,7 @@ impl ColorPicker {
         self.dirty = true;
         true
     }
+    /// 将活动色标位置夹紧到 0..1 后重新排序，保留活动色标身份并同步字段。
     pub(super) fn move_stop(&mut self, position: f32) {
         if let Some(ColorPickerValue::Gradient { stops, .. }) = &mut self.picker_value {
             stops[self.active_stop].position = position.clamp(0., 1.);
@@ -554,6 +574,7 @@ impl ColorPicker {
         self.sync_fields(self.editing_field);
         self.dirty = true;
     }
+    /// 验证并应用当前字段；无效输入取消编辑并显示错误，有效输入返回完成回执。
     pub(super) fn finish_field(&mut self) -> WidgetUpdate {
         let Some(index) = self.editing_field else {
             return WidgetUpdate::default();
@@ -567,6 +588,7 @@ impl ColorPicker {
         self.sync_fields(None);
         self.complete_update()
     }
+    /// 按来源字段顺序转换标准编辑回执，保留开始、更新、确认和取消的编辑段边界。
     pub(super) fn child_edited(&mut self, source: WidgetId) -> WidgetUpdate {
         let Some(i) = self
             .active_field_indices()

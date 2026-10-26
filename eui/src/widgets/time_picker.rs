@@ -1,5 +1,5 @@
-//! Single time field. TextInput owns editing/IME/clipboard; this composite owns
-//! only committed time, a cancellable draft, and the existing Scene popup.
+//! 单时间字段。TextInput 拥有文本编辑／IME／剪贴板状态；
+//! 此组合控件只拥有已提交时间、可取消草稿和现有 Scene 弹层。
 mod format;
 mod rules;
 pub use super::text_input::{
@@ -25,7 +25,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 pub use rules::TimePickerDisabledRules;
 use uuid::Uuid;
 
-/// A date-free local wall-clock value, independent of display format.
+/// 不包含日期的本地时钟值，与显示格式无关。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TimeValue {
     hour: u8,
@@ -38,6 +38,7 @@ impl TimeValue {
         minute: 0,
         second: 0,
     };
+    /// 仅接受小时 0..24、分钟和秒 0..60；越界返回 None，不归一或进位。
     pub fn from_hms(hour: u8, minute: u8, second: u8) -> Option<Self> {
         (hour < 24 && minute < 60 && second < 60).then_some(Self {
             hour,
@@ -54,8 +55,8 @@ impl TimeValue {
     pub const fn second(self) -> u8 {
         self.second
     }
-    /// Strict H:mm[:ss] / h:mm[:ss] am|pm. Components contain one or two ASCII
-    /// digits. Bare hours, signs, extra segments and trailing text are rejected.
+    /// 严格解析 `H:mm[:ss]` 或 `h:mm[:ss] am|pm`，分量须为一至两位 ASCII 数字。
+    /// 拒绝只有小时、符号、额外分段和尾随文本。
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() > 64 {
             return None;
@@ -99,9 +100,11 @@ impl TimeValue {
         }
         Self::from_hms(h, m, s)
     }
+    /// 将时间输出为固定完整 HH:mm:ss 文本。
     pub fn canonical_string(self) -> String {
         format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
     }
+    /// 读取一次本地时钟并保留时分秒，不带日期或时区身份。
     pub fn now_local() -> Self {
         let now = chrono::Local::now();
         Self {
@@ -111,6 +114,7 @@ impl TimeValue {
         }
     }
 }
+/// 时间字段一次交互的开关、确认值或清空结果。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimePickerEvent {
     #[default]
@@ -120,6 +124,7 @@ pub enum TimePickerEvent {
     Changed(TimeValue),
     Cleared,
 }
+/// 弹层相对字段的期望对齐方向，实际位置由可用视口约束。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimePickerPlacement {
     #[default]
@@ -128,6 +133,7 @@ pub enum TimePickerPlacement {
     TopLeft,
     TopRight,
 }
+/// 时间面板的逻辑列身份，映射到独立的列滚动槽。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimeColumn {
     Hour,
@@ -145,11 +151,13 @@ impl TimeColumn {
         }
     }
 }
+/// 时间面板中的候选单元，由逻辑列与该列数值共同标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TimeItem {
     column: TimeColumn,
     value: u8,
 }
+/// 本次指针按下锚定的时间候选或底部动作，用于对应释放确认。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressTarget {
     Item(TimeItem),
@@ -157,6 +165,7 @@ enum PressTarget {
     Confirm,
 }
 
+/// 组合真实 TextInput 的时间选择器；拥有已提交时间、可取消草稿、候选列与弹层状态，文本编辑由子输入框负责。
 #[derive(Clone, Debug)]
 pub struct TimePicker {
     id: WidgetId,
@@ -209,9 +218,11 @@ impl Default for TimePicker {
     }
 }
 impl TimePicker {
+    /// 创建默认主题管理的空时间字段，默认需要确认且使用 HH:mm:ss 格式。
     pub fn new() -> Self {
         Self::themed(TimePickerStyle::default(), true)
     }
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(style: TimePickerStyle) -> Self {
         Self::themed(style, false)
     }
@@ -270,34 +281,42 @@ impl TimePicker {
         result.sync_input_style();
         result
     }
+    /// 返回实际文本输入子控件的稳定 Widget ID。
     pub fn input_id(&self) -> WidgetId {
         self.input.id()
     }
+    /// 返回子输入框当前文本，可能包含尚未确认的用户草稿。
     pub fn text(&self) -> &str {
         self.input.text()
     }
+    /// 返回已提交时间；未设置时为 None，不读取当前草稿。
     pub fn value(&self) -> Option<TimeValue> {
         self.value
     }
+    /// 返回当前时间草稿，不表示已确认值。
     pub fn draft_value(&self) -> TimeValue {
         self.draft
     }
+    /// 查询当前草稿解析或禁用规则是否产生错误展示。
     pub fn has_text_error(&self) -> bool {
         self.text_error
     }
+    /// 按当前显示格式输出已提交时间；空值返回空字符串。
     pub fn formatted_value(&self) -> String {
         self.value.map(|v| self.format_value(v)).unwrap_or_default()
     }
+    /// 输出已提交时间的规范 HH:mm:ss 文本；空值返回空字符串。
     pub fn canonical_value(&self) -> String {
         self.value
             .map(TimeValue::canonical_string)
             .unwrap_or_default()
     }
-    /// Canonical text wins; legacy display strings use the same bounded format
-    /// parser as editing. Host projection intentionally ignores disabled rules.
+    /// 优先使用规范文本；旧显示字符串与编辑共用有界格式解析器。
+    /// 宿主投影有意不受禁用规则限制。
     pub fn parse_value_with_format(text: &str, format: &str, base: TimeValue) -> Option<TimeValue> {
         TimeValue::parse(text).or_else(|| TimeFormat::parse(format).ok()?.parse_value(text, base))
     }
+    /// 先按规范格式、再按当前显示格式解析绑定文本；缺失分量使用已提交值或午夜补齐，不应用用户禁用门禁。
     pub fn parse_value_for_binding(&self, text: &str) -> Option<TimeValue> {
         TimeValue::parse(text).or_else(|| {
             self.parsed_format
@@ -307,6 +326,7 @@ impl TimePicker {
     pub(crate) fn format_value_for_binding(&self, value: TimeValue) -> String {
         value.canonical_string()
     }
+    /// 静默投影宿主时间；实际变化退役文本及面板草稿、恢复显示并对齐列滚动，不产生 ValueChanged。
     pub fn set_value(&mut self, value: Option<TimeValue>) {
         if self.value == value {
             return;
@@ -318,9 +338,11 @@ impl TimePicker {
         self.align_scroll();
         self.dirty = true;
     }
+    /// 只校验受支持的有界格式语法，不改控件状态；非法格式返回诊断。
     pub fn validate_format(value: &str) -> Result<(), String> {
         TimeFormat::parse(value).map(|_| ())
     }
+    /// 先验证再应用格式，失败保留原配置；有效变更退役草稿、恢复已提交显示并重算弹层。
     pub fn try_set_format(&mut self, format: impl Into<String>) -> Result<(), String> {
         let format = format.into();
         let parsed = TimeFormat::parse(&format)?;
@@ -337,46 +359,57 @@ impl TimePicker {
         }
         Ok(())
     }
+    /// 兼容的静默格式入口；无效格式被忽略，需要诊断时使用 try_set_format。
     pub fn set_format(&mut self, value: impl Into<String>) {
         let _ = self.try_set_format(value);
     }
+    /// 返回当前时间显示格式。
     pub fn format(&self) -> &str {
         &self.format
     }
+    /// 静默设置并同步真实 TextInput 的占位文案。
     pub fn set_placeholder(&mut self, value: impl Into<String>) {
         self.placeholder = value.into();
         self.input.set_placeholder(self.placeholder.clone());
     }
+    /// 返回当前占位文案。
     pub fn placeholder(&self) -> &str {
         &self.placeholder
     }
+    /// 仅接受 1..=24 的小时步长；有效变化刷新候选、列滚动和弹层，不改已提交值。
     pub fn set_hour_step(&mut self, step: u8) {
         if (1..=24).contains(&step) && step != self.hour_step {
             self.hour_step = step;
             self.options_changed();
         }
     }
+    /// 仅接受 1..=60 的分钟步长；有效变化刷新候选、列滚动和弹层。
     pub fn set_minute_step(&mut self, step: u8) {
         if (1..=60).contains(&step) && step != self.minute_step {
             self.minute_step = step;
             self.options_changed();
         }
     }
+    /// 仅接受 1..=60 的秒步长；有效变化刷新候选、列滚动和弹层。
     pub fn set_second_step(&mut self, step: u8) {
         if (1..=60).contains(&step) && step != self.second_step {
             self.second_step = step;
             self.options_changed();
         }
     }
+    /// 返回小时候选步长。
     pub fn hour_step(&self) -> u8 {
         self.hour_step
     }
+    /// 返回分钟候选步长。
     pub fn minute_step(&self) -> u8 {
         self.minute_step
     }
+    /// 返回秒候选步长。
     pub fn second_step(&self) -> u8 {
         self.second_step
     }
+    /// 切换十二小时候选；未显式指定格式时同时切换默认格式并退役草稿，已提交时间保持不变。
     pub fn set_use12_hours(&mut self, value: bool) {
         if self.use12_hours == value {
             return;
@@ -391,16 +424,20 @@ impl TimePicker {
         }
         self.options_changed();
     }
+    /// 查询是否启用十二小时候选。
     pub fn use12_hours(&self) -> bool {
         self.use12_hours
     }
+    /// 静默同步子输入框的清空入口，不立即清除时间。
     pub fn set_allow_clear(&mut self, value: bool) {
         self.allow_clear = value;
         self.input.set_allow_clear(value);
     }
+    /// 查询是否提供清空入口。
     pub fn allow_clear(&self) -> bool {
         self.allow_clear
     }
+    /// 切换现在按钮，变化重算弹层尺寸并请求 Paint。
     pub fn set_show_now(&mut self, value: bool) {
         if self.show_now != value {
             self.show_now = value;
@@ -408,9 +445,11 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 查询是否显示现在按钮。
     pub fn show_now(&self) -> bool {
         self.show_now
     }
+    /// 切换确认策略；变化取消当前草稿并重算弹层，不把草稿自动提交。
     pub fn set_need_confirm(&mut self, value: bool) {
         if self.need_confirm != value {
             self.need_confirm = value;
@@ -419,30 +458,38 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 查询候选变更是否需要显式确认。
     pub fn need_confirm(&self) -> bool {
         self.need_confirm
     }
+    /// 配置滚动候选是否更新草稿，不直接改变已提交时间。
     pub fn set_change_on_scroll(&mut self, value: bool) {
         self.change_on_scroll = value;
     }
+    /// 查询滚动候选的变更策略。
     pub fn change_on_scroll(&self) -> bool {
         self.change_on_scroll
     }
+    /// 切换禁用候选是否隐藏，变化刷新候选与滚动位置。
     pub fn set_hide_disabled_options(&mut self, value: bool) {
         if self.hide_disabled_options != value {
             self.hide_disabled_options = value;
             self.options_changed();
         }
     }
+    /// 查询是否隐藏禁用候选。
     pub fn hide_disabled_options(&self) -> bool {
         self.hide_disabled_options
     }
+    /// 返回当前用户候选禁用规则。
     pub fn disabled_rules(&self) -> &TimePickerDisabledRules {
         &self.rules
     }
+    /// 校验单列禁用值数量和上界，拒绝非法输入而不裁剪。
     pub fn validate_disabled_values(values: &[u8], limit: u8) -> Result<(), String> {
         TimePickerDisabledRules::validate_values(values, limit)
     }
+    /// 先验证完整禁用规则，失败保留原规则；有效变化刷新候选，不清除宿主已提交值。
     pub fn try_set_disabled_rules(&mut self, rules: TimePickerDisabledRules) -> Result<(), String> {
         rules.validate()?;
         if rules != self.rules {
@@ -451,21 +498,25 @@ impl TimePicker {
         }
         Ok(())
     }
+    /// 复制当前规则并替换禁用小时列表，经统一校验后应用；失败不改原规则。
     pub fn set_disabled_hours(&mut self, values: Vec<u8>) -> Result<(), String> {
         let mut rules = self.rules.clone();
         rules.hours = values;
         self.try_set_disabled_rules(rules)
     }
+    /// 复制当前规则并替换禁用分钟列表，经统一校验后应用；失败不改原规则。
     pub fn set_disabled_minutes(&mut self, values: Vec<u8>) -> Result<(), String> {
         let mut rules = self.rules.clone();
         rules.minutes = values;
         self.try_set_disabled_rules(rules)
     }
+    /// 复制当前规则并替换禁用秒列表，经统一校验后应用；失败不改原规则。
     pub fn set_disabled_seconds(&mut self, values: Vec<u8>) -> Result<(), String> {
         let mut rules = self.rules.clone();
         rules.seconds = values;
         self.try_set_disabled_rules(rules)
     }
+    /// 静默设置弹层期望对齐方向，变化重算定位并请求 Paint。
     pub fn set_placement(&mut self, value: TimePickerPlacement) {
         if self.placement != value {
             self.placement = value;
@@ -473,42 +524,54 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 返回弹层期望对齐方向。
     pub fn placement(&self) -> TimePickerPlacement {
         self.placement
     }
+    /// 仅切换真实 TextInput 的键入门禁；面板选择和组合控件清空能力沿原策略处理。
     pub fn set_input_read_only(&mut self, value: bool) {
         self.input.set_read_only(value);
     }
+    /// 查询真实文本子输入框的只读门禁。
     pub fn input_read_only(&self) -> bool {
         self.input.is_read_only()
     }
+    /// 静默设置子输入框前缀展示，不进入时间解析文本。
     pub fn set_prefix(&mut self, value: impl Into<String>) {
         self.input.set_prefix(value);
     }
+    /// 返回可见前缀文本，不包含在编辑正文中。
     pub fn prefix(&self) -> Option<&str> {
         self.input.prefix()
     }
+    /// 静默替换子输入框前缀图标，由子控件负责尺寸失效。
     pub fn set_prefix_icon(&mut self, value: Option<crate::IconRef>) {
         self.input.set_prefix_icon(value);
     }
+    /// 返回前缀图标引用。
     pub fn prefix_icon(&self) -> Option<&crate::IconRef> {
         self.input.prefix_icon()
     }
+    /// 静默替换子输入框后缀图标，由子控件负责尺寸失效。
     pub fn set_suffix_icon(&mut self, value: Option<crate::IconRef>) {
         self.input.set_suffix_icon(value);
     }
+    /// 返回后缀图标引用。
     pub fn suffix_icon(&self) -> Option<&crate::IconRef> {
         self.input.suffix_icon()
     }
     pub fn size(&self) -> TimePickerSize {
         self.size
     }
+    /// 返回当前展示形态。
     pub fn variant(&self) -> TimePickerVariant {
         self.variant
     }
+    /// 返回宿主设置的校验展示状态。
     pub fn status(&self) -> TimePickerStatus {
         self.status
     }
+    /// 应用尺寸预设的高度、字体、留边和圆角，并同步输入样式；变化请求 Layout。
     pub fn set_size(&mut self, value: TimePickerSize) {
         if self.size != value {
             self.size = value;
@@ -521,6 +584,7 @@ impl TimePicker {
             self.layout_dirty = true;
         }
     }
+    /// 静默切换输入框表面形态并同步子样式，变化请求 Paint。
     pub fn set_variant(&mut self, value: TimePickerVariant) {
         if self.variant != value {
             self.variant = value;
@@ -528,10 +592,12 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 静默设置宿主校验状态；当前时间草稿错误优先显示 Error。
     pub fn set_status(&mut self, value: TimePickerStatus) {
         self.status = value;
         self.sync_status();
     }
+    /// 静默切换子输入框门禁；禁用时取消草稿并关闭弹层，已提交时间保持不变。
     pub fn set_enabled(&mut self, value: bool) {
         if self.input.is_enabled() != value {
             if !value {
@@ -542,12 +608,15 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 查询当前启用门禁。
     pub fn is_enabled(&self) -> bool {
         self.input.is_enabled()
     }
+    /// 查询当前打开状态。
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// 静默开关弹层；禁用时不能打开，关闭时取消草稿并恢复已提交显示，不产生 Closed Action。
     pub fn set_open(&mut self, open: bool) {
         let open = open && self.is_enabled();
         if self.open == open {
@@ -575,9 +644,11 @@ impl TimePicker {
         self.update_popup_bounds();
         self.dirty = true;
     }
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &TimePickerStyle {
         &self.style
     }
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TimePickerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -585,9 +656,11 @@ impl TimePicker {
         self.dirty = true;
         &mut self.style
     }
+    /// 仅在弹层打开时返回已定位边界。
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
     }
+    /// 更新可用定位视口，变化重算弹层并请求 Paint。
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
@@ -595,11 +668,12 @@ impl TimePicker {
             self.dirty = true;
         }
     }
+    /// 只按禁用规则检查用户候选，不改变时间或草稿。
     pub fn is_user_value_allowed(&self, value: TimeValue) -> bool {
         self.rules.allows(value)
     }
-    /// Testable admission for the sampled local "Now" value. Confirmation keeps
-    /// this exact sample instead of sampling the clock again on OK.
+    /// 为采样的本地“现在”值提供可测试的准入入口。
+    /// 确认时保留同一次采样，不在点击 OK 时重新读取时钟。
     pub fn select_now_value(&mut self, value: TimeValue) -> bool {
         if !self.is_enabled() || !self.is_user_value_allowed(value) {
             return false;
@@ -616,6 +690,7 @@ impl TimePicker {
     fn format_value(&self, value: TimeValue) -> String {
         self.parsed_format.format(value)
     }
+    /// 清除面板按压、导航与文本错误，退役子文本会话并抑制一次随后的失焦提交；不改已提交时间。
     fn retire_draft(&mut self) {
         self.pressed = None;
         self.hovered = None;
@@ -635,11 +710,13 @@ impl TimePicker {
         self.text_error = false;
         self.sync_status();
     }
+    /// 退役当前编辑草稿并从已提交值恢复时间和输入显示，不发出用户变更。
     fn cancel_session(&mut self) {
         self.retire_draft();
         self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
         self.restore_text();
     }
+    /// 候选配置变化后重验现有文本草稿、清除候选按压，并刷新列滚动与弹层几何。
     fn options_changed(&mut self) {
         if self.text_dirty && !self.input.has_pending_composition() {
             self.text_error = !self.input.text().trim().is_empty()
@@ -974,6 +1051,7 @@ impl TimePicker {
         self.align_scroll();
         out
     }
+    /// 拒绝未完成 IME；解析并校验用户草稿，成功时更新已提交时间并报告实际值变更，失败保留草稿和错误展示。
     fn commit_current(&mut self) -> Option<WidgetUpdate> {
         if self.input.has_pending_composition() {
             return None;
@@ -1005,6 +1083,7 @@ impl TimePicker {
         self.dirty = true;
         Some(out)
     }
+    /// 按参数尝试提交脏文本后关闭弹层并取消剩余暂态；此前打开时报告 Closed，提交失败也会关闭。
     fn close_with(&mut self, commit: bool) -> WidgetUpdate {
         let mut out = if commit && self.text_dirty {
             self.commit_current().unwrap_or_default()
@@ -1022,6 +1101,7 @@ impl TimePicker {
         self.dirty = true;
         out
     }
+    /// 激活对应释放命中的面板动作；确认先校验草稿，现在值只采样一次，候选按 need_confirm 决定是否即时提交。
     fn activate_press(&mut self, target: PressTarget) -> WidgetUpdate {
         match target {
             PressTarget::Confirm => {
@@ -1127,10 +1207,9 @@ impl TimePicker {
         }
         None
     }
-    /// Legacy aggregate-state entry point. It retains pointer open/close,
-    /// matching-release clear, outside cancellation and panel selection over the
-    /// same draft/value helpers. It is not a focus, IME or clipboard router.
-    /// Scene routing preserves every resulting action (e.g. Changed + Closed).
+    /// 旧聚合状态入口；复用相同草稿／值辅助函数，保留指针开关、对应释放清空、
+    /// 外部取消和面板选择，不承担焦点、IME 或剪贴板路由。
+    /// Scene 路由保留产生的全部 Action（如 Changed + Closed）。
     #[deprecated(note = "Use UiScene/UiRuntime routing for text, focus and complete action output")]
     pub fn update_interaction(&mut self, state: EventState) -> TimePickerEvent {
         let out = self.interaction_update(state);
@@ -1386,8 +1465,8 @@ impl Widget for TimePicker {
         let capture = ctx.phase() == UiEventPhase::Capture;
         let target = ctx.phase() == UiEventPhase::Target;
         let bubble = ctx.phase() == UiEventPhase::Bubble;
-        // Intercept only explicit panel navigation and confirmation. Ordinary
-        // caret motion, editing, IME and clipboard keep their real TextInput path.
+        // 只拦截显式面板导航与确认；普通光标移动、编辑、IME 和剪贴板
+        // 继续沿真实 TextInput 路径处理。
         if capture {
             match &event.kind {
                 UiEventKind::KeyState {
@@ -1599,8 +1678,8 @@ fn draw_centered(renderer: &mut Renderer, rect: Rect, text: &str, color: Color32
     if rect.width() <= 0. || rect.height() <= 0. {
         return;
     }
-    // Measurement and paint share Renderer font ownership. Failure paints no
-    // guessed text and leaves font recovery to the existing font service.
+    // 测量与绘制共用 Renderer 的字体所有权；失败时不绘制猜测文本，
+    // 交由现有字体服务恢复。
     if let Ok(measured) = renderer.measure_text_with_request(
         text,
         size,
@@ -1744,6 +1823,7 @@ pub(crate) fn render_time_picker_popup(picker: &TimePicker, renderer: &mut Rende
     }
     renderer.pop_clip();
 }
+/// 时间字段与候选面板的外观配置，不持有已提交时间或草稿。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimePickerStyle {
     pub input: TextInputStyle,
@@ -1780,6 +1860,7 @@ pub struct TimePickerStyle {
 }
 
 impl TimePickerStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         let metrics = theme.metrics;
@@ -1835,6 +1916,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl TimePicker {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: TimePickerStyle) {
         if self.style == style {
             return;
@@ -1844,6 +1926,7 @@ impl TimePicker {
         self.sync_input_style();
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: TimePickerStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -1852,6 +1935,7 @@ impl TimePicker {
 }
 
 impl TimePickerStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.input.same_layout(&other.input)
             && self.size == other.size
@@ -1872,6 +1956,7 @@ impl TimePickerStyle {
 }
 
 impl TimePicker {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

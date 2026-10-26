@@ -345,14 +345,6 @@ fn build_data_entry_native() -> WidgetRef {
 
 fn build_data_display_native() -> WidgetRef {
     let mut root = row();
-    let mut progress_card = card("ProgressBar · Rust API");
-    let mut progress = ProgressBar::new(0.0, 100.0);
-    progress.set_value(68.0);
-    progress.style_mut().preferred_size = Vec2::new(320.0, 24.0);
-    progress.style_mut().fill_color = ACCENT;
-    progress_card.push(progress);
-    progress_card.push(caption("68% · determinate state"));
-    root.push(progress_card);
 
     let mut inspector = Inspector::new("Component Details");
     inspector.set_subtitle("组合 Widget · 可搜索 / 收藏 / 重置");

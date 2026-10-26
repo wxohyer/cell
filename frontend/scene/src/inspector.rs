@@ -1,8 +1,8 @@
-//! Read-only Scene Inspector summaries from the authorized resource snapshot.
+//! 从已授权资源快照生成 Scene 属性面板的只读概况。
 use cell_3d::document::{CameraProjection, EffectClockBinding, SceneComponent, SceneComponentKind};
 use scene_editor::SceneResourceSnapshot;
 
-/// The formal type name of one authored component instance.
+/// 一个作者组件实例的正式类型名称。
 pub fn component_name(kind: &SceneComponentKind) -> &str {
     if let Some(name) = crate::inspector_parametric::component_name(kind) {
         return name;
@@ -37,8 +37,8 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
     }
 }
 
-/// Read-only fields of this component, never an aggregate of its owning entity.
-/// Transform has a dedicated editor and therefore contributes no fallback text.
+/// 只展示此组件的字段，不聚合所属实体的其他组件。
+/// Transform 有专用编辑器，因此不提供后备概况文字。
 pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComponent) -> String {
     let yes_no = |value| if value { "是" } else { "否" };
     match &component.kind {

@@ -1,17 +1,17 @@
-//! Atlas sampling validity and per-consumer texture upload progress.
+//! 图集采样有效性与每个消费者独立的纹理上传进度。
 
 use crate::image::TextureDirtyRegion;
 use uuid::Uuid;
 
-/// An atlas snapshot. Pixel updates do not necessarily invalidate cached meshes.
+/// 图集版本快照。像素更新不一定使缓存网格失效。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextureVersion {
     pub identity: Uuid,
-    /// Changes when normalized sampling coordinates become obsolete.
+    /// 归一化采样坐标过期时改变。
     pub generation: u64,
-    /// Changes when existing pixel locations lose their meaning (reset/repack).
+    /// 已有像素位置失去意义时改变，例如重置或重新打包。
     pub content_epoch: u64,
-    /// Changes on every pixel update, including growth and reset.
+    /// 每次像素更新时改变，包括扩容与重置。
     pub revision: u64,
     pub dimensions: (u32, u32),
 }
@@ -26,6 +26,7 @@ impl TextureVersion {
     }
 }
 
+/// 单图集的采样代次、内容代次和像素修订拥有者；消费者各自记录成功上传版本。
 pub(crate) struct TextureState {
     version: TextureVersion,
     dirty: Option<TextureDirtyRegion>,
@@ -72,8 +73,8 @@ impl TextureState {
         self.dirty.take()
     }
 
-    // A consumed dirty rectangle is only an optimization. A lagging consumer
-    // still receives a full upload, even if another consumer already took it.
+    // 消费脏矩形只是优化。落后的消费者仍会收到完整上传区域，
+    // 即使另一个消费者已经取走该脏矩形。
     pub fn take_since(&mut self, uploaded: Option<TextureVersion>) -> Option<TextureDirtyRegion> {
         if uploaded == Some(self.version) {
             return None;

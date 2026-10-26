@@ -1,4 +1,4 @@
-//! Input-boundary regressions for the shared cascading context menu.
+//! 共享级联右键菜单的输入边界回归。
 use super::*;
 use crate::{
     UiFrame, UiRuntime, UiScene,
@@ -212,7 +212,7 @@ fn collector_crosses_nested_padding_and_padding_release_never_selects_retained_h
     let leaf = f.center(2, 0);
     let frame = f.click(leaf);
     f.selected(&frame, f.deep);
-    // A leaf can remain visually highlighted only while hit. Its padding must not activate it.
+    // 叶子项仅在实际命中时保留视觉高亮；点击其留白不能激活条目。
     let panel = f.panel(2);
     let row = f.row(2, 0);
     let padding = Vec2::new(

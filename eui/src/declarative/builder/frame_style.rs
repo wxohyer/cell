@@ -1,11 +1,13 @@
 use super::*;
 
+/// 保留 Frame 适配器的主题基线与显式覆盖状态。
 #[derive(Clone)]
 struct FrameStyleState {
     frame: Frame,
     owned: HashSet<&'static str>,
 }
 
+/// 为 FrameContainer 准备保留内容身份的主题样式补丁；解析只操作候选，应用时更新现有外观。
 pub(super) fn adapter() -> WidgetStyleAdapter {
     WidgetStyleAdapter::stateful(|widget, style, theme, previous| {
         let container = widget
@@ -117,8 +119,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 || shadow_spread.is_some(),
             frame.with_shadow(shadow)
         );
-        // Named images were resolved by the factory. Theme updates retain their
-        // handles and only change the authored tint/stroke/glow parameters.
+        // 命名图片已由工厂解析；换肤保留句柄，只更新作者声明的着色、描边与发光参数。
         if !owned.contains("brush") {
             match container.frame().brush() {
                 FrameBrush::NineSlice(mut brush) => {

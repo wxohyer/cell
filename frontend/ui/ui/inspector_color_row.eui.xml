@@ -1,25 +1,14 @@
-<SizeBox height="46" padding="0"><OverlayPanel>
-  <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
+<SizeBox height="46" padding="0">
+  <AnchorPanel>
     <Label id="ui-row-label" class="ui-color-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-    <SizeBox slot-x="point(0, 104px)" slot-y="point(0, 0px)" slot-width="24px" slot-height="24px" padding="0"><ColorPicker id="ui-row-color" show-text="false" class="ui-color-swatch"/></SizeBox>
-    <TextInput id="ui-row-text" class="ui-color-input" submit-on-blur="true" slot-x="stretch(0, 1, 132px, 38px)" slot-y="point(0, 0px)" slot-height="24px"/>
-    <Button id="ui-row-reset" text="重置" class="ui-inspector-reset" focus-policy="none" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px"/>
+    <SizeBox padding="0" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px">
+      <ColorPicker id="ui-row-color" format="rgb" size="small" show-text="true" allow-clear="false" class="ui-color-trigger"/>
+    </SizeBox>
+    <Button id="ui-color-source-toggle" text="源" class="ui-color-source-toggle" focus-policy="none" slot-x="point(1, -63px)" slot-y="point(0, 26px)" slot-width="24px" slot-height="20px"/>
+    <Button id="ui-row-reset" text="重置" class="ui-inspector-reset" focus-policy="none" slot-x="point(1, -33px)" slot-y="point(0, 26px)" slot-width="28px" slot-height="20px"/>
     <Label id="ui-row-source" class="ui-inspector-source" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
+    <Visibility id="ui-color-source-editor" state="collapsed" slot-x="stretch(0, 1, 104px, 68px)" slot-y="point(0, 26px)" slot-height="20px">
+      <TextInput id="ui-row-text" class="ui-color-input" submit-on-blur="true"/>
+    </Visibility>
   </AnchorPanel>
-  <Modal id="ui-color-modal" visible="false">
-    <Frame class="ui-color-frame" padding="14"><VBox spacing="8" padding="0">
-      <Label id="ui-color-title" text="选择颜色" class="ui-color-title"/>
-      <ColorPicker id="ui-color-palette" show-text="false"/>
-      <HBox spacing="8" padding="0"><Label text="HEX / token" class="ui-color-label"/><TextInput id="ui-color-hex" class="ui-color-input" submit-on-blur="false" slot-grow="1"/></HBox>
-      <HBox spacing="6" padding="0">
-        <Label text="R" class="ui-color-label"/><TextInput id="ui-color-r" class="ui-color-channel"/>
-        <Label text="G" class="ui-color-label"/><TextInput id="ui-color-g" class="ui-color-channel"/>
-        <Label text="B" class="ui-color-label"/><TextInput id="ui-color-b" class="ui-color-channel"/>
-        <Label text="A" class="ui-color-label"/><TextInput id="ui-color-a" class="ui-color-channel"/>
-      </HBox>
-      <Label text="RGB 0–255 · Alpha 0–1" class="ui-color-note"/>
-      <Label id="ui-color-error" text="" class="ui-color-error"/>
-      <HBox spacing="8" padding="0"><Button id="ui-color-none" text="无色 (none)" class="ui-color-button"/><Button id="ui-color-cancel" text="取消" class="ui-color-button"/><Button id="ui-color-confirm" text="确认" type="primary" class="ui-color-button"/></HBox>
-    </VBox></Frame>
-  </Modal>
-</OverlayPanel></SizeBox>
+</SizeBox>

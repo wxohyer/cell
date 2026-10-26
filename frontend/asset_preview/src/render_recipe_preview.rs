@@ -1,4 +1,4 @@
-//! Recipe Raster orchestration reuses ModelPreview and the existing static renderer.
+//! 渲染配方光栅编排复用 ModelPreview 与现有静态渲染器。
 use crate::{
     model_preview::{ModelPreview, ModelPreviewSource},
     render_recipe_data::{RecipePreviewData, RecipePreviewKey},
@@ -8,6 +8,7 @@ use eui_winit::UiGpuFrame;
 use math::Rect;
 use std::sync::Arc;
 #[derive(Default)]
+/// 配方光栅编排器，复用 ModelPreview 并按精确来源键安装或清理输出。
 pub struct RenderRecipePreview {
     model: ModelPreview,
     data: Option<Arc<RecipePreviewData>>,

@@ -1,18 +1,18 @@
-//! Common retained state and accessibility semantics shared by every widget.
+//! 所有控件共享的保留状态与辅助功能语义。
 
 use math::Rect;
 
 use super::{WidgetId, WidgetInvalidation};
 
-/// Whether a widget participates in layout, painting, hit testing, and semantics.
+/// 控件参与布局、绘制、命中测试和语义的可见性策略。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WidgetVisibility {
-    /// The widget participates in every UI phase.
+    /// 控件参与全部 UI 阶段。
     #[default]
     Visible,
-    /// Layout space is retained, but painting, input, focus, and semantics are disabled.
+    /// 保留布局占位，但不参与绘制、输入、焦点和语义。
     Hidden,
-    /// The widget and its layout space are removed from the active tree.
+    /// 控件及其布局占位退出活动树；保留对象仍可由完整子树遍历访问。
     Collapsed,
 }
 
@@ -26,7 +26,7 @@ impl WidgetVisibility {
     }
 }
 
-/// Declares whether a child consumes space in its parent's normal layout flow.
+/// 声明子节点是否占据父级正常布局流的空间。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LayoutParticipation {
     #[default]
@@ -34,17 +34,17 @@ pub enum LayoutParticipation {
     Overlay,
 }
 
-/// How a widget can enter the global keyboard-focus chain.
+/// 控件进入全局键盘焦点链的方式。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FocusPolicy {
-    /// The widget never owns keyboard focus.
+    /// 控件不拥有键盘焦点。
     #[default]
     None,
-    /// Pointer interaction can focus the widget, but sequential navigation skips it.
+    /// 指针交互可聚焦该控件，顺序导航跳过它。
     Click,
-    /// Sequential navigation can focus the widget.
+    /// 顺序导航可聚焦该控件。
     Tab,
-    /// Pointer and sequential keyboard navigation can both focus the widget.
+    /// 指针和顺序键盘导航均可聚焦该控件。
     Strong,
 }
 
@@ -62,8 +62,7 @@ impl FocusPolicy {
     }
 }
 
-/// Whether activating an action should implicitly transfer keyboard focus.
-/// Explicit Focus requests and sequential keyboard navigation are independent.
+/// 激活动作是否隐式转移键盘焦点；显式 Focus 请求和顺序键盘导航不受此策略控制。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ActivationFocusPolicy {
     #[default]
@@ -71,7 +70,7 @@ pub enum ActivationFocusPolicy {
     Preserve,
 }
 
-/// Platform-neutral roles used to build an accessibility semantics tree.
+/// 用于构建辅助功能语义树的平台无关角色。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SemanticsRole {
     #[default]
@@ -100,6 +99,7 @@ pub enum SemanticsRole {
     Separator,
 }
 
+/// 辅助功能公开的三态选中值，包含独立的混合状态。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckedState {
     False,
@@ -107,7 +107,7 @@ pub enum CheckedState {
     Mixed,
 }
 
-/// A platform-independent accessibility snapshot for one retained widget.
+/// 单个保留控件的平台无关辅助功能快照，持有观察值而不接管控件状态。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WidgetSemantics {
     pub role: SemanticsRole,
@@ -117,20 +117,21 @@ pub struct WidgetSemantics {
     pub checked: Option<CheckedState>,
     pub selected: Option<bool>,
     pub expanded: Option<bool>,
-    /// Protected editable content. Value and selection must not be exposed to observers.
+    /// 受保护的可编辑内容；不得向观察者暴露值或文本选择。
     pub sensitive: bool,
     pub read_only: bool,
     pub required: bool,
     pub actions: Vec<crate::SemanticsActionKind>,
-    /// UTF-8 byte offsets for editable text.
+    /// 可编辑文本中的 UTF-8 字节偏移。
     pub text_selection: Option<(usize, usize)>,
 }
 
-/// Platform-neutral accessibility tree node produced by [`crate::UiScene`].
+/// 由 [`crate::UiScene`] 生成的平台无关辅助功能树节点；
+/// 持有本次观察的几何、状态和子树，不拥有实际控件。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticsNode {
     pub id: WidgetId,
-    /// Retained widget that executes actions for this node, including virtual children.
+    /// 为此节点执行动作的保留控件，包括虚拟子节点的所有者。
     pub owner: WidgetId,
     pub clips_children: bool,
     pub bounds: Rect,
@@ -163,11 +164,9 @@ impl WidgetSemantics {
     }
 }
 
-/// Authoritative common state snapshot consumed by scene services.
-///
-/// Concrete widgets can keep specialized visual and editing state, but focus,
-/// hit testing, diagnostics, and accessibility must read this protocol instead
-/// of downcasting to the concrete control.
+/// 场景服务使用的权威公共状态快照。
+/// 具体控件可保留专用视觉与编辑状态，但焦点、命中、诊断和辅助功能
+/// 必须读取此协议，不通过向具体控件转型获取公共状态。
 #[derive(Clone, Debug, PartialEq)]
 pub struct WidgetState {
     pub id: WidgetId,

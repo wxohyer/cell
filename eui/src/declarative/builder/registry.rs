@@ -8,12 +8,14 @@ type Factory = dyn Fn(
 type BuiltinFactory =
     for<'a> fn(&mut Builder<'a>, &UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
 
+/// 内置与应用自定义工厂的统一调用表示。
 #[derive(Clone)]
 pub(super) enum RegisteredFactory {
     Builtin(BuiltinFactory),
     Custom(Arc<Factory>),
 }
 
+/// 同一标签的工厂、声明合同、布局、绑定、样式和作者校验登记。
 #[derive(Clone)]
 pub(super) struct FactoryRegistration {
     pub(super) build: RegisteredFactory,
@@ -24,7 +26,7 @@ pub(super) struct FactoryRegistration {
     pub(super) author_validator: Option<fn(&UiElement) -> Result<(), DeclarativeError>>,
 }
 
-/// Declarative child topology accepted by a widget descriptor.
+/// 声明式控件接受的子节点数量与身份策略。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WidgetChildPolicy {
     None,
@@ -34,17 +36,17 @@ pub enum WidgetChildPolicy {
     KeyedMultiple,
 }
 
-/// Exact arrangement support declared without calling a widget factory.
+/// 无需调用工厂即可查询的控件精确排列能力。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WidgetLayoutCapability {
-    /// Custom factories have no layout contract until explicitly registered.
+    /// 自定义工厂须显式登记布局合同，否则视为未知。
     #[default]
     Unknown,
     LegacyIntrinsic,
     Slot,
 }
 
-/// The incoming slot schema a parent offers to its direct widget children.
+/// 父容器向直属子控件提供的 Slot 规则。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SlotParentKind {
     #[default]
@@ -53,40 +55,40 @@ pub enum SlotParentKind {
     Overlay,
     HorizontalLinear,
     VerticalLinear,
-    /// Overlay Slots inside explicitly sized or intrinsic grid cells.
+    /// 网格单元内的 Overlay Slot，可使用明确尺寸或固有尺寸单元。
     Grid,
-    /// Overlay Slots inside allocated Dock regions.
+    /// 已分配停靠区域内的 Overlay Slot。
     Dock,
-    /// Common ItemLayout fields inside wrapping flow.
+    /// 换行布局中的公共 ItemLayout 字段。
     Wrap,
-    /// Reserved for containers without an implemented typed Slot path.
+    /// 保留给尚未实现类型化 Slot 路径的容器。
     Unsupported,
 }
 
-/// How XML children relate to widgets. Data rows are not widget factories.
+/// XML 子元素与实际控件的拓扑关系；数据行不等于控件工厂。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LayoutChildTopology {
     #[default]
     Widgets,
     Data,
-    /// Each named wrapper holds exactly one widget, for example TabView/Tab.
+    /// 每个命名区域仅包含一个控件，例如 TabView/Tab。
     SingleContentRegions(&'static [&'static str]),
-    /// ApplicationLayerHost's Content and optional GlobalOverlays regions.
+    /// ApplicationLayerHost 的 Content 与可选 GlobalOverlays 区域。
     ApplicationRegions,
 }
 
-/// Layout-only schema, kept separate so existing WidgetDescriptor literals work.
-///
-/// This does not declare a validator for arbitrary widget properties or bindings.
+/// 独立的布局描述，保持已有 WidgetDescriptor 构造兼容。
+/// 它不声明任意控件属性或绑定的校验规则。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WidgetLayoutDescriptor {
     pub capability: WidgetLayoutCapability,
     pub child_slot: SlotParentKind,
     pub child_topology: LayoutChildTopology,
-    /// None means a custom factory has not declared its participation contract.
+    /// None 表示自定义工厂尚未声明布局参与合同。
     pub participation: Option<LayoutParticipation>,
 }
 
+/// Slot 字段接受的值类别，供属性工具与校验器查询。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SlotFieldType {
     Length,
@@ -98,6 +100,7 @@ pub enum SlotFieldType {
     Weight,
 }
 
+/// 布局字段允许的单位；逻辑像素、百分比和无单位值分别校验。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LayoutUnit {
     Unitless,
@@ -105,28 +108,27 @@ pub enum LayoutUnit {
     Percent,
 }
 
-/// Queryable field contract shared by authoring tools and the pure validator.
+/// 作者工具与纯校验器共用的 Slot 字段描述。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SlotFieldDescriptor {
     pub name: &'static str,
     pub value_type: SlotFieldType,
     pub units: &'static [LayoutUnit],
-    /// None denotes an absent optional maximum, not an accepted "none" literal.
+    /// None 表示没有默认值，不表示允许输入字面值 "none"。
     pub default_value: Option<&'static str>,
     pub parents: &'static [SlotParentKind],
-    /// Supports theme-token binding through the owning parent Slot.
+    /// 是否支持经所属父 Slot 绑定主题令牌。
     pub bindable: bool,
 }
 
-/// Restricted recursive build access supplied to registered composite widgets.
-///
-/// Child IDs, bindings and commands built through this context enter the same
-/// document indexes as EUI built-ins.
+/// 向已注册组合控件提供受限的递归构建入口。
+/// 子节点身份、绑定与命令进入和内置控件相同的文档索引。
 pub trait WidgetBuildContext {
+    /// 通过统一构建上下文递归构建子节点，使其身份、绑定和命令进入所属文档索引。
     fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError>;
 }
 
-/// Queryable declarative contract used by editors, validators and documentation tools.
+/// 编辑器、校验器与文档工具查询的统一声明式控件合同。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WidgetDescriptor {
     pub tag: String,
@@ -140,6 +142,7 @@ pub struct WidgetDescriptor {
 }
 
 impl WidgetDescriptor {
+    /// 创建不带绑定、样式和子节点能力的自定义描述；扩展能力须在注册前显式声明。
     pub fn custom(tag: impl Into<String>) -> Self {
         Self {
             tag: tag.into(),
@@ -157,11 +160,8 @@ impl WidgetDescriptor {
 type BindingChangeCheck = fn(&dyn Widget, BindingProperty, &UiValue) -> bool;
 type BindingValidator = fn(BindingProperty, &UiValue) -> Result<(), String>;
 
-/// Type-erased binding operations registered together with a widget factory.
-///
-/// Keeping this adapter in the registry means the binding runtime never needs
-/// a central concrete-widget downcast chain. Custom widgets can participate in
-/// the same two-way binding path as built-ins.
+/// 与工厂一同注册的类型擦除绑定适配器。
+/// 运行层无需维护按具体控件类型分支的链条，自定义控件与内置控件共用双向绑定。
 #[derive(Clone, Copy)]
 pub struct WidgetBindingAdapter {
     apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
@@ -171,6 +171,7 @@ pub struct WidgetBindingAdapter {
 }
 
 impl WidgetBindingAdapter {
+    /// 保存模型应用与 Action 回收回调；模型投影应保持静默，不能把程序赋值伪装成人机操作。
     pub fn new(
         apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
         capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
@@ -183,8 +184,7 @@ impl WidgetBindingAdapter {
         }
     }
 
-    /// An adapter whose setter never changes Widget IDs or child structure.
-    /// The read-only check prevents an unchanged value from dirtying the scene.
+    /// setter 不改变控件 ID 或子树结构的绑定适配器；先只读比较，避免同值更新使场景失效。
     pub fn new_in_place(
         apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
         capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
@@ -198,10 +198,12 @@ impl WidgetBindingAdapter {
         }
     }
 
+    /// 返回可选的无结构变化检测器，供同值模型投影跳过无效更新。
     pub(super) fn in_place_change_check(self) -> Option<BindingChangeCheck> {
         self.in_place_change_check
     }
 
+    /// 调用已登记投影回调更新单个控件，返回是否变化；不自行校验模型或执行作品命令。
     pub(super) fn apply(
         self,
         widget: &mut dyn Widget,
@@ -211,8 +213,7 @@ impl WidgetBindingAdapter {
         (self.apply)(widget, property, value)
     }
 
-    /// Adds a value validator. Invalid values keep the current widget state and
-    /// are reported through `BuildOutput::binding_diagnostics`.
+    /// 添加值校验；非法值保持当前控件状态，经 `BuildOutput::binding_diagnostics` 返回错误。
     pub fn with_validator(
         mut self,
         validate: fn(BindingProperty, &UiValue) -> Result<(), String>,
@@ -221,10 +222,12 @@ impl WidgetBindingAdapter {
         self
     }
 
+    /// 读取模型值校验器；未登记时由具体投影回调决定是否接受值。
     pub(super) fn validator(self) -> Option<BindingValidator> {
         self.validate
     }
 
+    /// 从当前控件和 Action 提取支持的模型值；无匹配字段或动作时返回 None。
     pub(super) fn capture(
         self,
         widget: &dyn Widget,
@@ -244,6 +247,7 @@ pub struct WidgetFactoryRegistry {
     pub(super) images: HashMap<String, DeclarativeImageResource>,
 }
 
+/// 已由宿主提供的声明式图片句柄与尺寸，不读取资源文件。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeclarativeImageResource {
     pub handle: ImageHandle,
@@ -263,11 +267,12 @@ impl Default for WidgetFactoryRegistry {
 }
 
 impl WidgetFactoryRegistry {
-    /// Creates a registry containing every EUI built-in descriptor.
+    /// 创建包含全部 EUI 内置描述的注册表。
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// 按名称登记或替换已准备的图片句柄与尺寸，返回旧配置；不读取或上传图片字节。
     pub fn set_image_resource(
         &mut self,
         name: impl Into<String>,
@@ -276,10 +281,13 @@ impl WidgetFactoryRegistry {
         self.images.insert(name.into(), resource)
     }
 
+    /// 读取已登记图片资源的轻量描述；未知名称返回 None。
     pub fn image_resource(&self, name: &str) -> Option<DeclarativeImageResource> {
         self.images.get(name).copied()
     }
 
+    /// 注册无绑定的自定义叶子工厂；重复标签或空标签在插入前拒绝。
+    /// 容器和绑定控件须使用带相应描述及适配器的注册入口。
     pub fn register<F>(
         &mut self,
         tag: impl Into<String>,
@@ -292,7 +300,7 @@ impl WidgetFactoryRegistry {
         self.register_descriptor(WidgetDescriptor::custom(tag), factory)
     }
 
-    /// Registers a custom factory together with its editor/validation schema.
+    /// 同时注册自定义工厂及供编辑器、校验器查询的合同。
     pub fn register_descriptor<F>(
         &mut self,
         mut descriptor: WidgetDescriptor,
@@ -321,7 +329,7 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Registers a custom widget with a complete two-way binding adapter.
+    /// 注册自定义控件及完整双向绑定适配器。
     pub fn register_bindable_descriptor<F>(
         &mut self,
         mut descriptor: WidgetDescriptor,
@@ -351,7 +359,7 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Registers a custom container whose factory can recursively build children.
+    /// 注册可递归构建子节点的自定义容器。
     pub fn register_composite_descriptor<F>(
         &mut self,
         descriptor: WidgetDescriptor,
@@ -368,7 +376,7 @@ impl WidgetFactoryRegistry {
         self.register_composite(descriptor, None, factory)
     }
 
-    /// Registers a custom container with recursive children and two-way binding.
+    /// 注册同时支持递归子节点和双向绑定的自定义容器。
     pub fn register_bindable_composite_descriptor<F>(
         &mut self,
         descriptor: WidgetDescriptor,
@@ -386,6 +394,7 @@ impl WidgetFactoryRegistry {
         self.register_composite(descriptor, Some(binding), factory)
     }
 
+    /// 先校验描述与绑定合同，再一次插入组合工厂注册项；重复或无效合同不覆盖旧项。
     fn register_composite<F>(
         &mut self,
         mut descriptor: WidgetDescriptor,
@@ -416,7 +425,7 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Registers in-place style preparation without invoking the factory again.
+    /// 登记原地样式准备策略，主题更新不重复调用工厂。
     pub fn register_style_adapter(
         &mut self,
         tag: &str,
@@ -430,14 +439,13 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Returns whether a built-in or custom factory owns this tag.
+    /// 查询标签是否由内置或自定义工厂注册。
     pub fn contains(&self, tag: &str) -> bool {
         self.registrations.contains_key(tag)
     }
 
-    /// Installs an in-process, pure property contract for a custom author widget.
-    /// The function must validate values without building widgets or loading resources.
-    /// Registration is code-owned; author documents cannot opt themselves into this contract.
+    /// 为自定义作者控件登记进程内纯属性校验，不构建控件或加载资源。
+    /// 合同由代码注册，作者文档不能自行启用该校验资格。
     pub fn register_author_validator(
         &mut self,
         tag: &str,
@@ -457,13 +465,14 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
+    /// 判断标签是否有内置或显式注册的纯作者合同；可运行工厂本身不授予此资格。
     pub fn supports_authoring(&self, tag: &str) -> bool {
         self.registrations
             .get(tag)
             .is_some_and(|entry| entry.descriptor.builtin || entry.author_validator.is_some())
     }
 
-    /// Pure custom-property validation. Built-ins keep their existing EUI validator.
+    /// 执行自定义纯属性校验；内置控件沿用 EUI 校验器。
     pub fn validate_author_properties(&self, element: &UiElement) -> Result<(), DeclarativeError> {
         let entry = self
             .registrations
@@ -493,6 +502,9 @@ impl WidgetFactoryRegistry {
             if element.tag == "Splitter" {
                 builtins::validate_splitter_properties(element)?;
             }
+            if element.tag == "ProgressBar" {
+                self.validate_author_style(element, &ResolvedStyle::default())?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
@@ -501,8 +513,7 @@ impl WidgetFactoryRegistry {
         })
     }
 
-    /// Validates effective style values for built-ins with a pure author contract.
-    /// This uses the runtime parser and never constructs a Widget or loads fonts.
+    /// 通过内置控件的纯作者合同校验有效样式值，复用运行解析器，不构建控件或加载字体。
     pub fn validate_author_style(
         &self,
         element: &UiElement,
@@ -510,9 +521,9 @@ impl WidgetFactoryRegistry {
     ) -> Result<(), DeclarativeError> {
         if matches!(
             element.tag.as_str(),
-            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter"
+            "TextInput" | "TimePicker" | "Switch" | "SegmentedControl" | "Splitter" | "ProgressBar"
         ) {
-            // Match the builder's XML-over-CSS precedence and token resolution.
+            // 与构建器保持相同的 XML 覆盖 CSS 优先级和令牌解析规则。
             let theme = Theme::default();
             let mut resolved = style.clone();
             let mut element = element.clone();
@@ -524,7 +535,9 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "Splitter" {
+            if element.tag == "ProgressBar" {
+                progress::validate(&element, &resolved)?;
+            } else if element.tag == "Splitter" {
                 styles::validate_splitter_style(&element, &resolved)?;
             } else if element.tag == "SegmentedControl" {
                 styles::validate_segmented_style(&element, &resolved)?;
@@ -539,16 +552,15 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Returns the complete declarative contract for one registered tag.
+    /// 查询指定已注册标签的完整声明式合同。
     pub fn descriptor(&self, tag: &str) -> Option<WidgetDescriptor> {
         self.registrations
             .get(tag)
             .map(|entry| entry.descriptor.clone())
     }
 
-    /// Actual in-place style fields accepted by this tag's owner, without
-    /// constructing a widget. Built-ins use the same allowlist as validation;
-    /// custom factories supply their own descriptor contract.
+    /// 无需构建控件即可查询其原地更新支持的样式字段。
+    /// 内置控件与校验器共用允许列表，自定义工厂提供自己的描述合同。
     pub fn supported_style_fields(&self, tag: &str) -> Option<Vec<String>> {
         self.registrations.get(tag).map(|entry| {
             if entry.descriptor.builtin {
@@ -562,7 +574,7 @@ impl WidgetFactoryRegistry {
         })
     }
 
-    /// Returns every registered descriptor in deterministic tag order.
+    /// 按稳定标签顺序返回全部注册描述。
     pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
         let mut descriptors = self
             .registrations
@@ -573,13 +585,12 @@ impl WidgetFactoryRegistry {
         descriptors
     }
 
-    /// Returns the registered layout contract without instantiating a widget.
+    /// 不实例化控件，直接查询已注册布局合同。
     pub fn layout_descriptor(&self, tag: &str) -> Option<&WidgetLayoutDescriptor> {
         self.registrations.get(tag).map(|entry| &entry.layout)
     }
 
-    /// Declares a custom factory's layout contract. The factory must honor it.
-    /// Built-in contracts are maintained with their implementation and immutable here.
+    /// 登记自定义工厂必须遵守的布局合同；内置合同与实现同步维护，此入口不允许修改。
     pub fn register_layout_descriptor(
         &mut self,
         tag: &str,
@@ -599,7 +610,7 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
-    /// Fields applicable to children of this registered parent, in stable order.
+    /// 按稳定顺序返回该父容器的子节点可用字段。
     pub fn slot_fields(&self, parent_tag: &str) -> Vec<&'static SlotFieldDescriptor> {
         let Some(parent) = self.layout_descriptor(parent_tag) else {
             return Vec::new();
@@ -610,10 +621,12 @@ impl WidgetFactoryRegistry {
             .collect()
     }
 
+    /// 克隆同一注册项的工厂、描述和适配器，避免构建期间长期借用注册表。
     pub(super) fn registration(&self, tag: &str) -> Option<FactoryRegistration> {
         self.registrations.get(tag).cloned()
     }
 
+    /// 只读检查非空唯一标签、默认绑定成员关系及适配器一致性；不调用工厂。
     fn validate_custom_descriptor(
         &self,
         descriptor: &WidgetDescriptor,
@@ -648,6 +661,7 @@ impl WidgetFactoryRegistry {
         Ok(())
     }
 
+    /// 把内置工厂、描述、绑定、样式和布局合同登记为同一项，保持查询与构建入口一致。
     fn add_builtin(
         &mut self,
         descriptor: WidgetDescriptor,
@@ -667,6 +681,7 @@ impl WidgetFactoryRegistry {
         );
     }
 
+    /// 一次登记内置 Widget 标签及兼容别名；数据条目和内容包装器由各父工厂专用解析。
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
@@ -1099,7 +1114,32 @@ impl WidgetFactoryRegistry {
             Some(Value),
             Some(progress_bar_binding()),
             build_progress_bar,
-            &["value", "min", "max", "bind"],
+            &[
+                "value",
+                "min",
+                "max",
+                "bind",
+                "type",
+                "status",
+                "size",
+                "show-info",
+                "info-text",
+                "success-percent",
+                "success-color",
+                "stroke-color",
+                "stroke-colors",
+                "stroke-gradient",
+                "stroke-width",
+                "stroke-linecap",
+                "info-placement",
+                "info-align",
+                "steps",
+                "step-gap",
+                "gap-degree",
+                "gap-placement",
+                "gap-position",
+                "animate",
+            ],
             &[],
             NoChildren
         );
@@ -1554,6 +1594,7 @@ impl WidgetFactoryRegistry {
     }
 }
 
+/// 从内置标签确定排列能力、父 Slot 和子拓扑；不创建控件或推断领域语义。
 fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescriptor {
     let tag = descriptor.tag.as_str();
     let capability = match tag {
@@ -1584,6 +1625,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "ColorPicker"
         | "Checkbox"
         | "SegmentedControl"
+        | "ProgressBar"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
@@ -1745,6 +1787,7 @@ static SLOT_FIELDS: &[SlotFieldDescriptor] = &[
     ),
 ];
 
+/// 组合内置字段、绑定、动作与子节点合同；字段能力仍受对应解析器和适配器约束。
 fn builtin_descriptor(
     tag: &str,
     default_binding: Option<BindingProperty>,
@@ -1783,6 +1826,7 @@ fn builtin_descriptor(
                 | "Slider"
                 | "ColorPicker"
                 | "Splitter"
+                | "ProgressBar"
         ) {
             styles::supported_fields(tag)
         } else {

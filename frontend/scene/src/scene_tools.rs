@@ -1,4 +1,4 @@
-//! Scene-local tool regions. Buttons retain EUI focus/actions; tooltips also describe disabled tools.
+//! Scene 局部工具区。按钮复用 EUI 焦点与动作；禁用工具也有说明提示。
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, LayoutSupport};
 use eui::{
@@ -8,6 +8,7 @@ use eui::{
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
+/// 单个工具按钮的显示、图标、命令和选择状态，复用 EUI 按钮交互。
 struct ToolButton {
     button: Button,
     label: String,
@@ -123,6 +124,7 @@ impl Widget for ToolButton {
     }
 }
 
+/// 保留一组 Scene 工具按钮及悬停提示，负责区域布局，不解释领域命令。
 pub struct SceneToolStrip {
     id: WidgetId,
     buttons: Vec<WidgetRef>,
@@ -244,8 +246,8 @@ impl Widget for SceneToolStrip {
         true
     }
     fn captures_pointer_before_children(&self, point: Vec2) -> bool {
-        // Disabled descendants otherwise produce a blocked hit with no hover target. Capture
-        // just their region at the enabled strip so its explanatory tooltip remains reachable.
+        // 禁用子控件原本会阻断命中且没有悬停目标；
+        // 只在启用的工具条接管其区域，使禁用原因提示仍可到达。
         self.buttons.iter().any(|button| {
             let rect = button.bounds();
             !button.is_enabled()
@@ -457,7 +459,7 @@ pub(crate) fn register_strip_factories(
     Ok(())
 }
 
-/// Map the camera's authoritative basis into a render-independent UI presentation.
+/// 将相机权威基底映射为不依赖渲染器的 UI 展示。
 pub fn navigation_model(
     orbit: &render::three_d::OrbitCamera,
 ) -> eui_components::ViewNavigationModel {

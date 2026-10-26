@@ -11,6 +11,8 @@ use math::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use math::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
+/// 连续 AA 路径的输入预算，在分配或追加网格前检查。
+const MAX_AA_POLYLINE_POINTS: usize = 2048;
 
 struct AnalyticRoundedQuad {
     rect: Rect,
@@ -1357,6 +1359,37 @@ impl UiMeshBuilder {
         self
     }
 
+    /// 绘制逐点颜色的连续路径；共享连接排避免相邻线段重复覆盖半透明颜色。
+    ///
+    /// 羽化以绘制坐标传入；开放路径可独立设置圆端帽，闭合路径忽略端帽。
+    /// 最多接收 2048 个采样点，非法、超预算或退化输入均不追加网格。
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_colored_polyline_aa_with_clip(
+        &mut self,
+        points: &[(Vec2, Color32)],
+        width: f32,
+        feather: f32,
+        closed: bool,
+        round_start: bool,
+        round_end: bool,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if points.len() > MAX_AA_POLYLINE_POINTS {
+            return self;
+        }
+        self.stroke_colored_polyline_aa(
+            points,
+            width,
+            feather,
+            closed,
+            round_start,
+            round_end,
+            false,
+            clip,
+        );
+        self
+    }
+
     pub fn add_polygon_shadow(
         &mut self,
         points: &[Vec2],
@@ -1877,108 +1910,173 @@ impl UiMeshBuilder {
         feather: f32,
         clip: Option<Rect>,
     ) {
-        let mut points = normalize_polyline(points, false);
-        if points.len() < 2 {
+        let points: Vec<_> = points.iter().map(|point| (*point, stroke.color)).collect();
+        self.stroke_colored_polyline_aa(
+            &points,
+            stroke.width,
+            feather,
+            false,
+            stroke.line_cap == LineCap::Round,
+            stroke.line_cap == LineCap::Round,
+            stroke.line_cap == LineCap::Square,
+            clip,
+        );
+    }
+
+    /// 实色与逐点颜色共用的有界几何内核；全部坐标准入后才修改目标网格。
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_colored_polyline_aa(
+        &mut self,
+        samples: &[(Vec2, Color32)],
+        width: f32,
+        feather: f32,
+        closed: bool,
+        round_start: bool,
+        round_end: bool,
+        square_caps: bool,
+        clip: Option<Rect>,
+    ) {
+        if samples.len() < 2
+            || !width.is_finite()
+            || width <= 0.0
+            || !feather.is_finite()
+            || feather < 0.0
+            || samples.iter().any(|(point, _)| !finite_paint_point(*point))
+            || samples.iter().all(|(_, color)| color.a() == 0)
+        {
             return;
         }
 
-        let half_width = stroke.width * 0.5;
-        let feather = feather.max(0.0).min(stroke.width);
-        let half_feather = feather * 0.5;
-        let inner_half_width = (half_width - half_feather).max(0.0);
-        let outer_half_width = half_width + half_feather;
-
-        if stroke.line_cap == LineCap::Square {
-            let start_direction = (points[1] - points[0]).normalize_or_zero();
-            points[0] -= start_direction * half_width;
-            let last = points.len() - 1;
-            let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
-            points[last] += end_direction * half_width;
+        // 相邻同位置只保留第一种颜色；零长度段不生成几何，也不参与方向计算。
+        let mut points = Vec::with_capacity(samples.len());
+        let mut colors = Vec::with_capacity(samples.len());
+        for &(point, color) in samples {
+            if points.last().copied() != Some(point) {
+                points.push(point);
+                colors.push(color);
+            }
+        }
+        if closed && points.len() > 1 && points.first() == points.last() {
+            points.pop();
+            colors.pop();
+        }
+        if points.len() < if closed { 3 } else { 2 } {
+            return;
         }
 
-        // Reuse the actual miter outline for admission and emission. Do not guess a
-        // width around center points: acute joins can extend far beyond that box.
-        let row = |index: usize| {
-            let miter = polyline_miter(&points, index);
-            [
-                points[index] + miter * outer_half_width,
-                points[index] + miter * inner_half_width,
-                points[index] - miter * inner_half_width,
-                points[index] - miter * outer_half_width,
-            ]
+        // 拒绝会在长度与法线运算中溢出的段，避免非有限中间值静默退化。
+        let segment_count = if closed {
+            points.len()
+        } else {
+            points.len() - 1
         };
-        let outline = clip.map(|_| (0..points.len()).map(row).collect::<Vec<_>>());
-        if let Some(outline) = &outline {
-            let radius = Vec2::splat(outer_half_width);
-            let caps = [
-                points[0] - radius,
-                points[0] + radius,
-                points[points.len() - 1] - radius,
-                points[points.len() - 1] + radius,
-            ];
-            let caps = if stroke.line_cap == LineCap::Round {
-                &caps[..]
-            } else {
-                &[]
-            };
-            if points_outside_clip(outline.iter().flatten().chain(caps).copied(), clip) {
+        for index in 0..segment_count {
+            let delta = points[(index + 1) % points.len()] - points[index];
+            let length_squared = delta.length_squared();
+            if !finite_paint_point(delta) || !length_squared.is_finite() || length_squared <= 0.0 {
                 return;
             }
         }
 
-        let transparent = stroke.color.with_alpha(0);
-        let base = self.mesh.vertices.len() as u32;
-        for index in 0..points.len() {
-            let positions = outline
-                .as_ref()
-                .map_or_else(|| row(index), |rows| rows[index]);
-            self.mesh.vertices.extend_from_slice(&[
-                Vertex::new(positions[0], transparent).with_clip(clip),
-                Vertex::new(positions[1], stroke.color).with_clip(clip),
-                Vertex::new(positions[2], stroke.color).with_clip(clip),
-                Vertex::new(positions[3], transparent).with_clip(clip),
-            ]);
+        let half_width = width * 0.5;
+        let feather = feather.min(width);
+        let inner_half_width = (half_width - feather * 0.5).max(0.0);
+        let outer_half_width = half_width + feather * 0.5;
+        let start_direction = (points[1] - points[0]).normalize_or_zero();
+        let last = points.len() - 1;
+        let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
+        if square_caps && !closed {
+            points[0] -= start_direction * half_width;
+            points[last] += end_direction * half_width;
+        }
+        let rows: Vec<_> = (0..points.len())
+            .map(|index| {
+                let miter = if closed {
+                    polyline_join_miter(
+                        points[(index + points.len() - 1) % points.len()],
+                        points[index],
+                        points[(index + 1) % points.len()],
+                    )
+                } else {
+                    polyline_miter(&points, index)
+                };
+                [
+                    points[index] + miter * outer_half_width,
+                    points[index] + miter * inner_half_width,
+                    points[index] - miter * inner_half_width,
+                    points[index] - miter * outer_half_width,
+                ]
+            })
+            .collect();
+        let mut bounds_min = Vec2::splat(f32::INFINITY);
+        let mut bounds_max = Vec2::splat(f32::NEG_INFINITY);
+        let cap_radius = Vec2::splat(outer_half_width);
+        let cap_bounds = [
+            points[0] - cap_radius,
+            points[0] + cap_radius,
+            points[last] - cap_radius,
+            points[last] + cap_radius,
+        ];
+        let caps = cap_bounds.iter().enumerate().filter_map(|(index, point)| {
+            (!closed && if index < 2 { round_start } else { round_end }).then_some(point)
+        });
+        for point in rows.iter().flatten().chain(caps).copied() {
+            if !finite_paint_point(point) {
+                return;
+            }
+            bounds_min.x = bounds_min.x.min(point.x);
+            bounds_min.y = bounds_min.y.min(point.y);
+            bounds_max.x = bounds_max.x.max(point.x);
+            bounds_max.y = bounds_max.y.max(point.y);
+        }
+        if !finite_paint_point(bounds_max - bounds_min)
+            || bounds_outside_clip(Rect::from_min_max(bounds_min, bounds_max), clip)
+        {
+            return;
         }
 
+        let base = self.mesh.vertices.len() as u32;
+        for (positions, color) in rows.iter().zip(colors.iter().copied()) {
+            self.mesh.vertices.extend_from_slice(&[
+                Vertex::new(positions[0], color.with_alpha(0)).with_clip(clip),
+                Vertex::new(positions[1], color).with_clip(clip),
+                Vertex::new(positions[2], color).with_clip(clip),
+                Vertex::new(positions[3], color.with_alpha(0)).with_clip(clip),
+            ]);
+        }
         let start = self.mesh.indices.len();
-        for segment in 0..(points.len() - 1) {
+        for segment in 0..segment_count {
             let current = base + segment as u32 * 4;
-            let next = current + 4;
+            let next = base + ((segment + 1) % points.len()) as u32 * 4;
             for band in 0..3 {
-                let current_outer = current + band;
-                let current_inner = current_outer + 1;
-                let next_outer = next + band;
-                let next_inner = next_outer + 1;
                 self.mesh.indices.extend_from_slice(&[
-                    current_outer,
-                    current_inner,
-                    next_outer,
-                    current_inner,
-                    next_inner,
-                    next_outer,
+                    current + band,
+                    current + band + 1,
+                    next + band,
+                    current + band + 1,
+                    next + band + 1,
+                    next + band,
                 ]);
             }
         }
-
-        if stroke.line_cap == LineCap::Round {
-            let start_direction = (points[1] - points[0]).normalize_or_zero();
-            let last = points.len() - 1;
-            let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
+        if !closed && round_start {
             self.add_round_cap_clipped(RoundCap {
                 center: points[0],
                 direction: -start_direction,
                 radius: outer_half_width,
                 feather,
-                color: stroke.color,
+                color: colors[0],
                 start: true,
                 clip,
             });
+        }
+        if !closed && round_end {
             self.add_round_cap_clipped(RoundCap {
                 center: points[last],
                 direction: end_direction,
                 radius: outer_half_width,
                 feather,
-                color: stroke.color,
+                color: colors[last],
                 start: false,
                 clip,
             });
@@ -2293,8 +2391,13 @@ fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
             .perp();
     }
 
-    let previous_direction = (points[index] - points[index - 1]).normalize_or_zero();
-    let next_direction = (points[index + 1] - points[index]).normalize_or_zero();
+    polyline_join_miter(points[index - 1], points[index], points[index + 1])
+}
+
+/// 开放路径内部与闭合路径所有连接点共用同一斜接限幅。
+fn polyline_join_miter(previous: Vec2, current: Vec2, next: Vec2) -> Vec2 {
+    let previous_direction = (current - previous).normalize_or_zero();
+    let next_direction = (next - current).normalize_or_zero();
     let previous_normal = previous_direction.perp();
     let next_normal = next_direction.perp();
     let mut miter = (previous_normal + next_normal).normalize_or_zero();

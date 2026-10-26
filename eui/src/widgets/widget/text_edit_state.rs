@@ -1,7 +1,7 @@
-/// 描述文本输入控件在一帧内的编辑指令。
+/// 单个归一事件携带的文本编辑指令；由具体控件应用，不持有跨事件编辑缓冲。
 #[derive(Clone, Debug, Default)]
 pub struct TextEditState {
-    /// Extend the current selection while navigating.
+    /// 导航时扩展当前选择。
     pub extend_selection: bool,
     /// 新插入的文本（处理连续输入）。
     pub insert: Option<String>,
@@ -13,7 +13,7 @@ pub struct TextEditState {
     pub move_left: usize,
     /// 光标向右移动的步数。
     pub move_right: usize,
-    /// Vertical navigation requests retained for list-like controls.
+    /// 为列表类控件保留的纵向导航请求。
     pub move_up: usize,
     pub move_down: usize,
     /// 是否将光标移动到文本起始。
@@ -24,16 +24,16 @@ pub struct TextEditState {
     pub select_all: bool,
     /// 是否提交当前文本内容（通常对应 Enter）。
     pub submit: bool,
-    /// Current IME composition. This is visual state and is not committed text.
+    /// 当前 IME 组合文本，仅为视觉状态，尚未提交为正文。
     pub preedit: Option<String>,
-    /// Cursor range within the current IME composition.
+    /// 当前 IME 组合文本内的光标区间。
     pub preedit_cursor: Option<(usize, usize)>,
-    /// Copies the current selection to the platform clipboard.
+    /// 将当前选中文本复制到平台剪贴板。
     pub copy: bool,
-    /// Copies and removes the current selection.
+    /// 复制并删除当前选中文本。
     pub cut: bool,
-    /// Host-supplied clipboard text for a Paste command.
+    /// 宿主为 Paste 命令提供的剪贴板文本。
     pub paste: Option<String>,
-    /// Requests a host read when no native paste payload has arrived.
+    /// 原生粘贴负载尚未到达时，请求宿主读取剪贴板。
     pub paste_requested: bool,
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Root configuration is independent from panel sizes and their retained content.
+/// 分隔容器的根配置；与各面板尺寸和保留内容独立。
 pub(super) struct SplitterParameters {
     orientation: SplitterOrientation,
     lazy: bool,
@@ -10,6 +10,8 @@ pub(super) struct SplitterParameters {
 }
 
 impl SplitterParameters {
+    /// 对未声明且此前也未被声明式接管的配置，沿用控件当前值并返回本轮声明位图。
+    /// 只处理配置所有权，不重放选择、数值或内容身份。
     pub(super) fn inherit_undeclared(
         &mut self,
         splitter: &Splitter,
@@ -46,6 +48,7 @@ impl SplitterParameters {
         declared
     }
 
+    /// 把已解析的非值配置投影到已有控件；不重建内容，不执行作品命令。
     pub(super) fn apply(self, splitter: &mut Splitter) {
         splitter.set_orientation(self.orientation);
         splitter.set_lazy(self.lazy);
@@ -55,6 +58,7 @@ impl SplitterParameters {
     }
 }
 
+/// 解析分隔方向、lazy、禁用与折叠图标配置；只生成参数，不构建内容面板。
 pub(super) fn splitter_parameters(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -121,6 +125,7 @@ fn splitter_bool(
     }
 }
 
+/// 在面板数量预算内校验专用包装语法、尺寸和属性，完整成功后返回配置集合。
 fn splitter_panel_configs(
     element: &UiElement,
 ) -> Result<Vec<SplitterPanelConfig>, DeclarativeError> {
@@ -196,6 +201,7 @@ fn splitter_panel_configs(
         .collect()
 }
 
+/// 纯检查 Splitter 属性允许列表及面板数量、尺寸合同，未通过时不构建 Widget。
 pub(super) fn validate_splitter_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     for field in element.attributes.keys() {
         if !matches!(field.as_str(), "id" | "class" | "style")
@@ -213,8 +219,7 @@ pub(super) fn validate_splitter_properties(element: &UiElement) -> Result<(), De
     Ok(())
 }
 
-/// Non-value configuration shared by construction and in-place theme/style updates.
-/// Selection and Item identities are deliberately not replayed by a style refresh.
+/// 构建与原地主题更新共用的非值配置；换肤不重放当前选择或 Item 身份。
 pub(super) struct SegmentedParameters {
     pub size: crate::SegmentedSize,
     orientation: crate::SegmentedOrientation,
@@ -225,6 +230,8 @@ pub(super) struct SegmentedParameters {
 }
 
 impl SegmentedParameters {
+    /// 对未声明且此前也未被声明式接管的配置，沿用控件当前值并返回本轮声明位图。
+    /// 只处理配置所有权，不重放选择、数值或内容身份。
     pub(super) fn inherit_undeclared(
         &mut self,
         control: &SegmentedControl,
@@ -263,6 +270,7 @@ impl SegmentedParameters {
         declared
     }
 
+    /// 把已解析的非值配置投影到已有控件；不重建内容，不执行作品命令。
     pub(super) fn apply(self, control: &mut SegmentedControl) {
         control.set_size(self.size);
         control.set_orientation(self.orientation);
@@ -273,6 +281,7 @@ impl SegmentedParameters {
     }
 }
 
+/// 解析尺寸、方向、形状、block 和禁用等配置；选择与条目身份另行管理。
 pub(super) fn segmented_parameters(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -340,6 +349,7 @@ fn strict_segmented_bool(
     }
 }
 
+/// 检查外部条目文本的字节预算，保留原文本供后续语义解析。
 fn bounded_segmented_text<'a>(
     text: &'a str,
     element: &UiElement,
@@ -354,6 +364,7 @@ fn bounded_segmented_text<'a>(
     Ok(text)
 }
 
+/// 分段选项的已校验声明数据，不包含实际 Widget 子树。
 struct SegmentedItemParameters {
     label: String,
     enabled: bool,
@@ -362,6 +373,7 @@ struct SegmentedItemParameters {
     key: Option<String>,
 }
 
+/// 解析有界 Item 数据，校验条目 key、文字和图标；数据不会单独进入 Widget 索引。
 fn segmented_items(element: &UiElement) -> Result<Vec<SegmentedItemParameters>, DeclarativeError> {
     if element.children.len() > 256 {
         return Err(build_error(
@@ -418,6 +430,7 @@ fn segmented_items(element: &UiElement) -> Result<Vec<SegmentedItemParameters>, 
         .collect()
 }
 
+/// 解析初始选择并要求指向已有项，避免静默选中另一条目。
 fn segmented_selected(
     element: &UiElement,
     item_count: usize,
@@ -432,6 +445,7 @@ fn segmented_selected(
     Ok(selected)
 }
 
+/// 纯校验分段配置和 Item 数据的预算、key 与选择合法性，不创建运行控件。
 pub(super) fn validate_segmented_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     segmented_parameters(element, &ResolvedStyle::default())?;
     let items = segmented_items(element)?;
@@ -439,7 +453,7 @@ pub(super) fn validate_segmented_properties(element: &UiElement) -> Result<(), D
     Ok(())
 }
 
-/// Parsed once for both real construction and font-free author validation.
+/// 真实构建与无字体作者校验共用的开关参数解析结果。
 pub(super) struct SwitchParameters {
     pub size: crate::SwitchSize,
     loading: bool,
@@ -452,8 +466,7 @@ pub(super) struct SwitchParameters {
 }
 
 impl SwitchParameters {
-    /// A theme/color refresh must not reset a Host's undeclared runtime configuration.
-    /// Removing a previously declared field still restores that field's default.
+    /// 换肤不重置宿主未在文档中声明的运行配置；删除原有声明时，只恢复对应字段的默认值。
     pub(super) fn inherit_undeclared(
         &mut self,
         control: &Switch,
@@ -496,6 +509,7 @@ impl SwitchParameters {
         declared
     }
 
+    /// 把已解析的非值配置投影到已有控件；不重建内容，不执行作品命令。
     pub(super) fn apply(self, control: &mut Switch) {
         control.set_size(self.size);
         control.set_loading(self.loading);
@@ -508,6 +522,7 @@ impl SwitchParameters {
     }
 }
 
+/// 解析尺寸、两态文字／图标、加载和只读配置，保留布尔值单独投影路径。
 pub(super) fn switch_parameters(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -555,6 +570,7 @@ pub(super) fn switch_parameters(
     })
 }
 
+/// 复用开关配置解析检查作者属性，避免作者校验与运行工厂出现不同语法。
 pub(super) fn validate_switch_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     switch_parameters(element, &ResolvedStyle::default())?;
     bool_property(element, &ResolvedStyle::default(), "checked")?;
@@ -562,6 +578,7 @@ pub(super) fn validate_switch_properties(element: &UiElement) -> Result<(), Decl
     Ok(())
 }
 
+/// 解析可选长度限制，拒绝不符合预算的整数；未声明返回 None。
 pub(super) fn text_input_limit(
     element: &UiElement,
     name: &str,
@@ -608,6 +625,7 @@ fn text_input_count_mode(
     }
 }
 
+/// 只接受明确 true／false 字面值；缺省保留 None，非法内容不得被当作 false。
 fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<bool>, DeclarativeError> {
     element
         .attribute(name)
@@ -622,6 +640,7 @@ fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<bool>, Decl
         .transpose()
 }
 
+/// 纯校验文本输入功能参数、计数与长度配置，不测量字体或生成编辑器。
 pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     for name in [
         "multiline",
@@ -649,7 +668,7 @@ pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), 
     Ok(())
 }
 
-/// Shared runtime/author parsing. Disabled lists are bounded comma-separated integers.
+/// 运行与作者校验共用解析器；禁用列表采用有界的逗号分隔整数。
 pub(super) fn time_picker_disabled_values(
     element: &UiElement,
     name: &str,
@@ -682,6 +701,7 @@ pub(super) fn time_picker_disabled_values(
         .map_err(|error| build_error(element, error))?;
     Ok(values)
 }
+/// 将声明状态解析为有限状态枚举；未知文本报错而不回退默认状态。
 pub(super) fn time_picker_status(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -696,6 +716,7 @@ pub(super) fn time_picker_status(
         )),
     }
 }
+/// 解析时间弹层放置方向，非法名称返回带源元素信息的错误。
 pub(super) fn time_picker_placement(
     element: &UiElement,
 ) -> Result<crate::TimePickerPlacement, DeclarativeError> {
@@ -711,6 +732,7 @@ pub(super) fn time_picker_placement(
         )),
     }
 }
+/// 解析候选列步长并检查支持范围，避免生成非法或无进展的时间列。
 pub(super) fn time_picker_step(
     element: &UiElement,
     name: &str,
@@ -733,6 +755,7 @@ pub(super) fn time_picker_step(
         })
         .transpose()
 }
+/// 在声明格式下解析初始时间；空值保留 None，非法文本拒绝构建。
 pub(super) fn time_picker_value(
     element: &UiElement,
 ) -> Result<Option<TimeValue>, DeclarativeError> {
@@ -752,6 +775,7 @@ pub(super) fn time_picker_value(
         .map(Some)
         .ok_or_else(|| build_error(element, format!("invalid TimePicker value '{value}'")))
 }
+/// 纯校验时间格式、步长、禁用规则及功能参数，不创建内部 TextInput 或运行字体。
 pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(), DeclarativeError> {
     for name in ["min", "max"] {
         if element.attribute(name).is_some() {
@@ -797,7 +821,7 @@ pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(),
     Ok(())
 }
 
-/// Grouped preset schema is deliberately data-only; it never embeds executable UI.
+/// 分组预设只保存数据，不嵌入可执行 UI。
 fn color_picker_preset_color(
     element: &UiElement,
     value: &str,
@@ -806,6 +830,7 @@ fn color_picker_preset_color(
         .ok_or_else(|| build_error(element, "ColorPicker presets must be concrete hex colors"))
 }
 
+/// 将有界 JSON 预设组解析为纯数据，校验分组与颜色预算，不创建色板控件。
 fn parse_color_picker_preset_groups(
     element: &UiElement,
     value: &str,
@@ -889,6 +914,7 @@ fn parse_color_picker_preset_groups(
 }
 
 impl Builder<'_> {
+    /// 构建一个内容子树及可见性包装；隐藏／折叠状态不丢弃内容身份。
     pub(super) fn build_visibility(
         &mut self,
         element: &UiElement,
@@ -910,6 +936,7 @@ impl Builder<'_> {
         Ok(visibility)
     }
 
+    /// 先解析锚点 Slot，再构建并挂载子控件，登记父拥有的 Slot 主题来源。
     pub(super) fn build_anchor_panel(
         &mut self,
         element: &UiElement,
@@ -938,6 +965,7 @@ impl Builder<'_> {
         Ok(panel)
     }
 
+    /// 构建局部叠放容器并校验子 Slot；此布局不注册全局浮层。
     pub(super) fn build_overlay_panel(
         &mut self,
         element: &UiElement,
@@ -966,6 +994,7 @@ impl Builder<'_> {
         Ok(panel)
     }
 
+    /// 要求唯一 Content 和可选 GlobalOverlays；全局区域只接受 Overlay 布局参与者。
     pub(super) fn build_application_layer_host(
         &mut self,
         element: &UiElement,
@@ -1013,6 +1042,7 @@ impl Builder<'_> {
         Ok(host)
     }
 
+    /// 构建垂直流容器及其子树，解析间距和可选滚动配置。
     pub(super) fn build_panel(
         &mut self,
         element: &UiElement,
@@ -1039,6 +1069,7 @@ impl Builder<'_> {
         Ok(panel)
     }
 
+    /// 以唯一内容创建 CPU 网格缓存容器；不创建离屏 GPU 纹理。
     pub(super) fn build_retainer(
         &mut self,
         element: &UiElement,
@@ -1051,6 +1082,7 @@ impl Builder<'_> {
         Ok(retainer)
     }
 
+    /// 将唯一内容放入滚动视口，解析滚动方向、padding 和背景。
     pub(super) fn build_scroll_view(
         &mut self,
         element: &UiElement,
@@ -1068,6 +1100,7 @@ impl Builder<'_> {
         Ok(scroll)
     }
 
+    /// 解析停靠区域与尺寸后构建内容，校验区域 Slot 并登记主题来源。
     pub(super) fn build_dock(
         &mut self,
         element: &UiElement,
@@ -1173,6 +1206,7 @@ impl Builder<'_> {
         Ok(dock)
     }
 
+    /// 按垂直方向校验 LinearSlot 与主轴冲突，再挂载保留式子控件。
     pub(super) fn build_vbox(
         &mut self,
         element: &UiElement,
@@ -1243,6 +1277,7 @@ impl Builder<'_> {
         Ok(box_layout)
     }
 
+    /// 按水平方向校验 LinearSlot 与主轴冲突，再挂载保留式子控件。
     pub(super) fn build_hbox(
         &mut self,
         element: &UiElement,
@@ -1313,6 +1348,7 @@ impl Builder<'_> {
         Ok(box_layout)
     }
 
+    /// 构建约束内换行容器，解析公共 ItemLayout 与间距，不将子节点变成浮层。
     pub(super) fn build_wrap_box(
         &mut self,
         element: &UiElement,
@@ -1356,6 +1392,7 @@ impl Builder<'_> {
         Ok(wrap)
     }
 
+    /// 解析网格单元与行列位置，按实际单元尺寸校验子 OverlaySlot。
     pub(super) fn build_grid(
         &mut self,
         element: &UiElement,
@@ -1405,6 +1442,7 @@ impl Builder<'_> {
         Ok(grid)
     }
 
+    /// 构建等分网格并校验列数、单元尺寸及子 Slot 的尺寸基准。
     pub(super) fn build_uniform_grid(
         &mut self,
         element: &UiElement,
@@ -1455,6 +1493,7 @@ impl Builder<'_> {
         Ok(grid)
     }
 
+    /// 创建显式尺寸约束包装器；允许无内容，有内容时通过统一上下文构建。
     pub(super) fn build_size_box(
         &mut self,
         element: &UiElement,
@@ -1474,6 +1513,7 @@ impl Builder<'_> {
         Ok(size_box)
     }
 
+    /// 解析边距、装饰画刷与裁剪，包裹唯一内容；图片名称须已登记，错误不返回部分容器。
     pub(super) fn build_frame(
         &mut self,
         element: &UiElement,
@@ -1592,6 +1632,7 @@ impl Builder<'_> {
         Ok(container)
     }
 
+    /// 创建局部画布并挂载可选单子树；不要求内容具备特定 XML id。
     pub(super) fn build_canvas(
         &mut self,
         element: &UiElement,
@@ -1618,6 +1659,7 @@ impl Builder<'_> {
         Ok(canvas)
     }
 
+    /// 按类型、尺寸、图标及状态构建按钮；只配置初态，不触发 Activated。
     pub(super) fn build_button(
         &self,
         element: &UiElement,
@@ -1664,7 +1706,7 @@ impl Builder<'_> {
                 }
             });
         }
-        // Explicit author geometry wins over the size preset.
+        // 作者显式几何优先于尺寸预设。
         if property(element, style, "size").is_some() {
             styles::apply_author_button_style(element, style, button.style_mut())?;
         }
@@ -1707,6 +1749,7 @@ impl Builder<'_> {
         Ok(button)
     }
 
+    /// 解析文字、checked 和独立半选视觉，创建单个布尔选择控件。
     pub(super) fn build_checkbox(
         &self,
         element: &UiElement,
@@ -1749,6 +1792,7 @@ impl Builder<'_> {
         Ok(control)
     }
 
+    /// 创建一个单选项及其初始选择；不在工厂内建立领域互斥组。
     pub(super) fn build_radio_button(
         &self,
         element: &UiElement,
@@ -1774,6 +1818,7 @@ impl Builder<'_> {
         Ok(control)
     }
 
+    /// 从源文字和样式构建标签，保留文本字面语义。
     pub(super) fn build_label(
         &self,
         element: &UiElement,
@@ -1809,6 +1854,7 @@ impl Builder<'_> {
         Ok(label)
     }
 
+    /// 构建基础文字节点并应用已解析的外观字段。
     pub(super) fn build_text(
         &self,
         element: &UiElement,
@@ -1825,6 +1871,7 @@ impl Builder<'_> {
         Ok(text)
     }
 
+    /// 校验有限公式源码与样式后创建只读公式控件；静态非法源码拒绝构建。
     pub(super) fn build_math_formula(
         &self,
         element: &UiElement,
@@ -1872,6 +1919,7 @@ impl Builder<'_> {
         Ok(formula)
     }
 
+    /// 解析语义排版、复制、编辑和省略配置；不把动作配置转换成业务回调对象。
     pub(super) fn build_typography(
         &self,
         element: &UiElement,
@@ -1970,6 +2018,7 @@ impl Builder<'_> {
         Ok(typography)
     }
 
+    /// 解析注册引用或兼容符号／SVG 入口，校验互斥来源和尺寸，不隐式加载图标包。
     pub(super) fn build_icon(
         &self,
         element: &UiElement,
@@ -2064,6 +2113,7 @@ impl Builder<'_> {
         Ok(icon)
     }
 
+    /// 按已注册图片来源构建绘制控件；未登记的资源名称返回错误。
     pub(super) fn build_image(
         &self,
         element: &UiElement,
@@ -2095,6 +2145,7 @@ impl Builder<'_> {
         Ok(image)
     }
 
+    /// 解析水平／垂直方向和外观后创建分隔线。
     pub(super) fn build_divider(
         &self,
         element: &UiElement,
@@ -2117,25 +2168,29 @@ impl Builder<'_> {
         Ok(divider)
     }
 
+    /// 解析初始数值、范围与样式；仅设置显示状态，不产生用户数值事件。
     pub(super) fn build_progress_bar(
         &self,
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<ProgressBar, DeclarativeError> {
-        let min = number(element, style, "min")?.unwrap_or(0.0);
-        let max = number(element, style, "max")?.unwrap_or(100.0);
+        let (min, max, value) = progress::range(element, style)?;
         let mut progress = ProgressBar::new(min, max);
-        progress.set_value(number(element, style, "value")?.unwrap_or(min));
-        if has_any_property(
-            element,
-            style,
-            &["width", "height", "background", "color", "border-color"],
-        ) {
-            styles::apply_progress_bar_style(element, style, progress.style_mut())?;
+        progress.set_value(value);
+        let config = progress::parameters(element, style, crate::ProgressConfig::default())?;
+        progress
+            .set_config(config)
+            .map_err(|error| build_error(element, error.to_string()))?;
+        if has_any_property(element, style, progress::STYLE_FIELDS) {
+            let mut candidate = *progress.style();
+            styles::apply_progress_bar_style(element, style, &mut candidate)?;
+            progress.set_declarative_style(candidate);
         }
+        progress.set_declarative_font_explicit(property(element, style, "font-size").is_some());
         Ok(progress)
     }
 
+    /// 创建计数、圆点或状态徽标；按模式校验可选内容数量，不复制内容 Widget。
     pub(super) fn build_badge(
         &mut self,
         element: &UiElement,
@@ -2229,6 +2284,7 @@ impl Builder<'_> {
         Ok(badge)
     }
 
+    /// 构建缎带位置和样式并包裹唯一内容，保持内容身份。
     pub(super) fn build_badge_ribbon(
         &mut self,
         element: &UiElement,
@@ -2263,6 +2319,7 @@ impl Builder<'_> {
         Ok(ribbon)
     }
 
+    /// 把递归 TreeNode 源数据转换为树模型，再装入 TreeView；数据节点不是独立工厂。
     pub(super) fn build_tree_view(
         &self,
         element: &UiElement,
@@ -2305,6 +2362,7 @@ impl Builder<'_> {
         Ok(tree)
     }
 
+    /// 解析 ListItem 数据并检查 key 唯一与初始 selected 存在，失败不交付部分列表。
     pub(super) fn build_list_view(
         &self,
         element: &UiElement,
@@ -2366,6 +2424,7 @@ impl Builder<'_> {
         Ok(list)
     }
 
+    /// 解析分类、属性、过滤与锁定配置，检查分类和属性 key；领域写入仍由应用负责。
     pub(super) fn build_inspector(
         &self,
         element: &UiElement,
@@ -2455,6 +2514,7 @@ impl Builder<'_> {
         Ok(inspector)
     }
 
+    /// 解析数值、精度、前后缀和编辑配置；程序初始值不产生 Submitted。
     pub(super) fn build_input_number(
         &self,
         element: &UiElement,
@@ -2524,6 +2584,7 @@ impl Builder<'_> {
         Ok(input)
     }
 
+    /// 解析输入形态、密码、装饰、长度和计数配置，再创建正式文本编辑器。
     pub(super) fn build_text_input(
         &self,
         element: &UiElement,
@@ -2564,11 +2625,11 @@ impl Builder<'_> {
         input.set_password_reveal(text_input_bool(element, "password-reveal")?.unwrap_or(false));
         input.set_password_visible(text_input_bool(element, "password-visible")?.unwrap_or(false));
         input.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
-        // The registered style adapter computes size/variant + explicit overrides once.
-        // No temporary style_mut()/set_size() may take ownership of this baseline.
+        // 注册样式适配器一次计算尺寸、形态与显式覆盖；不能用临时 style_mut()/set_size() 接管主题基线。
         Ok(input)
     }
 
+    /// 解析自由文本和 Option 候选数据；候选选择不限制任意文本输入。
     pub(super) fn build_auto_complete(
         &self,
         element: &UiElement,
@@ -2644,6 +2705,7 @@ impl Builder<'_> {
         Ok(input)
     }
 
+    /// 复用已验证的时间参数构建输入与候选面板；初始 value 不等于用户确认。
     pub(super) fn build_time_picker(
         &self,
         element: &UiElement,
@@ -2710,10 +2772,11 @@ impl Builder<'_> {
         }
         picker.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
         picker.set_open(text_input_bool(element, "open")?.unwrap_or(false));
-        // Final style metadata is installed once by the registered adapter.
+        // 最终样式元数据由注册适配器一次安装。
         Ok(picker)
     }
 
+    /// 解析日期值、显示格式、范围与确认配置，构建单日期控件。
     pub(super) fn build_date_picker(
         &self,
         element: &UiElement,
@@ -2794,6 +2857,7 @@ impl Builder<'_> {
         Ok(picker)
     }
 
+    /// 解析稳定 value 候选并设置单值选择；显示 label 不充当绑定身份。
     pub(super) fn build_select(
         &self,
         element: &UiElement,
@@ -2870,6 +2934,7 @@ impl Builder<'_> {
         Ok(select)
     }
 
+    /// 解析颜色／渐变及色板配置，按预算校验预设；无效初值拒绝构建。
     pub(super) fn build_color_picker(
         &self,
         element: &UiElement,
@@ -3016,6 +3081,7 @@ impl Builder<'_> {
         Ok(picker)
     }
 
+    /// 创建屏幕消息宿主及初始配置，不接管日志、业务事件或项目状态。
     pub(super) fn build_message(
         &self,
         element: &UiElement,
@@ -3066,6 +3132,7 @@ impl Builder<'_> {
         Ok(message)
     }
 
+    /// 创建文字提示弹层及初始开关；不接受任意 Widget 子内容。
     pub(super) fn build_popover(
         &self,
         element: &UiElement,
@@ -3093,6 +3160,7 @@ impl Builder<'_> {
         Ok(popover)
     }
 
+    /// 构建确认／取消提示文字和初态；业务操作等待宿主消费 Action。
     pub(super) fn build_popconfirm(
         &self,
         element: &UiElement,
@@ -3124,6 +3192,7 @@ impl Builder<'_> {
         Ok(popconfirm)
     }
 
+    /// 构建唯一内容及模态关闭策略；视口、焦点与命中由 Scene 浮层协议管理。
     pub(super) fn build_modal(
         &mut self,
         element: &UiElement,
@@ -3152,6 +3221,7 @@ impl Builder<'_> {
         Ok(modal)
     }
 
+    /// 构建浮动窗口、初始几何与内容；移动／缩放仍沿 Widget 正式事件更新布局。
     pub(super) fn build_window(
         &mut self,
         element: &UiElement,
@@ -3179,6 +3249,7 @@ impl Builder<'_> {
         Ok(window)
     }
 
+    /// 解析方向、尺寸、遮罩和关闭策略并挂载唯一内容；不推动底层普通布局。
     pub(super) fn build_drawer(
         &mut self,
         element: &UiElement,
@@ -3253,6 +3324,7 @@ impl Builder<'_> {
         Ok(drawer)
     }
 
+    /// 解析稳定非空唯一 key 的路径条目；不将路径文本解析为项目导航命令。
     pub(super) fn build_breadcrumb(
         &mut self,
         element: &UiElement,
@@ -3292,6 +3364,7 @@ impl Builder<'_> {
         Ok(breadcrumb)
     }
 
+    /// 解析 Tab 包装器和稳定页面 key，每页恰好一个内容 Widget；切换保留内容对象。
     pub(super) fn build_tab_view(
         &mut self,
         element: &UiElement,
@@ -3375,6 +3448,7 @@ impl Builder<'_> {
         Ok(tabs)
     }
 
+    /// 解析折叠项及可选 HeaderExtra／Content，校验 key、槽宽和互斥语法后挂载内容。
     pub(super) fn build_collapse(
         &mut self,
         element: &UiElement,
@@ -3552,6 +3626,7 @@ impl Builder<'_> {
         Ok(collapse)
     }
 
+    /// 解析 MenuEntry 数据、模式和初始选择；selected-key 必须指向可选择叶子。
     pub(super) fn build_menu(
         &self,
         element: &UiElement,
@@ -3595,6 +3670,7 @@ impl Builder<'_> {
         Ok(menu)
     }
 
+    /// 解析触发文字、菜单数据和浮层配置；选择动作通过控件 key 报告给应用。
     pub(super) fn build_dropdown(
         &self,
         element: &UiElement,
@@ -3685,6 +3761,7 @@ impl Builder<'_> {
         Ok(dropdown)
     }
 
+    /// 解析直接 MenuItem 数据和初态；此 XML 工厂不递归解释 Rust 级联条目。
     pub(super) fn build_context_menu(
         &self,
         element: &UiElement,
@@ -3725,6 +3802,7 @@ impl Builder<'_> {
         Ok(menu)
     }
 
+    /// 先校验面板配置与单内容包装，再创建 SplitterPanel 并挂入同一分隔布局。
     pub(super) fn build_splitter(
         &mut self,
         element: &UiElement,
@@ -3735,7 +3813,7 @@ impl Builder<'_> {
         let parameters = splitter_parameters(element, style)?;
         let mut target = SplitterStyle::from_theme(self.theme);
         styles::apply_splitter_style(element, style, &mut target)?;
-        // Validate every wrapper/config before building any retained child.
+        // 先校验全部包装器与配置，再构建保留式子节点。
         for panel in &element.children {
             let child = self.resolve_layout_attributes(&panel.children[0])?;
             if child
@@ -3752,8 +3830,7 @@ impl Builder<'_> {
         let mut splitter = Splitter::new();
         parameters.apply(&mut splitter);
         if style.sources().is_empty() {
-            // No adapter snapshot exists for an unstyled document. Keep the
-            // normal Widget theme owner while honoring this initial Theme.
+            // 无样式声明的文档没有适配快照；采用当前初始主题，同时保留 Widget 的正常主题所有权。
             splitter.apply_theme(self.theme);
         } else {
             splitter.set_declarative_style(target);
@@ -3767,6 +3844,7 @@ impl Builder<'_> {
         Ok(splitter)
     }
 
+    /// 解析唯一 Item 身份及初始选择，配置外观但不生成用户选择事件。
     pub(super) fn build_segmented(
         &self,
         element: &UiElement,
@@ -3804,6 +3882,7 @@ impl Builder<'_> {
         Ok(control)
     }
 
+    /// 解析标量／范围、刻度、提示和方向配置；初值由控件归一化，不模拟拖动。
     pub(super) fn build_slider(
         &self,
         element: &UiElement,
@@ -3811,7 +3890,7 @@ impl Builder<'_> {
     ) -> Result<Slider, DeclarativeError> {
         use crate::{SliderMark, SliderOrientation, SliderTooltipVisibility};
         let min = number(element, style, "min")?.unwrap_or(0.0);
-        // Existing XML without max remains a normalized 0..1 slider.
+        // 未指定 max 的既有 XML 仍使用归一化的 0..1 滑条范围。
         let max = number(element, style, "max")?.unwrap_or(1.0);
         if max <= min || !(max - min).is_finite() {
             return Err(build_error(
@@ -3986,6 +4065,7 @@ impl Builder<'_> {
         Ok(slider)
     }
 
+    /// 解析已支持的开关配置并静默设置初始 Checked 状态。
     pub(super) fn build_switch(
         &self,
         element: &UiElement,
@@ -4057,7 +4137,7 @@ mod author_parameter_tests {
                 })
                 .unwrap();
         }
-        // Author reset removes only the chosen XML override and restores original CSS.
+        // 作者重置只删除指定 XML 覆盖，恢复原 CSS 来源。
         for (field, expected) in [
             ("checked-text", "CSS on"),
             ("unchecked-text", "CSS off"),
@@ -4078,7 +4158,7 @@ mod author_parameter_tests {
             assert_eq!(value, expected);
             assert_eq!(document.root.attribute(field), Some(literal));
         }
-        // Trimming must not turn an over-budget whitespace-only XML value into an empty one.
+        // 先检查长度预算再裁剪空白，不能把超预算的全空白 XML 值当成合法空值。
         for field in ["checked-text", "unchecked-text", "semantics-label"] {
             let invalid =
                 UiDocument::parse(&format!("<Switch {field}=\"{}\"/>", " ".repeat(1025))).unwrap();
@@ -4816,7 +4896,7 @@ mod author_parameter_tests {
                 );
             }
             for property in ["border-width", "corner-radius", "padding"] {
-                // Label has no corner-radius property and does not advertise one.
+                // Label 不支持 corner-radius，也不对外登记该属性。
                 if tag == "Label" && property == "corner-radius" {
                     continue;
                 }

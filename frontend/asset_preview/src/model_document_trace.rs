@@ -1,8 +1,9 @@
-//! Disposable model-view trace state. Jobs, budgets and GPU scheduling use the Recipe producer.
+//! 可丢弃的模型视图光追状态；任务、预算与 GPU 调度复用配方生产者。
 use super::*;
 use crate::{model_data::ModelTracePose, render_recipe_document::RecipeTraceView};
 use cell_3d::render_recipe::*;
 
+/// 模型视图的临时光追开关、姿态与相机候选，复用配方任务和预算路径。
 pub(super) struct ModelTrace {
     pub view: RecipeTraceView,
     visibility: WidgetId,
@@ -114,8 +115,8 @@ impl ModelDocument {
             self.trace.budget_resync_pending = true;
         }
     }
-    /// Completes the Raster fit handoff. GPU encode calls this after the actual
-    /// fit; the Host consumes its single pending synchronization on the UI turn.
+    /// 完成光栅适配交接；GPU 编码在真实适配后调用，
+    /// Host 在 UI 轮次消费一次待处理同步。
     pub fn notify_raster_fit_completed(&mut self) {
         self.preview.fit_requested = false;
         if self.active && self.trace.view.enabled && !self.trace.view.cancelled {
@@ -183,14 +184,14 @@ impl ModelDocument {
         let (near, far) = orbit.clip_range(0.);
         p.camera.near = near as f32;
         p.camera.far = Some(far as f32);
-        // Bound interactive work while preserving the displayed optical aspect.
+        // 限制交互工作量，同时保持显示的光学宽高比。
         let scale = (512. / size.x.max(size.y)).min(1.);
         p.output.size = [
             (size.x * scale).round().max(1.) as u32,
             (size.y * scale).round().max(1.) as u32,
         ];
-        // The viewport policy must remain eligible for the existing controlled
-        // material domains; these are transient sampling controls, not author values.
+        // 视口策略须符合现有受控材质域资格；
+        // 这些只是临时采样控制，不是作者值。
         p.trace.diffuse_bounces = p.trace.max_bounces;
         p.trace.glossy_bounces = p.trace.max_bounces;
         p.trace.roulette_start = p.trace.max_bounces;
@@ -457,8 +458,8 @@ impl ModelDocument {
         self.sync_model_trace(ui, port, asset);
         true
     }
-    /// The Raster pass may complete fit without async work. Its camera must be captured
-    /// by one following sync before the Trace producer can take over frame demand.
+    /// 光栅 pass 可能同步完成适配；下一次 sync 须先捕获其相机，
+    /// 光追生产者才能接管帧需求。
     fn model_trace_needs_raster_fit(&mut self) -> bool {
         let needed = self.trace.view.enabled
             && self.preview.fit_requested
@@ -474,7 +475,7 @@ impl ModelDocument {
         if !self.trace.view.enabled {
             return false;
         }
-        // Existing raster preparation supplies the first fit; it never becomes a Trace result.
+        // 首次适配由现有光栅准备提供，不能把它当成光追结果。
         if self.model_trace_needs_raster_fit() {
             return false;
         }

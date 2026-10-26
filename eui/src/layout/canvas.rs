@@ -10,14 +10,14 @@ use crate::widgets::widget::{
     UiEventPhase, Widget, WidgetId, WidgetRef,
 };
 
-/// Encapsulates the current view configuration applied by a [`Canvas`].
+/// [`Canvas`] 当前视图配置的快照，负责在内容与屏幕空间之间转换坐标。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasTransform {
-    /// Viewport rectangle in screen space where the canvas content is visible.
+    /// 内容可见的屏幕空间视口矩形。
     pub viewport: Rect,
-    /// Top-left corner of the visible region expressed in content space.
+    /// 可见区域左上角在内容空间的位置。
     pub view_origin: Vec2,
-    /// Scale factor from content space to screen space.
+    /// 内容空间到屏幕空间的缩放倍率。
     pub zoom: f32,
 }
 
@@ -48,7 +48,7 @@ impl CanvasTransform {
         )
     }
 
-    /// Rectangle describing the currently visible region in content space.
+    /// 当前可见区域在内容空间的矩形。
     pub fn visible_canvas_rect(&self) -> Rect {
         let zoom = self.safe_zoom();
         let size = self.viewport.size() / zoom;
@@ -87,7 +87,7 @@ impl Default for Canvas {
 }
 
 impl Canvas {
-    /// Construct an empty canvas with default configuration.
+    /// 以默认配置创建空画布。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -110,36 +110,36 @@ impl Canvas {
         }
     }
 
-    /// Construct a canvas with an initial child widget.
+    /// 创建包含初始子控件的画布。
     pub fn with_content(content: WidgetRef) -> Self {
         let mut canvas = Self::new();
         canvas.content = Some(content);
         canvas
     }
 
-    /// Unique identifier for the widget.
+    /// 控件的唯一身份。
     pub fn id(&self) -> WidgetId {
         self.id
     }
 
-    /// Immutable access to the wrapped content widget, if any.
+    /// 只读访问可选正文控件。
     pub fn content(&self) -> Option<&WidgetRef> {
         self.content.as_ref()
     }
 
-    /// Mutable access to the wrapped content widget, if any.
+    /// 可变访问可选正文控件。
     pub fn content_mut(&mut self) -> Option<&mut WidgetRef> {
         self.content.as_mut()
     }
 
-    /// Replace the content widget.
+    /// 替换正文控件。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);
         self.dirty = true;
         self.relayout_if_possible();
     }
 
-    /// Remove the content widget.
+    /// 移除正文控件。
     pub fn clear_content(&mut self) {
         if self.content.take().is_some() {
             self.dirty = true;
@@ -147,12 +147,12 @@ impl Canvas {
         }
     }
 
-    /// Current padding applied between the outer bounds and the viewport.
+    /// 外部边界与视口间的当前留边。
     pub fn padding(&self) -> Vec2 {
         self.padding
     }
 
-    /// Configure the canvas padding. Values are clamped to be non-negative.
+    /// 设置画布留边，并钳制为非负值。
     pub fn set_padding(&mut self, padding: Vec2) {
         let clamped = Vec2::new(padding.x.max(0.0), padding.y.max(0.0));
         if (self.padding.x - clamped.x).abs() > f32::EPSILON
@@ -164,12 +164,12 @@ impl Canvas {
         }
     }
 
-    /// Virtual size of the content in canvas space.
+    /// 画布空间中的虚拟内容尺寸。
     pub fn content_size(&self) -> Vec2 {
         self.explicit_content_size.unwrap_or(self.auto_content_size)
     }
 
-    /// Update the virtual content size.
+    /// 更新虚拟内容尺寸。
     pub fn set_content_size(&mut self, size: Vec2) {
         let normalized = Vec2::new(size.x.max(0.0), size.y.max(0.0));
         let changed = match self.explicit_content_size {
@@ -184,7 +184,7 @@ impl Canvas {
         }
     }
 
-    /// Remove any manual content size override, allowing the child widget to define its bounds.
+    /// 移除手动内容尺寸覆盖，改由子控件定义边界。
     pub fn clear_content_size_override(&mut self) {
         if self.explicit_content_size.take().is_some() {
             self.dirty = true;
@@ -193,12 +193,12 @@ impl Canvas {
         }
     }
 
-    /// Current view origin in content space.
+    /// 当前视图原点的内容坐标。
     pub fn view_origin(&self) -> Vec2 {
         self.view_origin
     }
 
-    /// Update the view origin, clamping it to the valid range.
+    /// 更新视图原点，并钳制到有效范围。
     pub fn set_view_origin(&mut self, origin: Vec2) {
         let clamped = self.clamp_view_origin(origin);
         if (self.view_origin.x - clamped.x).abs() > f32::EPSILON
@@ -210,12 +210,12 @@ impl Canvas {
         }
     }
 
-    /// Current zoom factor.
+    /// 当前缩放倍率。
     pub fn view_zoom(&self) -> f32 {
         self.zoom
     }
 
-    /// Update the zoom factor, clamping to the configured limits.
+    /// 更新缩放倍率，并钳制到已配置的范围。
     pub fn set_view_zoom(&mut self, zoom: f32) {
         let clamped = zoom.clamp(self.min_zoom, self.max_zoom);
         if (self.zoom - clamped).abs() > f32::EPSILON {
@@ -226,12 +226,12 @@ impl Canvas {
         }
     }
 
-    /// Retrieve the configured zoom limits (min, max).
+    /// 读取缩放上下限 (min, max)。
     pub fn zoom_limits(&self) -> (f32, f32) {
         (self.min_zoom, self.max_zoom)
     }
 
-    /// Configure zoom limits. Values are normalized to ensure `min > 0` and `max >= min`.
+    /// 设置缩放范围，归一化后保证 `min > 0` 且 `max >= min`。
     pub fn set_zoom_limits(&mut self, min_zoom: f32, max_zoom: f32) {
         let normalized_min = min_zoom.max(0.01);
         let normalized_max = max_zoom.max(normalized_min);
@@ -244,17 +244,17 @@ impl Canvas {
         }
     }
 
-    /// Rectangle describing the content bounds after the view transform has been applied.
+    /// 应用视图变换后的内容边界矩形。
     pub fn content_rect(&self) -> Rect {
         self.content_rect
     }
 
-    /// Visible viewport rectangle in screen space.
+    /// 屏幕空间中的可见视口矩形。
     pub fn viewport_rect(&self) -> Rect {
         self.viewport
     }
 
-    /// Access the current view transform.
+    /// 读取当前视图变换。
     pub fn view_transform(&self) -> CanvasTransform {
         CanvasTransform {
             viewport: self.viewport,
@@ -324,8 +324,8 @@ impl Canvas {
     }
 
     fn content_measure_input(&self) -> MeasureInput {
-        // The virtual document has its own coordinate space. A definite viewport
-        // does not turn an unconstrained virtual content axis into a percentage basis.
+        // 虚拟文档具有独立坐标空间；视口尺寸确定，
+        // 不代表虚拟内容的无约束轴可作为百分比基准。
         self.explicit_content_size.map_or_else(
             || MeasureInput::loose(Vec2::splat(f32::INFINITY)),
             MeasureInput::tight,

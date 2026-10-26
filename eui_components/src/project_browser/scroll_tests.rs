@@ -99,25 +99,47 @@ fn repeated_thumbnail_projection_is_layout_free_and_real_pixel_changes_are_paint
 
 #[test]
 fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows() {
+    for overlay in [false, true] {
+        asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(overlay);
+    }
+}
+
+fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(overlay: bool) {
     for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
         let browser = browser(300, mode);
         let id = browser.id();
         let mut scene = UiScene::new(browser);
         let size = Vec2::new(600., 360.);
         scene.update(size, UiInput::default());
+        // 初始主题装配会重建内部 ScrollView 样式，之后再配置本用例的轨道模式。
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let browser = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectBrowser>()
+                .unwrap();
+            browser.asset_scroll.style_mut().scrollbar.overlay = overlay;
+        });
+        scene.update(size, UiInput::default());
         let start = scene
             .with_widget(id, |widget| {
                 let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
                 let viewport = browser.asset_scroll.viewport_rect();
                 let style = browser.asset_scroll.style().scrollbar;
+                assert_eq!(style.overlay, overlay);
                 assert!(browser.asset_scroll.vertical_scroll_range() > 0.);
                 Vec2::new(
-                    viewport.max.x - style.padding - style.thickness * 0.5,
-                    viewport.min.y + style.padding + style.min_thumb_size * 0.5,
+                    if overlay {
+                        viewport.max.x - style.padding - style.thickness * 0.5
+                    } else {
+                        viewport.max.x + style.padding + style.thickness * 0.5
+                    },
+                    viewport.min.y
+                        + if overlay { style.padding } else { 0. }
+                        + style.min_thumb_size * 0.5,
                 )
             })
             .unwrap();
-        // Scrollbar chrome is revealed on pointer entry, matching the native drag path.
+        // 先 hover 显示轨道，再验证命中的是真实滚动条，而不是内容行。
         scene.update(
             size,
             UiInput {
@@ -128,6 +150,15 @@ fn asset_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows() {
                 }),
                 ..Default::default()
             },
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| {
+                    let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+                    browser.asset_scroll.captures_pointer_before_children(start)
+                })
+                .unwrap(),
+            "overlay={overlay}: 测试必须命中滚动条轨道"
         );
         scene.update(
             size,

@@ -1,4 +1,4 @@
-//! Scene Inspector's transient transform draft; author state stays in ProjectSession.
+//! Scene 属性面板的临时变换草稿；作者状态仍归 ProjectSession。
 use cell_3d::document::{SceneEntityId, SceneTransform};
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
@@ -6,6 +6,7 @@ use db::{AssetId, ProjectId};
 pub type SceneInspectorVersion = (ProjectId, AssetId, ProjectRevision, u64);
 
 #[derive(Clone, Copy)]
+/// 冻结作者版本与实体的完整 TRS 候选，保留原值及显示角度以支持取消和比例编辑。
 pub struct TransformDraft {
     pub version: SceneInspectorVersion,
     pub entity: SceneEntityId,
@@ -69,12 +70,11 @@ impl TransformDraft {
     }
 }
 
-/// Per-view Transform interaction state. The accepted author transform and
-/// revision still come from the one ProjectSession; only the unconfirmed Draft
-/// and a temporary display overlay live here.
+/// 每视图的 Transform 交互状态。已接受变换与修订仍来自唯一 ProjectSession；
+/// 此处只持有未确认草稿及临时显示覆盖。
 #[derive(Default)]
 pub struct TransformEditState {
-    /// Inspector preference only; never serialized into the author transform.
+    /// 仅为属性面板偏好，不序列化到作者变换。
     pub linked_scale: bool,
     pub draft: Option<TransformDraft>,
     pub submitted: Option<TransformDraft>,
@@ -85,6 +85,7 @@ pub struct TransformEditState {
     confirmed: Option<TransformDraft>,
 }
 
+/// Host 提供的 Transform 接受结果及当前版本/可用状态，驱动视图草稿归并。
 pub struct TransformSync {
     pub accepted: Option<TransformDraft>,
     pub version: Option<SceneInspectorVersion>,
@@ -94,6 +95,7 @@ pub struct TransformSync {
     pub ready: bool,
 }
 
+/// 本次应展示的变换和 Owner/基线变化标记，不构成新的作品事实。
 pub struct TransformViewValues {
     pub visible: Option<TransformDraft>,
     pub owner_changed: bool,
@@ -116,23 +118,23 @@ impl TransformEditState {
         }
         if owner_changed || basis_changed {
             self.cancel_edit();
-            // Actions already captured for the old presentation cannot start an edit on
-            // the replacement owner/basis later in the same input batch.
+            // 本输入批次中已由旧展示捕获的动作，
+            // 不能在后续替换后的 Owner 或基线上开始编辑。
             self.frame = None;
         }
         if !input.inspector_is_editor {
             self.cancel_edit();
             self.frame = None;
         }
-        // An accepted preview stays visible through apply and its authoritative read.
+        // 接受的预览在应用及权威回读期间持续显示。
         if self.submitted.is_some() && input.current && !input.author_pending {
             self.submitted = None;
         }
         self.presented = (input.ready && input.inspector_is_editor && self.submitted.is_none())
             .then_some(input.accepted)
             .flatten();
-        // A dispatched command remains owned by the Host when the Inspector changes
-        // owner. Its temporary display must never be projected onto that new owner.
+        // 属性面板切换 Owner 后，已派发命令仍归 Host；
+        // 其临时显示绝不能投影到新 Owner。
         let submitted = self.submitted.filter(|draft| Some(draft.owner()) == owner);
         let visible = self.draft.or(submitted).or(input.accepted);
         self.displayed = visible;
@@ -158,8 +160,8 @@ impl TransformEditState {
         })
     }
 
-    /// A control's ordered EditStarted acquires the exact displayed target/baseline.
-    /// A later batch segment cannot replace a confirmed request awaiting its receipt.
+    /// 控件有序的 EditStarted 取得精确显示目标与基线；
+    /// 后续批次片段不能替换正在等待回执的已确认请求。
     pub fn begin_edit(&mut self, axis: usize, blocked: bool) -> bool {
         self.cancel_edit();
         let Some(frame) = self.editable_frame().filter(|_| !blocked) else {
@@ -217,7 +219,7 @@ impl TransformEditState {
         self.draft = None;
     }
 
-    /// A menu reset is already a discrete confirmation, using the same frozen basis.
+    /// 菜单重置本身就是离散确认，沿用同一个冻结基线。
     pub fn reset(&mut self, part: &str, blocked: bool) -> bool {
         let Some(mut draft) = self.editable_frame().filter(|_| !blocked) else {
             return false;
@@ -243,8 +245,8 @@ impl TransformEditState {
     pub fn cancel_for_execution(&mut self) {
         self.cancel_author_drafts();
     }
-    /// Author surface navigation retires only unconfirmed interaction.
-    /// A sent Command retains its submitted presentation until its receipt arrives.
+    /// 作者表面导航只退役未确认交互；
+    /// 已发送命令保留提交展示，直到回执到达。
     pub fn cancel_author_drafts(&mut self) {
         self.cancel_edit();
         self.frame = None;

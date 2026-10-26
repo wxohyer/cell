@@ -1,4 +1,4 @@
-//! Native accessibility proxy for basic controls in the retained inner preview.
+//! 为保留式内层预览的基础控件提供 Native 辅助功能代理。
 use super::*;
 use crate::author_preview::automation::{PreviewAutomationNode, PreviewAutomationTarget};
 use std::collections::BTreeMap;
@@ -9,10 +9,9 @@ fn virtual_id(
     generation: PreviewGeneration,
     node: &PreviewAutomationNode,
 ) -> WidgetId {
-    // Native AX objects survive focus-only remeasurement: LayoutPreview's sequence also
-    // changes on layout passes with identical bounds. Bind the actual geometry instead.
-    // The instance/source/author identity still retires rebuilt or genuinely moved targets;
-    // MCP actions continue to require the stricter complete observation lease.
+    // 仅因焦点变化而重新测量时，保留 Native AX 对象：LayoutPreview 的序号在边界不变的
+    // 布局过程中也会变化，因此这里绑定实际几何。实例、来源和作者身份仍会退役重建或
+    // 真正移动的目标；MCP 动作继续要求更严格的完整观察租约。
     let mut key = format!(
         "preview:{}:{}:{}:{}:{}",
         generation.instance_id(),
@@ -93,7 +92,7 @@ pub(super) fn children(view: &AuthorView) -> Vec<eui::SemanticsNode> {
         if !state.preview_host_window_focused {
             semantics.actions.clear();
         }
-        // AXFrame covers only visible pixels; off-screen entries retain ScrollIntoView.
+        // AXFrame 仅覆盖可见像素；屏幕外条目仍保留 ScrollIntoView 能力。
         let clip = intersect(projected(node.clip, view, &state), view.bounds);
         let bounds = intersect(projected(node.bounds, view, &state), clip);
         links.entry(node.parent).or_default().push(node.source);

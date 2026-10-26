@@ -175,7 +175,7 @@ fn deeply_nested_and_oversized_sources_fail_recoverably() {
         FormulaDiagnosticCode::Budget,
     );
     invalid(&"中".repeat(3000), FormulaDiagnosticCode::Budget);
-    // A failed parse owns no mutable global state that can poison later calls.
+    // 解析失败不保留可能污染后续调用的可变全局状态。
     valid(r"\frac12+x_1^2");
 }
 

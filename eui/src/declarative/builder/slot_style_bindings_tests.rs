@@ -124,7 +124,7 @@ fn unchanged_slot_does_not_prepare_parent_mutation() {
     .unwrap();
     let child = output.id("child").unwrap();
     let parent = output.slot_parent(child).unwrap();
-    // Use a real scene containing the built root.
+    // 使用包含实际构建根节点的真实 Scene。
     let root = output.take_root();
     let mut wrapper = crate::Panel::new();
     let mut size_box = SizeBox::new();

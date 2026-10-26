@@ -1,4 +1,4 @@
-//! Button activation acceptance through the same UiRuntime path as physical input.
+//! 沿物理输入使用的同一 UiRuntime 路径验收按钮激活。
 use eui::*;
 use input::{UiInputCollector, UiInputKey};
 use math::{CornerRadii, Vec2};
@@ -195,7 +195,7 @@ fn public_set_size_reapplies_the_preset_even_when_size_metadata_matches() {
     ] {
         let mut button = Button::new("Preset");
         button.set_size(size);
-        // Taking ownership and overriding geometry does not change size metadata.
+        // 取得样式所有权并覆盖几何，不改变尺寸元数据。
         let style = button.style_mut();
         style.font_size = 29.;
         style.padding = Vec2::new(21., 9.);

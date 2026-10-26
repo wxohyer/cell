@@ -1,4 +1,4 @@
-//! Keep accepted move presentation independent of transient selection.
+//! 已接受移动的展示独立于临时选择变化。
 use super::*;
 use cell_id::IdGeneratorExt;
 use eui::PointerEventKind;
@@ -197,8 +197,7 @@ fn accepted_move_survives_all_selection_routes() {
         );
         let selected = views.state.borrow().selected;
         let selected_nodes = views.state.borrow().selected_nodes.clone();
-        // Replay the actual host ordering with the old author snapshot held back.
-        // Repainting/camera changes must not turn a new selection into a rollback.
+        // 延迟旧作者快照并重放真实 Host 顺序；重绘或相机变化不能把新选择解释成回退。
         for _ in 0..4 {
             views.set_edit_context(Some(action.context), false, true);
             views.sync_author_snapshot(graph.clone(), action.context, selected, "pending".into());
@@ -337,7 +336,7 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
     };
     accept(&views, &action);
     views.set_selections(&[second], Some(second));
-    // A transient busy=false gap must not allow a second write on the stale graph.
+    // 临时 busy=false 空隙不能允许在过期图上再次写入。
     views.set_edit_context(Some(action.context), false, false);
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
     let (origin, scale) = view.transform(&graph);

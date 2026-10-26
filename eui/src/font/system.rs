@@ -1,4 +1,4 @@
-//! Narrow platform adapter for system font discovery.
+//! 系统字体发现的窄平台适配器。
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::FontId;
@@ -179,6 +179,7 @@ pub(crate) fn register_system_fonts(_manager: &mut FontManager) -> FontRegistrat
     }
 }
 
+/// 平台发现字体进入系统 UI、后备或等宽链的归属分类。
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 enum FontClass {
@@ -251,6 +252,7 @@ fn register_named_variant(
     );
 }
 
+/// 平台查询结果的本次登记参数，借用别名并携带链归属、字重和样式。
 #[cfg(not(target_arch = "wasm32"))]
 struct FontRequest<'a> {
     alias: &'a str,

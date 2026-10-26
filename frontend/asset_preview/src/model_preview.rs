@@ -1,5 +1,5 @@
-//! Window-owned Model/Gaussian viewer. It consumes authorized immutable data and writes only GPU
-//! targets; camera, lighting and sampled animation are disposable view state, never author state.
+//! 窗口内的 Model/Gaussian 预览器，消费已授权的不可变数据，仅写入 GPU 显示目标。
+//! 相机、灯光和动画采样均为可丢弃视图状态，不是作者状态。
 use crate::material_preview::geometry;
 mod pose;
 #[cfg(any(test, feature = "gpu-acceptance"))]
@@ -27,7 +27,7 @@ pub enum ModelPreviewSource<'a> {
     Gaussian(&'a Arc<GaussianPreviewResource>),
 }
 
-/// Opt-in authored fixed Raster controls; ordinary Model views keep their existing profile.
+/// 显式启用的作者固定光栅设置；普通模型视图保留既有显示配置。
 #[derive(Clone, Debug)]
 pub struct ModelRecipeRaster {
     pub camera: cell_3d::render_recipe::RecipeCamera,
@@ -37,6 +37,7 @@ pub struct ModelRecipeRaster {
     pub exposure: f32,
     pub source_lights: bool,
 }
+/// 消费授权不可变模型/Gaussian 的共享 GPU 预览器，相机和灯光仅属于视图。
 pub struct ModelPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
@@ -67,6 +68,7 @@ impl Default for ModelPreview {
         }
     }
 }
+/// 模型/Gaussian 预览的设备域、渲染器、视图及已准备来源状态。
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
     scope: (db::ProjectId, db::AssetId),
@@ -86,14 +88,15 @@ enum Subject {
     },
     Gaussian(Arc<GaussianPreviewResource>),
 }
+/// 模型展示台准备结果，组合主体、地面、当前姿态包围盒和资源投影。
 struct PreparedSource {
     subject: Subject,
     floor: geometry::PreviewGeometry,
     neutral: Versioned<MaterialAsset>,
     floor_projection: ModelProjection,
     subject_bounds: Option<WorldBounds>,
-    // Current accepted pose bounds, excluding the studio floor. Canonical model projection
-    // accounts for node transforms; it does not compute per-vertex deformed skin bounds.
+    // 当前已接受姿态的包围盒，不含展示台地面。规范模型投影处理节点变换，
+    // 不计算逐顶点蒙皮变形后的包围盒。
     current_subject_bounds: Option<WorldBounds>,
     ground: bool,
 }
@@ -250,8 +253,8 @@ impl ModelPreview {
                     max_materials: 1025,
                     max_textures: 1024,
                     max_geometry_bytes: 128 * 1024 * 1024,
-                    // A supported imported model can contain many independent PBR maps.
-                    // Keep the full-fidelity preview bounded without imposing thumbnail budgets.
+                    // 受支持的导入模型可包含多张独立 PBR 贴图。
+                    // 完整精度预览仍须有界，但不套用缩略图预算。
                     max_texture_bytes: 512 * 1024 * 1024,
                     max_decode_bytes: 768 * 1024 * 1024,
                     max_skin_palette_bytes: 16 * 1024 * 1024,

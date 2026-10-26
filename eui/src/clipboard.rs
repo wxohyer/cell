@@ -1,13 +1,14 @@
-//! Window-scoped clipboard requests and deferred edit completion.
+//! 窗口作用域的剪贴板请求与延后编辑完成。
 //!
-//! Hosts own clipboard APIs. Editors only emit intents and accept validated
-//! completions; a failed write can never authorize deleting selected text.
+//! 宿主拥有平台剪贴板 API。编辑控件仅发出意图并接受已校验的完成结果；
+//! 写入失败绝不能授权删除选中文本。
 
 use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
 
 use crate::WidgetId;
 
+/// 窗口剪贴板会话身份；重新绑定窗口时更新，拒绝旧会话的迟到完成。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipboardSessionId(Uuid);
 
@@ -22,9 +23,11 @@ impl ClipboardSessionId {
     }
 }
 
+/// 一次剪贴板传输的唯一身份，用于匹配完成并防止重复消费。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipboardRequestId(Uuid);
 
+/// 复制、剪切或粘贴意图；剪切删除须等待写入成功及租约校验。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardOperation {
     Copy,
@@ -32,8 +35,8 @@ pub enum ClipboardOperation {
     Paste,
 }
 
-/// An editor lease. Focus generation detects focus-away-and-back as well as
-/// window deactivation; edit revision includes selection/caret/composition.
+/// 编辑控件租约。焦点代次识别移开再返回和窗口失活；
+/// 编辑修订还涵盖选择、光标与输入法组合状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardTarget {
     pub widget: WidgetId,
@@ -41,16 +44,18 @@ pub struct ClipboardTarget {
     pub focus_generation: u64,
 }
 
+/// 交给平台宿主执行一次的传输请求，拥有会话、请求身份和捕获的编辑租约。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardRequest {
     pub id: ClipboardRequestId,
     pub session: ClipboardSessionId,
     pub operation: ClipboardOperation,
     pub target: Option<ClipboardTarget>,
-    /// Captured selection for writes; None for a read request.
+    /// 写请求捕获的选区；读请求为 None。
     pub text: Option<String>,
 }
 
+/// 平台传输失败或完成响应不符合读写协议的原因。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipboardFailure {
     Unavailable,
@@ -59,11 +64,12 @@ pub enum ClipboardFailure {
     InvalidResponse,
 }
 
+/// 宿主返回的一次平台传输结果；仍须在当前编辑状态上校验租约后应用。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardCompletion {
     pub id: ClipboardRequestId,
     pub session: ClipboardSessionId,
-    /// Writes return Ok(None); reads return Ok(Some(text)).
+    /// 写返回 Ok(None)，读返回 Ok(Some(text))。
     pub result: Result<Option<String>, ClipboardFailure>,
 }
 
@@ -80,15 +86,17 @@ impl ClipboardRequest {
     }
 }
 
+/// 完成结果因身份、目标或有界队列退役而无法应用的原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardRejection {
     UnknownRequest,
     StaleTarget,
     TargetUnavailable,
-    /// The oldest unresolved request exceeded the bounded pending queue.
+    /// 最早的未完成请求已超出有界待处理队列。
     Superseded,
 }
 
+/// 一次请求的复制、应用、失败或拒绝终态。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipboardStatus {
     Copied,
@@ -97,6 +105,7 @@ pub enum ClipboardStatus {
     Rejected(ClipboardRejection),
 }
 
+/// 请求结果的只读回执，不携带可再次应用的编辑授权。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardReport {
     pub id: ClipboardRequestId,
@@ -104,7 +113,7 @@ pub struct ClipboardReport {
     pub status: ClipboardStatus,
 }
 
-/// Current editor state, read without mutating or accessing the platform.
+/// 只读的当前编辑状态，不修改控件，也不访问平台。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardSnapshot {
     pub edit_revision: u64,
@@ -113,17 +122,17 @@ pub struct ClipboardSnapshot {
     pub can_paste: bool,
 }
 
-/// Widget output captured at the point where the command is routed.
+/// 命令路由当时捕获的控件输出。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardIntent {
     pub source: WidgetId,
     pub edit_revision: u64,
     pub operation: ClipboardOperation,
-    /// Selection on writes, or an already-delivered native paste payload.
+    /// 写请求的选区，或已经送达的原生粘贴载荷。
     pub text: Option<String>,
 }
 
-/// A platform-confirmed mutation; the editor must still check its revision.
+/// 平台已确认的修改；编辑控件仍须校验自身修订。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardEdit {
     pub target: ClipboardTarget,
@@ -131,14 +140,15 @@ pub struct ClipboardEdit {
     pub text: Option<String>,
 }
 
-/// Clipboard transport for application editors that do not edit a Widget's text.
-/// The caller owns its domain lease and applies returned intents through its command port.
-/// Completion must be evaluated after the current ordered input has changed focus/selection.
+/// 供不编辑 Widget 文本的应用编辑器使用的剪贴板传输。
+/// 调用者拥有领域租约，并通过自己的命令端口应用返回意图。
+/// 必须在当前保序输入改变焦点/选择之后评估完成结果。
 #[derive(Default)]
 pub struct ClipboardClient {
     transactions: ClipboardTransactions,
 }
 
+/// 应用编辑器取得的传输回执及可选已校验编辑意图。
 pub struct ClipboardClientResult {
     pub report: ClipboardReport,
     pub edit: Option<ClipboardEdit>,
@@ -179,12 +189,14 @@ impl ClipboardClient {
     }
 }
 
+/// 事务队列的内部裁决，区分报告、可应用修改和成功复制的文本。
 pub(crate) struct ClipboardDecision {
     pub report: ClipboardReport,
     pub edit: Option<ClipboardEdit>,
     pub copied: Option<(ClipboardTarget, String)>,
 }
 
+/// 窗口会话内唯一剪贴板请求账本，拥有有界待处理队列并消费完成一次。
 #[derive(Default)]
 pub(crate) struct ClipboardTransactions {
     session: ClipboardSessionId,

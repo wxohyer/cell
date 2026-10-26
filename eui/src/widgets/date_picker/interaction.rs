@@ -1,4 +1,4 @@
-//! Date navigation and editing share one confirmed value and one temporary draft.
+//! 日期导航与编辑共享一个已确认值和一份临时草稿。
 use super::*;
 
 impl std::fmt::Debug for DatePicker {
@@ -12,6 +12,7 @@ impl std::fmt::Debug for DatePicker {
 }
 
 impl DatePicker {
+    /// 切换显式确认模式；变化时将草稿恢复至已确认值并更新确认区域布局。
     pub fn set_need_confirm(&mut self, value: bool) {
         if self.need_confirm != value {
             self.need_confirm = value;
@@ -20,25 +21,31 @@ impl DatePicker {
             self.dirty = true;
         }
     }
+    /// 返回日期选择是否需要显式确认。
     pub fn need_confirm(&self) -> bool {
         self.need_confirm
     }
+    /// 设置标准日期输入框只读状态，并恢复已确认日期的显示文本。
     pub fn set_input_read_only(&mut self, value: bool) {
         self.input_read_only = value;
         self.input.set_read_only(value);
         self.sync_input();
         self.dirty = true;
     }
+    /// 返回日期文本输入的只读配置。
     pub fn input_read_only(&self) -> bool {
         self.input_read_only
     }
+    /// 返回当前日历的日期、月份或年份浏览模式。
     pub fn panel_mode(&self) -> DatePanelMode {
         self.panel_mode
     }
+    /// 按当前格式解析去除首尾空白的文本；解析失败返回 None，不修改日期。
     pub fn parse_text(&self, text: &str) -> Option<DateValue> {
         parse_date(text.trim(), &self.format)
     }
 
+    /// 将已确认日期静默同步到标准输入，并清除输入已编辑标记。
     pub(super) fn sync_input(&mut self) {
         self.input
             .set_text_silent(self.value.map(|v| self.format_value(v)).unwrap_or_default());
@@ -155,6 +162,7 @@ impl DatePicker {
             .unwrap(),
         );
     }
+    /// 只接受范围内日期；更新浏览位置和草稿，未启用确认模式时立即沿 confirm 确认。
     pub(super) fn choose_date(&mut self, date: DateValue) -> DatePickerEvent {
         if !self.date_is_enabled(date) {
             return DatePickerEvent::None;
@@ -172,6 +180,7 @@ impl DatePicker {
             self.confirm()
         }
     }
+    /// 拒绝未结束的 IME 与非法日期；合法候选确认后关闭弹层，区分值改变、清空与单纯关闭。
     pub(super) fn confirm(&mut self) -> DatePickerEvent {
         if !self.input.preedit().is_empty() {
             return DatePickerEvent::None;
@@ -205,6 +214,7 @@ impl DatePicker {
             DatePickerEvent::Closed
         }
     }
+    /// 将日期控件回执转换为统一 Action，保留日期与面板导航的类型化数据。
     pub(super) fn action(&self, event: DatePickerEvent) -> Option<UiAction> {
         Some(match event {
             DatePickerEvent::None => return None,
@@ -253,7 +263,7 @@ impl DatePicker {
                 };
                 return self.choose_cell(index);
             }
-            // A second Enter confirms an explicitly selected draft.
+            // 再次按 Enter 确认已显式选择的草稿。
             if self.need_confirm && self.draft == Some(self.cursor) {
                 return self.confirm();
             }
@@ -310,6 +320,7 @@ impl DatePicker {
         self.dirty = true;
         self.panel_event()
     }
+    /// 同步由日期字段拥有的输入样式，保留编辑器对象并将几何安排留给父布局。
     pub(super) fn update_input_style(&mut self) {
         let s = &self.style;
         let mut input_style = TextInputStyle::from_theme(&Theme::default());
@@ -332,12 +343,8 @@ impl DatePicker {
         input_style.placeholder_color = s.placeholder_color;
         input_style.caret_color = s.accent_color;
         input_style.selection_color = super::super::visual::multiply_alpha(s.accent_color, 0.28);
-        if *self.input.style() != input_style {
-            *self.input.style_mut() = input_style;
-        }
+        self.input.apply_resolved_style(input_style);
         self.input.set_placeholder(self.placeholder.clone());
-        self.input
-            .layout(self.field_bounds.min, self.field_bounds.size());
     }
     pub(super) fn input_update(&mut self, state: EventState, motion: MotionTheme) -> WidgetUpdate {
         let mut update = self.input.apply_event_state(state, 0., motion);
@@ -373,7 +380,7 @@ fn shift_months(value: DateValue, delta: i32) -> DateValue {
     DateValue::from_ymd(year, month, value.day.min(days_in_month(year, month))).unwrap()
 }
 
-/// Match the same token grammar used by format_date; separators are literal.
+/// 匹配与 format_date 相同的令牌语法；分隔符按字面匹配。
 pub(super) fn parse_date(text: &str, format: &str) -> Option<DateValue> {
     let mut rest = text;
     let mut pattern = format;

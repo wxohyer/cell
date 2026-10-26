@@ -534,7 +534,7 @@ fn collector_false_confirm_blur_commits_once_and_escape_cancels() {
     let out = f.key(input::UiInputKey::Escape);
     assert_eq!(f.own_kinds(&out), vec![UiActionKind::Closed]);
     assert_eq!(f.read(|p| p.value()), TimeValue::from_hms(10, 21, 43));
-    // The focus-out after a closed/empty field must not manufacture midnight.
+    // 字段已关闭或为空时，后续失焦不能凭空生成午夜值。
     f.edit(|p| p.set_value(None));
     let out = f.click(Vec2::new(450., 450.));
     assert!(!f.own_kinds(&out).contains(&UiActionKind::ValueChanged));

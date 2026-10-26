@@ -1,5 +1,14 @@
 # Switch：即时布尔切换
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `Switch`、`SwitchStyle`、`SwitchEvent` |
+| 实现 | [控件源码](../src/widgets/switch.rs) |
+| 职责与边界 | 即时布尔切换、加载和只读反馈；程序赋值不发用户动作。 |
+
+
 `Switch` 是基础 EUI Widget，当前值始终为 Boolean。用户改变经现有 `ValueChanged(Bool)`
 动作、声明式 Checked 绑定和运行 Host 传递。它不拥有异步任务、作品历史或持久化。
 

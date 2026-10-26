@@ -1,4 +1,4 @@
-//! Busy press/release and selection are exercised without sleeps or settled-frame assumptions.
+//! 测试 Busy 期间的按下、释放和选择，不依赖休眠或预先稳定的帧。
 use super::*;
 use cell_id::IdGeneratorExt;
 use input::UiInputCollector;
@@ -113,7 +113,7 @@ fn marquee_regression_blank_primary_selects_instead_of_panning() {
     assert_eq!(views.take_selection_actions().len(), 1);
     assert!(views.take_edit_actions().is_empty());
 }
-// GREEN_ONLY: receipt and queue APIs below are part of the fix, not the baseline reproduction.
+// GREEN_ONLY：以下回执和队列 API 属于修复，不属于基线复现。
 fn deliver(
     views: &BlueprintViews,
     runtime: &mut eui::UiRuntime,
@@ -198,8 +198,7 @@ fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
             view(&runtime).node_position(g.node(target).unwrap()),
             displayed
         );
-        // Preserve the runtime's collector/capture stream across author delivery. A
-        // separate UiScene default-input update would synthesize cancellation first.
+        // 作者交付期间保留运行时收集器与捕获流；另行以默认输入更新 UiScene 会先合成取消。
         input.primary_released();
         frame(&mut runtime, &mut input);
         let edits = views.take_edit_actions();
@@ -208,7 +207,7 @@ fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
             matches!(edits[0].kind,BlueprintEditKind::Move{node,position}if node==target&&position==displayed)
         );
         assert_eq!(edits[0].context, after);
-        views.move_submission_result(&first, true); // late old acknowledgement cannot retarget the second.
+        views.move_submission_result(&first, true); // 迟到的旧确认不能改写第二次手势的目标。
     }
 }
 #[test]
@@ -305,7 +304,7 @@ fn marquee_modifiers_reverse_direction_and_cancel_are_view_local() {
                 views.node_drag_cursor(runtime.scene()),
                 Some(eui::CursorIcon::Crosshair)
             );
-            // Preview must not change selection authority or queue author commands.
+            // 预览不能改变选择权威或排队作者命令。
             assert_eq!(views.state.borrow().selected_nodes, vec![b]);
             assert!(views.take_edit_actions().is_empty());
             input.primary_released();

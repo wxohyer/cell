@@ -12,6 +12,9 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
   隐藏包装、Dock 区域和资源挂载分区。作者与运行准备使用同一份算法。
 - `validate_public_slots` 复用真实容器描述，检查公开槽的布局、基数、目标与默认空内容。
 
+`ProgressBar` 的形态、状态、尺寸及值沿同一注册表校验和运行投影，`size` 保留为控件档位，
+不被误当作父 Slot 几何剥离。它只读展示数值；正式合同见[EUI Progress](../eui/docs/progress.md)。
+
 资源授权、精确版本闭包、构造属性的来源核验、行为编译与 Project Command 不归本包。
 `UiTree::lower_root_with_keys` 是已验证树的内部组合接口；外部运行数据须经过
 `UiTree::validate/parts`，不能直接把未验证树传入 unchecked lowering。

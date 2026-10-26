@@ -1,4 +1,4 @@
-//! Local stacked layouts. A child and its parent-owned slot move together.
+//! 局部堆叠布局；子节点与父容器拥有的 Slot 一同移动。
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -12,7 +12,7 @@ use super::{
     MeasureInput, OverlaySlot,
 };
 
-/// Geometry policy for a local positioned container.
+/// 局部定位容器的几何策略。
 pub trait PositionedSlot: Copy + 'static {
     fn validate(&self) -> Result<(), LayoutError>;
     fn item(&self) -> ItemLayout;
@@ -65,12 +65,13 @@ impl PositionedSlot for OverlaySlot {
     }
 }
 
+/// 局部定位容器拥有的子控件与父侧 Slot，重排和移出时作为同一项处理。
 struct PositionedChild<S> {
     widget: WidgetRef,
     slot: S,
 }
 
-/// Shared ownership, traversal and clipping for AnchorPanel and OverlayPanel.
+/// AnchorPanel 与 OverlayPanel 共享的子节点所有权、遍历与裁剪实现。
 pub struct PositionedPanel<S: PositionedSlot> {
     id: WidgetId,
     children: Vec<PositionedChild<S>>,
@@ -82,9 +83,9 @@ pub struct PositionedPanel<S: PositionedSlot> {
     last_error: Option<LayoutError>,
 }
 
-/// Places children relative to point or stretch anchors in its content area.
+/// 在内容区中按点锚或拉伸锚放置子节点。
 pub type AnchorPanel = PositionedPanel<AnchorSlot>;
-/// Stacks children in one content area without creating a global portal.
+/// 在同一内容区堆叠子节点，不创建全局 Portal。
 pub type OverlayPanel = PositionedPanel<OverlaySlot>;
 
 impl<S: PositionedSlot> Default for PositionedPanel<S> {
@@ -94,6 +95,7 @@ impl<S: PositionedSlot> Default for PositionedPanel<S> {
 }
 
 impl<S: PositionedSlot> PositionedPanel<S> {
+    /// 创建空局部定位容器，默认只让子节点参与命中。
     pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -107,6 +109,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         }
     }
 
+    /// 校验 Slot 和子节点支持能力后，接管控件及其父侧定位策略。
     pub fn add_child(&mut self, widget: WidgetRef, slot: S) -> Result<WidgetId, LayoutError> {
         slot.validate()?;
         Self::validate_support(widget.as_ref(), &slot)?;
@@ -119,6 +122,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         Ok(id)
     }
 
+    /// 包装 typed 控件后走同一 Slot 校验和添加路径。
     pub fn push<W: Widget + 'static>(
         &mut self,
         widget: W,
@@ -138,7 +142,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
             .map(|child| &child.slot)
     }
 
-    /// Rejects invalid edits before changing the previous successful value.
+    /// 非法修改在写入前被拒绝，保留上次成功值。
     pub fn set_slot(&mut self, id: WidgetId, slot: S) -> Result<bool, LayoutError> {
         slot.validate()?;
         let Some(child) = self
@@ -162,6 +166,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
             .map(|child| child.widget.as_mut())
     }
 
+    /// 同时移出控件及其 Slot，保留调用者可复用的节点身份并使布局失效。
     pub fn remove_child(&mut self, id: WidgetId) -> Option<(WidgetRef, S)> {
         let index = self
             .children
@@ -172,6 +177,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         Some((child.widget, child.slot))
     }
 
+    /// 移动已有子节点与 Slot 的顺序，保留控件本地状态。
     pub fn reorder_child(&mut self, id: WidgetId, index: usize) -> bool {
         let Some(previous) = self
             .children
@@ -186,6 +192,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         true
     }
 
+    /// 校验并替换四边留白；失败不修改现有布局。
     pub fn set_padding(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.padding = padding;
@@ -201,6 +208,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
     pub fn last_layout_error(&self) -> Option<&LayoutError> {
         self.last_error.as_ref()
     }
+    /// 设置局部容器自身/子节点的命中策略，不创建全局浮层。
     pub fn set_hit_test_behavior(&mut self, behavior: HitTestBehavior) {
         self.hit_behavior = behavior;
         self.dirty = true;
@@ -222,6 +230,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         Ok(())
     }
 
+    /// 在修改子节点前计算并验证完整定位计划；百分比和锚基于父内容框解析。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         let content = self.padding.inset_rect(rect)?;
         let mut positions = Vec::with_capacity(self.children.len());
@@ -241,9 +250,8 @@ impl<S: PositionedSlot> PositionedPanel<S> {
                 .widget
                 .measure_with(MeasureInput::loose(content.size()));
             let first = child.slot.resolve(content, initial)?;
-            // A determined width gets one bounded remeasure for wrapped content.
-            // Slot min may exceed the parent: the child's constraint is its own
-            // resolved width, while the parent continues to clip to its bounds.
+            // 宽度确定后，对换行内容做一次受限重测。
+            // Slot 最小尺寸可超过父区域：子约束采用自身解析宽度，父级仍按自身边界裁剪。
             let fixed = child.slot.fixed_axes();
             let input = MeasureInput {
                 constraints: LayoutConstraints::new(
@@ -701,7 +709,7 @@ mod tests {
             down_targets(&click(&mut scene, Vec2::new(300.0, 300.0))),
             vec![background]
         );
-        // Fresh gesture in a fresh scene avoids reusing capture from the background.
+        // 新场景中的新手势，避免复用背景捕获状态。
         scene.update(
             Vec2::new(800.0, 600.0),
             UiInput {

@@ -1,6 +1,6 @@
 use math::Vec2;
 
-/// 指针状态，用于描述鼠标（或手指）与控件的关系。
+/// 单次归一事件的指针位置和按下／释放标志，不拥有全局指针捕获。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PointerState {
     pub position: Vec2,

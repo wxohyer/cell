@@ -1,4 +1,4 @@
-//! Registered read-only resource document views. The Shell owns tabs and GPU submission.
+//! 已注册的只读资源文档视图；标签页和 GPU 提交归 Shell。
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
 use editor_ui_shared::EditorKind;

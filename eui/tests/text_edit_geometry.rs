@@ -25,7 +25,7 @@ fn layout_roundtrips_grapheme_boundaries_across_font_fallback_and_lines() {
             for boundary in &line.boundaries {
                 assert!(text.is_char_boundary(boundary.byte));
                 let caret = layout.geometry.caret(boundary.byte);
-                // A wrapping boundary has downstream affinity; both APIs agree.
+                // 换行边界采用下游亲和性；两个 API 的结果应一致。
                 assert_eq!(
                     layout
                         .geometry

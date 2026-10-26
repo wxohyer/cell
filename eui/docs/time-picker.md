@@ -1,4 +1,13 @@
-# TimePicker
+# TimePicker：时间选择
+
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `TimePicker`、`TimeValue`、`TimePickerEvent` |
+| 实现 | [控件源码](../src/widgets/time_picker.rs) |
+| 职责与边界 | 时间输入、候选与确认；显示格式和绑定规范值分别管理。 |
+
 
 `TimePicker` 是单个无日期时间字段。正式控件内部组合真实 `TextInput`，文本选择、光标、
 IME 和剪贴板由同一个输入框处理；列选择与输入缓冲属于控件的临时草稿。

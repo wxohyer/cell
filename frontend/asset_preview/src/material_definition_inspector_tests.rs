@@ -67,6 +67,7 @@ fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
     assert!(f.view.submitted.is_some());
 }
 
+/// 完整材质表单测试夹具，保留作者基线、授权纹理选项与真实控件。
 struct Fixture {
     ui: DeclarativeUi,
     view: MaterialDefinitionInspector,
@@ -1202,8 +1203,8 @@ fn anisotropy_mounted_clamp_typed_rejection_and_stale_readonly_preserve_author()
                 .as_any_mut()
                 .downcast_mut::<eui::InputNumber>()
                 .unwrap();
-            // The mounted control must retain f64 bounds: f32 PI is outside the
-            // author's legal range and would make a clamped input fail validation.
+            // 挂载控件必须保留 f64 范围；f32 PI 超出作者合法范围，
+            // 会让已夹取输入仍无法通过校验。
             assert_eq!(number.normalize_value(4.), std::f64::consts::PI);
             assert_eq!(number.normalize_value(-4.), -std::f64::consts::PI);
         })
@@ -1532,11 +1533,9 @@ fn viewport_paint_preserves_focused_draft_across_scroll_and_popup_overlay() {
             "paint policy cannot trigger layout"
         );
         if !enabled {
-            // Renderer also rejects fully clipped primitives/glyphs. Disabling
-            // the container shortcut must preserve the visible result rather
-            // than deliberately restore a large offscreen output as a baseline.
-            // VBox's row-render visit budget is covered by its instrumented
-            // viewport tests; this integration test protects form semantics.
+            // 渲染器同样拒绝完全裁剪的图元/字形。禁用容器捷径后应保持可见结果，
+            // 不能故意恢复大量屏外输出作为基线。VBox 行绘制访问预算由其插桩视口测试覆盖；
+            // 本集成测试保护表单语义。
             assert_eq!(visible.mesh.glyphs.len(), frame.mesh.glyphs.len());
             for (culled, full) in visible.mesh.glyphs.iter().zip(&frame.mesh.glyphs) {
                 assert_eq!(
@@ -1586,8 +1585,8 @@ fn viewport_paint_preserves_focused_draft_across_scroll_and_popup_overlay() {
         assert_eq!(f.view.definition_preview_candidate(), Some(draft.clone()));
         assert_eq!(f.author, author, "scroll never confirms the Draft");
     }
-    // An open Select remains a separately collected portal when its flow row
-    // is outside the viewport; culling cannot remove its overlay owner.
+    // Select 的流式行移出视口后，打开的浮层仍由独立 portal 收集；
+    // 裁剪不能移除其 overlay owner。
     let select = f.view.control_id("ma-author-alpha").unwrap();
     f.ui.runtime_mut()
         .scene_mut()

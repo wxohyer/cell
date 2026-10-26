@@ -1,5 +1,5 @@
-//! Resource Browser action routing. The host remains the only ProjectSession owner.
-//! No Widget tree, author copy, transaction log or storage backend is created here.
+//! 资源浏览器的动作路由；ProjectSession 始终由 Host 唯一持有。
+//! 本包不另建控件树、作者副本、事务日志或存储后端。
 use cell_project::{ProjectCommand, ProjectEntryRef, ProjectEntrySnapshot, ProjectImportFile};
 use db::AssetKind;
 use eui_components::{ProjectBrowserEntryRef, ProjectExplorerAction};
@@ -12,6 +12,7 @@ pub enum BrowserCompletion {
     FinishRename,
 }
 
+/// 浏览器与 Host 的窄协作端口；资源解析、授权及命令执行由宿主接入统一会话。
 pub trait BrowserProjectPort {
     type Outcome;
     fn resolve_destination(
@@ -54,8 +55,8 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
     }
 }
 
-/// Visible/near-visible Browser interest only. The resource owner decides which
-/// supported kinds and priority fit its bounded thumbnail queue.
+/// 仅收集浏览器可见或邻近可见的资源兴趣。
+/// 支持的种类与优先级由资源所有者按有界缩略图队列决定。
 pub fn visible_asset_interest(browser: &eui_components::ProjectBrowser) -> Vec<db::AssetId> {
     browser
         .visible_asset_entries()
@@ -65,8 +66,8 @@ pub fn visible_asset_interest(browser: &eui_components::ProjectBrowser) -> Vec<d
         .collect()
 }
 
-/// Pure domain intent routing. Every persistent operation is handed back as a ProjectCommand
-/// to the Shell's one session path; the Browser never writes storage itself.
+/// 纯领域意图路由。所有持久修改均转换为 ProjectCommand 交回外壳的统一会话路径，
+/// 浏览器本身不直接写存储。
 pub fn dispatch<P: BrowserProjectPort>(
     port: &mut P,
     source_id: &str,
@@ -212,7 +213,7 @@ pub fn dispatch<P: BrowserProjectPort>(
     }
 }
 
-/// One authorized Browser query shape; the Shell supplies the session.
+/// 浏览器授权查询的投影范围，会话由外壳提供。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum BrowserProjection {
     #[default]
@@ -242,6 +243,7 @@ impl BrowserProjection {
 }
 
 pub const BROWSER_STATE_SCHEMA_VERSION: u32 = 1;
+/// 带格式身份和版本的浏览器视图状态封装，仅保存导航与展示偏好，不包含作者正文。
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredProjectBrowserViewState {
     schema_id: String,
@@ -323,6 +325,7 @@ mod tests {
         assert_eq!(BrowserProjection::from_state(&state, project), None);
     }
 
+    /// 测试用宿主替身，记录分派命令和打开结果，不创建真实 ProjectSession。
     struct Host {
         project: ProjectId,
         commands: Vec<(ProjectCommand, BrowserCompletion)>,

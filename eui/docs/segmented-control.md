@@ -1,5 +1,14 @@
 # SegmentedControl：稳定身份的即时单选
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `SegmentedControl`、`SegmentItem`、`SegmentId` |
+| 实现 | [控件源码](../src/widgets/segmented.rs) |
+| 职责与边界 | 稳定身份的单项选择，支持受控与空选择；领域值由外层适配。 |
+
+
 `SegmentedControl` 用于少量互斥选项的即时切换。当前业务动作仍是
 `SelectionChanged`，载荷仍为 `Selection { index, key: StableId(SegmentId UUID) }`。
 默认 Selected 绑定捕获 Number 下标，输入保留既有 Number／可解析数字 Text 兼容。
@@ -32,11 +41,18 @@
 `SegmentId` 是项的稳定运行身份，label 和当前位置都不充当身份。
 `selected()` 返回 ID，`selected_index()` 返回当前位置。`set_selected` / `set_selected_index`
 是静默 Host 更新，允许保留指向 disabled 项的当前值；用户入口始终拒绝禁用项。
+Rust API `set_selection(Option<SegmentId>)` 支持显式无选择，`None` 可用于混合值展示；
+无效 ID 不改变投影。`set_controlled(true)` 使用户操作只输出意图，宿主接受并调用
+`set_selection` 后才改变选中值，拒绝不需要补偿写入；默认仍即时更新自身选择。
+受控模式的集合更新保留幸存 ID，选中项被删除后变为 None，追加／重排不替混合值选择第一项。
+`SegmentItem::with_selection_value` 可在 Rust 组合适配中指定动作载荷，例如对齐字段的 Text；
+省略时保持 `Selection { index, key: StableId }`，声明式与绑定协议不变。
+`set_segment_icon` 在同尺寸图标间替换时只 Paint；出现或移除图标仍重测布局。
 同值投影保留有效按压，不同值更新取消待确认输入。
 
 `from_items`、`set_segments`、`push_segment`、`remove_segment` 与旧 `segments_mut` 保留
 或补充集合操作。替换／重排后优先按原 ID 保持选择；选中项被删除时沿旧邻近下标策略
-选择幸存项，空列表为 None。这些都是 Host 配置，计数不能伪装成用户 Change。
+选择幸存项（受控模式保留 None），空列表为 None。这些都是 Host 配置，计数不能伪装成用户 Change。
 若宿主使用数字下标模型，数据变更后由宿主明确协调模型下标。
 
 每个有效项应具有独立 ID。Rust 便捷集合入口以及旧可变切片的下一次布局会为后续重复 ID

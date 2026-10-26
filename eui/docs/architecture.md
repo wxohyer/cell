@@ -5,6 +5,9 @@
 EUI 维护保留式 Widget Tree、布局状态、交互状态和绘制描述。应用负责平台生命周期，
 render 负责 GPU 资源与提交。
 
+公开控件、布局、标签别名与内部模型的完整清单见[中文控件总表](component-catalog.md)，
+专题导航见[文档索引](README.md)。源码模块数、Widget 数与 XML 标签数使用不同口径。
+
 ## 帧流程
 
 ```text
@@ -144,14 +147,20 @@ fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontL
 
 ## 与其他模块协作
 
-- `math`：提供几何、颜色、描边、Path 和 UI mesh 类型。
+- `math`：提供几何、颜色与 Path 等数学基础。
+- `cell_graphics`：提供平台无关的 UI mesh 数据。
 - `input`：产出平台无关的 `UiInputFrame`；`eui` 直接依赖并以单帧入口消费它，`input`
   不反向依赖 `eui`。
 - `render`：消费 EUI 产生的网格与绘制状态。
 - `eui_winit`：为桌面 EUI 应用复用事件循环、InputFrame、帧调度、IME 和 GPU 提交。
+- `eui_components`：组合基础 Widget，提供工作区、项目浏览器、绘图和 Console 等展示单元；
+  组合控件也可实现 Widget，但不属于本 crate 的控件目录。
+- `eui_control`：提供 Control 适配；命令注册与宿主调度不进入基础 Widget。
 - `app/*`：拥有业务状态同步；特殊平台生命周期可继续由应用组合根负责。
 
-EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供服务。
+EUI 的通用 Inspector 不拥有领域对象或项目历史。作品宿主将连续编辑保留在临时 Draft，
+确认后执行正式 Project Command；UiAction 和 ViewModel 同步不构成作品提交。
+完整边界见[输入、命令与作品权威合同](../../docs/architecture/editor-interaction-command-contract.md)。
 
 文本命中、光标、选择和输入法位置的共享几何见 [文本编辑与排版几何](text-editing.md)。
 
@@ -172,3 +181,27 @@ Factory 合成节点也可能进入回调，调用者需要按作者源 key 集�
 `slot_style_source` 和 `style_source` 的 Slot 查询接受源 ID；主题 Slot patch 始终应用实际
 挂入父容器的边。包装器须实现正确的布局、遍历、可见性和 invalidation，不得用运行派生
 属性写回作者正文。隐藏包装器保留内层身份；再次显示后恢复正常语义、焦点与几何。
+
+## 声明式应用与作者验证
+
+`DeclarativeUi` 组合 UiRuntime、构建索引与 ViewModel，统一执行 XML/CSS 构建和绑定同步。
+新应用优先使用 `new_with_theme` 或 `with_shared_resources_and_theme`，使 CSS `token(...)`、
+组件默认值和根 Canvas 从首帧起共享 Theme。profiled 构造函数分别观察 xml_parse、css_parse、
+widget_build、root_setup、resource_setup 和 scene_bindings 阶段。
+
+`UiDocument::validate_authoring` 复用正常构建器的结构、source-key、节点／深度预算、工厂、
+样式与绑定检查，只返回验证结果，不向 Runtime 交付临时 Widget 树。私有 font measurement
+context 使用无字体 database 的逻辑测量服务，不初始化平台字体、解析轮廓或进行真实 glyph
+测量；派生几何被丢弃。作用域在嵌套和 panic 时恢复，没有公开的 global bypass 开关。
+正常 build、Scene 和 Runtime 仍使用正式字体资源与测量，详见[字体系统](fonts.md)。
+
+静态属性、标准绑定、Action 与布局 Slot 分开声明，不存在“有 Rust setter 就自动可 bind”的规则。
+数据条目和内容包装器由父工厂解析，不能作为独立 Widget 工厂使用，见[总表](component-catalog.md)。
+
+## 外部图像与宿主资源
+
+`ExternalImage::new(ExternalImageId)` 将宿主 GPU 图像画入父布局安排的矩形，支持 tint、
+期望尺寸和无障碍描述。Renderer 的外部图像及旋转绘制保留当前裁剪与绘制顺序。
+EUI 不持有纹理或 GPU 对象；ID 是临时引用，不写入声明式作品文档，因此没有内置 XML 工厂。
+该控件不捕获点击，相机交互、图像生产、资源退役与持续刷新由 Host 或外层组合控件负责。
+生产与生命周期见[eui_winit GPU 回调](../../eui_winit/README.md#gpu-图像生产回调)。

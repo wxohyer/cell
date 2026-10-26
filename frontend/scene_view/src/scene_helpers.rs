@@ -1,4 +1,4 @@
-//! Disposable projected light/camera/audio helpers. Their identity always resolves to an author entity.
+//! 可丢弃的灯光、相机与声音辅助图形；其身份始终对应真实作者实体。
 use cell_3d::{
     audio::AudioSpatialMode,
     document::{SceneComponentKind, SceneDocument, SceneEntityId},
@@ -25,6 +25,7 @@ enum Kind {
     Audio,
 }
 #[derive(Clone, Copy)]
+/// 一个真实作者实体的屏幕辅助图标中心及深度，用于有限范围命中。
 struct Helper {
     entity: SceneEntityId,
     center: Vec2,
@@ -32,11 +33,13 @@ struct Helper {
 }
 
 #[derive(Clone, Copy)]
+/// 辅助图形当前使用的冻结相机与逻辑视口尺寸。
 struct HelperView {
     camera: StaticCamera,
     size: Vec2,
 }
 
+/// 一次投影的灯光/相机/声音覆盖网格与命中项，不新增作者几何或运行对象。
 pub struct ProjectedHelpers {
     pub mesh: GizmoMesh,
     entries: Vec<Helper>,
@@ -128,8 +131,8 @@ impl ProjectedHelpers {
                 camera_frustum(&mut result.mesh, camera, size, authored);
             }
         }
-        // Audio has no render primitive. Reuse the projection's full world pose and activity,
-        // but expose only real author entity identities, never expanded Prefab-local targets.
+        // 声音没有渲染图元；复用投影的完整世界姿态与活动状态，
+        // 仅暴露真实作者实体，不暴露展开的 Prefab 局部目标。
         for projected in &projection.entities {
             if result.entries.len() >= MAX_HELPERS {
                 break;
@@ -154,8 +157,8 @@ impl ProjectedHelpers {
         result
     }
 
-    /// Selected-source world distance guides. These are read-only overlay geometry,
-    /// independent of entity scale and orientation, allocating no author IDs or hit targets.
+    /// 选中音源的世界距离辅助线，只是只读覆盖几何；
+    /// 不受实体缩放和方向影响，不分配作者 ID 或命中目标。
     pub fn add_selected_audio_ranges(
         &mut self,
         document: &SceneDocument,
@@ -208,8 +211,8 @@ impl ProjectedHelpers {
         }
     }
 
-    /// View-only Orbit guide for the selected Camera. It adds neither geometry nor hit targets
-    /// to the authored scene and shares the same scaled-parent-independent optical pose.
+    /// 选中 Camera 的 Orbit 视图辅助线；不向作品添加几何或命中目标，
+    /// 光学姿态沿用不受父级缩放影响的共用路径。
     pub fn add_selected_orbit_pivot(
         &mut self,
         document: &SceneDocument,
@@ -478,7 +481,7 @@ fn point_range(
     sphere_range(mesh, camera, size, center, radius, [0.36, 0.27, 0.10, 0.45]);
 }
 
-/// Three world-aligned great circles, each with a fixed 24-segment output budget.
+/// 三个世界轴对齐的大圆，每个圆固定最多输出 24 段。
 fn sphere_range(
     mesh: &mut GizmoMesh,
     camera: StaticCamera,

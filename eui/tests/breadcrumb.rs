@@ -57,7 +57,7 @@ fn pointer_routes_through_a_parent_and_reports_stable_key_once() {
     let point = bounds(&runtime, id, 1).min + Vec2::new(5.0, 5.0);
     assert_activation(click(&mut runtime, point), id, 1, "folder");
     assert!(runtime.update(SIZE).actions.is_empty());
-    // A separator is not a navigation target.
+    // 分隔符不是导航目标。
     let gap = bounds(&runtime, id, 0).max + Vec2::new(4.0, -5.0);
     assert!(click(&mut runtime, gap).actions.is_empty());
 }

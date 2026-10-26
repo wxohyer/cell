@@ -482,7 +482,7 @@ fn bubble_stop_prevents_ancestors_from_receiving_event() {
             )
         })
         .collect::<Vec<_>>();
-    // Expect capture at root, target at leaf, bubble at interceptor only
+    // 预期根执行捕获、叶执行目标，冒泡仅到拦截器。
     assert_eq!(down_events.len(), 4);
     assert_eq!(down_events[0].phase, UiEventPhase::Capture);
     assert_eq!(down_events[0].widget, root_id);
@@ -2458,7 +2458,7 @@ fn activation_focus_policy_preserves_assistive_activation_but_not_explicit_focus
             .count(),
         1
     );
-    // A regular Enter delivered to the current text editor is not assistive activation.
+    // 向当前文本编辑器发送普通 Enter，不等同于辅助技术激活。
     runtime.focus_widget(editor);
     runtime.update(size);
     collector.key_input(input::UiInputKey::Enter, true, false);

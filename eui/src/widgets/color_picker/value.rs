@@ -1,25 +1,29 @@
 use math::Color32;
 
-/// A bounded stop in a CSS linear gradient. Positions use the closed 0..1 range.
+/// CSS 线性渐变的有界色标，位置限定在 0..1 闭区间。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorStop {
     pub position: f32,
     pub color: Color32,
 }
 impl ColorStop {
+    /// 保存给定色标位置与颜色；本构造不校验，值接纳入口负责检查有限值与 0..1 范围。
     pub fn new(position: f32, color: Color32) -> Self {
         Self { position, color }
     }
 }
+/// 表示纯色或带角度和有界色标的线性渐变值。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ColorPickerValue {
     Single(Color32),
     Gradient { angle: f32, stops: Vec<ColorStop> },
 }
 impl ColorPickerValue {
+    /// 解析受支持的纯色或线性渐变；空串与 none 表示清空，非法输入返回错误。
     pub fn parse_css(text: &str) -> Result<Option<Self>, String> {
         parse_css(text)
     }
+    /// 以可回读的 CSS 表示输出纯色或线性渐变。
     pub fn to_css(&self) -> String {
         match self {
             Self::Single(c) => hex(*c),
@@ -34,6 +38,7 @@ impl ColorPickerValue {
             ),
         }
     }
+    /// 检查渐变角度、色标数量及位置的有界有效性。
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Single(_) => true,
@@ -52,8 +57,8 @@ pub(super) fn number(v: f32) -> String {
     v.to_string()
 }
 fn percent_string(position: f32) -> String {
-    // Widen the shortest decimal representation, rather than the binary f32,
-    // so a stop at 0.26 is written as 26%, without losing round-trip precision.
+    // 从最短十进制表示扩展精度，而非直接扩展二进制 f32，
+    // 使 0.26 色标写成 26%，同时保留可回读精度。
     let decimal = position
         .to_string()
         .parse::<f64>()

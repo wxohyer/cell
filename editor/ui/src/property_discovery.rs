@@ -7,6 +7,20 @@ use serde_json::{Value, json};
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
+        "type" if tag == "ProgressBar" => Some(vec!["line", "circle", "dashboard"]),
+        "status" if tag == "ProgressBar" => {
+            Some(vec!["auto", "normal", "active", "exception", "success"])
+        }
+        "size" if tag == "ProgressBar" => Some(vec!["default", "medium", "small"]),
+        "stroke-linecap" if tag == "ProgressBar" => Some(vec!["round", "butt", "square"]),
+        "info-placement" if tag == "ProgressBar" => Some(vec!["inner", "outer"]),
+        "info-align" if tag == "ProgressBar" => Some(vec!["start", "center", "end"]),
+        "gap-placement" if tag == "ProgressBar" => {
+            Some(vec!["top", "bottom", "start", "end", "left", "right"])
+        }
+        "gap-position" if tag == "ProgressBar" => {
+            Some(vec!["top", "bottom", "start", "end", "left", "right"])
+        }
         "size" if tag == "Switch" => Some(vec!["medium", "default", "small"]),
         "size" if matches!(tag, "TextInput" | "TimePicker") => {
             Some(vec!["small", "medium", "middle", "large"])
@@ -198,7 +212,105 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     } else {
         v["literal_type"] = json!("Text");
     }
+    if tag == "ProgressBar" {
+        progress_contract(key, &mut v);
+    }
     v
+}
+
+/// Progress 的属性提示复用正式解析语法和预算，不引入新的作者值类型或执行入口。
+fn progress_contract(key: &str, value: &mut Value) {
+    if value["literal_type"] == "Enum" {
+        value["token_allowed"] = json!(false);
+    }
+    match key {
+        "show-info" | "show-value" | "animate" => {
+            value["literal_type"] = json!("Boolean");
+            value["allowed"] = json!(["true", "false"]);
+            value["token_allowed"] = json!(false);
+            if key != "animate" {
+                value["syntax"] = json!("show-info and legacy show-value are mutually exclusive");
+            }
+        }
+        "info-text" => {
+            value["literal_type"] = json!("Text");
+            value["max_utf8_bytes"] = json!(eui::PROGRESS_MAX_TEXT_BYTES);
+            value["token_allowed"] = json!(false);
+            value["syntax"] =
+                json!("literal UTF-8 text; whitespace and token(...) text are preserved");
+        }
+        "success-percent" => {
+            value["literal_type"] = json!("FiniteNumberOrNone");
+            value["minimum"] = json!(0);
+            value["maximum"] = json!(100);
+        }
+        "stroke-width" => {
+            value["literal_type"] = json!("FiniteLengthOrNone");
+            value["minimum_exclusive"] = json!(0);
+            value["maximum"] = json!(4096);
+            value["unit"] = json!("line: logical_pixels; circle/dashboard: diameter_percent");
+            value["syntax"] = json!(
+                "line accepts a finite logical-pixel number, optionally px; circle/dashboard requires a unitless diameter-percentage number such as 6, without px or %; none uses line size preset or max(diameter*0.06, 3px)"
+            );
+        }
+        "step-gap" => {
+            value["literal_type"] = json!("NonnegativeLength");
+            value["minimum"] = json!(0);
+            value["maximum"] = json!(4096);
+            value["unit"] = json!("line: logical_pixels; circle/dashboard: 100x100_viewbox_units");
+            value["syntax"] = json!(
+                "finite gap; requires steps; default gap is 2; circle/dashboard scales by actual diameter/100 and deducts the gap from each segment tail"
+            );
+        }
+        "steps" => {
+            value["literal_type"] = json!("IntegerOrNone");
+            value["minimum"] = json!(1);
+            value["maximum"] = json!(eui::PROGRESS_MAX_STEPS);
+            value["token_allowed"] = json!(false);
+        }
+        "gap-degree" => {
+            value["literal_type"] = json!("FiniteNumber");
+            value["minimum"] = json!(0);
+            value["maximum"] = json!(295);
+            value["unit"] = json!("degrees");
+        }
+        "stroke-colors" => {
+            value["literal_type"] = json!("ColorList");
+            value["maximum_items"] = json!(eui::PROGRESS_MAX_COLORS);
+            value["token_allowed"] = json!(false);
+            value["syntax"] = json!(
+                "1..256 comma-separated #RRGGBB/#RRGGBBAA colors; mutually exclusive with stroke-color and stroke-gradient"
+            );
+        }
+        "stroke-gradient" => {
+            value["literal_type"] = json!("Gradient");
+            value["maximum_items"] = json!(eui::PROGRESS_MAX_GRADIENT_STOPS);
+            value["token_allowed"] = json!(false);
+            value["syntax"] = json!(
+                "angle|offset:#color,...; finite angle, 1..16 nondecreasing offsets in 0..1; explicit hexadecimal colors; mutually exclusive with stroke-color and stroke-colors"
+            );
+        }
+        "stroke-color" => {
+            value["syntax"] = json!(
+                "#RRGGBB/#RRGGBBAA or color token; theme inherits; mutually exclusive with stroke-colors and stroke-gradient"
+            );
+        }
+        "success-color" => {
+            value["syntax"] =
+                json!("#RRGGBB/#RRGGBBAA or color token; none restores theme success color");
+        }
+        "value" | "min" | "max" => {
+            value["literal_type"] = json!("FiniteNumber");
+            value["range"] =
+                json!("finite f32; min <= max; value is clamped to the configured range");
+        }
+        "gap-placement" | "gap-position" => {
+            value["syntax"] = json!(
+                "top/bottom/start/end; left/right aliases map to start/end; gap-placement and gap-position are mutually exclusive"
+            );
+        }
+        _ => {}
+    }
 }
 pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value {
     if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {

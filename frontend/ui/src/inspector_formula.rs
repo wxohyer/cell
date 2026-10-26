@@ -1,5 +1,5 @@
-//! Formula editing is a local candidate plus preview. Only explicit confirmation
-//! enters the Inspector's existing revision-bound text property command.
+//! 公式编辑由本地候选值和预览组成；只有明确确认后，
+//! 才进入属性面板现有的版本绑定文本属性命令。
 use super::*;
 use eui::formula::{FormulaLimits, validate_formula_source};
 
@@ -7,12 +7,13 @@ use eui::formula::{FormulaLimits, validate_formula_source};
 #[path = "inspector_formula_tests.rs"]
 mod tests;
 
+/// 公式模态编辑的本地基线、候选及诊断；仅明确确认后转交原属性提交路径。
 pub(super) struct FormulaDraft {
     key: FieldRowKey<Target>,
     root: UiNodeId,
     lease: UiInspectorLease,
     baseline: String,
-    // Oversized editor buffers are never copied into the retained candidate.
+    // 超过预算的编辑缓冲不会复制到保留的候选值中。
     candidate: Option<String>,
     modified: bool,
     source_error: Option<String>,
@@ -74,7 +75,7 @@ impl UiInspectorRows {
                 ""
             });
         if let Some(id) = self.formula_id(&draft.key, "ui-formula-error") {
-            // Diagnostic messages are bounded; never reproduce the whole source.
+            // 诊断信息受长度预算约束，不回显完整源码。
             let message: String = message.chars().take(240).collect();
             let differs = ui.runtime().scene().with_widget(id, |widget| {
                 widget
@@ -193,7 +194,7 @@ impl UiInspectorRows {
         }
         self.submitted
             .retain(|_, submission| submission.pending.is_some() || submission.rejected.is_some());
-        // Never erase or compensate a dispatched request, including after cancel.
+        // 已发送的请求不能删除或补偿；取消本地编辑后也遵守此规则。
         self.presentation = None;
         true
     }
@@ -350,7 +351,7 @@ impl UiInspectorRows {
             return FormulaAction::Handled;
         }
         let Some(mut draft) = self.formula_draft.take() else {
-            // Retired modal input/blur actions can never become author submissions.
+            // 已退役模态窗口的输入或失焦动作不能再转为作者提交。
             return FormulaAction::Handled;
         };
         if draft.key != *key {

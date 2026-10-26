@@ -106,7 +106,7 @@ fn pixels(
     (target, bytes)
 }
 pub(super) fn hdr(base: &Arc<RecipePreviewData>) -> Arc<RecipePreviewData> {
-    // Exact canonical half proof; RGB values greater than one remain radiance.
+    // 精确规范 half proof；大于 1 的 RGB 保留为辐射值。
     let bytes: Arc<[u8]> = vec![
         0, 0x40, 0, 0x34, 0, 0x34, 0, 0x3c, 0, 0x34, 0, 0x40, 0, 0x34, 0, 0x3c,
     ]

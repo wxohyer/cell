@@ -21,7 +21,7 @@ fn setup(value: f64) -> (UiRuntime, WidgetId, WidgetId) {
     runtime.pointer_released();
     runtime.update(SIZE);
     assert_eq!(runtime.scene().focused_widget(), Some(id));
-    // Keyboard cases below begin at the end; a pointer click now places a real caret.
+    // 下方键盘用例从文本末尾开始；指针点击会定位真实光标。
     let mut collector = UiInputCollector::default();
     collector.key_input(UiInputKey::End, true, false);
     runtime.update_with_input(SIZE, &collector.next_frame_with_delta(None, 0.0));
@@ -117,7 +117,7 @@ fn backspace_and_delete_remove_selection_before_new_input() {
 #[test]
 fn confirmed_paste_replaces_selection_and_late_paste_cannot_replace_newer_edit() {
     let (mut runtime, id, _) = setup(-1.7);
-    // Both commands in one frame use the existing ordered clipboard transaction path.
+    // 同帧的两个命令均沿既有有序剪贴板事务路径执行。
     let mut collector = UiInputCollector::default();
     collector.command(UiInputCommand::SelectAll);
     collector.command(UiInputCommand::Paste);
@@ -186,11 +186,11 @@ fn authoritative_update_discards_focused_draft_and_blur_cannot_overwrite_it() {
     runtime.select_all();
     runtime.insert_text("-3");
     runtime.update(SIZE);
-    // A repeated view refresh must preserve the uncommitted draft.
+    // 重复视图刷新必须保留未确认草稿。
     mutate(&mut runtime, id, |w| w.set_value(-1.7));
     runtime.submit_text();
     assert_eq!(changed(&runtime.update(SIZE), id), vec![-3.0]);
-    // Equivalent to a completed ProjectSession Undo while this field is still focused.
+    // 等价于字段仍聚焦时，ProjectSession 已完成一次 Undo。
     mutate(&mut runtime, id, |w| w.set_value(-1.7));
     runtime.focus_widget(other);
     let frame = runtime.update(SIZE);
@@ -296,8 +296,8 @@ fn disabling_or_making_readonly_discards_draft_and_pending_selection() {
 #[test]
 fn shift_navigation_selects_a_range_and_plain_arrows_collapse_it() {
     let mut number = InputNumber::new();
-    // This case tests two-digit selection; pin the display precision explicitly
-    // because the widget's ordinary default rounds fractions to one decimal.
+    // 此用例测试两位数字的选择；显式固定显示精度，
+    // 避免默认格式的舍入影响选择位置。
     number.set_format("0.00");
     number.set_value(-12.75);
     number.update_interaction(EventState {
@@ -411,8 +411,8 @@ fn shift_round_trip_then_plain_deletion_or_insertion_has_no_stale_selection() {
             runtime.move_right();
             runtime.update(SIZE);
         }
-        // Use the scene's shared semantic key router with Shift modifiers, rather than
-        // calling the widget's editing helper or directly constructing an extended selection.
+        // 使用场景共享的语义按键路由并携带 Shift 修饰状态，
+        // 不直接调用控件编辑辅助函数或构造扩展选择。
         for move_left in [true, false] {
             runtime.scene_mut().update(
                 SIZE,
@@ -449,7 +449,7 @@ fn shift_round_trip_then_plain_deletion_or_insertion_has_no_stale_selection() {
         }
         runtime.update(SIZE);
         assert_eq!(selected(&runtime, id), None);
-        // Copy on a collapsed cursor must neither slice beyond the buffer nor copy a phantom range.
+        // 光标无选择范围时，复制不能越界切片，也不能复制不存在的范围。
         assert!(
             command(&mut runtime, UiInputCommand::Copy)
                 .clipboard_requests
@@ -483,8 +483,8 @@ fn ordered_drag_callbacks_do_not_cancel_the_next_frame_of_the_gesture() {
     let frame = runtime.update(SIZE);
     assert_eq!(changed(&frame, id), vec![13.0, 14.0]);
     assert_eq!(inspect(&runtime, id, InputNumber::value), 14.0);
-    // Hosts process the ordered actions after the runtime has already consumed all movement.
-    // Reapplying the earlier callback temporarily differs from the widget's final frame value.
+    // 宿主处理有序动作时，运行时已消费所有移动输入；
+    // 回放较早回调中的值时，它会暂时不同于控件本帧最终值。
     for value in changed(&frame, id) {
         mutate(&mut runtime, id, |w| w.set_value(value));
     }

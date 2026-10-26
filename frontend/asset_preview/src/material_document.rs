@@ -1,4 +1,4 @@
-//! A disposable material document view. Resource reads belong to the project controller.
+//! 可丢弃材质文档视图；资源读取归项目控制器。
 use crate::material_overlay::{
     MaterialPreviewLease, MaterialPreviewOverlay, MaterialPreviewSourceKind,
     MaterialPreviewSourceStatus,
@@ -18,6 +18,7 @@ use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
 use math::{Rect, Vec2};
 use std::sync::Arc;
 
+/// 材质文档的展示台、工具和来源反馈，显式区分作者、草稿与不可用状态。
 pub struct MaterialDocument {
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
@@ -146,7 +147,7 @@ impl MaterialDocument {
         let models = controller.material_preview_models();
         if models != self.models {
             self.models = models;
-            // A removed custom model stays an explicit missing selection; never substitute geometry.
+            // 自定义模型移除后保留明确缺失选项，不擅自替换几何。
             let selected = self.shape_key();
             let mut options = shape_options(&self.models);
             if let Some(id) = self
@@ -217,8 +218,8 @@ impl MaterialDocument {
         self.refresh_source_message(ui);
     }
 
-    /// Refresh the visible source/parameter label from already accepted read projections.
-    /// Scalar updates do not query a Project port or reparse author bytes.
+    /// 从已接受读取投影刷新来源/参数标签。
+    /// 标量更新不查询 Project 端口，也不重新解析作者字节。
     pub fn refresh_source_message(&mut self, ui: &mut DeclarativeUi) {
         let source_status = self.preview_source_status();
         let message = if let Some(error) = &source_status.reason {
@@ -308,11 +309,11 @@ impl MaterialDocument {
         self.set_message(ui, message);
     }
 
-    /// Host-supplied presentation status; it cannot replace preview author data.
+    /// Host 提供的展示状态，不能替代预览作者数据。
     pub fn set_author_feedback(&mut self, message: Option<String>) {
         self.author_feedback = message.unwrap_or_default();
     }
-    /// An explicit Host choice: None is Saved, Err is unavailable (never Saved fallback).
+    /// Host 的显式选择：None 表示 Saved，Err 表示不可用，绝不回落到 Saved。
     pub fn set_material_overlay(
         &mut self,
         lease: MaterialPreviewLease,
@@ -461,8 +462,8 @@ impl MaterialDocument {
                 .map(|data| MaterialPreviewInput::saved(data))),
         }
     }
-    /// Explicit Host source choice. Err retires derived resources and never falls back
-    /// to Saved. This receives an already reauthorized proof; it performs no Project IO.
+    /// Host 显式选择来源；Err 退役派生资源，不能回落到 Saved。
+    /// 此处接收已重新授权的 proof，不执行 Project I/O。
     pub fn set_material_source(
         &mut self,
         lease: MaterialPreviewLease,
@@ -571,8 +572,8 @@ impl MaterialDocument {
             self.preview.set_shape(shape);
             self.preview.fit_requested = true;
             self.render_error = None;
-            // Built-in shape changes retain the same material/model authority.
-            // Only a different saved model requires another source closure.
+            // 内置形状变化保留原材质/模型资格；
+            // 只有换成另一已保存模型才需要新的来源闭包。
             if model_changed {
                 self.data = None;
                 if let Some((lease, _)) = &self.source_update {
@@ -658,7 +659,7 @@ impl MaterialDocument {
                 session_generation: 0,
                 view_generation: 0,
             });
-        // A preview failure belongs to this tab, not the Scene editor's write gate.
+        // 预览失败只属于当前标签页，不影响 Scene 编辑器写入门禁。
         let resources_pending = self.preview.resources_pending();
         if let Err(error) = self
             .preview
@@ -669,8 +670,8 @@ impl MaterialDocument {
             self.feedback_pending = true;
         }
         if resources_pending != self.preview.resources_pending() {
-            // GPU preparation completes after the author/read projection has
-            // settled. Publish that transition even when there is no new input.
+            // GPU 准备可能在作者/读取投影稳定后才完成；
+            // 即使没有新输入也须发布这次状态变化。
             self.feedback_pending = true;
         }
     }

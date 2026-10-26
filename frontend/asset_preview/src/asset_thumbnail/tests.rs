@@ -158,7 +158,7 @@ fn wait(host: &mut AssetThumbnailHost) -> ThumbnailResult {
             std::time::Instant::now() < deadline,
             "thumbnail host frames timed out"
         );
-        // Simulate the Host's two-slot admission, not a thumbnail-owned pump or submission.
+        // 模拟 Host 双槽准入，不模拟缩略图自行推进上传或提交。
         if resources.budget().stats().submitted_frames + 2
             <= resources.budget().limits().max_inflight_frames
         {
@@ -237,7 +237,7 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     let resources = test_device_resources();
     host.set_device_resources(resources.clone());
     assert!(host.allows_background_work());
-    // Outstanding UI work does not starve thumbnails when another tracked slot is available.
+    // 另一已跟踪槽位可用时，未完成 UI 工作不能饿死缩略图任务。
     let submitted = resources.new_frame().unwrap().submit().unwrap();
     assert!(host.allows_background_work());
     submitted.complete();
@@ -286,8 +286,8 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     ));
     assert!(Arc::ptr_eq(&target, &host.state.as_ref().unwrap().target));
 
-    // The same real geometry resource rendered with two different Model node transforms produces
-    // different silhouettes, proving the host uses the frozen Model and its transforms/bounds.
+    // 同一真实几何使用两个不同模型节点变换会产生不同轮廓，
+    // 用于证明 Host 使用冻结 Model 及其变换/包围盒。
     let sphere = sphere::PreviewSphere::new();
     let mut model = sphere.model.document;
     model.material_slots.push(MaterialSlot {
@@ -401,8 +401,8 @@ fn map_callback_drop_marks_only_an_unsubmitted_request_as_abandoned() {
     assert_ne!(mapped.1, abandoned.1);
 }
 
-// A real authorized loader creates opaque VerifiedPrimitive values before the Host frame.
-// Hand-constructed Model snapshots without prepared CPU data must not trigger GPU-thread decode.
+// 真实授权加载器在 Host 帧前创建不透明 VerifiedPrimitive。
+// 手工构造且缺少 CPU 准备数据的模型快照不能触发 GPU 线程解码。
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceSnapshot> {
     use cell_project::{
@@ -414,6 +414,7 @@ fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceS
         AssetPath, AssetRecord, AssetRevision, BlobId, BlobReference, ProjectManifest,
         ResourceCatalog,
     };
+    /// 缩略图测试使用的项目清单、目录和精确字节查询源。
     struct Source {
         manifest: ProjectManifest,
         catalog: ResourceCatalog,
@@ -673,7 +674,7 @@ fn gpu_thumbnail_queue_defers_cancels_and_drains_old_device_readback() {
         encode_without_submit(&mut host, &resources, FrameResourceLimits::default());
     assert_eq!(stats.upload_pump_calls, 0);
     assert!(host.frame_demand().gpu_readback_pending);
-    drop(command); // Host rejected this frame before submit; mapping must not start early.
+    drop(command); // Host 在提交前拒绝该帧，映射不能提前启动。
     drop(pins);
     assert!(host.poll().is_none());
     assert!(!host.frame_demand().gpu_readback_pending);
@@ -740,7 +741,7 @@ fn suspended_surface_withdraws_waiting_thumbnail_and_background_turn_continues()
     let permit = active.try_acquire().unwrap();
     assert!(host.admission.as_ref().unwrap().try_acquire().is_none());
     assert!(background.try_acquire().is_none());
-    // Host invokes this through gpu_surface_unavailable, without acquiring any surface.
+    // Host 经 gpu_surface_unavailable 调用，无需取得 surface。
     host.suspend_background_work();
     drop(permit);
     assert!(background.try_acquire().is_some());

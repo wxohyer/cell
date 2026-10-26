@@ -1,9 +1,9 @@
-//! Parent-owned item policy for horizontal and vertical flow layouts.
+//! 横向与纵向流式布局中由父容器拥有的布局项策略。
 
 use super::slot::{Align, ItemLayout, LayoutError};
 
-/// A linear child's requested size, margins, growth and cross-axis alignment.
-/// Positive growth requires the child's requested main-axis length to be Auto.
+/// 线性子节点的请求尺寸、边距、增长权重和交叉轴对齐。
+/// 正增长权重要求子节点主轴请求长度为 Auto。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LinearSlot {
     pub item: ItemLayout,
@@ -21,7 +21,7 @@ impl LinearSlot {
     }
 }
 
-/// Placement of positive free space after fixed sizes, growth and spacing.
+/// 固定尺寸、增长与间隔分配完毕后，剩余正空间的放置方式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LinearDistribution {
     #[default]
@@ -31,9 +31,8 @@ pub enum LinearDistribution {
     SpaceBetween,
 }
 
-/// Weighted water filling with hard bounds. Each round freezes at least one
-/// item, so the redistribution has at most `limits.len()` rounds. There is no
-/// shrink phase: insufficient space deliberately overflows at the minima.
+/// 带硬边界的加权注水分配。每轮至少固定一个项，最多迭代 `limits.len()` 轮。
+/// 没有收缩阶段：空间不足时有意按最小尺寸溢出。
 pub(crate) fn distribute_grow(
     space: f64,
     limits: &[(f32, f32, Option<f32>)],
@@ -85,8 +84,8 @@ pub(crate) fn distribute_grow(
             }
             break;
         }
-        // Freezing min and max violations simultaneously can overallocate one
-        // of the surviving items. Only freeze the side causing the imbalance.
+        // 同时固定违反最小值和最大值的项可能使剩余项分配过多；
+        // 每轮仅固定造成当前失衡的一侧。
         let freeze_min = clamped_total > remaining;
         let mut frozen = Vec::new();
         for (index, share, clamped) in candidates {

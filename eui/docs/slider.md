@@ -1,5 +1,14 @@
 # Slider：数值与双端区间
 
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `Slider`、`SliderStyle`、`SliderResponse` |
+| 实现 | [控件源码](../src/widgets/slider.rs) |
+| 职责与边界 | 标量或双端范围的拖动、确认和取消；作品 Draft 与提交由宿主拥有。 |
+
+
 `Slider` 是 `eui` 的通用基础 Widget。它解释统一 Input 路由后的指针、键盘、焦点和取消意图，
 维护可撤销的交互状态并输出 `UiAction`，不持有 Project、Blueprint、Inspector 或业务参数。
 作品编辑方仍在 `EditStarted` 取得原有租约、`ValueChanged` 更新 Draft、`EditConfirmed` 通过正式

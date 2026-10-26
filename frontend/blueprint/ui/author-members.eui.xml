@@ -1,28 +1,46 @@
-<ScrollView><VBox padding="12" spacing="8">
-  <Label text="共享行为"/>
-  <Button id="library-open" text="打开共享库当前版本"/><Button id="slot-refresh" text="读取实例参数"/><OverlayPanel id="slot-panel"/>
-  <Select id="library-choice"/>
-  <HBox spacing="6"><Button id="library-refresh" text="读取蓝图库"/><Button id="library-use" text="应用来源与参数"/></HBox>
-  <Button id="library-cancel" text="取消来源配置"/><TextInput id="library-name" text="Reusable.blueprint_library"/>
-  <Button id="library-extract" text="将当前内嵌定义提取为蓝图库"/>
-  <Label id="library-status" text="来源选择只读取授权资产；提取后请明确保存项目。"/>
-  <Label text="声明"/>
-  <TreeView id="member-tree"/>
-  <Select id="member-category"/>
-  <Label id="member-scope" text="蓝图声明 · 当前定义"/>
-  <Select id="member-existing"/>
-  <Button id="member-open-graph" text="打开函数体" icon-ref="cell/editor/function"/>
-  <Label text="名称"/><TextInput id="member-name"/>
-  <Checkbox id="member-pure" text="纯函数"/>
-  <Select id="member-visibility"/>
-  <Label text="值类型 / 数组元素"/><Select id="member-type"/>
-  <Label text="变量默认值（布尔 / 整数 / 数值 / 字符串 / 文本 / 名称 / 颜色 / 向量）"/><TextInput id="member-initial" text="0"/>
-  <OverlayPanel id="member-complex-editor"/>
-  <Label text="数组容量（1–4096）"/><TextInput id="member-capacity" text="64"/>
-  <Label text="输入 / 字段 / 枚举项"/><VBox id="member-inputs" spacing="6"/>
-  <Button id="member-add-input" text="添加输入 / 成员"/>
-  <Label text="输出"/><VBox id="member-outputs" spacing="6"/>
-  <Button id="member-add-output" text="添加输出"/>
-  <HBox spacing="6"><Button id="member-apply" text="确认声明"/><Button id="member-delete" text="删除声明"/><Button id="member-cancel" text="取消修改"/></HBox>
-  <Label id="member-status" text="修改只保存在表单中；确认后创建一次作品事务。"/>
-</VBox></ScrollView>
+<ScrollView>
+  <VBox padding="12" spacing="8">
+    <Label text="共享行为"/>
+    <Button id="library-open" text="打开共享库当前版本"/>
+    <Button id="slot-refresh" text="读取实例参数"/>
+    <OverlayPanel id="slot-panel"/>
+    <Select id="library-choice"/>
+    <HBox spacing="6">
+      <Button id="library-refresh" text="读取蓝图库"/>
+      <Button id="library-use" text="应用来源与参数"/>
+    </HBox>
+    <Button id="library-cancel" text="取消来源配置"/>
+    <TextInput id="library-name" text="Reusable.blueprint_library"/>
+    <Button id="library-extract" text="将当前内嵌定义提取为蓝图库"/>
+    <Label id="library-status" text="来源选择只读取授权资产；提取后请明确保存项目。"/>
+    <Label text="声明"/>
+    <TreeView id="member-tree"/>
+    <Select id="member-category"/>
+    <Label id="member-scope" text="蓝图声明 · 当前定义"/>
+    <Select id="member-existing"/>
+    <Button id="member-open-graph" text="打开函数体" icon-ref="cell/editor/function"/>
+    <Label text="名称"/>
+    <TextInput id="member-name"/>
+    <Checkbox id="member-pure" text="纯函数"/>
+    <Select id="member-visibility"/>
+    <Label text="值类型 / 数组元素"/>
+    <Select id="member-type"/>
+    <Label text="变量默认值（布尔 / 整数 / 数值 / 字符串 / 文本 / 名称 / 颜色 / 向量）"/>
+    <TextInput id="member-initial" text="0"/>
+    <OverlayPanel id="member-complex-editor"/>
+    <Label text="数组容量（1–4096）"/>
+    <TextInput id="member-capacity" text="64"/>
+    <Label text="输入 / 字段 / 枚举项"/>
+    <VBox id="member-inputs" spacing="6"/>
+    <Button id="member-add-input" text="添加输入 / 成员"/>
+    <Label text="输出"/>
+    <VBox id="member-outputs" spacing="6"/>
+    <Button id="member-add-output" text="添加输出"/>
+    <HBox spacing="6">
+      <Button id="member-apply" text="确认声明"/>
+      <Button id="member-delete" text="删除声明"/>
+      <Button id="member-cancel" text="取消修改"/>
+    </HBox>
+    <Label id="member-status" text="修改只保存在表单中；确认后创建一次作品事务。"/>
+  </VBox>
+</ScrollView>

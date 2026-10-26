@@ -1,4 +1,4 @@
-//! UI author document shell in the Workbench's one retained UiScene.
+//! UI 作者文档的前端外壳，挂载到 Workbench 共用的保留式 UiScene。
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry, WidgetRef};
 
@@ -15,6 +15,7 @@ thread_local! {
     ).expect("valid UI author document template");
 }
 
+/// 管理文档模板、作者视图及已安装投影的版本；不拥有作品历史或持久化入口。
 pub struct UiDocument {
     pub views: UiAuthorViews,
     template: TemplateInstance,
@@ -54,8 +55,8 @@ impl UiDocument {
         )
     }
 
-    /// The Host supplies an authorized body and an identity-checked receipt.
-    /// Sidebar rebinding and tab activation never install a second author body.
+    /// Host 提供已授权的正文及经过身份校验的回执。
+    /// 侧栏重新绑定和标签页激活不另行安装第二份作者正文。
     pub fn sync_author(
         &mut self,
         document: Option<&LayoutDocument>,
@@ -87,8 +88,8 @@ impl UiDocument {
         if self.author_cursor == cursor {
             self.sync_author(document, revision, font_receipt);
         } else {
-            // A recurrent author revision is not a root identity. Without an
-            // exact receipt edge, install the independently authorized source.
+            // 再次出现的作者修订号不能代表同一个根身份。缺少精确的前后回执关联时，
+            // 安装 Host 单独授权提供的来源。
             self.views
                 .set_document(document.cloned().map(Arc::new), revision);
             self.author_revision = Some(revision);
@@ -97,9 +98,8 @@ impl UiDocument {
         self.views.bind_author_cursor(cursor);
     }
 
-    /// Install small slices only after the Host has consumed acceptance and
-    /// obtained them from the exact new author root. A failed projection never
-    /// causes another author command.
+    /// 仅在 Host 消费接受结果、从精确的新作者根取得局部切片后安装投影。
+    /// 投影失败不会再次发送作者命令。
     pub fn sync_property_receipt(&mut self, receipt: &crate::UiPropertyReceipt) -> bool {
         if self.author_cursor == Some(receipt.after_cursor)
             && self.author_revision == Some(receipt.after_revision)
@@ -134,8 +134,8 @@ impl UiDocument {
         self.template.output_mut()
     }
 
-    /// App owns the Layout/Logic canvas composition and final focus handoff.
-    /// Call Inspector cancellation before this; no author request is discarded here.
+    /// App 负责 Layout/Logic 画布的组合及最终焦点交接。
+    /// 调用前须先取消属性面板本地草稿；此处不丢弃任何作者请求。
     pub fn prepare_surface_change(
         &self,
         scene: &mut eui::UiScene,
@@ -152,8 +152,8 @@ impl UiDocument {
 
 impl Drop for UiDocument {
     fn drop(&mut self) {
-        // Sidebar handles may outlive the tab, but must not keep its preview or
-        // unsent actions alive after the owning document is removed.
+        // 侧栏句柄可能比标签页存活更久；所属文档移除后，
+        // 这些句柄不得继续保留其预览或尚未发送的动作。
         self.views.set_document(None, 0);
         self.views.set_read_only(true);
         self.views.drain_actions();

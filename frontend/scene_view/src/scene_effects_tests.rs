@@ -1,4 +1,4 @@
-//! CPU frame assembly regressions using shared immutable runtime fixtures.
+//! 使用共享不可变运行夹具的 CPU 帧组合回归。
 use super::*;
 use cell_3d::animation::{
     AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+/// 动画/特效帧回归夹具，基于 Player 共享测试快照保留来源实体、Clip 和 Animator。
 pub(crate) struct Fixture {
     pub(crate) snapshot: SceneResourceSnapshot,
     entity: SceneEntityId,
@@ -49,7 +50,7 @@ fn model_node_anchor_applies_import_scale_exactly_once() {
         )
         .unwrap();
     let particle = &effects.inputs()[0].frame.particles[0];
-    // Scene x=10; imported root scale=.03; animated child x=3 at one second.
+    // Scene 的 x=10，导入根缩放为 .03；动画子节点在一秒时 x=3。
     assert!(
         (particle.position[0] - 10.09).abs() < 1e-9,
         "{:?}",
@@ -554,8 +555,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     );
     assert_eq!(preview.animation_time_for_test(), frozen);
     assert_eq!(snapshot.scene, authored);
-    // A large new MatCap map needs several host frames. While it uploads, draw the accepted
-    // old pose + old FX frame through the current camera, rather than mixing in a newer sample.
+    // 较大新 MatCap 贴图需要多个 Host 帧上传；上传期间用当前相机
+    // 绘制已接受的旧姿态与旧特效帧，不混入更新的采样。
     preview.selected = None;
     preview.interaction.configure(None);
     preview
@@ -642,7 +643,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
             revision: Some(material_version.revision),
         });
     }
-    // Offline canonical preparation; this is a frozen view fixture, not a Project author write.
+    // 离线正式准备；这是冻结视图测试夹具，不是 Project 作者写入。
     let primitives = changed
         .projection
         .draws
@@ -679,7 +680,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     let changed = Arc::new(changed);
     frame_limits.set(eui_winit::FrameResourceLimits {
         cpu_prepare_bytes: 1024 * 1024,
-        // Base camera/overlay uniforms require about 7 KiB; the 16 KiB MatCap must still stream.
+        // 基础相机/覆盖层 uniform 约需 7 KiB，16 KiB MatCap 仍须分帧传输。
         upload_bytes: 8 * 1024,
     });
     settle_uploads.set(false);
@@ -713,8 +714,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     assert!(!preview.gpu_resources_pending_for_test());
     assert_ne!(committed, panned);
     assert_eq!(preview.scene_evaluations, pending_evaluations);
-    // An impossible whole-frame commit is remembered across ordinary playback ticks; increasing
-    // the budget admits a fresh current sample, rather than retrying the same doomed work forever.
+    // 跨普通播放 tick 记住无法完成的整帧提交；增加预算后允许当前新采样，
+    // 不能永久重试同一份注定失败的任务。
     let mut too_large = (*changed).clone();
     too_large.project_revision =
         cell_project::ProjectRevision::new(changed.project_revision.value() + 1);
@@ -758,7 +759,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     preview.pause_animation();
     frame_limits.set(eui_winit::FrameResourceLimits {
         cpu_prepare_bytes: 1024 * 1024,
-        // Base camera/overlay uniforms require about 7 KiB; the 16 KiB MatCap must still stream.
+        // 基础相机/覆盖层 uniform 约需 7 KiB，16 KiB MatCap 仍须分帧传输。
         upload_bytes: 8 * 1024,
     });
     frame(&mut preview, Some(&too_large)).unwrap();
@@ -767,8 +768,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
         rejected_generation + 1
     );
     assert_eq!(preview.scene_evaluations, rejected_evaluations + 1);
-    // A selected animated zero-scale mesh retains validated resources but has no accepted draw.
-    // Its CPU descriptor must not leak into the geometry highlight mask or picking projection.
+    // 选中的动画零缩放网格保留已校验资源，但没有已接受绘制；
+    // 其 CPU 描述不得泄漏到几何高亮遮罩或拾取投影。
     let mut hidden = (*too_large).clone();
     hidden.project_revision =
         cell_project::ProjectRevision::new(too_large.project_revision.value() + 1);

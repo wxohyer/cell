@@ -144,7 +144,7 @@ fn splitter_invalid_panel_parameters_budgets_and_slots_are_rejected_in_both_entr
             "<SplitterPanel><Label/></SplitterPanel>".repeat(65)
         ),
     ];
-    // The .bad case above receives a real CSS Slot source, not a fake parser field.
+    // 上方 .bad 用例使用真实 CSS Slot 来源，不伪造解析器字段。
     let slot_css = StyleSheet::parse(".bad { slot-width: 20px; }").unwrap();
     for (name, value) in [
         ("default-size", "NaN"),

@@ -9,13 +9,14 @@ use crate::{
     motion::MotionTheme,
 };
 
-/// High-level color-scheme selection for a complete EUI theme.
+/// 完整 EUI 主题的高层配色模式。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ThemeMode {
     Dark,
     Light,
 }
 
+/// 主题布局密度选择，影响共享尺寸而不改变控件业务状态。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ThemeDensity {
     #[default]
@@ -23,11 +24,10 @@ pub enum ThemeDensity {
     Comfortable,
 }
 
-/// One field in a sparse component style patch.
+/// 组件稀疏样式补丁中的一个字段。
 ///
-/// `Inherited` follows the active theme while `Override` retains the explicit
-/// Rust or declarative value across theme switches. Wrapping `Option<T>` as the
-/// payload also distinguishes "inherit" from an explicit `none` value.
+/// `Inherited` 跟随当前主题；`Override` 在切换主题时保留显式 Rust 或声明式值。
+/// 以 `Option<T>` 为载荷时，还可区分“继承”与显式 `none`。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StyleOverride<T> {
     #[default]
@@ -56,7 +56,7 @@ impl<T> StyleOverride<T> {
     }
 }
 
-/// Author-authored sRGB color. Conversion to linear happens at the GPU upload boundary.
+/// 作者输入的 sRGB 颜色；仅在 GPU 上传边界转换为线性颜色。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SrgbColor([u8; 4]);
 
@@ -69,12 +69,13 @@ impl SrgbColor {
         Self([red, green, blue, alpha])
     }
 
+    /// 读取作者 sRGB 颜色对应的 Color32，不在此执行线性化。
     pub fn resolve(self) -> Color32 {
         Color32::from_rgba_unmultiplied(self.0[0], self.0[1], self.0[2], self.0[3])
     }
 }
 
-/// Creates a semantic UI color from authored sRGB bytes.
+/// 从作者提供的 sRGB 字节构造语义 UI 颜色。
 pub fn color_from_srgb(red: u8, green: u8, blue: u8) -> Color32 {
     color_from_srgb_rgba(red, green, blue, u8::MAX)
 }
@@ -83,6 +84,7 @@ pub fn color_from_srgb_rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
+/// 作者侧语义颜色定义，保留 sRGB 字节供完整主题校验与解析。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ThemePaletteDefinition {
     pub canvas: SrgbColor,
@@ -100,6 +102,7 @@ pub struct ThemePaletteDefinition {
 }
 
 impl ThemePaletteDefinition {
+    /// 将作者 sRGB 字节转换为语义颜色值，保持到 GPU 上传边界才线性化。
     pub fn resolve(self) -> ThemePalette {
         ThemePalette {
             canvas: self.canvas.resolve(),
@@ -118,8 +121,7 @@ impl ThemePaletteDefinition {
     }
 }
 
-/// Semantic colors shared by widgets. Widgets consume roles instead of
-/// embedding product-specific color constants.
+/// 控件共享的语义颜色。控件按颜色角色取值，不内嵌产品专用颜色常量。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemePalette {
     pub canvas: Color32,
@@ -136,7 +138,7 @@ pub struct ThemePalette {
     pub danger: Color32,
 }
 
-/// Shared dimensions from the widget-system design language.
+/// 控件设计语言中共享的尺寸令牌。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeMetrics {
     pub control_height_compact: f32,
@@ -149,15 +151,16 @@ pub struct ThemeMetrics {
     pub spacing: f32,
 }
 
-/// Semantic font roles used by theme-managed widgets.
+/// 主题管理控件使用的语义字体角色。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypographyToken {
     pub font_role: FontRole,
     pub font_size: f32,
-    /// Unitless multiplier applied to the font size.
+    /// 应用于字号的无量纲行高倍率。
     pub line_height: f32,
 }
 
+/// 主题各语义角色的排版令牌集合，不拥有字体数据或字形缓存。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeTypography {
     pub ui: FontRole,
@@ -222,13 +225,14 @@ impl Default for ThemeTypography {
 }
 
 impl ThemeTypography {
+    /// 按标题级别选择排版令牌，超出范围的级别钳制到有效端点。
     pub fn title(self, level: u8) -> TypographyToken {
         self.titles[usize::from(level.clamp(1, 5) - 1)]
     }
 }
 
-/// Authoring-time theme data. Semantic colors are resolved from authored sRGB
-/// values here; conversion to linear color happens only at the renderer boundary.
+/// 作者侧主题定义，拥有可验证的配色、尺寸、排版与动画参数。
+/// 此处从作者 sRGB 值解析语义颜色，仅在渲染上传边界转为线性颜色。
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeDefinition {
     pub mode: ThemeMode,
@@ -240,6 +244,7 @@ pub struct ThemeDefinition {
 }
 
 impl ThemeDefinition {
+    /// 创建深色作者主题定义，尚未替换任何运行中 Scene。
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
@@ -264,6 +269,7 @@ impl ThemeDefinition {
         }
     }
 
+    /// 创建浅色作者主题定义，使用对应语义配色和默认排版/动画。
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
@@ -288,17 +294,20 @@ impl ThemeDefinition {
         }
     }
 
+    /// 设置减少动画偏好；解析后由控件共享动画参数消费。
     pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
         self
     }
 
+    /// 切换密度并同步替换共享尺寸令牌。
     pub fn with_density(mut self, density: ThemeDensity) -> Self {
         self.density = density;
         self.metrics = ThemeMetrics::for_density(density);
         self
     }
 
+    /// 解析 sRGB 配色并校验完整主题；失败不生成可安装的运行时主题。
     pub fn resolve(self) -> Result<Theme, ThemeValidationError> {
         let palette = self.palette.resolve();
         let theme = Theme {
@@ -314,7 +323,8 @@ impl ThemeDefinition {
     }
 }
 
-/// Complete runtime-selectable EUI theme.
+/// 可在运行时完整切换的 EUI 主题。
+/// 由已校验的主题定义解析而来；Scene 将它应用到控件，显式样式覆盖仍由控件保留。
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub mode: ThemeMode,
@@ -325,6 +335,7 @@ pub struct Theme {
     pub motion: MotionTheme,
 }
 
+/// 主题整体替换前的校验失败；失败时 Scene 保留此前主题。
 #[derive(Clone, Copy, Debug, Error, PartialEq)]
 pub enum ThemeValidationError {
     #[error("theme metric '{name}' must be finite and {requirement}, got {value}")]
@@ -344,34 +355,33 @@ pub enum ThemeValidationError {
 }
 
 impl Theme {
-    /// Approved dark editor palette from the EUI widget-system design.
+    /// 采用 EUI 控件系统设计中的深色编辑器配色。
     pub fn dark() -> Self {
         ThemeDefinition::dark()
             .resolve()
             .expect("built-in dark theme")
     }
 
-    /// Neutral light counterpart. The dark palette remains the design source
-    /// of truth; these roles keep contrast and semantic meaning equivalent.
+    /// 与深色设计对应的中性浅色配色，保持相当的对比度与语义含义。
     pub fn light() -> Self {
         ThemeDefinition::light()
             .resolve()
             .expect("built-in light theme")
     }
 
+    /// 返回修改了减少动画偏好的主题副本；安装到 Scene 后才影响运行控件。
     pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
         self
     }
 
-    /// Resolves frame presets from the current semantic palette. The presets
-    /// are intentionally derived on demand so public palette edits cannot
-    /// leave a stale, second copy of the same colors behind.
+    /// 从当前语义调色板按需派生 Frame 预设，
+    /// 避免公开配色被修改后留下失效的第二份颜色副本。
     pub fn frame(&self) -> FrameTheme {
         FrameTheme::from_theme(self.mode, self.palette)
     }
 
-    /// Validates invariants required by every runtime theme.
+    /// 校验所有运行时主题必须满足的不变量。
     pub fn validate(&self) -> Result<(), ThemeValidationError> {
         let positive = [
             (
@@ -516,7 +526,7 @@ impl Theme {
     }
 }
 
-/// WCAG relative-luminance contrast ratio for semantic sRGB colors.
+/// 按 WCAG 相对亮度计算语义 sRGB 颜色的对比度。
 pub fn contrast_ratio(left: Color32, right: Color32) -> f32 {
     fn luminance(color: Color32) -> f32 {
         fn linear(channel: u8) -> f32 {
@@ -556,6 +566,7 @@ impl Default for ThemeMetrics {
 }
 
 impl ThemeMetrics {
+    /// 按紧凑或舒适密度派生共享尺寸令牌，不读取控件状态。
     pub fn for_density(density: ThemeDensity) -> Self {
         match density {
             ThemeDensity::Compact => Self::default(),
@@ -578,6 +589,7 @@ pub struct FrameTheme {
 }
 
 impl FrameTheme {
+    /// 从主题模式和语义配色派生各 Frame 角色预设，不保留另一份独立主题权威。
     pub fn from_theme(mode: ThemeMode, palette: ThemePalette) -> Self {
         let shadow = if mode == ThemeMode::Dark {
             Shadow {

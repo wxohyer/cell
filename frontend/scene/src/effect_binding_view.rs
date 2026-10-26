@@ -1,5 +1,5 @@
-//! Declarative shell and fixed fields for the Scene Effect binding dialog.
-//! Dynamic anchor and clip rows remain disposable frontend Draft presentation.
+//! Scene 特效绑定对话框的声明式外壳与固定字段。
+//! 动态锚点和 Clip 行仍是前端可丢弃的草稿展示。
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{DeclarativeError, Theme, Widget, WidgetFactoryRegistry, WidgetId, WidgetRef};
 use math::Vec2;
@@ -175,6 +175,7 @@ pub fn effect_text_row(theme: &Theme, value: &str) -> Result<TemplateInstance, D
     Ok(template)
 }
 
+/// 特效绑定模态窗口的根、模板和固定控件句柄，供对话框状态机挂载。
 pub struct EffectBindingShell {
     pub root: WidgetRef,
     pub template: TemplateInstance,
@@ -218,6 +219,7 @@ impl EffectBindingShell {
     }
 }
 
+/// 当前组件/资源绑定表单的模板与字段句柄；随绑定目标切换而重建。
 pub struct EffectBindingForm {
     pub root: WidgetRef,
     pub template: TemplateInstance,

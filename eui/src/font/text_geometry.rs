@@ -1,22 +1,25 @@
-//! Logical LTR editing geometry shared by shaping, measurement and drawable quads.
+//! 整形、测量与可绘制字形四边形共享的逻辑 LTR 编辑几何。
 use math::{Rect, Vec2};
 
+/// 可编辑字素边界的 UTF-8 字节偏移与行内逻辑 x 坐标。
 #[derive(Clone, Debug)]
 pub struct TextBoundary {
     pub byte: usize,
     pub x: f32,
 }
+/// 一行共享编辑几何，拥有基线度量与规范光标停点，不依赖图集。
 #[derive(Clone, Debug)]
 pub struct TextLine {
     pub top: f32,
     pub height: f32,
-    /// Logical metrics from the same shaped lines used for drawable glyphs.
+    /// 与绘制字形使用相同整形行的逻辑度量。
     pub baseline: f32,
     pub ascent: f32,
     pub descent: f32,
     pub advance_width: f32,
     pub boundaries: Vec<TextBoundary>,
 }
+/// 整段逻辑编辑几何的拥有者；光标、命中、选择和垂直移动共享同一组整形行。
 #[derive(Clone, Debug, Default)]
 pub struct TextGeometry {
     pub lines: Vec<TextLine>,
@@ -31,7 +34,7 @@ impl TextGeometry {
                 .sum::<usize>()
     }
 
-    /// Line lookup by y, then a binary search over selectable boundaries by x.
+    /// 先按 y 查行，再按 x 对可选择边界做二分查找。
     pub fn hit_test(&self, point: Vec2) -> usize {
         let index = self
             .lines

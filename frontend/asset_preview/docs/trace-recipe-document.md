@@ -1,114 +1,63 @@
-# RenderRecipe document Trace mode
+# 配方文档光追模式
 
-`RenderRecipeDocument` defaults to Raster. With `asset_preview/pathtrace`, its existing
-view toolbar offers 光栅 / 光追 and 暂停 / 恢复 / 取消. These are view-session intents:
-they do not create author Commands, Drafts, History, dirty state or persisted mode fields.
-Feature-off builds keep the existing Raster document and its original controls.
+`RenderRecipeDocument` 默认光栅；启用 `asset_preview/pathtrace` 后，工具栏提供光栅/光追、
+暂停/恢复/取消。这些操作仅改变视图会话，不创建作者 Command、Draft、dirty 或历史。
+源码：[文档与 RecipeTraceView](../src/render_recipe_document.rs)；批次实现见[生产者](trace-recipe-preview.md)。
 
-## Qualification and lifecycle
+## 资格与生命周期
 
-The document requests Trace only through `PreviewProjectPort`. Clear carries the document's
-asset ID; the Controller only clears its lane when that asset is still wanted. An inactive
-B document cannot cancel the active A document while the Host synchronizes all records.
-A returned immutable
-`TraceRecipePreviewData` must pass the same full baseline, project/author identity,
-view lease and expected candidate guard as Raster. Comparison-only cached baseline
-never qualifies a Trace request or frame.
+`PreviewProjectPort` 提供完整授权输入。`TraceRecipePreviewData` 必须通过与光栅相同的作者基线、
+项目/资产身份、候选代际与视图租约校验；缓存 baseline 只用于比较。
 
-- **Ready:** accept only the current qualified DTO; resume according to the user's pause state.
-- **PendingBusy:** preserve desired input and its bounded current/front/retiring owners,
-  pause sampling, withdraw queued GPU intent and remove the external image. A later
-  fresh Ready may restore that exact candidate. No cached baseline is used as authority.
-- **Unavailable, read error or changed baseline:** revoke the producer and clear the
-  host request as applicable. Submitted old work retires through the producer's receipt path.
-- **Hide or Raster:** revoke Trace and withdraw its scheduling intent. The Host still drains
-  hidden jobs and includes their ownership in the shared CPU budget until retirement.
-- **Cancel:** clear desired input and host request, retain only necessary retirement,
-  and stay cancelled across syncs. Clicking Trace starts again; Pause/Resume preserves samples.
+| 状态或操作 | 处理 |
+| --- | --- |
+| Ready | 安装当前 DTO，遵守用户暂停状态 |
+| PendingBusy | 保留有界 desired/current/front/retiring owner，暂停采样、撤调度意图并清外部图 |
+| Unavailable、错误、基线变化 | 撤销生产者资格，旧已提交工作沿回执路径退休 |
+| 隐藏或切光栅 | 撤光追意图，Host 继续回收隐藏任务并计入 CPU 预算 |
+| Cancel | 清 desired/Host 请求，保持取消；再次选择光追才重启 |
 
-Denoise Off is the initial capability. An OIDN request reports an explicit unsupported
-message and does not display raw output as a successful OIDN result.
+清除请求携带资产 ID，非活动文档不能取消其它活动文档的 lane。
+暂停保留已有样本；OIDN 当前明确 Unsupported，不能把 raw 图标成降噪成功。
 
-## One Host CPU budget
+## Host 统一 CPU 预算
 
-The document owns only a bounded accounting snapshot, not a resource authority or a
-second allocation pool. All checked additions share a 512 MiB ceiling. Its own reported
-upper bound includes:
+所有受管上界经 checked arithmetic 共用 512 MiB 上限，本视图不另建内存池。
+自身上界包括：去重 DTO 的 `retained_owned_cpu_upper_bytes`、实际 CPU 图容量和 Arc 头、
+两个有界 job-control 预留（含未来/退役任务及每份 64 KiB 元数据）、
+最大下一回读图，以及 16 MiB 帧打包预留。配置更大的帧预留时拒绝新任务。
+DTO 自身不重复计入借用的旧输入 O；保守上界不是进程 RSS。
 
-1. Every distinct retained DTO's `retained_owned_cpu_upper_bytes`, after Arc deduplication.
-   This excludes the factory's borrowed caller `additional_old_trace_cpu_bytes` (O), so
-   reporting it cannot recursively add old O. Shared phase bytes can conservatively be
-   counted more than once for distinct DTOs; there is no guessed phase decomposition.
-2. Actual retained Core CPU-image capacities plus conservative Arc headers.
-3. Two bounded job-control reservations, including one future job while another retires.
-   Each covers direct job/control layout plus 64 KiB for bounded handle/receipt metadata;
-   opaque graphics-driver/runtime allocation is not described as managed memory or RSS.
-4. The largest next CPU-readback layout among all retained inputs, including its Arc header.
-5. A 16 MiB frame CPU-packing reserve. A Host frame configured above that admitted maximum
-   is explicitly rejected for new Trace work.
+Host 必须合计所有保留文档，包括隐藏文档：
 
-Before CPU image arrays allocate, the producer's admission closure checks current inputs,
-other documents, retained images and the new image peak. Freeze checks actual capacity
-against that reservation before creating the immutable Arc. Retired maps can drain without
-allocation even if a fresh admission snapshot is unavailable.
+- 将各 `trace_external_cpu_upper_bytes()` 合计一次交给 Controller。
+- sync/退休/encode 前，用 `set_trace_other_document_cpu_upper_bytes` 提供其它文档总和；
+  此值不进入自身 getter，避免递归重复累计。
+- 在 CPU 图数组分配前准入，在冻结 Arc 前复核实际容量；溢出/超预算明确拒绝。
 
-The Host must aggregate **all retained Recipe documents**, including hidden ones:
+## GPU 调度与唤醒
 
-- Sum each `trace_external_cpu_upper_bytes()` with checked arithmetic and pass the total
-  once to the Controller's external CPU setter before source-factory work.
-- Before document sync, retirement and encoding, give each document the sum for all others
-  using `set_trace_other_document_cpu_upper_bytes`. That value affects local GPU/readback
-  admission but is excluded from the own getter, preventing another recursive sum.
-- The document never overwrites the Controller's global external total itself. Overflow or
-  a combined peak above 512 MiB refuses work explicitly; a retained upper bound is not free budget.
+Host 提供 waker，文档复用共享 `GpuWorkScheduler` 的 Interactive 客户端。
+新工作同时需要 CPU 准入与真实 permit；隐藏、未授权、暂停或绘制挂起时撤队列意图。
+每批像素临时限制为配方请求与客户端 quantum 的较小值（当前 Interactive 为 262144），
+编码后恢复原请求，不修改作者 SPP、seed 或 batch 设置。
 
-## Shared GPU frame and wake contract
+真实批次进入共享 encoder 后，permit 随提交完成回调释放；未提交 encoder 丢弃时释放，
+没有批次的帧立即释放。本包不创建 device/queue、不提交、不阻塞 poll/readback。
+Host 正常 poll 后，对全部保留文档调用 `retire_trace_after_host_poll`，该方法自身不 poll 或等待。
+部分 tile 的真实回执可产生一次继续工作信号；重复读取 `needs_encode` 不算进展。
+稳定 Complete/Paused/Cancelled 不持续反馈重绘；隐藏退休只保留必要的 polling ticket。
 
-The Host supplies its waker through `set_host_waker`. The document passes it to the producer
-and to the Interactive client registered through the existing
-`DeviceResources::shared(GpuWorkScheduler::default)` service. Hidden, unqualified, paused
-or suspended views withdraw queued intent. A submitted permit remains owned by its callback.
+## 显示与验证
 
-After its ordinary device poll, the Host calls `retire_trace_after_host_poll` for all retained
-Recipe documents, including hidden ones. That method does not poll or wait. Encode also
-consumes ready receipts through the same bounded path; repeated consumption is harmless.
-A real encoded partial-batch receipt becomes a one-shot work change when it is ready and
-Core has another finite batch to encode. Repeated retirement does not report progress merely
-because `needs_encode` remains true. The Host can therefore advance from actual completion
-wakes without forced redraw loops, even when Core's whole-SPP `changed` remains false.
-Visible message changes mark feedback; unchanged Complete/Paused/Cancelled frames do not
-re-arm feedback after flush. The completed front resolves on the next signalled shared frame. FrameDemand requests finite preparation/retirement or an
-explicitly deferred fair turn; no fabricated readback ticket is used. Existing shared-frame
-readback signals and the waker trigger completion servicing.
+配方尺寸决定采样；视口/DPR 只影响保持比例的显示目标。曝光/profile 可重新 resolve 既有样本。
+工作 epoch/SPP 与已显示 raw front 的来源、epoch 分开报告，不把旧图标成当前候选的新采样。
+完成必须有 Core 已完成样本及最终准入 CPU 图，encode 本身不是显示完成证明。
 
-CPU admission and an actual Interactive permit are both required before starting/encoding
-new work. Paused Core housekeeping, such as a queued final readback, may obtain the same
-bounded permit while new samples stay paused. The producer temporarily caps `job.tile_pixels` to the smaller of the Recipe request
-and `client.priority().pixel_quantum()` (currently 262144 for Interactive), then restores the
-requested value. SPP, seed and author batch size are unchanged. Status reports requested,
-fair maximum and most recent actual sampling-pixel count.
+```bash
+cargo test --locked -p asset_preview --features pathtrace --lib trace_recipe
+```
 
-The permit is captured by the shared encoder only when a real Core batch was encoded,
-including an error after that encoding. Submitted completion releases it; dropping an
-unsubmitted encoder releases it through captured ownership. A no-batch frame drops it
-immediately. The document creates no device, queue or submission and performs no blocking
-poll or readback.
-
-## Display and evidence
-
-Recipe size controls sampling. The viewport/DPR controls only the producer's aspect-preserving
-resolve target. EV/profile changes only resolve existing samples. Status reports current
-working epoch/SPP separately from the raw front's exact source candidate and epoch; no old
-front is relabelled as the current candidate's completed sampling.
-
-CPU tests mount the actual toolbar and route accessibility activation through UiScene into
-the normal UiAction handler, then inspect author-state invariants. They cover Busy/Ready,
-revocation, full-key guards, OIDN rejection, own/peer CPU sums, overflow and the production
-permit-retention helpers. Feature-off tests retain the original document coverage.
-The explicit ignored Metal integration test adds actual mounted Widget actions, same-device
-shared-frame submission/polling, the 513×512/2-SPP quantum split (262144 + 512), CPU peer-budget
-refusal, permit completion/abandonment, EV/profile output pixels, and source retirement. Its
-continuation requires actual Host wake plus one-shot retirement progress; stable Complete,
-Paused and Cancelled encode/flush cycles have no feedback or FrameDemand. This trusted Host
-fixture does not establish Native application mounting, Web runtime or Project authorization;
-those require the integrated App acceptance.
+检查真实工具栏动作、Busy/Ready、撤权、完整键、预算/溢出、permit 和回执消费。
+显式共享帧 GPU 测试另验 quantum 拆分、提交/放弃、输出像素和稳定空闲；
+Host 安装、Project 授权、Native/Web 窗口仍需独立验收。

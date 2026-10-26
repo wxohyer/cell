@@ -236,7 +236,7 @@ fn explicit_author_document_never_falls_back_to_saved_and_rejects_other_whole_ow
         doc.preview_source_status().kind,
         MaterialPreviewSourceKind::Author
     );
-    // Even without a scalar overlay, a source cannot cross an already bound view lease.
+    // 即使没有标量 overlay，来源也不能跨越已绑定视图租约。
     doc.set_material_overlay(
         MaterialPreviewLease {
             view_generation: lease.view_generation + 1,
@@ -427,8 +427,8 @@ fn preview_status_scrolls_both_axes_in_a_narrow_document_slot() {
     let (mut material, material_view) = MaterialDocument::new();
     assert_eq!(check(material.as_mut(), material_view.status_scroll), 1);
     let (mut recipe, _recipe_view) = crate::render_recipe_document::RenderRecipeDocument::new();
-    // Recipe status uses the same existing scroll behavior; locate its status
-    // container through its Label content, without creating a UI or renderer.
+    // 配方状态沿用既有滚动行为；按 Label 内容定位状态容器，
+    // 不另建 UI 或渲染器。
     fn recipe_scroll(widget: &mut dyn Widget) -> Option<WidgetId> {
         if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>()
             && scroll

@@ -1,4 +1,4 @@
-//! Material-slot presentation identities. The host supplies authorized choices and commits.
+//! 材质槽的展示身份；Host 提供已授权选项并执行提交。
 use std::sync::Arc;
 
 use cell_3d::{
@@ -30,9 +30,8 @@ thread_local! {
 
 type BindingTarget = (ProjectId, AssetId, SceneMaterialTarget);
 
-/// One retained field group for the selected material slot. The key uses the
-/// complete author target; revisions and presentation generations remain edit
-/// leases and never cause a Widget rebuild.
+/// 当前材质槽的一组保留字段。键使用完整作者目标；
+/// 修订与展示代际属于编辑租约，不触发 Widget 重建。
 pub struct MaterialBindingRows {
     container: WidgetId,
     rows: KeyedFieldRows<BindingTarget>,
@@ -41,6 +40,7 @@ pub struct MaterialBindingRows {
 }
 
 #[derive(Clone, Copy)]
+/// 当前材质槽字段行的控件句柄，用于更新资源、pin 与来源状态。
 struct MaterialRowIds {
     material: WidgetId,
     pin: WidgetId,
@@ -209,6 +209,7 @@ impl MaterialBindingRows {
 pub type MaterialOption = (AssetId, String, AssetRevisionId);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 一个精确材质目标的标签、解析绑定及作者值，供组件独立展示。
 pub struct MaterialSlot {
     pub target: SceneMaterialTarget,
     pub label: String,
@@ -217,6 +218,7 @@ pub struct MaterialSlot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 当前版本与实体的只读材质槽、选择和授权目录，作为面板同步基线。
 pub struct MaterialContext {
     pub version: SceneInspectorVersion,
     pub entity: Option<SceneEntityId>,
@@ -227,6 +229,7 @@ pub struct MaterialContext {
     pub enabled: bool,
 }
 
+/// 按作者版本和实体保留的材质槽/目录投影，避免逐帧重复查询构造。
 pub struct MaterialCache {
     pub version: SceneInspectorVersion,
     pub entity: Option<SceneEntityId>,
@@ -234,8 +237,8 @@ pub struct MaterialCache {
     pub options: Arc<[MaterialOption]>,
 }
 
-/// Transient material Inspector selection and presentation. Authorized choices
-/// are supplied lazily by the Host; this state never owns a material asset.
+/// 材质属性面板的临时选择与展示状态；Host 按需提供授权选项，
+/// 此状态不拥有材质资产。
 #[derive(Default)]
 pub struct MaterialEditState {
     owner: Option<(db::ProjectId, AssetId, Option<SceneEntityId>)>,
@@ -248,6 +251,7 @@ pub struct MaterialEditState {
 }
 
 #[derive(Clone, Copy)]
+/// 一次材质交互涉及的槽、材质和 pin 控件身份。
 pub struct MaterialControlIds {
     pub slot: WidgetId,
     pub material: Option<WidgetId>,
@@ -255,6 +259,7 @@ pub struct MaterialControlIds {
 }
 
 #[derive(Clone, Copy)]
+/// 材质动作的当前版本、选择和可编辑性门禁，防止旧视图输入越权。
 pub struct MaterialActionGate {
     pub version: Option<SceneInspectorVersion>,
     pub selected_entity: Option<SceneEntityId>,
@@ -273,6 +278,7 @@ pub enum MaterialDecision {
     SetBinding(SceneMaterialTarget, SceneMaterialValue),
 }
 
+/// 材质面板的来源、有效值、继承、pin 与空状态说明文字。
 pub struct MaterialTextSummary {
     pub state: String,
     pub effective: String,
@@ -281,6 +287,7 @@ pub struct MaterialTextSummary {
     pub empty: String,
 }
 
+/// 生成材质说明所需的作者/预览可用状态，不携带写入权限凭据。
 pub struct MaterialTextStatus<'a> {
     pub preview_blocked: bool,
     pub author_pending: bool,
@@ -291,6 +298,7 @@ pub struct MaterialTextStatus<'a> {
 }
 
 #[derive(Clone, Copy)]
+/// 材质面板固定 Tab、槽与状态字段的挂载身份。
 pub struct MaterialWidgetIds {
     pub tabs: WidgetId,
     pub slot: WidgetId,
@@ -352,7 +360,7 @@ pub fn sync_widgets(
         .with_widget_mut(ids.slot, |widget| {
             let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
             if changed {
-                // Retire the open popup before installing a different slot identity set.
+                // 安装另一组槽身份前先退役已打开的弹出菜单。
                 select.set_enabled(false);
                 select.set_option_items(
                     presented
@@ -660,7 +668,7 @@ impl MaterialEditState {
         )
     }
 
-    /// Independent view selection for one component, sharing the authorized catalog.
+    /// 单个组件独立的视图选择，复用同一授权资源目录。
     pub fn component_context(
         &self,
         base: &MaterialContext,
@@ -766,6 +774,7 @@ fn selection_key(action: &UiAction) -> Option<&str> {
     }
 }
 
+/// 带展示代际的材质上下文快照，冻结同帧用户看到的选项目标。
 pub struct MaterialPresentation {
     pub generation: u64,
     pub context: MaterialContext,

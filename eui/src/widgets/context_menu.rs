@@ -31,6 +31,7 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
+    /// 创建具有新稳定 ID 的可用叶子条目。
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -41,18 +42,20 @@ impl MenuItem {
         }
     }
 
+    /// 附加子条目，将当前项配置为级联菜单入口。
     pub fn with_children(mut self, children: impl IntoIterator<Item = MenuItem>) -> Self {
         self.children.extend(children);
         self
     }
 
+    /// 为条目附加场景注册表图标引用。
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
         self.icon = Some(icon);
         self
     }
 }
 
-/// 右键菜单控件，展示一组可以点击的条目
+/// 保留右键菜单及级联子面板的高亮、展开与命中状态，按条目稳定身份报告选择。
 #[derive(Clone, Debug)]
 pub struct ContextMenu {
     id: WidgetId,
@@ -72,10 +75,12 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
+    /// 以显式样式创建初始隐藏的空菜单，不自动跟随主题。
     pub fn new(style: ContextMenuStyle) -> Self {
         Self::with_theme_ownership(style, false)
     }
 
+    /// 创建使用默认主题且初始隐藏的空菜单。
     pub fn themed() -> Self {
         Self::with_theme_ownership(ContextMenuStyle::from_theme(&Theme::default()), true)
     }
@@ -99,6 +104,7 @@ impl ContextMenu {
         }
     }
 
+    /// 追加条目并返回其稳定 ID，随后重新计算菜单布局。
     pub fn add_item(&mut self, item: MenuItem) -> MenuItemId {
         let id = item.id;
         self.items.push(item);
@@ -109,6 +115,7 @@ impl ContextMenu {
         id
     }
 
+    /// 移除全部条目、条目几何、高亮与级联子菜单，并请求布局。
     pub fn clear_items(&mut self) {
         self.submenu = None;
         self.highlighted = None;
@@ -118,10 +125,12 @@ impl ContextMenu {
         self.layout_dirty = true;
     }
 
+    /// 返回当前保留条目，顺序与布局一致。
     pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
 
+    /// 可变访问条目列表并请求布局与绘制。
     pub fn items_mut(&mut self) -> &mut [MenuItem] {
         self.semantic_epoch = Uuid::new_v4();
         self.submenu = None;
@@ -134,10 +143,12 @@ impl ContextMenu {
         self.item_bounds.get(index).copied()
     }
 
+    /// 返回当前已解析的视觉样式。
     pub fn style(&self) -> &ContextMenuStyle {
         &self.style
     }
 
+    /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ContextMenuStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -146,6 +157,7 @@ impl ContextMenu {
         &mut self.style
     }
 
+    /// 静默切换菜单可见性；隐藏时清理高亮与级联子菜单，显示时更新语义代际。
     pub fn set_visible(&mut self, visible: bool) {
         if visible {
             self.semantic_epoch = Uuid::new_v4();
@@ -161,10 +173,12 @@ impl ContextMenu {
         }
     }
 
+    /// 返回控件当前可见状态。
     pub fn is_visible(&self) -> bool {
         self.visible
     }
 
+    /// 消费指针与键盘输入，按实际面板命中返回高亮、选择和关闭回执。
     pub fn update_interaction(
         &mut self,
         interaction: super::widget::EventState,
@@ -217,8 +231,8 @@ impl ContextMenu {
                     .item_bounds
                     .iter()
                     .position(|rect| rect_contains(*rect, pointer.position));
-                // The item ends before the panel edge. Crossing that padding keeps
-                // the open owner highlighted until another actual row is reached.
+                // 条目在面板边缘前结束；指针穿过这段留白时，保留已展开项的高亮，
+                // 直到命中另一个实际行。
                 let new_highlight =
                     hit_index.or_else(|| self.submenu.as_ref().map(|(owner, _)| *owner));
                 if self.highlighted != new_highlight {
@@ -337,7 +351,7 @@ impl ContextMenu {
             }
             return;
         }
-        // A flyout belongs to this one overlay and emits the root menu's stable ID.
+        // 级联面板属于同一个浮层，并使用根菜单的稳定 ID 输出事件。
         let mut child = ContextMenu::new(self.style);
         child.id = self.id;
         child.viewport = self.viewport;
@@ -382,9 +396,8 @@ impl ContextMenu {
         }
     }
 
-    /// A union AABB contains empty space when descendants flip back over an
-    /// ancestor. Route through actual panels so that those holes do not steal
-    /// ancestor rows, and let each child dispatch to its deepest visible panel.
+    /// 后代面板反向展开并覆盖祖先时，联合 AABB 会包含空白区域。
+    /// 按实际面板路由，避免这些空白抢占祖先行，并让各子菜单继续路由到最深可见面板。
     fn contains_visible_panel(&self, position: Vec2) -> bool {
         self.visible
             && (rect_contains(self.bounds, position)
@@ -826,6 +839,7 @@ pub struct ContextMenuStyle {
 }
 
 impl ContextMenuStyle {
+    /// 从主题解析右键菜单的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -875,6 +889,7 @@ impl ContextMenu {
         }
         self.dirty = true;
     }
+    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ContextMenuStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -883,6 +898,7 @@ impl ContextMenu {
 }
 
 impl ContextMenuStyle {
+    /// 只比较影响测量与排列的样式字段，供纯视觉更新保留布局。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
             && self.font_size == other.font_size
@@ -895,6 +911,7 @@ impl ContextMenuStyle {
 }
 
 impl ContextMenu {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

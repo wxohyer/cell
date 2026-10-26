@@ -1,4 +1,4 @@
-//! Presentation-only grouping; folding retains the field widgets and their IDs.
+//! 仅负责属性行的展示分组；折叠时保留字段控件及其身份。
 use editor_ui_shared::{
     TemplateInstance,
     field_rows::{FieldRowKey, KeyedFieldRows},
@@ -7,6 +7,7 @@ use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
 
 use super::Target;
 
+/// 按基础、外观、事件、Slot 和边距分组管理稳定字段行；折叠不销毁字段。
 pub(super) struct InspectorRowGroups {
     basic: KeyedFieldRows<Target>,
     attributes: KeyedFieldRows<Target>,

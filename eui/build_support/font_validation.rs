@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-/// Single source for both build validation and the generated include_bytes constants.
+/// 构建校验与生成 include_bytes 常量共用的运行字体清单。
 pub const RUNTIME_FONTS: &[(&str, &str)] = &[
     ("BUILTIN_FONT", "assets/fonts/simsun.ttf"),
     ("UI_REGULAR_FONT", "assets/fonts/inter/Inter-Regular.ttf"),
@@ -23,6 +23,7 @@ pub const RUNTIME_FONTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// 构建前校验清单内全部字体；缺失、LFS 指针或损坏目录均返回包含路径的错误。
 pub fn validate_runtime_fonts(root: &Path) -> Result<(), String> {
     for (_, relative) in RUNTIME_FONTS {
         let path = root.join(relative);

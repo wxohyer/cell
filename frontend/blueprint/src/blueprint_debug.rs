@@ -1,10 +1,9 @@
-//! Read-only debugger projection and personal breakpoint intents.
-//! Node IDs are canonical author IDs, never VM node keys or presentation IDs.
+//! 只读调试投影与个人断点意图。节点使用正式作者 ID，不使用 VM 节点键或展示 ID。
 use blueprint_editor::{DefinitionId, GraphId, NodeId};
 use db::{AssetId, ProjectId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// Host-authorized source lease, independent of author editing permissions.
+/// Host 授权的来源租约，独立于作者编辑权限。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlueprintDebugContext {
     pub project: ProjectId,
@@ -12,16 +11,17 @@ pub struct BlueprintDebugContext {
     pub definition: DefinitionId,
     pub graph: GraphId,
     pub session_generation: u64,
-    /// Personal configuration generation, not an author revision.
+    /// 个人配置代际，不是作者修订号。
     pub config_generation: u64,
-    /// Exact frozen source when available; never inferred from the edit context.
+    /// 可用时携带精确冻结来源，不从编辑上下文推断。
     pub source: Option<blueprint::DefinitionSourceKey>,
 }
 
+/// Host 提供的单节点断点与暂停光标展示状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlueprintBreakpointMarker {
     pub node: NodeId,
-    /// False for a pause cursor with no personal breakpoint configuration.
+    /// 只有暂停光标、没有个人断点配置时为 false。
     pub configured: bool,
     pub enabled: bool,
     pub bound: bool,
@@ -35,6 +35,7 @@ pub enum BlueprintDebugAction {
     Remove,
 }
 
+/// 绑定原调试来源与作者节点的个人断点操作请求，由 Host 校验执行。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlueprintDebugRequest {
     pub context: BlueprintDebugContext,
@@ -42,7 +43,7 @@ pub struct BlueprintDebugRequest {
     pub action: BlueprintDebugAction,
 }
 
-/// Cached IDs and markers only. The host owns configuration and execution.
+/// 仅缓存 ID 和标记；配置与执行由 Host 持有。
 #[derive(Default)]
 pub(crate) struct DebugProjection {
     pub context: Option<BlueprintDebugContext>,
@@ -71,8 +72,7 @@ impl DebugProjection {
     pub fn sync_nodes(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
         self.nodes = nodes.into_iter().collect();
         self.markers.retain(|node, _| self.nodes.contains(node));
-        // A new document projection retires menus and unconsumed requests even
-        // if it happens to reuse the same node set.
+        // 新文档投影会退役菜单及未消费请求，即使节点集合恰好相同。
         self.requests.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }

@@ -1,4 +1,13 @@
-# TextInput
+# TextInput：文本输入
+
+## 核心职责与入口
+
+| 项目 | 说明 |
+| --- | --- |
+| 核心类型 | `TextInput`、`TextInputStyle`、`TextInputEvent` |
+| 实现 | [控件源码](../src/widgets/text_input.rs) |
+| 职责与边界 | 文字、选区、IME 与局部编辑缓冲；不替代项目 Undo/Redo。 |
+
 
 `TextInput` 是保留式文本编辑控件。单行与既有 `multiline` 模式使用同一个编辑状态、
 UTF-8 字节选区、扩展字素导航、IME、剪贴板 revision 和输入路由。控件只报告输入结果；

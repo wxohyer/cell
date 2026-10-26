@@ -1,24 +1,30 @@
-<SizeBox height="26" padding="0"><OverlayPanel>
-  <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
-    <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-    <Button id="ui-formula-open" text="编辑公式…" class="ui-formula-button" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px"/>
-  </AnchorPanel>
-  <Modal id="ui-formula-modal" visible="false">
-    <Frame class="ui-formula-frame" padding="14"><VBox spacing="8" padding="0">
-      <Label text="编辑公式源码" class="ui-formula-title"/>
-      <Label text="LaTeX 数学内容 · 换行保留在草稿中，点击确认后应用" class="ui-formula-note"/>
-      <SizeBox width="600" height="160" padding="0">
-        <TextInput id="ui-row-text" multiline="true" submit-on-blur="false" class="ui-formula-source"/>
-      </SizeBox>
-      <Label text="预览 · 24 px" class="ui-formula-note"/>
-      <SizeBox width="600" height="120" padding="0">
-        <ScrollView padding="8"><MathFormula id="ui-formula-preview" font-size="24"/></ScrollView>
-      </SizeBox>
-      <Label id="ui-formula-error" text="" class="ui-formula-error"/>
-      <HBox spacing="8" padding="0">
-        <Button id="ui-formula-cancel" text="取消" class="ui-formula-button"/>
-        <Button id="ui-formula-confirm" text="确认" type="primary" class="ui-formula-button"/>
-      </HBox>
-    </VBox></Frame>
-  </Modal>
-</OverlayPanel></SizeBox>
+<SizeBox height="26" padding="0">
+  <OverlayPanel>
+    <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
+      <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+      <Button id="ui-formula-open" text="编辑公式…" class="ui-formula-button" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px"/>
+    </AnchorPanel>
+    <Modal id="ui-formula-modal" visible="false">
+      <Frame class="ui-formula-frame" padding="14">
+        <VBox spacing="8" padding="0">
+          <Label text="编辑公式源码" class="ui-formula-title"/>
+          <Label text="LaTeX 数学内容 · 换行保留在草稿中，点击确认后应用" class="ui-formula-note"/>
+          <SizeBox width="600" height="160" padding="0">
+            <TextInput id="ui-row-text" multiline="true" submit-on-blur="false" class="ui-formula-source"/>
+          </SizeBox>
+          <Label text="预览 · 24 px" class="ui-formula-note"/>
+          <SizeBox width="600" height="120" padding="0">
+            <ScrollView padding="8">
+              <MathFormula id="ui-formula-preview" font-size="24"/>
+            </ScrollView>
+          </SizeBox>
+          <Label id="ui-formula-error" text="" class="ui-formula-error"/>
+          <HBox spacing="8" padding="0">
+            <Button id="ui-formula-cancel" text="取消" class="ui-formula-button"/>
+            <Button id="ui-formula-confirm" text="确认" type="primary" class="ui-formula-button"/>
+          </HBox>
+        </VBox>
+      </Frame>
+    </Modal>
+  </OverlayPanel>
+</SizeBox>

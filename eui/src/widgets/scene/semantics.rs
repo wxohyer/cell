@@ -103,9 +103,9 @@ impl UiScene {
         frame: &mut UiFrame,
         announced_focus: &mut Option<WidgetId>,
     ) -> bool {
-        // An embedded scene may expose virtual descendants whose actual scroll owner lives
-        // inside that scene. Give the retained owner the same semantic action first; ordinary
-        // virtual rows that do not handle it keep the existing outer ancestor-scroll behavior.
+        // 嵌入场景可暴露虚拟后代，其实际滚动拥有者位于内部场景。
+        // 先把相同语义动作交给保留拥有者；不处理该动作的普通虚拟行
+        // 继续使用原来的外层祖先滚动行为。
         if request.target != node.owner && request.action == SemanticsAction::ScrollIntoView {
             let output =
                 visit_semantics_widget_mut(self.root.as_mut(), path, bounded_slots, |widget| {
@@ -186,7 +186,7 @@ impl UiScene {
             }
             merge_widget_update(frame, output, node.owner);
             if let Some(target) = redirected_focus.filter(|_| !preserve_activation) {
-                // Enabling a retained input and focusing it is one semantic action.
+                // 启用保留输入并聚焦它构成同一个语义动作。
                 self.rebuild_widget_index();
                 frame.event_focus_request = self
                     .widget_index
@@ -563,8 +563,8 @@ mod descendant_clear_tests {
     use math::{Rect, Vec2};
     use std::{cell::RefCell, rc::Rc};
 
-    // This ancestor intentionally implements only the old edit hook. A clear
-    // must continue to notify it through the new hook's default implementation.
+    // 此祖先有意只实现旧编辑钩子；
+    // 清除仍须经新钩子的默认实现通知它。
     struct LegacyOwner {
         id: WidgetId,
         child: TextInput,

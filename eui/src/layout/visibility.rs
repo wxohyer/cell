@@ -1,4 +1,4 @@
-//! Structural visibility wrapper. The child keeps its identity and its exact slot.
+//! 结构性可见性包装器；子节点保留身份和精确 Slot。
 use super::{LayoutSupport, MeasureInput};
 use crate::{
     LayoutConstraints, Renderer, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetVisibility,
@@ -6,6 +6,8 @@ use crate::{
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
+/// 保留单个子控件身份和 Slot 的可见性包装器。
+/// 隐藏仍参与必要测量，折叠退出布局；二者都不把不可见绘制当作已更新缓存。
 pub struct Visibility {
     id: WidgetId,
     child: Option<WidgetRef>,
@@ -14,6 +16,7 @@ pub struct Visibility {
     dirty: bool,
 }
 impl Visibility {
+    /// 创建具有指定可见状态的空包装器，身份独立于可选正文。
     pub fn new(state: WidgetVisibility) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -23,18 +26,20 @@ impl Visibility {
             dirty: true,
         }
     }
+    /// 替换唯一正文并使包装器失效，后续按当前可见状态测量和绘制。
     pub fn set_child(&mut self, child: WidgetRef) {
         self.child = Some(child);
         self.dirty = true;
     }
+    /// 更新结构性可见状态；只在变化时标脏，子节点身份和内部状态继续保留。
     pub fn set_visibility(&mut self, state: WidgetVisibility) {
         if self.state != state {
             self.state = state;
             self.dirty = true;
         }
     }
-    // Hidden content still reserves its current measured size. Its layout
-    // changes remain relevant, but paint and animation do not need visible frames.
+    // 隐藏内容仍预留当前测量尺寸；布局变化依然有效，
+    // 但绘制与动画不请求可见帧。
     fn hidden_content_needs_layout(&self) -> bool {
         fn needs_layout(widget: &dyn Widget) -> bool {
             if widget.invalidation().needs_layout() {
@@ -261,8 +266,8 @@ mod tests {
                 label.set_text("BBBB");
                 label.style_mut().text_color = after;
             });
-            // Other visible work may clean the retained tree without painting
-            // the hidden cache. That must not acknowledge the old cache pixels.
+            // 其他可见工作可能在未绘制隐藏缓存的情况下清理保留树；
+            // 此时不能把旧缓存像素标为已确认。
             scene.with_widget_mut_preserving_structure(wake_id, |widget| {
                 widget
                     .as_any_mut()

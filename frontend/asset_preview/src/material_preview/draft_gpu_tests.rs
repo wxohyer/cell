@@ -260,9 +260,8 @@ fn gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters() {
         stats_uv.geometry_fingerprints,
         stats_before.geometry_fingerprints
     );
-    // Resolve may reuse an unchanged version's closed texture key without
-    // hashing it again. Changed UV pixels + no full preparation prove the
-    // binding replacement; Retain would reject this changed binding signature.
+    // Resolve 可复用未变版本的封闭纹理键，不必再次哈希。
+    // UV 像素变化且无完整准备用于证明绑定已替换；Retain 应拒绝已变化绑定签名。
     assert!(stats_uv.material_only_calls > stats_scalar.material_only_calls);
     let outside = preview.orbit;
     preview.orbit.zoom(1000.).unwrap();
@@ -293,8 +292,8 @@ fn gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters() {
         &geometry,
         preview.studio.geometry.as_ref().unwrap()
     ));
-    // Scalar IOR is in the current supported Raster domain. Retain it as a
-    // positive case; the old IOR=1.7 rejection predates that implementation.
+    // 标量 IOR 已在当前光栅支持范围内，保留为成功用例；
+    // 旧 IOR=1.7 拒绝断言早于该能力实现。
     let mut supported_ior = f.candidate.clone();
     supported_ior.generation += 1000;
     supported_ior.definition.extensions.ior = 1.7;
@@ -305,7 +304,7 @@ fn gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters() {
     assert_eq!(supported_ior.definition.extensions.ior, 1.7);
     let mut unsupported = supported_ior.clone();
     unsupported.generation += 1;
-    // The present SSS scalar profile rejects this textured material.
+    // 当前 SSS 标量 profile 拒绝此含纹理材质。
     unsupported.definition.extensions.subsurface.weight = 0.5;
     preview
         .set_material_overlay(lease, Some(f.overlay(&unsupported).unwrap()))
@@ -403,8 +402,8 @@ fn gpu_original_cutout_mask_retains_visible_opaque_texels() {
     let images = ui.external_images_mut();
     let image_id = ExternalImageId::new();
     let mut preview = MaterialPreview::default();
-    // Preserve the committed RT3j input and current author UV offset. Read actual
-    // embedded PNG bytes; do not substitute an all-opaque texture or lower cutoff.
+    // 保留已提交 RT3j 输入和当前作者 UV 偏移。
+    // 读取真实内嵌 PNG 字节，不能替换成全不透明纹理或降低 cutoff。
     let glb = include_bytes!(
         "../../../../docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout.glb"
     );
@@ -573,7 +572,7 @@ fn gpu_original_cutout_mask_retains_visible_opaque_texels() {
                 depth_or_array_layers: 1,
             },
         );
-        // Read the unchanged material pass before exposure/display in the same submission.
+        // 在同次提交中，于曝光/显示处理前读取未改变的材质 pass。
         let hdr = preview.gpu.as_ref().unwrap().view.linear_color().unwrap();
         let hdr_buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("cutout-linear-hdr-readback"),
@@ -721,9 +720,8 @@ fn gpu_original_cutout_mask_retains_visible_opaque_texels() {
     images_to_save.push(("all-masked-floor".into(), masked_floor));
     images_to_save.push(("all-masked-empty".into(), empty));
 
-    // Controlled disposable studio projection: same validated sphere geometry for
-    // foreground and colored occluder. Only test scene transforms/material ordering
-    // change; the original cutout texture, .6 threshold and .125 UV stay unchanged.
+    // 受控可丢弃展示台投影：前景与彩色遮挡物使用同一已校验球体几何。
+    // 只改变测试场景变换/材质顺序，保留原镂空纹理、.6 阈值和 .125 UV。
     fn layered(
         input: &MaterialPreviewInput,
         occluder_first: bool,
@@ -884,8 +882,8 @@ fn gpu_original_cutout_mask_retains_visible_opaque_texels() {
                 "later coplanar opaque draw retains existing LessEqual overwrite order"
             );
         }
-        // A later Blend draw behind the Mask must be visible through holes,
-        // while retained Mask depth rejects it at every covered foreground pixel.
+        // 后绘制的 Mask 后方 Blend 应透过孔洞可见；
+        // 保留的 Mask 深度在每个已覆盖前景像素拒绝后方绘制。
         let tint_blend = |preview: &mut MaterialPreview| {
             let geometry = Arc::get_mut(preview.studio.geometry.as_mut().unwrap()).unwrap();
             geometry.neutral.document.alpha = AlphaMode::Blend;

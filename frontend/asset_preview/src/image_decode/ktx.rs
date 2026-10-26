@@ -1,8 +1,7 @@
-//! Bounded, two-dimensional KTX 1/2 display projections.
-//!
-//! Container rules: https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html
-//! and https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html .
-//! DFD format enumerants/layouts follow Khronos KTX-Software's dfdutils.
+//! 有界二维 KTX 1/2 显示投影。
+//! 容器规范：<https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html>
+//! 与 <https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html>。
+//! DFD 枚举和布局遵循 Khronos KTX-Software 的 dfdutils。
 
 use super::block::{BlockFormat, decode_blocks};
 use super::{DecodedImage, checked_rgba_len};
@@ -35,6 +34,7 @@ enum Encoding {
 }
 
 #[derive(Clone, Copy)]
+/// KTX 声明格式到受支持块编码、色彩空间和显示名称的内部映射。
 struct Format {
     encoding: Encoding,
     srgb: bool,
@@ -148,9 +148,8 @@ impl Format {
                 pixel[3] = 255;
             }
         }
-        // The shared BC4 viewer projection is grayscale. KTX component mapping
-        // instead requires absent green/blue channels to be zero, including
-        // when KTXswizzle subsequently refers to them.
+        // 共享 BC4 显示投影使用灰度，但 KTX 分量映射要求缺失绿/蓝通道为零，
+        // 后续 KTXswizzle 引用这些通道时也一样。
         if matches!(self.encoding, Encoding::Blocks(BlockFormat::Bc4 { .. })) {
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel[1] = 0;
@@ -162,6 +161,7 @@ impl Format {
 }
 
 #[derive(Default)]
+/// KTX 方向翻转与分量重排元数据，只影响派生显示。
 struct Metadata {
     flip_x: bool,
     flip_y: bool,
@@ -264,8 +264,8 @@ fn decode_v2(bytes: &[u8]) -> Result<DecodedImage, String> {
     if read_u64(header, 64)? != 0 || read_u64(header, 72)? != 0 {
         return Err("KTX2 未超压缩纹理不能包含 supercompression global data".into());
     }
-    // The mip array is physically smallest-first. Validate every range, including
-    // levels that will not be decoded, before allocating the base projection.
+    // mip 数组物理上从最小级开始。分配基础投影前校验全部范围，
+    // 包括本次不会解码的级别。
     let texel_size = format.geometry().2;
     let alignment = if texel_size == 3 {
         12
@@ -497,7 +497,7 @@ fn vk_format(vk: u32) -> Result<Format, String> {
     })
 }
 
-// (bit offset, bit length minus one, channel plus datatype flags, lower, upper).
+// 依次为位偏移、位长减一、通道及数据类型标记、下界、上界。
 type Sample = (u16, u8, u8, u32, u32);
 
 fn dfd_samples(format: Format) -> (u8, Vec<Sample>) {
@@ -795,8 +795,8 @@ mod tests {
         output
     }
 
-    // The payload is caller-owned actual texels/blocks; only wire headers are
-    // assembled here. Expected pixels never use the production format table.
+    // 载荷为调用方持有的真实纹理像素/块；这里只组装 wire 头部。
+    // 预期像素不使用生产格式表计算。
     fn v1(
         dimensions: [u32; 2],
         external: u32,
@@ -843,10 +843,10 @@ mod tests {
         file
     }
 
-    // Standard Khronos basic DFD descriptors, expressed directly as wire words.
-    // These deliberately do not call dfd_samples/vk_format. Source rules:
-    // KTX-Software/external/dfdutils/createdfd.c createDFDCompressed and
-    // compModelMapping/compFirstChannel/compSecondChannel/compChannelBits.
+    // Khronos 标准基础 DFD 描述符，直接用 wire words 表达。
+    // 有意不调用 dfd_samples/vk_format；来源规则为
+    // KTX-Software/external/dfdutils/createdfd.c 的 createDFDCompressed 与
+    // compModelMapping/compFirstChannel/compSecondChannel/compChannelBits。
     fn rgba_dfd() -> Vec<u8> {
         [
             92u32, 0, 0x00580002, 0x00010101, 0, 4, 0, 0x00070000, 0, 0, 255, 0x01070008, 0, 0,
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn ktx1_astc_void_extent_ldr_block_decodes_real_red_pixels() {
-        // ASTC constant-color LDR void extent, all extent bits set, RGBA16 UNORM.
+        // ASTC 常量色 LDR void extent：所有范围位设为 1，颜色为 RGBA16 UNORM。
         let red = [
             0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff,
         ];
@@ -1111,15 +1111,15 @@ mod tests {
 
     #[test]
     fn ktx_software_bc7_srgb_dfd_keeps_128_bit_sample_and_alpha() {
-        // BC7 is model 134, one 128-bit COLOR sample, unsigned limits [0, UINT_MAX].
-        // Unlike ETC2 A8, its combined color/alpha sample has no LINEAR flag.
+        // BC7 为 model 134、一个 128 位 COLOR 样本、无符号范围 [0, UINT_MAX]。
+        // 与 ETC2 A8 不同，其合并颜色/alpha 样本没有 LINEAR 标记。
         let dfd: Vec<u8> = [
             44u32, 0, 0x00280002, 0x00020186, 0x00000303, 16, 0, 0x007f0000, 0, 0, 0xffffffff,
         ]
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
-        // BC7 mode 6, identical endpoints, RGBA = [253, 1, 1, 129].
+        // BC7 模式 6、端点相同，RGBA 为 [253, 1, 1, 129]。
         let block = [
             0x40, 0xbf, 0x1f, 0x00, 0x00, 0x00, 0x80, 0xc0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
             0x00, 0x00,
@@ -1157,7 +1157,7 @@ mod tests {
                 .all(|p| *p == [0, 0, 0, 255])
         );
         let mut mismatch = file;
-        // A BC1 ALPHAPRESENT sample cannot be substituted for the RGB format.
+        // 不能用 BC1 ALPHAPRESENT 样本替代 RGB 格式。
         mismatch[104 + 31] = 1;
         assert!(error(&mismatch).contains("sample layout"));
     }
@@ -1178,7 +1178,7 @@ mod tests {
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
-        // EAC alpha base 128 / multiplier 0; ETC2 individual mode RGB modifier +2.
+        // EAC alpha 基值 128、乘数 0；ETC2 独立模式 RGB 修正量为 +2。
         let rgba8 = [128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let image = decode(&v2(4, 4, 152, &rgba8_dfd, &[&rgba8], 16, &[])).unwrap();
         assert!(
@@ -1189,7 +1189,7 @@ mod tests {
                 .iter()
                 .all(|p| *p == [2, 2, 2, 128])
         );
-        // Opaque ETC2 differential block; A1 COLOR and ALPHA share the same bits.
+        // 不透明 ETC2 差分块；A1 COLOR 与 ALPHA 共享相同位。
         let rgba1 = [0, 0, 0, 2, 0, 0, 0, 0];
         let image = decode(&v2(4, 4, 150, &rgba1_dfd, &[&rgba1], 8, &[])).unwrap();
         assert!(
@@ -1201,8 +1201,7 @@ mod tests {
                 .all(|p| *p == [2, 2, 2, 255])
         );
 
-        // Sample ordering does not alter component layout; permit a writer to
-        // list RGB first while retaining its bit offset, then list alpha.
+        // 样本顺序不改变分量布局；允许写入器先列 RGB、保留原位偏移，再列 alpha。
         let mut reordered = rgba8_dfd;
         let (header_and_first, second) = reordered.split_at_mut(44);
         header_and_first[28..44].swap_with_slice(&mut second[..16]);
@@ -1229,8 +1228,8 @@ mod tests {
     #[test]
     fn ktx2_dfd_is_validated_even_when_vk_format_and_payload_are_valid() {
         let original = v2(1, 1, 37, &rgba_dfd(), &[&[1, 2, 3, 4]], 4, &[]);
-        // DFD total/block size, model, primaries, transfer, alpha flags, geometry,
-        // byte plane, bit length, channel, sample position and numeric range.
+        // 依次覆盖 DFD 总/块尺寸、模型、原色、传递函数、alpha 标记、几何、
+        // 字节平面、位长、通道、样本位置及数值范围。
         for (relative, value) in [
             (0, 91),
             (4, 1),
@@ -1324,7 +1323,7 @@ mod tests {
             &[("x", "y")],
             false,
         );
-        // A malformed key/value length must never consume the mip size field.
+        // 畸形键值长度不能吞掉后续 mip 尺寸字段。
         u32_at(&mut file, 64, u32::MAX);
         assert!(decode(&file).is_err());
         let mut file = v2(1, 1, 37, &rgba_dfd(), &[&[1, 2, 3, 4]], 4, &[]);

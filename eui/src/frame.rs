@@ -7,7 +7,7 @@ use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use crate::image::{ImageHandle, NineSlice};
 use crate::style::{FrameTheme, FrameVisuals, Theme};
 
-/// Theme-managed frame presets shared by Rust and declarative construction.
+/// Rust 与声明式构造共享、由主题管理的 Frame 预设。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FrameRole {
     #[default]
@@ -19,6 +19,7 @@ pub enum FrameRole {
     Elevated,
 }
 
+/// 引用图片句柄的九宫格画刷，保存边界切片和 tint，不拥有纹理。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NineSliceBrush {
     pub image: ImageHandle,
@@ -26,12 +27,14 @@ pub struct NineSliceBrush {
     pub tint: Color32,
 }
 
+/// SDF 画刷的发光颜色和逻辑宽度参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfGlow {
     pub color: Color32,
     pub width: f32,
 }
 
+/// 九宫格 SDF 画刷，组合距离范围、填充、描边和发光外观。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfBrush {
     pub image: ImageHandle,
@@ -42,6 +45,7 @@ pub struct SdfBrush {
     pub glow: Option<SdfGlow>,
 }
 
+/// Frame 背景的绘制描述，选择纯色、普通图片或 SDF 九宫格。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FrameBrush {
     #[default]
@@ -84,7 +88,7 @@ pub struct Frame {
     shadow: Shadow,
 }
 
-/// Normalized rectangles derived from one allocated outer rectangle.
+/// 从一个已分配外部矩形派生的归一化分层矩形。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameRects {
     pub outer: Rect,
@@ -94,7 +98,7 @@ pub struct FrameRects {
 }
 
 impl Frame {
-    /// A frame without any extra spacing or visuals.
+    /// 没有额外间距或外观的 Frame。
     pub const fn none() -> Self {
         Self {
             inner_margin: Margin::ZERO,
@@ -106,7 +110,7 @@ impl Frame {
         }
     }
 
-    /// Construct a frame using the defaults for grouped content.
+    /// 按分组内容的默认值构造 Frame。
     pub fn group(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.group_inner_margin,
@@ -115,7 +119,7 @@ impl Frame {
         )
     }
 
-    /// Construct a frame using the defaults for floating windows.
+    /// 按浮动窗口的默认值构造 Frame。
     pub fn window(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.window_inner_margin,
@@ -124,7 +128,7 @@ impl Frame {
         )
     }
 
-    /// Construct a frame using the defaults for a free drawing canvas.
+    /// 按自由绘图画布的默认值构造 Frame。
     pub fn canvas(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.canvas_margin,
@@ -160,19 +164,19 @@ impl Frame {
         }
     }
 
-    /// Replace the inner margin.
+    /// 替换内边距。
     pub fn with_inner_margin(mut self, margin: Margin) -> Self {
         self.inner_margin = margin;
         self
     }
 
-    /// Replace the outer margin.
+    /// 替换外边距。
     pub fn with_outer_margin(mut self, margin: Margin) -> Self {
         self.outer_margin = margin;
         self
     }
 
-    /// Set the fill color.
+    /// 设置填充色。
     pub fn with_fill(mut self, fill: impl Into<Option<Color32>>) -> Self {
         self.brush = fill.into().map_or(FrameBrush::None, FrameBrush::Solid);
         self
@@ -183,25 +187,25 @@ impl Frame {
         self
     }
 
-    /// Set the stroke style.
+    /// 设置描边样式。
     pub fn with_stroke(mut self, stroke: impl Into<Option<Stroke>>) -> Self {
         self.stroke = stroke.into();
         self
     }
 
-    /// Set the corner radii used for rendering the frame background.
+    /// 设置 Frame 背景的绘制圆角。
     pub fn with_rounding(mut self, rounding: impl Into<CornerRadii>) -> Self {
         self.rounding = rounding.into();
         self
     }
 
-    /// Replace the shadow configuration.
+    /// 替换阴影配置。
     pub fn with_shadow(mut self, shadow: Shadow) -> Self {
         self.shadow = shadow;
         self
     }
 
-    /// Multiply every stored color by the given opacity.
+    /// 将所有已存颜色乘以给定不透明度。
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
         self.brush = match self.brush {
@@ -234,17 +238,17 @@ impl Frame {
         self
     }
 
-    /// Access the inner margin.
+    /// 读取内边距。
     pub const fn inner_margin(&self) -> Margin {
         self.inner_margin
     }
 
-    /// Access the outer margin.
+    /// 读取外边距。
     pub const fn outer_margin(&self) -> Margin {
         self.outer_margin
     }
 
-    /// The configured fill color, if any.
+    /// 读取可选填充色。
     pub const fn fill(&self) -> Option<Color32> {
         match self.brush {
             FrameBrush::Solid(fill) => Some(fill),
@@ -256,17 +260,17 @@ impl Frame {
         self.brush
     }
 
-    /// The configured stroke, if any.
+    /// 读取可选描边。
     pub const fn stroke(&self) -> Option<Stroke> {
         self.stroke
     }
 
-    /// The corner radii applied to the frame.
+    /// 读取应用于 Frame 的圆角。
     pub const fn rounding(&self) -> CornerRadii {
         self.rounding
     }
 
-    /// Access the configured shadow.
+    /// 读取阴影配置。
     pub const fn shadow(&self) -> Shadow {
         self.shadow
     }
@@ -275,7 +279,7 @@ impl Frame {
         Margin::same(self.stroke.map(|stroke| stroke.width).unwrap_or(0.0))
     }
 
-    /// Resolve every frame layer while keeping constrained rectangles valid.
+    /// 解析各层矩形，并保证受约束矩形有效。
     pub fn layout_rects(&self, outer: Rect) -> FrameRects {
         let widget = self.outer_margin.shrink_rect_clamped(outer);
         let fill = self.stroke_margin().shrink_rect_clamped(widget);
@@ -288,35 +292,35 @@ impl Frame {
         }
     }
 
-    /// Total margin contribution (inner + stroke + outer).
+    /// 内边距、描边与外边距的总尺寸贡献。
     pub fn total_margin(&self) -> Margin {
         self.inner_margin + self.stroke_margin() + self.outer_margin
     }
 
-    /// Expand the provided content rect to the fill rect.
+    /// 将内容矩形扩展到填充矩形。
     pub fn fill_rect(&self, content_rect: Rect) -> Rect {
         self.inner_margin.expand_rect(content_rect)
     }
 
-    /// Expand the provided content rect to the interactive widget rect.
+    /// 将内容矩形扩展到交互控件矩形。
     pub fn widget_rect(&self, content_rect: Rect) -> Rect {
         self.stroke_margin()
             .expand_rect(self.fill_rect(content_rect))
     }
 
-    /// Expand the provided content rect to the outer rect reserved in parent layout.
+    /// 将内容矩形扩展到父布局预留的外部矩形。
     pub fn outer_rect(&self, content_rect: Rect) -> Rect {
         self.outer_margin
             .expand_rect(self.widget_rect(content_rect))
     }
 
-    /// Shrink an outer rect back to the content rect.
+    /// 将外部矩形收缩回内容矩形。
     pub fn content_rect_from_outer(&self, outer_rect: Rect) -> Rect {
         self.layout_rects(outer_rect).content
     }
 }
 
-/// Extra space applied on each side of a rectangle.
+/// 矩形每一侧的额外空间。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Margin {
     pub left: f32,
@@ -367,7 +371,7 @@ impl Margin {
         )
     }
 
-    /// Shrink a rectangle and collapse over-constrained axes at their center.
+    /// 收缩矩形；某轴空间不足时在中心折叠为零。
     pub fn shrink_rect_clamped(self, rect: Rect) -> Rect {
         let shrunk = self.shrink_rect(rect);
         let center = (rect.min + rect.max) * 0.5;
@@ -428,7 +432,7 @@ impl core::ops::AddAssign for Margin {
     }
 }
 
-/// Drop shadow parameters applied to a frame background.
+/// 应用于 Frame 背景的投影参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
     pub offset: Vec2,

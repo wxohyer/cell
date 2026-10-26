@@ -1,4 +1,4 @@
-//! Blueprint template palette. Search and disclosure use standard EUI controls.
+//! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
 #[cfg(test)]
 #[path = "sync_number_palette_tests.rs"]
 mod sync_number_palette_tests;
@@ -18,16 +18,17 @@ use eui::{
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
+/// 从节点库拖出的冻结条目与目标画布租约，供 Host 生成创建命令。
 #[derive(Clone, Debug)]
 pub struct PaletteDrop {
     pub context: BlueprintEditContext,
     pub template: NodeTemplate,
     pub point: Option<Vec2>,
     pub geometry: CanvasGeometry,
-    /// Exact immutable entry selected by the user; the Host sends it through
-    /// CreateLibraryCall and the ordinary Project Command admission path.
+    /// 用户选中的精确不可变条目；Host 经 CreateLibraryCall 和普通 Project Command 接入路径处理。
     pub library: Option<LibraryCatalogEntry>,
 }
+/// 节点库共享的只读目录、可写能力、拖放预览与请求队列，不拥有作者文档。
 #[derive(Default)]
 struct State {
     context: Option<BlueprintEditContext>,
@@ -43,6 +44,7 @@ struct State {
     drops: Vec<PaletteDrop>,
     roots: Vec<(WidgetId, WidgetId)>,
 }
+/// 节点库共享状态句柄，供 Host 同步目录、上下文和消费拖放请求。
 #[derive(Clone, Default)]
 pub struct BlueprintPalette {
     state: Rc<RefCell<State>>,
@@ -51,8 +53,7 @@ impl BlueprintPalette {
     pub fn new() -> Self {
         Self::default()
     }
-    /// A read-only catalog from the composition root. Replacing it revokes old
-    /// drag leases, without changing any Blueprint document or author revision.
+    /// 组合根提供只读目录；替换目录退役旧拖放租约，不改变蓝图文档或作者修订。
     pub fn set_library_catalog(&self, catalog: Vec<LibraryCatalogEntry>) {
         let mut state = self.state.borrow_mut();
         if state.library_catalog.len() == catalog.len()
@@ -107,8 +108,7 @@ impl BlueprintPalette {
             || s.writable != writable
             || s.geometry.is_some() != geometry.is_some();
         if appearance_changed || s.geometry != geometry {
-            // Geometry is a drag lease, not palette appearance. Panning must
-            // revoke stale drops without repainting every fixed-size row.
+            // 几何是拖放租约，不是节点库外观；平移使旧拖放失效，不应重绘每个固定尺寸行。
             s.generation = s.generation.wrapping_add(1);
             s.drops.clear();
             let cleared_preview = s.preview.take().is_some();
@@ -204,8 +204,7 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
         ("数学", vec![Add, Multiply]),
         ("工具", vec![PrintString, Delay, FormatText, Append]),
     ];
-    // Keep existing groups and ordering; new templates follow the shared
-    // registry category rather than a second manually maintained allowlist.
+    // 保留已有分组及顺序；新模板遵循共享注册表分类，不维护第二份手工白名单。
     for template in NodeTemplate::ALL {
         if matches!(
             template,
@@ -332,6 +331,7 @@ fn muted() -> Color32 {
 fn empty_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
 }
+/// 组合搜索框、滚动区和节点行的节点库 Widget，管理本地过滤与绘制状态。
 struct Palette {
     id: WidgetId,
     bounds: Rect,
@@ -584,7 +584,7 @@ impl Widget for Palette {
         }
     }
     fn handle_event(&mut self, _ctx: &mut EventContext<'_>, event: &UiEvent) {
-        // This ancestor receives the unscrolled position before ScrollView translates child events.
+        // ScrollView 转换子事件前，此祖先先收到未滚动坐标。
         if let Some(pointer) = editor_input::pointer(event) {
             self.state.borrow_mut().pointer = Some((self.id, pointer.position));
         }
@@ -674,6 +674,7 @@ impl Widget for Palette {
         r.pop_clip();
     }
 }
+/// 节点库可见条目容器，负责子行布局及失效传播。
 struct Rows {
     id: WidgetId,
     bounds: Rect,
@@ -729,6 +730,7 @@ impl Widget for Rows {
         }
     }
 }
+/// 单条节点库条目的本地拖动状态，绑定原目录和画布代际。
 #[derive(Clone)]
 struct Drag {
     drop: PaletteDrop,
@@ -736,6 +738,7 @@ struct Drag {
     moved: bool,
     generation: u64,
 }
+/// 节点模板或库调用的保留卡片，负责命中、绘制及拖动候选。
 struct Row {
     id: WidgetId,
     owner: WidgetId,
@@ -893,7 +896,7 @@ impl Widget for Row {
         self.dirty || self.painted != self.state.borrow().paint_epoch
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        // The row has fixed geometry; permission and drag feedback only paint.
+        // 行几何固定；权限与拖放反馈只影响绘制。
         if self.is_dirty() {
             eui::WidgetInvalidation::Paint
         } else {
@@ -1190,8 +1193,7 @@ mod tests {
             panned.origin += Vec2::new(step as f32 * 10., step as f32 * 5.);
             palette.set_context(Some(context), Some(panned), true);
             palette.invalidate_changed_views(&mut scene);
-            // Geometry alone must retain the palette mesh. Pointer dispatch has
-            // its own scene-level paint invalidation, tested separately below.
+            // 仅几何变化应保留节点库 Mesh；指针分派有独立的场景绘制失效，下面另行测试。
             let frame = scene.update(size, Default::default());
             assert_active_subtree_clean(scene.root());
             assert_eq!(
@@ -1205,8 +1207,7 @@ mod tests {
             assert!(std::sync::Arc::ptr_eq(&before.mesh, &frame.mesh));
             assert!(!row.is_dirty());
         }
-        // Non-idle pointer input bypasses UiScene's idle fast path. The scene
-        // may rebuild its frame mesh, but no palette node may request layout.
+        // 非空闲指针输入绕过 UiScene 空闲快路；场景可重建帧 Mesh，但节点库控件不得请求布局。
         for step in 1..=12 {
             let frame = scene.update(
                 size,

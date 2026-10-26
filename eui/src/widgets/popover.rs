@@ -12,6 +12,7 @@ use crate::{
     style::Theme,
 };
 
+/// 文本提示浮层，拥有显示内容、派生文本位置与可见状态，向场景登记弹层策略。
 #[derive(Clone, Debug)]
 pub struct Popover {
     id: WidgetId,
@@ -27,6 +28,7 @@ pub struct Popover {
 }
 
 impl Popover {
+    /// 创建主题管理、初始隐藏的文本浮层。
     pub fn new(content: impl Into<String>) -> Self {
         Self::themed(
             content.into(),
@@ -35,6 +37,7 @@ impl Popover {
         )
     }
 
+    /// 使用调用方完整拥有的显式样式构造控件，后续默认主题切换不覆盖该样式。
     pub fn with_style(content: impl Into<String>, style: PopoverStyle) -> Self {
         Self::themed(content.into(), style, false)
     }
@@ -54,6 +57,7 @@ impl Popover {
         }
     }
 
+    /// 静默切换可见性；变化时请求 Layout 与重绘并返回 true，不发出关闭 Action。
     pub fn set_visible(&mut self, visible: bool) -> bool {
         if self.visible == visible {
             return false;
@@ -64,10 +68,12 @@ impl Popover {
         true
     }
 
+    /// 查询浮层当前是否显示。
     pub fn is_visible(&self) -> bool {
         self.visible
     }
 
+    /// 静默替换内容并刷新文本位置；内容变化请求 Layout 与重绘。
     pub fn set_content(&mut self, content: impl Into<String>) {
         let content = content.into();
         if self.content != content {
@@ -78,10 +84,12 @@ impl Popover {
         }
     }
 
+    /// 返回当前解析后的样式配置。
     pub fn style(&self) -> &PopoverStyle {
         &self.style
     }
 
+    /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut PopoverStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -132,6 +140,7 @@ impl Popover {
         (body.width() - self.style.padding.x * 2.0).max(0.0)
     }
 
+    /// 按正文矩形及实际三角箭头判断几何包含关系，不额外检查可见性。
     pub fn contains_point(&self, point: Vec2) -> bool {
         let body = self.body_rect();
         if rect_contains(body, point) {
@@ -301,6 +310,7 @@ impl Widget for Popover {
     }
 }
 
+/// 文本提示浮层的尺寸、留边、箭头、文字和表面外观配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopoverStyle {
     pub size: Vec2,
@@ -316,6 +326,7 @@ pub struct PopoverStyle {
 }
 
 impl PopoverStyle {
+    /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             size: Vec2::new(220.0, 148.0),
@@ -348,6 +359,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl Popover {
+    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
     fn apply_resolved_style(&mut self, style: PopoverStyle) {
         if self.style == style {
             return;
@@ -356,6 +368,7 @@ impl Popover {
         self.style = style;
         self.dirty = true;
     }
+    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
     pub(crate) fn set_declarative_style(&mut self, style: PopoverStyle) {
         self.theme_managed = false;
         self.declarative_managed = true;
@@ -364,6 +377,7 @@ impl Popover {
 }
 
 impl PopoverStyle {
+    /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.size == other.size
             && self.padding == other.padding
@@ -375,6 +389,7 @@ impl PopoverStyle {
 }
 
 impl Popover {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }

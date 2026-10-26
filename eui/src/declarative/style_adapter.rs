@@ -11,8 +11,7 @@ type PrepareStyle = dyn Fn(
     Option<&dyn Any>,
 ) -> Result<PreparedWidgetStyle, DeclarativeError>;
 
-/// A validated, infallible in-place field update. Preparation must not mutate
-/// the widget; applying must preserve its identity, children and editing state.
+/// 已完成校验的原地样式更新；准备阶段不得修改控件，应用阶段保留身份、子节点与编辑状态。
 pub struct PreparedWidgetStyle {
     apply: Box<ApplyStyle>,
     state: Option<Box<dyn Any>>,
@@ -20,6 +19,7 @@ pub struct PreparedWidgetStyle {
 }
 
 impl PreparedWidgetStyle {
+    /// 保存准备或应用回调，供声明式样式更新复用；回调必须遵守只读准备、保身份应用的协议。
     pub fn new(apply: impl FnOnce(&mut dyn Widget) + 'static) -> Self {
         Self {
             apply: Box::new(apply),
@@ -28,12 +28,13 @@ impl PreparedWidgetStyle {
         }
     }
 
-    /// Carries per-widget adapter state into the next successful update.
+    /// 把当前控件的适配状态传递给下一次成功更新。
     pub fn with_state(mut self, state: impl Any) -> Self {
         self.state = Some(Box::new(state));
         self
     }
 
+    /// 消费一次性补丁并返回下一轮适配状态；组合补丁按登记顺序应用，目标身份与类型须保持有效。
     pub(crate) fn apply(self, widget: &mut dyn Widget) -> Option<Box<dyn Any>> {
         if let Some((first, second)) = self.chained {
             return Some(Box::new((first.apply(widget), second.apply(widget))));
@@ -43,20 +44,21 @@ impl PreparedWidgetStyle {
     }
 }
 
+/// 类型化样式基线与完整覆盖标志，跟踪后续主题所有权。
 #[derive(Clone)]
 struct TypedStyleState<S> {
     value: S,
     explicitly_owned: bool,
 }
 
-/// Style validation and application registered by the widget's owner. The
-/// declarative runtime never dispatches by concrete widget type.
+/// 由控件所有者登记样式校验和应用策略，声明式运行层不按具体控件类型分派。
 #[derive(Clone)]
 pub struct WidgetStyleAdapter {
     prepare: Arc<PrepareStyle>,
 }
 
 impl WidgetStyleAdapter {
+    /// 保存准备或应用回调，供声明式样式更新复用；回调必须遵守只读准备、保身份应用的协议。
     pub fn new(
         prepare: impl Fn(
             &dyn Widget,
@@ -70,7 +72,7 @@ impl WidgetStyleAdapter {
         }
     }
 
-    /// Receives state from the last committed update for this widget.
+    /// 接收该控件上一次成功应用的适配状态。
     pub fn stateful(
         prepare: impl Fn(
             &dyn Widget,
@@ -85,8 +87,7 @@ impl WidgetStyleAdapter {
         }
     }
 
-    /// Builds from the new theme baseline, then applies declared fields. A
-    /// subsequent direct style mutation takes ownership of the complete style.
+    /// 先按新主题建立基线，再覆盖已声明字段；后续直接修改 style 表示接管完整样式。
     pub fn typed<W: Widget, S: Clone + PartialEq + 'static>(
         get: fn(&W) -> &S,
         get_mut: fn(&mut W) -> &mut S,
@@ -102,7 +103,7 @@ impl WidgetStyleAdapter {
         )
     }
 
-    /// Typed adapter with a field-aware setter that reports Paint/Layout itself.
+    /// 由类型化 setter 应用字段补丁，并准确标记 Paint 或 Layout 失效。
     pub fn typed_with_setter<W: Widget, S: Clone + PartialEq + 'static>(
         get: fn(&W) -> &S,
         set: impl Fn(&mut W, S) + 'static,
@@ -146,7 +147,7 @@ impl WidgetStyleAdapter {
                             .downcast_mut::<W>()
                             .expect("validated style target type");
                         set(typed, prepared);
-                        // Composite styles may project into an existing inner input.
+                        // 组合样式可以投影到已有内部输入框，不必重建控件。
                         typed.apply_theme(&theme);
                     }),
                 })
@@ -154,8 +155,7 @@ impl WidgetStyleAdapter {
         }
     }
 
-    /// Composes independently owned styles on the same widget. Both are
-    /// prepared before either is applied.
+    /// 合并同一控件上各自拥有的样式；所有补丁均准备成功后才应用。
     pub fn and(self, other: Self) -> Self {
         Self::stateful(move |widget, style, theme, previous| {
             type States = (Option<Box<dyn Any>>, Option<Box<dyn Any>>);
@@ -172,8 +172,7 @@ impl WidgetStyleAdapter {
                 theme,
                 previous.and_then(|value| value.1.as_deref()),
             )?;
-            // State is assembled after application, since composed adapters may
-            // themselves carry state produced by their validated patches.
+            // 应用后再组装适配状态，因为被组合的适配器也会在应用补丁时产生新状态。
             Ok(PreparedWidgetStyle {
                 state: None,
                 apply: Box::new(|_| {}),
@@ -182,6 +181,7 @@ impl WidgetStyleAdapter {
         })
     }
 
+    /// 调用只读准备策略生成一次性补丁；返回错误时不得修改控件，旧样式与编辑状态保持。
     pub(crate) fn prepare(
         &self,
         widget: &dyn Widget,

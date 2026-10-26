@@ -1,4 +1,4 @@
-//! Presentation-property Draft. Only explicit confirmation queues one author operation.
+//! 展示属性草稿；只有明确确认才排队一次作者操作。
 use super::*;
 
 thread_local! {
@@ -42,6 +42,7 @@ impl PropertyObject {
     }
 }
 
+/// 注释/组尺寸和颜色的本地候选，保留对象基线、错误及展示代际。
 pub(crate) struct OrganizationPropertiesDraft {
     context: BlueprintEditContext,
     baseline: PropertyObject,
@@ -90,11 +91,13 @@ impl OrganizationPropertiesDraft {
     }
 }
 
+/// 属性弹出面板的保留控件及模板，与对应草稿代际绑定。
 pub(crate) struct OrganizationPropertiesControls {
     root: eui::WidgetRef,
     template: TemplateInstance,
     generation: u64,
 }
+/// 属性控件动作的目标与代际租约，拒绝旧面板迟到输入。
 #[derive(Clone)]
 pub(crate) struct OrganizationPropertiesLease {
     context: BlueprintEditContext,

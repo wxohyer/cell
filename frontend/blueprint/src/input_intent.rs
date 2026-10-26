@@ -1,7 +1,7 @@
-//! Shared semantic input vocabulary plus the Blueprint fixture-only disconnect fallback.
+//! 共用语义输入词汇，以及仅用于蓝图夹具的断开回退绑定。
 pub use editor_ui_shared::input_intent::*;
 
-/// Device binding for the read-only node context action. Views consume the intent.
+/// 只读节点上下文动作的设备绑定；视图只消费意图。
 pub fn context_request_position(pointer: &PointerIntent) -> Option<math::Vec2> {
     (pointer.phase == PointerPhase::Begin && pointer.button == eui::PointerButton::Secondary)
         .then_some(pointer.position)

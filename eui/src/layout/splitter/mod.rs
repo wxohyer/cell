@@ -1,4 +1,4 @@
-//! General retained split layout. Panel sizes are view state, never author writes.
+//! 通用保留式分隔布局。面板尺寸属于视图状态，不是作者写入。
 use super::{LayoutSupport, MeasureInput};
 use crate::{
     EventContext, LayoutConstraints, PointerEventKind, Renderer, SemanticsRole, Theme, UiAction,
@@ -29,6 +29,7 @@ fn contains(r: Rect, p: Vec2) -> bool {
         && p.y <= r.max.y
 }
 
+/// 分隔布局配置无法接受时的字段错误，修改前返回以保留有效状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SplitterError(pub &'static str);
 impl std::fmt::Display for SplitterError {
@@ -38,6 +39,7 @@ impl std::fmt::Display for SplitterError {
 }
 impl std::error::Error for SplitterError {}
 
+/// Splitter 面板横向或纵向排列的主轴方向。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SplitterOrientation {
     #[default]
@@ -53,6 +55,7 @@ impl SplitterOrientation {
         }
     }
 }
+/// 分隔条折叠按钮的自动、常显或隐藏策略。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SplitterCollapseIconMode {
     #[default]
@@ -70,6 +73,7 @@ impl SplitterCollapseIconMode {
         }
     }
 }
+/// 分隔条视觉、命中尺寸、焦点颜色与键盘步长配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitterStyle {
     pub preferred_size: Vec2,
@@ -116,6 +120,7 @@ impl SplitterStyle {
         };
     }
 }
+/// 一次分隔条手势的基线、尺寸限制和候选；取消恢复原尺寸与折叠状态。
 #[derive(Clone)]
 struct Lease {
     separator: usize,
@@ -127,12 +132,15 @@ struct Lease {
     high: Vec<f32>,
     key: Option<UiKey>,
 }
+/// 分隔条或折叠按钮的局部命中结果，定位到当前面板边界。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Bar(usize),
     Collapse(usize, bool),
 }
 
+/// 保留多面板正文、尺寸和折叠状态的通用分隔容器。
+/// 指针/键盘租约保存基线与候选，确认或取消后统一结束手势；宿主负责作品命令。
 pub struct Splitter {
     id: WidgetId,
     panels: Vec<SplitterPanel>,
@@ -169,11 +177,13 @@ impl Default for Splitter {
     }
 }
 impl Splitter {
+    /// 创建由主题管理的空分隔布局。
     pub fn new() -> Self {
         let mut v = Self::with_style(Default::default());
         v.theme_managed = true;
         v
     }
+    /// 归一化显式样式并创建空分隔布局，初始不包含面板或手势租约。
     pub fn with_style(mut style: SplitterStyle) -> Self {
         style.normalize();
         Self {
@@ -219,6 +229,7 @@ impl Splitter {
     pub fn sizes(&self) -> &[f32] {
         &self.sizes
     }
+    /// 读取当前手势候选尺寸；没有活动租约时返回 None。
     pub fn preview_sizes(&self) -> Option<&[f32]> {
         self.lease.as_ref().map(|l| l.candidate.as_slice())
     }
@@ -243,6 +254,7 @@ impl Splitter {
     pub fn style(&self) -> &SplitterStyle {
         &self.style
     }
+    /// 退役当前手势后取得显式样式借用，退出主题/声明式托管并使布局失效。
     pub fn style_mut(&mut self) -> &mut SplitterStyle {
         self.retire();
         self.theme_managed = false;
@@ -251,6 +263,7 @@ impl Splitter {
         self.dirty = true;
         &mut self.style
     }
+    /// 应用显式样式并退出主题/声明式托管，按统一路径退役手势和归一化尺寸。
     pub fn set_style(&mut self, style: SplitterStyle) {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -280,6 +293,7 @@ impl Splitter {
         self.style = s;
         self.dirty = true;
     }
+    /// 切换主轴前退役手势，随后使布局和绘制失效。
     pub fn set_orientation(&mut self, value: SplitterOrientation) {
         if self.orientation != value {
             self.retire();
@@ -288,6 +302,7 @@ impl Splitter {
             self.dirty = true;
         }
     }
+    /// 切换延迟预览模式前退役当前手势，避免跨模式复用旧候选。
     pub fn set_lazy(&mut self, value: bool) {
         if self.lazy != value {
             self.retire();
@@ -295,6 +310,7 @@ impl Splitter {
             self.dirty = true;
         }
     }
+    /// 启用状态变化时退役手势并调整活动分隔条，不延续失效租约。
     pub fn set_enabled(&mut self, value: bool) {
         if self.enabled != value {
             self.retire();
@@ -303,6 +319,7 @@ impl Splitter {
             self.dirty = true;
         }
     }
+    /// 切换折叠按钮显示策略前退役手势并请求重绘。
     pub fn set_collapse_icon_mode(&mut self, value: SplitterCollapseIconMode) {
         if self.icons != value {
             self.retire();
@@ -316,6 +333,7 @@ impl Splitter {
             self.dirty = true;
         }
     }
+    /// 验证面板配置与数量预算后接管正文，保留其他面板身份并重建尺寸分配。
     pub fn push_panel(&mut self, mut panel: SplitterPanel) -> Result<WidgetId, SplitterError> {
         panel.config.validate()?;
         if self.panels.len() >= SPLITTER_MAX_PANELS {
@@ -346,6 +364,7 @@ impl Splitter {
         self.dirty = true;
         Ok(id)
     }
+    /// 移出指定面板前退役手势，随后协调尺寸与活动分隔条。
     pub fn remove_panel(&mut self, index: usize) -> Option<SplitterPanel> {
         if index >= self.panels.len() {
             return None;
@@ -366,6 +385,7 @@ impl Splitter {
         self.dirty = true;
         Some(p)
     }
+    /// 校验新配置后退役旧手势并替换策略；非法配置不修改面板。
     pub fn set_panel_config(
         &mut self,
         index: usize,
@@ -394,6 +414,7 @@ impl Splitter {
         self.dirty = true;
         Ok(true)
     }
+    /// 验证完整像素尺寸列表后一次替换，退役手势、协调折叠状态并请求布局。
     pub fn set_sizes(&mut self, sizes: &[f32]) -> Result<bool, SplitterError> {
         if sizes.len() != self.panels.len()
             || sizes.iter().any(|s| !s.is_finite() || *s < 0.)
@@ -418,6 +439,7 @@ impl Splitter {
         self.reconcile();
         Ok(true)
     }
+    /// 退役手势并清除当前/暂停尺寸，按面板默认配置重建布局。
     pub fn reset_sizes(&mut self) -> bool {
         self.retire();
         self.sizes.clear();
@@ -432,6 +454,7 @@ impl Splitter {
         self.reconcile();
         true
     }
+    /// 校验目标及折叠能力后修改保留视图状态；取消旧手势并重新协调尺寸。
     pub fn set_panel_collapsed(
         &mut self,
         index: usize,
@@ -473,6 +496,7 @@ impl Splitter {
         }
         Ok(self.collapse(index, collapsed))
     }
+    /// 查询当前面板分配是否满足各自尺寸限制。
     pub fn constraints_satisfied(&self) -> bool {
         let total = self.total();
         self.panels.iter().zip(&self.sizes).all(|(p, size)| {
@@ -964,7 +988,7 @@ impl Widget for Splitter {
         LayoutSupport::Slot
     }
     fn arrange(&mut self, rect: Rect) {
-        // Legacy wrappers also pass an already resolved rectangle through arrange.
+        // 旧包装器也会把已解析矩形传给 arrange。
         self.arrange_in_slot(rect);
     }
     fn layout(&mut self, origin: Vec2, size: Vec2) {

@@ -1,177 +1,108 @@
-# UI frontend
+# UI 编辑器前端
 
-Owns the UI editor's registration, author canvas, widget palette, hierarchy, layout
-Inspector, slot interactions and retained preview. The UI stays visually aligned with
-the M0 current running screenshot. UI author document and Project Adapter remain in
-`editor/ui`; ProjectSession, accepted commands and GPU submission remain in the shell/host.
-Public entries are `DESCRIPTOR`, `UiAuthorViews`, `UiAuthorAction`, `LayoutPreview` and
-`UiFontReceipt`. The Workbench Inspector shell is declared in
-[`ui/inspector.eui.xml`](ui/inspector.eui.xml), with keyed field templates under
-`ui/inspector_*_row.eui.xml`. `inspector_rows` owns transient focus and revision-bound
-edit leases; `inspector_schema` projects stable keys, and
-`ui_editor::slot_inspector` parses Slot fields. Alignment and anchor presets use
-shared `eui_components` controls. Confirmed edits become one Host Project Command. Validate
-with `cargo test --locked -p ui_editor_frontend` and the
-Cell Editor integration tests. The app's UI ProjectController adapter is still pending
-Shell slimming in M5; this crate must not grow a second author document or undo history.
-Inspector confirmations keep bounded per-field Pending / Rejected feedback. Same-frame
-Enter/blur duplicates are coalesced before dispatch; later Busy or stale candidates keep
-their text and require explicit reconfirmation, preserving the original lease. Completion
-must match the authoritative field projection (Slot values use the domain normalizer),
-not merely an unrelated revision change. Editor cancellation discards only the focused
-local candidate and preserves dispatched requests; Modal and Preview focus stay scoped.
-Identical Inspector presentation reuses the retained controls without mutable Scene visits.
-The comparison includes full target/value/permission/error, focus and visual theme data;
-actions and receipts invalidate the disposable cache. Pending receipts still run their
-existing reducer, while stable rejected candidates retain their text and diagnostics.
-Selection round trips restore the title control binding even when the final snapshot is equal.
-Sidebar rebinding compares the exact shared source before any mutable Scene lease.
-A repeated source keeps the widget-path index and idle tree clean; a real source change
-retains the existing replacement, stale-input retirement and search-focus handoff path.
-`inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
-Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
-Inspector background remains a retained leaf to preserve the current Workbench
-appearance; editable fields are separate declarative controls in a scroll container.
-Slot fields are mounted in a declarative `Collapse`, with a nested 边距 group
-for the existing four `item.margin` values (the equivalent of parent Slot padding).
-Its editable header displays one number for equal sides, or comma-separated
-left, top, right, bottom values. Confirming one finite number sets all four sides;
-confirming four finite numbers sets each side in one existing Slot command.
-The header remains editable when folded. Overlay slots place horizontal and vertical
-alignment immediately after the margin group; both use shared guide-and-bar icons.
-Folding is presentation-only and keeps field IDs, values and command leases; root
-widgets have no Slot group. The anchor picker shows the current preset icon and
-opens a three-column, four-row vector-icon grid. Custom anchors and mixed selections
-are displayed explicitly; selecting a preset still submits one existing layout command.
-The live [`ui/document.eui.xml`](ui/document.eui.xml) mounts the typed author canvas
-as the document root. The document has no local toolbar or floating tool hit region.
-The Host's TitleBar presents grouped mode, save/history and zoom/fit tools plus the canvas-size control. `UiAuthorViews::mode` and
-`activate_titlebar_mode` preserve the original preview interaction/clipboard
-lifecycle; `toolbar_state` projects the original save capability and canvas-size
-label. Typed `UiAuthorToolbarAction::{Save, ZoomOut, ZoomIn, CycleCanvasSize}` enters
-`activate_titlebar_action`, using the current document state.
-Saving still queues one revision-bound `UiAuthorAction::Save`; zoom and canvas-size
-changes remain view operations. These tools are mounted only in the Host TitleBar.
-`document::UiDocument` owns the applied author revision and is the sole installer
-of its preview body/font patch. Sidebar rebinding and tab activation reuse that
-preview; dropping the document releases it even if sidebar handles remain.
-`hierarchy_intent` plans UI tree drops from the immutable LayoutDocument and
-returns a typed reorder/reparent request for the Host's one Project Command.
-`hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
-with the current component icons and ordered children. Each node reserves its
-known child-link count before recursively appending available children; the
-existing missing-link filtering and depth limit still apply. Validation and
-Native/Web allocation comparisons are tracked in
-[the hierarchy allocation record](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md).
-The retained component library acknowledges only controls/cards rendered in the current
-paint. Cleanup through an inactive sidebar cannot discard unpainted geometry or theme
-debt; an intervening layout, filter rebuild or input retires an old snapshot's paint
-acknowledgement. Shared author epochs change card appearance/input leases without
-requesting layout. Filter results and real width changes still measure their new rows.
-The live Workbench hierarchy and component-library mount points are declared in
-[`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
-[`ui/palette.eui.xml`](ui/palette.eui.xml) and contributed by this frontend's
-`REGISTRATION`; their complex tree/cards remain retained controls.
+`ui_editor_frontend`（`frontend/ui`）提供 UI 作品的设计画布、层级、组件库、属性编辑和作者预览。
+它呈现作者状态、管理临时交互，将确认的编辑意图交给 Host 的正式命令路径。
 
-The default canvas-size mode is `UiCanvasSizeMode::Fullscreen`: the author preview
-root receives the available author-canvas client size and resizes with its Host.
-This is a viewing mode, not operating-system fullscreen or stored root dimensions.
-The cycle retains fixed 800×600, 1024×768 and 390×844 frames before returning to
-Fullscreen. `canvas_size_mode` and `toolbar_state` expose the mode and display label.
-`zoom_factor` reports actual logical canvas scale (1.0 is 100%, one-to-one).
-`set_zoom_factor` accepts finite 0.1–8.0 scale, anchors the canvas center, and cancels
-view/author interaction candidates without a Project Command. `fit_canvas` centers
-the host-sized root or fixed viewing frame in the visible client area: Design excludes
-the 24-logical-pixel top/left rulers, while Preview uses the whole canvas. Fixed frames
-retain their additional viewing margin. A canvas fully occupied by rulers cannot fit;
-a small positive fit may be below 10%. Explicit
-zoom persists through subsequent layout and resize; only an explicit fit changes it.
-Initial Design placement reserves the rulers. Design/Preview transitions add/remove
-their fixed 24px offset exactly once, preserving zoom and pan relative to the visible
-client; repeated activation of the same mode does not accumulate offsets. A transition
-retires the previous author drag even if both mode changes occur before the next frame.
-Grid lines and ruler ticks use the exact content scale, including fits below 0.1%,
-with adaptive world-space steps that keep their screen spacing readable.
-Long or negative ruler values stay on one line, fitting the fixed gutter with a
-shared 9px glyph raster LOD instead of wrapping their digits.
-Relative Zoom Out below 10% retains the current fit as its lower bound instead of enlarging it.
-Design ruler overlays exclude author hit targets and pinch anchors; wheel navigation
-still pans the canvas. A captured author drag is retired if its canvas bounds move or
-resize, so release cannot commit a Draft expressed in an old screen coordinate frame.
-All these choices are per-document view state and do not enter author serialization,
-revision, save format or history.
+颜色弹层与滚动条的当前验证范围见[验收记录](docs/inspector-color-scrollbar-acceptance.md)。
+对齐控件复用 SegmentedControl 的职责、测试和实际运行结果见[对齐验收记录](docs/inspector-alignment-segmented-acceptance.md)。
 
-## 控件配置与外观
+## 职责与边界
 
-Inspector 在原身份、父容器和 Slot 后提供默认折叠的“控件配置与外观”组。
-按真实注册能力及明确白名单开放 TextInput 占位文字、密码遮罩、禁用、只读、失焦提交和静态提示；
-Label 字号、有限字重、字体族、对齐及颜色；Button 类型、启用与常用状态样式；Frame 装饰、内容边距和阴影。
-外部尺寸、Anchor 与 Margin 仍在父 Slot。绑定、on-*、command 和业务校验入口不在本组。
+- **负责**控件选择、画布变换、视图模式、层级投影、属性草稿、事件入口及预览同步。
+- **作品格式与规则**属于 `ui_editor`；正文、权限、修订、Undo/Redo、保存和恢复由 ProjectSession 管理。
+- **Workbench 装配、命令调度与跨域导航**由 Host 完成；Logic 蓝图文档也由 App 组合根持有。
+- **运行实例与物化**复用 Player，前端仅补作者文档准备和资源占位显示。
+- **展示缓存可丢弃**，不能用于替代作者权威、重新执行已发送请求或形成独立历史。
 
-每行标出默认/主题、CSS、此控件字面值、主题 token 或混合来源。文字/token 编辑和有限枚举选择
-保留作者原始值；占位文字、静态提示的空格不被修剪。重置只删除该控件属性覆盖，重新使用作者
-stylesheet 与主题优先级，不修改共享 CSS。只读字段只使用当前 `read-only`，不转换历史别名。
-多选只显示共通能力；一次修改进入 `UiAuthorAction::SetProperties` 和正式 `ui.properties_set`，
-整批纯校验、一次事务/历史。无效候选不改作者；现有 Busy、冻结基线、错误保留和显式重新确认继续适用。
+## 功能模块与核心类型
 
-Host Theme 透传内层 LayoutPreview，主题切换通过已有 style adapter 保留预览/Widget 身份和输入状态；
-必要的布局更新由原几何 generation 观察，不改变作者 revision。字体族使用已注册字体及 fallback；
-有限字重是 400/600，完整字体浏览、下载、系统自动填充与复杂 CJK 多权重回退另行规划。
+| 功能模块 | 核心类型 / 入口 | 作用 |
+| --- | --- | --- |
+| 文档与注册 | [`UiDocument`](src/document.rs)、[`REGISTRATION`](src/lib.rs) | 文档前端生命周期、已安装投影；贡献属性、层级和组件库模板 |
+| 作者视图 | [`UiAuthorViews`](src/author_view.rs)、`UiAuthorAction` | 协调选择、交互草稿、模式和动作队列 |
+| 设计与预览 | `UiAuthorMode`、`UiAuthorSurface` | 分别表达 Design/Preview 与 Layout/Logic，两个状态独立 |
+| 作者预览 | [`LayoutPreview`](src/author_preview.rs)、`PreviewGeometry`、`PreviewGeneration` | 持有真实 EUI 控件、来源和几何投影，校验预览租约 |
+| 组件库 | [`UiWidgetPalette`](src/ui_widget_palette.rs)（内部类型） | 展示注册控件、筛选卡片并管理输入资格 |
+| 层级 | [`hierarchy::roots`](src/hierarchy.rs)、[`UiHierarchyMove`](src/hierarchy_intent.rs) | 投影有序控件树，规划重排和重新设父级 |
+| 属性面板 | [`UiInspectorRows`](src/inspector_rows.rs)、`UiInspectorLease` | 保留属性行，管理焦点、冻结基线、确认/取消与 Pending/Rejected 反馈 |
+| 字段投影 | [`UiInspectorFieldSpec`](src/inspector_schema.rs)、`UiInspectorEditorKind` | 描述字段、来源、混合值和编辑器种类 |
+| 局部同步 | [`UiPropertyReceipt`](src/property_receipt.rs)、[`UiFontReceipt`](src/font_receipt.rs)、[`UiEmbeddedContentReceipt`](src/embedded_receipt.rs) | 安装已接受修改的有限切片，避免无关预览重建 |
+| 运行适配 | [`PreparedUiDocument`](src/prepared_scene.rs)、[`RuntimeUiInstance`](src/runtime_instance.rs) | 前者包装作者准备结果，后者是 Player 运行实例的类型别名 |
 
-## 预览语义访问
+## 界面入口
 
-`observe_preview_automation` 只读观察当前成功预览，返回脱敏语义、来源与几何租约；
-`preview_canvas_transform` 返回外层画布 bounds、pan 和实际 zoom，供 Host 映射坐标。
-`perform_preview_automation` 要求预览模式、对应作者 revision 和真实 Host 焦点，
-通过内层 UiScene 标准语义路径执行；UiFrame 平台效果进入原平台队列。ScrollIntoView 保留当前焦点。
-基础 Label、Button、TextInput 提供原生 AX 代理，验证完整 source、预览/布局租约与裁剪边界；
-复杂浮层动作仍明确拒绝。密码输入不暴露 value/selection。运行输入不改变作者文档或 Undo 历史。
+- [`ui/document.eui.xml`](ui/document.eui.xml)：作者画布；模式、保存/历史、缩放和画布尺寸位于 Host 标题栏。
+- [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml)、[`ui/palette.eui.xml`](ui/palette.eui.xml)：层级与组件库挂载点。
+- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：属性滚动区、Slot、边距、外观和事件分组。
+- `ui/inspector_*_row.eui.xml` 与相邻 CSS：字段布局和样式。
 
-## Layout / Logic 作者表面
+当前属性面板由 `UiInspectorRows` 组合，未整体使用通用 `eui::Inspector`。
+基础控件复用 EUI，稳定行身份复用 `editor_ui_shared::KeyedFieldRows`；
+对齐与 Anchor 选择复用 `eui_components`，未重新实现基础输入控件。
 
-`UiAuthorSurface::{Layout, Logic}` 是正交的文档导航状态，`UiAuthorMode::{Design, Preview}`
-继续表示原布局作者/交互预览模式。`UiDocument` 仅持有 Layout 画布；App 组合根持有同一资产的
-Blueprint 文档与显示/焦点切换，UI frontend 不依赖 Blueprint frontend，也不持有运行 UiInstance。
-切表面先调用 `UiInspectorRows::cancel_focused_draft_for_transition` 恢复本地缓冲、清除 IME
-并抑制取消后的 blur 提交，再调用 `UiDocument::prepare_surface_change` 清除画布 Draft，最后转移焦点。
-已发送的 Pending/Unknown 作者请求与已确认的动作队列继续消费。
+## 关键行为
 
-Inspector 事件入口由 `ui_editor::behavior::event_capabilities` 的真实宿主能力投影：根选择提供
-挂载/移除，支持相应事件的控件提供激活/值改变/提交。Logic 表面不显示
-Layout 事件按钮。Host 用 `set_author_project_context` 提供授权快照的精确 ProjectRevision，
-`begin_action_batch` 与 Pressed 冻结项目、资产、ProjectRevision、根、作者 revision 和事件目标。
-一次激活只排队 `UiAuthorAction::EnsureEventHandler(UiEventHandlerIntent)`。Host 先校验完整身份
-与原版本：已有处理器显示“打开…处理逻辑”，直接导航到原图，不写作者正文或历史；缺失
-处理器才进入所属 UI Asset Adapter 的一次正式 Project Command。前端不另建资源或 Undo。
+- **画布**：平移、缩放、标尺、适配和尺寸预设都是视图状态。默认 Fullscreen 跟随宿主客户区，
+  不改变操作系统全屏或作品根尺寸；显式缩放范围为 0.1–8.0，适配允许低于该范围。
+- **布局属性**：父 Slot 决定尺寸、边距和对齐，根节点无父 Slot。多选修改整批校验、一次命令。
+  共享 Slot 解析器负责单位和数值归一化，前端不另写一套布局规则。
+- **层级**：`hierarchy::roots` 按作者子边顺序投影稳定节点；按已知子边数预留空间，
+  仍保留缺失边过滤和深度限制。Native/Web 分配对照见
+  [层级分配记录](../../docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
+- **外观**：显示默认、CSS、字面值、token 或混合来源；重置删除控件覆盖，恢复 CSS/主题。
+  `none` 是显式无色，不能与重置互换。完整字体浏览和复杂 CJK 多字重回退尚不在当前能力内。
+- **确认与取消**：Enter/失焦同帧去重；拒绝保留候选及原租约，明确重新确认才建立新请求。
+  取消只丢弃本地草稿，已发出的 Pending/Unknown 请求继续消费结果。
+- **颜色**：右列复用 EUI `ColorPicker` 的色块/RGB 组合触发器，点击在字段旁展开原生弹层。
+  单色弹层直接显示色板，不额外放置顶部清空按钮或为它预留标题行。
+  拖动与输入先形成 Draft，原生确认或明确清空动作才提交一次；Escape/关闭取消当前未确认候选。
+  “源”和“重置”放在下方来源行，不挤占主颜色值；源码支持精确 HEX/token/none，重置删除控件覆盖，拾色结果沿用既有 8 位 HEX。
+- **对齐**：`AlignmentStripWidget` 仅把轴、图标和对齐值适配到受控 `SegmentedControl`，
+  不自行处理输入或绘制；混合值不高亮任何项。确认仍走原 `SetSlots` 命令路径，作者投影决定选中项。
+- **公式**：模态内编辑只更新候选预览，明确确认才提交节点 `text`；无效或超预算候选不能确认。
+- **事件与逻辑**：已有处理器直接导航，缺失处理器才请求正式创建；绑定/解绑仍走项目命令。
+  密码 TextInput 的作者端口保留，但安全宿主未接通，运行能力明确禁用。
+- **切换表面**：先取消属性本地草稿，再清理画布交互并交接焦点；不丢弃已发送的项目请求。
+- **局部回执**：核对项目、资产、游标和前后修订后更新展示。失败回退重建，不补发作者命令。
+  相同投影保留控件、光标和 IME；结构变化才增删对应行。
+  后续 TimePicker/DatePicker 复用 EUI 自带触发器/弹层，经各控件窄事件与规范值适配进入统一字段 Submitted、租约和回执路径。
+  三类 Picker 的确认事件不同，不能把 Opened/Closed 当作统一业务确认。
+- **预览自动化**：只读观察脱敏语义；执行要求 Preview、精确来源及真实 Host 焦点。
+  密码值与选区不暴露，运行输入不写作者历史。
+- **Plot**：保存配置与声明来源，不在作者预览中编译或求值蓝图函数；运行从冻结的项目来源准备。
 
-运行前只读 `UiInspectorRows::has_unconfirmed_draft` 和
-`UiAuthorViews::has_unconfirmed_canvas_draft`，在焦点改变前冻结启动判定。
-只聚焦未修改的文字框不算 Draft；文本偏离作者/已发送候选基线或存在 IME preedit 才算。
-Pending/Unknown 本身不算未确认编辑，新追加文字仍算。查询不推进作者 revision。
+## 依赖关系
 
-## 独立运行实例
+| 直接依赖 | 用途 |
+| --- | --- |
+| `ui_editor` | 作者文档、领域规则、字段解析与命令规划 |
+| `editor_ui_shared` | 注册、模板、稳定字段行和共享颜色编辑 |
+| `eui`、`eui_components`、`math` | 基础控件、组合编辑器、布局与几何 |
+| `cell_player`（`ui` feature） | 共享运行实例、资源代理及场景物化 |
+| `cell_project`、`db`、`cell_semantics`、`cell_id` | 项目上下文、身份、语义与回执 |
+| `cell_icons` | 编辑器图标 |
 
-`prepared_scene::PreparedUiDocument::from_layout/decode` 只读准备 UI 作者映像，
-只接受当前完整 schema 1，保留节点身份、父边 Slot 和资源组合。
-旧格式在只读准备时拒绝，不另走裸树 decoder，也不通过加载改写作者。作者预览和运行实例复用 `PreparedUiScene`
-构建、来源索引、共享字体/图片及父边映射；构建失败不替换之前的实例。
+`cell_ui` 与 `cell_ui_eui` 经领域层/Player 共享数据及转换，不是本包直接 Cargo 依赖。
+本包不依赖 Blueprint frontend。运行类型在本包的同名文件中重导出，实现归
+[`Player`](../../player/README.md)；组合 UI 的运行值、Owner、输入和装配预算不在此复制维护。
 
-`runtime_instance::RuntimeUiInstance` 独立拥有 UiScene、RuntimeUiState、来源映射与
-输入租约，不持有 UiAuthorViews、作者 Tab、Project writer 或 Undo。应用宿主将
-Run/Owner/区域挂载身份与 driver 的 generation/focus 租约组合；关闭作者 Tab 不等于
-关闭运行实例。创建后默认 Paused，真正挂载并获准运行后设置 Running。
+## 验证与专题
 
-Label、Button、TextInput 和 Checkbox 的文字、TextInput/Checkbox/Switch 的值、
-Slider/InputNumber/ProgressBar 的真实数值归一化有运行适配；不支持的操作明确报错。
-模型初始化只从已构建的 UI 配置捕获一次，之后 Host GetText/GetValue 读取模型，
-不读取 Widget。程序 setter 静默投影到 Widget，不产生用户 ValueChanged/Submitted；
-每个数值 setter 使用 EUI 同一 normalize 方法，模型与显示不会各自 clamp。
-数值函数库使用 `get_number`：先借用运行模型检查来源、敏感标记、数值类别及有限性，
-只复制 `f64`，不会先克隆任意 `UiValue` 或文本。布尔、文字与无值控件不自动转换为数值。
-调用方仍须持有 Runtime 当前调用签发的对象上下文并通过宿主授权与挂载/暂停/关闭门禁；
-这个模型 getter 本身不授予任何库能力，也不修改作者状态。
-运行 Visibility 在完成作者 CSS/元数据登记后包裹真实 Widget，能显示原本隐藏的节点，
-不会增加 CSS 标签或改作者树。Theme/DPI 重投影保留运行值、Visible/Enabled 覆盖。
+```bash
+python3 scripts/check_environment.py
+cargo test --locked -p ui_editor_frontend
+cargo check --locked -p ui_editor_frontend --target wasm32-unknown-unknown
+```
+
+作品能力修改需验证 GUI/无窗口命令等价、草稿确认/取消、冲突及保存重开；
+编译、单测和实际 Native/Web 验收分别记录。
+边界见[统一契约](../../docs/architecture/editor-interaction-command-contract.md)，
+字段/格式见[作者领域](../../editor/ui/README.md)，
+公式见[MathFormula](../../eui/docs/math-formula-implementation.md)，
+局部同步见[P1 记录](../../docs/development/large-document-p1-progress.md)，
+验证入口见[矩阵](../../docs/development/validation-matrix.md)。
+
+## 运行输入与来源契约
 
 输入驱动只接受 EUI 已归一化的 UiInput/UiEventKind。Running/Paused/Closing 门禁、
 实际窗口焦点和正 viewport 在编辑前生效。UiFrame.actions 通过同实例来源映射转换成
@@ -247,22 +178,20 @@ active focus order，按已挂载资源与调用方内容代理展开，不依�
 
 ### 可视颜色编辑
 
-文字、背景、边框及其状态颜色提供 16 px 色块入口和原精确 HEX/token 字段。
-色块打开全场景 Modal，在紧凑 Inspector/滚动容器外显示主题色板、色相、Alpha、
-HEX/token 与 RGBA 数值。候选控制器与颜色同步复用 `editor_ui_shared::color_editor`，色板使用 EUI ColorPicker 的 inline palette；其拖动结束
-只是候选更新，不是作者确认。深浅主题使用原语义 theme token。
+文字、背景、边框及其状态颜色复用单个 EUI ColorPicker 的色块/RGB 触发器，
+在字段旁打开原生弹层；浮层仍通过全场景 Portal 绘制，避免被属性滚动容器裁剪。
+“源”和“重置”位于第二行，单色弹层直接显示色板，不保留顶部清空按钮或标题空白。
+当前实现、视觉与实际保存重开证据见[颜色与滚动条验收](docs/inspector-color-scrollbar-acceptance.md)。
 
-Modal 在打开时冻结原字段的目标身份和作者 revision；所有拖动、HEX 和数值更新仅保留
-本地候选预览，确认后经原 `submit_inspector_field` / `ui.properties_set` 接受一次命令，
-由原作者投影刷新画布。取消、Esc、背景关闭、选择/表面或 revision 失效丢弃本地候选，
-已派发的 Pending 请求仍消费回执；Busy/Rejected 保留候选，要求明确重新确认。
-外层 HEX 字段继续使用原 Enter/blur 确认和同帧去重。打开关闭默认、CSS、token 或多选值
-不隐式写入字面值。`none` 是颜色属性的显式无色覆盖；“重置”删除覆盖恢复 CSS/主题，
-两者保留原序列化与作者校验，不能互相替代。
+编辑开始冻结原字段的完整目标身份和作者 revision。拖动、HEX/token 和数值变化仅更新
+本地 Draft，原生确认或明确清空才进入原 Submitted/Project Command 路径一次。
+重复 Completed 不再次提交；取消、Esc、关闭和选择/表面失效只丢弃未确认候选，
+已派发的 Pending 请求仍消费迟到回执；Busy/Rejected 不自动重发。
+打开关闭默认、CSS、token 或多选值不隐式写入字面值。
 
-RGB 数值使用 0–255 整数，Alpha 接受 0–1 有限数；保存继续使用原 8 位
-`#RRGGBB[AA]`，例如 0.5 量化为 `80`，读回约 0.502。非法数值或颜色不派发作者命令。
-旧文档的普通颜色修改沿用其原 schema，未新建颜色格式或独立历史。
+精确源码仍支持 HEX/token/none；`none` 是显式无色覆盖，“重置”删除覆盖恢复 CSS/主题，
+不能互相替代。拾色结果沿用原 8 位 HEX，例如 Alpha 0.5 量化为 `80`、读回约 0.502。
+非法数值或颜色不派发作者命令；颜色修改继续使用原 schema、序列化和项目历史。
 
 ## 事件入口
 

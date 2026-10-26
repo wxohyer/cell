@@ -1754,6 +1754,12 @@ mod tests {
 
     #[test]
     fn explorer_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows() {
+        for overlay in [false, true] {
+            explorer_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(overlay);
+        }
+    }
+
+    fn explorer_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows_for_mode(overlay: bool) {
         let mut model = ready_model();
         for index in 0..300 {
             let mut item = model.items[2].clone();
@@ -1771,6 +1777,15 @@ mod tests {
         let id = explorer.id();
         let mut scene = eui::UiScene::new(explorer);
         let size = Vec2::new(320., 360.);
+        scene.update(size, eui::UiInput::default());
+        // 初始主题装配会重建内部 ScrollView 样式，之后再配置本用例的轨道模式。
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let explorer = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectExplorer>()
+                .unwrap();
+            explorer.tree_scroll.style_mut().scrollbar.overlay = overlay;
+        });
         scene.update(size, eui::UiInput::default());
         scene.with_widget(id, |widget| {
             let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
@@ -1794,14 +1809,21 @@ mod tests {
                 let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
                 let viewport = explorer.tree_scroll.viewport_rect();
                 let scrollbar = explorer.tree_scroll.style().scrollbar;
+                assert_eq!(scrollbar.overlay, overlay);
                 assert!(explorer.tree_scroll.vertical_scroll_range() > 0.);
                 Vec2::new(
-                    viewport.max.x - scrollbar.padding - scrollbar.thickness * 0.5,
-                    viewport.min.y + scrollbar.padding + scrollbar.min_thumb_size * 0.5,
+                    if overlay {
+                        viewport.max.x - scrollbar.padding - scrollbar.thickness * 0.5
+                    } else {
+                        viewport.max.x + scrollbar.padding + scrollbar.thickness * 0.5
+                    },
+                    viewport.min.y
+                        + if overlay { scrollbar.padding } else { 0. }
+                        + scrollbar.min_thumb_size * 0.5,
                 )
             })
             .unwrap();
-        // Hover reveals overlay scrollbar chrome before its thumb receives Down.
+        // 先 hover 显示轨道，再验证命中的是实际滚动条，而不是资源树行。
         scene.update(
             size,
             eui::UiInput {
@@ -1812,6 +1834,15 @@ mod tests {
                 }),
                 ..Default::default()
             },
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| {
+                    let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                    explorer.tree_scroll.captures_pointer_before_children(start)
+                })
+                .unwrap(),
+            "overlay={overlay}: 测试必须命中滚动条轨道"
         );
         scene.update(
             size,

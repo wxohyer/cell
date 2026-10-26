@@ -58,6 +58,7 @@ pub struct CollapseEvent {
     pub active_keys: Vec<String>,
 }
 
+/// 报告折叠条目稳定 key 为空或重复的结构错误。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CollapseError {
     EmptyKey,
@@ -100,6 +101,7 @@ pub struct CollapseItem {
 }
 
 impl CollapseItem {
+    /// 以稳定 key、标题与具体 Widget 创建保留式折叠条目。
     pub fn new<W: Widget + 'static>(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -108,6 +110,7 @@ impl CollapseItem {
         Self::with_widget(key, label, Box::new(content))
     }
 
+    /// 以已装箱子控件创建折叠条目；key 的非空与唯一性由容器接纳时校验。
     pub fn with_widget(
         key: impl Into<String>,
         label: impl Into<String>,
@@ -145,6 +148,7 @@ impl CollapseItem {
         &self.label
     }
 
+    /// 替换条目标题；直接修改条目后由容器的可变访问入口安排失效。
     pub fn set_label(&mut self, label: impl Into<String>) {
         self.label = label.into();
     }
@@ -153,13 +157,14 @@ impl CollapseItem {
         self.extra.as_deref()
     }
 
+    /// 设置标题附加文本，并移除与之互斥的交互式附加控件。
     pub fn set_extra(&mut self, extra: impl Into<String>) {
         self.header_extra = None;
         self.extra = Some(extra.into());
     }
 
-    /// Interactive header content remains mounted and focusable while the body
-    /// is folded. Start/end reserve horizontal space for the disclosure label.
+    /// 正文折叠后，交互式标题内容仍保留在树中并可聚焦。
+    /// start/end 为展开标签预留水平空间。
     pub fn set_header_extra(&mut self, content: WidgetRef, start: f32, end: f32) {
         self.extra = None;
         self.header_extra = Some(content);
@@ -167,6 +172,7 @@ impl CollapseItem {
         self.header_extra_end = end.max(0.0);
     }
 
+    /// 清除标题附加文本，保留独立的交互式附加控件。
     pub fn clear_extra(&mut self) {
         self.extra = None;
     }
@@ -175,6 +181,7 @@ impl CollapseItem {
         self.icon.as_ref()
     }
 
+    /// 替换标题 SVG 图标并清除注册表图标引用。
     pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
         self.icon = icon;
         self.icon_ref = None;
@@ -184,11 +191,13 @@ impl CollapseItem {
         self.icon_ref.as_ref()
     }
 
+    /// 替换标题注册表图标引用并清除直接 SVG 图标。
     pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
         self.icon_ref = icon;
         self.icon = None;
     }
 
+    /// 为条目配置注册表图标，沿用 set_icon_ref 的互斥规则。
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
         self.set_icon_ref(Some(icon));
         self
@@ -198,6 +207,7 @@ impl CollapseItem {
         self.icon_mode
     }
 
+    /// 设置标题图标使用原色或随文字着色。
     pub fn set_icon_mode(&mut self, mode: CollapseIconMode) {
         self.icon_mode = mode;
     }
@@ -206,6 +216,7 @@ impl CollapseItem {
         self.trigger
     }
 
+    /// 限定标题中的哪些区域可触发展开或收起。
     pub fn set_trigger(&mut self, trigger: CollapseTrigger) {
         self.trigger = trigger;
     }
@@ -214,6 +225,7 @@ impl CollapseItem {
         self.show_arrow
     }
 
+    /// 设置是否展示展开箭头，不销毁正文子树。
     pub fn set_show_arrow(&mut self, show_arrow: bool) {
         self.show_arrow = show_arrow;
         if !show_arrow && self.trigger == CollapseTrigger::Icon {
@@ -225,6 +237,7 @@ impl CollapseItem {
         self.expanded
     }
 
+    /// 设置初始展开状态并将动画直接定位到对应端点。
     pub fn with_expanded(mut self, expanded: bool) -> Self {
         self.snap_expanded(expanded);
         self
@@ -279,7 +292,7 @@ pub struct CollapseStyle {
     pub font_size: f32,
     pub extra_font_size: f32,
     pub arrow_size: f32,
-    /// Logical-pixel stroke width of the disclosure chevron, independent of its hit area.
+    /// 展开箭头的逻辑像素线宽，独立于其命中区域。
     pub arrow_stroke_width: f32,
     pub arrow_gap: f32,
     pub icon_size: f32,
@@ -300,7 +313,7 @@ pub struct CollapseStyle {
 }
 
 impl CollapseStyle {
-    /// Shared compact disclosure glyph; its pointer hit area remains independent.
+    /// 共享的紧凑展开箭头字形；其指针命中区域独立配置。
     pub const DISCLOSURE_SIZE: f32 = 8.0;
     pub const DISCLOSURE_STROKE_WIDTH: f32 = 1.25;
 
@@ -341,7 +354,7 @@ impl Default for CollapseStyle {
     }
 }
 
-/// 管理一组可折叠内容的交互式容器控件。
+/// 按稳定 key 管理展开集合与标题交互，折叠正文时保留子控件状态。
 pub struct Collapse {
     id: WidgetId,
     items: Vec<CollapseItem>,
@@ -367,10 +380,12 @@ impl Default for Collapse {
 }
 
 impl Collapse {
+    /// 按默认主题创建空折叠容器，初始允许多个条目展开。
     pub fn new() -> Self {
         Self::themed(CollapseStyle::from_theme(&Theme::default()), true)
     }
 
+    /// 使用显式视觉参数创建空折叠容器，不自动跟随主题。
     pub fn with_style(style: CollapseStyle) -> Self {
         Self::themed(style, false)
     }
@@ -399,12 +414,14 @@ impl Collapse {
         &self.items
     }
 
+    /// 访问保留条目并预先请求布局与绘制，供调用方修改标题或内容。
     pub fn items_mut(&mut self) -> &mut [CollapseItem] {
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.items
     }
 
+    /// 校验 key 非空且唯一后接纳条目；手风琴模式下避免同时展开多个条目。
     pub fn add_item(&mut self, mut item: CollapseItem) -> Result<(), CollapseError> {
         if item.key.trim().is_empty() {
             return Err(CollapseError::EmptyKey);
@@ -421,6 +438,7 @@ impl Collapse {
         Ok(())
     }
 
+    /// 清空条目及悬停、按压暂态，并请求布局与绘制。
     pub fn clear_items(&mut self) {
         self.items.clear();
         self.hovered = None;
@@ -433,6 +451,7 @@ impl Collapse {
         self.items.iter().find(|item| item.key == key)
     }
 
+    /// 按稳定 key 查找可变条目；无论命中与否均预先请求布局与绘制。
     pub fn item_mut(&mut self, key: &str) -> Option<&mut CollapseItem> {
         self.layout_dirty = true;
         self.dirty = true;
@@ -447,6 +466,7 @@ impl Collapse {
             .collect()
     }
 
+    /// 静默同步展开集合；手风琴模式只取首个请求 key，无状态变化时不失效。
     pub fn set_active_keys<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         let mut requested: Vec<&str> = keys.into_iter().collect();
         if self.accordion {
@@ -463,6 +483,7 @@ impl Collapse {
         }
     }
 
+    /// 按稳定 key 静默设置展开状态，返回是否实际变化；未知 key 返回 false。
     pub fn set_expanded(&mut self, key: &str, expanded: bool) -> bool {
         let Some(index) = self.items.iter().position(|item| item.key == key) else {
             return false;
@@ -474,6 +495,7 @@ impl Collapse {
         self.accordion
     }
 
+    /// 切换手风琴模式；启用时只保留首个已展开项，随后重新布局。
     pub fn set_accordion(&mut self, accordion: bool) {
         if self.accordion == accordion {
             return;
@@ -497,6 +519,7 @@ impl Collapse {
         self.size
     }
 
+    /// 静默切换标题尺寸等级，变化时请求布局与绘制。
     pub fn set_size(&mut self, size: CollapseSize) {
         if self.size != size {
             self.size = size;
@@ -509,6 +532,7 @@ impl Collapse {
         self.bordered
     }
 
+    /// 设置是否绘制外边框，仅使绘制失效。
     pub fn set_bordered(&mut self, bordered: bool) {
         if self.bordered != bordered {
             self.bordered = bordered;
@@ -520,6 +544,7 @@ impl Collapse {
         self.ghost
     }
 
+    /// 切换透明背景外观，仅使绘制失效。
     pub fn set_ghost(&mut self, ghost: bool) {
         if self.ghost != ghost {
             self.ghost = ghost;
@@ -539,6 +564,7 @@ impl Collapse {
         &mut self.style
     }
 
+    /// 推进标题命中与按压状态，只有实际切换条目时返回展开事件。
     pub fn update_interaction(&mut self, interaction: EventState) -> Option<CollapseEvent> {
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
@@ -585,6 +611,7 @@ impl Collapse {
         None
     }
 
+    /// 推进展开动画并报告是否仍需绘制，正文身份始终保留。
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) -> bool {
         let mut layout_changed = false;
         for item in &mut self.items {
@@ -702,7 +729,7 @@ impl Collapse {
                 origin.x + self.style.header_padding.x + self.style.arrow_size * 0.5,
                 cursor_y + header_height * 0.5,
             );
-            // Compact Inspector arrows keep the ordinary disclosure hit target.
+            // Inspector 的紧凑箭头保留常规展开按钮的命中区域。
             let arrow_hit_radius = self.style.arrow_size.max(14.0) * 0.75;
             item.arrow_bounds = Rect::from_min_max(
                 arrow_center - Vec2::splat(arrow_hit_radius),
@@ -1004,9 +1031,8 @@ impl Widget for Collapse {
             }
         }
 
-        // Header/body fills touch the outer edge, so paint the frame last. If
-        // the stroke is emitted with the background it is overdrawn by those
-        // per-item fills and appears partially missing.
+        // 标题与正文填充接触外边缘，因此最后绘制边框；若描边和背景一起绘制，
+        // 各条目的填充会覆盖描边，造成边框局部缺失。
         if self.bordered && !self.ghost {
             renderer.draw_rounded_rect(
                 self.bounds,
@@ -1164,8 +1190,8 @@ fn arrow_points(bounds: Rect, progress: f32) -> [Vec2; 3] {
     let angle = std::f32::consts::FRAC_PI_2 * progress.clamp(0.0, 1.0);
     let direction = Vec2::new(angle.cos(), angle.sin());
     let perpendicular = Vec2::new(-direction.y, direction.x);
-    // A balanced 90-degree chevron: half-span equals depth.
-    // Keep its centroid on the header center throughout the rotation.
+    // 对称的 90 度折线箭头：半跨度等于深度。
+    // 旋转过程中，质心始终位于标题中心。
     let half_span = bounds.width().min(bounds.height()) / 3.0;
     let depth = half_span;
     let tip = raw_center + direction * (depth * 2.0 / 3.0);
@@ -1273,6 +1299,7 @@ impl CollapseStyle {
 }
 
 impl Collapse {
+    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
     }
@@ -1401,10 +1428,10 @@ mod tests {
                     .filter(|v| v.color == color)
                     .collect::<Vec<_>>();
                 assert_eq!(vertices.len(), 4, "one unmodified solid rectangle quad");
-                // graphics::add_rect_with_clip keeps the original quad. The
-                // production ui.wgsl fragment shader discards screen positions
-                // outside the per-vertex clip_min/clip_max; CPU positions are
-                // deliberately allowed to overflow.
+                // graphics::add_rect_with_clip 保留原始四边形；
+                // 生产 ui.wgsl 片元着色器丢弃屏幕位置处于
+                // 顶点 clip_min/clip_max 外部的片元，因此 CPU 坐标
+                // 刻意允许越界。
                 assert!(
                     vertices
                         .iter()
@@ -1434,8 +1461,8 @@ mod tests {
                     raw_max.y.min(vertices[0].clip_max.y),
                 );
                 assert_eq!(Rect::from_min_max(effective_min, effective_max), clip);
-                // Sample the actual shader discard boundary against this
-                // item's independent painted body, including four overflow pixels.
+                // 对照此条目独立绘制的正文采样实际着色器裁剪边界，
+                // 额外覆盖四个越界像素。
                 let center = (clip.min + clip.max) * 0.5;
                 let shader_keeps = |p: Vec2| {
                     !(p.x < vertices[0].clip_min.x

@@ -74,6 +74,20 @@ ReadAuthority 额外绑定原 live 身份，保留原 head/state/revision/权限
 已移动派生索引计算或取得时延收益。
 实现与实际验证状态见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
+## R1b-2A1：Index 投影与强 root 上界
+
+未编码事实未来必须在接受前承诺可兑现费用。首片只在原Index不可变节点维护保守摘要，
+记录可能新增的IndexNode对象数、完整envelope编码字节和project walk访问数。插入、删除、
+旋转及冷加载的节点构造共同维护，查询本身不编码、不hash或遍历整树；原wire保持不变。
+
+root直接驻留模型覆盖整棵可达树、Arc布局与真实String/Vec容量，按每个票据可重复收费；
+stored根仍被强持有，不能因磁盘确认变成零。这里是类型/容量政策模型，不是allocator
+usable-size或RSS。stored只减少后续编码，保守祖先摘要在后续ACK后允许多计。
+
+该片不改变当前即时投影/接受时机，也没有把此摘要直接加入准入。StateRoot/WalFrame
+闭合shape、codec多遍成本、结果/历史及整个Session驻留另有边界；后续完整兑现后才能
+启用原worker延后投影，不能用Index一项上界宣称整事件预算已证明。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

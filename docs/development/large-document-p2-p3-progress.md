@@ -94,6 +94,29 @@ R2 canonical/Saved anchor、R3故障补门、normal-project和UI行级更新继�
 `deletion_authorized=false`。下一步接正式decode/Command观察，不能当P4/P5产品通过。
 PreviewDocumentSync优化继续暂停。
 
+## P3-R1b-2A1 Index 投影形状与直接持有上界
+
+从`130ee6d0`继续，仅在原Index节点维护refs、完整envelope编码字节、project walk访问
+上界和整棵强root的类型/真实capacity模型。put/remove/balance/load共用checked构造，
+O(1)读取摘要；stored只降低future投影，不消除仍被持有的根。祖先缓存允许保守多计。
+原wire、hardcaps、Runtime与WAL准入/接受时机保持原样。
+
+独立源码审查无阻断；唯一QA实际执行新8例Native与真实fresh Chrome/Wasm同组8例，
+原pending10例Native，默认Native/feature all-targets/wasm lib检查，Native与真实Chrome
+的public pair和32edit一次publicflush，全部通过；fmt通过。104Rust+9config+36tools
+共149项运行前后完全匹配，跨端同组用例不重复计为独立逻辑例。
+
+8例用实际ObjectBatch输出/refs和每次编码登记核上界，以真实容量为独立驻留下界；
+MemoryStorage的persist/load验证stored确认与共享摘要，浏览器运行另验证Wasm布局。
+实际IDB/文件保存重开由public pair/32flush证明，不能用MemoryStorage代替。未重跑
+1000序列、OS GUI或新视觉门，不声称codec多遍work/stage、临时峰值或整事件预算已兑现。
+
+证据在任务`p3-r1b2a/`的`source-candidate.json`、`index-bound-proof.md`、
+`source-review/index-bound-source-review.json`、`qa/run-r1/qa-result.json`，以及
+正式format/docs/dependencies检查和最终收口收据。格式基线仍134families/118headers，
+未改checker或registry。下一片A2组合StateRoot/WalFrame与完整作业费用，B才启用原worker
+延后投影及Save N/tail M映射。P4/P5仅验证准备，Preview继续暂停。
+
 2026-10-26 最新范围：用户明确后续无需兼容原项目格式，项目文件可完全重定制。
 按 [ADR-0035](../adr/0035-single-project-format-baseline.md)采用新单一基线；旧项目读取、
 旧 recovery 转换、v2→v2 capability 升级及兼容迁移不再是后续交付门。当前已提交源码与

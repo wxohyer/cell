@@ -88,6 +88,18 @@ checkpoint 保留 exact StateRoot，本片验证这一事实，不将它描述�
 运行定向 Native、wasm 与真实 Chrome 验证；内部来源片复用未改变的 Input/GUI 合同，
 不声称 UI 性能或全面延后投影完成。下一片再移动派生索引/根的实际计算。
 
+### R1b-2：先闭合投影承诺，再启用延后
+
+R1b-1 已提交 `130ee6d0`。R1b-2A1 先在原不可变 Index 节点维护投影对象数、编码字节与
+walk 访问上界，以及完整强 root 的类型/容量驻留模型。insert/remove/balance/load共用
+checked构造；接受处读取摘要不递归扫描。stored确认可减少未来投影，但不能抹去强持有；
+祖先旧摘要允许多计，不得低估。编码形状覆盖Envelope、转义key、ObjectRef与整数宽度。
+
+A1只证明Index维度，不开放未投影接受、不增加预算。后续A2继续闭合StateRoot/WalFrame、
+实际codec多遍work/items/stage及输出峰值，随后B才接原worker的Live→Projection前缀映射、
+Save N准备投影和tail M真实帧链；这些必须一起通过，不能先承诺接受再因编码超限丢修改。
+每片按其有限合同独立验证和提交，UI与Preview范围不扩展。
+
 P3-R1/R2 的验证使用批准的有限操作集合先封闭核心，不据此宣称 P3-R4 通用能力完成。
 若两owner/无依赖等首片限制仍在，只能标记 P3-core 受限候选，不能关闭 P3-R4、
 宣称 normal-project 完成或默认启用。

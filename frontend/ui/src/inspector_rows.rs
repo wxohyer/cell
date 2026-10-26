@@ -4288,4 +4288,75 @@ mod tests {
             [crate::UiAuthorAction::SetSlots { .. }]
         ));
     }
+
+    #[test]
+    fn alignment_real_pointer_routes_one_frozen_slot_intent_and_rejection_keeps_author_value() {
+        let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+        let alignment = control(&mut rows, "slot.overlay.horizontal", "ui-row-alignment");
+        let size = Vec2::new(360., 600.);
+        ui.runtime_mut().update(size);
+        let point = ui
+            .runtime()
+            .scene()
+            .with_widget(alignment, |widget| {
+                let bounds = widget.bounds();
+                // End is the third of four compact options; stay away from borders.
+                Vec2::new(
+                    bounds.min.x + bounds.width() * 0.625,
+                    (bounds.min.y + bounds.max.y) * 0.5,
+                )
+            })
+            .unwrap();
+        rows.begin_action_batch(&views);
+        ui.runtime_mut().pointer_moved(point);
+        ui.runtime_mut().pointer_pressed();
+        ui.runtime_mut().pointer_released();
+        let frame = ui.runtime_mut().update(size);
+        let selections: Vec<_> = frame
+            .actions
+            .iter()
+            .filter(|action| {
+                action.source == alignment && action.kind == UiActionKind::SelectionChanged
+            })
+            .collect();
+        assert_eq!(selections.len(), 1, "real retained control must emit once");
+        assert_eq!(selections[0].value, UiActionValue::Text("End".into()));
+        assert!(rows.handle_action(selections[0], &views, &mut ui));
+        let actions = views.drain_actions();
+        assert!(
+            matches!(actions.as_slice(), [crate::UiAuthorAction::SetSlots {
+            revision: 7, edits, generation: None,
+        }] if matches!(edits.as_slice(), [(target, StoredSlot::Overlay {
+            horizontal: StoredAlign::End, vertical: StoredAlign::Start, ..
+        })] if *target == node))
+        );
+        assert!(matches!(
+            original.layout(node),
+            Some(StoredSlot::Overlay {
+                horizontal: StoredAlign::Start,
+                ..
+            })
+        ));
+        rows.finish_dispatch(
+            alignment,
+            UiInspectorDispatchResult::Rejected("denied".into()),
+        );
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let selected = ui
+            .runtime()
+            .scene()
+            .with_widget(alignment, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<AlignmentStripWidget>()
+                    .unwrap()
+                    .selected()
+            })
+            .unwrap();
+        assert_eq!(selected, Some(AlignmentChoice::Start));
+        assert!(
+            views.drain_actions().is_empty(),
+            "projection cannot retry rejected command"
+        );
+    }
 }

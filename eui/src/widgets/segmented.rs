@@ -126,6 +126,8 @@ pub struct SegmentItem {
     pub enabled: bool,
     pub icon: Option<IconRef>,
     pub semantics_label: Option<String>,
+    /// 可选的应用动作载荷；省略时保持下标与稳定 ID 协议。
+    pub selection_value: Option<UiActionValue>,
 }
 impl SegmentItem {
     pub fn new(label: impl Into<String>) -> Self {
@@ -135,6 +137,7 @@ impl SegmentItem {
             enabled: true,
             icon: None,
             semantics_label: None,
+            selection_value: None,
         }
     }
     pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
@@ -143,6 +146,11 @@ impl SegmentItem {
     }
     pub fn with_semantics_label(mut self, label: impl Into<String>) -> Self {
         self.semantics_label = Some(label.into());
+        self
+    }
+    /// 仅适配输出值，不改变项身份、选择规则或通用绑定的默认行为。
+    pub fn with_selection_value(mut self, value: UiActionValue) -> Self {
+        self.selection_value = Some(value);
         self
     }
     pub fn with_enabled(mut self, enabled: bool) -> Self {
@@ -178,6 +186,7 @@ pub struct SegmentedControl {
     text_origins: Vec<Vec2>,
     icon_bounds: Vec<Rect>,
     selected: Option<SegmentId>,
+    controlled: bool,
     hovered: Option<SegmentId>,
     pressed: Option<SegmentId>,
     cursor: Option<SegmentId>,
@@ -221,6 +230,7 @@ impl SegmentedControl {
             text_origins: Vec::new(),
             icon_bounds: Vec::new(),
             selected,
+            controlled: false,
             hovered: None,
             pressed: None,
             cursor: None,
@@ -272,8 +282,8 @@ impl SegmentedControl {
         self.layout_dirty = true;
         &mut self.segments
     }
-    /// Reconcile by stable ID. Missing selection follows the existing neighboring-index fallback.
-    /// This is Host configuration and never emits a user SelectionChanged.
+    /// 按稳定 ID 同步集合；默认沿邻项策略恢复失效选择，受控模式保留无选择。
+    /// 这是宿主配置，不发出用户 SelectionChanged。
     pub fn set_segments(&mut self, mut segments: Vec<SegmentItem>) {
         unique_item_ids(&mut segments);
         if self.segments == segments {
@@ -282,11 +292,16 @@ impl SegmentedControl {
         let old_index = self.selected_index().unwrap_or(0);
         self.retire_press();
         self.segments = segments;
-        if !self.selected.is_some_and(|id| self.index_of(id).is_some()) {
-            self.selected = self
-                .segments
-                .get(old_index.min(self.segments.len().saturating_sub(1)))
-                .map(|s| s.id);
+        if self.selected.is_some_and(|id| self.index_of(id).is_none())
+            || (!self.controlled && self.selected.is_none())
+        {
+            self.selected = if self.controlled {
+                None
+            } else {
+                self.segments
+                    .get(old_index.min(self.segments.len().saturating_sub(1)))
+                    .map(|s| s.id)
+            };
         }
         self.cursor = self.default_cursor();
         self.hovered = None;
@@ -302,7 +317,7 @@ impl SegmentedControl {
         }
         self.retire_press();
         self.segments.push(segment);
-        if self.selected.is_none() {
+        if !self.controlled && self.selected.is_none() {
             self.selected = self.segments.first().map(|s| s.id);
         }
         self.dirty = true;
@@ -322,12 +337,29 @@ impl SegmentedControl {
         self.selected.and_then(|id| self.index_of(id))
     }
     pub fn set_selected(&mut self, id: SegmentId) {
-        if self.index_of(id).is_some() && self.selected != Some(id) {
-            self.retire_press();
-            self.selected = Some(id);
-            self.cursor = self.default_cursor();
-            self.dirty = true;
+        self.set_selection(Some(id));
+    }
+    /// 静默投影宿主值；None 表示未选择或混合值，不自动选中第一项。
+    /// 无效 ID 不改变当前值；同值投影保留正在进行的交互。
+    pub fn set_selection(&mut self, selected: Option<SegmentId>) {
+        if selected.is_some_and(|id| self.index_of(id).is_none()) || self.selected == selected {
+            return;
         }
+        self.retire_press();
+        self.selected = selected;
+        self.cursor = self.default_cursor();
+        self.dirty = true;
+    }
+    /// 受控模式只输出用户选择意图，选中外观由宿主确认后的投影决定。
+    /// 默认关闭，保留基础控件即时更新自身选择的行为。
+    pub fn set_controlled(&mut self, controlled: bool) {
+        if self.controlled != controlled {
+            self.retire_press();
+            self.controlled = controlled;
+        }
+    }
+    pub fn is_controlled(&self) -> bool {
+        self.controlled
     }
     pub fn set_selected_index(&mut self, index: usize) -> bool {
         let Some(id) = self.segments.get(index).map(|s| s.id) else {
@@ -347,6 +379,20 @@ impl SegmentedControl {
         self.retire_press();
         self.segments[index].enabled = enabled;
         self.cursor = self.default_cursor();
+        self.dirty = true;
+        true
+    }
+    /// 更换同尺寸图标仅重绘；图标出现或消失会重新测量内容。
+    pub fn set_segment_icon(&mut self, id: SegmentId, icon: Option<IconRef>) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.segments[index].icon == icon {
+            return false;
+        }
+        self.retire_press();
+        self.layout_dirty |= self.segments[index].icon.is_some() != icon.is_some();
+        self.segments[index].icon = icon;
         self.dirty = true;
         true
     }
@@ -463,7 +509,9 @@ impl SegmentedControl {
         if self.selected == Some(id) {
             return SegmentedEvent::None;
         }
-        self.selected = Some(id);
+        if !self.controlled {
+            self.selected = Some(id);
+        }
         self.dirty = true;
         SegmentedEvent::SelectionChanged { id, index }
     }
@@ -472,10 +520,13 @@ impl SegmentedControl {
             SegmentedEvent::None => WidgetUpdate::default(),
             SegmentedEvent::SelectionChanged { id, index } => WidgetUpdate::default().with_action(
                 UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index,
-                        key: Some(UiSelectionKey::StableId(id.as_uuid())),
-                    },
+                    self.segments[index]
+                        .selection_value
+                        .clone()
+                        .unwrap_or_else(|| UiActionValue::Selection {
+                            index,
+                            key: Some(UiSelectionKey::StableId(id.as_uuid())),
+                        }),
                 ),
             ),
         }
@@ -642,7 +693,11 @@ impl SegmentedControl {
         // Reconcile before publishing new geometry or virtual item identities.
         unique_item_ids(&mut self.segments);
         if self.selected.is_some() && self.selected_index().is_none() {
-            self.selected = self.segments.first().map(|s| s.id);
+            self.selected = if self.controlled {
+                None
+            } else {
+                self.segments.first().map(|s| s.id)
+            };
         }
         let natural = self.compute_preferred();
         let size = Vec2::new(

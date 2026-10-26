@@ -1,0 +1,247 @@
+use super::*;
+use eui::{SemanticsAction, SemanticsActionRequest, UiActionKind, UiRuntime, UiScene};
+
+const SIZE: Vec2 = Vec2::new(200., 40.);
+
+#[test]
+fn adapter_keeps_one_retained_identity_four_options_and_original_text_protocol() {
+    let widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+    let id = widget.id();
+    let mut runtime = UiRuntime::new(UiScene::new(widget));
+    runtime.update(SIZE);
+    let tree = runtime.scene().semantics_tree().unwrap();
+    let group = tree.find(id).unwrap();
+    assert_eq!(group.children.len(), 4);
+    let target = group.children[2].id;
+    assert_ne!(target, id);
+    runtime.perform_semantics_action(SemanticsActionRequest {
+        target,
+        action: SemanticsAction::Activate,
+    });
+    let frame = runtime.update(SIZE);
+    let actions: Vec<_> = frame
+        .actions
+        .iter()
+        .filter(|a| a.kind == UiActionKind::SelectionChanged)
+        .collect();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].source, id);
+    assert_eq!(actions[0].value, UiActionValue::Text("End".into()));
+    runtime
+        .scene()
+        .with_widget(id, |w| {
+            assert_eq!(
+                w.as_any()
+                    .downcast_ref::<AlignmentStripWidget>()
+                    .unwrap()
+                    .selected(),
+                None
+            );
+        })
+        .unwrap();
+}
+
+#[test]
+fn axis_theme_and_mixed_projection_preserve_item_identity_and_paint_only() {
+    let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+    widget.layout(Vec2::ZERO, SIZE);
+    let ids: Vec<_> = widget
+        .control
+        .segments()
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    widget.set_selected(Some(AlignmentChoice::Center));
+    widget.mark_clean();
+    widget.set_selected(Some(AlignmentChoice::Center));
+    assert_eq!(widget.invalidation(), WidgetInvalidation::Clean);
+    for axis in [
+        AlignmentAxis::Vertical,
+        AlignmentAxis::Cross,
+        AlignmentAxis::Horizontal,
+    ] {
+        widget.mark_clean();
+        widget.set_axis(axis);
+        assert_ne!(widget.invalidation(), WidgetInvalidation::Layout);
+        assert_eq!(
+            widget
+                .control
+                .segments()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+        for (item, choice) in widget.control.segments().iter().zip(AlignmentChoice::ALL) {
+            assert_eq!(item.icon, Some(icon(axis, choice)));
+        }
+        assert_eq!(widget.selected(), Some(AlignmentChoice::Center));
+    }
+    widget.set_selected(None);
+    assert_eq!(widget.control.selected_index(), None);
+    for theme in [Theme::light(), Theme::dark()] {
+        widget.apply_theme(&theme);
+        assert_eq!(
+            widget.control.style().visuals.selected.text,
+            SegmentedStyle::from_theme_size(&theme, SegmentedSize::Small)
+                .visuals
+                .selected
+                .text
+        );
+        assert_eq!(widget.control.style().icon_size, 18.);
+        assert_eq!(widget.selected(), None);
+    }
+}
+
+#[test]
+fn axis_change_and_disable_retire_pointer_candidate() {
+    for disable in [false, true] {
+        let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+        widget.layout(Vec2::ZERO, SIZE);
+        widget.set_selected(Some(AlignmentChoice::Start));
+        let b = widget
+            .control
+            .segment_bounds(widget.control.segments()[2].id)
+            .unwrap();
+        let point = (b.min + b.max) * 0.5;
+        let state = |pressed, released| EventState {
+            pointer: Some(eui::PointerState {
+                position: point,
+                pressed,
+                released,
+            }),
+            ..Default::default()
+        };
+        widget.apply_event_state(state(true, false), 0., MotionTheme::default());
+        if disable {
+            widget.set_enabled(false);
+        } else {
+            widget.set_axis(AlignmentAxis::Vertical);
+        }
+        let update = widget.apply_event_state(state(false, true), 0., MotionTheme::default());
+        assert!(update.actions.is_empty());
+        assert_eq!(widget.selected(), Some(AlignmentChoice::Start));
+    }
+}
+
+#[test]
+fn declarative_alignment_keeps_vertical_center_disabled_and_unspecified_mixed() {
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    crate::register_declarative_factories(&mut factories).unwrap();
+    for (attributes, expected, enabled) in [
+        (
+            "axis=\"vertical\" selected=\"Center\" disabled=\"true\"",
+            Some(AlignmentChoice::Center),
+            false,
+        ),
+        ("axis=\"horizontal\"", None, true),
+    ] {
+        let document =
+            eui::UiDocument::parse(&format!("<AlignmentStrip id=\"a\" {attributes}/>")).unwrap();
+        let mut output = document
+            .build(&eui::StyleSheet::parse("").unwrap(), &factories)
+            .unwrap();
+        let id = output.id("a").unwrap();
+        let scene = UiScene::from_boxed(output.take_root());
+        scene
+            .with_widget(id, |w| {
+                let widget = w.as_any().downcast_ref::<AlignmentStripWidget>().unwrap();
+                assert_eq!(widget.selected(), expected);
+                assert_eq!(widget.is_enabled(), enabled);
+                if expected.is_some() {
+                    assert_eq!(widget.axis, AlignmentAxis::Vertical);
+                }
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn settled_same_host_projection_reuses_mesh_without_layout() {
+    let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+    widget.set_selected(Some(AlignmentChoice::Center));
+    let id = widget.id();
+    let mut runtime = UiRuntime::new(UiScene::new(widget));
+    runtime.update(SIZE);
+    runtime.advance_time(1.);
+    let settled = runtime.update(SIZE);
+    runtime.scene_mut().with_widget_mut(id, |w| {
+        w.as_any_mut()
+            .downcast_mut::<AlignmentStripWidget>()
+            .unwrap()
+            .set_selected(Some(AlignmentChoice::Center));
+    });
+    let next = runtime.update(SIZE);
+    assert_eq!(next.timings.layout_passes, 0);
+    assert!(std::sync::Arc::ptr_eq(&settled.mesh, &next.mesh));
+    runtime
+        .scene()
+        .with_widget(id, |w| assert!(!w.needs_frame()))
+        .unwrap();
+}
+
+#[test]
+fn real_scene_keyboard_choice_and_escape_cancel_share_controlled_path() {
+    use input::{UiInputCollector, UiInputKey};
+    let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+    widget.set_selected(Some(AlignmentChoice::Start));
+    let id = widget.id();
+    let mut runtime = UiRuntime::new(UiScene::new(widget));
+    runtime.update(SIZE);
+    runtime.focus_widget(id);
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    let frame = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+    let actions: Vec<_> = frame
+        .actions
+        .iter()
+        .filter(|a| a.source == id && a.kind == UiActionKind::SelectionChanged)
+        .collect();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].value, UiActionValue::Text("Center".into()));
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+    let point = runtime
+        .scene()
+        .with_widget(id, |w| {
+            let w = w.as_any().downcast_ref::<AlignmentStripWidget>().unwrap();
+            let b = w
+                .control
+                .segment_bounds(w.control.segments()[2].id)
+                .unwrap();
+            (b.min + b.max) * 0.5
+        })
+        .unwrap();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+    input.key_input(UiInputKey::Escape, true, false);
+    let escape = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+    assert!(
+        escape
+            .actions
+            .iter()
+            .all(|a| a.kind != UiActionKind::SelectionChanged)
+    );
+    input.primary_released();
+    let released = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+    assert!(
+        released
+            .actions
+            .iter()
+            .all(|a| a.kind != UiActionKind::SelectionChanged)
+    );
+    runtime
+        .scene()
+        .with_widget(id, |w| {
+            assert_eq!(
+                w.as_any()
+                    .downcast_ref::<AlignmentStripWidget>()
+                    .unwrap()
+                    .selected(),
+                Some(AlignmentChoice::Start)
+            )
+        })
+        .unwrap();
+}

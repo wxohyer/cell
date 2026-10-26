@@ -5651,6 +5651,54 @@
           }
         }
       ]
+    },
+    {
+      "name": "editor/align-stretch-x",
+      "category": "editor",
+      "tags": [
+        "ui",
+        "alignment",
+        "stretch",
+        "x"
+      ],
+      "description": "UI Slot horizontal stretch alignment",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-stretch-x.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 18,
+      "expected_view_box": [
+        0,
+        0,
+        18,
+        18
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-stretch-y",
+      "category": "editor",
+      "tags": [
+        "ui",
+        "alignment",
+        "stretch",
+        "y"
+      ],
+      "description": "UI Slot vertical stretch alignment",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-stretch-y.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 18,
+      "expected_view_box": [
+        0,
+        0,
+        18,
+        18
+      ],
+      "license": "Cell-owned"
     }
   ],
   "aliases": {

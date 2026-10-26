@@ -48,9 +48,7 @@ pub use image_viewport::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ImageViewportSecondaryPolicy,
     ViewportIntent,
 };
-pub use inspector_alignment::{
-    AlignmentAxis, AlignmentChoice, AlignmentStrip, AlignmentStripWidget,
-};
+pub use inspector_alignment::{AlignmentAxis, AlignmentChoice, AlignmentStripWidget};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserAssetTemplate, ProjectBrowserDropTarget,

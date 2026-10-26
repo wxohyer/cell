@@ -473,11 +473,18 @@ cargo test -p cell_eui_console
 编译和单元测试不等于视觉验收。修改工作区布局、日志选择或浮层后，还需要运行使用它的
 桌面应用检查实际绘制、拖动、滚动和焦点行为。
 
+## Inspector 对齐适配
+
+Inspector 的 `AlignmentStripWidget` 是 EUI `SegmentedControl` 的受控图标适配器，
+只负责轴、`Start/Center/End/Stretch` 和原 `SelectionChanged(Text)` 协议的映射。
+六个起点／居中／终点图标复用正式对齐资源，横／纵拉伸图标也来自正式图标包；组件不再
+自行命中、捕获、解释键盘或绘制选项。`None` 表示混合值，四项均不高亮；用户操作只发意图，
+命令接受后的作者投影才更新选中项，拒绝后可重新选择，不产生先选中再补偿回滚。
+方向键循环切换、Space 确认、取消、禁用、焦点、主题、动画和虚拟 Radio 语义全部使用基础控件。
+原未被生产调用的 `AlignmentStrip` 几何／绘制 helper 已删除；声明式标签和 Widget API 保留。
+
+
 ## ViewGrid 快照恢复
-
-Inspector 的 `AlignmentStripWidget` 使用虚线参考线与条形矢量图标表示起始、居中、
-末端及拉伸；水平与垂直共用几何及选择协议，支持主题、禁用和键盘焦点反馈。
-
 
 `WorkbenchViewGrid::try_restore(&state)` 返回 `Result<(), ViewGridRestoreError>`。
 恢复前验证布局叶子、分组、View 唯一归属、活动项、固定/预览项、Split in Group 与比例。

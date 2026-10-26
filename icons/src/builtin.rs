@@ -29,6 +29,8 @@ pub mod editor {
     pub const ALIGN_CENTER_Y: IconRef = IconRef::from_static("cell/editor/align-center-y");
     pub const ALIGN_LEFT: IconRef = IconRef::from_static("cell/editor/align-left");
     pub const ALIGN_RIGHT: IconRef = IconRef::from_static("cell/editor/align-right");
+    pub const ALIGN_STRETCH_X: IconRef = IconRef::from_static("cell/editor/align-stretch-x");
+    pub const ALIGN_STRETCH_Y: IconRef = IconRef::from_static("cell/editor/align-stretch-y");
     pub const ALIGN_TOP: IconRef = IconRef::from_static("cell/editor/align-top");
     pub const AUTO_LAYOUT: IconRef = IconRef::from_static("cell/editor/auto-layout");
     pub const AXIS: IconRef = IconRef::from_static("cell/editor/axis");
@@ -316,6 +318,14 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: c866973151111bc648a609dc71dc0e19223abdc506cb2e742ca53364e05c7d8c
             "assets/editor/align-right.svg" => {
                 include_bytes!("../packs/cell/assets/editor/align-right.svg")
+            }
+            // sha256: e89626a3327d6cdc322d2b6fa0c73b37badc86cab9f3f3aa01188e1814e196d2
+            "assets/editor/align-stretch-x.svg" => {
+                include_bytes!("../packs/cell/assets/editor/align-stretch-x.svg")
+            }
+            // sha256: 34d6de142a272b0ecb517e31ec0b319bf21d24048c99b31bc45937b8314fde69
+            "assets/editor/align-stretch-y.svg" => {
+                include_bytes!("../packs/cell/assets/editor/align-stretch-y.svg")
             }
             // sha256: 9d492dcf525fef58a66dac6ed438d1a16e023334c64e3daf911325c6e591dca6
             "assets/editor/align-top.svg" => {

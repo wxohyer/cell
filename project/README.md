@@ -4,7 +4,9 @@
 原预算内冷恢复，见[当前阶段记录](../docs/development/large-document-p2-p3-progress.md)。
 R3-A1已收口原失败完成回执与owning lane隔离，实际Native/Blueprint/Chrome分层门见
 [R3-A1合同](docs/reference-wal-reservations.md#r3-a1原完成回执的收敛与归属)；
-现继续R3-A2及后续creation/结果生命周期，正常项目能力仍属P3-R4。以下旧片段保留其当时
+R3-A2已闭租约/外来Head/原query预算故障边界，分层合同见
+[R3-A2](docs/reference-wal-reservations.md#r3-a2原unknown租约与查询额度)。
+现接续creation/结果生命周期及后端Host验收，正常项目能力仍属P3-R4。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

@@ -82,8 +82,10 @@ foreign完成不污染接收者/原owner，maintenance waiter等原CID消费后�
 真实Blueprint/Fs6及Chrome相关3门已通过，并补真实publisher Projecting取消与原plan
 Source/Intent/Final ACK。纯内核片不扩称实际GUI故障、kill或全部IDB负例。
 
-接续R3-A2实际租约失效/异Head/原查询额度耗尽，R3-B creation正式恢复，R3-C结果事实/
-详情生命周期，R3-D同源真实后端/进程与Host验收。接口冻结后才并行薄接入，生产共享
+R3-A2已验证实际租约失效/异Head/原query额度耗尽，修复Unknown早期guard错误分类；
+Native内核4、正式Blueprint/NativePort9及Chrome相关3门通过。它不扩称OS takeover、
+kill或新的IDB故障。接续R3-B creation正式恢复，R3-C结果事实/详情生命周期，
+R3-D同源真实后端/进程与Host验收。接口冻结后才并行薄接入，生产共享
 Core不同时分给多个owner。该拆分不删除总R3退出门，也不把已闭的R2b/正常Saved门
 机械重跑。证据与未验范围见[阶段记录](large-document-p2-p3-progress.md)。
 

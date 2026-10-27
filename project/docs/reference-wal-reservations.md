@@ -1,7 +1,7 @@
 # 受限引用项目与 WAL 预留（P3-R1/R2）
 
-状态：2026-10-27，R3-A1完成回执/owning lane内核片已完成Native、真实Blueprint/Fs及
-Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
+状态：2026-10-27，R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
+真实Blueprint/Fs、NativePort健康事件及Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
 [阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
 这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
@@ -278,6 +278,27 @@ Pending读取验证，原job/预算归还后继续；Source/Intent/Final故障�
 门通过，具体分层与保留现场见[当前阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 租约/异Head/原query耗尽留A2；creation、详情过期、kill/真实IDB fault及GUI迟到结果
 分别留后续R3，不由本片推定完成。UI刷新实施已移出本次总计划，Preview继续暂停。
+
+## R3-A2：原Unknown、租约与查询额度
+
+原flush的prepare和persist均在I/O前检查相同writer guard。原flight已经Unknown时，
+护栏拒绝不能抹去既有未判定结果，对外仍报RecoveryRequired；首次Pending且无发布的
+错误保原code。状态锁不可读保守待恢复，不能篡改phase、原plan、job、预算或作者根。
+
+reconcile按原Source/Intent/Final精确字节判定，外来HEAD不会被覆盖。只有恢复原确切
+Head后才沿同plan完成。query从同原job的parent补publication缺额，实际reconcile每轮
+预收有限IO/work/stage；耗尽后保持Unknown及根，不重建Cold、owner或CID。Native实测
+508次真实fund/读取后，第509次在原510有限界内拒绝，下一次仍不复活额度或新增I/O。
+
+CoreRecoveryRequired与DesktopPortFaultedSession分层。真实Nativeworker检测到owning
+record丢失后，Port准入先拒绝，不能把它强行解释为Core结果已KnownFailed。受控真实
+lease释放adapter、Native后台sticky事件和OS takeover是三种证据，前两项本片分别实测，
+OS takeover/kill仍未验；合法heartbeat sidecar与作品/HEAD/CAS写入分别统计。
+
+Native内核4、正式Blueprint/Fs及Port9、Chrome相关3门通过，实际byte守恒与source
+指纹见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。没有新增wire、
+生产fault开关或任何界面刷新。creation、结果expiry、实际kill/full IDB与GUI迟到结果
+保后续R3阶段，Preview继续暂停。
 
 ## R1a 验收记录与当时限制
 

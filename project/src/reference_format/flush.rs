@@ -578,8 +578,31 @@ impl Runtime {
     }
 }
 impl FrozenFlush {
+    // 护栏拒绝不会消除既有Unknown。包括正式Port先走的prepare入口，
+    // 必须继续报告原结果待判定；首次确定未发布的护栏失败仍保原错误。
+    fn check_fence(&self) -> Result<()> {
+        self.source
+            .fence
+            .check(self.source.project)
+            .map_err(|error| {
+                let uncertain = self
+                    .flight
+                    .status
+                    .lock()
+                    .map(|status| matches!(*status, Status::Unknown))
+                    .unwrap_or(true);
+                if uncertain && error.code != crate::ProjectErrorCode::RecoveryRequired {
+                    crate::ProjectCommandError::new(
+                        crate::ProjectErrorCode::RecoveryRequired,
+                        format!("original flush remains Unknown: {error}"),
+                    )
+                } else {
+                    error
+                }
+            })
+    }
     pub(crate) fn prepare(self) -> Result<PreparedFlush> {
-        self.source.fence.check(self.source.project)?;
+        self.check_fence()?;
         Ok(PreparedFlush(self))
     }
 }
@@ -710,8 +733,7 @@ impl Drop for Attempt<'_> {
 }
 impl PreparedFlush {
     pub(crate) async fn persist<S: AsyncStorage>(&self, storage: &S) -> Result<()> {
-        let source = &self.0.source;
-        source.fence.check(source.project)?;
+        self.0.check_fence()?;
         let (was_unknown, join) = {
             let mut status = self
                 .0

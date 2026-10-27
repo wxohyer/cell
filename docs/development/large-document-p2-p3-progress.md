@@ -145,6 +145,42 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R3-A2 租约、外来 HEAD 与原查询预算（有限内核片验收通过，2026-10-27）
+
+从A1提交`354655df`接续。本片收口原plan的租约失效、外来HEAD隔离和原query额度耗尽，
+没有改变writer、wire、schema或预算上限，也未实施界面刷新或Preview优化。
+
+真实baseline first-red已保盘：原flush经HEAD委托后错误处于Unknown，受控backend
+adapter真正释放原ProjectWriteLease后，same prepared.persist和正式freeze→prepare
+均错误透传普通OperationFailed。原状态/plan/job/保护根没有丢失；缺陷是对外错误分类。
+正式修复仅flush.rs的共享early guard：在原I/O前位置检查，原Unknown遇guard错误继续
+报RecoveryRequired，首次确定未发布错误保持原code/Pending；状态锁不可读保守未知。
+不改phase、plan、job、quota或作者状态，不把所有护栏失败都误升级Unknown。
+
+| 验证轴 | 实际结果与边界 |
+| --- | --- |
+| Native内核4项 | 原lease双入口red→green；首次Pending无plan普通错误对照；正式donor HEAD隔离/同plan恢复；原query预算真实耗尽 |
+| 外来HEAD | 从另一正式项目取实际Head，reconcile实际读取并拒绝、零覆盖；恢复原Intent后续同plan/原CID ACK，作者/历史/Saved/水位守恒；owner仍在时的ReadOnly重开不冒称new PID |
+| 查询额度 | guard持续真lease健康，前508次成功fund均实际到达HEAD读取；上界510由原IO余额及每轮4MiB预收推导，第509次实际escrow耗尽。仍Unknown/RecoveryRequired，原parent+publication五轴单调；再试无新读取/写入/owner或余额复活，不以earlyfence循环替代 |
+| 正式Blueprint/Native | 新3加原A1六共9 exact通过：公有Core的实际lease撤销、foreign HEAD原CID恢复及释放writer后的公有cold/完整小history/cached CID；实际DesktopPort健康故障另计 |
+| Native Port健康事件 | 正式Native writer的session.lock owning record被移走，真实worker产生sticky health错误；同CID prepare-only实际返回FaultedSession（8761次观察/2964ms，原30s硬界），除指定lease协议文件外全部作品/control/CAS bytes不变，不靠固定sleep猜状态 |
+| 共享Web/静态 | 当前源码wasm locked编译与实际Chrome相关Save/Source3项通过；fmt、依赖、格式baseline与diff通过；未改checker/registry，不无故重跑全workspace/1000/完整格式自测 |
+
+Core恢复路径的RecoveryRequired与Native Port健康失效的FaultedSession是不同层次，
+不能强行同码。受控backend adapter始终真实持租约并heartbeat，撤销通过take/drop
+实际lease，健康期第二writer确被拒；此门不冒称Native后台worker或OS takeover。
+后者的Native sticky路径已由独立正式Port case观察，仍不代表OS锁接管/crash恢复。
+
+任务证据在`p3-r3a2-fence-budget/tests/baseline`、`fix-r1`、`matrix-r2`、`actual-r3`、
+`wasm-r3`和`static-final`，source-review另存独立审计。各阶段绑定实际binary/source：
+Native矩阵完成后仅追加BP测试，生产/unit/hook不变；不把不同阶段整个workspace哈希
+夸作相同，也不机械重跑未改门。所有故障现场、消费错误码与逐次query材料持久保留。
+
+这是有限Core/Port故障片，未改GUI输入/布局，不声称新GUI故障流程、实际kill、新进程
+恢复或真实IDB负例通过；Chrome三项是相关正向回归，不是新的IDB lease/foreign/budget
+故障。R3-B creation、R3-C结果事实/详情生命周期、R3-D实际后端/Host与kill/full IDB
+仍按原计划推进，整个R3/P3尚未完成。UI刷新实施已移出本次，Preview继续暂停。
+
 ## P3-R3-A1 完成回执收敛与 owning lane 隔离（有限内核片验收通过，2026-10-27）
 
 从R2b提交`4d0d85e5`接续，范围文档独立提交`4fbacf22`；UI属性面板/界面刷新优化已移出

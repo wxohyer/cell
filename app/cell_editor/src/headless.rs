@@ -388,6 +388,7 @@ fn supported_operation(operation: &str) -> bool {
         operation,
         "publication.validate_saved"
             | "publication.publish_saved"
+            | "session.result"
             | "session.status"
             | "recovery.candidates"
             | "project.save_settings"

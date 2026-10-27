@@ -114,7 +114,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "operation.ack",
-            "Acknowledge one definite terminal receipt and release its response. Pending/uncertain outcomes cannot be acknowledged. Errors retain the requested operation ID; retry only this idempotent ack. Keeps a bounded same-startup tombstone without extending the original terminal TTL.",
+            "Acknowledge one definite terminal receipt and release its response. Pending/uncertain outcomes cannot be acknowledged. Errors retain the requested operation ID; retry only this idempotent ack. Keeps a bounded fact for this Host startup. Terminal bodies expire after 600 seconds; facts have no TTL and new operations stop at capacity.",
             json!({"operation":{"type":"string","format":"uuid"}}),
             &["operation"],
             false

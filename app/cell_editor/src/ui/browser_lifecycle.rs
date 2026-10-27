@@ -4,7 +4,7 @@
 use super::CellEditor;
 use crate::automation::{BridgeError, Request};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::wasm_bindgen};
 
 const INPUT_BYTES: usize = 16 * 1024;
@@ -133,7 +133,14 @@ impl BrowserLifecycleDelivery {
 fn browser_reply_value(ticket: u32, result: Result<Value, BridgeError>) -> Value {
     match result {
         Ok(result) => {
-            json!({"ticket":ticket,"status":if result["project_pending"]==true {"pending"} else {result["status"].as_str().unwrap_or("unknown")},"result":result})
+            let status = if result["project_pending"] == true {
+                "pending"
+            } else if result["schema_id"] == "cell.command_result" {
+                result["command"]["status"].as_str().unwrap_or("unknown")
+            } else {
+                result["status"].as_str().unwrap_or("unknown")
+            };
+            json!({"ticket":ticket,"status":status,"result":result})
         }
         Err(error) => {
             json!({"ticket":ticket,"status":if error.code=="unknown" {"unknown"} else {"failed"},"error":error,"retry_safe":false})
@@ -152,6 +159,9 @@ pub(super) struct BrowserLifecycleBridge {
     // consume late metadata but never recreate the original request.
     sequences: BTreeMap<u32, u64>,
     receipts: BTreeMap<u32, Result<Value, BridgeError>>,
+    // Only transport ticket classification; the original bounded JSON stays in
+    // the existing JS entry. No Query, Principal, Session or result authority.
+    result_queries: BTreeSet<u32>,
 }
 impl BrowserLifecycleBridge {
     pub(super) fn from_environment() -> Self {
@@ -217,6 +227,57 @@ impl BrowserLifecycleBridge {
             reply(ticket, &text);
         }
     }
+    fn publish_result_query(&self, ticket: u32, app: &CellEditor) {
+        let result = (|| {
+            let text = input(ticket);
+            if text.len() > INPUT_BYTES {
+                return Err(BridgeError::new(
+                    "budget_exceeded",
+                    "result query JSON byte budget",
+                ));
+            }
+            let mut args =
+                crate::automation::editor_ui_protocol::transport_json_value(text.as_bytes())?;
+            let object = args.as_object_mut().ok_or_else(|| {
+                BridgeError::new("invalid_request", "result query must be an object")
+            })?;
+            if object.remove("operation") != Some(json!("session.result"))
+                || object.len() != 1
+                || !object.contains_key("query")
+            {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "session.result accepts only its original query",
+                ));
+            }
+            object.insert("method".into(), json!("session_result"));
+            let Request::SessionResult { query } = serde_json::from_value(args).map_err(|_| {
+                BridgeError::new("invalid_request", "invalid original result query")
+            })?
+            else {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "expected session_result query",
+                ));
+            };
+            let session = app.project_controller.automation_session().ok_or_else(|| {
+                BridgeError::new("not_found", "App has no bound original Session")
+            })?;
+            let state = session
+                .query_command_result(&query, &cell_storage::OperationContext::default())
+                .map_err(BridgeError::from)?;
+            crate::automation::protocol::queried_command_result_wire(&query, state)
+        })();
+        // This is a new authorized observation of an original CID, never a
+        // creation outcome. Denial/expiry replaces the displayed read; it must
+        // not preserve an earlier full body via creation's retention merger.
+        let value = browser_reply_value(ticket, result);
+        let text = crate::automation::protocol::encode_bounded(&value, RESULT_BYTES)
+            .map(|bytes| String::from_utf8(bytes).expect("JSON is UTF-8"))
+            .unwrap_or_else(|_| json!({"ticket":ticket,"status":"failed","retry_safe":false,"error":{"code":"budget_exceeded","message":"result query response budget; retain original CID, do not replay"}}).to_string());
+        reply(ticket, &text);
+    }
+
     fn advance(&mut self, app: &mut CellEditor) {
         if self.wake.is_none() {
             return;
@@ -230,7 +291,7 @@ impl BrowserLifecycleBridge {
             "busy":app.project_controller.has_pending_operation(),
                 "project":app.project_controller.current_project_id(),
                 "operation":"project.create_with_profile",
-                "operations":["project.create_with_profile","project.recover_creation"],
+                "operations":["project.create_with_profile","project.recover_creation","session.result"],
                 "profile":crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE,
             })
             .to_string(),
@@ -254,11 +315,22 @@ impl BrowserLifecycleBridge {
                 BrowserLifecycleDelivery::Observation(app.automation_project_poll(sequence)),
             );
         }
+        if self.result_queries.contains(&queried) {
+            self.publish_result_query(queried, app);
+        }
         let ticket = take();
         if ticket == 0 {
             return;
         }
         let text = input(ticket);
+        if serde_json::from_str::<Value>(&text)
+            .ok()
+            .is_some_and(|args| args["operation"] == "session.result")
+        {
+            self.result_queries.insert(ticket);
+            self.publish_result_query(ticket, app);
+            return;
+        }
         let result = (|| {
             if text.len() > INPUT_BYTES {
                 return Err(BridgeError::new(

@@ -634,6 +634,8 @@ struct ValidatedState {
     images: Index,
     results: Index,
     result_ledger: QuotaSet,
+    result_fact_ledger: QuotaSet,
+    result_facts: Vec<Arc<TerminalResult>>,
     history_ledger: HistoryLedger,
     history_baseline: BTreeMap<AssetId, ObjectRef>,
     owners: BTreeMap<AssetId, AuthorOwner>,
@@ -726,7 +728,9 @@ async fn state_with_prior<S: AsyncStorage>(
                 && frame.to == root.cursor
                 && frame.epoch == root.cursor.session
                 && before.root.cursor.session == root.cursor.session
-                && before.root.cursor.seq <= root.cursor.seq,
+                && before.root.cursor.seq <= root.cursor.seq
+                && before.root.expired_result_snapshots_through
+                    == root.expired_result_snapshots_through,
             "ordinary validation cache exact source/context",
         )?;
     }
@@ -776,11 +780,7 @@ async fn state_with_prior<S: AsyncStorage>(
     };
     if let Some((before, frame)) = prior {
         require(
-            before
-                .receipts
-                .len()
-                .checked_add(before.save_receipts.len())
-                == usize::try_from(before.results.len()).ok(),
+            Some(before.result_facts.len()) == usize::try_from(before.results.len()).ok(),
             "verified receipt carrier coverage",
         )?;
         results_delta::verify_result_append(
@@ -970,6 +970,18 @@ async fn state_with_prior<S: AsyncStorage>(
     let mut result_ledger = prior.map_or_else(QuotaSet::default, |(before, _)| {
         before.result_ledger.clone()
     });
+    let mut result_fact_ledger = prior.map_or_else(QuotaSet::default, |(before, _)| {
+        before.result_fact_ledger.clone()
+    });
+    let fact_count = prior.map_or(0, |(before, _)| before.result_facts.len());
+    let fact_metadata = (fact_count as u64)
+        .checked_mul(std::mem::size_of::<Arc<TerminalResult>>() as u64)
+        .ok_or_else(|| budget("result fact cache metadata"))?;
+    b.work(fact_metadata)?;
+    b.stage(fact_metadata)?;
+    b.resident(fact_metadata)?;
+    let mut result_facts = prior.map_or_else(Vec::new, |(before, _)| before.result_facts.clone());
+    require(results.len() <= 4096, "retained result fact count")?;
     let new_key = prior.map(|(_, frame)| frame.command_id.to_string());
     let entries = if let Some((_, frame)) = prior {
         b.stage(32)?;
@@ -993,21 +1005,64 @@ async fn state_with_prior<S: AsyncStorage>(
                 && terminal.published_revision.value() <= generation,
             "terminal exact identity/cursors",
         )?;
+        require(
+            terminal.wal_sequence > 0 && terminal.from.seq <= terminal.to.seq,
+            "settled fact ordinal/cursor bounds",
+        )?;
+        terminal.request.check(project, Role::Request)?;
+        terminal.actual_diff.check(project, Role::Diff)?;
+        terminal.snapshot_catalog.check(project, Role::Catalog)?;
+        terminal.snapshot_settings.check(project, Role::Settings)?;
+        require(
+            terminal.snapshot_owners.len() <= 2
+                && terminal.snapshot_saved.len() <= 2
+                && terminal.changed_images.len() <= 2,
+            "settled fact metadata bounds",
+        )?;
+        match terminal.outcome {
+            TerminalOutcome::Author {
+                status: crate::ProjectSessionEditStatus::AcceptedInSession,
+            } => {}
+            TerminalOutcome::Publication {
+                status: crate::ProjectCommandStatus::Applied,
+                saved_through,
+            } => {
+                require(
+                    saved_through.session == terminal.from.session
+                        && saved_through.seq <= terminal.from.seq
+                        && terminal.from == terminal.to,
+                    "publication settled fact cursors",
+                )?;
+            }
+            _ => return Err(invalid("settled fact outcome")),
+        }
+        required.record_verified(reference, b)?;
+        result_fact_ledger =
+            admit_result_facts(&result_fact_ledger, project, &[reference.clone()], b)?;
+        let metadata = reference
+            .length
+            .checked_add(128)
+            .ok_or_else(|| budget("fact cache metadata"))?;
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(metadata)?;
+        result_facts.push(Arc::new(terminal.clone()));
+        // The exact Terminal remains in ResultIndex. Its Request/Diff fields now
+        // act only as commitments for retired result details. Other history,
+        // uncovered WAL and latest Save proof readers keep their own dependencies.
+        if terminal.wal_sequence < root.expired_result_snapshots_through {
+            continue;
+        }
         let request: RequestData =
             codec::read(storage, &terminal.request, project, Role::Request, b).await?;
         let changes: Vec<crate::ProjectChange> =
             codec::read(storage, &terminal.actual_diff, project, Role::Diff, b).await?;
-        required.record_verified(reference, b)?;
         required.record_verified(&terminal.request, b)?;
         required.record_verified(&terminal.actual_diff, b)?;
         result_ledger = admit_result_details(
             &result_ledger,
             project,
-            &[
-                reference.clone(),
-                terminal.actual_diff.clone(),
-                terminal.request.clone(),
-            ],
+            &[terminal.actual_diff.clone(), terminal.request.clone()],
             b,
         )?;
         match (request, terminal.outcome) {
@@ -1082,6 +1137,12 @@ async fn state_with_prior<S: AsyncStorage>(
                 b.work(map_bytes)?;
                 b.stage(map_bytes)?;
                 b.resident(map_bytes)?;
+                let principal_bytes =
+                    encode(&original.principal, Role::Request.cap(), b)?.len() as u64;
+                b.work(principal_bytes)?;
+                b.stage(principal_bytes)?;
+                b.resident(principal_bytes)?;
+                let principal = Arc::new(original.principal);
                 Arc::get_mut(&mut save_receipts)
                     .ok_or_else(|| invalid("fresh Save receipts unexpectedly shared"))?
                     .insert(
@@ -1090,6 +1151,7 @@ async fn state_with_prior<S: AsyncStorage>(
                             terminal.binding,
                             SavedReceipt {
                                 saved_through,
+                                principal: Some(principal),
                                 command: crate::ProjectCommandResult {
                                     command_id: terminal.command_id,
                                     status: crate::ProjectCommandStatus::Applied,
@@ -1135,6 +1197,8 @@ async fn state_with_prior<S: AsyncStorage>(
         images: image_index,
         results,
         result_ledger,
+        result_fact_ledger,
+        result_facts,
         history_ledger,
         history_baseline,
         owners,
@@ -1715,6 +1779,17 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         &mut b,
     )
     .await?;
+    require(
+        current.root.expired_result_snapshots_through <= checkpoint.covered_sequence,
+        "checkpoint result expiry beyond covered ordinal",
+    )?;
+    require(
+        current
+            .result_facts
+            .iter()
+            .all(|fact| fact.wal_sequence <= checkpoint.covered_sequence),
+        "checkpoint result fact beyond covered ordinal",
+    )?;
     validate_stack_endpoints(&current)?;
     current.coverage = Some(VerifiedCoverage::baseline(
         project,
@@ -1728,7 +1803,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         let frame: WalFrame =
             codec::read(storage, reference, project, Role::WalFrame, &mut b).await?;
         require(
-            frame.sequence <= checkpoint.covered_sequence
+            current.root.expired_result_snapshots_through == frame.sequence
+                && frame.sequence <= checkpoint.covered_sequence
                 && frame.epoch == checkpoint.epoch
                 && frame
                     .save
@@ -1789,8 +1865,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         }
     } else {
         require(
-            published.parent.is_none(),
-            "noninitial publication missing Save proof",
+            published.parent.is_none() && current.root.expired_result_snapshots_through == 0,
+            "noninitial publication missing Save proof or unproven result expiry",
         )?;
     }
     require(
@@ -1869,6 +1945,14 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &mut b,
         )
         .await?;
+        require(
+            after.root.expired_result_snapshots_through <= frame.sequence
+                && after
+                    .result_facts
+                    .iter()
+                    .all(|fact| fact.wal_sequence <= frame.sequence),
+            "WAL result expiry/fact ordinal",
+        )?;
         validate_stack_endpoints(&after)?;
         let saved_coverage = verify_frame(
             storage, project, frame_ref, frame, &current, &after, domains, &mut b,
@@ -2018,6 +2102,17 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     )?;
     projection.confirm_verified_graph(&projection_objects)?;
     let control_reservation = ControlReservation::for_head(&confirmed, &state_ref, &mut b)?;
+    let fact_map_bytes = (current.result_facts.len() as u64)
+        .checked_mul(128)
+        .ok_or_else(|| budget("final fact map metadata"))?;
+    b.work(fact_map_bytes)?;
+    b.stage(fact_map_bytes)?;
+    b.resident(fact_map_bytes)?;
+    let result_facts = current
+        .result_facts
+        .into_iter()
+        .map(|fact| (fact.command_id, fact))
+        .collect();
     let runtime = Runtime {
         control_reservation,
         maintenance_requested: false,
@@ -2030,6 +2125,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         images: current.images,
         results: current.results,
         result_ledger: current.result_ledger,
+        result_fact_ledger: current.result_fact_ledger,
+        result_facts,
         history_ledger: current.history_ledger,
         wal_ledger,
         pending_reservations: PendingReservations::default(),

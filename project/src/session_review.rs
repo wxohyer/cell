@@ -26,6 +26,24 @@ enum SessionReviewBody<G> {
     Reference(super::reference_session::ReferenceReview<G>),
 }
 impl<G> ProjectPreparedSessionEdit<G> {
+    /// Copyable query only while the original reviewed input is still owned.
+    /// Omission is a transport budget choice, never evidence of non-execution.
+    pub fn result_query(&self, max_bytes: usize) -> Option<crate::ProjectCommandResultQuery> {
+        let request = self.reference_request()?;
+        if max_bytes < 1024 || super::bounded_json(request, max_bytes - 1024).is_err() {
+            return None;
+        }
+        let query = crate::ProjectCommandResultQuery {
+            project: self.project,
+            original: crate::ProjectCommandResultBinding::Author {
+                request: request.clone(),
+            },
+            max_bytes,
+        };
+        super::bounded_json(&query, max_bytes).ok()?;
+        Some(query)
+    }
+
     #[cfg(test)]
     pub(crate) fn reference_event_for_test(
         &self,

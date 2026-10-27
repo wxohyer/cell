@@ -84,7 +84,7 @@ impl AgentReply {
         let state = receipt.and_then(|r| r["state"].as_str());
         let payload = match state {
             Some("completed") => &result["receipt"]["result"],
-            Some("acknowledged") => &result["receipt"]["summary"],
+            Some("acknowledged" | "payload_expired") => &result["receipt"]["summary"],
             _ => &result,
         };
         let command = payload
@@ -123,7 +123,9 @@ impl AgentReply {
         } else {
             AgentCompletion::Succeeded
         };
-        let body_unavailable = command["result_body_omitted"] == true
+        let body_unavailable = state == Some("payload_expired")
+            || matches!(status, Some("result_details_expired" | "payload_expired"))
+            || command["result_body_omitted"] == true
             || command["wire_error"] == "result_body_unavailable"
             || payload["result_body_omitted"] == true
             || payload["wire_error"] == "result_body_unavailable";
@@ -247,7 +249,7 @@ pub fn contract() -> Value {
         "durability":"only original evidence; null means unproven; project-wide Save needs exact fully_published",
         "retry":"never replay an uncertain write; operation/request IDs are not durable idempotency keys",
         "ack":"explicit only, after consuming the complete result; Pending/Unknown cannot be released",
-        "retention":{"prepared_seconds":300,"receipt_seconds":600,"durable_deduplication":false},
+        "retention":{"prepared_seconds":300,"receipt_seconds":600,"fact_capacity":super::protocol::MAX_TOMBSTONES,"facts":"until this Host startup ends; no TTL; new operation backpressure at capacity","durable_deduplication":false},
         "read_inputs":super::agent_discovery::read_inputs(),
         "authoring_inputs":super::agent_authoring::inputs(),
         "reply_schema":{

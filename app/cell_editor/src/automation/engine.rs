@@ -15,6 +15,11 @@ mod lifecycle_engine;
 mod publication_engine;
 #[path = "resource_package_engine.rs"]
 mod resource_package_engine;
+#[path = "result_engine.rs"]
+mod result_engine;
+#[cfg(test)]
+#[path = "result_lifecycle_tests.rs"]
+mod result_lifecycle_tests;
 #[path = "session_engine.rs"]
 mod session_engine;
 use cell_id::IdGeneratorExt;
@@ -123,6 +128,8 @@ fn operation_class(operation: &str) -> OperationClass {
 fn headless_request_supported(request: &Request) -> bool {
     match request {
         Request::Checked { request, .. } => headless_request_supported(request),
+        #[cfg(feature = "memory-authoring-test")]
+        Request::SessionResult { .. } => true,
         #[cfg(feature = "headless-runtime")]
         Request::Runtime { .. }
         | Request::FunctionPackageExecution { .. }
@@ -215,6 +222,7 @@ struct Receipt {
 }
 struct Tombstone {
     generation: u64,
+    acknowledged: bool,
     terminal_at: Instant,
     summary: Value,
 }
@@ -381,6 +389,8 @@ impl PreparedPlan {
             authorization_requirements: &'a [AuthorizationRequirement],
             asset: Option<db::AssetId>,
             is_reconciliation: bool,
+            #[cfg(feature = "memory-authoring-test")]
+            result_query: Option<cell_project::ProjectCommandResultQuery>,
         }
         let (asset, is_reconciliation) = match self {
             #[cfg(feature = "memory-authoring-test")]
@@ -395,6 +405,12 @@ impl PreparedPlan {
                 authorization_requirements: self.authorization_requirements()?,
                 asset,
                 is_reconciliation,
+                #[cfg(feature = "memory-authoring-test")]
+                result_query: match self {
+                    Self::Author(plan) => plan.result_query(1024 * 1024),
+                    Self::Save { plan, .. } => plan.result_query(1024 * 1024),
+                    _ => None,
+                },
             },
             MAX_RESULT_BYTES / 2,
         )
@@ -596,6 +612,9 @@ pub enum CompletedProjectOutcome {
 }
 impl CompletedProjectOutcome {
     fn wire_value(&self) -> Result<Value, BridgeError> {
+        if self.details_expired() {
+            return Ok(self.bounded_known_proof());
+        }
         let value = match self {
             Self::Command(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
             #[cfg(feature = "memory-authoring-test")]
@@ -619,6 +638,23 @@ impl CompletedProjectOutcome {
                     .map_err(|_| BridgeError::new("internal", "receipt decode failed"))
             })
             .unwrap_or_else(|_| self.bounded_known_proof()))
+    }
+
+    fn details_expired(&self) -> bool {
+        match self {
+            Self::Command(result) => {
+                result.status == cell_project::ProjectCommandStatus::ResultDetailsExpired
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionEdit(result) => {
+                result.status == cell_project::ProjectSessionEditStatus::ResultDetailsExpired
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionSave(result) => {
+                result.command.status == cell_project::ProjectCommandStatus::ResultDetailsExpired
+            }
+            _ => false,
+        }
     }
 
     /// Preserve original Core certainty if the complete external body cannot be
@@ -660,6 +696,17 @@ impl CompletedProjectOutcome {
                 expected_cursor,
             } => session_engine::recovery_report_value(report, *expected_cursor),
         };
+        if self.details_expired() {
+            // Core's expired status preserves execution certainty, but carries no
+            // complete historical Diff. Only typed variants choose the effect.
+            #[cfg(feature = "memory-authoring-test")]
+            if matches!(self, Self::SessionEdit(_)) {
+                proof["status"] = json!("accepted_in_session");
+            } else if matches!(self, Self::SessionSave(_)) {
+                proof["command"]["status"] = json!("applied");
+            }
+            proof["result_details_expired"] = json!(true);
+        }
         let certain = is_acknowledgeable(&OperationState::Completed {
             result: proof.clone(),
         });
@@ -688,6 +735,8 @@ pub struct Automation {
     publication_delivery_held: bool,
     publication_active: Option<(SourceLease, cell_storage::OperationContext)>,
     tombstones: HashMap<String, Tombstone>,
+    #[cfg(feature = "memory-authoring-test")]
+    result_read_guards: HashMap<String, result_engine::ResultReadGuard>,
     prepared: HashMap<String, Prepared>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
@@ -749,6 +798,8 @@ impl Automation {
             publication_delivery_held: false,
             publication_active: None,
             tombstones: HashMap::new(),
+            #[cfg(feature = "memory-authoring-test")]
+            result_read_guards: HashMap::new(),
             prepared: HashMap::new(),
             tx,
             rx,
@@ -848,14 +899,9 @@ impl Automation {
         }
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
-        self.receipts.retain(|_, v| {
-            !is_acknowledgeable(&v.state)
-                || v.changed.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS)
-        });
+        self.expire_result_bodies();
         self.private_debug_receipts
             .retain(|id, _| self.receipts.contains_key(id));
-        self.tombstones
-            .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
         if let Some((source, context)) = &self.publication_active {
             if source.generation != ctx.session_generation
                 || ctx
@@ -1085,6 +1131,8 @@ impl Automation {
                 Finished::Project { source, result } => {
                     let reply = match result {
                         Ok(result) => {
+                            #[cfg(feature = "memory-authoring-test")]
+                            self.retain_result_read_guard(&completion.id, &source, &result);
                             let reply = result.wire_value();
                             self.completed_results.push(CompletedProjectResult {
                                 project: source.project,
@@ -1608,6 +1656,8 @@ impl Automation {
                 value["run_observation"] = json!({"supported":!headless || ctx.state["headless_runtime"].is_object(),"output_window_schema":"cell.run_output_window","output_window_version":1,"frozen_source":true,"diagnostics_total":true,"typed_library_codes":true,"post_stop_observe_supported":headless,"clock":"original Host schedule; reads add no normal simulation turn","authorization":"current full frozen closure, every read"});
                 Ok(value)
             }
+            #[cfg(feature = "memory-authoring-test")]
+            Request::SessionResult { query } => self.query_original_result(&query, ctx),
             Request::OperationAck { operation } => {
                 self.acknowledge(&canonical_operation_id(&operation), ctx.session_generation)
             }
@@ -1620,6 +1670,8 @@ impl Automation {
                 if self.private_debug_receipts.contains_key(&operation) {
                     return Err(BridgeError::new("busy","private receipt retrieval requires asynchronous authorization; use the live transport").with_operation(operation));
                 }
+                #[cfg(feature = "memory-authoring-test")]
+                self.authorize_cached_result(&operation, ctx)?;
                 Ok(match self.receipts.get(&operation) {
                     Some(receipt) if receipt.generation == ctx.session_generation => {
                         json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state,"runtime_preparation":self.runtime_pending.get(&operation).map(|(_,sequence)|json!({"sequence":sequence}))})
@@ -1632,7 +1684,7 @@ impl Automation {
                     }
                     None => match self.tombstones.get(&operation) {
                         Some(tomb) if tomb.generation == ctx.session_generation => {
-                            json!({"operation":operation,"session_generation":tomb.generation,"receipt":OperationState::Acknowledged{summary:tomb.summary.clone()},"retry_safe":false})
+                            json!({"operation":operation,"session_generation":tomb.generation,"receipt":if tomb.acknowledged { OperationState::Acknowledged{summary:tomb.summary.clone()} } else { OperationState::PayloadExpired{summary:tomb.summary.clone()} },"retry_safe":false})
                         }
                         Some(_) => {
                             return Err(BridgeError::new(
@@ -1703,13 +1755,14 @@ impl Automation {
         }
     }
     fn acknowledge(&mut self, operation: &str, generation: u64) -> Reply {
-        if let Some(tomb) = self.tombstones.get(operation) {
+        if let Some(tomb) = self.tombstones.get_mut(operation) {
             if tomb.generation != generation {
                 return Err(BridgeError::new(
                     "instance_changed",
                     "operation belongs to a retired project grant",
                 ));
             }
+            tomb.acknowledged = true;
             return Ok(
                 json!({"operation":operation,"acknowledged":true,"session_generation":generation}),
             );
@@ -1745,6 +1798,7 @@ impl Automation {
             operation.to_owned(),
             Tombstone {
                 generation,
+                acknowledged: true,
                 terminal_at: receipt.changed,
                 summary,
             },
@@ -1967,7 +2021,7 @@ impl Automation {
         {
             return Err(BridgeError::new(
                 "budget_exceeded",
-                "operation registry is full; terminal receipts expire after 600 seconds",
+                "operation registry is full; startup facts remain reserved after body retirement",
             ));
         }
         let session = ctx
@@ -2310,9 +2364,10 @@ fn is_acknowledgeable(state: &OperationState) -> bool {
                     })
         }
         OperationState::Failed { error } => !is_uncertain_code(&error.code),
-        OperationState::Pending | OperationState::Unknown | OperationState::Acknowledged { .. } => {
-            false
-        }
+        OperationState::Pending
+        | OperationState::Unknown
+        | OperationState::Acknowledged { .. }
+        | OperationState::PayloadExpired { .. } => false,
     }
 }
 fn terminal_summary(state: &OperationState) -> Value {
@@ -2327,16 +2382,29 @@ fn terminal_summary(state: &OperationState) -> Value {
                 summary["retry_safe"] = json!(false);
                 summary["wire_error"] = json!("result_body_unavailable");
             }
+            if let Some(cursor) = result.get("saved_through").filter(|value| {
+                serde_json::from_value::<cell_project::ProjectEditCursor>((*value).clone()).is_ok()
+            }) {
+                summary["saved_through"] = cursor.clone();
+            }
             let result = result
                 .get("command")
                 .filter(|command| command.is_object())
                 .unwrap_or(result);
             // Only bounded scalar command metadata, never query bodies, secrets or prepared handles.
-            for key in ["command_id", "status", "revision"] {
+            for key in ["command_id", "status", "revision", "published_revision"] {
                 if let Some(value) = result
                     .get(key)
                     .filter(|v| v.is_u64() || v.as_str().is_some_and(|s| s.len() <= 128))
                 {
+                    summary[key] = value.clone();
+                }
+            }
+            for key in ["from", "to"] {
+                if let Some(value) = result.get(key).filter(|value| {
+                    serde_json::from_value::<cell_project::ProjectEditCursor>((*value).clone())
+                        .is_ok()
+                }) {
                     summary[key] = value.clone();
                 }
             }
@@ -2348,7 +2416,7 @@ fn terminal_summary(state: &OperationState) -> Value {
             {
                 summary["command_id"] = json!(command);
             }
-            if encode_bounded(&summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_err() {
+            if encode_bounded(&summary, MAX_TOMBSTONE_SUMMARY_BYTES - 192).is_err() {
                 if omitted {
                     json!({"state":"completed","result_body_omitted":true,"complete_diff":false,"retry_safe":false,"wire_error":"result_body_unavailable"})
                 } else {
@@ -5520,7 +5588,7 @@ mod acknowledgement_tests {
         assert_eq!(
             dispatch(&mut app, &session, Request::Operation { operation: id }).unwrap()["receipt"]
                 ["state"],
-            "unknown"
+            "acknowledged"
         );
     }
     #[test]
@@ -6001,6 +6069,7 @@ mod acknowledgement_tests {
                 index.to_string(),
                 Tombstone {
                     generation: 0,
+                    acknowledged: true,
                     terminal_at: Instant::now(),
                     summary: json!({}),
                 },
@@ -6324,3 +6393,7 @@ mod p4_context_tests {
         assert_eq!(capabilities["write_enabled"], false);
     }
 }
+
+#[cfg(all(test, feature = "memory-authoring-test"))]
+#[path = "result_guard_runtime_tests.rs"]
+mod result_guard_runtime_tests;

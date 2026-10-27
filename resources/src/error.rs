@@ -2,6 +2,8 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceErrorCode {
     InvalidRequest,
+    /// The original command is settled; complete result details have retired.
+    ResultDetailsExpired,
     InvalidTarget,
     BudgetExceeded,
     Cancelled,

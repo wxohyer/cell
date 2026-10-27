@@ -215,6 +215,7 @@
   "add",
   "admit",
   "admit_result_details",
+  "admit_result_facts",
   "admit_wal_refs",
   "after",
   "after_revision",

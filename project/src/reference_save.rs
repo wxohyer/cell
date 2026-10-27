@@ -44,7 +44,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .save
                 .is_some()
         };
-        if runtime.saved_results.contains_key(&request.command_id) || has_save {
+        if runtime.result_facts.contains_key(&request.command_id) || has_save {
             return self
                 .reference_save_review(request, expected, history)
                 .map(ReferenceSavePrepareStep::Ready);
@@ -396,6 +396,7 @@ struct RuntimeCapture {
     images: refs::Index,
     results: refs::Index,
     result_ledger: refs::QuotaSet,
+    result_fact_ledger: refs::QuotaSet,
     history_ledger: refs::HistoryLedger,
     history_baseline: BTreeMap<AssetId, refs::ObjectRef>,
     owners: BTreeMap<AssetId, refs::AuthorOwner>,
@@ -426,6 +427,7 @@ impl RuntimeCapture {
             images: value.images.clone(),
             results: value.results.clone(),
             result_ledger: value.result_ledger.clone(),
+            result_fact_ledger: value.result_fact_ledger.clone(),
             history_ledger: value.history_ledger.clone(),
             history_baseline: value.history_baseline.clone(),
             owners: value.owners.clone(),
@@ -594,6 +596,7 @@ struct SaveCandidate {
     saved: refs::Index,
     results: refs::Index,
     result_ledger: refs::QuotaSet,
+    result_fact_ledger: refs::QuotaSet,
     history_ledger: refs::HistoryLedger,
     history_baseline: BTreeMap<AssetId, refs::ObjectRef>,
     selections: BTreeMap<AssetId, refs::SavedOwner>,
@@ -608,6 +611,8 @@ struct SaveCandidate {
     records: Vec<db::AssetRevision>,
     current_time: chrono::DateTime<chrono::Utc>,
     changes: Vec<ProjectChange>,
+    terminal_fact: Arc<refs::TerminalResult>,
+    receipt_principal: Arc<PrincipalContext>,
     live: LiveSnapshot,
     expired: u64,
     next_epoch: u64,
@@ -1436,12 +1441,34 @@ impl ReferenceSaveFlight {
             changed_images: Vec::new(),
         };
         let terminal_ref = objects.put(project, refs::Role::TerminalResult, &terminal, b)?;
+        // Details before this Save boundary retire; this Save's own receipt
+        // stays available until the next Save. Proof/WAL roots remain independent.
         let result_ledger = refs::admit_result_details(
-            &live.runtime.result_ledger,
+            &refs::QuotaSet::default(),
             project,
-            &[terminal.request.clone(), actual_diff, terminal_ref.clone()],
+            &[terminal.request.clone(), actual_diff],
             b,
         )?;
+        let result_fact_ledger = refs::admit_result_facts(
+            &live.runtime.result_fact_ledger,
+            project,
+            &[terminal_ref.clone()],
+            b,
+        )?;
+        let fact_metadata = terminal_ref
+            .length
+            .checked_add(128)
+            .ok_or_else(|| refs::budget("Save fact metadata"))?;
+        b.work(fact_metadata)?;
+        b.stage(fact_metadata)?;
+        b.resident(fact_metadata)?;
+        let terminal_fact = Arc::new(terminal);
+        let principal_bytes =
+            refs::encode(&binding.request.principal, refs::DATA_BYTES, b)?.len() as u64;
+        b.work(principal_bytes)?;
+        b.stage(principal_bytes)?;
+        b.resident(principal_bytes)?;
+        let receipt_principal = Arc::new(binding.request.principal.clone());
         let results = live.runtime.results.put(
             binding.request.command_id.to_string(),
             terminal_ref.clone(),
@@ -1563,6 +1590,7 @@ impl ReferenceSaveFlight {
             saved,
             results,
             result_ledger,
+            result_fact_ledger,
             history_ledger,
             history_baseline,
             selections,
@@ -1577,6 +1605,8 @@ impl ReferenceSaveFlight {
             records,
             current_time: published_time,
             changes,
+            terminal_fact,
+            receipt_principal,
             live,
             expired: sequence,
             next_epoch,
@@ -2253,6 +2283,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         runtime.saved = candidate.saved.clone();
         runtime.results = candidate.results.clone();
         runtime.result_ledger = candidate.result_ledger.clone();
+        runtime.result_fact_ledger = candidate.result_fact_ledger.clone();
+        runtime.result_facts.insert(
+            candidate.terminal_fact.command_id,
+            candidate.terminal_fact.clone(),
+        );
+        // Older completion facts remain available for late original ACKs, while
+        // their large Diff bodies retire. The current completion is delivered below.
+        for (_, receipt) in runtime.saved_results.values_mut() {
+            receipt.principal = None;
+            receipt.command.status = ProjectCommandStatus::ResultDetailsExpired;
+            receipt.command.diff.changes = Vec::new();
+            receipt.command.diagnostics = vec![ProjectDiagnostic::new(
+                ProjectErrorCode::ResultDetailsExpired,
+                "original Save settled; result details expired; never retry",
+            )];
+        }
         runtime.wal_ledger = refs::QuotaSet::default();
         runtime.pending_reservations = refs::PendingReservations::default();
         runtime.maintenance_requested = false;
@@ -2304,12 +2350,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 (
                     binding.digest,
                     refs::SavedReceipt {
+                        principal: Some(candidate.receipt_principal.clone()),
                         command: result.command.clone(),
                         saved_through: result.saved_through,
                     },
                 ),
             );
         }
+        self.retire_reference_result_deliveries();
         super::session_save::record_save_alias(
             self.state.catalog.project_id,
             completed.flight.capture.live.revision,
@@ -2405,6 +2453,7 @@ impl ReferenceSaveFlight {
             images: event.images.clone(),
             results: event.results.clone(),
             result_ledger: event.result_ledger.clone(),
+            result_fact_ledger: event.result_fact_ledger.clone(),
             history_ledger: event.history_ledger.clone(),
             history_baseline: runtime.history_baseline.clone(),
             owners: event.owners.clone(),

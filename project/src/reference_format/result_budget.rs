@@ -16,10 +16,7 @@ pub(crate) fn admit(
     )?;
     for reference in objects {
         require(
-            matches!(
-                reference.role,
-                Role::Request | Role::Diff | Role::TerminalResult
-            ),
+            matches!(reference.role, Role::Request | Role::Diff),
             "result detail role",
         )?;
     }
@@ -28,5 +25,26 @@ pub(crate) fn admit(
         next.logical_bytes() <= 16 * 1024 * 1024,
         "result detail unique logical bytes; compaction/backpressure required",
     )?;
+    Ok(next)
+}
+
+/// Small immutable terminal facts have their own bounded bill. Their Request/Diff
+/// fields are commitments; this ledger does not certify those detail closures.
+pub(crate) fn admit_facts(
+    current: &QuotaSet,
+    project: db::ProjectId,
+    objects: &[ObjectRef],
+    b: &mut Budget,
+) -> Result<QuotaSet> {
+    for reference in objects {
+        b.work(std::mem::size_of::<Role>() as u64)?;
+        require(reference.role == Role::TerminalResult, "result fact role")?;
+    }
+    let next = current.admit(project, objects.iter().cloned(), b)?;
+    if next.len() > 4096 || next.logical_bytes() > 16 * 1024 * 1024 {
+        return Err(budget(
+            "retained command fact count/bytes; backpressure required",
+        ));
+    }
     Ok(next)
 }

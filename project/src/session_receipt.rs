@@ -491,6 +491,31 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "invalid result byte page budget",
             ));
         }
+        self.authorize(principal, "project.view").map_err(|error| {
+            crate::ProjectSessionPortError::from_command(
+                "read session result details",
+                error.code,
+                error.message,
+            )
+        })?;
+        if reference.project != self.state.catalog.project_id {
+            return Err(fail(
+                Code::InvalidRequest,
+                "result reference project mismatch",
+            ));
+        }
+        if let Some(runtime) = &self.reference {
+            if let Some(fact) = runtime.result_facts.get(&reference.command_id) {
+                if fact.wal_sequence < runtime.expired_result_snapshots_through
+                    || !self.edit_receipts.contains_key(&reference.command_id)
+                {
+                    return Err(fail(
+                        Code::ResultDetailsExpired,
+                        "original command settled; result details expired; never retry",
+                    ));
+                }
+            }
+        }
         let Some((request, result, _)) = self.edit_receipts.get(&reference.command_id) else {
             return Err(fail(
                 Code::RevisionConflict,
@@ -585,6 +610,31 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             || limit > 4096
         {
             return Err(fail(Code::BudgetExceeded, "invalid change page budget"));
+        }
+        self.authorize(principal, "project.view").map_err(|error| {
+            crate::ProjectSessionPortError::from_command(
+                "read session result details",
+                error.code,
+                error.message,
+            )
+        })?;
+        if reference.project != self.state.catalog.project_id {
+            return Err(fail(
+                Code::InvalidRequest,
+                "result reference project mismatch",
+            ));
+        }
+        if let Some(runtime) = &self.reference {
+            if let Some(fact) = runtime.result_facts.get(&reference.command_id) {
+                if fact.wal_sequence < runtime.expired_result_snapshots_through
+                    || !self.edit_receipts.contains_key(&reference.command_id)
+                {
+                    return Err(fail(
+                        Code::ResultDetailsExpired,
+                        "original command settled; result details expired; never retry",
+                    ));
+                }
+            }
         }
         let Some((request, result, _)) = self.edit_receipts.get(&reference.command_id) else {
             return Err(fail(

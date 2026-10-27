@@ -65,6 +65,7 @@ fn creation_command_store_error(error: crate::ProjectCommandError) -> ProjectSto
     use crate::ProjectErrorCode as Code;
     let code = match error.code {
         Code::InvalidRequest | Code::InvalidTarget => ProjectStoreErrorCode::InvalidRequest,
+        Code::ResultDetailsExpired => ProjectStoreErrorCode::Conflict,
         Code::BudgetExceeded => ProjectStoreErrorCode::BudgetExceeded,
         Code::PermissionDenied => ProjectStoreErrorCode::PermissionDenied,
         Code::TargetNotFound => ProjectStoreErrorCode::NotFound,

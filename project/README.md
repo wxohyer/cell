@@ -10,7 +10,12 @@ R3-B 已接入正式 `RecoverCreation` Command、Native/Web Provider 与共享 H
 沿原 plan 续接，不重发 Create 或模板；位置、预算、租约与交接合同见
 [R3-B](docs/reference-wal-reservations.md#r3-b创建的原-plan-恢复)及
 [ADR-0037](../docs/adr/0037-original-creation-recovery.md)。实际验收按阶段记录分层登记，
-结果生命周期及其余后端Host验收仍待后续，正常项目能力仍属P3-R4。以下旧片段保留其当时
+R3-C已接入原结果事实/详情分层、明确过期状态和有界Host回执防重，合同见
+[R3-C](docs/reference-wal-reservations.md#r3-c原结果事实与可退休详情)及
+[ADR-0038](../docs/adr/0038-command-result-facts-and-details.md)。本轮按CLI/无界面核心流程、
+Native真实文件与真实浏览器IDB验证收口；界面接线保留，GUI/属性/渲染验收另开阶段。
+R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已通过，最终交付见阶段
+记录；其余后端Host故障继续R3-D，正常项目能力仍属P3-R4。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

@@ -1,5 +1,10 @@
 # Cell 当前格式基线
 
+R3-C新增输出专用`cell.command_result` v1，Native与显式Web诊断桥使用同一转换函数，
+完整保留原Core结果事实和Available/Expired详情状态。它不是作者正文、持久结果索引、
+执行授权或重试凭据。原Terminal/StateRoot/WAL/Role及版本不变；只有已验证Terminal派生
+缓存与详情读取策略变化，见[ADR-0038](../adr/0038-command-result-facts-and-details.md)。
+
 2026-10-26 决策更新：后续项目格式按 [ADR-0035](../adr/0035-single-project-format-baseline.md)
 采用新单一基线，不要求旧项目兼容或迁移。新布局尚未接线时，本文以下内容仍描述当前
 代码及已交付原型，不把计划视为新的 reader／writer 支持。

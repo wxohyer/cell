@@ -110,6 +110,48 @@ impl ProjectSessionQueryPort for WebProjectSession {
         resource.verify_resource_package_source(&self.principal, source)
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn query_command_result(
+        &self,
+        query: &crate::ProjectCommandResultQuery,
+        context: &OperationContext,
+    ) -> Result<crate::ProjectCommandResultState, ProjectSessionPortError> {
+        let operation = "query original command result";
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                operation,
+                "another operation owns the project session",
+            )
+        })?;
+        resource
+            .query_command_result(&self.principal, query, context)
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(operation, error.code, error.message)
+            })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn command_result_availability(
+        &self,
+        command_id: crate::ProjectCommandId,
+        context: &cell_storage::OperationContext,
+    ) -> Result<crate::ProjectCommandResultAvailability, ProjectSessionPortError> {
+        let operation = "authorize original command result";
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                operation,
+                "another operation owns the project session",
+            )
+        })?;
+        resource
+            .command_result_availability(&self.principal, command_id, context)
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(operation, error.code, error.message)
+            })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn prepared_session_edit_outcome<'a>(
         &'a self,
         ticket: &'a crate::ProjectPreparedOutcomeTicket,

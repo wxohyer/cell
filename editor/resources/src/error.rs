@@ -5,6 +5,7 @@ use cell_resources::{ResourceError, ResourceErrorCode};
 pub fn into_project_error(error: ResourceError) -> ProjectSessionPortError {
     let code = match error.code() {
         ResourceErrorCode::InvalidRequest => ProjectCode::InvalidRequest,
+        ResourceErrorCode::ResultDetailsExpired => ProjectCode::ResultDetailsExpired,
         ResourceErrorCode::InvalidTarget => ProjectCode::InvalidTarget,
         ResourceErrorCode::BudgetExceeded => ProjectCode::BudgetExceeded,
         ResourceErrorCode::Cancelled => ProjectCode::Cancelled,
@@ -29,6 +30,7 @@ pub fn into_project_error(error: ResourceError) -> ProjectSessionPortError {
 pub fn from_project_error(error: ProjectSessionPortError) -> ResourceError {
     let code = match error.code() {
         ProjectCode::InvalidRequest => ResourceErrorCode::InvalidRequest,
+        ProjectCode::ResultDetailsExpired => ResourceErrorCode::ResultDetailsExpired,
         ProjectCode::InvalidTarget => ResourceErrorCode::InvalidTarget,
         ProjectCode::BudgetExceeded => ResourceErrorCode::BudgetExceeded,
         ProjectCode::Cancelled => ResourceErrorCode::Cancelled,
@@ -64,6 +66,7 @@ mod tests {
             ProjectCode::Cancelled,
             ProjectCode::BudgetExceeded,
             ProjectCode::RecoveryRequired,
+            ProjectCode::ResultDetailsExpired,
             ProjectCode::StorageUnavailable,
         ];
         for code in codes {

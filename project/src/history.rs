@@ -104,8 +104,17 @@ pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrep
 #[cfg(feature = "memory-first-authoring")]
 pub(crate) use reference_save::{ReferenceSavePrepareStep, ReferenceSaveProjectionTicket};
 #[cfg(feature = "memory-first-authoring")]
+#[path = "reference_result.rs"]
+mod reference_result;
+#[cfg(feature = "memory-first-authoring")]
 #[path = "reference_session.rs"]
 mod reference_session;
+#[cfg(feature = "memory-first-authoring")]
+pub use reference_result::{
+    ProjectCommandResultAvailability, ProjectCommandResultBinding, ProjectCommandResultDetails,
+    ProjectCommandResultQuery, ProjectCommandResultState, ProjectSettledCommandDetails,
+    ProjectSettledCommandFact, ProjectSettledCommandOutcome,
+};
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]

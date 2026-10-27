@@ -51,6 +51,7 @@ impl TryFrom<Request> for CheckedRequest {
 
     fn try_from(request: Request) -> Result<Self, Self::Error> {
         match request {
+            Request::SessionResult { .. } => Ok(Self(request)),
             Request::Runtime {
                 intent: automation::RuntimeIntent::HeadlessGraphTrial { .. },
             } => Err(BridgeError::unsupported(

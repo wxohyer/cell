@@ -128,15 +128,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         request: &ProjectSessionEditRequest,
     ) -> ProjectSessionEditResult {
-        if let Some((original, result, _)) = self.edit_receipts.get(&request.command.command_id) {
-            return if original == request {
-                result.clone()
-            } else {
-                self.edit_failure(
-                    &request.command,
-                    refs::invalid("command ID reused with different original input"),
-                )
-            };
+        match self.reference_author_duplicate(request) {
+            Ok(Some(result)) => return result,
+            Err(error) => return self.edit_failure(&request.command, error),
+            Ok(None) => {}
         }
         self.execute_reference_request(request).await
     }
@@ -160,6 +155,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<ReferenceSemanticCandidate<G>, ProjectCommandError> {
         let (mut budget, history_budget) = refs::Budget::reference_preparation()?;
         let mut b = &mut budget;
+        if let Some(expired) = self.reference_author_duplicate_status(request)? {
+            return Err(ProjectCommandError::new(
+                if expired {
+                    ProjectErrorCode::ResultDetailsExpired
+                } else {
+                    ProjectErrorCode::InvalidRequest
+                },
+                "CID already settled; query its original result instead of preparing again",
+            ));
+        }
         if self.accepted_edit_ids.contains(&request.command.command_id) {
             return Err(refs::invalid(
                 "CID already accepted; query its original result",

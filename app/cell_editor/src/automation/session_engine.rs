@@ -354,6 +354,8 @@ impl Automation {
         });
         let reply = match result {
             Ok(result) => {
+                self.retain_result_read_guard(&original_operation, &source, &result);
+                self.retain_result_read_guard(&completion.id, &source, &result);
                 let reply = result.wire_value();
                 self.completed_results.push(CompletedProjectResult {
                     project: source.project,

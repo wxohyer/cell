@@ -923,6 +923,20 @@
       "decode_policy": "input_only; manual strict object envelope requires exact schema_id/version1, rejects unknown and duplicate fields through shared strict JSON reader, bounds 4MiB/64steps/256references and validates backward-only missing-field bindings; each complete materialized request uses original typed Request codec, never a new author format or execution authority"
     },
     {
+      "schema_id": "cell.command_result",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "type": null,
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/automation/protocol.rs"
+      ],
+      "decode_policy": "output_only; exact typed Core result state plus original CID and known outcome presentation; Expired never means NotApplied and this envelope grants no execution or retry authority"
+    },
+    {
       "schema_id": "cell.automation_cli_reply",
       "schema_version": 1,
       "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
@@ -3693,6 +3707,11 @@
       "owner": "project/src/store.rs",
       "format": "cell-native-creation-location",
       "policy": "Native provider-only .cell/creation-location.json; closed deny_unknown_fields NativeCreationLocation format/version/project/target/retained_origin. Producer writes bounded <=16KiB canonical JSON atomically and syncs the staging metadata directory before original initialization publication. Reader rejects symlink/non-file/oversize, limits actual read to16KiB+1, requires exact canonical bytes, fixed format/version, canonical absolute target and same-parent .cell-project-* retained origin. Recovery caller binds actual bootstrap/original plan/project/target/retained workspace, acquires original writer lease and re-reads location under lease; this record is not author content, a capability, or publication proof."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "format": "cell.command_result",
+      "policy": "command_result_wire projects the exact typed ProjectCommandResultState into a bounded output-only observation. Available preserves original details; Expired preserves fact and marks body unavailable; Unknown preserves reconciliation requirement. Native and opt-in browser callers share this converter; input/current permissions remain ProjectSession-owned."
     }
   ],
   "serialization_boundary_audit": [
@@ -8238,8 +8257,8 @@
       "owner": "app/cell_editor/src/ui/browser_lifecycle.rs",
       "function": "advance",
       "serde_call": "serde_json::from_str",
-      "count": 1,
-      "purpose": "Bounded parse of exact typed browser lifecycle request text before the shared App author/generation/Run gate; no raw seed/Principal/Adapter input.",
+      "count": 2,
+      "purpose": "Two bounded JSON parses in the opt-in App frame: an operation discriminator for the separate readonly session.result path, and the existing exact typed lifecycle request parse. Discriminator never executes writes; full read query is strictly decoded and reauthorized by publish_result_query.",
       "families": [],
       "review": "nested_dto_or_third_party; bounded Host lifecycle transport values, not standalone automation RequestEnvelope/ResponseEnvelope codecs. Actual reply/observation/input purpose stated separately; no new author format or grant."
     },
@@ -8328,6 +8347,35 @@
       "families": [
         "cell.write_lease"
       ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "function": "command_result_wire",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.command_result"
+      ],
+      "purpose": "Serialize the exact typed Core result state as nested command_result; fixed cell.command_result v1 header and explicit known-effect/detail-expired presentation do not execute or reconstruct a Diff."
+    },
+    {
+      "owner": "app/cell_editor/src/ui/browser_lifecycle.rs",
+      "function": "publish_result_query",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Opt-in bounded browser frame decodes only typed SessionResult before lifecycle Create dispatch. Full original Query remains untrusted, actual bound Session principal and original hash/current permissions are verified by the same ProjectSessionPort; no new writer or caller-selected Principal."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "terminal_summary",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Validate only tiny existing saved_through/from/to cursor DTOs when making a bounded terminal observation summary. Retains original scalar CID/status/revision and exact cursor metadata; strips full/private bodies. No replay, author mutation, current-Saved substitution or new envelope."
     }
   ]
 }

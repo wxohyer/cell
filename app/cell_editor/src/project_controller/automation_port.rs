@@ -24,8 +24,12 @@ impl ProjectController {
         self.asset_thumbnails.set_host_waker(wake);
     }
 
-    // Native tests share this session port without enabling the Unix IPC host.
-    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
+    // Both native transport and the opt-in Browser diagnostic query observe the
+    // actual bound Session; neither opens a second project authority.
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), any(unix, test)),
+        all(target_arch = "wasm32", feature = "read-scale-benchmark")
+    ))]
     pub(crate) fn automation_session(&self) -> Option<ProjectSessionHandle> {
         self.session.clone()
     }

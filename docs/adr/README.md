@@ -28,6 +28,8 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 当前决策
 
+- [ADR-0038：命令结果事实与详情分层](0038-command-result-facts-and-details.md)
+
 - [ADR-0001：工作区分层与依赖方向](0001-workspace-layering.md)
 - [ADR-0002：编辑器图与运行时图分离](0002-editor-runtime-separation.md)
 - [ADR-0003：桌面与 Web 共享核心逻辑](0003-cross-platform-ui.md)

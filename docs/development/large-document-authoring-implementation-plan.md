@@ -77,6 +77,26 @@
 
 ### R3 子片边界与当前进展
 
+用户本轮进一步收窄：保留现有实现，以CLI/无界面大文档与事务核心流程收口；保留
+Native真实文件及真实浏览器IndexedDB的必要底层验证，暂不运行Native/Web GUI、
+属性面板或渲染交互。界面接入/验收另开阶段，不用本轮编译或旧GUI证据代替；UI整体
+刷新后续统一规划，Preview暂停。复用未受影响证据，只重验实际变动的路径。
+
+R3-C退出条件为：原CID/binding/终态fact在详情退休、Save/CP及冷开后保留且不重做；
+CLI无界面编辑、Undo/Redo、Save、关闭新进程重开和失败恢复保持完整作者/Saved/历史；
+NativeFs与真实Chrome IDB同合同；当前权限、额度、伪水位/缺必读材料与Host防重负例
+通过；受影响回归、格式/文档/依赖门通过后独立提交。原1000混合序列只复验受新的
+fact费用/cold carrier影响的Native单门，不机械重复Web1000、旧canonical或GUI矩阵。
+无界面运行与UI接入分别登记。结果合同见
+[ADR-0038](../adr/0038-command-result-facts-and-details.md)。
+
+2026-10-28：上述R3-C核心功能门已通过：Native/真实Chrome公有结果链各2、Core安全/
+费用3、Host生命周期/wire及真实guard共5、CLI分类2、错误映射1；受影响旧短回归3与
+Native1000长门通过。实际CLI已用原项目/原作者CID完成恢复、Undo/Redo、reviewed
+Save、正常关闭、新PID冷开，以及缺最新Save必读Request的拒绝/原字节还原闭环，
+最终两host都真实exit0，HEAD/CAS不变。完整格式及wasm门通过，最终文档与独立提交
+按阶段收据登记；GUI/属性/渲染未验，不构成本轮核心收口阻塞，也不冒称完整P3完成。
+
 R3-A1先独立闭合完成回执收敛/owning lane隔离：KnownFailed丢完成可重交原失败，
 foreign完成不污染接收者/原owner，maintenance waiter等原CID消费后唤醒。Native内核5、
 真实Blueprint/Fs6及Chrome相关3门已通过，并补真实publisher Projecting取消与原plan
@@ -99,8 +119,9 @@ Core不同时分给多个owner。该拆分不删除总R3退出门，也不把已
 R3-D继续保留以下明确待办：原plan的实际kill/后端故障重启、全IDB损坏边界、OS租约
 takeover与worker重启失败；创建后真实作者推进的later HEAD及交接竞态补门；CLI原
 operation等待读的Attach/Operation grant轮转恢复；Native已观察的首帧项目视图滞后定位；
-最终Web候选独立profile的新浏览器进程冷开。本片Web仅新页面重开，不冒称新进程。
-这些是发布/Host故障与观测门，不启动整体界面刷新方案或Preview优化。
+最终Web候选独立profile的新浏览器进程冷开。上述界面/呈现相关项转后续界面接入验收
+阶段，不构成本轮CLI核心收口门；核心故障项继续R3-D。本片R3-B Web仅新页面重开，
+不冒称新进程。整体界面刷新方案与Preview优化不在本轮。
 
 ### R1b-1：进程内来源与持久坐标分离
 

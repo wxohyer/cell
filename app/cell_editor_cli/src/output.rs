@@ -253,7 +253,9 @@ fn code_exit_code(code: &str) -> u8 {
         | "instance_changed"
         | "instance_unavailable"
         | "offline" => CONNECTION,
-        "pending" | "unknown" | "recovery_required" | "faulted_session" => UNDETERMINED,
+        "pending" | "unknown" | "outcome_expired" | "recovery_required" | "faulted_session" => {
+            UNDETERMINED
+        }
         _ => FAILURE,
     }
 }
@@ -329,6 +331,7 @@ pub fn classify(value: &Value) -> u8 {
                 .get("result")
                 .map(result_exit_code)
                 .unwrap_or(FAILURE),
+            Some("payload_expired") => FAILURE,
             Some("acknowledged") => receipt
                 .get("summary")
                 .map(|summary| {
@@ -394,6 +397,8 @@ fn result_exit_code(value: &Value) -> u8 {
             .and_then(Value::as_str)
             .map(code_exit_code)
             .unwrap_or(FAILURE),
+        Some("result_details_expired" | "payload_expired") => FAILURE,
+        Some("outcome_expired") => UNDETERMINED,
         Some("conflict") => CONFLICT,
         Some("unsupported") => UNSUPPORTED,
         Some("pending" | "unknown" | "recovery_required" | "faulted_session") => UNDETERMINED,
@@ -477,3 +482,7 @@ mod batch_presentation_tests {
 #[cfg(test)]
 #[path = "p1_format_output_qa_tests.rs"]
 mod p1_independent_qa;
+
+#[cfg(test)]
+#[path = "output_result_lifecycle_tests.rs"]
+mod output_result_lifecycle_tests;

@@ -36,7 +36,7 @@ mod wal_projection;
 mod wal_reservation;
 pub(crate) use load::open as load;
 pub(crate) use load::{Loaded as ReferenceLoaded, open_with_budget};
-pub(crate) use result_budget::admit as admit_result_details;
+pub(crate) use result_budget::{admit as admit_result_details, admit_facts as admit_result_facts};
 pub(crate) use wal_budget::admit as admit_wal_refs;
 pub(crate) use wal_projection::{
     FrozenPrefixProjection, PrefixProjectionCarrier, ProjectionBudgets, ProjectionStep,
@@ -162,3 +162,6 @@ pub(crate) fn frozen_save_binding(
     b.work(bytes.len() as u64)?;
     Ok(db::BlobId::for_bytes(&bytes))
 }
+
+#[cfg(test)]
+mod result_fact_budget_tests;

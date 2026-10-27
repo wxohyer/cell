@@ -292,6 +292,8 @@ pub struct ProjectCommandRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectCommandStatus {
+    /// Original command is settled; query its fact. This is never NotApplied.
+    ResultDetailsExpired,
     Validated,
     Applied,
     Rejected,

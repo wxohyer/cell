@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectErrorCode {
+    /// The original command is settled; only its large details retired. Never retry it.
+    ResultDetailsExpired,
     InvalidRequest,
     InvalidTarget,
     BudgetExceeded,

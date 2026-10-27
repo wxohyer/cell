@@ -334,6 +334,35 @@ Native 文件、真实 Chrome IndexedDB、公有 Blueprint 模板及 Host/CLI �
 GUI 与冷开有各自门禁；R3-C 结果生命周期和 R3-D 其余后端故障仍单独推进。设计决策见
 [ADR-0037](../../docs/adr/0037-original-creation-recovery.md)。
 
+## R3-C：原结果事实与可退休详情
+
+正式reference项目保留唯一`results → TerminalResult`持久索引。CID、输入binding、
+原终态、ordinal/revision/cursor/history摘要作为小事实保留；RAM查找表由已验证Terminal
+派生，详情账只计有效Request/Diff，事实另有4096条/16MiB上限，达到上限背压。
+不清旧CID集合来接受新命令，不宣称无限去重或物理GC。
+
+自然Save仍将原水位设为Save WAL ordinal；结果严格在`ordinal < watermark`时退休
+详情，当前Save自身保留到下一Save。冷开只恢复水位之前的小事实，普通WAL保持水位，
+Save/CP将其绑定实际producer及最新proof；原prefix/TerminalRef相等校验不变。
+历史、未覆盖WAL与Save proof独立需要的材料仍须读取，不能借Expired绕过验证。
+
+`query_command_result`同步核实际bound principal、项目、完整原Author/Save输入hash
+及当前读权限，返回Unknown或Settled加Available/Expired；没有事实不是未执行证明。
+同CID同binding的过期重交明确报ResultDetailsExpired并保原事实，同CID异binding在
+副作用前拒绝。原详情分页同样明确Expired，不用空Diff或当前作品替代。
+真空选择Save的Validated不新增持久fact，与Author NoOp的ResultOnly分别说明。
+
+Host operation UUID与Core CID分开。正文TTL退休为PayloadExpired，显式ACK为
+Acknowledged；小事实在startup内保留，4096预留背压，旧UUID不能到期后重新执行。
+typed成功结果缓存经弱Session+CID复核当前权限/可用性，不能保活旧writer；Expired只
+能交小事实，Unknown/Unsupported不授权正文。明确LegacySession沿旧缓存合同，外部
+完整fact Query对legacy仍Unsupported，不新增旧格式持久账。
+
+设计及CLI入口见[ADR-0038](../../docs/adr/0038-command-result-facts-and-details.md)和
+[CLI文档](../../app/cell_editor_cli/README.md#原命令结果与详情过期)。本轮退出门以
+CLI/无界面编辑、Undo/Redo、Save、关闭重开与失败恢复，及Native真实文件/真实浏览器
+IDB底层验证为准。界面接线保留但GUI、属性面板、渲染验收另开阶段；Preview继续暂停。
+
 ## R1a 验收记录与当时限制
 
 任务目录 `cell-large-document-p2-p3-20261025/p3-revised-r1a/` 保存逐版原始失败与最终收据：

@@ -48,7 +48,8 @@ pub use history::{
 /// Automatic publication retains the author Undo/Redo branch; explicit Save
 /// keeps the existing reversible publication checkpoint.
 #[cfg(feature = "memory-first-authoring")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProjectSessionSaveHistory {
     Checkpoint,
     Preserve,
@@ -298,3 +299,10 @@ pub use history::{
 
 #[cfg(test)]
 mod object_codec_tests;
+
+#[cfg(feature = "memory-first-authoring")]
+pub use history::{
+    ProjectCommandResultAvailability, ProjectCommandResultBinding, ProjectCommandResultDetails,
+    ProjectCommandResultQuery, ProjectCommandResultState, ProjectSettledCommandDetails,
+    ProjectSettledCommandFact, ProjectSettledCommandOutcome,
+};

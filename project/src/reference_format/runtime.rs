@@ -25,6 +25,9 @@ pub(crate) struct Runtime {
     pub images: Index,
     pub results: Index,
     pub result_ledger: QuotaSet,
+    pub result_fact_ledger: QuotaSet,
+    /// Derived exact Terminal cache for synchronous admission; results remains the wire authority.
+    pub result_facts: BTreeMap<crate::ProjectCommandId, Arc<TerminalResult>>,
     pub history_ledger: HistoryLedger,
     /// Exact union of the confirmed, uncovered prefix only.
     pub wal_ledger: QuotaSet,
@@ -457,6 +460,8 @@ impl Runtime {
             images,
             results: Index::default(),
             result_ledger: QuotaSet::default(),
+            result_fact_ledger: QuotaSet::default(),
+            result_facts: BTreeMap::new(),
             history_ledger,
             wal_ledger: QuotaSet::default(),
             pending_reservations: PendingReservations::default(),
@@ -670,17 +675,30 @@ impl Runtime {
                 .collect(),
         };
         let terminal_ref = objects.put(self.project, Role::TerminalResult, &terminal, b)?;
-        require(
-            self.results.len() < 4096,
-            "settled result details require compaction/backpressure",
-        )?;
+        if self.results.len() >= 4096 {
+            return Err(budget("retained command facts require backpressure"));
+        }
         b.phase(VisitPhase::ResultIndex);
         let result_ledger = admit_result_details(
             &self.result_ledger,
             self.project,
-            &[original_request, diff, terminal_ref.clone()],
+            &[original_request, diff],
             b,
         )?;
+        let result_fact_ledger = admit_result_facts(
+            &self.result_fact_ledger,
+            self.project,
+            &[terminal_ref.clone()],
+            b,
+        )?;
+        let terminal_fact = Arc::new(terminal);
+        let result_metadata = terminal_ref
+            .length
+            .checked_add(128)
+            .ok_or_else(|| budget("result fact metadata"))?;
+        b.work(result_metadata)?;
+        b.stage(result_metadata)?;
+        b.resident(result_metadata)?;
         let results = self.results.put(
             request.command.command_id.to_string(),
             terminal_ref.clone(),
@@ -745,6 +763,8 @@ impl Runtime {
             images,
             results,
             result_ledger,
+            result_fact_ledger,
+            terminal_fact,
             history_ledger,
             reservation,
             saved,
@@ -764,6 +784,9 @@ impl Runtime {
         self.images = event.images;
         self.results = event.results;
         self.result_ledger = event.result_ledger;
+        self.result_fact_ledger = event.result_fact_ledger;
+        self.result_facts
+            .insert(event.terminal_fact.command_id, event.terminal_fact);
         self.history_ledger = event.history_ledger;
         self.saved = event.saved;
         self.selections = event.selections;
@@ -823,6 +846,8 @@ pub(crate) struct PreparedEvent {
     pub(crate) images: Index,
     pub(crate) results: Index,
     pub(crate) result_ledger: QuotaSet,
+    pub(crate) result_fact_ledger: QuotaSet,
+    pub(crate) terminal_fact: Arc<TerminalResult>,
     pub(crate) history_ledger: HistoryLedger,
     pub(crate) reservation: Option<WalReservation>,
     pub(crate) saved: Index,

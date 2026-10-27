@@ -46,6 +46,8 @@ pub struct ProjectSessionEditRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectSessionEditStatus {
+    /// Original accepted fact survives, but the complete changes retired.
+    ResultDetailsExpired,
     AcceptedInSession,
     Rejected,
     Conflict,
@@ -1632,7 +1634,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         error: ProjectCommandError,
     ) -> ProjectSessionEditResult {
+        if error.code == ProjectErrorCode::ResultDetailsExpired {
+            if let Some(fact) = self
+                .reference
+                .as_ref()
+                .and_then(|runtime| runtime.result_facts.get(&request.command_id))
+            {
+                return self.expired_author_result(fact);
+            }
+        }
         let status = match error.code {
+            ProjectErrorCode::ResultDetailsExpired => {
+                ProjectSessionEditStatus::ResultDetailsExpired
+            }
             ProjectErrorCode::RevisionConflict => ProjectSessionEditStatus::Conflict,
             ProjectErrorCode::Unsupported => ProjectSessionEditStatus::Unsupported,
             _ => ProjectSessionEditStatus::Rejected,

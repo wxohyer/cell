@@ -26,6 +26,33 @@ pub struct ProjectPreparedSessionSave<G = SystemIdGenerator> {
     body: SaveReviewBody,
 }
 impl<G> ProjectPreparedSessionSave<G> {
+    /// The query is exported only from a reference-format preparation window.
+    /// It does not extend the lifecycle of a Host completion or result body.
+    pub fn result_query(&self, max_bytes: usize) -> Option<crate::ProjectCommandResultQuery> {
+        if !matches!(
+            self.body,
+            SaveReviewBody::Reference(_)
+                | SaveReviewBody::ReferencePending(_)
+                | SaveReviewBody::ReferenceSettled(_)
+                | SaveReviewBody::ReferenceNoop(_)
+        ) || max_bytes < 1024
+            || super::super::bounded_json(&self.request, max_bytes - 1024).is_err()
+        {
+            return None;
+        }
+        let query = crate::ProjectCommandResultQuery {
+            project: self.project,
+            original: crate::ProjectCommandResultBinding::Save {
+                request: self.request.clone(),
+                expected: self.expected,
+                history: self.history_policy,
+            },
+            max_bytes,
+        };
+        super::super::bounded_json(&query, max_bytes).ok()?;
+        Some(query)
+    }
+
     pub fn history_policy(&self) -> crate::ProjectSessionSaveHistory {
         self.history_policy
     }
@@ -364,20 +391,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history.into(),
             &mut crate::reference_format::Budget::hot(),
         )?;
-        let (body, preview, requirements) = if let Some((binding, result)) =
-            runtime.saved_results.get(&request.command_id)
+        let (body, preview, requirements) = if let Some(result) =
+            self.reference_save_duplicate(request, expected, history)?
         {
-            if *binding != digest {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::InvalidRequest,
-                    "Save CID reused with different input",
-                ));
-            }
             (
-                SaveReviewBody::ReferenceSettled(crate::ProjectSessionSaveResult {
-                    command: result.command.clone(),
-                    saved_through: result.saved_through,
-                }),
+                SaveReviewBody::ReferenceSettled(result.clone()),
                 crate::ProjectCommandPreview {
                     command_id: request.command_id,
                     expected_revision: request.expected_revision,

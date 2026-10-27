@@ -2862,6 +2862,31 @@ impl ProjectController {
                     {
                         result
                     }
+                    Ok(result)
+                        if result.status
+                            == cell_project::ProjectSessionEditStatus::ResultDetailsExpired =>
+                    {
+                        // 原结果已确定接受；过期详情不能冒充空 Diff，也不能用
+                        // 原 cursor 覆盖当前投影。只退休仍匹配的旧视图并正常重读。
+                        let current = self
+                            .session
+                            .as_ref()
+                            .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session))
+                            && self.blueprint_key().is_some_and(|current| {
+                                current.0 == key.0 && current.1 == key.1 && current.3 == key.3
+                            })
+                            && self.blueprint_author.generation.load(Ordering::Acquire)
+                                == generation;
+                        if current {
+                            self.retire_blueprint_projection();
+                            self.blueprint_author.error = Some(
+                                "Blueprint 已接受；原结果详情已过期，等待当前来源重新读取".into(),
+                            );
+                        }
+                        return outcome(format!(
+                            "{label} · 原项目编辑已接受；结果详情已过期，不能重发原命令"
+                        ));
+                    }
                     Ok(result) => {
                         if let Some(diagnostic) = result.diagnostics.first() {
                             let error = ProjectSessionPortError::from_command(

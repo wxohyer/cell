@@ -34,6 +34,8 @@ pub enum ProjectSessionExternalState {
 #[serde(rename_all = "snake_case")]
 pub enum ProjectSessionErrorCode {
     InvalidRequest,
+    /// Original execution is settled, but its complete result details retired.
+    ResultDetailsExpired,
     InvalidTarget,
     BudgetExceeded,
     Cancelled,
@@ -118,6 +120,36 @@ pub trait ProjectSessionQueryPort {
             "provider has no exact resource exchange source verifier",
         ))
     }
+    /// Observe one original command under the bound Session principal and current
+    /// permissions. This memory-only query never republishes or retries a write.
+    #[cfg(feature = "memory-first-authoring")]
+    fn query_command_result(
+        &self,
+        _query: &crate::ProjectCommandResultQuery,
+        _context: &cell_storage::OperationContext,
+    ) -> Result<crate::ProjectCommandResultState, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "query original command result",
+            "provider has no original command result query",
+        ))
+    }
+
+    /// Reauthorize a typed Core result before exposing an existing Host cache.
+    /// It retains no original payload and never resurrects retired details.
+    #[cfg(feature = "memory-first-authoring")]
+    fn command_result_availability(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _context: &cell_storage::OperationContext,
+    ) -> Result<crate::ProjectCommandResultAvailability, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "authorize original command result",
+            "provider has no original command result authorization",
+        ))
+    }
+
     /// Original accepted receipt, never a disk-only NotApplied inference. None is unknown.
     #[cfg(feature = "memory-first-authoring")]
     fn prepared_session_edit_outcome<'a>(
@@ -1244,6 +1276,7 @@ pub(crate) fn project_browser_query_port_error(
 
 fn project_error_code(code: ProjectErrorCode) -> ProjectSessionErrorCode {
     match code {
+        ProjectErrorCode::ResultDetailsExpired => ProjectSessionErrorCode::ResultDetailsExpired,
         ProjectErrorCode::InvalidTarget => ProjectSessionErrorCode::InvalidTarget,
         ProjectErrorCode::BudgetExceeded => ProjectSessionErrorCode::BudgetExceeded,
         ProjectErrorCode::Cancelled => ProjectSessionErrorCode::Cancelled,

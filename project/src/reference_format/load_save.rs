@@ -44,6 +44,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         .ok_or_else(|| invalid("Save completion proof missing"))?;
     require(
         matches!(frame.kind, WalKind::Save)
+            && after.root.expired_result_snapshots_through == frame.sequence
             && proof.tail.len() <= 256
             && proof.selected.len() <= 2
             && !proof.selected.is_empty()

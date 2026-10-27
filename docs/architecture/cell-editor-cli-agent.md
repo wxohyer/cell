@@ -49,12 +49,15 @@ JSON 紧凑排版本身已经存在；本轮需要减少重复信息、补齐机
 - `--project` 保持只读；连接 GUI 失败不能改为离线写。Headless writer 仍由正式 Session
   lease 控制，GUI 存在 Draft 或未决操作时遵守原 admission。
 - 请求 ID 用于关联，不是持久幂等键；当前 capabilities 明确 `durable_deduplication:false`。
-- 当前 `--json` 已输出紧凑 JSON。退出码为 0 成功、1 失败、2 输入、3 权限、4 冲突、
+- 当前 `--json` 已输出紧凑 JSON。退出码为 0 成功、1 失败或正文不可交付、2 输入、3 权限、4 冲突、
   5 不支持、6 连接、7 未定；具体状态仍需原回执，不能只据退出码决定重发。
 - 现有 batch 不是事务：先前成功步骤会保留，失败步骤也可能已有确定生效或未知结果。
   `dispatched` 不代表 Applied，`successful_prefix` 不是唯一的恢复依据。
 - 当前请求/结果上限分别为 4/16 MiB，完整 operation 最多 128 个、prepared 最多 32 个，
-  prepared TTL 为 300 秒、receipt TTL 为 600 秒；这些是资源上限，不是交互目标。
+  prepared TTL 为 300 秒、receipt正文TTL为600秒；R3-C之后自动到期与显式ACK的小事实
+  在同startup保留，4096条背压，不能在正文到期后重新接纳旧UUID。这些是资源上限，
+  不是交互目标或跨重启持久去重。Core原CID事实独立保留，见
+  [ADR-0038](../adr/0038-command-result-facts-and-details.md)。
 
 ### 2.1 已有演示记录提供的成本证据
 

@@ -8,7 +8,80 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
-## P3-R3-B 创建恢复：当前实施与验收
+## P3-R3-C 结果事实与详情（核心范围验收通过，2026-10-28）
+
+本片从`f5b41ec7`接续。用户最新要求保留现有实现，优先CLI/无界面编辑、Undo/Redo、
+Save、关闭重开和失败恢复；保留Native真实文件与真实浏览器IndexedDB必要底层验证，
+不运行Native/Web GUI、属性面板或渲染交互。已写的界面薄接线保留，验收另开阶段。
+R3-B旧GUI收据不复跑、不转记R3-C；整体界面刷新及Preview优化继续不动。
+
+设计见[ADR-0038](../adr/0038-command-result-facts-and-details.md)。保原不可变Terminal
+与结果索引，RAM小fact只作派生，详情从事实中分层；自然Save水位之前的详情退休，
+当前Save自身保留至下一Save。原CID/完整input binding/终态不因详情消失而遗忘；
+同CID同binding过期重交明确Expired，同CID异binding在副作用前拒绝。完整query核实际
+bound principal及当前权限，Unknown不表示未执行。事实继续4096/16MiB有限背压，
+未覆盖WAL、历史和latest Save proof必需材料不因公共详情过期被跳过或删除。
+
+Host operation UUID与Core CID独立；正文TTL返回PayloadExpired，显式ACK返回
+Acknowledged，小事实在同startup保留至4096上限，不能靠TTL遗忘旧UUID重新执行。
+typed成功结果缓存经弱Session+CID复核，不保活旧writer，详情过期后不再复放旧正文。
+新增只读`session_result`复用原CLI request，prepare窗口有界导出原Query，不猜主体或CID。
+
+本片CLI核心退出门已通过，最终文档与独立提交以收据及Git历史登记；不声称完整P3、
+R3-D或界面阶段完成。分层证据如下，跨端同case不另计独立逻辑用例。
+
+| 验证轴 | 本轮结果与收据 |
+| --- | --- |
+| Native公有Blueprint | 2 exact：Save严格退休旧详情/保当前Save、同CID同异binding、256真实NoOp交付窗口、自然CP/Save/fresh Provider；完整A/B、作者/Saved、history/cursor及作品bytes守恒。首case在`tests/first-runtime-r2/`，修租约oracle后第二case在`tests/core-bp-r5/`，未机械重跑首case |
+| 真实Chrome IndexedDB | 同2 exact，独立headless browser profile与实际IDB；原fact、NoOp、过期及fresh Provider一致，`tests/core-bp-r5/`，不是GUI/浏览器App验收 |
+| Core安全/费用 | 3 exact：完整principal与当前权限、真实Save后伪水位/缺仍必读Request/Diff的冷开拒绝与还原正控、4096/16MiB独立fact背压；`tests/core-bp-r5/`。合成额度权重仅证明helper，不冒称4096次实际业务运行 |
+| Host/CLI/错误映射 | Host生命周期/wire4、真实typed guard1、CLI分类2、Resource双向类别1通过；`tests/type-host-r4/`及`tests/host-r6/`。固定header后只重验受影响typed-wire，未重跑未改TTL/CLI等价case |
+| 原受影响短回归 | detail预算1、原成功完成丢失恢复1、KnownFailed丢完成重交1通过，`tests/affected-r7/`；复用既有生产binary，不扩大原A2/GUI矩阵 |
+| 原受影响长门 | Native1000混合edit/Undo/Redo、自然多CP、完整creatorCID/logicalID/entry顺序及fresh Provider冷开通过，`tests/long-r6/`。546.50秒包含完整oracle与真实IO，不是产品P95；新fact账/cold carrier实际影响该路径，故只补这一Native长门，不机械重复Chrome1000 |
+| 构建/格式 | locked Core/App/CLI编译、正式debug CLI及App wasm check通过；136families/119headers、原完整format反例及独立portable31通过，`tests/format-final-r6/`；没有Native签名或GUI验收包 |
+
+Host真实guard使用正式Provider/BP接受结果、生产SourceLease/retain_result_read_guard
+和Operation读取，覆盖Available/Host撤权/Session或generation变化/Save退休/Weak释放
+及实际Writable重开；它手置typed receipt，明确不是全queue调度证明。Core当前权限
+由独立负例覆盖，真实CLI再覆盖正常queue和读回，不将这些层互相替代。
+
+正式CLI用同一原QA工程完成：Create及move各一次，原作者CID
+`projectcmd:01a17dfc-cf49-7a80-9d96-2353f63a7f61`恢复成同fact/完整结果；先核
+cursor1/RecoverySynced1、SavedThrough0、PR1，再实际Undo/Redo和reviewed Save。
+Save CID为`projectcmd:01a17e16-64c1-7f13-90df-d4936cebe6da`，结果为PR2、SavedThrough3、
+WAL ordinal4，原作者详情Expired但fact不变，当前Save仍Available。两个状态不得混成
+当前全部Saved或把Unknown当未执行。
+
+正常关闭后，将该最新Save严格验证出的单个必读Request对象移入本任务备份，正式冷开
+实际报storage_unavailable/object does not exist；finally还原原物理bytes。新PID冷开后
+同fact、最新Save完整结果、A的作者/Saved和history一致，关闭后完整HEAD/CAS不变。
+PID83895由原监督父真实记录exit0，PID84474由新driver wait到exit0；主driver exit0。
+综合证据为`runtime-headless-r10-support/cross-receipt.json`及原工程
+`runtime-headless-r7/result.json`。CLI没有开放选择旧CID重发的写入口，防重执行本身由
+Core/Host exact验证，不虚称CLI发过该重复写。
+
+首轮Native256窗口的全文件快照只差实际lease owner的原子heartbeat临时文件；
+HEAD/CAS/history全相同。最终测试只排除实际owner leaseID/PID对应的运行heartbeat
+协议并另存收据，session.lock仍逐字核对，Web全IDB不排除；原红保留。编译中发现的
+新增Expired enum在store与Resource错误转换遗漏已补显式映射，不用wildcard；
+Resource双向保持明确类别，未改存储规则。记录与raw均在任务目录
+`cell-large-document-p2-p3-20261025/p3-r3c-result-lifecycle/`。
+
+CLI配方首轮把catalog/domain query外层组装错，修正后只续原工程；后续单次只读Busy
+来自正常recovery flush屏障，最终只对明确Busy的只读观察做20次/30秒有限重试，写入
+不重发。完整View oracle还需把原node_presentation Diff映射到attachment/记录长度等
+派生字段；最终从原before、完整Diff及独立context逐字段构造expected，不忽略差异。
+这些配方失败与原raw保留，不计产品回归。早期PID82133/83153消失没有退出码或已证
+原因，仍记unknown；不把它们写成产品崩溃或OS kill故障门通过。最终两会话exit0由
+真正父进程各自核实，原已接受CID全程未重发。
+
+本片未做物理GC、旧格式持久fact迁移、所有Host队列竞态、完整workspace/all-targets
+或GUI验收。R3-D其余核心后端故障继续分阶段；界面相关项另开验收阶段。格式checker
+只更新已独立审查的两处声明形状和一个bound name，配套reviewed JSON一致，规则AST
+未变；新增只读family和serde边界逐函数登记，没有放宽匹配器。最终fmt/deps/docs/diff
+门及提交指纹由最终交付收据核定，不机械重复已通过等价测试。
+
+## P3-R3-B 创建恢复：实施与验收（2026-10-27）
 
 本片从 `dd16a026` 接续 R3-A2，新增正式 `RecoverCreation` 生命周期命令及
 `project.lifecycle.recover_creation` 能力，Native/Web Provider、App 和 CLI 共用同一
@@ -80,7 +153,8 @@ delta为空，见 `runtime-cli-final-idempotent-r15/receipt.json`；这是最终
 `_EPH_DECLARATION_PROFILE`、`_EPH_BOUND_NAMES` 两个赋值外代码完全相等，原拒绝规则
 与反例未放宽。证据为 `source-review/final/root-checker-ast-review.json`。
 
-完整 R3 仍含 R3-C 结果生命周期及 R3-D 其余真实后端、kill 与 Host 故障验收，正常项目
+R3-B交付时完整 R3 仍含 R3-C 结果生命周期及 R3-D 其余真实后端、kill 与 Host 故障验收；
+R3-C本轮核心范围见上节，正常项目
 能力仍属 R4。本片不扩结果 expiry、界面刷新或 Preview。R3-D明确接续CLI原operation
 鉴权轮转、Native首帧视图滞后、最终Web新浏览器进程冷开，以及真实later HEAD/交接
 竞态与worker重启失败补门；源码有相应保护不代表这些组合已全部动态覆盖。最终交付

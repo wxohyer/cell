@@ -198,6 +198,7 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
                 | "entrypoint"
                 | "operation"
                 | "operation_ack"
+                | "session_result"
                 | "session_status"
                 | "recovery_candidates"
                 | "project_settings"

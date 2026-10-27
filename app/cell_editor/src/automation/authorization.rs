@@ -79,7 +79,8 @@ pub(crate) fn authorize_delegation(
     }
     if matches!(
         operation,
-        "session.status"
+        "session.result"
+            | "session.status"
             | "recovery.candidates"
             | "project.catalog"
             | "function_package.catalog"

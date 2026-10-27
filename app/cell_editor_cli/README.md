@@ -36,6 +36,31 @@ operation 或创建回退；未知字段被拒绝。
 设计见[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)，当前实际验收与限制见
 [P3 阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
+## 原命令结果与详情过期
+
+```bash
+cell_editor_cli --session HOST --json request --file result-query.json
+```
+
+`result-query.json`顶层为`method: "session_result"`和`query`，后者从原正式prepare
+回执的`review.result_query`完整复制，不猜CID、principal或基线。Author使用原编辑
+prepare；需要查询Save CID时沿原`command.prepare(save_all)`与apply取得原Save
+review。导出预算不足会省略query，不改变原命令执行能力。
+
+返回`cell.command_result` v1，`command_result`保留Core的完整typed状态：Unknown
+不证明未执行；Settled保原CID/终态/revision/cursor/history，并区分Available与Expired。
+过期详情返回正文不可用（CLI退出1），仍保留已接受/已发布效果及`retry_safe=false`；
+未知事实保持Unknown与协调要求（退出7）。不能因没有完整Diff重发原CID或套用当前Saved。
+
+Host正文到期返回`payload_expired`，用户显式ACK返回`acknowledged`，两者不混同。
+小事实在同startup内保留，达到4096条时背压；跨重启仍遵原instance/startup合同，
+不宣称Host UUID持久去重。Core CID事实与此独立，详情退休不会清除它。
+
+本轮仅进行CLI/无界面核心流程、真实Native文件与真实浏览器IndexedDB验证，GUI、属性
+及渲染验收另列阶段。现有Web显式诊断桥可读`operation:"session.result"`，保留实现，
+本轮不以该桥运行GUI验收。合同见[ADR-0038](../../docs/adr/0038-command-result-facts-and-details.md)，
+实际结果与限制见[P3阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
 ## Agent 结果协议（A0）
 
 ```bash

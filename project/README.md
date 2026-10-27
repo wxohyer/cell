@@ -1,5 +1,11 @@
 # cell_project
 
+当前P3-R2b已独立提交`4d0d85e5`，完成实际声明/角色闭包计费、latest Save proof及
+原预算内冷恢复，见[当前阶段记录](../docs/development/large-document-p2-p3-progress.md)。
+现接续R3发布故障与结果生命周期，正常项目能力仍属P3-R4；以下各旧片段保留其当时
+边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
+界面刷新；Preview优化继续暂停。
+
 P3-R1a 的[受限引用项目与WAL预留](docs/reference-wal-reservations.md)接入正式
 ProjectSession路径：接受前完整typed-ref及驻留预留，原worker精确WAL记账，原ordinal
 前缀ACK、固定目标public flush和coverage checkpoint。限定Blueprint scalar-pair的
@@ -25,7 +31,8 @@ R2a已验正式创建/冻结N保存的canonical实际content、不可变revision
 logical/physical Saved、历史与proof读取闭合，见[R2a合同](docs/reference-wal-reservations.md#r2a规范内容与不可变版本锚点)。
 Native/Web三路actual content、Preparing N/tail M、两自然CP/1000身份与冷恢复及实际GUI
 通过；当前canonical Full合法范围不扩nonFull，actual new_objects union/R2b、正常项目、
-UI行级及完整P3仍未完成。实际运行与原异常路线分别记录，Preview继续暂停。
+UI刷新实施已移出本次，完整P3仍未完成。R2a当时留下的实际声明项现由R2b完成，
+实际运行与原异常路线分别记录，Preview继续暂停。
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 

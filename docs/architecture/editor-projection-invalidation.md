@@ -1,6 +1,8 @@
 # Editor 属性投影的精确失效
 
-状态：2026-10-26，用户要求已纳入 P2／P3 设计；源码只读审计已完成，实现／运行门尚待完成。
+状态：2026-10-27，用户已将UI属性面板按行更新移出本次计划，后续统一规划界面刷新。
+本页保留2026-10-26设计与只读审计，尚未实现/运行验收；不再作为当前P3/P4的实施前置
+或退出门，也不表示放弃后续精确失效原则。
 本契约约束 Inspector 数据查询、行更新和控件生命周期；它不表示暂停的
 PreviewDocumentSync 优化已经恢复。沿用[输入、Command 与作品权威](editor-interaction-command-contract.md)
 和[大文档实施记录](../development/large-document-p2-p3-progress.md)。

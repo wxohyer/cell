@@ -2,7 +2,8 @@
 
 - 状态：Accepted（用户于2026-10-26明确认可修订方案与作者文档统一规范编码入库；实现分阶段验收）
 - 日期：2026-10-26
-- 依据：用户要求先收口P3热路径、保存和恢复，再完成UI属性面板按行更新；每阶段测试、实际运行、文档同步后独立提交。
+- 原依据：用户要求先收口P3热路径、保存和恢复，再完成UI属性面板按行更新；每阶段测试、实际运行、文档同步后独立提交。
+- 2026-10-27范围调整：UI属性面板按行更新移出本次，后续统一规划界面刷新；以下canonical、Saved、唯一权威、预算及分阶段交付决策保持。
 - 部分替代：[ADR-0034](0034-large-document-roots-and-chunk-storage.md)的后续排程与旧格式迁移安排；沿用[ADR-0035](0035-single-project-format-baseline.md)单一新格式策略。
 
 ## 决策
@@ -14,14 +15,15 @@
 5. 唯一ProjectSession、Command与OperationHistory继续有效。接受前授权、精确前值、完整Diff、Entry身份和可兑现预算必须成立；可派生CAS索引/StateRoot/WAL封装在原flush/save worker中逐步收敛。首步保持wire，不重跑作者或另建writer。
 6. AcceptedInSession、RecoverySynced、Saved分开确认。后台失败保留已接受内容、pending事实、原票据与保护根；Unknown只确认原plan。no-op不推进作者cursor/history，必要CID事实仍有独立、有界成本。
 7. 手动非空Save新增可撤销Save checkpoint但作者cursor不前进；Preserve不增加该条目。UndoSave/RedoSave不回退物理发布或其它owner。恢复checkpoint与Save历史checkpoint分别计数与验收。
-8. P3的热路径、Saved/冷恢复、发布/结果以及正常项目能力先收口；随后实施UI按需字段投影与同CID/Draft ACK。PreviewDocumentSync优化继续暂停。P4容量、P5真实删除、P6联合验收各自设门。
+8. P3的热路径、Saved/冷恢复、发布/结果以及正常项目能力先收口。UI按需字段投影与行级ACK依2026-10-27用户调整移出本次，保留设计供后续统一界面刷新规划；当前原CID/Draft/迟到回执的正确性仍有效。PreviewDocumentSync优化继续暂停。P4容量、P5真实删除、P6联合验收各自设门。
 
 ## 实施与验收
 
 R1c完成History准入与普通冷恢复的阶段收口；R2a已在当前canonical Full Saved能力范围
 实现实际规范入库和精确不可变content锚点，并以独立literal、外部原件不变、Saved锚
-不漂移与两个真实恢复checkpoint/完整冷开验证。实际new_objects闭包计费、其它表示与
-正常项目仍由后续阶段承担，不把这项有限实现当作完整P3完成。
+不漂移与两个真实恢复checkpoint/完整冷开验证。R2b已完成实际new_objects闭包计费与
+latest Save proof，独立提交`4d0d85e5`；其它表示、正常项目及R3生命周期仍按阶段推进，
+不把这些有限实现当作完整P3完成。
 旧raw-512复现源码与历史红灯保留；其非canonical Saved与同Image不同raw正向前提已被
 本决策替代，活动测试明确更名并采用新canonical invariant，不以ignore或修改预算凑过。
 

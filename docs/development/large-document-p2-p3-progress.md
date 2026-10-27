@@ -1,8 +1,9 @@
 # P2 作者结构与 P3 共享历史实施记录
 
-2026-10-26 已恢复：用户认可 P2–P6 修订方案，明确作者文档统一规范编码入库，先收口
-P3 热路径、保存和恢复，再完成 UI 属性面板按行更新；各阶段测试、实际运行验收、文档
-同步后独立提交。预览优化继续暂停。批准合同见
+2026-10-27 当前范围：P3热路径、保存恢复、发布/结果生命周期与正常项目接入继续分阶段
+推进；R2b已独立提交`4d0d85e5`。用户将UI属性面板按行更新移出本次计划，后续统一
+规划界面刷新，不在P3后自动接着实施。原作者canonical入库、每阶段测试/实际运行/文档
+同步后独立提交的要求保持，预览优化继续暂停。批准合同见
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)，执行见
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
@@ -450,7 +451,7 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
 - 正式容量保持现有限制，5k／10k 及新大正文能力待 P4。原课件与历史不迁移、不删除；
   实际演练使用 `/Volumes/App/codex/cell-large-document-p2-p3-20261025` 内隔离副本。
 
-2026-10-26 补充硬约束：UI 属性编辑按[属性投影精确失效契约](../architecture/editor-projection-invalidation.md)
+2026-10-26设计要求（实施已依2026-10-27用户调整移出本次，留待统一刷新规划）：UI属性编辑按[属性投影精确失效契约](../architecture/editor-projection-invalidation.md)
 只查询／更新实际变化与依赖行；已显示最终接受值的输入只 ACK，不 set 值或重建整面板。
 完整 Diff、Project 权威、迟到结果与 Draft 契约不变，预览优化仍暂停。当前只读源码审计已完成，
 行级机制尚未实现／验收，不把既有整面板缓存或 Widget 复用冒称完成。

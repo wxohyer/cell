@@ -215,7 +215,7 @@ Local --project package export means CurrentSaved, requires only {selection:[...
 from --file/stdin, and rejects historical/native body fields and wait controls.
 Selection is 1..2048 typed entries. Explicit local author source is unsupported.
 Project settings returns the formal author view, manifest_hash and original context;
---project supports author only, and saved settings is explicitly unavailable.
+--project --source saved reads logical selected_saved settings; published settings require an explicit typed source query.
 Standalone create returns closed_terminal with the original command ID; it does
 not advertise a live session. Open --project PATH --write aliases session serve.
 GUI create/open uses original locator/access/expected_session_generation JSON;

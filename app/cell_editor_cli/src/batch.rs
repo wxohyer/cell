@@ -440,6 +440,7 @@ fn official_context(
             | Request::RecoveryCandidates
             | Request::SessionClose { .. }
             | Request::ProjectSettings { .. }
+            | Request::ProjectSettingsSource { .. }
             | Request::Import3dPrepare { .. }
             | Request::FunctionPackagePrepare { .. }
             | Request::ResourcePackagePrepare { .. }

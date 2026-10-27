@@ -106,14 +106,9 @@ impl LocalTransport {
                 | Request::Discover { .. }
                 | Request::Entrypoint { .. }
                 | Request::ProjectSettings { .. }
+                | Request::ProjectSettingsSource { .. }
         ) {
             return Err(local_unsupported());
-        }
-        if self.source == ProjectSource::Saved && matches!(request, Request::ProjectSettings { .. })
-        {
-            return Err(BridgeError::unsupported(
-                "formal saved settings query is unavailable; use the author settings view",
-            ));
         }
         if instance.instance != self.instance.instance {
             return Err(BridgeError::new(
@@ -127,12 +122,18 @@ impl LocalTransport {
         let context = capture_context(&binding.session, &startup)?;
         check_source(binding, &context)?;
         let session = &binding.session;
+        let capability_asset = match &request {
+            Request::Query { query }
+            | Request::Discover { query }
+            | Request::AgentQuery { query, .. } => Some(query.asset),
+            _ => None,
+        };
         let mut value = match request {
             Request::Attach | Request::State => project_info(&context, &binding.canonical_path),
-            Request::Capabilities => capabilities(session, source)?,
+            Request::Capabilities => capabilities(session, source, &context)?,
             Request::AgentCapabilities => {
                 cell_editor::automation::agent_discovery::compact_capabilities(capabilities(
-                    session, source,
+                    session, source, &context,
                 )?)
             }
             Request::AgentQuery { query, projection } => {
@@ -143,11 +144,28 @@ impl LocalTransport {
                 check_result_source(view.project, view.project_revision, &context)?;
                 cell_editor::automation::agent_discovery::projected_value(view, true)?
             }
-            Request::ProjectSettings { query } => {
-                let view = pollster::block_on(session.query_project_settings(query))?;
-                check_result_source(view.project, view.revision, &context)?;
-                serde_json::to_value(view).map_err(json_error)?
-            }
+            Request::ProjectSettings { query } => match source {
+                ProjectSource::Author => {
+                    let view = pollster::block_on(session.query_project_settings(query))?;
+                    check_result_source(view.project, view.revision, &context)?;
+                    serde_json::to_value(view).map_err(json_error)?
+                }
+                ProjectSource::Saved => settings_source(
+                    session,
+                    &context,
+                    cell_project::ProjectSettingsSourceQuery {
+                        project: query.project,
+                        expected_revision: query.expected_revision,
+                        expected_cursor: context.author_cursor.ok_or_else(|| {
+                            BridgeError::unsupported(
+                                "selected Saved settings require an author cursor",
+                            )
+                        })?,
+                        source: cell_project::ProjectSettingsSource::SelectedSaved,
+                    },
+                )?,
+            },
+            Request::ProjectSettingsSource { query } => settings_source(session, &context, query)?,
             Request::Catalog { query } => {
                 let page = pollster::block_on(match source {
                     ProjectSource::Author => session.query_assets(query),
@@ -180,6 +198,9 @@ impl LocalTransport {
             }
             _ => unreachable!("closed read admission"),
         };
+        if let Some(asset) = capability_asset {
+            value["effective_authoring"] = effective_capabilities(session, &context, Some(asset));
+        }
         check_source(binding, &context)?;
         let object = value
             .as_object_mut()
@@ -190,7 +211,10 @@ impl LocalTransport {
         // Access is independent of source: a read-only retained Session can
         // contain accepted author state. Never relabel it as saved/publication.
         object.insert("author_mode".into(), json!("read_only"));
-        object.insert("source".into(), json!(source_name(source)));
+        // 显式Settings来源返回自己的三层source，不能被默认--source标签覆盖。
+        object
+            .entry("source")
+            .or_insert_with(|| json!(source_name(source)));
         encode_bounded(&value, MAX_RESULT_BYTES)?;
         Ok(value)
     }
@@ -424,19 +448,87 @@ fn check_result_source(
     Ok(())
 }
 
-fn capabilities(session: &ProjectSessionHandle, source: ProjectSource) -> Reply {
+fn settings_source(
+    session: &ProjectSessionHandle,
+    context: &AuthorContext,
+    query: cell_project::ProjectSettingsSourceQuery,
+) -> Reply {
+    if query.project != context.project
+        || query.expected_revision != context.published_revision
+        || Some(query.expected_cursor) != context.author_cursor
+    {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "settings source query differs from original context",
+        ));
+    }
+    let expected_source = query.source;
+    let view = pollster::block_on(session.query_project_settings_source(query))?;
+    check_result_source(view.project, view.revision, context)?;
+    if Some(view.cursor) != context.author_cursor || view.source != expected_source {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "settings source result differs from original context",
+        ));
+    }
+    serde_json::to_value(view).map_err(json_error)
+}
+
+fn effective_capabilities(
+    session: &ProjectSessionHandle,
+    context: &AuthorContext,
+    asset: Option<db::AssetId>,
+) -> serde_json::Value {
+    let result = context
+        .author_cursor
+        .ok_or_else(|| {
+            BridgeError::unsupported("effective authoring capabilities require an author cursor")
+        })
+        .and_then(|expected_cursor| {
+            pollster::block_on(session.query_effective_capabilities(
+                cell_project::ProjectEffectiveCapabilitiesQuery {
+                    project: context.project,
+                    expected_revision: context.published_revision,
+                    expected_cursor,
+                    asset,
+                },
+            ))
+            .map_err(BridgeError::from)
+        });
+    match result {
+        Ok(core) => {
+            cell_editor::automation::agent_discovery::effective_capabilities(core, |_| false)
+        }
+        Err(error) => json!({
+            "availability":"unavailable",
+            "normal_project_ready":false,
+            "error":error,
+            "static_schema_is_not_support":true,
+        }),
+    }
+}
+
+fn capabilities(
+    session: &ProjectSessionHandle,
+    source: ProjectSource,
+    context: &AuthorContext,
+) -> Reply {
     // These describe the actual assembled Host. Domain operation schemas and
     // validation stay owned by each registered Adapter's query/discover API.
     Ok(json!({
         "schema_id":"cell.automation_capabilities",
         "protocol":PROTOCOL_VERSION,
         "transport":"independent_read_only",
-        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint"],
+        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source"],
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
+        "normal_project_ready":false,
+        "recognized_prepare_commands":cell_editor::automation::schema::prepare_tags(),
+        "supported_prepare_commands":[],
+        "effective_authoring":effective_capabilities(session, context, None),
         "strict_author_context":false,
         "query_sources":["author","saved"],
-        "project_settings":{"available":source==ProjectSource::Author,"source":"author","saved_supported":false},
+        "project_settings":{"available":true,"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"saved_supported":true,"published":"explicit_project_settings_source_request_only"},
         "current_saved_publication":{
             "available":source==ProjectSource::Saved,
             "profiles":["native.raster","web.raster"],
@@ -530,6 +622,7 @@ mod tests {
         cursor: Mutex<ProjectEditCursor>,
         author_reads: AtomicUsize,
         saved_reads: AtomicUsize,
+        settings_source_queries: Mutex<Vec<cell_project::ProjectSettingsSourceQuery>>,
         change_cursor: AtomicBool,
         revoke_permission: AtomicBool,
         project_view: AtomicBool,
@@ -550,6 +643,7 @@ mod tests {
                 }),
                 author_reads: AtomicUsize::new(0),
                 saved_reads: AtomicUsize::new(0),
+                settings_source_queries: Mutex::new(Vec::new()),
                 change_cursor: AtomicBool::new(false),
                 revoke_permission: AtomicBool::new(false),
                 project_view: AtomicBool::new(true),
@@ -655,6 +749,42 @@ mod tests {
                     read_only: true,
                     manifest_hash: db::BlobId::for_bytes(b"original-formal-settings"),
                     external_settings: None,
+                })
+            })
+        }
+        fn query_project_settings_source(
+            &self,
+            query: cell_project::ProjectSettingsSourceQuery,
+        ) -> ProjectSessionFuture<'_, cell_project::ProjectSettingsSourceView> {
+            Box::pin(async move {
+                assert_eq!(query.project, self.manifest.project_id);
+                assert_eq!(query.expected_revision, ProjectRevision::new(4));
+                assert_eq!(query.expected_cursor, *self.cursor.lock().unwrap());
+                assert_eq!(
+                    query.source,
+                    cell_project::ProjectSettingsSource::SelectedSaved
+                );
+                self.settings_source_queries
+                    .lock()
+                    .unwrap()
+                    .push(query.clone());
+                Ok(cell_project::ProjectSettingsSourceView {
+                    project: query.project,
+                    revision: query.expected_revision,
+                    cursor: query.expected_cursor,
+                    source: query.source,
+                    source_token: db::BlobId::for_bytes(b"logical-selected-saved-settings"),
+                    settings: db::ProjectSettings {
+                        name: "Logical selected Saved settings".into(),
+                        raytracing_enabled: true,
+                        author: "Selected author".into(),
+                        description: "Different from current Author and physical Published".into(),
+                        version: "2".into(),
+                        icon: "".into(),
+                        main: None,
+                    },
+                    read_only: true,
+                    author_dirty_vs_selected: true,
                 })
             })
         }
@@ -770,25 +900,49 @@ mod tests {
     }
 
     #[test]
-    fn saved_settings_is_unsupported_before_provider_open() {
-        let mut host = LocalTransport::new(
-            "/Volumes/App/codex/Cell-editor-cli/c5b/no-settings/Project.cell",
-            ProjectSource::Saved,
-        );
+    fn saved_settings_uses_selected_source_with_original_context_and_token_without_author_reads() {
+        let port = Arc::new(Port::new(ProjectAccessMode::ReadOnly));
+        let cursor = *port.cursor.lock().unwrap();
+        let mut host = retained(ProjectSource::Saved, &port);
         let instance = host.select_instance(None).unwrap();
+        let context =
+            capture_context(&host.binding.as_ref().unwrap().session, &instance.instance).unwrap();
         let request = Request::ProjectSettings {
             query: cell_project::ProjectSettingsQuery {
-                project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+                project: port.manifest.project_id,
                 expected_revision: ProjectRevision::new(4),
             },
         };
+        let result = host
+            .request(&instance, ReadRequest::try_from(request).unwrap())
+            .unwrap();
         assert_eq!(
-            host.request(&instance, ReadRequest::try_from(request).unwrap())
-                .unwrap_err()
-                .code,
-            "unsupported"
+            result["settings"]["name"],
+            "Logical selected Saved settings"
         );
-        assert!(host.binding.is_none());
+        assert_eq!(result["source"], "selected_saved");
+        assert_eq!(
+            result["source_token"],
+            json!(db::BlobId::for_bytes(b"logical-selected-saved-settings"))
+        );
+        assert_eq!(result["context"], json!(context));
+        assert_eq!(result["cursor"], json!(cursor));
+        assert_eq!(result["author_dirty_vs_selected"], true);
+        assert_eq!(result["read_only"], true);
+        assert!(result.get("manifest_hash").is_none());
+        assert_eq!(
+            *port.settings_source_queries.lock().unwrap(),
+            vec![cell_project::ProjectSettingsSourceQuery {
+                project: port.manifest.project_id,
+                expected_revision: ProjectRevision::new(4),
+                expected_cursor: cursor,
+                source: cell_project::ProjectSettingsSource::SelectedSaved,
+            }]
+        );
+        assert_eq!(port.author_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(port.saved_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(*port.cursor.lock().unwrap(), cursor);
+        assert!(host.binding.is_some());
     }
 
     #[test]

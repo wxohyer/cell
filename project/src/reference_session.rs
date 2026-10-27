@@ -101,6 +101,10 @@ pub(crate) struct ReferenceSemanticCandidate<G> {
     next_epoch: Option<u64>,
     hot: refs::Budget,
     task: refs::HistoryAdmissionTask,
+    catalog: refs::ObjectRef,
+    catalog_value: Arc<db::ResourceCatalog>,
+    settings: refs::ObjectRef,
+    selected_settings: refs::ObjectRef,
 }
 pub(crate) enum ReferenceCandidateFinish<G> {
     Ready(ReferenceReview<G>),
@@ -202,6 +206,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut ids = self.ids.clone();
         let from = self.edit_cursor();
         let mut interpretation = None;
+        let mut catalog = reference.catalog.clone();
+        let mut catalog_value = reference.catalog_value.clone();
+        let mut settings = reference.settings.clone();
+        let mut selected_settings = reference.selected_settings.clone();
         let (
             candidate,
             next,
@@ -215,6 +223,54 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             next_seq,
         ) = match &command.command {
+            ProjectCommand::UpdateProjectSettings { .. } => {
+                let stage = self.stage_reference_settings(request, &mut b)?;
+                if stage.noop {
+                    (
+                        None,
+                        Next::Noop,
+                        reference.author.clone(),
+                        reference.images.clone(),
+                        reference.owners.clone(),
+                        stage.objects,
+                        Vec::new(),
+                        stage.change.authorization_requirements(false).to_vec(),
+                        refs::WalKind::ResultOnly,
+                        None,
+                        self.edit_seq,
+                    )
+                } else {
+                    catalog = stage.catalog;
+                    catalog_value = stage.catalog_value;
+                    settings = stage.settings;
+                    let changes = stage.change.forward_changes().to_vec();
+                    let requirements = stage.change.authorization_requirements(false).to_vec();
+                    let mut candidate = self.state.clone();
+                    let plan = self
+                        .history
+                        .prepare_execute(&mut candidate, stage.change)
+                        .map_err(history_error)?;
+                    (
+                        Some(candidate),
+                        Next::Execute(plan),
+                        reference.author.clone(),
+                        reference.images.clone(),
+                        reference.owners.clone(),
+                        stage.objects,
+                        changes,
+                        requirements,
+                        refs::WalKind::Execute,
+                        Some(
+                            self.state_epoch
+                                .checked_add(1)
+                                .ok_or_else(|| refs::budget("Settings epoch exhausted"))?,
+                        ),
+                        self.edit_seq
+                            .checked_add(1)
+                            .ok_or_else(|| refs::budget("Settings sequence exhausted"))?,
+                    )
+                }
+            }
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: action,
@@ -399,6 +455,44 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let mut author = reference.author.clone();
                 let mut objects = refs::ObjectBatch::default();
                 let changes = match &stored.effect {
+                    refs::Effect::Settings { before, after, .. } => {
+                        let (source, target) = if undo {
+                            (after, before)
+                        } else {
+                            (before, after)
+                        };
+                        refs::require(
+                            reference.settings == *source,
+                            "Settings history exact source",
+                        )?;
+                        for required in step.authorization_requirements(undo) {
+                            self.authorize_requirement(&command.principal, required)?;
+                        }
+                        use db::ReversibleOperation;
+                        let mut replay = step.clone();
+                        if undo {
+                            replay.revert(&mut candidate).map_err(operation_error)?;
+                        } else {
+                            replay.apply(&mut candidate).map_err(operation_error)?;
+                        }
+                        settings = target.clone();
+                        catalog_value = super::reference_settings::project_catalog_metadata(
+                            reference.catalog_value.as_ref(),
+                            &candidate,
+                            &mut b,
+                        )?;
+                        catalog = objects.put(
+                            reference.project,
+                            refs::Role::Catalog,
+                            catalog_value.as_ref(),
+                            &mut b,
+                        )?;
+                        if undo {
+                            step.reverse_changes().to_vec()
+                        } else {
+                            step.forward_changes().to_vec()
+                        }
+                    }
                     refs::Effect::Domain {
                         owner,
                         before,
@@ -490,6 +584,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             patch.matches(&self.state),
                             "selection prepare actual source",
                         )?;
+                        selected_settings = patch.selected_settings.clone();
                         interpretation = Some((patch.saved.clone(), patch.selections.clone()));
                         let changes = patch.changes.clone();
                         patch.install(&mut candidate);
@@ -584,6 +679,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             hot: budget,
             task,
+            catalog,
+            catalog_value,
+            settings,
+            selected_settings,
         })
     }
     pub(crate) fn finish_reference_candidate(
@@ -652,6 +751,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             value.saved.clone(),
             value.selections.clone(),
             objects,
+            value.catalog.clone(),
+            value.catalog_value.clone(),
+            value.settings.clone(),
+            value.selected_settings.clone(),
             history_ref,
             history_ledger,
             &mut value.hot,

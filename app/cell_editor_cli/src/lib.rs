@@ -239,13 +239,6 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     let request = ReadRequest::try_from(request)?;
     if args.project.is_some() {
         request.require_local_read()?;
-        if args.source == args::ProjectSource::Saved
-            && matches!(request.as_request(), Request::ProjectSettings { .. })
-        {
-            return Err(BridgeError::unsupported(
-                "settings query exposes the formal author settings view; saved settings projection is unavailable",
-            ));
-        }
     }
     validate_request_target(&args, request.as_request())?;
     let instance = select_target(&args, transport)

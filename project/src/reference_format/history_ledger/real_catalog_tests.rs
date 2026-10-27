@@ -409,6 +409,25 @@ impl<'a> Oracle<'a> {
                 self.object(&e.effect);
             }
             Role::Effect => match self.read::<Effect>(r, r.role) {
+                Effect::Settings {
+                    before_catalog,
+                    after_catalog,
+                    before,
+                    after,
+                    forward_diff,
+                    reverse_diff,
+                } => {
+                    for r in [
+                        before_catalog,
+                        after_catalog,
+                        before,
+                        after,
+                        forward_diff,
+                        reverse_diff,
+                    ] {
+                        self.shallow(&r);
+                    }
+                }
                 Effect::Domain {
                     owner,
                     before,
@@ -427,8 +446,23 @@ impl<'a> Oracle<'a> {
                     }
                 }
                 Effect::SavedSelection {
-                    owners, witness, ..
+                    owners,
+                    witness,
+                    settings,
+                    ..
                 } => {
+                    if let Some(change) = settings {
+                        self.shallow(&change.before);
+                        self.shallow(&change.after);
+                    }
+                    self.shallow(&witness.header.settings);
+                    self.shallow(
+                        witness
+                            .header
+                            .selected_settings
+                            .as_ref()
+                            .unwrap_or(&witness.header.settings),
+                    );
                     for change in owners {
                         self.image(change.owner, change.before.image);
                         self.image(change.owner, change.after.image);

@@ -3,6 +3,12 @@
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
 端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
+当前分支的正式Provider默认使用reference项目格式，正常项目能力正在按
+[P3-R4矩阵](docs/development/large-document-p3-r4-capability-matrix.md)分阶段接入。
+下列较早CLI/GUI交付记录保留其当时范围，不能替代当前默认格式的能力判断；
+Core/CLI/Agent以实际producer和当前权限的有效能力为准。GUI、属性面板与渲染验收
+在本轮核心之外，Preview优化继续暂停。
+
 ## 快速开始
 
 运行 Cell Editor：

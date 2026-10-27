@@ -101,6 +101,21 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// 查询原来源绑定的实际作者 producer 与当前权限；不授予写入能力。
+    /// 未实现的 Provider 不可回退为静态协议所列的全部命令可写。
+    fn query_effective_capabilities(
+        &self,
+        _query: crate::ProjectEffectiveCapabilitiesQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEffectiveCapabilities> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query effective authoring capabilities",
+                "provider has no source-bound authoring producer query",
+            ))
+        })
+    }
+
     fn capture_resource_package_source(
         &self,
         _project: db::ProjectId,
@@ -627,6 +642,20 @@ pub trait ProjectSessionQueryPort {
                 ProjectSessionErrorCode::Unsupported,
                 "query project settings",
                 "provider does not support project settings",
+            ))
+        })
+    }
+
+    /// 精确来源的作者、logical Saved选择或真实PublishedCommit设置。
+    fn query_project_settings_source(
+        &self,
+        _query: crate::ProjectSettingsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsSourceView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project settings source",
+                "provider does not support explicit project settings sources",
             ))
         })
     }

@@ -18,7 +18,10 @@ R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已
 记录；R3-D接续真实进程中断、OS租约接管及真实IDB故障恢复，合同见
 [R3-D](docs/reference-wal-reservations.md#r3-d真实进程租约与idb故障边界)，本轮三轴实际门及
 受影响回归已通过，最终交付见阶段记录。本片仍仅CLI/无界面核心，GUI接入与验收后置；
-正常项目能力仍属P3-R4。以下旧片段保留其当时
+正常项目能力现按[P3-R4矩阵](../docs/development/large-document-p3-r4-capability-matrix.md)
+分片推进，首片R4A设置事务/有效能力的CLI/无界面核心门已通过，合同见
+[ADR-0039](../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)；尚未
+代表普通目录/资产/三域全部可用。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

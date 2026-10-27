@@ -34,7 +34,8 @@ impl CheckedRequest {
             | Request::Query { .. }
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
-            | Request::ProjectSettings { .. } => Ok(()),
+            | Request::ProjectSettings { .. }
+            | Request::ProjectSettingsSource { .. } => Ok(()),
             _ => Err(BridgeError::unsupported(
                 "independent C3 projects support reads only; authoring and long-lived operation receipts require a connected session",
             )),
@@ -72,6 +73,7 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::SessionStatus
             | Request::RecoveryCandidates
             | Request::ProjectSettings { .. }
+            | Request::ProjectSettingsSource { .. }
             | Request::FunctionPackageCatalog { .. }
             | Request::Project { .. } => Ok(Self(request)),
             Request::Runtime { .. } | Request::FunctionPackageExecution { .. }

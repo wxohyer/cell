@@ -135,7 +135,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .as_ref()
             .ok_or_else(|| refs::invalid("Save reference source missing"))?;
         let owner = match &request.command {
-            ProjectCommand::SaveAll => None,
+            ProjectCommand::SaveAll | ProjectCommand::SaveSettings => None,
             ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
             _ => {
                 return Err(ProjectCommandError::new(
@@ -150,9 +150,25 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "Save selected owner missing",
             )?;
         }
-        let mut noop = true;
+        let settings_scope = matches!(
+            request.command,
+            ProjectCommand::SaveAll | ProjectCommand::SaveSettings
+        );
+        if settings_scope
+            && (matches!(request.command, ProjectCommand::SaveSettings)
+                || runtime.settings != runtime.selected_settings)
+        {
+            self.authorize(&request.principal, "project.settings.edit")?;
+            self.authorize_settings_main(
+                &request.principal,
+                self.state.entrypoints.get("main").copied(),
+            )?;
+        }
+        let mut noop = !settings_scope || runtime.settings == runtime.selected_settings;
         for (id, author) in &runtime.owners {
-            if owner.is_some_and(|owner| owner != *id) {
+            if matches!(request.command, ProjectCommand::SaveSettings)
+                || owner.is_some_and(|owner| owner != *id)
+            {
                 continue;
             }
             for capability in ["asset.view", "project.domain.commit"] {
@@ -208,6 +224,9 @@ pub(super) struct SaveBinding {
     pub project: db::ProjectId,
     pub request: ProjectCommandRequest,
     pub expected: ProjectEditCursor,
+    /// 全项目已保存前缀；Settings scope不能跨其它未保存的owner。
+    /// expected仍是本次scope的冻结作者坐标，二者不能互换。
+    pub saved_through: ProjectEditCursor,
     pub policy: crate::ProjectSessionSaveHistory,
     pub digest: db::BlobId,
     pub frozen_digest: db::BlobId,
@@ -218,6 +237,7 @@ pub(super) struct SaveBinding {
     pub policy_generation: u64,
     pub history: OperationHistory<ProjectChangeSet>,
     pub selected: Vec<SaveSelection>,
+    pub settings: Option<refs::SettingsSelectionChange>,
     pub at: chrono::DateTime<chrono::Utc>,
     pub checkpoint_id: Option<db::ChangeSetId>,
     pub preview: crate::ProjectCommandPreview,
@@ -242,7 +262,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .as_ref()
             .ok_or_else(|| refs::invalid("reference authority missing"))?;
         let profile = match &request.command {
-            ProjectCommand::SaveAll => None,
+            ProjectCommand::SaveAll | ProjectCommand::SaveSettings => None,
             ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
             _ => {
                 return Err(ProjectCommandError::new(
@@ -267,7 +287,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .owners
             .iter()
             .filter_map(|(id, author)| {
-                (profile.is_none_or(|target| target == *id)
+                (!matches!(request.command, ProjectCommand::SaveSettings)
+                    && profile.is_none_or(|target| target == *id)
                     && reference
                         .selections
                         .get(id)
@@ -284,8 +305,44 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut selected = Vec::new();
         let mut requirements = BTreeSet::new();
         let mut changes = Vec::new();
+        let settings_main = self.state.entrypoints.get("main").copied();
+        let settings = if matches!(request.command, ProjectCommand::SaveSettings)
+            || (matches!(request.command, ProjectCommand::SaveAll)
+                && reference.settings != reference.selected_settings)
+        {
+            let required = crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.settings.edit",
+            );
+            self.authorize_requirement(&request.principal, &required)?;
+            requirements.insert(required);
+            self.authorize_settings_main(&request.principal, settings_main)?;
+            if let Some(asset) = settings_main {
+                requirements.insert(crate::AuthorizationRequirement::asset(
+                    &self.state.catalog,
+                    "asset.view",
+                    asset,
+                ));
+            }
+            (reference.settings != reference.selected_settings).then(|| {
+                refs::SettingsSelectionChange {
+                    before: reference.selected_settings.clone(),
+                    after: reference.settings.clone(),
+                }
+            })
+        } else {
+            None
+        };
+        if let Some(edge) = &settings {
+            changes.push(ProjectChange::SettingsSavedSelectionChanged {
+                before: edge.before.digest,
+                after: edge.after.digest,
+            });
+        }
         for (&owner, author) in &reference.owners {
-            if profile.is_some_and(|target| target != owner) {
+            if matches!(request.command, ProjectCommand::SaveSettings)
+                || profile.is_some_and(|target| target != owner)
+            {
                 continue;
             }
             let before = reference
@@ -347,15 +404,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             });
         }
         refs::require(selected.len() <= 2, "Save K bound")?;
-        let checkpoint_id =
-            if !selected.is_empty() && policy == crate::ProjectSessionSaveHistory::Checkpoint {
-                Some(namespace.derive::<db::ChangeSetId>(format!(
-                    "reference-save-checkpoint/1/{}/{frozen_digest}",
-                    request.command_id
-                )))
-            } else {
-                None
-            };
+        let checkpoint_id = if (!selected.is_empty() || settings.is_some())
+            && policy == crate::ProjectSessionSaveHistory::Checkpoint
+        {
+            Some(namespace.derive::<db::ChangeSetId>(format!(
+                "reference-save-checkpoint/1/{}/{frozen_digest}",
+                request.command_id
+            )))
+        } else {
+            None
+        };
+        let saved_through = if matches!(request.command, ProjectCommand::SaveSettings)
+            && reference.owners.iter().any(|(owner, author)| {
+                reference
+                    .selections
+                    .get(owner)
+                    .is_none_or(|saved| saved.image != author.image)
+            }) {
+            reference.saved_through
+        } else {
+            expected
+        };
         let preview = crate::ProjectCommandPreview {
             command_id: request.command_id,
             expected_revision: request.expected_revision,
@@ -368,6 +437,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             project: reference.project,
             request: request.clone(),
             expected,
+            saved_through,
             policy,
             digest,
             frozen_digest,
@@ -378,6 +448,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy_generation: self.entrypoint_policy_generation,
             history: self.history.clone(),
             selected,
+            settings,
             at: chrono::Utc::now(),
             checkpoint_id,
             preview,
@@ -404,6 +475,7 @@ struct RuntimeCapture {
     physical: BTreeMap<AssetId, refs::SavedOwner>,
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
+    selected_settings: refs::ObjectRef,
     sequence: u64,
     state: Option<refs::ObjectRef>,
     live_source: refs::LiveSource,
@@ -435,6 +507,7 @@ impl RuntimeCapture {
             physical: value.physical_selections.clone(),
             catalog: value.catalog.clone(),
             settings: value.settings.clone(),
+            selected_settings: value.selected_settings.clone(),
             sequence: value.sequence,
             state: value.projection_source().map(|source| source.state),
             live_source: value.live_source(),
@@ -604,12 +677,13 @@ struct SaveCandidate {
     history: OperationHistory<ProjectChangeSet>,
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
+    selected_settings: refs::ObjectRef,
+    author_catalog: Arc<db::ResourceCatalog>,
     state: refs::ObjectRef,
     sequence: u64,
     next_revision: ProjectRevision,
     physical: ProjectResourceState,
     records: Vec<db::AssetRevision>,
-    current_time: chrono::DateTime<chrono::Utc>,
     changes: Vec<ProjectChange>,
     terminal_fact: Arc<refs::TerminalResult>,
     receipt_principal: Arc<PrincipalContext>,
@@ -820,6 +894,7 @@ fn replay_history(
     (
         OperationHistory<ProjectChangeSet>,
         BTreeMap<AssetId, refs::SavedOwner>,
+        refs::ObjectRef,
     ),
     ProjectCommandError,
 > {
@@ -832,18 +907,30 @@ fn replay_history(
     let mut history = capture.binding.history.clone();
     let mut owners = capture.live.runtime.owners.clone();
     let mut selections = capture.live.runtime.selections.clone();
+    let mut settings = capture.live.runtime.settings.clone();
+    let mut selected_settings = capture.live.runtime.selected_settings.clone();
     if let Some(checkpoint) = checkpoint {
         let effect = &checkpoint
             .reference_entry()
             .ok_or_else(|| refs::invalid("Save checkpoint proof"))?
             .effect;
-        refs::interpret_save_effect(effect, false, &mut owners, &mut selections)?;
+        refs::interpret_save_effect(
+            effect,
+            false,
+            &mut owners,
+            &mut selections,
+            &mut settings,
+            &mut selected_settings,
+        )?;
         let plan = history
             .prepare_record::<ProjectResourceState>(checkpoint.clone())
             .map_err(history_error)?;
         history.commit_prepared::<ProjectResourceState>(plan);
     }
     if checkpoint.is_none() {
+        if let Some(edge) = &capture.binding.settings {
+            selected_settings = edge.after.clone();
+        }
         for edge in published {
             selections.insert(edge.owner, edge.after.clone());
         }
@@ -870,6 +957,8 @@ fn replay_history(
             &mut history,
             &mut owners,
             &mut selections,
+            &mut settings,
+            &mut selected_settings,
         )?;
         if !matches!(accepted.kind, AcceptedTailKind::Noop) {
             refs::require(
@@ -914,7 +1003,11 @@ fn replay_history(
             )?;
         }
     }
-    Ok((history, selections))
+    refs::require(
+        settings == live.runtime.settings,
+        "Save tail preserves active author Settings",
+    )?;
+    Ok((history, selections, selected_settings))
 }
 
 /// Aggregate owning Arc metadata only after the original Save budget is leased.
@@ -1015,6 +1108,18 @@ impl ReferenceSaveFlight {
         let mut records = Vec::new();
         let mut selected = Vec::new();
         let mut physical = capture.physical.clone();
+        if let Some(edge) = &binding.settings {
+            let frozen_settings: db::ProjectSettings = refs::read_mixed(
+                storage,
+                &objects,
+                &edge.after,
+                project,
+                refs::Role::Settings,
+                b,
+            )
+            .await?;
+            physical = crate::settings::settings_candidate(&physical, &frozen_settings)?;
+        }
         let mut physical_selections = capture.live.runtime.physical.clone();
         for selection in &binding.selected {
             let descriptor = selection
@@ -1284,8 +1389,21 @@ impl ReferenceSaveFlight {
         physical
             .validate()
             .map_err(|e| refs::invalid(e.to_string()))?;
-        let catalog = objects.put(project, refs::Role::Catalog, &physical.catalog, b)?;
-        let settings = live.runtime.settings.clone();
+        let physical_catalog = objects.put(project, refs::Role::Catalog, &physical.catalog, b)?;
+        let physical_settings = if let Some(edge) = &binding.settings {
+            edge.after.clone()
+        } else {
+            let predecessor: refs::PublishedCommit = refs::read_mixed(
+                storage,
+                &objects,
+                &live.runtime.head.head.root_view.published_commit,
+                project,
+                refs::Role::PublishedCommit,
+                b,
+            )
+            .await?;
+            predecessor.settings
+        };
         let mut physical_index = refs::Index::default();
         for (owner, selection) in &physical_selections {
             let r = objects.put(project, refs::Role::SavedOwner, selection, b)?;
@@ -1294,8 +1412,8 @@ impl ReferenceSaveFlight {
         let published = refs::PublishedCommit {
             parent: Some(live.runtime.head.head.root_view.published_commit.clone()),
             publication_generation: next_revision.value(),
-            catalog: catalog.clone(),
-            settings: settings.clone(),
+            catalog: physical_catalog.clone(),
+            settings: physical_settings,
             owners: physical_index.project(project, &mut objects, b)?,
             principal: binding.request.principal.clone(),
             at: published_time,
@@ -1313,13 +1431,14 @@ impl ReferenceSaveFlight {
         )?;
         let checkpoint_change = if binding.policy == crate::ProjectSessionSaveHistory::Checkpoint {
             let effect = refs::Effect::SavedSelection {
+                settings: binding.settings.clone(),
                 owners: selected.clone(),
                 frozen_owners: capture.live.runtime.owners.values().cloned().collect(),
                 frozen_saved: capture.live.runtime.selections.values().cloned().collect(),
                 witness,
             };
             let effect_ref = objects.put(project, refs::Role::Effect, &effect, b)?;
-            let forward = selected
+            let mut forward: Vec<ProjectChange> = selected
                 .iter()
                 .flat_map(|edge| {
                     [
@@ -1335,7 +1454,7 @@ impl ReferenceSaveFlight {
                     ]
                 })
                 .collect();
-            let reverse = selected
+            let mut reverse: Vec<ProjectChange> = selected
                 .iter()
                 .rev()
                 .flat_map(|edge| {
@@ -1352,6 +1471,16 @@ impl ReferenceSaveFlight {
                     ]
                 })
                 .collect();
+            if let Some(edge) = &binding.settings {
+                forward.push(ProjectChange::SettingsSavedSelectionChanged {
+                    before: edge.before.digest,
+                    after: edge.after.digest,
+                });
+                reverse.push(ProjectChange::SettingsSavedSelectionChanged {
+                    before: edge.after.digest,
+                    after: edge.before.digest,
+                });
+            }
             let producer = crate::entry_origin::EntryProducer::from_validated_request(
                 project,
                 &binding.request,
@@ -1390,7 +1519,7 @@ impl ReferenceSaveFlight {
         } else {
             None
         };
-        let (history, selections) =
+        let (history, selections, selected_settings) =
             replay_history(capture, &live, tail, checkpoint_change.as_ref(), &selected)?;
         let mut saved = live.runtime.saved.clone();
         for (owner, selection) in &selections {
@@ -1413,7 +1542,39 @@ impl ReferenceSaveFlight {
             &history_baseline.values().cloned().collect::<Vec<_>>(),
             b,
         )?;
-        let changes = actual_selection_changes(&live, &selections)?;
+        // Author Catalog保留M作者metadata，只应用本次逻辑Saved选择/修订；
+        // physical Catalog独立保留实际N发布，不能把Saved伪造成current。
+        let author_settings: db::ProjectSettings = refs::read_mixed(
+            storage,
+            &objects,
+            &live.runtime.settings,
+            project,
+            refs::Role::Settings,
+            b,
+        )
+        .await?;
+        super::reference_settings::reserve_catalog_copy(&physical.catalog, 1, b)?;
+        let mut author_catalog = physical.catalog.clone();
+        author_catalog.project_metadata = Some(author_settings.metadata());
+        author_catalog.project_name = author_settings.name;
+        for (owner, selection) in &selections {
+            let asset = author_catalog
+                .assets
+                .get_mut(owner)
+                .ok_or_else(|| refs::invalid("author selected asset missing"))?;
+            asset.current_revision = Some(selection.revision);
+            asset.updated_at = selection.updated_at;
+        }
+        let catalog = objects.put(project, refs::Role::Catalog, &author_catalog, b)?;
+        let author_catalog = Arc::new(author_catalog);
+        let settings = live.runtime.settings.clone();
+        let mut changes = actual_selection_changes(&live, &selections)?;
+        if selected_settings != live.runtime.selected_settings {
+            changes.push(ProjectChange::SettingsSavedSelectionChanged {
+                before: live.runtime.selected_settings.digest,
+                after: selected_settings.digest,
+            });
+        }
         let actual_diff = objects.put(project, refs::Role::Diff, &changes, b)?;
         let sequence = live
             .runtime
@@ -1431,7 +1592,7 @@ impl ReferenceSaveFlight {
             binding: binding.digest,
             outcome: refs::TerminalOutcome::Publication {
                 status: ProjectCommandStatus::Applied,
-                saved_through: binding.expected,
+                saved_through: binding.saved_through,
             },
             published_revision: next_revision,
             from: live.cursor,
@@ -1475,6 +1636,7 @@ impl ReferenceSaveFlight {
             b,
         )?;
         let root = refs::StateRoot {
+            selected_settings: Some(selected_settings.clone()),
             expired_result_snapshots_through: sequence,
             author: live.runtime.author.project(project, &mut objects, b)?,
             saved: saved.project(project, &mut objects, b)?,
@@ -1484,7 +1646,7 @@ impl ReferenceSaveFlight {
             catalog: catalog.clone(),
             settings: settings.clone(),
             cursor: live.cursor,
-            saved_through: binding.expected,
+            saved_through: binding.saved_through,
         };
         let state = objects.put(project, refs::Role::StateRoot, &root, b)?;
         let save = refs::SaveCompletion {
@@ -1501,6 +1663,8 @@ impl ReferenceSaveFlight {
                 .ok_or_else(|| refs::invalid("Save M projection missing"))?,
             history: binding.policy.into(),
             selected: selected.clone(),
+            settings: binding.settings.clone(),
+            settings_at: binding.settings.as_ref().map(|_| binding.at),
             records: records.clone(),
             checkpoint_entry: checkpoint_change
                 .as_ref()
@@ -1598,12 +1762,13 @@ impl ReferenceSaveFlight {
             history,
             catalog,
             settings,
+            selected_settings,
+            author_catalog,
             state,
             sequence,
             next_revision,
             physical,
             records,
-            current_time: published_time,
             changes,
             terminal_fact,
             receipt_principal,
@@ -2002,7 +2167,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             "reviewed Save original source changed",
         )?;
         refs::require(
-            !binding.selected.is_empty(),
+            !binding.selected.is_empty() || binding.settings.is_some(),
             "no-op Save must return Validated without a publication flight",
         )?;
         for selected in &binding.selected {
@@ -2208,7 +2373,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )?;
             }
             refs::require(
-                self.state.catalog.updated_at == candidate.live.catalog_time,
+                self.state.catalog.updated_at == candidate.live.catalog_time
+                    && self.state.catalog.project_name == candidate.author_catalog.project_name
+                    && self.state.catalog.project_metadata
+                        == candidate.author_catalog.project_metadata,
                 "completion global catalog metadata changed",
             )?;
             for record in &candidate.records {
@@ -2268,12 +2436,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .expect("checked actual author")
                 .dirty = image.image != selection.image;
         }
-        self.state.catalog.updated_at = candidate.current_time;
+        self.state.catalog = candidate.author_catalog.as_ref().clone();
         self.history = candidate.history.clone();
         self.revision = candidate.next_revision;
         self.state_epoch = candidate.next_epoch;
         self.published_state = Some(candidate.physical.clone());
-        self.saved_through_seq = binding.expected.seq;
+        self.saved_through_seq = binding.saved_through.seq;
         self.recovery_synced_seq = candidate.live.cursor.seq;
         let runtime = self
             .reference
@@ -2307,10 +2475,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         runtime.selections = candidate.selections.clone();
         runtime.physical_selections = candidate.physical_selections.clone();
         runtime.catalog = candidate.catalog.clone();
+        runtime.catalog_value = candidate.author_catalog.clone();
         runtime.settings = candidate.settings.clone();
+        runtime.selected_settings = candidate.selected_settings.clone();
         runtime.state_root = candidate.state.clone();
         runtime.sequence = candidate.sequence;
-        runtime.saved_through = binding.expected;
+        runtime.saved_through = binding.saved_through;
         runtime.latest_frame = None;
         runtime.pending = refs::ObjectBatch::default();
         runtime.pending_count = 0;
@@ -2326,7 +2496,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 candidate.changes.clone(),
                 self.history_state(),
             ),
-            saved_through: binding.expected,
+            saved_through: binding.saved_through,
         };
         if let Ok(mut lane) = completed.lane.lock() {
             if lane
@@ -2459,8 +2629,9 @@ impl ReferenceSaveFlight {
             owners: event.owners.clone(),
             selections: event.selections.clone(),
             physical: runtime.physical_selections.clone(),
-            catalog: runtime.catalog.clone(),
-            settings: runtime.settings.clone(),
+            catalog: event.facts.catalog.clone(),
+            settings: event.facts.settings.clone(),
+            selected_settings: event.facts.selected_settings.clone(),
             sequence: event.sequence,
             state: projected.as_ref().map(|event| event.state.clone()),
             live_source: event.facts.live_after.clone(),

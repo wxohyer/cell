@@ -3817,11 +3817,12 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 4,
+      "count": 5,
       "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog/ProjectSessionLifecycleStatus and formal ProjectSettingsView including manifest_hash after exact Project/PR/source checks. The original whole AuthorContext is added after same captured source survives the read; no internal Catalog, SaveFlight, policy state, recovery frames or new Settings authority.",
       "families": [
         "cell.automation_reply"
-      ]
+      ],
+      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author settings and explicit three-source ProjectSettingsSourceView DTO delivery under the captured project/PR/cursor. Physical, logical selected Saved and author source tags/tokens remain owning Core results, not a new author authority."
     },
     {
       "owner": "app/cell_editor/src/automation/import_engine.rs",
@@ -8367,6 +8368,33 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Validate only tiny existing saved_through/from/to cursor DTOs when making a bounded terminal observation summary. Retains original scalar CID/status/revision and exact cursor metadata; strips full/private bodies. No replay, author mutation, current-Saved substitution or new envelope."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_discovery.rs",
+      "function": "effective_capabilities",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Convert the exact Core effective producer/permission/source DTO, then only narrow supported fields by current Host grant. Retains implemented/authorized and canonical schema identity; recognized command names are not execution capability."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "with_host_domain_capabilities",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "At original captured-source delivery, decode only internal Core capability metadata and apply current Host grant via the same effective_capabilities projection. Does not decode author content or trust caller principal; failure closed, no static writable fallback."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "settings_source",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Bounded read-only SettingsSourceView from exact author/selected_saved/published query; preserves actual Core source token and does not overwrite source tags or synthesize Saved from active author."
     }
   ]
 }

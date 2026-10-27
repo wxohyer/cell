@@ -20,8 +20,19 @@ pub(crate) fn interpret_effect(
     undo: bool,
     owners: &mut BTreeMap<AssetId, refs::AuthorOwner>,
     selections: &mut BTreeMap<AssetId, refs::SavedOwner>,
+    settings: &mut ObjectRef,
+    selected_settings: &mut ObjectRef,
 ) -> Result<()> {
     match effect {
+        refs::Effect::Settings { before, after, .. } => {
+            let (source, target) = if undo {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            require(*settings == *source, "tail Settings exact source")?;
+            *settings = target.clone();
+        }
         refs::Effect::Domain {
             owner,
             before,
@@ -46,8 +57,21 @@ pub(crate) fn interpret_effect(
             slot.revision = *b;
         }
         refs::Effect::SavedSelection {
-            owners: selected, ..
+            owners: selected,
+            settings: settings_edge,
+            ..
         } => {
+            if let Some(edge) = settings_edge {
+                require(
+                    *settings == edge.after,
+                    "tail Settings selection semantic endpoint",
+                )?;
+                *selected_settings = if undo {
+                    edge.before.clone()
+                } else {
+                    edge.after.clone()
+                };
+            }
             for edge in selected {
                 let current = owners
                     .get(&edge.owner)
@@ -87,12 +111,21 @@ pub(crate) fn step(
     history: &mut OperationHistory<ProjectChangeSet>,
     owners: &mut BTreeMap<AssetId, AuthorOwner>,
     selections: &mut BTreeMap<AssetId, SavedOwner>,
+    settings: &mut ObjectRef,
+    selected_settings: &mut ObjectRef,
 ) -> Result<()> {
     match kind {
         SaveReplayKind::Noop => refs::require(entry.is_none(), "tail no-op coordinates")?,
         SaveReplayKind::Execute => {
             let entry = entry.ok_or_else(|| refs::invalid("tail Execute entry missing"))?;
-            interpret_effect(effect_of(entry)?, false, owners, selections)?;
+            interpret_effect(
+                effect_of(entry)?,
+                false,
+                owners,
+                selections,
+                settings,
+                selected_settings,
+            )?;
             let plan = history
                 .prepare_record_existing::<ProjectResourceState>(entry)
                 .map_err(history_error)?;
@@ -122,6 +155,8 @@ pub(crate) fn step(
                         true,
                         owners,
                         selections,
+                        settings,
+                        selected_settings,
                     )?;
                     refs::require(
                         history.commit_undo::<ProjectResourceState>(),
@@ -137,7 +172,14 @@ pub(crate) fn step(
                     == target.operation().reference_entry().map(|e| &e.reference),
                 "interpreted Undo exact original target",
             )?;
-            interpret_effect(effect_of(target)?, true, owners, selections)?;
+            interpret_effect(
+                effect_of(target)?,
+                true,
+                owners,
+                selections,
+                settings,
+                selected_settings,
+            )?;
             refs::require(
                 history.commit_undo::<ProjectResourceState>(),
                 "interpreted Undo move",
@@ -151,7 +193,14 @@ pub(crate) fn step(
                 .map(|e| &e.reference)
                 == target.operation().reference_entry().map(|e| &e.reference)
             {
-                interpret_effect(effect_of(target)?, false, owners, selections)?;
+                interpret_effect(
+                    effect_of(target)?,
+                    false,
+                    owners,
+                    selections,
+                    settings,
+                    selected_settings,
+                )?;
                 refs::require(
                     history.commit_redo::<ProjectResourceState>(),
                     "interpreted Redo move",
@@ -160,7 +209,14 @@ pub(crate) fn step(
                 // The frozen Redo branch was cleared by the new manual
                 // checkpoint. This Redo was already accepted: append its
                 // ORIGINAL EntryArc/payload/CID as suffix execution.
-                interpret_effect(effect_of(target)?, false, owners, selections)?;
+                interpret_effect(
+                    effect_of(target)?,
+                    false,
+                    owners,
+                    selections,
+                    settings,
+                    selected_settings,
+                )?;
                 let plan = history
                     .prepare_record_existing::<ProjectResourceState>(target)
                     .map_err(history_error)?;

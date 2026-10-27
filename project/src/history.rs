@@ -52,7 +52,10 @@ mod entrypoint;
 pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
 #[path = "settings.rs"]
 pub(crate) mod settings;
-pub use settings::{ProjectSettingsQuery, ProjectSettingsView};
+pub use settings::{
+    ProjectSettingsQuery, ProjectSettingsSource, ProjectSettingsSourceQuery,
+    ProjectSettingsSourceView, ProjectSettingsView,
+};
 #[path = "asset_query.rs"]
 mod asset_query;
 #[path = "author_read.rs"]
@@ -87,6 +90,15 @@ pub use session_receipt::{
     ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
     ProjectSessionResultBytePage,
 };
+#[path = "reference_capabilities.rs"]
+mod reference_capabilities;
+#[path = "reference_settings.rs"]
+pub(crate) mod reference_settings;
+pub use reference_capabilities::{
+    ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
+    ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
+};
+
 #[path = "reference_lifecycle.rs"]
 mod reference_lifecycle;
 pub(crate) use reference_lifecycle::ReferenceReadAuthority;

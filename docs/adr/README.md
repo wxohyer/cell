@@ -28,6 +28,8 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 当前决策
 
+- [ADR-0039：正常项目分片、设置事务与有效能力](0039-reference-project-settings-and-effective-capabilities.md)
+
 - [ADR-0038：命令结果事实与详情分层](0038-command-result-facts-and-details.md)
 
 - [ADR-0001：工作区分层与依赖方向](0001-workspace-layering.md)

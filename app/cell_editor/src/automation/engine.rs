@@ -3,6 +3,9 @@ use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
 mod breakpoint_engine;
 #[path = "editor_ui_engine.rs"]
 mod editor_ui_engine;
+#[cfg(all(test, feature = "memory-authoring-test"))]
+#[path = "effective_capabilities_tests.rs"]
+mod effective_capabilities_tests;
 #[path = "function_package_engine.rs"]
 mod function_package_engine;
 #[path = "function_package_source.rs"]
@@ -149,6 +152,7 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::OperationAck { .. }
         | Request::Entrypoint { .. }
         | Request::ProjectSettings { .. }
+        | Request::ProjectSettingsSource { .. }
         | Request::Import3dPrepare { .. }
         | Request::Import3dCancel { .. }
         | Request::FunctionPackagePrepare { .. }
@@ -1125,7 +1129,7 @@ impl Automation {
                     if !(ctx.authorize)(&completion.operation, &[]) {
                         return denied();
                     }
-                    Ok(value)
+                    with_host_domain_capabilities(value, &ctx)
                 })),
                 Finished::Value(result) => terminal(result),
                 Finished::Project { source, result } => {
@@ -1644,6 +1648,9 @@ impl Automation {
                 let mut capabilities = host_capabilities(ctx);
                 capabilities["import_staging"] = json!({"jobs":self.imports.len(),"reserved_output_bytes":self.imports.values().map(|lease|lease.budget).sum::<u64>(),"unresolved":self.imports.values().filter(|lease|matches!(lease.status,import_engine::ImportStatus::Unknown|import_engine::ImportStatus::CleanupFailed)).count()});
                 capabilities["schemas"] = super::schema::bundle();
+                // 离线 schema 仍列可识别类型；当前可执行 prepare 集合来自原 Core。
+                capabilities["schemas"]["supported_prepare_commands"] =
+                    capabilities["supported_prepare_commands"].clone();
                 Ok(capabilities)
             }
             Request::AgentCapabilities => {
@@ -2031,7 +2038,9 @@ impl Automation {
         let (operation, mutating) = match &request {
             Request::ValidateSaved { .. } => ("publication.validate_saved", false),
             Request::PublishSaved { .. } => ("publication.publish_saved", false),
-            Request::ProjectSettings { .. } => ("project.settings", false),
+            Request::ProjectSettings { .. } | Request::ProjectSettingsSource { .. } => {
+                ("project.settings", false)
+            }
             Request::ResourcePackageExport { .. } => ("resource.package.export", false),
             Request::Catalog { .. } => ("project.catalog", false),
             Request::SessionStatus => ("session.status", false),
@@ -2437,6 +2446,36 @@ fn observation_asset(state: &Value) -> Option<db::AssetId> {
 }
 fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     let mut capabilities = capabilities();
+    let effective = ctx.session.as_ref().map_or_else(
+        || json!({"availability":"no_project","normal_project_ready":false}),
+        |session| {
+            SourceLease::capture(session.clone(), ctx.session_generation)
+                .and_then(|source| query_effective_capabilities(&source, None))
+                .map(|core| {
+                    super::agent_discovery::effective_capabilities(core, |operation| {
+                        (ctx.authorize)(operation, &[])
+                    })
+                })
+                .unwrap_or_else(|error| {
+                    json!({
+                        "availability":"unavailable",
+                        "normal_project_ready":false,
+                        "error":error,
+                        "static_protocol_is_not_support":true,
+                    })
+                })
+        },
+    );
+    capabilities["supported_prepare_commands"] = json!(
+        super::agent_discovery::supported_prepare_commands(&effective)
+    );
+    capabilities["normal_project_ready"] = effective["normal_project_ready"].clone();
+    capabilities["effective_authoring"] = effective;
+    capabilities["authoring_admission"] = json!({
+        "author_write":format!("{:?}",ctx.admission.author_write),
+        "save_history":format!("{:?}",ctx.admission.save_history),
+        "observation_only":true,
+    });
     #[cfg(all(feature = "headless-runtime", feature = "memory-authoring-test"))]
     if ctx.state["host_kind"] == "headless_session" {
         capabilities["headless_runtime"] = crate::headless::HeadlessHost::runtime_capabilities();
@@ -2477,7 +2516,15 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
             )
             .collect::<std::collections::BTreeMap<_, _>>()
     );
-    capabilities["write_enabled"] = json!((ctx.authorize)("command.apply", &[]));
+    let write_granted = (ctx.authorize)("command.apply", &[]);
+    let has_supported_authoring = capabilities["effective_authoring"]["commands"]
+        .as_array()
+        .is_some_and(|commands| commands.iter().any(|command| command["supported"] == true));
+    capabilities["write_granted"] = json!(write_granted);
+    capabilities["write_enabled"] = json!(write_granted && has_supported_authoring);
+    capabilities["write_enabled_semantics"] = json!(
+        "at least one current Core producer is supported; not normal-project readiness or parameter admission"
+    );
     capabilities["operation_grants"]["command.cancel"] =
         json!((ctx.authorize)("command.cancel", &[]));
     capabilities["prepared_cancellation"] = json!({
@@ -2498,7 +2545,9 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     });
     capabilities["session_lifecycle"] = json!({
         "status": (ctx.authorize)("session.status", &[]),
-        "save_settings": (ctx.authorize)("project.save_settings", &[]),
+        "save_settings": (ctx.authorize)("project.save_settings", &[])
+            && capabilities["effective_authoring"]["commands"].as_array().is_some_and(|commands|
+                commands.iter().any(|command| command["tag"] == "save_settings" && command["supported"] == true)),
         "discard_all": (ctx.authorize)("session.discard", &[]),
         "recovery_candidates": (ctx.authorize)("recovery.candidates", &[]),
         "recovery_restore": (ctx.authorize)("recovery.restore", &[]),
@@ -2507,6 +2556,81 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         "reconciliation_uses_original_context": true,
     });
     capabilities
+}
+
+fn query_effective_capabilities(
+    source: &SourceLease,
+    asset: Option<db::AssetId>,
+) -> Result<cell_project::ProjectEffectiveCapabilities, BridgeError> {
+    source.check_state()?;
+    let expected_cursor = source.author_cursor.ok_or_else(|| {
+        BridgeError::unsupported("effective authoring capabilities require an author cursor")
+    })?;
+    let result = pollster::block_on(source.session.query_effective_capabilities(
+        cell_project::ProjectEffectiveCapabilitiesQuery {
+            project: source.project,
+            expected_revision: source.published_revision,
+            expected_cursor,
+            asset,
+        },
+    ))
+    .map_err(BridgeError::from)?;
+    source.check_state()?;
+    if result.project != source.project
+        || result.revision != source.published_revision
+        || result.cursor != expected_cursor
+        || result.asset != asset
+    {
+        return Err(BridgeError::new(
+            "instance_changed",
+            "provider returned foreign effective authoring capabilities",
+        ));
+    }
+    Ok(result)
+}
+
+fn with_core_domain_capabilities(
+    mut value: Value,
+    source: &SourceLease,
+    asset: db::AssetId,
+) -> Value {
+    // worker只取得Core快照；交付点持有当前Host grant，统一投影后才公开支持状态。
+    value["core_effective_authoring"] = match query_effective_capabilities(source, Some(asset)) {
+        Ok(core) => json!({"availability":"available","capabilities":core}),
+        Err(error) => json!({
+            "availability":"unavailable",
+            "normal_project_ready":false,
+            "error":error,
+            "static_schema_is_not_support":true,
+        }),
+    };
+    value
+}
+
+fn with_host_domain_capabilities(mut value: Value, ctx: &HostContext<'_>) -> Reply {
+    let Some(metadata) = value
+        .as_object_mut()
+        .and_then(|object| object.remove("core_effective_authoring"))
+    else {
+        return Ok(value);
+    };
+    value["effective_authoring"] = if metadata["availability"] == "available" {
+        let core = serde_json::from_value::<cell_project::ProjectEffectiveCapabilities>(
+            metadata["capabilities"].clone(),
+        )
+        .map_err(|error| {
+            BridgeError::new(
+                "internal",
+                format!("invalid Core capability completion: {error}"),
+            )
+        })?;
+        super::agent_discovery::effective_capabilities(core, |operation| {
+            (ctx.authorize)(operation, &[])
+        })
+    } else {
+        metadata
+    };
+    Ok(value)
 }
 fn bridge_domain_view(mut view: cell_project::ProjectDomainView) -> Value {
     // This is a narrower capability projection, not a second domain implementation.
@@ -2730,6 +2854,25 @@ fn run(
             }
             Ok(view)
         }).map(|view|serde_json::to_value(view).expect("typed SettingsView")).map_err(Into::into),
+        Request::ProjectSettingsSource { query } => {
+            let original = source.as_ref().expect("settings source query captures source");
+            if query.project != original.project || query.expected_revision != original.published_revision
+                || Some(query.expected_cursor) != original.author_cursor {
+                Err(BridgeError::new("revision_conflict", "settings source query differs from original source"))
+            } else {
+                let expected_source = query.source;
+                pollster::block_on(session.query_project_settings_source(query))
+                    .map_err(BridgeError::from)
+                    .and_then(|view| {
+                        original.check_state()?;
+                        if view.project != original.project || view.revision != original.published_revision
+                            || Some(view.cursor) != original.author_cursor || view.source != expected_source {
+                            return Err(BridgeError::new("revision_conflict", "settings source result differs from original source"));
+                        }
+                        serde_json::to_value(view).map_err(|error| BridgeError::new("internal", error.to_string()))
+                    })
+            }
+        }
         Request::ValidateSaved { profile, expected_revision } => {
             return publication_engine::build(source.expect("publication retains exact source"), profile, expected_revision, None, cell_storage::OperationContext::default());
         }
@@ -2772,14 +2915,18 @@ fn run(
             .map(|v| serde_json::to_value(v).unwrap())
             .map_err(Into::into),
         Request::Query { query } | Request::Discover { query } => {
+            let asset = query.asset;
             pollster::block_on(session.query_domain(query))
                 .map(bridge_domain_view)
+                .map(|value| with_core_domain_capabilities(value, source.as_ref().expect("domain query captures source"), asset))
                 .map_err(Into::into)
         }
         Request::AgentQuery { query, projection } => {
+            let asset = query.asset;
             pollster::block_on(session.query_projected_domain(query, projection))
                 .map_err(BridgeError::from)
                 .and_then(|view|super::agent_discovery::projected_value(view,false))
+                .map(|value| with_core_domain_capabilities(value, source.as_ref().expect("Agent query captures source"), asset))
         }
         Request::Prepare {
             command,

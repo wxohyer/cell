@@ -432,6 +432,91 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 change
             }
+            Effect::Settings {
+                before_catalog,
+                after_catalog,
+                before,
+                after,
+                forward_diff,
+                reverse_diff,
+            } => {
+                let crate::ProjectCommand::UpdateProjectSettings {
+                    settings,
+                    expected_manifest,
+                } = &original.command.command
+                else {
+                    return Err(invalid("Settings effect original command kind"));
+                };
+                let old_catalog: db::ResourceCatalog =
+                    codec::read(self.storage, before_catalog, self.project, Role::Catalog, b)
+                        .await?;
+                db::validate_catalog(&old_catalog).map_err(io)?;
+                let old: db::ProjectSettings =
+                    codec::read(self.storage, before, self.project, Role::Settings, b).await?;
+                old.validate().map_err(io)?;
+                let new: db::ProjectSettings =
+                    codec::read(self.storage, after, self.project, Role::Settings, b).await?;
+                new.validate().map_err(io)?;
+                let actual_catalog: db::ResourceCatalog =
+                    codec::read(self.storage, after_catalog, self.project, Role::Catalog, b)
+                        .await?;
+                require(
+                    old_catalog.project_id == self.project
+                        && old_catalog.assets.len() <= 2
+                        && old_catalog.retired_assets.is_empty()
+                        && old_catalog.dependencies.is_empty()
+                        && old.name == old_catalog.project_name
+                        && old_catalog.project_metadata.as_ref() == Some(&old.metadata())
+                        && *expected_manifest == before.digest
+                        && settings == &new
+                        && old != new,
+                    "Settings exact original source/candidate",
+                )?;
+                charge_settings_candidate(before_catalog, b)?;
+                verify_settings_catalog_source(&old_catalog, &self.state.catalog)?;
+                crate::history::reference_settings::require_fields(&old, &new)?;
+                let source = ProjectResourceState::new(
+                    old_catalog,
+                    old.main.map(|id| ("main".into(), id)).into_iter().collect(),
+                )
+                .map_err(io)?;
+                let candidate = crate::settings::settings_candidate(&source, &new)?;
+                require(
+                    candidate.catalog == actual_catalog,
+                    "Settings effect changes only project metadata",
+                )?;
+                let id = crate::history::reference_settings::logical_id(
+                    self.project,
+                    &original,
+                    before,
+                    b,
+                )?;
+                require(
+                    entry.logical_id == id && entry.label == original.command.label,
+                    "Settings original identity/label",
+                )?;
+                let change = crate::settings::settings_change(&source, &new, id, &entry.label)?;
+                authorize_entry(&source, &original.command.principal, &change, false)?;
+                // 正反Diff必须真实存在且通过原CAS读取校验；期望重编码不提供存储字节证明。
+                codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
+                codec::read_raw(self.storage, reverse_diff, self.project, Role::Diff, b).await?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.forward_changes(),
+                    forward_diff,
+                    b,
+                )?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.reverse_changes(),
+                    reverse_diff,
+                    b,
+                )?;
+                // Actual reads above prove every endpoint; ledger supplies closure edges, never byte proof.
+                change
+            }
             Effect::SavedSelection { .. } => {
                 return Err(invalid("saved selection effect decoder not installed"));
             }
@@ -627,6 +712,9 @@ struct ValidatedState {
     publication: ObjectRef,
     generation: u64,
     root: StateRoot,
+    // Exact decoded raw Catalog bound to root.catalog, before logical Saved pin
+    // interpretation. This cache is never an independent author source.
+    catalog_value: Arc<db::ResourceCatalog>,
     state: ProjectResourceState,
     settings: db::ProjectSettings,
     author: Index,
@@ -708,6 +796,26 @@ async fn state_with_prior<S: AsyncStorage>(
         .map(|owner| ("main".to_string(), owner))
         .into_iter()
         .collect();
+    let catalog_value = if let Some((before, _)) =
+        prior.filter(|(before, _)| before.root.catalog == root.catalog)
+    {
+        let bytes = std::mem::size_of::<Arc<db::ResourceCatalog>>() as u64;
+        b.work(bytes)?;
+        b.stage(bytes)?;
+        b.resident(bytes)?;
+        before.catalog_value.clone()
+    } else {
+        let upper = root
+            .catalog
+            .length
+            .checked_mul(16)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(|| budget("cold raw Catalog cache size"))?;
+        b.work(upper)?;
+        b.stage(upper)?;
+        b.resident(upper)?;
+        Arc::new(catalog.clone())
+    };
     let mut author_state = ProjectResourceState::new(catalog, entrypoints).map_err(io)?;
     // 先验证原source/context；不能用D的浅层byte库存给索引复用资格。
     if let Some((before, frame)) = prior {
@@ -722,8 +830,6 @@ async fn state_with_prior<S: AsyncStorage>(
                 && before.generation == generation
                 && !matches!(frame.kind, WalKind::Save)
                 && frame.save.is_none()
-                && before.root.catalog == root.catalog
-                && before.root.settings == root.settings
                 && frame.from == before.root.cursor
                 && frame.to == root.cursor
                 && frame.epoch == root.cursor.session
@@ -749,6 +855,19 @@ async fn state_with_prior<S: AsyncStorage>(
     required.record_verified(reference, b)?;
     required.record_verified(&root.catalog, b)?;
     required.record_verified(&root.settings, b)?;
+    if selected_settings(&root) != &root.settings {
+        let selected: db::ProjectSettings = codec::read(
+            storage,
+            selected_settings(&root),
+            project,
+            Role::Settings,
+            b,
+        )
+        .await?;
+        selected.validate().map_err(io)?;
+        crate::history::reference_settings::require_fields(&settings, &selected)?;
+    }
+    required.record_verified(selected_settings(&root), b)?;
     // 同列完整tree ObjectRef和count都相同，才共享本次已验证的不可变索引。
     let author = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.author, &root.author))
@@ -874,6 +993,20 @@ async fn state_with_prior<S: AsyncStorage>(
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;
     required.record_verified(publication, b)?;
+    if root.selected_settings.is_none() {
+        require(
+            root.settings == publication_record.settings
+                && history.iter_undo().chain(history.iter_redo()).all(|entry| {
+                    entry.reference_entry().is_some_and(|stored| {
+                        matches!(
+                            &stored.effect,
+                            Effect::Domain { .. } | Effect::SavedSelection { settings: None, .. }
+                        )
+                    })
+                }),
+            "legacy Settings fallback cannot erase independent selection",
+        )?;
+    }
     // 物理publication元数据是明确验证依赖，不递归parent或Catalog所有revision正文。
     if publication_record.catalog != root.catalog {
         let physical_catalog: db::ResourceCatalog = codec::read(
@@ -1124,7 +1257,10 @@ async fn state_with_prior<S: AsyncStorage>(
                     original.command_id == terminal.command_id
                         && !original.dry_run
                         && original.merge_key.is_none()
-                        && expected == saved_through
+                        && (expected == saved_through
+                            || (matches!(original.command, crate::ProjectCommand::SaveSettings)
+                                && saved_through.session == expected.session
+                                && saved_through.seq <= expected.seq))
                         && expected.session == terminal.from.session
                         && expected.seq <= terminal.from.seq
                         && terminal.from == terminal.to
@@ -1190,6 +1326,7 @@ async fn state_with_prior<S: AsyncStorage>(
         publication: publication.clone(),
         generation,
         root,
+        catalog_value,
         state: author_state,
         settings,
         author,
@@ -1209,9 +1346,86 @@ async fn state_with_prior<S: AsyncStorage>(
     })
 }
 
+// Legacy roots had a single immutable Settings identity. New roots always carry
+// an explicit logical selection; callers additionally enforce chain continuity.
+fn selected_settings(root: &StateRoot) -> &ObjectRef {
+    root.selected_settings.as_ref().unwrap_or(&root.settings)
+}
+// Historical Settings sources retain all immutable project structure. Save can
+// only append revisions and change selected pins/times; it cannot license an old
+// effect to invent permissions, owners, paths, or rewrite existing revision data.
+fn verify_settings_catalog_source(
+    old: &db::ResourceCatalog,
+    current: &db::ResourceCatalog,
+) -> Result<()> {
+    require(
+        old.schema_version == current.schema_version
+            && old.project_id == current.project_id
+            && old.project_manifest_hash == current.project_manifest_hash
+            && old.created_at == current.created_at
+            && old.updated_at <= current.updated_at
+            && old.retired_assets == current.retired_assets
+            && old.dependencies == current.dependencies
+            && old.checkpoints == current.checkpoints
+            && old.policies == current.policies
+            && old.assets.len() == current.assets.len()
+            && old
+                .revisions
+                .iter()
+                .all(|(id, value)| current.revisions.get(id) == Some(value)),
+        "Settings original catalog immutable structure/revision lineage",
+    )?;
+    for (id, value) in &old.assets {
+        let actual = current
+            .assets
+            .get(id)
+            .ok_or_else(|| invalid("Settings source owner removed"))?;
+        let mut normalized = value.clone();
+        normalized.current_revision = actual.current_revision;
+        normalized.updated_at = actual.updated_at;
+        require(
+            normalized == *actual,
+            "Settings original owner immutable metadata",
+        )?;
+    }
+    Ok(())
+}
+fn charge_settings_candidate(catalog: &ObjectRef, b: &mut Budget) -> Result<()> {
+    let bytes = catalog
+        .length
+        .checked_mul(4)
+        .ok_or_else(|| budget("Settings candidate size"))?;
+    b.work(bytes)?;
+    b.stage(bytes)?;
+    b.resident(bytes)
+}
+fn authorize_entry(
+    state: &ProjectResourceState,
+    principal: &cell_permission::PrincipalContext,
+    entry: &crate::ProjectChangeSet,
+    undo: bool,
+) -> Result<()> {
+    for required in entry.authorization_requirements(undo) {
+        require(
+            state
+                .catalog
+                .policies
+                .authorize(cell_permission::AuthorizationRequest::new(
+                    principal,
+                    &required.capability,
+                    &required.scope,
+                ))
+                .is_allowed(),
+            "Settings/history authorization",
+        )?;
+    }
+    Ok(())
+}
+
 fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
     fn walk<'a>(
         mut owners: BTreeMap<AssetId, AuthorOwner>,
+        mut settings: ObjectRef,
         entries: impl Iterator<Item = &'a crate::ProjectChangeSet>,
         undo: bool,
     ) -> Result<()> {
@@ -1221,6 +1435,18 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                 .ok_or_else(|| invalid("history semantic evidence missing"))?
                 .effect;
             match effect {
+                Effect::Settings { before, after, .. } => {
+                    let (source, target) = if undo {
+                        (after, before)
+                    } else {
+                        (before, after)
+                    };
+                    require(
+                        settings == *source,
+                        "Settings history exact semantic endpoint",
+                    )?;
+                    settings = target.clone();
+                }
                 Effect::Domain {
                     owner,
                     before,
@@ -1245,8 +1471,16 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                     slot.revision = *target_revision;
                 }
                 Effect::SavedSelection {
-                    owners: selected, ..
+                    owners: selected,
+                    settings: settings_edge,
+                    ..
                 } => {
+                    if let Some(edge) = settings_edge {
+                        require(
+                            settings == edge.after,
+                            "Settings Saved history semantic endpoint",
+                        )?;
+                    }
                     for edge in selected {
                         require(
                             owners.get(&edge.owner).is_some_and(|owner| {
@@ -1261,8 +1495,18 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
         }
         Ok(())
     }
-    walk(value.owners.clone(), value.history.iter_undo().rev(), true)?;
-    walk(value.owners.clone(), value.history.iter_redo().rev(), false)
+    walk(
+        value.owners.clone(),
+        value.root.settings.clone(),
+        value.history.iter_undo().rev(),
+        true,
+    )?;
+    walk(
+        value.owners.clone(),
+        value.root.settings.clone(),
+        value.history.iter_redo().rev(),
+        false,
+    )
 }
 fn history_entry_ids(
     history: &db::OperationHistory<crate::ProjectChangeSet>,
@@ -1332,8 +1576,8 @@ async fn verify_frame<S: AsyncStorage>(
         "WAL author session",
     )?;
     require(
-        before.root.catalog == after.root.catalog && before.root.settings == after.root.settings,
-        "ordinary WAL cannot change publication metadata",
+        before.root.selected_settings.is_none() || after.root.selected_settings.is_some(),
+        "ordinary WAL cannot remove explicit Settings selection",
     )?;
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
@@ -1341,8 +1585,32 @@ async fn verify_frame<S: AsyncStorage>(
         terminal.command_id == frame.command_id
             && terminal.binding == frame.binding
             && terminal.from == frame.from
-            && terminal.to == frame.to,
-        "WAL terminal binding/cursors",
+            && terminal.to == frame.to
+            && terminal.snapshot_catalog == after.root.catalog
+            && terminal.snapshot_settings == after.root.settings
+            && terminal.snapshot_owners.len() == after.owners.len()
+            && terminal.snapshot_saved.len() == after.selections.len()
+            && terminal.snapshot_owners.iter().all(|value| {
+                after
+                    .owners
+                    .get(&value.owner)
+                    .is_some_and(|actual| same_owner(value, actual))
+            })
+            && terminal.snapshot_saved.iter().all(|value| {
+                after
+                    .selections
+                    .get(&value.owner)
+                    .is_some_and(|actual| same_saved(value, actual))
+            })
+            && terminal
+                .snapshot_owners
+                .windows(2)
+                .all(|w| w[0].owner < w[1].owner)
+            && terminal
+                .snapshot_saved
+                .windows(2)
+                .all(|w| w[0].owner < w[1].owner),
+        "WAL terminal binding/cursors/actual snapshots",
     )?;
     let request_data: RequestData =
         codec::read(storage, &terminal.request, project, Role::Request, b).await?;
@@ -1373,6 +1641,9 @@ async fn verify_frame<S: AsyncStorage>(
         WalKind::ResultOnly => {
             require(
                 frame.from == frame.to
+                    && before.root.catalog == after.root.catalog
+                    && before.root.settings == after.root.settings
+                    && selected_settings(&before.root) == selected_settings(&after.root)
                     && same_index(&before.root.saved, &after.root.saved)
                     && same_index(&before.root.author, &after.root.author)
                     && same_index(&before.root.images, &after.root.images)
@@ -1380,6 +1651,33 @@ async fn verify_frame<S: AsyncStorage>(
                     && changes.is_empty(),
                 "no-op changed author/history",
             )?;
+            if let crate::ProjectCommand::UpdateProjectSettings {
+                settings,
+                expected_manifest,
+            } = &original.command.command
+            {
+                require(
+                    *expected_manifest == before.root.settings.digest
+                        && settings == &before.settings
+                        && !original.command.dry_run
+                        && original.command.merge_key.is_none(),
+                    "Settings exact no-op source",
+                )?;
+                charge_settings_candidate(&before.root.catalog, b)?;
+                let change = crate::settings::settings_change(
+                    &before.state,
+                    settings,
+                    crate::history::reference_settings::logical_id(
+                        project,
+                        &original,
+                        &before.root.settings,
+                        b,
+                    )?,
+                    &original.command.label,
+                )?;
+                authorize_entry(&before.state, &original.command.principal, &change, false)?;
+                return Ok(None);
+            }
             let crate::ProjectCommand::ApplySemanticAction { asset, request } =
                 &original.command.command
             else {
@@ -1497,8 +1795,63 @@ async fn verify_frame<S: AsyncStorage>(
                 .reference_entry()
                 .ok_or_else(|| invalid("entry source proof"))?
                 .effect;
+            authorize_entry(&before.state, &original.command.principal, entry, undo)?;
+            if let Effect::Settings {
+                before: old,
+                after: new,
+                ..
+            } = effect
+            {
+                let (source, target) = if undo { (new, old) } else { (old, new) };
+                require(
+                    before.root.settings == *source
+                        && after.root.settings == *target
+                        && after.root.selected_settings.is_some()
+                        && selected_settings(&before.root) == selected_settings(&after.root)
+                        && same_index(&before.root.author, &after.root.author)
+                        && same_index(&before.root.saved, &after.root.saved)
+                        && same_index(&before.root.images, &after.root.images),
+                    "Settings WAL exact endpoints and unchanged owner selections",
+                )?;
+                // UndoSave reifies logical pins only in state. The immutable
+                // Settings effect and WAL Catalog retain the exact raw pins;
+                // apply metadata over the verified raw source, never over the
+                // interpreted logical Catalog or an older effect endpoint.
+                let candidate = crate::history::reference_settings::project_catalog_metadata(
+                    before.catalog_value.as_ref(),
+                    &after.state,
+                    b,
+                )?;
+                codec::expected_reference(
+                    project,
+                    Role::Catalog,
+                    candidate.as_ref(),
+                    &after.root.catalog,
+                    b,
+                )?;
+                let expected = if undo {
+                    entry.reverse_changes()
+                } else {
+                    entry.forward_changes()
+                };
+                codec::expected_reference(
+                    project,
+                    Role::Diff,
+                    &expected,
+                    &terminal.actual_diff,
+                    b,
+                )?;
+                return Ok(None);
+            }
+            require(
+                before.root.catalog == after.root.catalog
+                    && before.root.settings == after.root.settings,
+                "non-Settings ordinary WAL cannot change project metadata",
+            )?;
             if let Effect::SavedSelection {
-                owners: selected, ..
+                owners: selected,
+                settings: settings_edge,
+                ..
             } = effect
             {
                 require(
@@ -1565,6 +1918,25 @@ async fn verify_frame<S: AsyncStorage>(
                         )?;
                     }
                 }
+                if let Some(edge) = settings_edge {
+                    let target = if undo { &edge.before } else { &edge.after };
+                    require(
+                        before.root.settings == edge.after
+                            && after.root.selected_settings.as_ref() == Some(target),
+                        "Settings Saved replay exact endpoint/selection",
+                    )?;
+                    if selected_settings(&before.root) != target {
+                        expected.push(crate::ProjectChange::SettingsSavedSelectionChanged {
+                            before: selected_settings(&before.root).digest,
+                            after: target.digest,
+                        });
+                    }
+                } else {
+                    require(
+                        selected_settings(&before.root) == selected_settings(&after.root),
+                        "owner Saved replay changed Settings selection",
+                    )?;
+                }
                 codec::expected_reference(
                     project,
                     Role::Diff,
@@ -1575,7 +1947,8 @@ async fn verify_frame<S: AsyncStorage>(
                 return Ok(None);
             }
             require(
-                same_index(&before.root.saved, &after.root.saved),
+                same_index(&before.root.saved, &after.root.saved)
+                    && selected_settings(&before.root) == selected_settings(&after.root),
                 "domain replay changed Saved interpretation",
             )?;
             let Effect::Domain {
@@ -1834,6 +2207,11 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &mut b,
         )
         .await?;
+        require(
+            proof_state.root.selected_settings.is_none()
+                || current.root.selected_settings.is_some(),
+            "checkpoint cannot erase explicit Settings selection established by Save",
+        )?;
         current
             .coverage
             .as_mut()
@@ -2138,7 +2516,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         expired_result_snapshots_through: current.root.expired_result_snapshots_through,
         lane: Arc::new(std::sync::Mutex::new(super::flush::Lane::default())),
         catalog: current.root.catalog.clone(),
+        catalog_value: current.catalog_value,
         settings: current.root.settings.clone(),
+        selected_settings: selected_settings(&current.root).clone(),
         sequence: head.root_view.last_sequence,
         saved_through: current.root.saved_through,
         latest_frame: head.root_view.wal_tip.clone(),
@@ -2186,13 +2566,19 @@ impl<S: AsyncStorage> Images<'_, S> {
             !original.dry_run && original.merge_key.is_none() && entry.label == original.label,
             "Saved checkpoint creator flags/label",
         )?;
+        let settings_only = matches!(original.command, crate::ProjectCommand::SaveSettings);
+        let settings_scope = matches!(
+            original.command,
+            crate::ProjectCommand::SaveAll | crate::ProjectCommand::SaveSettings
+        );
         let scope = match original.command {
-            crate::ProjectCommand::SaveAll => None,
+            crate::ProjectCommand::SaveAll | crate::ProjectCommand::SaveSettings => None,
             crate::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(asset),
             _ => return Err(invalid("Saved checkpoint producer kind")),
         };
         let Effect::SavedSelection {
             owners,
+            settings: settings_edge,
             frozen_owners,
             frozen_saved,
             witness,
@@ -2219,7 +2605,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             "Saved entry exact N header/owner evidence",
         )?;
         require(
-            !owners.is_empty()
+            (!owners.is_empty() || settings_edge.is_some())
                 && owners.len() <= 2
                 && frozen_owners.len() <= 2
                 && frozen_owners.len() == frozen_saved.len()
@@ -2242,7 +2628,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         }
         let selected: Vec<_> = frozen_owners
             .iter()
-            .filter(|v| scope.is_none_or(|id| id == v.owner))
+            .filter(|v| !settings_only && scope.is_none_or(|id| id == v.owner))
             .collect();
         let mut requirements = BTreeSet::new();
         crate::external_plan::authorize(self.state, &original.principal, "project.view", None)?;
@@ -2258,6 +2644,46 @@ impl<S: AsyncStorage> Images<'_, S> {
                     &self.state.catalog,
                     capability,
                     owner.owner,
+                ));
+            }
+        }
+        let expected_settings =
+            settings_scope && selected_settings(&witness.header) != &witness.header.settings;
+        require(
+            settings_edge.is_some() == expected_settings,
+            "Saved checkpoint exact Settings scope/dirty selection",
+        )?;
+        if let Some(edge) = settings_edge {
+            require(
+                edge.before == *selected_settings(&witness.header)
+                    && edge.after == witness.header.settings
+                    && edge.before != edge.after
+                    && witness.header.selected_settings.is_some(),
+                "Saved checkpoint frozen Settings endpoints",
+            )?;
+            crate::external_plan::authorize(
+                self.state,
+                &original.principal,
+                "project.settings.edit",
+                None,
+            )?;
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.settings.edit",
+            ));
+            let settings: db::ProjectSettings =
+                codec::read(self.storage, &edge.after, self.project, Role::Settings, b).await?;
+            if let Some(asset) = settings.main {
+                crate::external_plan::authorize(
+                    self.state,
+                    &original.principal,
+                    "asset.view",
+                    Some(asset),
+                )?;
+                requirements.insert(crate::AuthorizationRequirement::asset(
+                    &self.state.catalog,
+                    "asset.view",
+                    asset,
                 ));
             }
         }
@@ -2329,7 +2755,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 "Saved selected metadata producer fields",
             )?;
         }
-        let forward = owners
+        let mut forward: Vec<crate::ProjectChange> = owners
             .iter()
             .flat_map(|edge| {
                 [
@@ -2345,7 +2771,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 ]
             })
             .collect();
-        let reverse = owners
+        let mut reverse: Vec<crate::ProjectChange> = owners
             .iter()
             .rev()
             .flat_map(|edge| {
@@ -2362,6 +2788,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                 ]
             })
             .collect();
+        if let Some(edge) = settings_edge {
+            forward.push(crate::ProjectChange::SettingsSavedSelectionChanged {
+                before: edge.before.digest,
+                after: edge.after.digest,
+            });
+            reverse.push(crate::ProjectChange::SettingsSavedSelectionChanged {
+                before: edge.after.digest,
+                after: edge.before.digest,
+            });
+        }
         let requirements: Vec<_> = requirements.into_iter().collect();
         require(
             entry.forward_requirements == requirements

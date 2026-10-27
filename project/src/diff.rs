@@ -11,6 +11,11 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum ProjectChange {
+    /// Logical Saved Settings 的选择变更；作者 Settings 和物理发布可保持不变。
+    SettingsSavedSelectionChanged {
+        before: db::BlobId,
+        after: db::BlobId,
+    },
     ProjectSettingsChanged {
         before: Box<db::ProjectSettings>,
         after: Box<db::ProjectSettings>,

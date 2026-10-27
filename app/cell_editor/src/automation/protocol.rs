@@ -191,6 +191,10 @@ pub enum Request {
         #[serde(deserialize_with = "strict_settings_query")]
         query: cell_project::ProjectSettingsQuery,
     },
+    ProjectSettingsSource {
+        #[serde(deserialize_with = "strict_settings_source_query")]
+        query: cell_project::ProjectSettingsSourceQuery,
+    },
     ResourcePackagePrepare {
         path: String,
         #[serde(deserialize_with = "super::import_protocol::strict_destination")]
@@ -248,6 +252,26 @@ pub enum Request {
         action: PreviewAction,
     },
 }
+fn strict_settings_source_query<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<cell_project::ProjectSettingsSourceQuery, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: cell_project::ProjectEditCursor,
+        source: cell_project::ProjectSettingsSource,
+    }
+    let query = Query::deserialize(deserializer)?;
+    Ok(cell_project::ProjectSettingsSourceQuery {
+        project: query.project,
+        expected_revision: query.expected_revision,
+        expected_cursor: query.expected_cursor,
+        source: query.source,
+    })
+}
+
 fn strict_settings_query<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<cell_project::ProjectSettingsQuery, D::Error> {
@@ -775,12 +799,19 @@ pub(crate) fn queried_command_result_wire(
 
 pub fn capabilities() -> Value {
     let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.create_with_profile","project.recover_creation","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.diagnostics.revoke","run.ui_value.revoke","run.scene_animator.revoke","run.public_number.revoke","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":null,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
+    value["features_semantics"] = serde_json::json!(
+        "recognized_protocol_operations; current authoring support is in effective_authoring"
+    );
+    value["normal_project_ready"] = serde_json::json!(false);
+    value["recognized_prepare_commands"] = serde_json::json!(super::schema::prepare_tags());
+    value["supported_prepare_commands"] = serde_json::json!([]);
     if let Some(features) = value["features"].as_array_mut() {
         features.push(serde_json::json!("command.cancel"));
         features.push(serde_json::json!("agent.capabilities"));
         features.push(serde_json::json!("agent.query"));
         features.push(serde_json::json!("agent.schema"));
         features.push(serde_json::json!("project.settings"));
+        features.push(serde_json::json!("project.settings_source"));
         features.push(serde_json::json!("resource.package.prepare"));
         features.push(serde_json::json!("resource.package.cancel"));
         features.push(serde_json::json!("resource.package.export"));

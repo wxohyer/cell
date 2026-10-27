@@ -24,6 +24,37 @@ pub struct ProjectSettingsView {
     pub external_settings: Option<ProjectSettings>,
 }
 
+/// 设置的三个来源各自拥有准确身份；Saved选择不冒充真实发布或当前作者。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSettingsSource {
+    Author,
+    SelectedSaved,
+    Published,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSettingsSourceQuery {
+    pub project: ProjectId,
+    pub expected_revision: ProjectRevision,
+    pub expected_cursor: crate::ProjectEditCursor,
+    pub source: ProjectSettingsSource,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSettingsSourceView {
+    pub project: ProjectId,
+    pub revision: ProjectRevision,
+    pub cursor: crate::ProjectEditCursor,
+    pub source: ProjectSettingsSource,
+    /// 确切 typed Settings object 的digest，不是bootstrap文件摘要。
+    pub source_token: BlobId,
+    pub settings: ProjectSettings,
+    pub read_only: bool,
+    /// 作者相对logical Saved的dirty，不声称物理PublishedCommit等于Saved选择。
+    pub author_dirty_vs_selected: bool,
+}
+
 pub(crate) fn current_settings(state: &ProjectResourceState) -> ProjectSettings {
     let metadata = state.catalog.project_metadata.clone().unwrap_or_default();
     ProjectSettings {
@@ -74,6 +105,73 @@ pub(crate) async fn read_manifest<S: AsyncStorage>(
     Ok((manifest, BlobId::for_bytes(&bytes)))
 }
 
+/// 所有 Settings producer 复用同一纯候选；不读镜像文件、不发布或分配身份。
+pub(crate) fn settings_candidate(
+    state: &ProjectResourceState,
+    settings: &ProjectSettings,
+) -> Result<ProjectResourceState, ProjectCommandError> {
+    settings.validate().map_err(command_error)?;
+    let mut after = state.clone();
+    after.catalog.project_name.clone_from(&settings.name);
+    after.catalog.project_metadata = Some(settings.metadata());
+    match settings.main {
+        Some(asset) => {
+            after.entrypoints.insert("main".into(), asset);
+        }
+        None => {
+            after.entrypoints.remove("main");
+        }
+    }
+    after.validate().map_err(command_error)?;
+    Ok(after)
+}
+
+/// 原 whole-settings Command 的可逆操作和完整 Diff；Native/Web/cold共用。
+pub(crate) fn settings_change(
+    state: &ProjectResourceState,
+    settings: &ProjectSettings,
+    id: db::ChangeSetId,
+    label: &str,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    let before = current_settings(state);
+    let after = settings_candidate(state, settings)?;
+    let mut forward = vec![ProjectChange::ProjectSettingsChanged {
+        before: Box::new(before.clone()),
+        after: Box::new(settings.clone()),
+    }];
+    let mut reverse = vec![ProjectChange::ProjectSettingsChanged {
+        before: Box::new(settings.clone()),
+        after: Box::new(before.clone()),
+    }];
+    if before.main != settings.main {
+        forward.push(ProjectChange::EntrypointChanged {
+            role: "main".into(),
+            before: before.main,
+            after: settings.main,
+        });
+        reverse.push(ProjectChange::EntrypointChanged {
+            role: "main".into(),
+            before: settings.main,
+            after: before.main,
+        });
+    }
+    Ok(ProjectChangeSet::from_states(
+        id,
+        label,
+        None,
+        state,
+        &after,
+        forward,
+        reverse,
+        "project.settings.edit",
+        crate::ProjectDependencyImpact {
+            affected_assets: before.main.into_iter().chain(settings.main).collect(),
+            blocking_dependents: Vec::new(),
+        },
+    )
+    .with_settings_read_requirements(&state.catalog))
+}
+
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     /// A pure Session check: external Manifest changes must remain queryable. Calling an
     /// authoritative file reader here would turn the candidate into a write/read barrier.
@@ -108,6 +206,54 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         Ok(())
+    }
+
+    /// 原Session三层设置的显式查询；caller必须绑定PR及作者cursor。
+    pub async fn query_project_settings_source(
+        &self,
+        principal: &PrincipalContext,
+        query: &ProjectSettingsSourceQuery,
+    ) -> Result<ProjectSettingsSourceView, ProjectCommandError> {
+        if query.expected_cursor != self.edit_cursor() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "settings source cursor changed",
+            ));
+        }
+        let base = ProjectSettingsQuery {
+            project: query.project,
+            expected_revision: query.expected_revision,
+        };
+        let view = match query.source {
+            ProjectSettingsSource::Author => self.query_project_settings(principal, &base).await?,
+            ProjectSettingsSource::SelectedSaved => {
+                self.query_selected_project_settings(principal, &base)
+                    .await?
+            }
+            ProjectSettingsSource::Published => {
+                self.query_published_project_settings(principal, &base)
+                    .await?
+            }
+        };
+        self.read_authority_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        if query.expected_cursor != self.edit_cursor() || query.expected_revision != self.revision {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "settings source changed during read",
+            ));
+        }
+        Ok(ProjectSettingsSourceView {
+            project: view.project,
+            revision: view.revision,
+            cursor: self.edit_cursor(),
+            source: query.source,
+            source_token: view.manifest_hash,
+            settings: view.settings,
+            read_only: view.read_only,
+            author_dirty_vs_selected: self.has_unpublished_settings(),
+        })
     }
 
     pub async fn query_project_settings(
@@ -149,6 +295,125 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ProjectErrorCode::Unsupported,
             "settings query requires reference authority",
         ))
+    }
+
+    /// UndoSave解释的logical Saved Settings；与作者和真实PublishedCommit分别查询。
+    pub async fn query_selected_project_settings(
+        &self,
+        principal: &PrincipalContext,
+        query: &ProjectSettingsQuery,
+    ) -> Result<ProjectSettingsView, ProjectCommandError> {
+        if query.project != self.state.catalog.project_id {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "settings belong to another project",
+            ));
+        }
+        self.authorize(principal, "project.view")?;
+        if query.expected_revision != self.revision {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "selected settings revision changed",
+            ));
+        }
+        let reference = self.reference.as_ref().ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "selected settings require reference authority",
+            )
+        })?;
+        self.read_authority_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        let settings: ProjectSettings = crate::reference_format::read_mixed(
+            &self.storage,
+            &reference.pending,
+            &reference.selected_settings,
+            reference.project,
+            crate::reference_format::Role::Settings,
+            &mut crate::reference_format::Budget::cold(),
+        )
+        .await?;
+        self.authorize_settings_main(principal, settings.main)?;
+        self.read_authority_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(ProjectSettingsView {
+            project: query.project,
+            revision: self.revision,
+            settings,
+            read_only: true,
+            manifest_hash: reference.selected_settings.digest,
+            external_settings: None,
+        })
+    }
+
+    /// 真实最后发布的 Settings；不把 UndoSave 的逻辑选择或当前作者值冒充物理保存。
+    /// source token仍使用原字段名manifest_hash，但绑定确切Published Settings对象。
+    pub async fn query_published_project_settings(
+        &self,
+        principal: &PrincipalContext,
+        query: &ProjectSettingsQuery,
+    ) -> Result<ProjectSettingsView, ProjectCommandError> {
+        if query.project != self.state.catalog.project_id {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "settings belong to another project",
+            ));
+        }
+        self.authorize(principal, "project.view")?;
+        if query.expected_revision != self.revision {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "saved settings revision changed",
+            ));
+        }
+        let reference = self.reference.as_ref().ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "saved settings require reference authority",
+            )
+        })?;
+        self.read_authority_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        let mut budget = crate::reference_format::Budget::cold();
+        let published: crate::reference_format::PublishedCommit =
+            crate::reference_format::read_mixed(
+                &self.storage,
+                &crate::reference_format::ObjectBatch::default(),
+                &reference.head.head.root_view.published_commit,
+                reference.project,
+                crate::reference_format::Role::PublishedCommit,
+                &mut budget,
+            )
+            .await?;
+        let settings = current_settings(self.published_state.as_ref().unwrap_or(&self.state));
+        self.authorize_settings_main(principal, settings.main)?;
+        let mut objects = crate::reference_format::ObjectBatch::default();
+        let actual = objects.put(
+            reference.project,
+            crate::reference_format::Role::Settings,
+            &settings,
+            &mut budget,
+        )?;
+        if actual != published.settings {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "saved settings source metadata mismatch",
+            ));
+        }
+        self.read_authority_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(ProjectSettingsView {
+            project: query.project,
+            revision: self.revision,
+            settings,
+            read_only: true,
+            manifest_hash: published.settings.digest,
+            external_settings: None,
+        })
     }
 
     pub(super) async fn prepare_settings_change(
@@ -213,58 +478,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "external changes to other entrypoint roles need a dedicated command",
             ));
         }
-        let before = current_settings(&self.state);
-        let mut after = self.state.clone();
-        after.catalog.project_name.clone_from(&settings.name);
-        after.catalog.project_metadata = Some(settings.metadata());
-        match settings.main {
-            Some(asset) => {
-                after.entrypoints.insert("main".into(), asset);
-            }
-            None => {
-                after.entrypoints.remove("main");
-            }
-        }
-        after.validate().map_err(command_error)?;
+        let after = settings_candidate(&self.state, &settings)?;
         if let Some(asset) = settings.main {
             self.validate_entrypoint_target("main", asset, &after)?;
         }
         self.validate_entrypoint_transition(&self.state, &after)?;
-        let mut forward = vec![ProjectChange::ProjectSettingsChanged {
-            before: Box::new(before.clone()),
-            after: Box::new(settings.clone()),
-        }];
-        let mut reverse = vec![ProjectChange::ProjectSettingsChanged {
-            before: Box::new(settings.clone()),
-            after: Box::new(before.clone()),
-        }];
-        if before.main != settings.main {
-            forward.push(ProjectChange::EntrypointChanged {
-                role: "main".into(),
-                before: before.main,
-                after: settings.main,
-            });
-            reverse.push(ProjectChange::EntrypointChanged {
-                role: "main".into(),
-                before: settings.main,
-                after: before.main,
-            });
-        }
-        let mut change = ProjectChangeSet::from_states(
-            ids.generate(),
-            &request.label,
-            None,
-            &self.state,
-            &after,
-            forward,
-            reverse,
-            "project.settings.edit",
-            crate::ProjectDependencyImpact {
-                affected_assets: before.main.into_iter().chain(settings.main).collect(),
-                blocking_dependents: Vec::new(),
-            },
-        )
-        .with_settings_read_requirements(&self.state.catalog);
+        let mut change = settings_change(&self.state, &settings, ids.generate(), &request.label)?;
         change.external_inputs = Some(Arc::new(crate::staging::ExternalPublicationInputs {
             expected: BTreeMap::from([(MANIFEST_PATH.into(), Some(actual_hash))]),
             content: BTreeMap::new(),

@@ -47,7 +47,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             && after.root.expired_result_snapshots_through == frame.sequence
             && proof.tail.len() <= 256
             && proof.selected.len() <= 2
-            && !proof.selected.is_empty()
+            && (!proof.selected.is_empty() || proof.settings.is_some())
             && proof.selected.windows(2).all(|w| w[0].owner < w[1].owner)
             && frame.source == proof.through_state
             && frame.from == frame.to
@@ -135,8 +135,26 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let mut declared_cache = ByteVerifiedCache::default();
     let mut tail_union = QuotaSet::default();
+    let settings_only = matches!(request.command, crate::ProjectCommand::SaveSettings);
+    // Scope source N is independent of the whole-project saved prefix. Saving
+    // only Settings cannot cover an owner that was still dirty in frozen N.
+    let expected_saved_through = if settings_only
+        && frozen.owners.iter().any(|(owner, author)| {
+            frozen
+                .selections
+                .get(owner)
+                .is_none_or(|saved| saved.image != author.image)
+        }) {
+        frozen.root.saved_through
+    } else {
+        expected
+    };
+    let settings_scope = matches!(
+        request.command,
+        crate::ProjectCommand::SaveAll | crate::ProjectCommand::SaveSettings
+    );
     let scope = match &request.command {
-        crate::ProjectCommand::SaveAll => None,
+        crate::ProjectCommand::SaveAll | crate::ProjectCommand::SaveSettings => None,
         crate::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
         _ => return Err(invalid("Save scope profile")),
     };
@@ -146,7 +164,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     crate::external_plan::authorize(&frozen.state, &request.principal, "project.view", None)?;
     let mut selected = Vec::new();
     for (id, author) in &frozen.owners {
-        if scope.is_some_and(|target| target != *id) {
+        if settings_only || scope.is_some_and(|target| target != *id) {
             continue;
         }
         for capability in ["asset.view", "project.domain.commit"] {
@@ -167,6 +185,38 @@ pub(super) async fn verify<S: AsyncStorage>(
                 == proof.frozen_binding,
         "Save exact original K/source binding",
     )?;
+    let expected_settings =
+        settings_scope && selected_settings(&frozen.root) != &frozen.root.settings;
+    require(
+        proof.settings.is_some() == expected_settings,
+        "Save exact Settings scope and dirty selection",
+    )?;
+    if let Some(edge) = &proof.settings {
+        require(
+            edge.before == *selected_settings(&frozen.root)
+                && edge.after == frozen.root.settings
+                && edge.before != edge.after
+                && frozen.root.selected_settings.is_some(),
+            "Save frozen Settings exact N endpoints",
+        )?;
+        crate::external_plan::authorize(
+            &frozen.state,
+            &request.principal,
+            "project.settings.edit",
+            None,
+        )?;
+        if let Some(asset) = frozen.settings.main {
+            crate::external_plan::authorize(
+                &frozen.state,
+                &request.principal,
+                "asset.view",
+                Some(asset),
+            )?;
+        }
+    }
+    let frozen_settings = frozen.settings.clone();
+    let mut author_settings_ref = frozen.root.settings.clone();
+    let mut selected_settings_ref = selected_settings(&frozen.root).clone();
     let mut history = frozen.history.clone();
     let mut owners = frozen.owners.clone();
     let mut selections = frozen.selections.clone();
@@ -188,6 +238,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             record_ledger(&images.ledger, &mut proof_observed, b)?;
             let Effect::SavedSelection {
                 owners: edges,
+                settings: settings_edge,
                 witness,
                 ..
             } = &entry
@@ -204,7 +255,10 @@ pub(super) async fn verify<S: AsyncStorage>(
             // An exact typed comparison retains every pin/time/owner field.
             let a = codec::encode(edges, CONTROL_BYTES, b)?;
             let c = codec::encode(&proof.selected, CONTROL_BYTES, b)?;
-            require(a == c, "Save checkpoint exact selected edges")?;
+            require(
+                a == c && settings_edge == &proof.settings,
+                "Save checkpoint exact selected edges",
+            )?;
             interpret_save_effect(
                 &entry
                     .reference_entry()
@@ -213,6 +267,8 @@ pub(super) async fn verify<S: AsyncStorage>(
                 false,
                 &mut owners,
                 &mut selections,
+                &mut author_settings_ref,
+                &mut selected_settings_ref,
             )?;
             let plan = history
                 .prepare_record::<ProjectResourceState>(entry.clone())
@@ -223,6 +279,9 @@ pub(super) async fn verify<S: AsyncStorage>(
         (SavePolicy::Preserve, None) => {
             for edge in &proof.selected {
                 selections.insert(edge.owner, edge.after.clone());
+            }
+            if let Some(edge) = &proof.settings {
+                selected_settings_ref = edge.after.clone();
             }
             None
         }
@@ -293,6 +352,8 @@ pub(super) async fn verify<S: AsyncStorage>(
             &mut history,
             &mut owners,
             &mut selections,
+            &mut author_settings_ref,
+            &mut selected_settings_ref,
         )?;
         sequence = accepted.sequence;
         previous_digest = Some(reference.digest);
@@ -307,7 +368,14 @@ pub(super) async fn verify<S: AsyncStorage>(
         "Save through M exact original tail endpoint",
     )?;
     require(
-        same_index(&current.root.author, &after.root.author)
+        (after.root.selected_settings.is_some()
+            || (current.root.selected_settings.is_none()
+                && proof.settings.is_none()
+                && selected_settings_ref == current.root.settings))
+            && author_settings_ref == current.root.settings
+            && after.root.settings == current.root.settings
+            && selected_settings_ref == *selected_settings(&after.root)
+            && same_index(&current.root.author, &after.root.author)
             && current.owners.len() == after.owners.len()
             && owners.len() == current.owners.len()
             && owners
@@ -374,8 +442,9 @@ pub(super) async fn verify<S: AsyncStorage>(
         "Save contextual history exact immutable order/entries",
     )?;
     require(
-        after.root.saved_through == expected && after.root.settings == current.root.settings,
-        "Save saved-through N/settings",
+        after.root.saved_through == expected_saved_through
+            && after.root.settings == current.root.settings,
+        "Save independently derived global saved-through/settings",
     )?;
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
@@ -409,7 +478,10 @@ pub(super) async fn verify<S: AsyncStorage>(
         TerminalOutcome::Publication {
             status: crate::ProjectCommandStatus::Applied,
             saved_through,
-        } => require(saved_through == expected, "Save terminal saved-through")?,
+        } => require(
+            saved_through == expected_saved_through,
+            "Save terminal independently derived global saved-through",
+        )?,
         _ => return Err(invalid("Save terminal outcome")),
     }
     require(
@@ -438,14 +510,26 @@ pub(super) async fn verify<S: AsyncStorage>(
             changes.push(crate::ProjectChange::WorkingCopyChanged { asset: *id, dirty });
         }
     }
+    if selected_settings(&current.root) != &selected_settings_ref {
+        changes.push(crate::ProjectChange::SettingsSavedSelectionChanged {
+            before: selected_settings(&current.root).digest,
+            after: selected_settings_ref.digest,
+        });
+    }
     codec::expected_reference(project, Role::Diff, &changes, &terminal.actual_diff, b)?;
-    let frozen_at = proof
-        .records
-        .first()
-        .ok_or_else(|| invalid("Save selected record missing"))?
-        .created_at;
     require(
-        proof.records.iter().all(|r| r.created_at == frozen_at)
+        proof.settings.is_some() == proof.settings_at.is_some(),
+        "Save Settings exact frozen timestamp presence",
+    )?;
+    let frozen_at = proof
+        .settings_at
+        .or_else(|| proof.records.first().map(|record| record.created_at))
+        .ok_or_else(|| invalid("Save frozen timestamp missing"))?;
+    require(
+        proof
+            .records
+            .iter()
+            .all(|record| record.created_at == frozen_at)
             && published.at == frozen_at.max(current.state.catalog.updated_at),
         "Save frozen timestamp/current global metadata",
     )?;
@@ -608,12 +692,35 @@ pub(super) async fn verify<S: AsyncStorage>(
         asset.current_revision = Some(record.id);
         asset.updated_at = record.created_at;
     }
+    if proof.settings.is_some() {
+        catalog.project_name = frozen_settings.name.clone();
+        catalog.project_metadata = Some(frozen_settings.metadata());
+    }
     catalog.updated_at = published.at;
     codec::expected_reference(project, Role::Catalog, &catalog, &published.catalog, b)?;
+    let expected_physical_settings = proof
+        .settings
+        .as_ref()
+        .map_or(&previous.settings, |edge| &edge.after);
     require(
-        after.root.catalog == published.catalog && published.settings == previous.settings,
-        "Save physical content roots",
+        &published.settings == expected_physical_settings,
+        "Save physical Settings frozen N or predecessor",
     )?;
+    // Logical selected pins and active author metadata can differ from physical N.
+    // Rebuild the exact author Catalog, retaining every published revision record.
+    if after.root.selected_settings.is_some() {
+        catalog.project_name = current.settings.name.clone();
+        catalog.project_metadata = Some(current.settings.metadata());
+        for (owner, selection) in &selections {
+            let asset = catalog
+                .assets
+                .get_mut(owner)
+                .ok_or_else(|| invalid("Save author selected owner"))?;
+            asset.current_revision = Some(selection.revision);
+            asset.updated_at = selection.updated_at;
+        }
+    }
+    codec::expected_reference(project, Role::Catalog, &catalog, &after.root.catalog, b)?;
     let expected_physical = physical.project(project, &mut ObjectBatch::default(), b)?;
     require(
         same_index(&expected_physical, &published.owners),

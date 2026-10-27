@@ -291,6 +291,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         self.validate_request(request)?;
+        if matches!(
+            request.command,
+            ProjectCommand::UpdateProjectSettings { .. }
+        ) {
+            let original = ProjectSessionEditRequest {
+                command: request.clone(),
+                expected: self.edit_cursor(),
+            };
+            return Ok(self
+                .stage_reference_settings(&original, &mut refs::Budget::hot())?
+                .change);
+        }
         let ProjectCommand::ApplySemanticAction {
             asset,
             request: action,

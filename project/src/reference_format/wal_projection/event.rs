@@ -75,6 +75,7 @@ impl EventProjectionKernel {
         if self.state.is_none() {
             require(self.roots.len() == 4, "event projection four index roots")?;
             let state = StateRoot {
+                selected_settings: Some(self.facts.selected_settings.clone()),
                 expired_result_snapshots_through: self.facts.expired,
                 author: self.roots[0].clone(),
                 saved: self.roots[1].clone(),

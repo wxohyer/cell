@@ -366,7 +366,21 @@ UTF-8 路径的 `canonical_path` 为字符串；Native 非 UTF-8 路径返回 `c
 | 来源 | 读取语义 |
 | --- | --- |
 | `author` | 独立 Session 当前确认的作者视图，可包含正式 Provider 保留/恢复的 retained author root；看不到另一 GUI 尚未落盘的内存尾部或交互 Draft |
-| `saved` | 最后 Published 根的 metadata、main 和确切资源版本；未保存的改名、移动、新建、删除和入口变化不进入结果 |
+| `saved` | 资产/领域/入口查询沿原 Published 根；`project settings` 单独读取可 UndoSave 的 logical SelectedSaved，不能当作物理 Published 设置 |
+
+R4A 设置查询区分三种来源：`project settings` 默认读取 Author，
+`--project PATH --source saved project settings` 读取 SelectedSaved；物理 Published
+设置需显式 `project_settings_source` typed request，携 project、expected_revision、
+expected_cursor 和 source。响应的 source/token 与当前会话来源绑定，不能用 Manifest
+缓存名称推测作者值。UndoSave 改逻辑保存选择，不回滚已实际发布的 Published 设置。
+
+长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
+prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式
+`project save-settings` 入口，metadata-only 变更也实际发布。`SaveAll` 仍走原审阅入口，
+不提供额外的 Preserve 参数。是否可执行以当前 Core producer、项目权限及 Host 委托权限
+的交集为准；离线 recognized 命令不代表当前 supported，`normal_project_ready` 仍为 false。
+本片边界和实际收据见[能力矩阵](../../docs/development/large-document-p3-r4-capability-matrix.md)
+及[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
 资产列表、document query/discover 与 entrypoint 复用原 typed 查询格式；document query
 读取所选文档时执行原 Adapter 的正文、引用、领域关系及存储对象完整性校验，范围限于该读取，

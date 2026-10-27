@@ -1,0 +1,74 @@
+# P3-R4 正常项目能力矩阵与分片
+
+基线：`109e604e1be9771cc67606378e9803937946eda7`，2026-10-28。本表依据正式
+Provider/ProjectSession、领域Adapter及CLI/Agent源码核对；“存在旧实现/测试”不等于
+当前默认reference项目已支持。本轮只验CLI/无界面核心，GUI、属性面板、渲染后置，
+Preview优化不动。当前阶段动态证据见[实施记录](large-document-p2-p3-progress.md)。
+
+## 1. 基线能力
+
+| 能力 | 基线正式reference状态 | 实际入口/缺口 | 推进阶段 |
+| --- | --- | --- | --- |
+| 新建/打开空项目 | 已接入；Native/Web统一Provider | `create_with_domains/open_with_domains`，不回退旧create/open | 保留 |
+| trusted Blueprint scalar pair模板 | 已接入，最多2 owner | `CreationRegistry`、Runtime initialize和load均有限制；不是普通CreateAsset | 保留并扩展 |
+| Blueprint多节点移动 | 已验受限Delta链 | 唯一生产descriptor操作`blueprint.nodes_move` | 保留快路径 |
+| Undo/Redo、Save checkpoint选择 | 已验受限Domain/SavedSelection | reference effect尚无普通Project或完整领域候选 | 按新增effect扩展 |
+| SaveAll/CommitWorkingCopy | 已验受限owner保存 | 2 owner、无依赖与descriptor约束横跨producer/witness/load；不能单改上限 | R4A起分片 |
+| 设置修改/设置保存 | 基线缺producer | 公共命令存在，reference接受/SaveSettings硬拒；已有Settings对象和root可复用 | R4A |
+| 空自定义目录/目录变更 | 基线缺持久表示 | folders在`ProjectResourceState.folders`，不是Catalog字段；StateRoot无独立folders根，cold仅推导 | R4B |
+| 普通资产创建/重命名/移动/删除/恢复 | 基线缺完整effect链 | 旧Project reducer/Command存在，reference通配拒绝；需可逆Catalog/owner/topology变更 | R4C |
+| BP节点创建/删除/属性/连线/片段 | 旧领域规则存在，reference未接 | 增量prepare返回None后的完整Adapter回退未接持久producer；不能只扩大operations | R4D |
+| UI创建/树结构/text/layout | 旧共享领域规则存在，reference未接 | 无persistence descriptor/canonical override；width属父边Slot，必须`ui.layout_set` | R4D |
+| Scene/Prefab实体/组件/TRS | 旧完整Adapter存在，reference未接 | 现增量shell主要Inline BP，不是普通场景增量；优先接有界完整候选 | R4D |
+| Library/Shared与跨资产依赖 | 基线不支持正常reference拓扑 | Library无descriptor/canonical；Shared不能复制成Inline；须真实source/pin/权限闭包 | R4E |
+| 多owner、正常引用图 | 基线被首片限制 | create/init/load/save witness/frozen binding/replay均需成组扩展 | R4E |
+| Material/Recipe等 | 旧领域能力存在，reference未接 | canonical/descriptor/完整候选与依赖Source要逐域接入 | R4E/F |
+| Model/Texture/Animation/Effect/ImportRecord裸创建 | 部分有意Unsupported | 应经现有完整导入图、Blob/source记录；不开放任意字节写入替代业务验证 | R4F |
+| 整项目导入 | 旧实现不可代表当前支持 | Web旧Manifest路径调用已硬拒的legacy open；Native无对应入口 | R4F |
+| Import3d/FunctionPackage/ResourcePackage | 专用路径待逐项核对 | staged/sealed专用Port不等同普通reference命令通配分支，不能推断已支持或已拒绝 | R4F |
+| Discard/恢复普通项目 | 基线仅有旧API/受限链 | reference preflight仍拒部分命令；须保原CID/epoch/根与恢复语义 | R4F |
+| 结果事实/详情/Unknown原plan恢复 | R3已验有限边界 | 不因新增普通能力绕过原fact、预算、完整验证或迟到结果消费 | 全片保留 |
+
+## 2. 统一接入的真实状态
+
+App、HeadlessHost、CLI和Agent已经共用产品Adapter注册、Provider、ProjectSessionPort
+及Checked prepare/apply/save，没有发现Unsupported后偷偷落回legacy写入。缺的是新
+持久producer和冷恢复闭环，不应重建平行作者、历史或文件模型。
+
+基线Host静态features、write_enabled及schema主要描述协议识别/权限，未与实际持久
+producer求交；Agent的UI/BP/Scene便利setter能生成DTO，不代表该项目可执行。R4A先
+由Core提供绑定project/PR/cursor/asset的有效能力，区分implemented、authorized和
+supported；Host再叠委托grant，离线recognized类型与当前supported命令分开。
+canonical domain schema fingerprint保持原义，producer限制用独立metadata表达。
+`normal_project_ready`在本矩阵未闭合前继续false。
+
+## 3. 分片与退出条件
+
+| 分片 | 行为边界 | 必须闭合的门 |
+| --- | --- | --- |
+| R4A Settings与有效能力 | 五个非引用设置字段；main/icon保持原值 | 原Command可逆effect、当前权限、完整Diff/History、metadata-only SaveSettings/SaveAll、冻结N/tailM、Author/SelectedSaved/Published三来源、UndoSave、Native/IDB/CLI冷开；声明与真实producer一致 |
+| R4B folders | 明确空目录集合持久根及可逆目录命令 | 普通创建/改名/移动/删除、冲突与原子性、Save/Undo/冷热一致，不把Catalog代当目录集合 |
+| R4C 资产生命周期 | 同Core的资产/owner/目录关系及引用拓扑effect | 默认空项目普通创建资产；改名/移动/删除/恢复/复制、ID不复用、完整反向历史、Saved和冷恢复 |
+| R4D 有界完整领域候选 | 保留已支持Delta，复用现有完整Adapter/reducer/codec | BP结构、UI语义树/布局、Scene/Prefab结构；原CID分配一次、完整Diff/闭包、Undo/Save/冷开，不能简化作者模型 |
+| R4E 多owner与依赖 | 同步扩展create/load/witness/replay/source pin | >2 owner与真实跨域/Library引用、权限、版本身份、故障原子与冷开；不抹引用来过限制 |
+| R4F 正常接入余项 | source-aware导入/资源类型/Discard/恢复与外部入口 | 专用Port与普通命令同权威路径，实际CLI/native文件/真实IDB，明确合法Unsupported与未完成项 |
+
+每片源码、测试、实际CLI/无界面运行、文档通过后独立提交。第一片实现不代表R4完成；
+后续边界可按实际依赖再拆，但不能省略实际消费者、保存或冷开半边。R3的未变故障/长链
+证据复用；只有实现受影响才补相应门，不机械重跑整矩阵。
+
+## 4. R4A 三层设置与格式映射
+
+Author是当前已确认设置；SelectedSaved是可被UndoSave改变的逻辑保存选择；Published
+是实际最新PublishedCommit。三者由明确ref及原Source验证区分，不能用cached Manifest
+name或当前作者值冒充保存事实。设置Undo/Redo不回滚后来新增的AssetRevision。
+
+新Settings effect携原request cause、before/after Catalog和Settings、完整正反Diff及
+权限；普通Domain的metadata不变校验继续保留。Saved选择Diff明确为
+`SettingsSavedSelectionChanged`，不虚报作者已修改。
+
+StateRoot的selected_settings及SaveCompletion/SavedSelection的设置边是显式新增字段。
+旧合法标量对象None按其原不含设置编辑的语义解释；新writer显式Some，后续WAL/CP不得
+丢字段来抹选择。保现有全局VERSION，不承诺旧reader打开新effect；旧reader必须在安装
+前fail closed。完整字节/hash/role/版本、closure、预算和原facts/CAS/ordinal身份不跳过。
+新字段进原计数承诺，不另发明semantic fingerprint或第二作者authority。

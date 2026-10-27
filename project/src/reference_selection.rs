@@ -7,6 +7,7 @@ pub(super) struct SelectionReplay {
     updates: Vec<SelectionUpdate>,
     pub saved: refs::Index,
     pub selections: BTreeMap<AssetId, refs::SavedOwner>,
+    pub selected_settings: refs::ObjectRef,
     pub changes: Vec<ProjectChange>,
 }
 struct SelectionUpdate {
@@ -33,15 +34,31 @@ impl SelectionReplay {
         let stored = entry
             .reference_entry()
             .ok_or_else(|| refs::invalid("selection history proof missing"))?;
-        let refs::Effect::SavedSelection { owners, .. } = &stored.effect else {
+        let refs::Effect::SavedSelection {
+            owners, settings, ..
+        } = &stored.effect
+        else {
             return Err(refs::invalid("selection entry kind"));
         };
         refs::require(
-            !owners.is_empty()
+            (!owners.is_empty() || settings.is_some())
                 && owners.len() <= 2
                 && owners.windows(2).all(|p| p[0].owner < p[1].owner),
             "selection K set",
         )?;
+        let selected_settings = if let Some(edge) = settings {
+            refs::require(
+                reference.settings == edge.after,
+                "Settings selection semantic endpoint changed",
+            )?;
+            if undo {
+                edge.before.clone()
+            } else {
+                edge.after.clone()
+            }
+        } else {
+            reference.selected_settings.clone()
+        };
         let mut saved = reference.saved.clone();
         let mut selections = reference.selections.clone();
         let mut updates = Vec::new();
@@ -109,10 +126,17 @@ impl SelectionReplay {
                 dirty,
             });
         }
+        if selected_settings != reference.selected_settings {
+            changes.push(ProjectChange::SettingsSavedSelectionChanged {
+                before: reference.selected_settings.digest,
+                after: selected_settings.digest,
+            });
+        }
         Ok(Self {
             updates,
             saved,
             selections,
+            selected_settings,
             changes,
         })
     }

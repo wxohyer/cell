@@ -223,6 +223,15 @@ pub(crate) struct PublishedCommit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub(crate) enum Effect {
+    /// 原 whole-settings Command 的完整 source/candidate；不包含 owner 拓扑变化。
+    Settings {
+        before_catalog: ObjectRef,
+        after_catalog: ObjectRef,
+        before: ObjectRef,
+        after: ObjectRef,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
     Domain {
         owner: AssetId,
         before: ImageId,
@@ -236,11 +245,19 @@ pub(crate) enum Effect {
         reverse_diff: ObjectRef,
     },
     SavedSelection {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<SettingsSelectionChange>,
         owners: Vec<SelectionChange>,
         frozen_owners: Vec<AuthorOwner>,
         frozen_saved: Vec<SavedOwner>,
         witness: FrozenSaveWitness,
     },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettingsSelectionChange {
+    pub before: ObjectRef,
+    pub after: ObjectRef,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -332,6 +349,10 @@ pub(crate) struct SaveCompletion {
     pub through_state: ObjectRef,
     pub history: SavePolicy,
     pub selected: Vec<SelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsSelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_at: Option<chrono::DateTime<chrono::Utc>>,
     pub records: Vec<db::AssetRevision>,
     pub checkpoint_entry: Option<ObjectRef>,
     pub tail: Vec<ObjectRef>,
@@ -400,6 +421,10 @@ pub(crate) struct TerminalResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateRoot {
+    /// None 是原 scalar 项目；其 logical Saved Settings 等于 settings。
+    /// 独立解释根不改变真实 PublishedCommit，也不成为第二份作者正文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_settings: Option<ObjectRef>,
     /// Explicit durable retirement, never a TTL. Historical result facts/bindings remain.
     pub expired_result_snapshots_through: u64,
     pub author: IndexRoot,

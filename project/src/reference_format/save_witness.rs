@@ -120,6 +120,29 @@ pub(crate) async fn verify<S: AsyncStorage>(
             && catalog.dependencies.is_empty(),
         "frozen catalog complete owner set",
     )?;
+    let settings: db::ProjectSettings = codec::read(
+        storage,
+        &witness.header.settings,
+        project,
+        Role::Settings,
+        b,
+    )
+    .await?;
+    settings.validate().map_err(io)?;
+    require(
+        settings.name == catalog.project_name
+            && catalog.project_metadata.as_ref() == Some(&settings.metadata()),
+        "frozen Settings complete catalog metadata",
+    )?;
+    let selected_ref = witness
+        .header
+        .selected_settings
+        .as_ref()
+        .unwrap_or(&witness.header.settings);
+    let selected: db::ProjectSettings =
+        codec::read(storage, selected_ref, project, Role::Settings, b).await?;
+    selected.validate().map_err(io)?;
+    crate::history::reference_settings::require_fields(&settings, &selected)?;
     let mut owners = BTreeMap::new();
     let mut saved = BTreeMap::new();
     for p in &witness.author {

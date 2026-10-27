@@ -121,6 +121,7 @@ fn actual_event(
         history: reference(project, Role::HistoryRoot, 100),
         catalog: reference(project, Role::Catalog, 101),
         settings: reference(project, Role::Settings, 102),
+        selected_settings: Some(reference(project, Role::Settings, 104)),
         cursor,
         saved_through: cursor,
     };

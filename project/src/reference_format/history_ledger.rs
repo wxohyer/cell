@@ -342,6 +342,26 @@ impl ObjectBatch {
     pub(crate) fn ledger_entry(&mut self, reference: &ObjectRef, entry: &Entry, effect: &Effect) {
         let mut effect_edges = Vec::new();
         match effect {
+            Effect::Settings {
+                before_catalog,
+                after_catalog,
+                before,
+                after,
+                forward_diff,
+                reverse_diff,
+            } => {
+                for value in [
+                    before_catalog,
+                    after_catalog,
+                    before,
+                    after,
+                    forward_diff,
+                    reverse_diff,
+                ] {
+                    self.ledger_leaf(value);
+                    effect_edges.push(Edge::object(value));
+                }
+            }
             Effect::Domain {
                 owner,
                 before,
@@ -361,14 +381,34 @@ impl ObjectBatch {
                 }
             }
             Effect::SavedSelection {
-                owners, witness, ..
+                owners,
+                witness,
+                settings,
+                ..
             } => {
+                if let Some(edge) = settings {
+                    for value in [&edge.before, &edge.after] {
+                        self.ledger_leaf(value);
+                        effect_edges.push(Edge::object(value));
+                    }
+                }
                 // save_witness::verify reads this exact Catalog to prove the
                 // complete frozen owner set. Its bytes are a required shallow
                 // strong edge; references inside the Catalog remain outside
                 // this witness proof and receive no closure/ledger credit.
                 self.ledger_shallow(&witness.header.catalog);
                 effect_edges.push(Edge::shallow(&witness.header.catalog));
+                for value in [
+                    &witness.header.settings,
+                    witness
+                        .header
+                        .selected_settings
+                        .as_ref()
+                        .unwrap_or(&witness.header.settings),
+                ] {
+                    self.ledger_shallow(value);
+                    effect_edges.push(Edge::shallow(value));
+                }
                 for edge in owners {
                     effect_edges.push(Edge::image(edge.owner, edge.before.image));
                     effect_edges.push(Edge::image(edge.owner, edge.after.image));

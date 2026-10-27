@@ -162,14 +162,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.state.has_dirty_author_copies()
     }
 
+    /// 原作者Settings相对logical Saved选择的dirty；不把物理发布回滚成作者。
+    pub fn has_unpublished_settings(&self) -> bool {
+        self.reference
+            .as_ref()
+            .is_some_and(|reference| reference.settings != reference.selected_settings)
+    }
+
     pub fn has_unpublished_edits(&self) -> bool {
         if let Some(reference) = &self.reference {
-            return reference.owners.iter().any(|(owner, current)| {
-                reference
-                    .selections
-                    .get(owner)
-                    .is_none_or(|saved| saved.image != current.image)
-            });
+            return reference.settings != reference.selected_settings
+                || reference.owners.iter().any(|(owner, current)| {
+                    reference
+                        .selections
+                        .get(owner)
+                        .is_none_or(|saved| saved.image != current.image)
+                });
         }
         self.published_state.is_some()
     }

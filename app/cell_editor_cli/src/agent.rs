@@ -23,6 +23,7 @@ const CLOSED_FEATURES: &[&str] = &[
     "capabilities.discover",
     "project.entrypoint",
     "project.settings",
+    "project.settings_source",
     "command.prepare",
     "command.apply",
     "command.cancel",

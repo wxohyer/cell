@@ -29,6 +29,12 @@ mod explorer_projection;
 mod external;
 mod external_plan;
 mod history;
+pub(crate) use history::settings;
+pub use history::{
+    ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
+    ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
+};
+pub use history::{ProjectSettingsSource, ProjectSettingsSourceQuery, ProjectSettingsSourceView};
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
 pub mod history_objects;
 pub mod history_payloads;

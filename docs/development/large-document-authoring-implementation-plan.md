@@ -73,7 +73,16 @@
 | P3-R1 接受与投影分层 | `reference_session`、`reference_format/runtime`、history projection/预算；原 EntryArc 与完整 Diff不变，派生索引/StateRoot/WAL投影逐步进入原worker | 小 effect 原子接受；原9/131/151负载可持续到维护边界；预算预留可兑现；合批不丢CID/顺序/历史；worker故障保原已接受状态；Native/Wasm定向检查与真实持久链 |
 | P3-R2 Saved与冷恢复 | `reference_save/selection`、schema/load/load_save/save_witness；canonical输入及不可变版本anchor、共享验证cache、实际闭包计费 | 两次真实CP、跨Save的Undo/Redo/UndoSave/Preserve；Saved精确匹配经批准canonical化的冻结N版本锚，外部source原件独立不变，不要求当前M或外部raw等于Saved；完整history entry ID/顺序直接oracle；declared new_objects不能漏费；冷开失败不安装部分状态 |
 | P3-R3 发布与结果生命周期 | publication lane、creation recovery、结果查询、Headless/GUI调度；复用现有原plan和writerguard | Create/Save/flush/CP原plan Source/Intent/Final可判定；Unknown不重发，迟到成功不丢；缺完成/重复完成幂等；详情过期不重做旧CID；真实Native/IDB故障边界 |
-| P3-R4 正常项目能力与接入收口 | 实际领域descriptor/reducer/codec与Project操作，App/CLI/Agent同入口；移除只为首片存在的2-owner/无依赖限制或明确开发限定 | 当前合法规模下项目/资产/目录/设置、BP/UI/Scene及依赖的必需操作表齐备；真正不支持的项明确限制且不默认启用；同候选Native/Chrome及真实GUI/CLI新建、编辑、保存、冷开；文档与阶段提交 |
+| P3-R4 正常项目能力与接入收口 | 实际领域descriptor/reducer/codec与Project操作，App/CLI/Agent同入口；移除只为首片存在的2-owner/无依赖限制或明确开发限定 | 当前合法规模下项目/资产/目录/设置、BP/UI/Scene及依赖的必需操作表齐备；真正不支持的项明确限制且不默认启用；同候选Native真实文件/Chrome真实IDB及CLI无界面新建、编辑、保存、冷开；GUI/属性/渲染按最新授权后置；文档与阶段提交 |
+
+### R4 矩阵与阶段
+
+2026-10-28已按`109e604e`源码核对[正常项目矩阵](large-document-p3-r4-capability-matrix.md)。
+默认reference与旧命令/领域能力存在实质接入缺口，不把旧测试或可识别DTO当新producer。
+执行按R4A设置/有效能力、R4B目录持久根、R4C资产生命周期、R4D有界完整领域候选、
+R4E多owner/依赖、R4F导入/其余接入分片；具体依赖/退出门见矩阵，决策见
+[ADR-0039](../adr/0039-reference-project-settings-and-effective-capabilities.md)。R4A的CLI/无界面核心门已通过，
+R4B接续目录三层持久根与正式命令；整体仍不称normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
 
 ### R3 子片边界与当前进展
 

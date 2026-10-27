@@ -16,7 +16,33 @@ producer `blueprint.nodes_move` 与其 Undo/Redo、Save 选择 replay/ResultOnly
 R1a 首次交付同时提交此前尚未提交的新格式 Core、领域 producer/template、Host/CLI 消费与独立
 测试的完整依赖，共102份Rust；不能描述成只改一个WAL文件。新格式采用单一基线，未知
 格式拒绝，旧项目不转换或自动重写。只有本表列出的能力得到本片验收，普通项目/资产/
-目录/设置/UI/Scene和复杂依赖的能力收口仍属于P3-R4。
+目录/UI/Scene和复杂依赖的能力收口仍属于P3-R4；设置首片范围见下文。
+
+## R4A：设置与当前有效能力
+
+R4A 在默认空 reference 项目及原 BP pair 上复用正式 Command、History、Save 和恢复
+入口，接入 name、author、description、version、raytracing_enabled；main/icon 保持原值。
+`Effect::Settings` 保留原 cause、确切 before/after Catalog 与 Settings refs、正反 Diff，
+Undo/Redo 只改变 metadata，保留后来加入的 revision 库存。Runtime 的 Catalog cache
+仅绑定确切 raw ref；逻辑 Saved pin 不得混入该 payload，不能形成第二作者权威。
+
+设置的 Author、SelectedSaved、Published 是三个明确来源。StateRoot 的
+`selected_settings` 绑定可 UndoSave 的逻辑保存选择；Published 从实际 PublishedCommit
+读取，UndoSave 不撤回物理发布。旧合法对象缺此字段时沿原标量语义读取原 settings；
+新 writer 显式写 Some，后继 WAL/CP 不得退为 None。字段、effect、保存 witness 一并进入
+原 typed closure、计数、预算和完整 cold 校验；不改全局 VERSION 或另建格式通道。
+
+metadata-only SaveSettings/SaveAll 在 owner 集合为空时仍实际发布。保存冻结 N 后接受
+M，保原 N 的物理发布与 M 的作者尾部；Save checkpoint 位于 N 与 M 的历史之间，
+Undo 顺序必须先 M 再 UndoSave。Settings-only Save 在仍有 dirty owner 时不虚升全项目
+saved_through；scope 的 frozen_cursor 与全局确认前缀分别验证。
+
+有效能力绑定当前 project/PR/cursor 与可选 asset，区分 implemented、authorized、supported。
+Host 在交付时再叠当前 grant，不能使用 worker 启动时的旧授权。canonical domain schema
+的完整 fingerprint 保持原义，能力限制另作 metadata。正常项目矩阵尚未闭合，
+`normal_project_ready` 保持 false；GUI、属性面板和渲染验收后置，Preview 不动。
+设计见 [ADR-0039](../../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)，
+动态结果与未验范围统一见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
 ## 接受与预留
 

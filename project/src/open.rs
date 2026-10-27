@@ -33,6 +33,43 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn query_effective_capabilities(
+        &self,
+        query: crate::ProjectEffectiveCapabilitiesQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEffectiveCapabilities> {
+        Box::pin(async move {
+            let operation = "query effective authoring capabilities";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            resource.read_authority_receipt().await.map_err(|error| {
+                desktop_port_error(
+                    operation,
+                    DesktopProjectCommandError::ResourceSession(error),
+                )
+            })?;
+            let result = resource
+                .query_effective_capabilities(&self.principal, &query)
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })?;
+            resource.read_authority_receipt().await.map_err(|error| {
+                desktop_port_error(
+                    operation,
+                    DesktopProjectCommandError::ResourceSession(error),
+                )
+            })?;
+            Ok(result)
+        })
+    }
+
     fn capture_resource_package_source(
         &self,
         project: db::ProjectId,
@@ -245,6 +282,30 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                     )
                 },
             )
+        })
+    }
+    fn query_project_settings_source(
+        &self,
+        query: crate::ProjectSettingsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsSourceView> {
+        Box::pin(async move {
+            let operation = "query project settings source";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            resource
+                .query_project_settings_source(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })
         })
     }
     fn authorize_asset_views(

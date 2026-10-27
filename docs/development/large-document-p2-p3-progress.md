@@ -1,12 +1,77 @@
 # P2 作者结构与 P3 共享历史实施记录
 
-2026-10-27 当前范围：P3热路径、保存恢复、发布/结果生命周期与正常项目接入继续分阶段
+2026-10-28 当前范围：P3热路径、保存恢复、发布/结果生命周期与正常项目接入继续分阶段
 推进；R2b已独立提交`4d0d85e5`。用户将UI属性面板按行更新移出本次计划，后续统一
 规划界面刷新，不在P3后自动接着实施。原作者canonical入库、每阶段测试/实际运行/文档
 同步后独立提交的要求保持，预览优化继续暂停。批准合同见
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)，执行见
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
+
+## P3-R4A 设置事务与有效能力（CLI/无界面核心验收通过，2026-10-28）
+
+从`109e604e`接续，先核对[正常项目能力矩阵](large-document-p3-r4-capability-matrix.md)。
+审计确认默认reference与原通用Project/Domain命令之间有实质producer缺口，旧类型、旧
+reducer、静态schema或旧测试都不等于当前已支持。分片按设置、目录持久根、资产生命周期、
+有界完整领域候选、多owner/依赖、导入及余项推进；R4尚未完成，normal_project_ready
+保持false。用户本轮继续只验CLI/无界面、Native真实文件与必要真实IDB，GUI/属性/渲染
+后置，Preview不动。
+
+首片R4A接原UpdateProjectSettings的五个非引用字段，main/icon保持原值；原Settings纯
+reducer产生可逆effect与完整Diff/权限，Undo/Redo保留后来追加的Revision。metadata-only
+SaveSettings/SaveAll即使owner K空也真实发布，原CID/History/facts与预算不绕过。设置
+Author、logical SelectedSaved、physical Published三来源有明确token查询，UndoSave只改
+逻辑保存选择。SavedSelection变化公开为SettingsSavedSelectionChanged，不能假报作者变化。
+设计与旧对象映射见[ADR-0039](../adr/0039-reference-project-settings-and-effective-capabilities.md)。
+
+Core有效能力区分implemented/authorized/supported并绑定project、PR、cursor及可选asset，
+Host再叠原grant；离线recognized与当前supported分开，canonical schema fingerprint不变。
+CLI saved设置映射SelectedSaved，Published只显式source查询，不用cached Manifest name
+填三层作者事实。两owner/无依赖/目录等原限制未解除，不宣称普通项目已全面支持。
+
+本片新增能力、受影响短回归与最终候选冷开门已通过；最终文档检查及独立提交由交付收据核定。
+首轮type错误（RuntimeCapture缺selected settings、ChangeSet错误类型）已按原事件来源修正。
+源码复核还收口两项实质边界：Settings effect必须从确切raw Catalog投影metadata，不能
+把UndoSave后的logical pin混入；Host能力必须在worker结果交付时叠当前grant。
+
+| 验证轴 | 实际结果与收据 |
+| --- | --- |
+| Core设置原2例 | 冻结N/接受M、原fact和完整History、Undo M后UndoSave、Redo与新K分支、三来源冷开；缺selected对象拒绝/原bytes还原正控。`tests/first-core-r4/` |
+| Native正式Provider3例 | 默认空项目设置保存冷开；BP dirty下Settings-only Save不虚升全项目saved_through且保Revision；ownerSave/UndoSave后设置修改，raw库存与logical pin分别保持。`tests/first-core-r4/`和`tests/public-r5/` |
+| 真实Chrome IndexedDB | 同3逻辑例逐个独立profile通过，使用正式Web Provider与真实IDB；不是GUI/渲染验收。`tests/cli-wasm-r7/` |
+| Host有效能力4例 | 实际ReadOnly Session保producer但不支持写；Writable Core叠readonly Host grant在Query/Discover/AgentQuery一致；显式source解码与无可用查询不回落静态能力；真实worker读后撤grant交付收窄。canonical schema完整内容/hash保持。首例`tests/host-r6/`，其余`tests/host-r9/` |
+| 实际CLI | 默认空项目真实Create一次，取消prepare零作者/历史/HEAD/CAS变化；五字段N、正式SaveSettings N、M与SaveAll M、UndoSave后新K清redo，实测Author=K/SelectedSaved=N/Published=M；独立saved命令确为N，最终SaveAll K正常关闭、新PID冷开，同原facts、完整logicalID/creatorCID/Entry顺序与HEAD/CAS。`cli-actual-r10/result.json` |
+| 最终受影响回归 | 最终load候选的reverse Diff缺失/同长度损坏均拒绝，还原原bytes后完整cold正控；原formal pair全流程1与CLI Author/SelectedSaved路由2通过。`tests/affected-final-r11/` |
+| 构建/静态 | 最终Core/BP/CLI定向编译、debug CLI与App wasm lib检查通过；fmt、依赖边界、当前format 136/119、diff通过。`tests/affected-final-r11/`及`cli-final-load-r11/`；docs最终门另由交付收据核定 |
+| 最终CLI只读冷开 | 最终load候选只读原R10新工程及R3-D原盘项目，8条info/三来源查询全通过，实际typed history分别undo5/2、redo0；旧selected_settings=None按既有语义读取。两个原项目全部文件逐字不变，无复制/写入/保存/恢复。`readonly-final-load-r11/results.json` |
+| 格式合同 | 136families/119headers、完整explicit12/enum31及portable31通过。只人工登记3个既有body、1个新record、5个bound names及4处精确serde边界；matcher/其余AST及10方法guard未放宽。`tests/format-preflight-r2/`和`tests/format-final-r6/` |
+
+CLI实际父进程确认PID4541与4668均exit0；最终Save为PR4、cursor/savedThrough同seq4、
+WAL ordinal7。原N作者CID和终态保留，冷开后完整历史保N、SaveN、M、K、FinalSave的
+原ID与次序，已Undo且被K分支清除的SaveM不残留。实际CLI仅用既有Checkpoint政策，
+不虚称提供Preserve参数；history细节从真实HEAD/WAL/CP与typed CAS读取校验，不新造
+公共history API或平行事实。原N与最终Save的只读fact查询未重发作者命令。
+
+红色取证保留并分类：早期测试误用同步freeze在projection pending时冻结、跨发布比较
+遗漏合法ProjectRevision变化、Core Terminal缺PartialEq均为测试/编译问题。Host最初将
+完整schema误当顶层schema_ref，又对完整BP schema沿用32KiB默认projection budget；
+最终按typed完整schema独立hash，明确申请已有合法1MiB预算，未扩大生产上限或丢断言。
+只对明确Busy的只读CLI观察有界重试，写入/Create不重试。它们不转写为产品性能回归。
+
+提交前最后源审发现Settings effect仅重编码Diff引用，checkpoint冷开可能遗漏实际CAS
+读取。修复仅在Settings分支复用原`read_raw`分别读取正反Diff，保原exact编码、预算与
+错误路径。新增精准Native缺失/同长度损坏reverse Diff及还原正控已通过，分别报原missing对象
+错误与CAS original byte identity；还原后完整cold均通过。合法路径复用原证据，并以
+最终候选补只读cold，不重发已通过的写流程。
+
+最终debug CLI的SHA为`18fe1c7434fade677617f828966a66313a7389c22ed1546f7ca49ee39d711c7b`；
+原R10写流程收据保留原binary来源，最终候选只补read-only cold，不合称全部同binary重跑。
+分层门、复用范围与未验项索引为任务根`final-gates.json`。
+
+本轮未重跑不受影响的R3长序列、故障全矩阵或GUI；保留既有证据及其原限制。当前实际
+IDB3例不扩称所有Settings损坏/所有OS/断电故障；UI/Scene、资产/目录、多owner/依赖等
+仍按矩阵后续R4B–F推进。完整P3/R4尚未完成。所有raw和候选指纹位于
+`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4a-settings/`。
 
 ## P3-R3-D 真实故障（本轮CLI/无界面核心门通过，2026-10-28）
 

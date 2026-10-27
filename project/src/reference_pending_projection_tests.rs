@@ -2095,3 +2095,7 @@ mod reference_publication_fence_tests;
 
 #[path = "reference_result_safety_tests.rs"]
 mod reference_result_safety_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "reference_settings_tests.rs"]
+mod reference_settings_tests;

@@ -42,7 +42,10 @@ pub(crate) struct Runtime {
     pub expired_result_snapshots_through: u64,
     pub lane: Arc<std::sync::Mutex<super::flush::Lane>>,
     pub catalog: ObjectRef,
+    /// 绑定catalog确切typed身份的只读派生值；不跟随logical Saved解释改写pins。
+    pub catalog_value: Arc<db::ResourceCatalog>,
     pub settings: ObjectRef,
+    pub selected_settings: ObjectRef,
     pub sequence: u64,
     pub saved_through: crate::ProjectEditCursor,
     pub latest_frame: Option<ObjectRef>,
@@ -361,6 +364,7 @@ impl Runtime {
             &mut b,
         )?;
         let root = StateRoot {
+            selected_settings: Some(settings_ref.clone()),
             expired_result_snapshots_through: 0,
             author: author.project(project, &mut objects, &mut b)?,
             saved: saved.project(project, &mut objects, &mut b)?,
@@ -411,6 +415,16 @@ impl Runtime {
             },
             pending_plan: None,
         };
+        // 在原publication之前预留并构建raw Catalog派生cache，失败不产生已发布半态。
+        let cache_upper = catalog
+            .length
+            .checked_mul(16)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(|| budget("initial raw Catalog cache size"))?;
+        b.work(cache_upper)?;
+        b.stage(cache_upper)?;
+        b.resident(cache_upper)?;
+        let catalog_value = Arc::new(candidate.catalog.clone());
         let publication = publication::PreparedPublication::prepare(
             project,
             None,
@@ -473,6 +487,8 @@ impl Runtime {
             lane: Arc::new(std::sync::Mutex::new(super::flush::Lane::default())),
             selections,
             catalog,
+            catalog_value,
+            selected_settings: settings_ref.clone(),
             settings: settings_ref,
             sequence: 0,
             saved_through: cursor,
@@ -633,6 +649,10 @@ impl Runtime {
         saved: Index,
         selections: BTreeMap<AssetId, SavedOwner>,
         mut objects: ObjectBatch,
+        catalog: ObjectRef,
+        catalog_value: Arc<db::ResourceCatalog>,
+        settings: ObjectRef,
+        selected_settings: ObjectRef,
         history_ref: ObjectRef,
         history_ledger: HistoryLedger,
         b: &mut Budget,
@@ -655,8 +675,8 @@ impl Runtime {
             wal_sequence: sequence,
             snapshot_owners: owners.values().cloned().collect(),
             snapshot_saved: selections.values().cloned().collect(),
-            snapshot_catalog: self.catalog.clone(),
-            snapshot_settings: self.settings.clone(),
+            snapshot_catalog: catalog.clone(),
+            snapshot_settings: settings.clone(),
             request: original_request.clone(),
             command_id: request.command.command_id,
             binding,
@@ -724,8 +744,9 @@ impl Runtime {
                 results.clone(),
             ],
             history: history_ref,
-            catalog: self.catalog.clone(),
-            settings: self.settings.clone(),
+            selected_settings: selected_settings.clone(),
+            catalog: catalog.clone(),
+            settings: settings.clone(),
             saved_through: self.saved_through,
             expired: self.expired_result_snapshots_through,
             sequence,
@@ -759,6 +780,7 @@ impl Runtime {
         b.resident(metadata)?;
         let compatibility_budget = b.take_remaining();
         Ok(PreparedEvent {
+            catalog_value,
             author,
             images,
             results,
@@ -780,6 +802,10 @@ impl Runtime {
         })
     }
     pub(crate) fn install(&mut self, event: PreparedEvent, pending_bytes: u64) {
+        self.catalog = event.facts.catalog.clone();
+        self.catalog_value = event.catalog_value;
+        self.settings = event.facts.settings.clone();
+        self.selected_settings = event.facts.selected_settings.clone();
         self.author = event.author;
         self.images = event.images;
         self.results = event.results;
@@ -821,6 +847,7 @@ impl Runtime {
 }
 /// 原接受事实与四个不可变索引根。projected只存派生成功结果，不是作者/发布权威。
 pub(crate) struct AcceptedEventFacts {
+    pub(crate) selected_settings: ObjectRef,
     pub(crate) project: ProjectId,
     pub(crate) live_before: LiveSource,
     pub(crate) live_after: LiveSource,
@@ -842,6 +869,7 @@ pub(crate) struct AcceptedEventFacts {
     pub(crate) projected: OnceLock<Arc<ProjectedEvent>>,
 }
 pub(crate) struct PreparedEvent {
+    pub(crate) catalog_value: Arc<db::ResourceCatalog>,
     pub(crate) author: Index,
     pub(crate) images: Index,
     pub(crate) results: Index,

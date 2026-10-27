@@ -4,6 +4,111 @@ use cell_project::ProjectDomainProjectedView;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// 协议类型与 producer 支持分开；该表只把原 Command tag 映射到 Host 委托操作。
+/// 实际 producer、当前项目权限与字段约束始终由 Core 的能力查询提供。
+pub fn command_host_operation(tag: &str) -> Option<&'static str> {
+    Some(match tag {
+        "apply_semantic_action" => "command.prepare.semantic",
+        "extract_domain_artifact" => "command.prepare.extract",
+        "create_folder" | "create_asset" => "command.prepare.create",
+        "rename_entry" => "command.prepare.rename",
+        "move_entries" => "command.prepare.move",
+        "duplicate_assets" => "command.prepare.duplicate",
+        "delete_entries" => "command.prepare.delete",
+        "set_entrypoint" => "command.prepare.set_entrypoint",
+        "update_project_settings" => "command.prepare.settings",
+        "save_all" => "project.save_all",
+        "save_settings" => "project.save_settings",
+        "commit_working_copy" => "document.save",
+        "undo" => "history.undo",
+        "redo" => "history.redo",
+        _ => return None,
+    })
+}
+
+/// Host 只进一步收窄原 Core 快照，不根据领域名或 schema 推断持久 producer。
+pub fn effective_capabilities(
+    mut core: cell_project::ProjectEffectiveCapabilities,
+    authorize: impl Fn(&str) -> bool,
+) -> Value {
+    for command in &mut core.commands {
+        if command.supported
+            && !command_host_operation(&command.tag)
+                .is_some_and(|operation| authorize(operation) && authorize("command.apply"))
+        {
+            command.supported = false;
+            command.reason = Some("host_grant_denied".into());
+        }
+    }
+    for operation in &mut core.domain_operations {
+        if operation.supported
+            && !(authorize("command.prepare.semantic") && authorize("command.apply"))
+        {
+            operation.supported = false;
+            operation.reason = Some("host_grant_denied".into());
+        }
+    }
+    let mut value = serde_json::to_value(core).expect("typed effective capabilities serialize");
+    value["availability"] = json!("available");
+    value["observation_only"] = json!(true);
+    value["request_admission_required"] = json!(true);
+    value["supported_prepare_commands"] = json!(supported_prepare_commands(&value));
+    value
+}
+
+pub fn supported_prepare_commands(effective: &Value) -> Vec<String> {
+    effective["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|command| command["supported"] == true)
+        .filter_map(|command| command["tag"].as_str())
+        .filter(|tag| super::schema::prepare_tags().contains(tag))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn author_feature_reason(value: &Value, name: &str) -> Option<String> {
+    let tag = match name {
+        "history.undo" => Some("undo"),
+        "history.redo" => Some("redo"),
+        "project.save_all" => Some("save_all"),
+        "project.save_settings" => Some("save_settings"),
+        "document.save" => Some("commit_working_copy"),
+        "command.prepare" | "command.apply" => None,
+        _ => return None,
+    };
+    let effective = &value["effective_authoring"];
+    if effective["availability"] != "available" {
+        return Some("capability_observation_unavailable".into());
+    }
+    let Some(commands) = effective["commands"].as_array() else {
+        return Some("capability_observation_unavailable".into());
+    };
+    if let Some(tag) = tag {
+        let command = commands.iter().find(|command| command["tag"] == tag);
+        if command.is_some_and(|command| command["supported"] == true) {
+            None
+        } else {
+            Some(
+                command
+                    .and_then(|command| command["reason"].as_str())
+                    .unwrap_or("no_producer")
+                    .to_owned(),
+            )
+        }
+    } else if commands.iter().any(|command| {
+        command["supported"] == true
+            && command["tag"]
+                .as_str()
+                .is_some_and(|tag| super::schema::prepare_tags().contains(&tag))
+    }) {
+        None
+    } else {
+        Some("requires_supported_command_or_asset_query".into())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentQueryInput {
@@ -166,20 +271,23 @@ pub fn client_capabilities(mut value: Value, runtime: bool, closed_features: &[&
                 || name.ends_with(".cancel");
             let grant = value["operation_grants"].get(name).and_then(Value::as_bool);
             let reason = if unsupported_view {
-                Some("outside_cli_facade")
+                Some("outside_cli_facade".to_owned())
             } else if runtime_operation && !runtime {
-                Some("cli_runtime_feature_disabled")
+                Some("cli_runtime_feature_disabled".to_owned())
             } else if runtime_operation && headless_without_runtime {
-                Some("host_runtime_feature_disabled")
+                Some("host_runtime_feature_disabled".to_owned())
             } else if grant == Some(false) || author_operation && !writable {
-                Some("host_grant_or_access_denied")
+                Some("host_grant_or_access_denied".to_owned())
             } else {
-                None
+                author_feature_reason(&value, name)
             };
             features.push(json!({"name":name,"available":reason.is_none(),"reason":reason}));
         }
     }
     value["features"] = json!(features);
+    value["features_semantics"] = json!(
+        "current client facade intersected with observed Core producers and grants; request admission is rechecked"
+    );
     if value["run_observation"].is_object() {
         let supported = value["run_observation"]["supported"] == true;
         value["run_observation"]["available_in_cli"] = json!(runtime && supported);

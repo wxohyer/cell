@@ -39,6 +39,38 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn query_effective_capabilities(
+        &self,
+        query: crate::ProjectEffectiveCapabilitiesQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEffectiveCapabilities> {
+        Box::pin(async move {
+            let operation = "query effective authoring capabilities";
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error(operation, error))?;
+            resource.read_authority_receipt().await.map_err(|error| {
+                web_port_error(operation, WebProjectError::ResourceSession(error))
+            })?;
+            let result = resource
+                .query_effective_capabilities(&self.principal, &query)
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })?;
+            resource.read_authority_receipt().await.map_err(|error| {
+                web_port_error(operation, WebProjectError::ResourceSession(error))
+            })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    operation,
+                    "external project generation changed",
+                ));
+            }
+            Ok(result)
+        })
+    }
+
     fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
         let resource = self.resource.try_borrow().map_err(|_| {
             ProjectSessionPortError::new(
@@ -250,6 +282,32 @@ impl ProjectSessionQueryPort for WebProjectSession {
                 return Err(ProjectSessionPortError::new(
                     ProjectSessionErrorCode::RevisionConflict,
                     "query project settings",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+    fn query_project_settings_source(
+        &self,
+        query: crate::ProjectSettingsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSettingsSourceView> {
+        Box::pin(async move {
+            let operation = "query project settings source";
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error(operation, error))?;
+            let view = resource
+                .query_project_settings_source(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    operation,
                     "external project generation changed",
                 ));
             }

@@ -1048,13 +1048,31 @@ fn real_frozen_prefix_ack_preserves_same_cursor_noop_tail_and_failed_original_jo
     });
 }
 
+// 历史精确准入仍在接受前完成；只续接同一份语义候选。
+async fn finish_owned_history_steps(
+    session: &mut Session,
+    mut step: super::ReferencePrepareStep<SystemIdGenerator>,
+) -> super::ReferencePrepareStep<SystemIdGenerator> {
+    loop {
+        match step {
+            super::ReferencePrepareStep::History { candidate, task } => {
+                let calls = reducer_invocations();
+                task.drive().await.unwrap();
+                assert_eq!(reducer_invocations(), calls);
+                step = session.continue_reference_candidate(candidate).unwrap();
+            }
+            other => return other,
+        }
+    }
+}
+
 // 只驱动同一个owned候选的CPU续接；不重跑prepare/reducer，也不发布HEAD。
 async fn finish_owned_projection_steps(
     session: &mut Session,
     mut step: super::ReferencePrepareStep<SystemIdGenerator>,
 ) -> super::ReferencePrepareStep<SystemIdGenerator> {
     loop {
-        match step {
+        match finish_owned_history_steps(session, step).await {
             super::ReferencePrepareStep::Project { prepared, task } => {
                 let probe = task.probe().unwrap();
                 assert!(probe.parent.is_none() && probe.publication.is_none());
@@ -1088,7 +1106,7 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
             let cursor = f.session.edit_cursor();
             let step = f.session.reference_prepare_step(&original).unwrap();
             match finish_owned_projection_steps(&mut f.session, step).await {
-                ReferencePrepareStep::Project { .. } => {
+                ReferencePrepareStep::History { .. } | ReferencePrepareStep::Project { .. } => {
                     unreachable!("owned projection was resolved")
                 }
                 ReferencePrepareStep::Ready(plan) => {
@@ -1202,7 +1220,8 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
                     assert!(f.session.reference_cached_edit(&original).is_none());
                     let step = f.session.reference_prepare_step(&original).unwrap();
                     match finish_owned_projection_steps(&mut f.session, step).await {
-                        ReferencePrepareStep::Project { .. } => {
+                        ReferencePrepareStep::History { .. }
+                        | ReferencePrepareStep::Project { .. } => {
                             unreachable!("owned projection was resolved")
                         }
                         ReferencePrepareStep::Ready(plan) => {
@@ -2055,3 +2074,12 @@ fn live_source_save_n_preserves_actual_tail_and_exact_saved_projection_on_cold_o
 
 #[path = "reference_deferred_projection_tests.rs"]
 mod reference_deferred_projection_tests;
+
+#[path = "reference_history_admission_tests.rs"]
+mod reference_history_admission_tests;
+
+#[path = "reference_history_more_ack_tests.rs"]
+mod reference_history_more_ack_tests;
+
+#[path = "reference_history_cold_receipt_order_tests.rs"]
+mod reference_history_cold_receipt_order_tests;

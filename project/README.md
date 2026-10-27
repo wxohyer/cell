@@ -3,7 +3,7 @@
 P3-R1a 的[受限引用项目与WAL预留](docs/reference-wal-reservations.md)接入正式
 ProjectSession路径：接受前完整typed-ref及驻留预留，原worker精确WAL记账，原ordinal
 前缀ACK、固定目标public flush和coverage checkpoint。限定Blueprint scalar-pair的
-Native/真实Chrome功能链、实际GUI与新进程冷开已验；normal-project、R1b全面投影延后、
+Native/真实Chrome功能链、实际GUI与新进程冷开已验；normal-project、
 R2 canonical/Saved anchor及UI行优化仍待后续。下列较早codec/内存阶段说明保留其当时
 边界，不能替代本片证据。新策略以[ADR-0036](../docs/adr/0036-canonical-author-documents-and-staged-persistence.md)为准。
 
@@ -13,6 +13,13 @@ StateRoot/WalFrame组装接入原worker，保fixed-prefix、原CID/Entry与Save 
 [实际验证记录](../docs/development/large-document-p2-p3-progress.md)分别绑定双端测试、
 1000完整链、同包实际GUI/进程冷开及保留限制。完整P3、History热路径后续、canonical、normal-project
 及UI行级仍有阶段边界；类型/容量政策不扩称完整Session或实际RSS。
+
+R1c接续普通作者History热路径：原语义/Entry/IDs只准备一次，精确History投影、ledger与
+必要trim经owned任务在接受前完成；Host归还锁后推进，完成后重验原来源，终态只编码一次。
+[History续接合同](docs/reference-wal-reservations.md#r1c接受前的可续接历史准入)与
+[当前验收进展](../docs/development/large-document-p2-p3-progress.md)分别说明预算、缓存证明和
+已验/待验门。R1c功能链、双端实际GUI与新进程冷开已通过，阶段提交前完成最终身份核对；
+canonical/Saved、后续保存恢复与正常项目能力仍按原计划推进，Preview暂停。
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 

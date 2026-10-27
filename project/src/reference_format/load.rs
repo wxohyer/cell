@@ -1,6 +1,7 @@
 //! Cold, bounded closure validation. Disk ImageIds are lookup keys, never proof
 //! of semantic equality. Real registered domain reducers rebuild the endpoints.
 use super::*;
+mod results_delta;
 #[path = "load_save.rs"]
 mod save;
 use crate::{ProjectDocumentBytes, ProjectDomainAdapter, ProjectResourceState};
@@ -546,7 +547,16 @@ async fn load_history<S: AsyncStorage>(
     db::OperationHistory::from_trees::<ProjectResourceState>(a.3, c.3, limits).map_err(io)
 }
 
+type AuthorReceipt = (
+    crate::ProjectSessionEditRequest,
+    crate::ProjectSessionEditResult,
+);
+type SavedReceipts = BTreeMap<crate::ProjectCommandId, (BlobId, SavedReceipt)>;
 struct ValidatedState {
+    // 同一次cold open内的验证来源；不是新的作者revision或持久事实。
+    reference: ObjectRef,
+    publication: ObjectRef,
+    generation: u64,
     root: StateRoot,
     state: ProjectResourceState,
     settings: db::ProjectSettings,
@@ -560,11 +570,8 @@ struct ValidatedState {
     owners: BTreeMap<AssetId, AuthorOwner>,
     selections: BTreeMap<AssetId, SavedOwner>,
     history: db::OperationHistory<crate::ProjectChangeSet>,
-    save_receipts: BTreeMap<crate::ProjectCommandId, (BlobId, SavedReceipt)>,
-    receipts: Vec<(
-        crate::ProjectSessionEditRequest,
-        crate::ProjectSessionEditResult,
-    )>,
+    save_receipts: Arc<SavedReceipts>,
+    receipts: Vec<Arc<AuthorReceipt>>,
 }
 async fn state<S: AsyncStorage>(
     storage: &S,
@@ -574,6 +581,31 @@ async fn state<S: AsyncStorage>(
     generation: u64,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
+    b: &mut Budget,
+) -> Result<ValidatedState> {
+    // 初始checkpoint及独立Save证明没有可继承的已验证来源账本。
+    state_with_prior(
+        storage,
+        project,
+        reference,
+        publication,
+        generation,
+        domains,
+        limits,
+        None,
+        b,
+    )
+    .await
+}
+async fn state_with_prior<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    reference: &ObjectRef,
+    publication: &ObjectRef,
+    generation: u64,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    prior: Option<(&ValidatedState, &WalFrame)>,
     b: &mut Budget,
 ) -> Result<ValidatedState> {
     let root: StateRoot = codec::read(storage, reference, project, Role::StateRoot, b).await?;
@@ -610,6 +642,44 @@ async fn state<S: AsyncStorage>(
     let saved = Index::load(storage, &root.saved, project, b).await?;
     let image_index = Index::load(storage, &root.images, project, b).await?;
     let results = Index::load(storage, &root.results, project, b).await?;
+    if let Some((before, frame)) = prior {
+        b.work(128)?;
+        b.stage(128)?;
+        b.resident(128)?;
+        require(
+            before.reference == frame.source
+                && *reference == frame.state
+                && before.reference.project == project
+                && before.publication == *publication
+                && before.generation == generation
+                && !matches!(frame.kind, WalKind::Save)
+                && frame.save.is_none()
+                && before.root.catalog == root.catalog
+                && before.root.settings == root.settings
+                && frame.from == before.root.cursor
+                && frame.to == root.cursor
+                && frame.epoch == root.cursor.session
+                && before.root.cursor.session == root.cursor.session
+                && before.root.cursor.seq <= root.cursor.seq,
+            "ordinary validation cache exact source/context",
+        )?;
+        require(
+            before
+                .receipts
+                .len()
+                .checked_add(before.save_receipts.len())
+                == usize::try_from(before.results.len()).ok(),
+            "verified receipt carrier coverage",
+        )?;
+        results_delta::verify_result_append(
+            &before.results,
+            &results,
+            &frame.command_id.to_string(),
+            &frame.terminal,
+            b,
+        )?;
+    }
+
     require(
         author.len() == author_state.catalog.assets.len() as u64 && saved.len() == author.len(),
         "exact author/saved owner sets",
@@ -744,18 +814,63 @@ async fn state<S: AsyncStorage>(
         )?;
         history_baseline.insert(slot.owner, body.clone());
     }
-    let history_ledger = HistoryLedger::default().transition(
-        project,
-        images.ledger.ledger_plan(b)?,
-        root.history.clone(),
-        &history_baseline.values().cloned().collect::<Vec<_>>(),
-        b,
-    )?;
+    // 完整当前图与领域事实已在上方重新验证。普通相接WAL只复用前一份
+    // 已验证账本的不可变map；相同fact不再path-copy，新的root闭包仍精确增减。
+    let empty_history = HistoryLedger::default();
+    let history_ledger = prior
+        .map(|(before, _)| &before.history_ledger)
+        .unwrap_or(&empty_history)
+        .transition(
+            project,
+            images.ledger.ledger_plan(b)?,
+            root.history.clone(),
+            &history_baseline.values().cloned().collect::<Vec<_>>(),
+            b,
+        )?;
     require(results.len() <= 4096, "terminal detail retention budget")?;
-    let mut receipts = Vec::new();
-    let mut save_receipts = BTreeMap::new();
-    let mut result_ledger = QuotaSet::default();
-    for (key, reference) in results.entries(b)? {
+    // 旧payload通过Arc共享；每一state只复制有界指针容器，不重解码旧正文。
+    let count = usize::try_from(results.len()).map_err(|_| budget("receipt carrier count"))?;
+    let metadata = (count as u64)
+        .checked_mul(std::mem::size_of::<Arc<AuthorReceipt>>() as u64)
+        .and_then(|n| {
+            n.checked_add(
+                (std::mem::size_of::<Vec<Arc<AuthorReceipt>>>()
+                    + std::mem::size_of::<SavedReceipts>()
+                    + 8 * std::mem::size_of::<usize>()
+                    + 128) as u64,
+            )
+        })
+        .ok_or_else(|| budget("receipt carrier overflow"))?;
+    b.work(
+        metadata
+            .checked_mul(2)
+            .ok_or_else(|| budget("receipt carrier work"))?,
+    )?;
+    b.stage(metadata)?;
+    b.resident(metadata)?;
+    let mut receipts = Vec::with_capacity(count);
+    let mut save_receipts = if let Some((before, _)) = prior {
+        receipts.extend(before.receipts.iter().cloned());
+        before.save_receipts.clone()
+    } else {
+        Arc::new(BTreeMap::new())
+    };
+    let mut result_ledger = prior.map_or_else(QuotaSet::default, |(before, _)| {
+        before.result_ledger.clone()
+    });
+    let new_key = prior.map(|(_, frame)| frame.command_id.to_string());
+    let entries = if let Some((_, frame)) = prior {
+        b.stage(32)?;
+        vec![(
+            new_key
+                .as_deref()
+                .ok_or_else(|| invalid("ordinary result key missing"))?,
+            &frame.terminal,
+        )]
+    } else {
+        results.entries(b)?
+    };
+    for (key, reference) in entries {
         let terminal: TerminalResult =
             codec::read(storage, reference, project, Role::TerminalResult, b).await?;
         require(
@@ -794,19 +909,34 @@ async fn state<S: AsyncStorage>(
                         && author_binding(&original, b)? == terminal.binding,
                     "author terminal full original binding",
                 )?;
-                receipts.push((
-                    original,
-                    crate::ProjectSessionEditResult {
-                        command_id: terminal.command_id,
-                        status: crate::ProjectSessionEditStatus::AcceptedInSession,
-                        published_revision: terminal.published_revision,
-                        from: terminal.from,
-                        to: terminal.to,
-                        changes,
-                        history: terminal.history_summary,
-                        diagnostics: Vec::new(),
-                    },
-                ));
+                let row_bytes = (std::mem::size_of::<AuthorReceipt>()
+                    + 4 * std::mem::size_of::<usize>()) as u64;
+                b.work(row_bytes)?;
+                b.stage(row_bytes)?;
+                b.resident(row_bytes)?;
+                let key = original.command.command_id;
+                let position = receipts
+                    .binary_search_by_key(&key, |row: &Arc<AuthorReceipt>| row.0.command.command_id)
+                    .map_or_else(
+                        |position| Ok(position),
+                        |_| Err(invalid("duplicate verified author receipt")),
+                    )?;
+                receipts.insert(
+                    position,
+                    Arc::new((
+                        original,
+                        crate::ProjectSessionEditResult {
+                            command_id: terminal.command_id,
+                            status: crate::ProjectSessionEditStatus::AcceptedInSession,
+                            published_revision: terminal.published_revision,
+                            from: terminal.from,
+                            to: terminal.to,
+                            changes,
+                            history: terminal.history_summary,
+                            diagnostics: Vec::new(),
+                        },
+                    )),
+                );
             }
             (
                 RequestData::Save {
@@ -819,6 +949,7 @@ async fn state<S: AsyncStorage>(
                     saved_through,
                 },
             ) => {
+                require(prior.is_none(), "ordinary result must be author outcome")?;
                 require(
                     original.command_id == terminal.command_id
                         && !original.dry_run
@@ -830,33 +961,48 @@ async fn state<S: AsyncStorage>(
                         && save_binding(&original, expected, history, b)? == terminal.binding,
                     "publication terminal frozen original/completion source",
                 )?;
-                save_receipts.insert(
-                    terminal.command_id,
-                    (
-                        terminal.binding,
-                        SavedReceipt {
-                            saved_through,
-                            command: crate::ProjectCommandResult {
-                                command_id: terminal.command_id,
-                                status: crate::ProjectCommandStatus::Applied,
-                                revision: terminal.published_revision,
-                                diff: crate::ProjectDiff {
-                                    from_revision: original.expected_revision,
-                                    to_revision: terminal.published_revision,
-                                    changes,
-                                    history: terminal.history_summary.clone(),
+                let map_bytes = (12
+                    * std::mem::size_of::<(crate::ProjectCommandId, (BlobId, SavedReceipt))>()
+                    + 128) as u64;
+                b.work(map_bytes)?;
+                b.stage(map_bytes)?;
+                b.resident(map_bytes)?;
+                Arc::get_mut(&mut save_receipts)
+                    .ok_or_else(|| invalid("fresh Save receipts unexpectedly shared"))?
+                    .insert(
+                        terminal.command_id,
+                        (
+                            terminal.binding,
+                            SavedReceipt {
+                                saved_through,
+                                command: crate::ProjectCommandResult {
+                                    command_id: terminal.command_id,
+                                    status: crate::ProjectCommandStatus::Applied,
+                                    revision: terminal.published_revision,
+                                    diff: crate::ProjectDiff {
+                                        from_revision: original.expected_revision,
+                                        to_revision: terminal.published_revision,
+                                        changes,
+                                        history: terminal.history_summary.clone(),
+                                    },
+                                    history: terminal.history_summary,
+                                    diagnostics: Vec::new(),
                                 },
-                                history: terminal.history_summary,
-                                diagnostics: Vec::new(),
                             },
-                        },
-                    ),
-                );
+                        ),
+                    );
             }
             _ => return Err(invalid("terminal request/outcome kind mismatch")),
         }
     }
+    let binding_bytes = (2 * std::mem::size_of::<ObjectRef>() + std::mem::size_of::<u64>()) as u64;
+    b.work(binding_bytes)?;
+    b.stage(binding_bytes)?;
+    b.resident(binding_bytes)?;
     Ok(ValidatedState {
+        reference: reference.clone(),
+        publication: publication.clone(),
+        generation,
         root,
         state: author_state,
         settings,
@@ -1016,22 +1162,18 @@ async fn verify_frame<S: AsyncStorage>(
         original.command.command_id == frame.command_id && original.expected == frame.from,
         "WAL original request",
     )?;
-    require(
-        after.results.get(&frame.command_id.to_string(), b)? == Some(&frame.terminal),
-        "WAL exact result index binding",
+    b.work(128)?;
+    b.stage(128)?;
+    b.resident(128)?;
+    results_delta::verify_result_append(
+        &before.results,
+        &after.results,
+        &frame.command_id.to_string(),
+        &frame.terminal,
+        b,
     )?;
     let changes: Vec<crate::ProjectChange> =
         codec::read(storage, &terminal.actual_diff, project, Role::Diff, b).await?;
-    for (key, reference) in before.results.entries(b)? {
-        require(
-            after.results.get(key, b)? == Some(reference),
-            "WAL cannot overwrite an earlier CID result",
-        )?;
-    }
-    require(
-        after.results.len() == before.results.len() + 1,
-        "WAL exact result append",
-    )?;
     let old_undo = history_entry_ids(&before.history, true)?;
     let old_redo = history_entry_ids(&before.history, false)?;
     let new_undo = history_entry_ids(&after.history, true)?;
@@ -1315,16 +1457,16 @@ async fn verify_frame<S: AsyncStorage>(
             }
             codec::expected_reference(project, Role::Diff, &expected, &terminal.actual_diff, b)?;
             if matches!(frame.kind, WalKind::Execute) {
-                for (key, reference) in before.images.entries(b)? {
-                    require(
-                        after.images.get(key, b)? == Some(reference),
-                        "execute rewrote prior image representation",
-                    )?;
-                }
-                require(
-                    after.images.len() == before.images.len() + 1,
-                    "execute exact image append",
-                )?;
+                b.work(128)?;
+                b.stage(128)?;
+                b.resident(128)?;
+                let key = new_image.to_string();
+                let added = after
+                    .images
+                    .get(&key, b)?
+                    .ok_or_else(|| invalid("execute new image missing"))?;
+                added.check(project, Role::Image)?;
+                results_delta::verify_image_append(&before.images, &after.images, &key, added, b)?;
             } else {
                 require(
                     same_index(&before.root.images, &after.root.images),
@@ -1558,7 +1700,13 @@ pub(crate) async fn open<S: AsyncStorage>(
     let mut state_ref = checkpoint.state.clone();
     for (_, frame) in &frames {
         require(frame.source == state_ref, "WAL exact source StateRoot")?;
-        let after = state(
+        let prior = match frame.kind {
+            WalKind::Execute | WalKind::Undo | WalKind::Redo | WalKind::ResultOnly => {
+                Some((&current, frame))
+            }
+            WalKind::Save => None,
+        };
+        let after = state_with_prior(
             storage,
             project,
             &frame.state,
@@ -1566,6 +1714,7 @@ pub(crate) async fn open<S: AsyncStorage>(
             published.publication_generation,
             domains,
             limits,
+            prior,
             &mut b,
         )
         .await?;
@@ -1655,6 +1804,21 @@ pub(crate) async fn open<S: AsyncStorage>(
         );
     }
     physical.validate().map_err(io)?;
+    let receipt_bytes = (current.receipts.len() as u64)
+        .checked_mul(std::mem::size_of::<AuthorReceipt>() as u64)
+        .ok_or_else(|| budget("final receipt vector overflow"))?;
+    b.work(receipt_bytes)?;
+    b.stage(receipt_bytes)?;
+    b.resident(receipt_bytes)?;
+    let mut receipts = Vec::with_capacity(current.receipts.len());
+    // 每轮previous State已经释放，最终按原CID字典序唯一move，不隐式深clone。
+    for row in current.receipts {
+        receipts.push(
+            Arc::try_unwrap(row).map_err(|_| invalid("verified author receipt still shared"))?,
+        );
+    }
+    let saved_results = Arc::try_unwrap(current.save_receipts)
+        .map_err(|_| invalid("verified Save receipts still shared"))?;
     let confirmed = if let Some(intent) = restart {
         intent
             .finish_restart(
@@ -1708,7 +1872,7 @@ pub(crate) async fn open<S: AsyncStorage>(
         wal_ledger,
         pending_reservations: PendingReservations::default(),
         history_baseline: current.history_baseline,
-        saved_results: current.save_receipts,
+        saved_results,
         owners: current.owners,
         selections: current.selections,
         physical_selections,
@@ -1735,7 +1899,7 @@ pub(crate) async fn open<S: AsyncStorage>(
         saved_through: current.root.saved_through,
         history: current.history,
         runtime,
-        receipts: current.receipts,
+        receipts,
     })
 }
 

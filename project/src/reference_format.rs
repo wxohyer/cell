@@ -49,7 +49,9 @@ pub(crate) use history::{HistoryProjection, StoredEntry};
 pub(crate) use index::{Index, IndexProjectionStepper};
 pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
 pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
-pub(crate) use runtime::{AcceptedEventFacts, PreparedEvent, Runtime, adapter, descriptor};
+pub(crate) use runtime::{
+    AcceptedEventFacts, HistoryAdmissionTask, PreparedEvent, Runtime, adapter, descriptor,
+};
 pub(crate) use schema::*;
 
 use crate::{ProjectCommandError, ProjectErrorCode};

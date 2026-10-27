@@ -700,6 +700,32 @@ mod tests {
         ProjectManifest::new(generator.generate(), "Topology Lab")
     }
 
+    // 固定wire字段与顺序的独立oracle，不调用被测bootstrap serializer。
+    fn canonical_bootstrap_bytes(project: ProjectId) -> Vec<u8> {
+        format!(r#"{{"format":"cell-project-refs","version":1,"project":"{project}"}}"#)
+            .into_bytes()
+    }
+
+    fn assert_bootstrap(bytes: &[u8], project: ProjectId) {
+        assert_eq!(bytes, canonical_bootstrap_bytes(project));
+        let fields: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let object = fields.as_object().unwrap();
+        assert_eq!(object.len(), 3);
+        let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["format", "project", "version"]);
+        assert_eq!(object["format"], "cell-project-refs");
+        assert_eq!(object["version"], 1);
+        assert_eq!(object["project"], project.to_string());
+    }
+
+    fn assert_identity(view: &ProjectManifest, project: ProjectId) {
+        assert_eq!(view.project_id, project);
+        assert_eq!(view.format, "cell-project-refs");
+        assert_eq!(view.format_version, 1);
+        assert_eq!(view.required_capabilities, None);
+    }
+
     #[test]
     fn creates_and_opens_the_workspace_layout() {
         let temporary = tempfile::tempdir().unwrap();
@@ -716,7 +742,11 @@ mod tests {
         assert!(!created.layout().catalog_path().exists());
 
         let opened = ProjectWorkspace::open(&root).unwrap();
-        assert_eq!(opened.manifest(), &expected);
+        assert_identity(opened.manifest(), expected.project_id);
+        assert_bootstrap(
+            &fs::read(opened.layout().manifest_path()).unwrap(),
+            expected.project_id,
+        );
         assert_eq!(opened.layout().resource_storage_root(), root.join(".cell"));
     }
 
@@ -728,6 +758,7 @@ mod tests {
         let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
         let path = created.layout().manifest_path();
         let before = fs::read(&path).unwrap();
+        assert_bootstrap(&before, expected.project_id);
         let mut calls = 0;
         let opened = ProjectWorkspace::open_with_manifest_reader(&root, |requested| {
             assert_eq!(requested, path);
@@ -736,7 +767,11 @@ mod tests {
         })
         .unwrap();
         assert_eq!(calls, 1);
-        assert_eq!(opened.manifest(), &expected);
+        assert_identity(opened.manifest(), expected.project_id);
+        assert_bootstrap(
+            &fs::read(opened.layout().manifest_path()).unwrap(),
+            expected.project_id,
+        );
         let refused = ProjectWorkspace::open_with_manifest_reader(&root, |_| {
             Err(std::io::Error::other("caller raw-read quota refused").into())
         });
@@ -759,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_reader_keeps_format_rules_and_does_not_add_settings_size_cap() {
+    fn bootstrap_reader_rejects_oversize_unknown_and_noncanonical_inputs() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("ReaderExtensions.cell");
         let mut expected = manifest();
@@ -768,22 +803,56 @@ mod tests {
             serde_json::Value::String("x".repeat(70 * 1024)),
         );
         let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
-        let bytes = fs::read(created.layout().manifest_path()).unwrap();
-        assert!(bytes.len() > 64 * 1024);
+        // Manifest扩展不进入layout bootstrap；此处验证的是bootstrap读取限额。
+        assert_eq!(created.manifest().extensions, expected.extensions);
+        let path = created.layout().manifest_path();
+        let bytes = fs::read(&path).unwrap();
+        assert_bootstrap(&bytes, expected.project_id);
+        assert!(bytes.len() < 1024);
         let opened =
             ProjectWorkspace::open_with_manifest_reader(&root, |_| Ok(bytes.clone())).unwrap();
-        assert_eq!(
-            opened.manifest(),
-            ProjectWorkspace::open(&root).unwrap().manifest()
+        assert_identity(opened.manifest(), expected.project_id);
+        let mut oversized = bytes.clone();
+        oversized.resize(64 * 1024 + 1, b' ');
+        assert!(
+            matches!(ProjectWorkspace::open_with_manifest_reader(&root, |_| Ok(oversized.clone())),
+            Err(ProjectLayoutError::Io(ref error)) if error.to_string() == "project bootstrap exceeds budget")
         );
-        let mut bad = serde_json::to_value(&expected).unwrap();
-        bad["format_version"] = serde_json::Value::from(3);
-        assert!(matches!(
-            ProjectWorkspace::open_with_manifest_reader(&root, |_| {
-                Ok(serde_json::to_vec(&bad).unwrap())
-            }),
-            Err(ProjectLayoutError::UnsupportedVersion { .. })
-        ));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        let identity = expected.project_id;
+        let invalid = [
+            format!(
+                r#"{{"format":"cell-project-refs","version":1,"project":"{identity}","vendor.large":"x"}}"#
+            ),
+            format!(" {}", String::from_utf8(bytes.clone()).unwrap()),
+            format!(r#"{{"project":"{identity}","version":1,"format":"cell-project-refs"}}"#),
+            format!(r#"{{"format":"cell-project-refs","version":3,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"unknown","version":1,"project":"{identity}"}}"#),
+        ];
+        for (case, raw) in invalid.into_iter().enumerate() {
+            let rejected =
+                ProjectWorkspace::open_with_manifest_reader(&root, |_| Ok(raw.as_bytes().to_vec()));
+            match case {
+                0 => assert!(
+                    matches!(rejected, Err(ProjectLayoutError::Json(_))),
+                    "unknown field must fail strict bootstrap decoding"
+                ),
+                1 | 2 => assert!(
+                    matches!(rejected, Err(ProjectLayoutError::Io(ref error)) if error.to_string() == "project bootstrap is not canonical")
+                ),
+                3 | 4 => assert!(matches!(
+                    rejected,
+                    Err(ProjectLayoutError::UnsupportedFormat(_))
+                )),
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                bytes,
+                "reader refusal must not rewrite the stored bootstrap"
+            );
+        }
     }
 
     #[test]
@@ -824,6 +893,8 @@ mod tests {
         let expected = manifest();
         let staged = ProjectWorkspace::stage(&root, expected.clone()).unwrap();
         let before = fs::read(staged.layout().manifest_path()).unwrap();
+        assert_bootstrap(&before, expected.project_id);
+        assert!(!root.exists());
 
         let published = staged.publish().unwrap();
 
@@ -831,7 +902,11 @@ mod tests {
             fs::read(published.layout().manifest_path()).unwrap(),
             before
         );
-        assert_eq!(ProjectWorkspace::open(&root).unwrap().manifest(), &expected);
+        assert_eq!(published.manifest(), &expected);
+        assert_identity(
+            ProjectWorkspace::open(&root).unwrap().manifest(),
+            expected.project_id,
+        );
     }
 
     #[cfg(windows)]
@@ -872,12 +947,14 @@ mod tests {
     }
 
     #[test]
-    fn p1_capability_manifest_requires_exact_known_unique_capabilities() {
-        let mut valid = manifest();
-        valid.format_version = PROJECT_CAPABILITY_FORMAT_VERSION;
-        valid.required_capabilities = Some(vec![UI_AUTHOR_DELTA_CAPABILITY.into()]);
-        valid.validate().unwrap();
+    fn current_manifest_rejects_legacy_capability_envelopes() {
+        let current = manifest();
+        assert_eq!(current.format_version, 1);
+        assert_eq!(current.required_capabilities, None);
+        current.validate().unwrap();
+        // 当前单一格式拒绝旧v2，即使旧capability集合本身精确合法。
         for capabilities in [
+            Some(vec![UI_AUTHOR_DELTA_CAPABILITY.into()]),
             None,
             Some(vec![]),
             Some(vec!["unknown.capability".into()]),
@@ -886,15 +963,36 @@ mod tests {
                 UI_AUTHOR_DELTA_CAPABILITY.into(),
             ]),
         ] {
-            let mut invalid = valid.clone();
+            let mut invalid = current.clone();
+            invalid.format_version = PROJECT_CAPABILITY_FORMAT_VERSION;
             invalid.required_capabilities = capabilities;
-            assert!(invalid.validate().is_err());
+            assert!(matches!(
+                invalid.validate(),
+                Err(ProjectLayoutError::UnsupportedVersion {
+                    expected: 1,
+                    actual: 2
+                })
+            ));
         }
-        valid.format_version = 1;
-        assert!(
-            valid.validate().is_err(),
-            "v1 cannot declare P1 required capabilities"
-        );
+        for capabilities in [
+            vec![],
+            vec![UI_AUTHOR_DELTA_CAPABILITY.into()],
+            vec!["unknown.capability".into()],
+            vec![
+                UI_AUTHOR_DELTA_CAPABILITY.into(),
+                UI_AUTHOR_DELTA_CAPABILITY.into(),
+            ],
+        ] {
+            let mut invalid = current.clone();
+            invalid.required_capabilities = Some(capabilities);
+            assert!(
+                matches!(
+                    invalid.validate(),
+                    Err(ProjectLayoutError::InvalidManifest(_))
+                ),
+                "current version cannot require old capabilities"
+            );
+        }
     }
 
     #[test]

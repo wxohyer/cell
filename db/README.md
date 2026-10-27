@@ -5,17 +5,16 @@
 
 ## 当前格式
 
-Cell 自有工程由明确格式身份或固定角色、当前版本及完整正文共同校验。
-新建项目的 Manifest/Head 为 1；显式 P1 生命周期迁移后，两者均为 2，并携带完全一致的
-`required_capabilities: ["cell.project.ui-author-delta.v1"]`。Catalog、Session、Content 正文及
-现行历史 codec 保持 1。v2 缺字段、未知能力、重复能力与未知版本均拒绝；迁移编排、
-双信封 intent/recovery 和 writer fencing 由 `cell_project` 拥有，不由 db 自动升级。
-迁移的唯一 active intent 使用 publication journal 目录内的独立 schema 2 固定迁移角色，
-与普通 publication journal v1 分派；保护完整材料后一次原子写入，同时使旧 P0 reader 在
-writer/recovery 前拒绝。迁移 proof 与当前 terminal 索引耐久后才删除该门。db 的 Manifest、
-Head 能力校验保持上述规则，不承担迁移清理或另建 intent 权威。
-错误身份、缺失必填字段和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
-资源修订、Blob ID、Checkpoint 和事务 generation 继续使用各自语义。
+当前单一新格式以 canonical `ProjectBootstrap` 标识项目，只持久保存 `format`、`version`
+和完整 `project` 身份，bootstrap 读取上限为64KiB。项目设置、Catalog、历史和作者状态
+由Project在同一已验证HEAD下加载，不把bootstrap扩充为第二份作者或设置权威。
+新格式与旧格式兼容安排以[ADR-0035](../docs/adr/0035-single-project-format-baseline.md)为准。
+
+`ProjectWorkspace`提供目录拓扑与项目身份视图；其`open`合成的`ProjectManifest`不承诺
+保留创建参数的name/time/extensions。正式Session暴露的实际设置由Project加载。
+P1阶段的v2能力信封是历史合同，不能作为当前Manifest/Bootstrap读入口的支持声明；
+当前入口拒绝旧版本、未知身份、非canonical字节及超限bootstrap。资源修订、Blob ID、
+Checkpoint和事务generation继续使用各自语义，db不自动迁移或另建发布权威。
 
 项目设置 `raytracing_enabled` 默认为 false；旧 Manifest 与 Catalog metadata 缺少字段时按关闭读取。
 该布尔值由 ProjectSettings 及其 metadata/manifest 映射承载，随原项目设置事务持久化。
@@ -36,6 +35,12 @@ P3.1a 的 `OperationHistory` 内存存储采用不可变共享根；clone／capt
 驻留内存或完整对象闭包计费，也不改变当前持久历史 codec。接受前来源与故障边界见
 [共享内存历史根](../project/docs/shared-history-roots.md)，实际验收状态见
 [P2／P3 记录](../docs/development/large-document-p2-p3-progress.md)。
+
+R1c增加 `HistoryNodeView::lease()` / `HistoryNodeLease`，让异步历史投影拥有单个不可变
+节点。捕获、clone及count/charge/height读取均不枚举子树；`parts()`仍是借用，调用方
+显式取得子节点lease并对遍历计费。weak节点身份只用于进程内缓存，不代表持久对象或
+作者权限。历史精确闭包、预算、接受和发布仍由Project负责，见
+[History续接合同](../project/docs/reference-wal-reservations.md#r1c接受前的可续接历史准入)。
 
 新建 `.cell` 工作区在隐藏暂存目录完成 Manifest、当前 Catalog、Session 与 Head 直接发布，
 再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。

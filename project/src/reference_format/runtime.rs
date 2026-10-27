@@ -12,6 +12,9 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod history_admission;
+pub(crate) use history_admission::HistoryAdmissionTask;
+
 pub(crate) struct Runtime {
     pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
     pub project: ProjectId,
@@ -491,37 +494,9 @@ impl Runtime {
             .filter(|n| *n <= 64 << 20)
             .ok_or_else(|| budget("uncovered pending object budget"))
     }
-    /// Stage an exact accepted result and its new object paths BEFORE installing
-    /// the author/history candidate. No body materialization occurs here.
+    /// History的精确准入已在原候选续算中完成；终态事实仅编码一次。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn event(
-        &self,
-        request: &ProjectSessionEditRequest,
-        result: &ProjectSessionEditResult,
-        kind: WalKind,
-        history: &OperationHistory<crate::ProjectChangeSet>,
-        author: Index,
-        images: Index,
-        owners: BTreeMap<AssetId, AuthorOwner>,
-        objects: ObjectBatch,
-        b: &mut Budget,
-    ) -> Result<PreparedEvent> {
-        self.event_with_saved(
-            request,
-            result,
-            kind,
-            history,
-            author,
-            images,
-            owners,
-            self.saved.clone(),
-            self.selections.clone(),
-            objects,
-            b,
-        )
-    }
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn event_with_saved(
+    pub(crate) fn event_with_history(
         &self,
         request: &ProjectSessionEditRequest,
         result: &ProjectSessionEditResult,
@@ -533,6 +508,8 @@ impl Runtime {
         saved: Index,
         selections: BTreeMap<AssetId, SavedOwner>,
         mut objects: ObjectBatch,
+        history_ref: ObjectRef,
+        history_ledger: HistoryLedger,
         b: &mut Budget,
     ) -> Result<PreparedEvent> {
         self.ensure_accept()?;
@@ -541,22 +518,6 @@ impl Runtime {
             .checked_add(1)
             .ok_or_else(|| budget("WAL sequence exhausted"))?;
         let binding = author_binding(request, b)?;
-        b.phase(VisitPhase::HistoryProjection);
-        let history_ref = self.source_history.project(
-            history,
-            self.project,
-            self.head.head.root_view.published_commit.clone(),
-            &mut objects,
-            b,
-        )?;
-        b.phase(VisitPhase::HistoryLedger);
-        let history_ledger = self.history_ledger.propose(
-            self.project,
-            objects.ledger_plan(b)?,
-            history_ref.clone(),
-            &self.history_baseline.values().cloned().collect::<Vec<_>>(),
-            b,
-        )?;
         b.phase(VisitPhase::FactEncode);
         let diff = objects.put(self.project, Role::Diff, &result.changes, b)?;
         let original_request = objects.put(

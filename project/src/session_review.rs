@@ -152,7 +152,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectSessionEditRequest,
     ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
         if self.reference.is_some() {
-            let mut prepared = self.prepare_reference_edit(request)?;
+            let mut candidate = self.prepare_reference_candidate(request)?;
+            let mut continuations = 0u64;
+            let mut prepared = loop {
+                if continuations > super::reference_maintenance::MAX_REFERENCE_PREPARE_CONTINUATIONS
+                {
+                    return Err(crate::reference_format::budget(
+                        "history admission continuation bound",
+                    ));
+                }
+                continuations += 1;
+                candidate.history_task().drive().await?;
+                match self.finish_reference_candidate(candidate)? {
+                    super::reference_session::ReferenceCandidateFinish::Ready(plan) => break plan,
+                    super::reference_session::ReferenceCandidateFinish::Continue(original) => {
+                        candidate = original
+                    }
+                }
+            };
             if prepared.needs_exact_projection() {
                 let runtime = self.reference.as_ref().expect("reference source");
                 if runtime.projection_source().is_none() {
@@ -574,9 +591,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
         use super::ReferencePrepareStep;
         let mut maintenance = 0u16;
+        let mut continuations = 0u64;
         loop {
+            if continuations > super::reference_maintenance::MAX_REFERENCE_PREPARE_CONTINUATIONS {
+                return Err(crate::reference_format::budget(
+                    "original preparation continuation bound",
+                ));
+            }
+            continuations += 1;
             match step? {
                 ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                ReferencePrepareStep::History { candidate, task } => {
+                    task.drive().await?;
+                    step = self.continue_reference_candidate(candidate);
+                }
                 ReferencePrepareStep::Project { prepared, task } => {
                     task.drive().await?;
                     step = self.continue_reference_prepared(prepared);
@@ -631,28 +659,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 prepared: None,
             });
         }
-        let mut budget = crate::reference_format::Budget::hot();
-        match self.prepare_reference_edit_budget(request, &mut budget) {
-            Ok(prepared) => {
-                let plan = self.wrap_reference_review(prepared);
+        let candidate = self.prepare_reference_candidate(request)?;
+        let task = candidate.history_task();
+        Ok(ReferencePrepareStep::History { candidate, task })
+    }
+    /// 历史任务只完成原候选的派生准入；任何续接都不重新执行领域语义或分配 ID。
+    pub(crate) fn continue_reference_candidate(
+        &mut self,
+        candidate: super::reference_session::ReferenceSemanticCandidate<G>,
+    ) -> Result<super::ReferencePrepareStep<G>, ProjectCommandError> {
+        match self.finish_reference_candidate(candidate)? {
+            super::reference_session::ReferenceCandidateFinish::Ready(plan) => {
+                let plan = self.wrap_reference_review(plan);
                 self.continue_reference_prepared(plan)
             }
-            Err(error)
-                if error.code == ProjectErrorCode::BudgetExceeded
-                    && budget.visit_exhausted()
-                    && self
-                        .reference
-                        .as_ref()
-                        .is_some_and(|runtime| runtime.pending_count > 0) =>
-            {
-                let ticket = self.capture_reference_maintenance(request)?;
-                self.request_reference_maintenance()?;
-                Ok(ReferencePrepareStep::Maintenance {
-                    ticket,
-                    prepared: None,
-                })
+            super::reference_session::ReferenceCandidateFinish::Continue(candidate) => {
+                let task = candidate.history_task();
+                Ok(super::ReferencePrepareStep::History { candidate, task })
             }
-            Err(error) => Err(error),
         }
     }
     #[cfg(feature = "memory-first-authoring")]

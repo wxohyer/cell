@@ -4,7 +4,7 @@ use super::*;
 use crate::ProjectResourceOperation;
 use crate::reference_format as refs;
 
-pub(super) struct ReferenceReview<G> {
+pub(crate) struct ReferenceReview<G> {
     pub(super) request: ProjectSessionEditRequest,
     pub(super) preview: crate::ProjectCommandPreview,
     pub(super) requirements: Vec<crate::AuthorizationRequirement>,
@@ -72,6 +72,46 @@ impl<G> ReferenceReview<G> {
         Ok(())
     }
 }
+pub(crate) struct ReferenceSemanticCandidate<G> {
+    pub(crate) request: ProjectSessionEditRequest,
+    live_source: refs::LiveSource,
+    epoch: u64,
+    allocation: u64,
+    policy: u64,
+    history: OperationHistory<ProjectChangeSet>,
+    candidate: Option<ProjectResourceState>,
+    next: Next,
+    next_history: OperationHistory<ProjectChangeSet>,
+    author: refs::Index,
+    images: refs::Index,
+    owners: std::collections::BTreeMap<db::AssetId, refs::AuthorOwner>,
+    saved: refs::Index,
+    selections: std::collections::BTreeMap<db::AssetId, refs::SavedOwner>,
+    changes: Vec<ProjectChange>,
+    requirements: Vec<crate::AuthorizationRequirement>,
+    kind: refs::WalKind,
+    result: ProjectSessionEditResult,
+    next_ids: G,
+    next_epoch: Option<u64>,
+    hot: refs::Budget,
+    task: refs::HistoryAdmissionTask,
+}
+pub(crate) enum ReferenceCandidateFinish<G> {
+    Ready(ReferenceReview<G>),
+    Continue(ReferenceSemanticCandidate<G>),
+}
+impl<G> ReferenceSemanticCandidate<G> {
+    pub(crate) fn history_task(&self) -> refs::HistoryAdmissionTask {
+        self.task.clone()
+    }
+    #[cfg(test)]
+    pub(crate) fn entry_reference_for_test(&self) -> Option<refs::ObjectRef> {
+        self.next_history
+            .next_undo()
+            .and_then(|entry| entry.reference_entry())
+            .map(|entry| entry.reference.clone())
+    }
+}
 enum Next {
     Execute(db::operation_history::PreparedHistoryExecution<ProjectChangeSet>),
     Move(OperationHistory<ProjectChangeSet>),
@@ -94,17 +134,26 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         self.execute_reference_request(request).await
     }
+    #[cfg(test)]
     pub(super) fn prepare_reference_edit(
         &self,
         request: &ProjectSessionEditRequest,
     ) -> Result<ReferenceReview<G>, ProjectCommandError> {
-        self.prepare_reference_edit_budget(request, &mut refs::Budget::hot())
+        let mut candidate = self.prepare_reference_candidate(request)?;
+        loop {
+            while candidate.task.step()? != refs::ProjectionStep::Ready {}
+            match self.finish_reference_candidate(candidate)? {
+                ReferenceCandidateFinish::Ready(review) => return Ok(review),
+                ReferenceCandidateFinish::Continue(next) => candidate = next,
+            }
+        }
     }
-    pub(super) fn prepare_reference_edit_budget(
+    pub(crate) fn prepare_reference_candidate(
         &self,
         request: &ProjectSessionEditRequest,
-        mut b: &mut refs::Budget,
-    ) -> Result<ReferenceReview<G>, ProjectCommandError> {
+    ) -> Result<ReferenceSemanticCandidate<G>, ProjectCommandError> {
+        let (mut budget, history_budget) = refs::Budget::reference_preparation()?;
+        let mut b = &mut budget;
         if self.accepted_edit_ids.contains(&request.command.command_id) {
             return Err(refs::invalid(
                 "CID already accepted; query its original result",
@@ -131,10 +180,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         reference.ensure_accept()?;
         if reference
             .results
-            .get(
-                &request.command.command_id.to_string(),
-                &mut refs::Budget::hot(),
-            )?
+            .get(&request.command.command_id.to_string(), &mut b)?
             .is_some()
         {
             return Err(refs::invalid(
@@ -147,7 +193,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut interpretation = None;
         let (
             candidate,
-            mut next,
+            next,
             author,
             images,
             owners,
@@ -482,12 +528,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ));
             }
         };
-        let mut next_history = match &next {
+        let next_history = match &next {
             Next::Execute(plan) => plan.candidate_history(),
             Next::Move(history) => history.clone(),
             Next::Noop => self.history.clone(),
         };
-        let mut result = ProjectSessionEditResult {
+        let result = ProjectSessionEditResult {
             command_id: request.command.command_id,
             status: ProjectSessionEditStatus::AcceptedInSession,
             published_revision: self.revision,
@@ -500,50 +546,74 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: history_state(&next_history),
             diagnostics: Vec::new(),
         };
-        let event = loop {
-            let event = if let Some((saved, selections)) = &interpretation {
-                reference.event_with_saved(
-                    request,
-                    &result,
-                    kind.clone(),
-                    &next_history,
-                    author.clone(),
-                    images.clone(),
-                    owners.clone(),
-                    saved.clone(),
-                    selections.clone(),
-                    objects.clone(),
-                    &mut b,
-                )?
-            } else {
-                reference.event(
-                    request,
-                    &result,
-                    kind.clone(),
-                    &next_history,
-                    author.clone(),
-                    images.clone(),
-                    owners.clone(),
-                    objects.clone(),
-                    &mut b,
-                )?
-            };
-            // Reserve metadata headroom for reversible stack moves. Payload /
-            // Image representation costs remain the actual derived closure.
-            let reserve = if matches!(next, Next::Execute(_)) {
-                64 * 1024
-            } else {
-                0
-            };
-            if event
-                .history_ledger
-                .logical_bytes()
-                .checked_add(reserve)
-                .is_some_and(|n| n <= refs::HISTORY_BYTES as u128)
-            {
-                break event;
-            }
-            let trimmed = match &mut next {
+        let (saved, selections) = interpretation
+            .unwrap_or_else(|| (reference.saved.clone(), reference.selections.clone()));
+        let task =
+            refs::HistoryAdmissionTask::new(reference, &next_history, objects, history_budget)?;
+        Ok(ReferenceSemanticCandidate {
+            request: request.clone(),
+            live_source: reference.live_source(),
+            epoch: self.state_epoch,
+            allocation: self.review_allocation_epoch,
+            policy: self.entrypoint_policy_generation,
+            history: self.history.clone(),
+            candidate,
+            next,
+            next_history,
+            author,
+            images,
+            owners,
+            saved,
+            selections,
+            changes,
+            requirements,
+            kind,
+            result,
+            next_ids: ids,
+            next_epoch,
+            hot: budget,
+            task,
+        })
+    }
+    pub(crate) fn finish_reference_candidate(
+        &self,
+        mut value: ReferenceSemanticCandidate<G>,
+    ) -> Result<ReferenceCandidateFinish<G>, ProjectCommandError> {
+        let reference = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("reference candidate source missing"))?;
+        if self.state_epoch != value.epoch
+            || self.review_allocation_epoch != value.allocation
+            || self.entrypoint_policy_generation != value.policy
+            || !self.history.shares_root_with(&value.history)
+            || self.edit_cursor() != value.request.expected
+            || reference.live_source() != value.live_source
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "original history candidate source changed",
+            ));
+        }
+        let effective =
+            self.session_edit_command(&value.request.command, value.request.expected)?;
+        self.validate_request(effective.as_ref())?;
+        for requirement in &value.requirements {
+            self.authorize_requirement(&value.request.command.principal, requirement)?;
+        }
+        reference.ensure_accept()?;
+        let reserve = if matches!(&value.next, Next::Execute(_)) {
+            64 * 1024
+        } else {
+            0
+        };
+        if value
+            .task
+            .logical_bytes()?
+            .checked_add(reserve)
+            .is_none_or(|n| n > refs::HISTORY_BYTES as u128)
+        {
+            let trimmed = match &mut value.next {
                 Next::Execute(prepared) => prepared.trim_oldest_undo_for_admission(),
                 _ => false,
             };
@@ -552,11 +622,45 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "single operation / protected history closure exceeds admission",
                 ));
             }
-            if let Next::Execute(prepared) = &next {
-                next_history = prepared.candidate_history();
-                result.history = history_state(&next_history);
+            if let Next::Execute(prepared) = &value.next {
+                value.next_history = prepared.candidate_history();
+                value.result.history = history_state(&value.next_history);
             }
-        };
+            value.task.restart(&value.next_history)?;
+            return Ok(ReferenceCandidateFinish::Continue(value));
+        }
+        let (history_ref, history_ledger, objects) = value.task.take_result()?;
+        let event = reference.event_with_history(
+            &value.request,
+            &value.result,
+            value.kind.clone(),
+            &value.next_history,
+            value.author.clone(),
+            value.images.clone(),
+            value.owners.clone(),
+            value.saved.clone(),
+            value.selections.clone(),
+            objects,
+            history_ref,
+            history_ledger,
+            &mut value.hot,
+        )?;
+        let ReferenceSemanticCandidate {
+            request,
+            live_source,
+            epoch,
+            allocation,
+            policy,
+            history,
+            candidate,
+            next,
+            changes,
+            requirements,
+            result,
+            next_ids,
+            next_epoch,
+            ..
+        } = value;
         let affected_assets = changes
             .iter()
             .filter_map(|c| match c {
@@ -575,24 +679,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             semantic_mapping: Vec::new(),
             imported_assets: Default::default(),
         };
-        Ok(ReferenceReview {
-            request: request.clone(),
+        Ok(ReferenceCandidateFinish::Ready(ReferenceReview {
+            request,
             preview,
             requirements,
-            live_source: reference.live_source(),
+            live_source,
             // 普通事件只绑定原作者事实；后台投影进展不使原候选失效。
             projection_source: None,
-            epoch: self.state_epoch,
-            allocation: self.review_allocation_epoch,
-            policy: self.entrypoint_policy_generation,
-            history: self.history.clone(),
+            epoch,
+            allocation,
+            policy,
+            history,
             candidate,
             next,
             event,
             result,
-            next_ids: ids,
+            next_ids,
             next_epoch,
-        })
+        }))
     }
     pub(super) fn apply_reference_edit(
         &mut self,

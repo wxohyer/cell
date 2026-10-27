@@ -6,8 +6,8 @@ use std::sync::Arc;
 mod persistent_sequence;
 use persistent_sequence::{Entry, Sequence};
 pub use persistent_sequence::{
-    HistoryIter, HistoryNodeParts, HistoryNodeView, HistoryTree, HistoryTreeError,
-    WeakHistoryEntry, WeakHistoryNode,
+    HistoryIter, HistoryNodeLease, HistoryNodeParts, HistoryNodeView, HistoryTree,
+    HistoryTreeError, WeakHistoryEntry, WeakHistoryNode,
 };
 
 use crate::ChangeSetId;

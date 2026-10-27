@@ -144,6 +144,92 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R1c History 接受前续接（有限阶段验收通过，2026-10-27）
+
+从`763e129e`继续，保留已合入的其它UI/EUI工作，单独收口B留下的普通作者History热路径。
+领域语义只准备一次，原CID、Entry、ID候选与来源跨等待保留；HistoryProjection/HistoryLedger
+移入接受前owned任务，每步一节点/fact/edge，每32步真实Pending/Host让出。精确闭包字节
+及必要trim完成后才一次编码terminal/result，接受后的四Index/StateRoot/WalFrame仍走B原作业。
+没有改变wire、1000条/64MiB历史、pending/WAL上限或Preview。
+
+原pending通过不可变队列O(1)捕获，逐步验证节点注册、完整typed ref、实际payload长度与
+hash。提案local memo不进入durable缓存；原pending snapshot保活子树、source ledger保留
+已有完整闭包，ACK必须在全部真实persist后才获得durable确认。接受时仍按current pending
+重核费用。History超限只trim原execute允许移除的最老undo；原Entry/IDs/语义与已花预算不变。
+一个原准备parent一次划出原Hot份额，其余用于历史计算，More/trim不建立fresh Cold。
+
+第一轮feature lib存在一处闭包Result类型推断错误，已补显式类型；第二轮feature lib、
+libtests编译和实际名单通过。短门首轮24项通过后，新增Port冲突测试误期待外层Err，实际
+返回原CID的Ok(Conflict)+RevisionConflict，旧候选确已被拒；原红灯与修正分开留存，
+不修改生产Port错误合同。portable31工具组已通过。独立源码审查未发现本片明确阻塞缺陷。
+
+R5 Native短门34项已通过：R2原样通过24项与R5补充/剩余10项分别绑定各自实际binary，
+生产源码及原样用例哈希等价，不谎称34项均由同一binary执行。新增独立测试覆盖原候选More纯度、edit/no-op拒旧source、未flush节点复用计数、完整Entry
+顺序与冷开、ledger显式对象长度并集/重绑定/失败锁存及真实Native/Web Port让出。另补
+真实64MiB准入加64KiB可逆余量的闭包裁剪、terminal/root最终history直接oracle与History More中
+普通ACK，避免用count-limit代替byte-limit，两项均已通过。最初两个36MiB delta被DB估算
+先行裁剪、未触精确finisher的原件保留；后改用独立严格边界域，不改原fixture或生产cap。
+Exact票据不额外持facts，原测试unwrap误用也保留；最终按真实WalFrame核terminal/Entry/CID。
+Native默认/feature与wasm三检查、wasm测试编译/名单、真实Chrome11短门及Native Save
+并发4/准入2均通过。三包Native/Web/CLI新构建、产物字节及Native严格签名核验通过；
+Native/Web公共循环前3项各通过，但两端1000混合均在完成操作后fresh Provider冷开失败，
+返回`BudgetExceeded: staging`；R5未通过、不提交，不据墙钟声明P95或性能收益。原失败盘、
+全文件hash、源码、二进制/wasm身份与双端raw完整保留。Native失败盘HEAD covered966/
+last1000，需处理34条尾帧；B通过盘covered990/last1000只有10条，不能靠额外CP修验收。
+
+只读同盘诊断实际在cursor979的ledger阶段耗尽stage，输入项目全文件hash前后不变。
+`state()`原来每帧从空HistoryLedger完整重建，最多35次；新节点大小128B相较旧112B
+放大收费，但按旧大小也超过总预算，不能只删摘要掩盖根因。窄修先在普通帧精确source
+相接后复用前一已完整验证Ledger；仍完整检查本帧所有事实/语义、baseline/limit与frame，
+初始CP、Save/proof保持默认独立路径，原Cold额度不变。R7同盘先消除stage瓶颈，仍在988
+的results段耗尽decoded resident；R8严格继承旧结果后推进到999，余下是Execute Images
+逐项AVL查找的访问超限。R9改为完整有序归并后，同一原失败盘只读冷开到1000通过，
+全文件hash前后不变；这只是诊断，不替代原public1000。原R5与R6/R7/R8失败全部保留。
+
+正式R10已移除并归档临时日志/ignored探针，public测试恢复原HEAD完整oracle。新freeze
+绑定3232份Rust/config与59工具，独立源审/格式门通过；同一Native binary的40项、实际
+Chrome16项、Native Save并发4/准入2、三检查及fmt均通过。包含真实逆序CID的冷开收据
+字典序回归，历史仍按接受顺序；索引完整引用/删除替换/count伪装等负例不放松。正式
+Native/Chrome各public4均通过，含全新1000混合、全部作者/Saved/history ID/creator CID/
+digest/dirty/cursor与fresh Provider冷恢复完整oracle，不以R9 probe替代。
+
+受影响db包追加验证发现43通过/5旧断言失败；5例逐进程exact隔离仍失败，源码与HEAD
+完全相同，已排除并行污染。旧断言仍期待完整Manifest/name/time/70KiB扩展持久化与v2
+能力信封，实际已提交单一格式只保存三字段canonical Bootstrap、64KiB限额和身份视图。
+本轮仅同步cfg(test)模块，保并加强拓扑、atomic publish、reader/no-write与严格格式负例，
+生产前缀逐字节不变，没有增加旧兼容路径。R11 db全48通过；其余3231份源/配置与59
+工具同R10，原功能证据按生产源码等价复用，不无故重跑。
+
+R11三包已重新构建并验签：CLI完全同，Native未签名代码/UUID及签名区之前字节同R10，
+签名区因构建来源资源记录不同而变化；Web15/16文件完全同，Wasm/JS/片段均同，唯一
+HTML差异是两条modulepreload换序，完整href/integrity多重集与其余字节一致，不冒称全字节同。
+R10完整Web实际GUI及新browser PID冷开通过；R11又以实际新入口reload/picker重开原项目，
+完整HEAD/state/history/AB正文/Saved pin相同，实际Inspector160/120，served16文件逐SHA一致，
+浏览器与server正常清理。Draft/确认/UndoRedo与真正toolbar Save/UndoSave/RedoSave各有
+独立证据；Meta+S先前只观察到Preserve/已保存路径，不冒称该次为可撤销手动Save。
+
+原锁屏阻塞经用户明确手动解锁后解除。Native同R11包实际文字Draft/取消、确认一次、
+UndoRedo、第二次编辑后toolbar真实Save、UndoSave→额外Preserve→原RedoSave通过；
+Preserve允许新物理revision/time，保作者image/body与原redo条目，RedoSave恢复原manual
+完整pin。B完整作者/SelectedSaved正文与pin均不变。92506正常Quit exit0后93433新PID
+同原项目冷开，完整HEAD/state/history条目/logicalID/creatorCID、AB查询与Saved正文/pin
+一致，查询只排除host_startup身份；实际Inspector120/0，93433再正常Quit exit0。
+Root独立查看冷开截图，源/工具/签名与CLI身份不漂移，无owned进程残留。
+
+首次短Popen未持续监督导致空窗口、首次AX Undo未命中且出现未确认字母、一次旧AX元素
+过期及Preserve整对象比较误用均保留原件；空窗口正常关闭，字母Esc取消无新增事务，
+恢复后的实际UndoRedo/B导航各有证据，不冒称原路线通过。Native原子mid-drag Esc因
+工具无中间取消API仍NOTRUN，文字取消与Web held-drag取消分别通过；GUI不冒称Save N/
+tail M并发，该门由实际Native/Web Port与Save回归单列证明。总体收据绑定
+`gui-acceptance-r11/overall-receipt.json`，最终文档/静态/精确范围核对后独立提交。
+逐版源码、原始失败与验收收据位于任务目录`p3-r1c-history/`；本片已完成测试/QA使用
+Sol/low，后续测试、QA与computer use改用用户最新指定的GPT-6.1 Terra/high。
+
+后续顺序保持：规范作者编码实际入库及AssetRevision.content精确Saved锚点，同片闭合
+writer/reader/冷恢复/proof；再收口冷恢复共享验证与实际闭包计费，以及原plan的故障/结果
+生命周期。已有publication lane/writer guard复用；不另建Saved账本或writer，不接旧格式兼容。
+UI属性行级在P3热路径、保存和恢复后完成；Preview优化继续暂停。
+
 ## P3-R1b-B 实际延后投影（有限阶段收口，2026-10-27）
 
 从`56eb210c`继续，完成普通事件的不可变facts/四Index/StateRoot/WalFrame原worker接线，
@@ -241,7 +327,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
   按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
-- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，测试与 QA 使用 GPT-6.1 Sol／low；
+- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，后续测试、QA与computer use使用
+  GPT-6.1 Terra／high，不因模型调整重跑已通过门；
   复杂 Core 架构／状态机任务才使用 Astra／high，且不超过此上限。
 - 前一轮暂停的 UI PreviewDocumentSync 优化不纳入本次。P2 的 Blueprint 可见图切片
   按其独立设计推进，不借此修改 UI 预览同步算法。

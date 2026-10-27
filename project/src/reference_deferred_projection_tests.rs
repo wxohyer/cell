@@ -1062,8 +1062,9 @@ fn conservative_resident_fallback_projects_same_original_candidate_from_empty_pe
         let head = physical_head(&f.session);
         let source = serde_json::to_value(&f.session.state).unwrap();
         let history = f.session.history.clone();
+        let step = f.session.reference_prepare_step(&request).unwrap();
         let ReferencePrepareStep::Project { prepared, task } =
-            f.session.reference_prepare_step(&request).unwrap()
+            finish_owned_history_steps(&mut f.session, step).await
         else {
             panic!(
                 "the real conservative resident rejection must route the original candidate to Project from empty pending"
@@ -1276,3 +1277,6 @@ fn conservative_resident_fallback_projects_same_original_candidate_from_empty_pe
         f.assert_b_unchanged().await;
     });
 }
+
+#[path = "reference_history_byte_trim_tests.rs"]
+mod reference_history_byte_trim_tests;

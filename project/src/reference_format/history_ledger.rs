@@ -4,7 +4,9 @@
 use super::*;
 use std::{collections::BTreeSet, sync::Arc};
 mod map;
+mod stepper;
 use map::Map;
+pub(crate) use stepper::HistoryLedgerStepper;
 const FACTS: usize = 65_536;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Key {
@@ -418,6 +420,8 @@ impl ObjectBatch {
         ));
     }
 }
+#[cfg(test)]
+mod stepper_tests;
 #[cfg(test)]
 mod tests;
 

@@ -348,6 +348,31 @@ weak_identity!(WeakHistoryEntry);
 /// Borrowed immutable view. The owning OperationHistory snapshot keeps every
 /// reference valid; callers explicitly budget traversal and cache misses.
 pub struct HistoryNodeView<'a, O>(&'a Arc<Node<O>>);
+/// 单个不可变历史节点的 owning lease。克隆只增加当前节点的强引用，
+/// 不预先遍历子树；异步投影可逐步借用 parts，再显式取得子节点 lease。
+pub struct HistoryNodeLease<O>(Arc<Node<O>>);
+impl<O> Clone for HistoryNodeLease<O> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<O> HistoryNodeLease<O> {
+    pub fn parts(&self) -> HistoryNodeParts<'_, O> {
+        HistoryNodeView(&self.0).parts()
+    }
+    pub fn weak_key(&self) -> WeakHistoryNode<O> {
+        HistoryNodeView(&self.0).weak_key()
+    }
+    pub fn count(&self) -> u128 {
+        self.0.count()
+    }
+    pub fn charge(&self) -> u128 {
+        self.0.charge()
+    }
+    pub fn height(&self) -> u32 {
+        self.0.height()
+    }
+}
 impl<O> Copy for HistoryNodeView<'_, O> {}
 impl<O> Clone for HistoryNodeView<'_, O> {
     fn clone(&self) -> Self {
@@ -366,6 +391,9 @@ pub enum HistoryNodeParts<'a, O> {
     },
 }
 impl<'a, O> HistoryNodeView<'a, O> {
+    pub fn lease(self) -> HistoryNodeLease<O> {
+        HistoryNodeLease(self.0.clone())
+    }
     pub fn weak_key(self) -> WeakHistoryNode<O> {
         WeakHistoryNode(Arc::downgrade(self.0))
     }

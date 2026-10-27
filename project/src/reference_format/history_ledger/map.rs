@@ -12,6 +12,7 @@ struct Node {
     height: u8,
     charged: u128,
     count: usize,
+    retained: u128,
 }
 impl Map {
     pub(super) fn allocation_bound(&self) -> u64 {
@@ -23,6 +24,19 @@ impl Map {
     pub(super) fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |n| n.count)
     }
+    /// 不可变节点自带的受控驻留摘要；只由实际拥有的Fact/edges构造，不信任wire费用。
+    pub(super) fn retained_upper(&self) -> u128 {
+        self.0.as_ref().map_or(0, |n| n.retained)
+    }
+    pub(super) fn value_retained_upper(value: &Value) -> u128 {
+        Self::fact_retained_upper(&value.fact)
+    }
+    pub(super) fn fact_retained_upper(fact: &super::Fact) -> u128 {
+        (std::mem::size_of::<Node>()
+            + std::mem::size_of::<super::Fact>()
+            + 8 * std::mem::size_of::<usize>()
+            + fact.edges.len() * std::mem::size_of::<super::Edge>()) as u128
+    }
     fn height(&self) -> u8 {
         self.0.as_ref().map_or(0, |n| n.height)
     }
@@ -30,6 +44,8 @@ impl Map {
         let height = 1 + left.height().max(right.height());
         let charged = value.charged() + left.charged() + right.charged();
         let count = 1 + left.len() + right.len();
+        let retained =
+            Self::value_retained_upper(&value) + left.retained_upper() + right.retained_upper();
         Self(Some(Arc::new(Node {
             key,
             value,
@@ -38,6 +54,7 @@ impl Map {
             height,
             charged,
             count,
+            retained,
         })))
     }
     fn balance(key: Key, value: Value, left: Self, right: Self) -> Self {

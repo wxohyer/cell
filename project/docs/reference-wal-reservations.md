@@ -148,6 +148,49 @@ CP/Plan/HEAD仍走原control escrow，不增预算。
 原候选的投影、维护和Exact续接不重做语义/IDs，不宣称整个热路径已完全分层。实际验收和
 已通过/未运行项以[阶段记录](../../docs/development/large-document-p2-p3-progress.md)为准。
 
+## R1c：接受前的可续接历史准入
+
+本阶段候选把HistoryProjection与HistoryLedger从普通同步准备拆出；这两项仍在接受前
+精确完成，确保历史闭包字节与裁剪已经合法，不能先接受再发现无法保存。领域reducer、
+完整Diff、EntryArc与局部IDs只准备一次，原request/CID、LiveSource、history根、权限、
+epoch与allocation绑定随同一语义候选跨等待保留，完成后重新核验。
+
+一个准备作业只建立一次有限总预算，从现有Cold额度中一次划出原Hot语义份额；历史
+计算使用该作业剩余额度。原Hot上限、1000条/64MiB历史、pending与WAL硬上限均不提高。
+More、裁剪和恢复同一任务不建立新Cold、不退回已消费额度；预算错误是错误，不伪装让出。
+原语义完成后的预算不足不再丢弃候选并以`Maintenance { prepared: None }`重跑领域准备。
+真正开始准备前的pending维护仍可使用None，该分支尚未执行领域语义。
+
+历史树以拥有节点的只读lease逐节点编码；ledger按fact/edge续接，局部中间状态不安装
+到Session。已有durable缓存仍只在真实持久化或完整冷验证后确认。未持久节点复用必须
+带原pending中真实payload、完整ObjectRef和节点身份的证据；提案Ready不授予durable信用。
+历史超限只裁剪原execute候选允许淘汰的最老undo，不改变新Entry、CID、语义或IDs，
+保留64KiB可逆移动余量；最终history确定后才编码一次terminal与结果索引。
+
+Native/Web端口先归还Mutex/owned Resource再驱动原任务，续接时重取同Session并重验
+外改与原来源。内部节点步与Host让出分开计数；外层有限界覆盖原历史最多1000次裁剪及
+原pending维护，预算继续约束全部工作，不拿增加循环次数代替预算证明。具体实现、
+测试、运行与尚未验证项见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
+### 冷开连续普通帧的已验证事实复用
+
+R1c减少了旧Hot耗尽导致的自然维护，也暴露冷开逐帧从零重建账本、重复解码所有结果及
+逐项查树的累计费用问题。只在同一次open、同Storage/Project/领域注册环境内，普通帧
+精确接上前一已验证StateRoot后，才可复用该状态的HistoryLedger与结果事实。初始CP、
+Save帧及独立Save proof仍走完整默认路径；不提高Cold额度或插入额外CP。
+
+结果复用先核完整publication/generation、Catalog/Settings、epoch与单调cursor，再完整
+归并前后ResultsIndex：每个旧key及完整ObjectRef必须原样保留，当前CID先前不存在，
+唯一新增项恰为当前terminal。旧Terminal/Request/Diff的已验证结论和QuotaSet随真实Arc
+拥有句柄共享；新增项仍执行原全部解码、binding/outcome/容量及frame验证。中间失败
+不能更新下一帧的成功来源，也不复用ImageId或Entry digest作为语义证明。
+
+旧payload不逐帧深复制；Arc容器和新metadata预收费，最终只在唯一拥有时move回原公开
+收据类型。输出保持原ResultsIndex的CID字典序，历史仍保接受顺序，避免改变冷开后的
+回执淘汰行为。完整Results与Execute Images的追加检查用有序归并代替逐key查树；
+完整枚举、全部旧引用、唯一新引用/角色/count及所有图/领域/历史验证不减少。实际树
+访问、比较和容器费用照账，未分页、未用摘要代替完整比较，也不重置已消费预算。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

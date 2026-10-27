@@ -9,6 +9,9 @@ use db::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod stepper;
+pub(crate) use stepper::HistoryProjectionStepper;
+
 #[derive(Clone, Debug)]
 pub(crate) struct StoredEntry {
     pub reference: ObjectRef,

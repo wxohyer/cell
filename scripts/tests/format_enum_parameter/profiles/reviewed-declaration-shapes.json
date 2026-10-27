@@ -503,6 +503,8 @@
         "{",
         "AcceptedEventFacts",
         ",",
+        "HistoryAdmissionTask",
+        ",",
         "PreparedEvent",
         ",",
         "Runtime",
@@ -510,6 +512,7 @@
         "adapter",
         ",",
         "descriptor",
+        ",",
         "}",
         ";"
       ],
@@ -4039,6 +4042,26 @@
       ],
       "attributes": [],
       "members": [
+        {
+          "kind": "fn",
+          "head": [
+            "fn",
+            "reference_preparation",
+            "(",
+            ")",
+            "-",
+            ">",
+            "Result",
+            "<",
+            "(",
+            "Self",
+            ",",
+            "Self",
+            ")",
+            ">"
+          ],
+          "attributes": []
+        },
         {
           "kind": "fn",
           "head": [

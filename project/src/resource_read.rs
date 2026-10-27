@@ -223,14 +223,7 @@ where
                 .adapter_for(request.asset)
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
             runtime
-                .validate_saved_binding(
-                    self.storage(),
-                    request.asset,
-                    request.revision,
-                    reference.blob,
-                    reference.len,
-                    adapter.as_ref(),
-                )
+                .validate_saved_binding(self.storage(), request.asset, revision, adapter.as_ref())
                 .await
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }

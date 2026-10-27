@@ -150,7 +150,8 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
     )?;
     let mut candidate = state.clone();
     let mut next_ids = ids.clone();
-    let mut total = 0u64;
+    let mut source_total = 0u64;
+    let mut content_total = 0u64;
     for (index, spec) in template.specs.iter().enumerate() {
         let mut matches = domains.iter().filter(|a| a.supports(&spec.kind));
         let domain = matches
@@ -161,16 +162,25 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
             .persistence_descriptor()
             .ok_or_else(|| invalid("template domain persistence unsupported"))?;
         let owner = next_ids.generate::<db::AssetId>();
-        let bytes = template.factory.create_document(index, owner)?;
+        let source = template.factory.create_document(index, owner)?;
         require(
-            bytes.len() as u64 <= descriptor.max_body_bytes,
+            source.len() as u64 <= descriptor.max_body_bytes,
             "template body budget",
         )?;
-        total = total
-            .checked_add(bytes.len() as u64)
+        source_total = source_total
+            .checked_add(source.len() as u64)
             .ok_or_else(|| budget("template total body bytes"))?;
-        require(total <= 64 << 20, "template aggregate bodies")?;
-        domain.validate_document(&bytes)?;
+        require(source_total <= 64 << 20, "template aggregate bodies")?;
+        // 身份由原 Core 候选分配；只规范化目标正文，不重写工厂的外部来源。
+        // 输入与实际入库输出各受原 64MiB 容量上限约束，不能只核原排版长度。
+        let bytes = canonical_author_content(domain.as_ref(), owner, &source)?;
+        content_total = content_total
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| budget("template canonical total body bytes"))?;
+        require(
+            content_total <= 64 << 20,
+            "template aggregate canonical bodies",
+        )?;
         let now = chrono::Utc::now();
         let revision = next_ids.generate::<db::AssetRevisionId>();
         candidate.catalog.assets.insert(

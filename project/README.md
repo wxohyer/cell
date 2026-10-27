@@ -21,6 +21,12 @@ R1c接续普通作者History热路径：原语义/Entry/IDs只准备一次，精
 已验/待验门。R1c功能链、双端实际GUI与新进程冷开已通过，阶段提交前完成最终身份核对；
 canonical/Saved、后续保存恢复与正常项目能力仍按原计划推进，Preview暂停。
 
+R2a已验正式创建/冻结N保存的canonical实际content、不可变revision内容锚点及同候选
+logical/physical Saved、历史与proof读取闭合，见[R2a合同](docs/reference-wal-reservations.md#r2a规范内容与不可变版本锚点)。
+Native/Web三路actual content、Preparing N/tail M、两自然CP/1000身份与冷恢复及实际GUI
+通过；当前canonical Full合法范围不扩nonFull，actual new_objects union/R2b、正常项目、
+UI行级及完整P3仍未完成。实际运行与原异常路线分别记录，Preview继续暂停。
+
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
 P1 增加 owning root 的 opaque 身份、受当前权限约束的进程内只读 lease、增量 delta 能力门与

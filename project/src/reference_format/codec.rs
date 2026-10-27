@@ -4,6 +4,8 @@ use db::{BlobId, ProjectId};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write, sync::Arc};
 
+#[cfg(test)]
+mod escrow_tests;
 mod projection_commitment;
 pub(crate) use projection_commitment::{
     JsonShapeBounds, LockedProjectionBudgets, RegularEventProjectionCommitment, RegularWalShape,
@@ -88,6 +90,53 @@ impl Budget {
             stage: self.staged,
             resident: self.resident,
         }
+    }
+    /// 同一原作业的同步有限scope。先原子锁定上界；成功或失败都只归还
+    /// 尚未消费的余额，实际work/stage/resident及visit诊断始终留在原作业。
+    pub(crate) fn with_escrow<T>(
+        &mut self,
+        upper: BudgetAllowance,
+        run: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let mut scoped = self.take_allowance(
+            upper.visits,
+            upper.logical_io,
+            upper.work,
+            upper.stage,
+            upper.resident,
+        )?;
+        scoped.phase = self.phase;
+        let result = run(&mut scoped);
+        let unused = scoped.remaining_allowance();
+        require(
+            unused.visits <= upper.visits
+                && unused.logical_io <= upper.logical_io
+                && unused.work <= upper.work
+                && unused.stage <= upper.stage
+                && unused.resident <= upper.resident,
+            "escrow cannot introduce another budget",
+        )?;
+        let mut counters = [0; 8];
+        for (index, count) in counters.iter_mut().enumerate() {
+            *count = self.visit_attempts[index]
+                .checked_add(scoped.visit_attempts[index])
+                .ok_or_else(|| budget("escrow visit accounting"))?;
+        }
+        let charged = self
+            .visit_charged
+            .checked_add(scoped.visit_charged)
+            .ok_or_else(|| budget("escrow charged accounting"))?;
+        let remaining = self.remaining_allowance().checked_add(unused)?;
+        // 记账错误优先返回，且不安装部分退款；正常路径保留callback原结果。
+        self.visit_charged = charged;
+        self.visit_attempts.copy_from_slice(&counters);
+        self.visit_exhausted |= scoped.visit_exhausted;
+        self.visits = remaining.visits;
+        self.logical_io = remaining.logical_io;
+        self.work = remaining.work;
+        self.staged = remaining.stage;
+        self.resident = remaining.resident;
+        result
     }
     /// 两个已消费过的phase只补缺额，先原子锁定再转入；保留原phase的累计诊断。
     pub(crate) fn fund_pair(

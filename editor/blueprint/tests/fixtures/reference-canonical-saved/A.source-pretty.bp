@@ -1,0 +1,104 @@
+
+{
+    "schema_id": "cell.blueprint_program",
+    "schema_version": 1,
+    "attachment": {
+        "slot_id": "bpslot:423110c5-12cb-567f-aedd-517e96328651",
+        "source": {
+            "kind": "inline",
+            "definition": {
+                "id": "bpdefinition:cf00c160-bc7e-5277-8144-4d9b2337313e",
+                "graphs": [
+                    {
+                        "id": "bpgraph:15b4c18e-2030-5c73-ad46-5fa1b262a001",
+                        "name": "main",
+                        "data": {
+                            "nodes": [
+                                {
+                                    "id": "bpnode:4b3a3824-05f4-51f4-ba44-9e502670bc95",
+                                    "template": "float",
+                                    "title": "\u76f8\u90bb f64",
+                                    "enabled": true,
+                                    "property": {
+                                        "kind": "float",
+                                        "value": 1.0000000000000002
+                                    },
+                                    "format_text_arguments": 1,
+                                    "pins": [
+                                        "bppin:0acff1ad-a79b-53b0-8ec0-3579813148f6"
+                                    ],
+                                    "dynamic_pins": []
+                                },
+                                {
+                                    "id": "bpnode:3a91673d-e965-5141-b7b8-2504c96f1645",
+                                    "template": "text",
+                                    "title": "\u4fdd\u7559\u539f\u6587\u672c",
+                                    "enabled": true,
+                                    "property": {
+                                        "kind": "text",
+                                        "value": "\u4fdd\u7559  e\u0301 / \u00e9\nA\tB \"\u5f15\u53f7\" \\ \ud83d\ude00"
+                                    },
+                                    "format_text_arguments": 1,
+                                    "pins": [
+                                        "bppin:3ad078cc-6dd1-5846-8fd9-fbfc320e38cf"
+                                    ],
+                                    "dynamic_pins": []
+                                },
+                                {
+                                    "id": "bpnode:8ca27a59-fa06-5260-a05e-98771d1e087c",
+                                    "template": "float",
+                                    "title": "\u8d1f\u96f6",
+                                    "enabled": false,
+                                    "property": {
+                                        "kind": "float",
+                                        "value": -0.0
+                                    },
+                                    "format_text_arguments": 1,
+                                    "pins": [
+                                        "bppin:4efa68e8-77a7-50e9-9bb9-523496e44499"
+                                    ],
+                                    "dynamic_pins": []
+                                }
+                            ],
+                            "connections": [],
+                            "presentation": {
+                                "nodes": {
+                                    "bpnode:4b3a3824-05f4-51f4-ba44-9e502670bc95": {
+                                        "position": [
+                                            16.0,
+                                            -0.0
+                                        ],
+                                        "size": [
+                                            200.0,
+                                            118.0
+                                        ]
+                                    }
+                                },
+                                "comments": {},
+                                "groups": {},
+                                "group_pins": {},
+                                "routes": {}
+                            }
+                        },
+                        "locals": []
+                    }
+                ],
+                "main_event_graph": "bpgraph:15b4c18e-2030-5c73-ad46-5fa1b262a001",
+                "variables": [],
+                "events": [],
+                "interfaces": [],
+                "handlers": [],
+                "bindings": [],
+                "types": [],
+                "imports": [],
+                "library_imports": []
+            }
+        },
+        "slot": {
+            "initial_values": {},
+            "resources": {},
+            "targets": {}
+        }
+    },
+    "main_graph": "bpgraph:15b4c18e-2030-5c73-ad46-5fa1b262a001"
+} 

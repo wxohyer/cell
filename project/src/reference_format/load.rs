@@ -17,6 +17,12 @@ struct ResolvedImage {
     record: Image,
     body: ProjectDocumentBytes,
 }
+#[derive(Clone)]
+struct ResolvedSaved {
+    selection: SavedOwner,
+    reference: ObjectRef,
+    body: ProjectDocumentBytes,
+}
 struct Images<'a, S> {
     storage: &'a S,
     project: db::ProjectId,
@@ -24,9 +30,69 @@ struct Images<'a, S> {
     domains: &'a [Arc<dyn ProjectDomainAdapter>],
     index: &'a Index,
     resolved: BTreeMap<ImageId, ResolvedImage>,
+    saved: BTreeMap<(AssetId, db::AssetRevisionId), ResolvedSaved>,
     ledger: ObjectBatch,
 }
 impl<S: AsyncStorage> Images<'_, S> {
+    async fn saved_content(
+        &mut self,
+        selection: &SavedOwner,
+        b: &mut Budget,
+    ) -> Result<ResolvedSaved> {
+        let record = self
+            .state
+            .catalog
+            .revisions
+            .get(&selection.revision)
+            .ok_or_else(|| invalid("Saved exact revision missing"))?;
+        let reference = saved_content_reference(self.project, selection, record, b)?;
+        if let Some(found) = self.saved.get(&(selection.owner, selection.revision)) {
+            require(
+                same_saved(&found.selection, selection) && found.reference == reference,
+                "Saved anchor cache exact identity",
+            )?;
+            return Ok(found.clone());
+        }
+        // Image完整领域语义继续由原resolver验证；它不提供Saved字节地址。
+        let image = self.get(selection.image, selection.owner, b).await?;
+        let domain = runtime::adapter(self.state, selection.owner, self.domains)?;
+        verify_saved_image(
+            self.project,
+            selection,
+            &reference,
+            &image.record,
+            domain.as_ref(),
+            b,
+        )?;
+        let metadata = (12 * std::mem::size_of::<((AssetId, db::AssetRevisionId), ResolvedSaved)>()
+            + 128) as u64;
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(
+            reference
+                .length
+                .checked_add(metadata)
+                .ok_or_else(|| budget("Saved anchor retained overflow"))?,
+        )?;
+        let bytes =
+            codec::read_raw(self.storage, &reference, self.project, Role::RawBody, b).await?;
+        // 完整RawBody哈希与已验证canonical语义digest相同，复用同一typed语义root；
+        // baseline确切采用此revision的实际content，不重编码或借当前表示取地址。
+        let body = image
+            .body
+            .working_state()
+            .ok_or_else(|| invalid("Saved typed semantic root absent"))?
+            .clone();
+        let resolved = ResolvedSaved {
+            selection: selection.clone(),
+            reference: reference.clone(),
+            body: ProjectDocumentBytes::with_baseline(body, bytes),
+        };
+        self.ledger.ledger_leaf(&reference);
+        self.saved
+            .insert((selection.owner, selection.revision), resolved.clone());
+        Ok(resolved)
+    }
     async fn get(&mut self, id: ImageId, owner: AssetId, b: &mut Budget) -> Result<ResolvedImage> {
         if let Some(found) = self.resolved.get(&id) {
             require(found.record.owner == owner, "image cache owner")?;
@@ -717,6 +783,7 @@ async fn state_with_prior<S: AsyncStorage>(
         domains,
         index: &image_index,
         resolved: BTreeMap::new(),
+        saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
     };
     for (&owner, slot) in &owners {
@@ -736,29 +803,7 @@ async fn state_with_prior<S: AsyncStorage>(
             image.record.author_revision == slot.revision,
             "author image revision binding",
         )?;
-        let saved_image = images.get(selected.image, owner, b).await?;
-        require(
-            saved_image.record.author_revision == selected.author_revision,
-            "saved image revision binding",
-        )?;
-        let revision = author_state
-            .catalog
-            .revisions
-            .get(&selected.revision)
-            .ok_or_else(|| invalid("saved revision missing"))?;
-        require(revision.asset_id == owner, "saved revision owner")?;
-        let Representation::Full { body, .. } = &saved_image.record.representation else {
-            return Err(invalid(
-                "saved image must have verified full representation",
-            ));
-        };
-        require(
-            revision.blobs.len() == 1
-                && revision.blobs[0].role == "content"
-                && revision.blobs[0].blob == body.digest
-                && revision.blobs[0].len == body.length,
-            "saved image/revision raw byte binding",
-        )?;
+        images.saved_content(selected, b).await?;
         author_state.working_copies.insert(
             owner,
             crate::ProjectWorkingCopy {
@@ -796,23 +841,8 @@ async fn state_with_prior<S: AsyncStorage>(
             key == slot.owner.to_string() && owners.contains_key(&slot.owner),
             "history baseline physical owner",
         )?;
-        let image = images.get(slot.image, slot.owner, b).await?;
-        let Representation::Full { body, .. } = &image.record.representation else {
-            return Err(invalid("history baseline not verified Full"));
-        };
-        let revision = domain_catalog
-            .catalog
-            .revisions
-            .get(&slot.revision)
-            .ok_or_else(|| invalid("history baseline exact revision"))?;
-        require(
-            revision.asset_id == slot.owner
-                && revision.blobs.len() == 1
-                && revision.blobs[0].blob == body.digest
-                && revision.blobs[0].len == body.length,
-            "history baseline exact raw shared bytes",
-        )?;
-        history_baseline.insert(slot.owner, body.clone());
+        let saved_content = images.saved_content(&slot, b).await?;
+        history_baseline.insert(slot.owner, saved_content.reference);
     }
     // 完整当前图与领域事实已在上方重新验证。普通相接WAL只复用前一份
     // 已验证账本的不可变map；相同fact不再path-copy，新的root闭包仍精确增减。
@@ -1758,6 +1788,7 @@ pub(crate) async fn open<S: AsyncStorage>(
         domains,
         index: &current.images,
         resolved: BTreeMap::new(),
+        saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
     };
     let mut physical_selections = BTreeMap::new();
@@ -1772,33 +1803,14 @@ pub(crate) async fn open<S: AsyncStorage>(
                 }),
             "published saved owner metadata",
         )?;
-        let image = images.get(slot.image, slot.owner, &mut b).await?;
-        require(
-            image.record.author_revision == slot.author_revision,
-            "published author revision",
-        )?;
-        let Representation::Full { body, .. } = image.record.representation else {
-            return Err(invalid("published image must be Full"));
-        };
-        let revision = physical
-            .catalog
-            .revisions
-            .get(&slot.revision)
-            .ok_or_else(|| invalid("published revision missing"))?;
-        require(
-            revision.asset_id == slot.owner
-                && revision.blobs.len() == 1
-                && revision.blobs[0].role == "content"
-                && revision.blobs[0].blob == body.digest
-                && revision.blobs[0].len == body.length,
-            "published exact body pin",
-        )?;
+        let saved_content = images.saved_content(&slot, &mut b).await?;
+        let domain = runtime::adapter(&image_catalog, slot.owner, domains)?;
         physical.working_copies.insert(
             slot.owner,
             crate::ProjectWorkingCopy {
-                domain: image.record.codec.domain,
+                domain: domain.domain().to_string(),
                 revision: slot.author_revision,
-                bytes: image.body,
+                bytes: saved_content.body,
                 dirty: false,
             },
         );
@@ -2050,28 +2062,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 "Saved revision original binding",
             )?;
             for slot in [&edge.before, &edge.after] {
-                let image = self.get(slot.image, edge.owner, b).await?;
-                require(
-                    image.record.author_revision == slot.author_revision,
-                    "Saved image author revision",
-                )?;
-                let Representation::Full { body, .. } = &image.record.representation else {
-                    return Err(invalid("Saved selection requires a verified Full image"));
-                };
-                let record = self
-                    .state
-                    .catalog
-                    .revisions
-                    .get(&slot.revision)
-                    .ok_or_else(|| invalid("Saved selected revision record missing"))?;
-                require(
-                    record.asset_id == edge.owner
-                        && record.blobs.len() == 1
-                        && record.blobs[0].role == "content"
-                        && record.blobs[0].blob == body.digest
-                        && record.blobs[0].len == body.length,
-                    "Saved selected revision exact body owner/bytes",
-                )?;
+                self.saved_content(slot, b).await?;
             }
             let record = self
                 .state

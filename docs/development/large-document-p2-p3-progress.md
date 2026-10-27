@@ -144,6 +144,60 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R2a 规范内容与精确 Saved 锚点（有限阶段验收通过，2026-10-27）
+
+R1c已独立提交`ba3b4bae`，Native/Web实际GUI与新进程冷开均通过，进入批准的R2保存/
+恢复阶段。R2a先闭合受限Blueprint producer的正式创建与冻结N保存：新版本实际content/
+RawBody使用领域canonical输出，精确Saved地址取自已授权Catalog中该AssetRevision唯一
+content，再独立证明Image的owner/id/author revision/codec与canonical语义，不从当前
+ImageIndex倒推历史版本字节。外部原件与二进制资源不改写，canonical不重分配持久ID。
+
+本片保持正式producer与reader的canonical Full Saved不变量，anchor仍在现已计费Image
+强闭包；不提前开放非Full Saved/任意重表示，也不冒称R2b实际new_objects闭包/计费已完成。
+创建沿原单体与64MiB aggregate输入门，并单独核输出aggregate；Save/初始化沿原parent
+预算，以临时escrow先锁可兑现上界、按实际容量消费，只归还同parent未用余额，不退款
+已花费用或新建Cold。R1c prior/default Save proof、原CID/Entry/expected/N-tail/Unknown不变。
+
+独立Terra/high QA完成六份Blueprint fixed source/golden的真实解码/领域/literal首验；
+Native/Chrome均通过escrow4、A实际入库Catalog→raw CAS→public exact三路与最终capacity2
+边界。Native B用真实Fs Preparing冻结N后接收tail M并核完整Entry/CID顺序；Web B用
+真实Port/IDB及仅测试项目/CID停靠门补平台能力，严格scalar领域不冒称Blueprint浏览器
+并发。两端C的两个不同且覆盖序号递增自然CP、1000混合、manual/auto pin/UndoSave/
+Preserve/RedoSave及完整身份/冷恢复均通过。原成功日志未打印每个CP数值，证明来自实际
+exact执行与源码直接断言，不捏造digest观测收据。最后容量postcondition只限定成功返回，
+两端正向codec路径的增长证明不变，未为打印值重跑长C。
+
+最终候选Native40、Chrome16、原Save并发4/准入2、两端public前3、三检查/两端测试目标
+编译名单通过；DB生产未改，不重复R1c已过db48。格式134families/118headers及独立portable31
+通过，validator函数/原10protected/schema/registry/token mirror不变。Vec成功容量合同
+`capacity<=2*max_body+128`由锁定serde1.0.151/Rust1.99增长规则及边界/拒绝测试闭合；
+这不是任意native Adapter内部或失败路径allocator沙箱，也不把保守费用当实际RSS。
+
+Native实际GUI旧PID603恢复期两条有效节点移动的输入来源不明，日志证明在旧PID被接受
+并消费；旧3条after-timeout快照不是退出前基线，对首次cold的错误比较保NOTPASS。未删
+有效历史凑过；9231静止两次完整快照后Quit0→9970新PID冷开完整5条/root/pin/body一致，
+再Quit0。最终包10236实际Draft取消/唯一确认X240/唯一手动Save，Catalog/raw与独立literal
+一致、B不变；Quit0→10737新PID完整7条/root/pin/body一致、实际Inspector240/69.75391，
+再Quit0。原CUA timeout、frame submission日志及sample主线程event等待均保留，不据此
+判GPU死锁；一次标准激活恢复后正常退出，无强杀、无render/Preview修改。
+
+最终Web独立headed进程10982→11377真实Draft/Escape、确认、手动Save、UndoSave/RedoSave
+与原logical pin/entry、B不变及完整4条/root/AB正文冷开一致，实际Inspector180/130，均
+正常close。先前两次只有Preserve的保存不计手动checkpoint。GUI所用CLI未暴露public
+exact API，GUI仅声明Catalog/raw/literal/实际视图；三路公共API证据由正式A/B/C单列。
+
+旧`reference_saved_raw`的raw-512/同Image不同raw/硬CP256与512 oracle已被ADR-0036替代，
+原718行及SHA和历史证据保留；本轮旧oracle NOTRUN，不伪造新红灯。活动target显式改为
+canonical内容/外部源不变/一次edit/Undo/flush/fresh Provider/immutable pin与完整redo身份
+短回归，actual exact1通过；不ignore/should_panic/伪CP，两自然CP与1000由C覆盖。
+
+三包同源构建及严格签名通过。该末端test-only同步后重新构包，Native签名前及签名区外
+代码同GUI包、尾签名随provenance改变；CLI完全同，Web15/16文件同，唯一HTML差异是
+5条modulepreload换序，完整link多重集及其余字节相同，不冒称全signed/入口字节同。
+实际GUI证据按已核代码/资源等价绑定。源码、原始结果、包比对与审查在任务目录
+`p3-r2-saved/`；最终文档/静态/精确范围核对后独立提交。Preview继续暂停；普通import、
+normal-project、nonFull Saved、UI行级与旧格式兼容不扩入本片，R2b闭包计费仍待后续。
+
 ## P3-R1c History 接受前续接（有限阶段验收通过，2026-10-27）
 
 从`763e129e`继续，保留已合入的其它UI/EUI工作，单独收口B留下的普通作者History热路径。

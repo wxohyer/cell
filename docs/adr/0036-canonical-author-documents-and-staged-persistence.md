@@ -18,8 +18,12 @@
 
 ## 实施与验收
 
-现有未提交候选仍可能保存非canonical输入；本ADR批准的是新合同，不宣称代码已经切换。
-旧raw-512红灯保留，按新合同建立canonical入库、外部原件不变、Saved锚不漂移与两个真实恢复checkpoint的独立oracle；不能盲改期待凑通过。
+R1c完成History准入与普通冷恢复的阶段收口；R2a已在当前canonical Full Saved能力范围
+实现实际规范入库和精确不可变content锚点，并以独立literal、外部原件不变、Saved锚
+不漂移与两个真实恢复checkpoint/完整冷开验证。实际new_objects闭包计费、其它表示与
+正常项目仍由后续阶段承担，不把这项有限实现当作完整P3完成。
+旧raw-512复现源码与历史红灯保留；其非canonical Saved与同Image不同raw正向前提已被
+本决策替代，活动测试明确更名并采用新canonical invariant，不以ignore或修改预算凑过。
 
 Main是后续唯一集成/验收线，private候选只读保留。每阶段冻结同一源码、检查实际测试名单与二进制，Native/Web/GUI证据按范围记录；测试、实际运行、文档完成后独立提交。常规可逆实现不再次索要批准；用户原项目的真实删除仍受具体保留计划约束。
 

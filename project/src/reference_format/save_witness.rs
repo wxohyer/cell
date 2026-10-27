@@ -151,6 +151,11 @@ pub(crate) async fn verify<S: AsyncStorage>(
         )
         .await?;
         let a: SavedOwner = codec::read(storage, &p.value, project, Role::SavedOwner, b).await?;
+        let record = catalog
+            .revisions
+            .get(&a.revision)
+            .ok_or_else(|| invalid("frozen Saved revision anchor missing"))?;
+        saved_content_reference(project, &a, record, b)?;
         require(
             p.key == a.owner.to_string()
                 && owners.contains_key(&a.owner)

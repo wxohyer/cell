@@ -1,0 +1,96 @@
+{
+  "schema_id": "cell.blueprint_program",
+  "schema_version": 1,
+  "attachment": {
+    "slot_id": "bpslot:de25ad1d-1e25-549d-8f60-0aa267507c2e",
+    "source": {
+      "kind": "inline",
+      "definition": {
+        "id": "bpdefinition:d5fd5948-4d4c-53d8-a1df-fedc4db2799a",
+        "graphs": [
+          {
+            "id": "bpgraph:11896ae4-de89-5a6f-813d-a945df834440",
+            "name": "main",
+            "data": {
+              "nodes": [
+                {
+                  "id": "bpnode:9a216dbb-f370-5096-aa22-315e2ea3aacc",
+                  "template": "float",
+                  "title": "相邻 f64",
+                  "enabled": true,
+                  "property": {
+                    "kind": "float",
+                    "value": 1.0000000000000002
+                  },
+                  "format_text_arguments": 1,
+                  "pins": [
+                    "bppin:bf117551-9415-5ef1-8752-e11b8fe4d8d3"
+                  ]
+                },
+                {
+                  "id": "bpnode:15ed8810-c0a5-513b-8c1d-acee70954b15",
+                  "template": "text",
+                  "title": "保留原文本",
+                  "enabled": true,
+                  "property": {
+                    "kind": "text",
+                    "value": "保留  é / é\nA\tB \"引号\" \\ 😀"
+                  },
+                  "format_text_arguments": 1,
+                  "pins": [
+                    "bppin:a85e2acb-9d9e-5a15-b561-a11734cc4bd3"
+                  ]
+                },
+                {
+                  "id": "bpnode:c6506a03-459a-5544-bd13-865f2f275ee0",
+                  "template": "float",
+                  "title": "负零",
+                  "enabled": false,
+                  "property": {
+                    "kind": "float",
+                    "value": -0.0
+                  },
+                  "format_text_arguments": 1,
+                  "pins": [
+                    "bppin:54144bcf-cead-56fa-b555-1924f42de239"
+                  ]
+                }
+              ],
+              "connections": [],
+              "presentation": {
+                "nodes": {
+                  "bpnode:9a216dbb-f370-5096-aa22-315e2ea3aacc": {
+                    "position": [
+                      16.0,
+                      -0.0
+                    ],
+                    "size": [
+                      200.0,
+                      118.0
+                    ]
+                  }
+                },
+                "comments": {},
+                "groups": {},
+                "group_pins": {},
+                "routes": {}
+              }
+            }
+          }
+        ],
+        "main_event_graph": "bpgraph:11896ae4-de89-5a6f-813d-a945df834440",
+        "variables": [],
+        "events": [],
+        "interfaces": [],
+        "handlers": [],
+        "bindings": []
+      }
+    },
+    "slot": {
+      "initial_values": {},
+      "resources": {},
+      "targets": {}
+    }
+  },
+  "main_graph": "bpgraph:11896ae4-de89-5a6f-813d-a945df834440"
+}

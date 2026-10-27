@@ -173,32 +173,111 @@ impl Runtime {
                 copy.domain == codec.domain && !copy.dirty,
                 "initial author/saved binding",
             )?;
-            let bytes = copy.bytes.materialize(d.max_body_bytes as usize)?;
-            domain.validate_document(bytes)?;
-            let canonical = domain.canonical_image_bytes(owner, bytes)?;
+            let input_bound = copy.bytes.size_upper_bound() as u64;
             require(
-                canonical.len() as u64 <= d.max_body_bytes,
-                "canonical body budget",
+                input_bound <= d.max_body_bytes,
+                "initial author before allocation",
             )?;
-            b.work(canonical.len() as u64)?;
-            let semantic_digest = BlobId::for_bytes(&canonical);
-            let body = objects.raw(project, Arc::from(bytes), &mut b)?;
-            let reducer = domain
-                .open_working_state(owner, bytes)?
-                .ok_or_else(|| invalid("initial typed reducer unavailable"))?;
+            let output = d.max_body_bytes;
+            let upper = BudgetAllowance {
+                visits: 0,
+                logical_io: 0,
+                work: input_bound
+                    .checked_mul(3)
+                    .and_then(|n| n.checked_add(output.checked_mul(4)?))
+                    .and_then(|n| n.checked_add(512))
+                    .ok_or_else(|| budget("initial canonical work upper"))?,
+                stage: input_bound
+                    .checked_add(
+                        output
+                            .checked_mul(5)
+                            .ok_or_else(|| budget("initial canonical stage upper"))?,
+                    )
+                    .and_then(|n| n.checked_add(512))
+                    .ok_or_else(|| budget("initial canonical stage upper"))?,
+                resident: input_bound
+                    .checked_add(
+                        output
+                            .checked_mul(3)
+                            .ok_or_else(|| budget("initial canonical resident upper"))?,
+                    )
+                    .and_then(|n| n.checked_add(512))
+                    .ok_or_else(|| budget("initial canonical resident upper"))?,
+            };
+            let (body, reducer, canonical) = b.with_escrow(upper, |scope| {
+                scope.stage(input_bound)?;
+                scope.work(
+                    input_bound
+                        .checked_mul(3)
+                        .and_then(|n| n.checked_add(output.checked_mul(2)?))
+                        .ok_or_else(|| budget("initial canonical passes"))?,
+                )?;
+                let original = copy.bytes.materialize(output as usize)?;
+                scope.resident(original.len() as u64)?;
+                let canonical = match canonical_author_content(domain.as_ref(), owner, original) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        scope.stage(
+                            output
+                                .checked_mul(2)
+                                .ok_or_else(|| budget("failed canonical staging"))?,
+                        )?;
+                        scope.resident(output)?;
+                        return Err(error);
+                    }
+                };
+                scope.stage(
+                    (canonical.capacity() as u64)
+                        .checked_mul(2)
+                        .ok_or_else(|| budget("canonical vector staging"))?,
+                )?;
+                scope.resident(canonical.capacity() as u64)?;
+                let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
+                    + 8 * std::mem::size_of::<usize>()) as u64;
+                scope.stage(metadata)?;
+                scope.resident(
+                    (canonical.len() as u64)
+                        .checked_add(metadata)
+                        .ok_or_else(|| budget("canonical RawBody resident"))?,
+                )?;
+                scope.work(canonical.len() as u64)?;
+                let reducer = domain
+                    .open_working_state(owner, &canonical)?
+                    .ok_or_else(|| invalid("initial typed reducer unavailable"))?;
+                require(
+                    reducer.schema() == codec.working_schema,
+                    "initial working schema",
+                )?;
+                require(
+                    reducer.referenced_assets().is_empty(),
+                    "initial scalar profile has external references",
+                )?;
+                let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
+                Ok((raw, reducer, canonical))
+            })?;
+            let semantic_digest = body.digest;
+            // 规范化只改这次新项目候选的实际内容，不分配第二个revision/ID。
+            let saved_revision = candidate.catalog.assets[&owner]
+                .current_revision
+                .ok_or_else(|| invalid("initial saved revision"))?;
+            let record = candidate
+                .catalog
+                .revisions
+                .get_mut(&saved_revision)
+                .ok_or_else(|| invalid("initial saved revision record"))?;
             require(
-                reducer.schema() == codec.working_schema,
-                "initial working schema",
+                record.asset_id == owner
+                    && record.blobs.len() == 1
+                    && record.blobs[0].role == "content",
+                "initial content record identity/role",
             )?;
-            require(
-                reducer.referenced_assets().is_empty(),
-                "initial scalar profile has external references",
-            )?;
+            record.blobs[0].blob = body.digest;
+            record.blobs[0].len = body.length;
             candidate
                 .working_copies
                 .get_mut(&owner)
                 .ok_or_else(|| invalid("owner disappeared"))?
-                .bytes = crate::ProjectDocumentBytes::with_baseline(reducer, bytes.to_vec());
+                .bytes = crate::ProjectDocumentBytes::with_baseline(reducer, canonical);
             let image_id = cell_id::NamespacedIdGenerator::new(project.into_raw())
                 .derive::<ImageId>(format!("reference-baseline-image/1/{owner}"));
             let image = Image {
@@ -235,11 +314,30 @@ impl Runtime {
                     .ok_or_else(|| invalid("initial saved revision"))?,
                 updated_at: record.updated_at,
             };
+            let content = saved_content_reference(
+                project,
+                &selection,
+                candidate
+                    .catalog
+                    .revisions
+                    .get(&selection.revision)
+                    .ok_or_else(|| invalid("initial canonical content record absent"))?,
+                &mut b,
+            )?;
+            verify_saved_image(
+                project,
+                &selection,
+                &content,
+                &image,
+                domain.as_ref(),
+                &mut b,
+            )?;
             let selection_ref = objects.put(project, Role::SavedOwner, &selection, &mut b)?;
             saved = saved.put(owner.to_string(), selection_ref, &mut b)?;
             selections.insert(owner, selection);
         }
-        let catalog = objects.put(project, Role::Catalog, &state.catalog, &mut b)?;
+        candidate.validate().map_err(io)?;
+        let catalog = objects.put(project, Role::Catalog, &candidate.catalog, &mut b)?;
         let settings_ref = objects.put(project, Role::Settings, settings, &mut b)?;
         let published = PublishedCommit {
             parent: None,
@@ -925,42 +1023,25 @@ impl Runtime {
         &self,
         storage: &S,
         owner: db::AssetId,
-        revision: db::AssetRevisionId,
-        blob: db::BlobId,
-        length: u64,
+        record: &db::AssetRevision,
         domain: &dyn crate::ProjectDomainAdapter,
     ) -> Result<()> {
+        require(record.asset_id == owner, "Saved read exact revision owner")?;
         let selected = self
             .selections
             .get(&owner)
             .ok_or_else(|| invalid("saved owner selection missing"))?;
-        // Historical exact-version reads are independently owner/hash/domain
-        // validated; they never substitute the current selected revision.
-        if revision != selected.revision {
+        // 历史精确版本仍由原reader按record作owner/hash/domain校验，不偷换成当前pin。
+        if record.id != selected.revision {
             return Ok(());
         }
         let mut b = Budget::cold();
+        let content = saved_content_reference(self.project, selected, record, &mut b)?;
         let r = self
             .images
             .get(&selected.image.to_string(), &mut b)?
             .ok_or_else(|| invalid("selected image missing"))?;
         let image: Image = codec::read(storage, r, self.project, Role::Image, &mut b).await?;
-        require(
-            image.owner == owner
-                && image.id == selected.image
-                && image.author_revision == selected.author_revision,
-            "selected saved image owner/revision",
-        )?;
-        descriptor_matches(&descriptor(domain)?, &image.codec)?;
-        let Representation::Full { body, .. } = image.representation else {
-            return Err(invalid(
-                "selected saved image is not a validated Full representation",
-            ));
-        };
-        body.check(self.project, Role::RawBody)?;
-        require(
-            body.digest == blob && body.length == length,
-            "saved selection/revision exact body binding",
-        )
+        verify_saved_image(self.project, selected, &content, &image, domain, &mut b)
     }
 }

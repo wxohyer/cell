@@ -937,31 +937,97 @@ impl ReferenceSaveFlight {
                 bound <= descriptor.max_body_bytes,
                 "selected body before allocation",
             )?;
-            b.stage(
-                bound
+            // 先从原父预算锁定本次同步工作的完整峰值；结束只返还未使用部分。
+            // 原排版可比规范输出短，不能分配输出后才尝试取得驻留额度，也不能
+            // 对两个微小 owner 永久扣掉两份领域最大正文。
+            let output_bound = descriptor.max_body_bytes;
+            let upper = refs::BudgetAllowance {
+                visits: 0,
+                logical_io: 0,
+                work: bound
                     .checked_mul(3)
-                    .ok_or_else(|| refs::budget("selected body staging"))?,
-            )?;
-            // Reserve each domain pass before materialization/validation can
-            // encode or traverse. The adapter's proven upper bound is escrow;
-            // no second fresh allowance is borrowed after those passes run.
-            b.work(
-                bound
-                    .checked_mul(4)
-                    .ok_or_else(|| refs::budget("selected domain passes"))?,
-            )?;
-            let bytes = selection
-                .body
-                .materialize(descriptor.max_body_bytes as usize)?;
-            selection.domain.validate_document(bytes)?;
-            let canonical = selection
-                .domain
-                .canonical_image_bytes(selection.owner, bytes)?;
-            refs::require(
-                canonical.len() as u64 <= descriptor.max_body_bytes,
-                "selected canonical byte budget",
-            )?;
-            let raw = objects.raw(project, Arc::from(bytes), b)?;
+                    .and_then(|input| input.checked_add(output_bound.checked_mul(4)?))
+                    .and_then(|work| work.checked_add(512))
+                    .ok_or_else(|| refs::budget("selected canonical work upper"))?,
+                stage: bound
+                    .checked_add(
+                        output_bound
+                            .checked_mul(5)
+                            .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
+                    )
+                    .and_then(|stage| stage.checked_add(512))
+                    .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
+                resident: bound
+                    .checked_add(
+                        output_bound
+                            .checked_mul(3)
+                            .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
+                    )
+                    .and_then(|resident| resident.checked_add(512))
+                    .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
+            };
+            let (raw, saved_body) = b.with_escrow(upper, |scope| {
+                scope.stage(bound)?;
+                // materialize、原输入校验和canonical解码先收费；输出编码/校验
+                // 按已锁的领域上界保守收费，失败也不退款已执行的codec工作。
+                scope.work(
+                    bound
+                        .checked_mul(3)
+                        .and_then(|input| input.checked_add(output_bound.checked_mul(2)?))
+                        .ok_or_else(|| refs::budget("selected canonical domain passes"))?,
+                )?;
+                let bytes = selection.body.materialize(output_bound as usize)?;
+                scope.resident(bytes.len() as u64)?;
+                let canonical =
+                    match refs::canonical_author_content(
+                        selection.domain.as_ref(),
+                        selection.owner,
+                        bytes,
+                    ) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            // 输出容量未知，但helper可能已经分配/校验；保留相应
+                            // 上界费用，不能把失败当作未发生任何输出工作。
+                            scope.stage(output_bound.checked_mul(2).ok_or_else(|| {
+                                refs::budget("failed selected canonical staging")
+                            })?)?;
+                            scope.resident(output_bound)?;
+                            return Err(error);
+                        }
+                    };
+                scope.stage(
+                    (canonical.capacity() as u64)
+                        .checked_mul(2)
+                        .ok_or_else(|| refs::budget("selected canonical vector staging"))?,
+                )?;
+                scope.resident(canonical.capacity() as u64)?;
+                let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
+                    + std::mem::size_of::<Vec<u8>>()
+                    + 12 * std::mem::size_of::<usize>()) as u64;
+                scope.work(metadata)?;
+                scope.stage(metadata)?;
+                // 在分配RawBody的Arc及Saved基线之前消费实际峰值。Vec在
+                // 不同字节分支直接move，不能再收一次同payload驻留。
+                scope.resident(
+                    (canonical.len() as u64)
+                        .checked_add(metadata)
+                        .ok_or_else(|| refs::budget("selected canonical RawBody resident"))?,
+                )?;
+                // 比较与raw哈希的费用也只来自本scope。
+                scope.work(canonical.len() as u64)?;
+                let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
+                let saved_body = if canonical.as_slice() == bytes {
+                    selection.body.clone()
+                } else {
+                    match selection.body.working_state() {
+                        Some(state) => {
+                            crate::ProjectDocumentBytes::with_baseline(state.clone(), canonical)
+                        }
+                        None => canonical.into(),
+                    }
+                };
+                Ok((raw, saved_body))
+            })?;
             baseline_updates.insert(selection.owner, raw.clone());
             let old_image = capture
                 .live
@@ -981,7 +1047,7 @@ impl ReferenceSaveFlight {
             refs::descriptor_matches(&refs::descriptor(selection.domain.as_ref())?, &image.codec)?;
             image.representation = refs::Representation::Full {
                 body: raw.clone(),
-                semantic_digest: db::BlobId::for_bytes(&canonical),
+                semantic_digest: raw.digest,
             };
             let image_ref = objects.put(project, refs::Role::Image, &image, b)?;
             objects.ledger_image(&image_ref, &image);
@@ -1034,7 +1100,7 @@ impl ReferenceSaveFlight {
                 crate::ProjectWorkingCopy {
                     domain: selection.domain.domain().to_string(),
                     revision: selection.author.revision,
-                    bytes: selection.body.clone(),
+                    bytes: saved_body,
                     dirty: false,
                 },
             );
@@ -1690,6 +1756,21 @@ impl FrozenReferenceSave {
             plan
         } else {
             // No lane/data mutex is held across reads or materialization.
+            #[cfg(all(test, target_arch = "wasm32"))]
+            {
+                let preparing = self
+                    .flight
+                    .data
+                    .lock()
+                    .map(|data| data.phase == ReferenceSavePhase::Preparing)
+                    .unwrap_or(false);
+                crate::web_session::reference_save_projection_port_tests::preparing_port_tests::preparing_turn_gate(
+                    self.flight.capture.binding.project,
+                    self.flight.capture.binding.request.command_id,
+                    self.flight.capture.binding.expected,
+                    preparing,
+                ).await;
+            }
             // The unique publisher owns the worker, while accepted commands
             // keep advancing data.live/tail under the original source proof.
             let prepared = self

@@ -138,6 +138,13 @@ History精确投影/ledger/合法trim经owned任务在接受前完成，保原�
 History收口后继续R2 canonical/精确Saved锚点与保存恢复，再完成后续故障门，
 各阶段测试、运行、文档和独立提交；Preview与UI行级按用户指定顺序保持。
 
+R2a接续该基线，先在当前canonical Full Saved接受集内完成创建/冻结N实际内容规范入库、
+AssetRevision唯一content精确锚点及reader/loader/witness/proof同片闭合。Native/Web专项
+A/B/C、两自然CP/1000、受影响原Save/Port/短public和实际GUI/新进程冷开已验，旧raw512
+oracle按ADR-0036保原并显式替换为新canonical短回归。R2b再补actual new_objects/实际闭包
+计费与剩余共享验证边界，不把R2a或成功Vec容量合同扩称任意native allocator沙箱、
+nonFull Saved或整个R2完成。分轴收据与异常/未验部分见当前进展记录。
+
 ## 5. P2：用户可见的属性与结构增量
 
 按用户指定，在 P3 热路径、保存和恢复收口且正式 UI producer 可用后交付 P2-I；它不依赖 P4 分块。

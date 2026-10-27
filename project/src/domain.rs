@@ -225,8 +225,22 @@ pub trait ProjectDomainAdapter: Send + Sync {
         None
     }
 
-    /// Validate and canonically encode the actual domain image for semantic
-    /// endpoint comparison. Raw storage identity still hashes the original bytes.
+    /// 校验并规范编码本领域作者正文；同一语义输入的规范输出必须稳定且幂等。
+    ///
+    /// Project 在创建、目标导入候选及保存生成新版本和内容摘要前，使用实际规范输出
+    /// 作为不可变 content 字节；本方法也用于验证历史图像的语义端点。规范编码不得
+    /// 重分配持久身份、重排具有语义的数组/声明、改写文本或抹去领域要求保留的浮点
+    /// 位及显式/缺省区别；不能用通用 JSON 清洗代替领域 codec。
+    ///
+    /// 调用方先校验外部来源的原 hash、身份、权限、预算和目标映射，再规范化目标
+    /// 作者候选。原外部文件及图片、音频、字体、模型原件等二进制资源保持原字节；
+    /// 本方法不执行存储写入、身份分配或发布，也不自行创建操作预算。
+    ///
+    /// 启用持久作者profile的Adapter成功返回时，Vec长度不得超过descriptor的
+    /// max_body_bytes，capacity不得超过2 * max_body_bytes + 128（checked计算）。
+    /// 当前锁定serde JSON Vec producer满足此增长界；Project在返回后精确检查，
+    /// 违约候选不能进入RawBody、Saved baseline或发布。该合同约束支持的返回值，
+    /// 不声称为任意native Adapter内部临时分配或错误路径提供allocator沙箱。
     fn canonical_image_bytes(
         &self,
         _asset: AssetId,

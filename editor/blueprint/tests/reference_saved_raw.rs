@@ -1,255 +1,324 @@
-//! Real noncanonical Saved raw pin versus semantic ImageId reanchoring.
-//! Native Fs only. No CAS tamper, private writer, changed budget or fake equality.
-//! Source-only until QA executes the two ordinary-checkpoint path.
+//! Canonical Saved revision remains immutable across a real edit, Undo and reopen.
+//! Native Fs, one ordinary public recovery flush; no forced coverage checkpoint.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
 use cell_semantics::*;
 use cell_storage::OperationContext;
-use serde::Deserialize;
-use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
-const ROOT: &str = "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-new-format/saved-raw-test-source-r1/runtime";
-const PROFILE: &str = "qa.saved-raw-blueprint-pair.v1";
-const CAP: u64 = 32 * 1024 * 1024;
+const A_CANONICAL: &[u8] = include_bytes!("fixtures/reference-canonical-saved/A.canonical.bp");
+const A_PRETTY: &[u8] = include_bytes!("fixtures/reference-canonical-saved/A.source-pretty.bp");
+const B_CANONICAL: &[u8] = include_bytes!("fixtures/reference-canonical-saved/B.canonical.bp");
+const B_REVERSED: &[u8] = include_bytes!("fixtures/reference-canonical-saved/B.source-reversed.bp");
 
-#[derive(Clone)]
-struct Seed {
-    raw: Vec<u8>,
-    canonical: Vec<u8>,
-}
-struct WhitespaceTemplate {
-    inner: BlueprintCreationTemplate,
-    // Test oracle of the exact factory return, never used to modify a Session.
-    emitted: Mutex<BTreeMap<db::AssetId, Seed>>,
-}
-impl WhitespaceTemplate {
-    fn new() -> Self {
-        Self {
-            inner: BlueprintCreationTemplate::new(
-                PROFILE,
-                vec![
-                    ProjectTemplateAsset {
-                        kind: db::AssetKind::Blueprint,
-                        path: db::AssetPath::new("Graphs/A.bp").unwrap(),
-                        display_name: "Raw A".into(),
-                    },
-                    ProjectTemplateAsset {
-                        kind: db::AssetKind::Blueprint,
-                        path: db::AssetPath::new("Graphs/B.bp").unwrap(),
-                        display_name: "Canonical B".into(),
-                    },
-                ],
-            )
-            .unwrap(),
-            emitted: Mutex::new(BTreeMap::new()),
-        }
-    }
-}
-impl ProjectCreationTemplate for WhitespaceTemplate {
+const PROFILE: &str = "qa.reference-canonical-saved.v1";
+const LIMIT: usize = 32 * 1024 * 1024;
+const ROOT: &str = "/Volumes/App/codex/cell-large-document-p2-p3-20261025";
+
+struct SeedTemplate;
+impl ProjectCreationTemplate for SeedTemplate {
     fn profile_id(&self) -> &'static str {
         PROFILE
     }
     fn asset_specs(&self) -> Vec<ProjectTemplateAsset> {
-        self.inner.asset_specs()
+        ["Graphs/A.bp", "Graphs/B.bp"]
+            .into_iter()
+            .map(|path| ProjectTemplateAsset {
+                kind: db::AssetKind::Blueprint,
+                path: db::AssetPath::new(path).unwrap(),
+                display_name: path.into(),
+            })
+            .collect()
     }
     fn domain_adapters(&self) -> Vec<Arc<dyn ProjectDomainAdapter>> {
-        self.inner.domain_adapters()
+        vec![Arc::new(BlueprintProjectAdapter::new())]
     }
     fn create_document(
         &self,
         index: usize,
-        asset: db::AssetId,
+        _: db::AssetId,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        let canonical = self.inner.create_document(index, asset)?;
-        let raw = if index == 0 {
-            let mut raw = b" \n\t".to_vec();
-            raw.extend_from_slice(&canonical);
-            raw.extend_from_slice(b"\r\n ");
-            assert_ne!(raw, canonical);
-            raw
-        } else {
-            canonical.clone()
-        };
-        let adapter = BlueprintProjectAdapter::new();
-        adapter.validate_document(&raw)?;
-        assert_eq!(
-            decode_program(&raw)?,
-            decode_program(&canonical)?,
-            "complete real domain model"
-        );
-        assert_eq!(adapter.canonical_image_bytes(asset, &raw)?, canonical);
-        assert!(
-            self.emitted
-                .lock()
-                .unwrap()
-                .insert(
-                    asset,
-                    Seed {
-                        raw: raw.clone(),
-                        canonical,
-                    }
-                )
-                .is_none(),
-            "Core must generate each owner's initial body once"
-        );
-        Ok(raw)
+        Ok(match index {
+            0 => A_PRETTY,
+            1 => B_REVERSED,
+            _ => panic!("unexpected seed index"),
+        }
+        .to_vec())
     }
 }
-fn provider(directory: &Path, template: Arc<WhitespaceTemplate>) -> ProjectStoreProviderHandle {
-    let provider: ProjectStoreProviderHandle = Arc::new(
-        DesktopProjectStoreProvider::with_user_state_root(directory.join("user-state")),
-    );
-    provider
-        .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
-        .unwrap();
-    provider.register_creation_template(template).unwrap();
-    provider
+struct Backend {
+    directory: std::path::PathBuf,
 }
-async fn reopen(
-    directory: &Path,
-    template: Arc<WhitespaceTemplate>,
-    locator: ProjectLocator,
-    stage: &str,
-) -> (ProjectStoreProviderHandle, ProjectSessionHandle) {
-    let provider = provider(directory, template);
-    let session = provider
-        .open_project(locator, ProjectAccessMode::Writable)
-        .await
-        .unwrap_or_else(|error| panic!("{stage}: real fresh Provider open failed: {error}"));
-    (provider, session)
+impl Backend {
+    fn new() -> Self {
+        let parent = std::path::Path::new(ROOT).join("p3-r2-saved/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let id: ProjectCommandId = SystemIdGenerator.generate();
+        let directory = parent.join(format!("r2-canonical-undo-reopen-{id}"));
+        std::fs::create_dir(&directory).unwrap();
+        Self { directory }
+    }
+    fn provider(&self) -> ProjectStoreProviderHandle {
+        let provider: ProjectStoreProviderHandle = Arc::new(
+            DesktopProjectStoreProvider::with_user_state_root(self.directory.join("user-state")),
+        );
+        provider
+            .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
+            .unwrap();
+        provider
+            .register_creation_template(Arc::new(SeedTemplate))
+            .unwrap();
+        provider
+    }
+    fn locator(&self) -> ProjectLocator {
+        ProjectLocator::DesktopPath(self.directory.join("created.cell"))
+    }
+}
+async fn create(backend: &Backend, provider: &ProjectStoreProviderHandle) -> ProjectSessionHandle {
+    let request = ProjectLifecycleRequest::create_with_profile(
+        ProjectCreateRequest {
+            name: "Canonical undo reopen".into(),
+            locator: Some(backend.locator()),
+        },
+        PROFILE.into(),
+    );
+    let cid = request.command_id;
+    let result = ProjectLifecycleCommands::trusted_local(provider.as_ref())
+        .execute(request)
+        .await;
+    assert_eq!(result.command_id, cid);
+    match result.outcome {
+        ProjectLifecycleOutcome::Created(session) => session,
+        _ => panic!("formal create did not return Created"),
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct OwnerView {
-    raw_author: Vec<u8>,
-    canonical_author: Vec<u8>,
-    domain: String,
-    author_revision: u64,
-    dirty: bool,
-    selected: db::AssetRevisionId,
-    metadata: db::AssetRecord,
-    saved: Vec<u8>,
-    references: Vec<ProjectDomainAssetReference>,
-}
-async fn owner_view(session: &ProjectSessionHandle, asset: db::AssetId, stage: &str) -> OwnerView {
-    let document = session
+async fn author(session: &ProjectSessionHandle, asset: db::AssetId) -> ProjectAuthorDocument {
+    session
         .read_author_document(
             ProjectAuthorDocumentRequest {
                 project: session.manifest().project_id,
                 asset,
                 expected_project_revision: session.current_project_revision().unwrap(),
-                max_bytes: CAP,
+                max_bytes: LIMIT as u64,
             },
             OperationContext::default(),
         )
         .await
-        .unwrap_or_else(|e| panic!("{stage}: actual author read failed for {asset}: {e}"));
-    let raw_author = document
-        .document
-        .bytes
-        .materialize(CAP as usize)
         .unwrap()
-        .to_vec();
-    let canonical_author = BlueprintProjectAdapter::new()
-        .canonical_image_bytes(asset, &raw_author)
-        .unwrap();
-    let selected = document.saved_revision.expect("formal initial Saved pin");
-    let saved = session
+}
+fn bytes(document: &ProjectAuthorDocument) -> Vec<u8> {
+    document.document.bytes.materialize(LIMIT).unwrap().to_vec()
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LongRef {
+    role: String,
+    version: u32,
+    project: db::ProjectId,
+    digest: db::BlobId,
+    length: u64,
+}
+struct LongAudit {
+    project: db::ProjectId,
+    storage: cell_storage::DesktopFsStorage,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LongEntry {
+    logical_id: db::ChangeSetId,
+    creator: ProjectCommandId,
+    digest: db::BlobId,
+    owner: db::AssetId,
+}
+impl LongAudit {
+    async fn open(backend: &Backend, project: db::ProjectId) -> Self {
+        let storage = cell_storage::DesktopFsStorage::builder()
+            .mount(
+                cell_storage::StorageScheme::Project,
+                backend.directory.join("created.cell"),
+            )
+            .build()
+            .unwrap();
+        let audit = Self { project, storage };
+        let bootstrap: db::ProjectBootstrap =
+            serde_json::from_slice(&audit.file("project.json").await).unwrap();
+        assert_eq!(bootstrap.project, project);
+        assert_eq!(bootstrap.format, db::PROJECT_FORMAT);
+        assert_eq!(bootstrap.version, db::PROJECT_FORMAT_VERSION);
+        audit
+    }
+    async fn file(&self, path: &str) -> Vec<u8> {
+        use cell_storage::AsyncStorage;
+        self.storage
+            .read_async(
+                &cell_storage::VirtualPath::new(cell_storage::StorageScheme::Project, path)
+                    .unwrap(),
+                &OperationContext::default().with_budget(64 << 20),
+            )
+            .await
+            .unwrap()
+    }
+    async fn head(&self) -> serde_json::Value {
+        let value: serde_json::Value =
+            serde_json::from_slice(&self.file(".cell/HEAD.json").await).unwrap();
+        assert_eq!(value["project"], serde_json::json!(self.project));
+        assert_eq!(value["format"], "cell-project-refs");
+        assert_eq!(value["version"], 1);
+        value
+    }
+    fn reference(&self, value: &serde_json::Value, role: &str) -> LongRef {
+        let r: LongRef = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(r.project, self.project);
+        assert_eq!(r.version, 1);
+        assert_eq!(r.role, role);
+        assert!(r.length > 0 && r.length <= 64 << 20);
+        r
+    }
+    async fn object(&self, r: &LongRef) -> serde_json::Value {
+        let hex = r.digest.hex();
+        let encoded = self
+            .file(&format!(".cell/objects/{}/{}", &hex[..2], hex))
+            .await;
+        let bytes = db::publication_object_codec::decode(encoded, r.digest, 64 << 20).unwrap();
+        assert_eq!(bytes.len() as u64, r.length);
+        assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["project"], serde_json::json!(self.project));
+        assert_eq!(value["role"], r.role);
+        assert_eq!(value["version"], r.version);
+        value["payload"].clone()
+    }
+    async fn history(&self) -> (Vec<LongEntry>, Vec<LongEntry>) {
+        let head = self.head().await;
+        let state_ref = if head["root_view"]["wal_tip"].is_null() {
+            let cp = self
+                .object(&self.reference(&head["root_view"]["checkpoint"], "checkpoint"))
+                .await;
+            self.reference(&cp["state"], "state_root")
+        } else {
+            let frame = self
+                .object(&self.reference(&head["root_view"]["wal_tip"], "wal_frame"))
+                .await;
+            self.reference(&frame["state"], "state_root")
+        };
+        let state = self.object(&state_ref).await;
+        let history = self
+            .object(&self.reference(&state["history"], "history_root"))
+            .await;
+        assert_eq!(history["undo_count"], 0);
+        assert_eq!(history["redo_count"], 1);
+        assert!(history["undo"].is_null());
+        let node = self
+            .object(&self.reference(&history["redo"], "history_node"))
+            .await;
+        assert_eq!(node["kind"], "leaf");
+        let reference = self.reference(&node["entry"], "history_entry");
+        let entry = self.object(&reference).await;
+        assert_eq!(entry["origin"]["kind"], "single");
+        let request = self
+            .object(&self.reference(&entry["origin"]["request"], "request"))
+            .await;
+        assert_eq!(request["kind"], "author");
+        let effect = self
+            .object(&self.reference(&entry["effect"], "effect"))
+            .await;
+        assert_eq!(effect["kind"], "domain");
+        let row = LongEntry {
+            logical_id: serde_json::from_value(entry["logical_id"].clone()).unwrap(),
+            creator: serde_json::from_value(request["value"]["command"]["command_id"].clone())
+                .unwrap(),
+            owner: serde_json::from_value(effect["owner"].clone()).unwrap(),
+            digest: reference.digest,
+        };
+        (vec![], vec![row])
+    }
+}
+
+async fn capture_anchor(
+    session: &ProjectSessionHandle,
+    audit: &LongAudit,
+    asset: db::AssetId,
+    revision: db::AssetRevisionId,
+    golden: &[u8],
+) -> db::AssetRevision {
+    let head = audit.head().await;
+    let publication = audit
+        .object(&audit.reference(&head["root_view"]["published_commit"], "published_commit"))
+        .await;
+    let value = audit
+        .object(&audit.reference(&publication["catalog"], "catalog"))
+        .await;
+    let disk: db::ResourceCatalog = serde_json::from_value(value).unwrap();
+    let record = disk
+        .revisions
+        .get(&revision)
+        .expect("physical exact revision")
+        .clone();
+    assert_eq!(
+        session.current_catalog().unwrap().revisions.get(&revision),
+        Some(&record)
+    );
+    assert_eq!(record.asset_id, asset);
+    assert_eq!(record.blobs.len(), 1);
+    let content = &record.blobs[0];
+    assert_eq!(content.role, "content");
+    assert_eq!(content.blob, db::BlobId::for_bytes(golden));
+    assert_eq!(content.len, golden.len() as u64);
+    let hash = content.blob.hex();
+    let raw = audit
+        .file(&format!(".cell/objects/{}/{}", &hash[..2], hash))
+        .await;
+    assert_eq!(
+        raw, golden,
+        "actual raw CAS content must match independent literal"
+    );
+    let public = session
         .read_saved_author_document(
             ProjectSavedAuthorDocumentRequest {
                 project: session.manifest().project_id,
                 asset,
-                revision: selected,
+                revision,
                 expected_project_revision: session.current_project_revision().unwrap(),
-                max_bytes: CAP,
+                max_bytes: LIMIT as u64,
             },
             OperationContext::default(),
         )
         .await
-        .unwrap_or_else(|e| {
-            panic!("{stage}: exact Saved raw read failed for {asset}/{selected}: {e}")
-        });
-    OwnerView {
-        raw_author,
-        canonical_author,
-        domain: document.document.domain,
-        author_revision: document.document.revision,
-        dirty: document.document.dirty,
-        selected,
-        metadata: session.current_catalog().unwrap().assets[&asset].clone(),
-        saved: saved.bytes,
-        references: document.references,
-    }
+        .unwrap();
+    assert_eq!(public.asset, asset);
+    assert_eq!(public.revision, revision);
+    assert_eq!(public.hash, content.blob);
+    assert_eq!(public.bytes, raw);
+    assert!(public.references.is_empty());
+    record
 }
-#[derive(Debug, PartialEq)]
-struct Observation {
-    catalog: db::ResourceCatalog,
-    history: ProjectHistoryState,
-    cursor: ProjectEditCursor,
-    owners: BTreeMap<db::AssetId, OwnerView>,
-}
-async fn observe(
-    session: &ProjectSessionHandle,
-    owners: [db::AssetId; 2],
-    stage: &str,
-) -> Observation {
-    let mut views = BTreeMap::new();
-    for owner in owners {
-        views.insert(owner, owner_view(session, owner, stage).await);
-    }
-    Observation {
-        catalog: session.current_catalog().unwrap(),
-        history: session.history_state().unwrap(),
-        cursor: session.edit_cursor().unwrap(),
-        owners: views,
-    }
-}
-async fn move_checked(
+
+async fn move_node(
     session: &ProjectSessionHandle,
     asset: db::AssetId,
-    other: db::AssetId,
-    xy: [f64; 2],
-) {
-    let before = owner_view(session, asset, "before move").await;
-    let non_target = owner_view(session, other, "before non-target move").await;
-    let history = session.history_state().unwrap();
-    let cursor = session.edit_cursor().unwrap();
-    let doc = decode_program(&before.raw_author).unwrap();
-    let definition = doc.attachment.inline_definition().unwrap();
+    position: [f64; 2],
+) -> ProjectSessionEditResult {
+    let before = session
+        .query_domain(ProjectDomainQuery::new(asset))
+        .await
+        .unwrap();
+    let body = bytes(&author(session, asset).await);
+    let doc = decode_program(&body).unwrap();
     let graph = GraphTarget::Definition {
-        definition: definition.id,
+        definition: doc.attachment.inline_definition().unwrap().id,
         graph: doc.main_graph,
     };
-    let node = definition.graph(doc.main_graph).unwrap().nodes[0].id;
-    let mut expected = doc.clone();
-    expected
+    let node = doc
         .attachment
-        .inline_definition_mut()
+        .inline_definition()
         .unwrap()
-        .graphs
-        .iter_mut()
-        .find(|g| g.id == doc.main_graph)
+        .graph(doc.main_graph)
         .unwrap()
-        .data
-        .presentation
-        .nodes
-        .get_mut(&node)
-        .unwrap()
-        .position = [xy[0] as f32, xy[1] as f32];
-    let expected = encode_program(&expected).unwrap();
-    assert_ne!(
-        expected, before.canonical_author,
-        "must be a real move, not a no-op"
-    );
+        .nodes[0]
+        .id;
     let request =
         SemanticActionRequest {
             request_id: SystemIdGenerator.generate(),
@@ -265,454 +334,170 @@ async fn move_checked(
                 (
                     "blueprint.positions".parse().unwrap(),
                     SemanticValue::List(vec![SemanticValue::List(
-                        xy.into_iter().map(SemanticValue::Number).collect(),
+                        position.into_iter().map(SemanticValue::Number).collect(),
                     )]),
                 ),
             ]),
-            expected_revision: Some(before.author_revision),
+            expected_revision: Some(before.document_revision),
             dry_run: false,
         };
     let cid = SystemIdGenerator.generate();
+    let from = session.edit_cursor().unwrap();
     let result = session
         .accept_session_edit(
             cid,
             ProjectCommand::ApplySemanticAction { asset, request },
-            "raw-pin real scalar move".into(),
+            "canonical fixture move".into(),
             session.current_project_revision().unwrap(),
-            cursor,
+            from,
         )
         .await
         .unwrap();
     assert_eq!(result.command_id, cid);
     assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
-    assert_eq!(result.from, cursor);
-    assert_eq!(result.to.seq, cursor.seq + 1);
-    let after = owner_view(session, asset, "after move").await;
-    assert_eq!(
-        after.canonical_author, expected,
-        "whole model changes only intended position"
-    );
-    assert_eq!(after.author_revision, before.author_revision + 1);
-    assert_eq!(after.selected, before.selected);
-    assert_eq!(after.saved, before.saved);
-    assert_eq!(after.metadata, before.metadata);
-    assert_eq!(
-        owner_view(session, other, "after non-target move").await,
-        non_target
-    );
-    let next_history = session.history_state().unwrap();
-    assert_eq!(next_history.undo_len, history.undo_len + 1);
-    assert_eq!(next_history.redo_len, 0);
-    assert_eq!(session.edit_cursor().unwrap(), result.to);
+    assert_eq!(result.from, from);
+    assert_eq!(result.to.seq, from.seq + 1);
+    result
 }
 
-// Native read-only observation of actual durable logical identity. Public
-// process-local ProjectDocumentRootId is deliberately NOT used as ImageId.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Ref {
-    role: String,
-    version: u32,
-    project: db::ProjectId,
-    digest: db::BlobId,
-    length: u64,
-}
-fn reference(value: &Value, role: &str, project: db::ProjectId) -> Ref {
-    let r: Ref = serde_json::from_value(value.clone()).unwrap();
-    assert_eq!(r.role, role);
-    assert_eq!(r.version, 1);
-    assert_eq!(r.project, project);
-    assert!(r.length > 0 && r.length <= CAP);
-    r
-}
-fn raw_object(root: &Path, r: &Ref) -> Vec<u8> {
-    let hex = r.digest.hex();
-    let bytes = db::publication_object_codec::decode(
-        fs::read(root.join(".cell/objects").join(&hex[..2]).join(hex)).unwrap(),
-        r.digest,
-        CAP,
-    )
-    .unwrap();
-    assert_eq!(bytes.len() as u64, r.length);
-    assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
-    bytes
-}
-fn object(root: &Path, r: &Ref) -> Value {
-    let value: Value = serde_json::from_slice(&raw_object(root, r)).unwrap();
-    assert_eq!(value["role"], r.role);
-    assert_eq!(value["version"], r.version);
-    assert_eq!(value["project"], json!(r.project));
-    value["payload"].clone()
-}
-fn indexed(root: &Path, index: &Value, key: &str, project: db::ProjectId, role: &str) -> Value {
-    let mut r = reference(&index["tree"], "index_node", project);
-    for _ in 0..=32 {
-        let node = object(root, &r);
-        match node["kind"].as_str().unwrap() {
-            "leaf" => {
-                let pair = node["entries"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|pair| pair[0].as_str() == Some(key))
-                    .expect("actual index key");
-                return object(root, &reference(&pair[1], role, project));
-            }
-            "branch" => {
-                let side = if key < node["split_key"].as_str().unwrap() {
-                    "left"
-                } else {
-                    "right"
-                };
-                r = reference(&node[side], "index_node", project);
-            }
-            _ => panic!("unknown actual index variant"),
-        }
-    }
-    panic!("bounded fixture index depth exceeded");
-}
-#[derive(Clone, Debug, PartialEq)]
-struct DiskOwner {
-    author: Value,
-    saved: Value,
-    image: Value,
-}
-fn disk_owner(root: &Path, head: &Value, asset: db::AssetId, project: db::ProjectId) -> DiskOwner {
-    let state_ref = if head["root_view"]["wal_tip"].is_null() {
-        object(
-            root,
-            &reference(&head["root_view"]["checkpoint"], "checkpoint", project),
-        )["state"]
-            .clone()
-    } else {
-        object(
-            root,
-            &reference(&head["root_view"]["wal_tip"], "wal_frame", project),
-        )["state"]
-            .clone()
-    };
-    let state = object(root, &reference(&state_ref, "state_root", project));
-    let author = indexed(
-        root,
-        &state["author"],
-        &asset.to_string(),
-        project,
-        "author_owner",
-    );
-    let saved = indexed(
-        root,
-        &state["saved"],
-        &asset.to_string(),
-        project,
-        "saved_owner",
-    );
-    let image = indexed(
-        root,
-        &state["images"],
-        author["image"].as_str().unwrap(),
-        project,
-        "image",
-    );
-    assert_eq!(author["owner"], json!(asset));
-    assert_eq!(saved["owner"], json!(asset));
-    assert_eq!(image["owner"], json!(asset));
-    assert_eq!(image["id"], author["image"]);
-    DiskOwner {
-        author,
-        saved,
-        image,
-    }
-}
-fn head(root: &Path) -> Value {
-    let value: Value =
-        serde_json::from_slice(&fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
-    assert_eq!(value["phase"], "ready");
-    assert!(value["pending_plan"].is_null());
-    value
-}
-async fn flush_at(
-    session: &ProjectSessionHandle,
-    root: &Path,
-    sequence: u64,
-    covered: u64,
-    published: &Value,
-) -> Value {
-    assert_eq!(session.edit_cursor().unwrap().seq, sequence);
-    let flushed = session.flush_session_recovery().await.unwrap_or_else(|error| {
-        panic!("ordinary recovery flush at actual sequence {sequence}, expected covered {covered}: {error}")
-    });
-    assert_eq!(flushed, sequence);
-    let current = head(root);
-    assert_eq!(
-        current["root_view"]["published_commit"], *published,
-        "no implicit Save"
-    );
-    assert_eq!(
-        current["root_view"]["last_sequence"].as_u64(),
-        Some(sequence)
-    );
-    assert_eq!(
-        current["root_view"]["covered_sequence"].as_u64(),
-        Some(covered)
-    );
-    assert_eq!(
-        current["root_view"]["wal_tip"].is_null(),
-        sequence == covered
-    );
-    current
-}
-fn assert_initial_pin(
-    session: &ProjectSessionHandle,
-    asset: db::AssetId,
-    baseline: &OwnerView,
-    raw: &[u8],
-) {
-    let catalog = session.current_catalog().unwrap();
-    assert_eq!(
-        catalog.assets[&asset].current_revision,
-        Some(baseline.selected)
-    );
-    let revision = &catalog.revisions[&baseline.selected];
-    assert_eq!(revision.asset_id, asset);
-    assert_eq!(revision.blobs.len(), 1);
-    assert_eq!(revision.blobs[0].role, "content");
-    assert_eq!(revision.blobs[0].blob, db::BlobId::for_bytes(raw));
-    assert_eq!(revision.blobs[0].len, raw.len() as u64);
+fn literal_n(seed: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(seed).unwrap();
+    let before = "\"position\": [\n                      16.0,\n                      -0.0\n                    ]";
+    let after = "\"position\": [\n                      96.0,\n                      48.0\n                    ]";
+    assert_eq!(text.matches(before).count(), 1);
+    text.replacen(before, after, 1).into_bytes()
 }
 
 #[test]
-fn noncanonical_saved_raw_survives_cold_undo_same_image_and_second_ordinary_checkpoint() {
+fn canonical_saved_revision_preserves_pin_across_undo_and_cold_open() {
     pollster::block_on(async {
-        let unique: ProjectCommandId = SystemIdGenerator.generate();
-        let directory = PathBuf::from(ROOT).join(unique.to_string());
-        fs::create_dir_all(&directory).unwrap();
-        println!("Saved raw two-checkpoint fixture={}", directory.display());
-        let root = directory.join("RawPair.cell");
-        let locator = ProjectLocator::DesktopPath(root.clone());
-        let template = Arc::new(WhitespaceTemplate::new());
-        let store = provider(&directory, template.clone());
-        let result = ProjectLifecycleCommands::trusted_local(store.as_ref())
-            .execute(ProjectLifecycleRequest::create_with_profile(
-                ProjectCreateRequest {
-                    name: "Saved raw pin pair".into(),
-                    locator: Some(locator.clone()),
-                },
-                PROFILE.into(),
-            ))
-            .await;
-        let session = match result.outcome {
-            ProjectLifecycleOutcome::Created(s) => s,
-            _ => panic!("formal trusted whitespace-template creation did not return Created"),
-        };
+        let backend = Backend::new();
+        let sources = [A_PRETTY, B_REVERSED];
+        let hashes = sources.map(db::BlobId::for_bytes);
+        for (index, source) in sources.iter().enumerate() {
+            let path = backend.directory.join(format!("source-{index}.bp"));
+            std::fs::write(&path, source).unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), *source);
+        }
+        assert_ne!(A_PRETTY, A_CANONICAL);
+        assert_ne!(B_REVERSED, B_CANONICAL);
+        assert_eq!(
+            decode_program(A_PRETTY).unwrap(),
+            decode_program(A_CANONICAL).unwrap()
+        );
+        assert_eq!(
+            decode_program(B_REVERSED).unwrap(),
+            decode_program(B_CANONICAL).unwrap()
+        );
+        let provider = backend.provider();
+        let session = create(&backend, &provider).await;
         let project = session.manifest().project_id;
         let catalog = session.current_catalog().unwrap();
-        let a = catalog
-            .assets
-            .values()
-            .find(|a| a.path.as_str() == "Graphs/A.bp")
-            .unwrap()
-            .id;
-        let b = catalog
-            .assets
-            .values()
-            .find(|a| a.path.as_str() == "Graphs/B.bp")
-            .unwrap()
-            .id;
-        let seeds = template.emitted.lock().unwrap().clone();
-        assert_eq!(seeds.len(), 2);
-        let seed = seeds[&a].clone();
-        assert_ne!(seed.raw, seed.canonical);
-        assert_ne!(
-            db::BlobId::for_bytes(&seed.raw),
-            db::BlobId::for_bytes(&seed.canonical)
-        );
-        let baseline = owner_view(&session, a, "created raw baseline").await;
-        assert_eq!(baseline.raw_author, seed.raw);
-        assert_eq!(baseline.saved, seed.raw);
-        assert_eq!(baseline.canonical_author, seed.canonical);
-        assert!(!baseline.dirty);
-        fs::write(
-            directory.join("initial-actual-saved-raw.bp"),
-            &baseline.saved,
-        )
-        .unwrap();
-        fs::write(
-            directory.join("initial-canonical-semantic.bp"),
-            &seed.canonical,
-        )
-        .unwrap();
-        assert_initial_pin(&session, a, &baseline, &seed.raw);
-        let initial_head = head(&root);
-        let published = initial_head["root_view"]["published_commit"].clone();
-        let initial = disk_owner(&root, &initial_head, a, project);
-        let i0 = initial.author["image"].clone();
-        assert_eq!(initial.saved["image"], i0);
-        let initial_body = reference(
-            &initial.image["representation"]["body"],
-            "raw_body",
-            project,
-        );
-        assert_eq!(raw_object(&root, &initial_body), seed.raw);
-        assert_eq!(
-            initial.image["representation"]["semantic_digest"],
-            json!(db::BlobId::for_bytes(&seed.canonical))
-        );
-        let expected_initial = observe(&session, [a, b], "created control").await;
-        drop(session);
-        drop(store);
-        let (store, session) = reopen(
-            &directory,
-            template.clone(),
-            locator.clone(),
-            "initial noncanonical control",
-        )
-        .await;
-        assert_eq!(
-            observe(&session, [a, b], "initial reopened control").await,
-            expected_initial
-        );
+        let find = |path: &str| {
+            catalog
+                .assets
+                .values()
+                .find(|v| v.path.as_str() == path)
+                .unwrap()
+                .id
+        };
+        let a = find("Graphs/A.bp");
+        let b = find("Graphs/B.bp");
+        assert_ne!(a, b);
+        let pin_a = catalog.assets[&a].current_revision.unwrap();
+        let pin_b = catalog.assets[&b].current_revision.unwrap();
+        let b_record = catalog.assets[&b].clone();
+        let audit = LongAudit::open(&backend, project).await;
+        let anchor_a = capture_anchor(&session, &audit, a, pin_a, A_CANONICAL).await;
+        let anchor_b = capture_anchor(&session, &audit, b, pin_b, B_CANONICAL).await;
+        let b_initial = author(&session, b).await;
+        assert_eq!(bytes(&b_initial), B_CANONICAL);
+        assert!(!b_initial.document.dirty);
+        let a_initial = author(&session, a).await;
+        assert_eq!(bytes(&a_initial), A_CANONICAL);
+        assert_eq!(a_initial.saved_revision, Some(pin_a));
+        assert!(!a_initial.document.dirty);
 
-        // 255 B events, then A is the top actual history entry at ordinary CP1.
-        for step in 1..=255u64 {
-            move_checked(&session, b, a, [200. + step as f64, 300. + step as f64]).await;
-            let current = flush_at(&session, &root, step, 0, &published).await;
-            let disk = disk_owner(&root, &current, a, project);
-            assert_eq!(disk.author, initial.author);
-            assert_eq!(disk.saved, initial.saved);
-            assert_initial_pin(&session, a, &baseline, &seed.raw);
-        }
-        move_checked(&session, a, b, [96., 48.]).await;
-        let cp1_head = flush_at(&session, &root, 256, 256, &published).await;
-        let cp1_a = disk_owner(&root, &cp1_head, a, project);
-        assert_ne!(cp1_a.author["image"], i0);
-        assert_eq!(cp1_a.saved, initial.saved);
-        assert_eq!(cp1_a.image["representation"]["kind"], "full");
-        let expected_cp1 = observe(&session, [a, b], "before CP1 reopen").await;
-        assert_eq!(expected_cp1.owners[&a].saved, seed.raw);
-        assert!(expected_cp1.owners[&a].dirty);
-        fs::write(
-            directory.join("cp1-head.json"),
-            serde_json::to_vec_pretty(&cp1_head).unwrap(),
-        )
-        .unwrap();
-        drop(session);
-        drop(store);
-        let (store, session) = reopen(
-            &directory,
-            template.clone(),
-            locator.clone(),
-            "CP1 canonical edited base",
-        )
-        .await;
-        assert_eq!(
-            observe(&session, [a, b], "CP1 fresh control").await,
-            expected_cp1
-        );
-
-        // Critical cold-base transition: warm Undo could reuse base.original.
-        let other = owner_view(&session, b, "before A Undo").await;
-        let before_history = session.history_state().unwrap();
-        let cursor = session.edit_cursor().unwrap();
-        let cid = SystemIdGenerator.generate();
-        let undone = session
+        let edit = move_node(&session, a, [96.0, 48.0]).await;
+        assert_eq!(bytes(&author(&session, a).await), literal_n(A_CANONICAL));
+        assert_eq!(session.current_catalog().unwrap().assets[&b], b_record);
+        assert_eq!(author(&session, b).await, b_initial);
+        let undo_id = SystemIdGenerator.generate();
+        let undo = session
             .accept_session_edit(
-                cid,
+                undo_id,
                 ProjectCommand::Undo,
-                "cold Undo A".into(),
+                "undo original move".into(),
                 session.current_project_revision().unwrap(),
-                cursor,
+                session.edit_cursor().unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(undone.command_id, cid);
-        assert_eq!(undone.status, ProjectSessionEditStatus::AcceptedInSession);
-        assert_eq!(undone.from, cursor);
-        assert_eq!(undone.to.seq, cursor.seq + 1);
+        assert_eq!(undo.command_id, undo_id);
+        assert_eq!(undo.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(undo.from, edit.to);
+        assert_eq!(undo.to.seq, edit.to.seq + 1);
+        let current_a = author(&session, a).await;
+        assert_eq!(bytes(&current_a), A_CANONICAL);
+        assert_eq!(current_a.saved_revision, Some(pin_a));
         assert_eq!(
-            session.history_state().unwrap().undo_len,
-            before_history.undo_len - 1
+            session.current_catalog().unwrap().assets[&a].current_revision,
+            Some(pin_a)
+        );
+        assert_eq!(session.current_catalog().unwrap().assets[&b], b_record);
+        assert_eq!(author(&session, b).await, b_initial);
+        let history = session.history_state().unwrap();
+        assert_eq!(history.undo_len, 0);
+        assert_eq!(history.redo_len, 1);
+        assert_eq!(session.flush_session_recovery().await.unwrap(), undo.to.seq);
+        assert_eq!(
+            capture_anchor(&session, &audit, a, pin_a, A_CANONICAL).await,
+            anchor_a
         );
         assert_eq!(
-            session.history_state().unwrap().redo_len,
-            before_history.redo_len + 1
+            capture_anchor(&session, &audit, b, pin_b, B_CANONICAL).await,
+            anchor_b
         );
-        assert_eq!(owner_view(&session, b, "after A Undo").await, other);
-        let undo_a = owner_view(&session, a, "cold A Undo semantic baseline").await;
-        assert_eq!(undo_a.canonical_author, seed.canonical);
+        let entries = audit.history().await;
+        assert!(entries.0.is_empty());
+        assert_eq!(entries.1.len(), 1);
+        assert_eq!(entries.1[0].creator, edit.command_id);
+        assert_eq!(entries.1[0].owner, a);
+        // Preserve the entire persistent identity tuple including logical ID and digest.
+        let cursor = session.edit_cursor().unwrap();
+        drop(audit);
+        drop(session);
+        drop(provider);
+        let provider = backend.provider();
+        let session = provider
+            .open_project(backend.locator(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let audit = LongAudit::open(&backend, project).await;
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(audit.history().await, entries);
+        assert_eq!(bytes(&author(&session, a).await), A_CANONICAL);
+        assert_eq!(author(&session, a).await.saved_revision, Some(pin_a));
         assert_eq!(
-            undo_a.raw_author, seed.canonical,
-            "cold inverse must reach canonical representation for this regression"
+            session.current_catalog().unwrap().assets[&a].current_revision,
+            Some(pin_a)
         );
-        assert_ne!(undo_a.raw_author, seed.raw);
-        assert!(!undo_a.dirty);
-        assert_eq!(undo_a.author_revision, baseline.author_revision);
-        assert_eq!(undo_a.selected, baseline.selected);
-        assert_eq!(undo_a.saved, seed.raw);
-        let undo_head = flush_at(&session, &root, 257, 256, &published).await;
-        let disk = disk_owner(&root, &undo_head, a, project);
+        assert_eq!(session.current_catalog().unwrap().assets[&b], b_record);
+        assert_eq!(author(&session, b).await, b_initial);
         assert_eq!(
-            disk.author, initial.author,
-            "exact original persistent ImageId/author revision"
+            capture_anchor(&session, &audit, a, pin_a, A_CANONICAL).await,
+            anchor_a
         );
-        assert_eq!(disk.saved, initial.saved);
-
-        // Do not edit A again; B moves trigger CP2 without an implicit Save.
-        for step in 1..=255u64 {
-            move_checked(&session, b, a, [600. + step as f64, 900. + step as f64]).await;
-            let covered = if step == 255 { 512 } else { 256 };
-            let current = flush_at(&session, &root, 257 + step, covered, &published).await;
-            let disk = disk_owner(&root, &current, a, project);
-            assert_eq!(disk.author, initial.author);
-            assert_eq!(disk.saved, initial.saved);
-            assert_initial_pin(&session, a, &baseline, &seed.raw);
+        assert_eq!(
+            capture_anchor(&session, &audit, b, pin_b, B_CANONICAL).await,
+            anchor_b
+        );
+        for (index, original) in sources.iter().enumerate() {
+            let actual =
+                std::fs::read(backend.directory.join(format!("source-{index}.bp"))).unwrap();
+            assert_eq!(actual, *original);
+            assert_eq!(db::BlobId::for_bytes(&actual), hashes[index]);
         }
-        let cp2_head = head(&root);
-        let cp2_a = disk_owner(&root, &cp2_head, a, project);
-        assert_eq!(cp2_a.author["image"], i0);
-        assert_eq!(cp2_a.saved, initial.saved);
-        assert_eq!(cp2_a.image["representation"]["kind"], "full");
-        let reanchored = reference(&cp2_a.image["representation"]["body"], "raw_body", project);
-        assert_eq!(raw_object(&root, &reanchored), seed.canonical);
-        assert_ne!(
-            reanchored.digest, initial_body.digest,
-            "same ImageId really reanchored different raw bytes"
-        );
-        assert_eq!(
-            raw_object(&root, &initial_body),
-            seed.raw,
-            "Saved raw object remains intact"
-        );
-        let expected_cp2 = observe(&session, [a, b], "CP2 immediate Saved raw read").await;
-        assert_eq!(expected_cp2.owners[&a].saved, seed.raw);
-        assert!(!expected_cp2.owners[&a].dirty);
-        fs::write(directory.join("source-evidence.json"), serde_json::to_vec_pretty(&json!({
-            "project":project,"asset":a,"initial_image":i0,"saved_revision":baseline.selected,
-            "initial_raw_digest":initial_body.digest,"reanchored_body_digest":reanchored.digest,
-            "canonical_semantic_digest":db::BlobId::for_bytes(&seed.canonical),
-            "cp1":cp1_head,"cp2":cp2_head,"initial_saved_owner":initial.saved,"cp2_saved_owner":cp2_a.saved,
-            "actual_author_events":512,"actual_ordinary_checkpoints":2,"Save_calls_after_Create":0
-        })).unwrap()).unwrap();
-        drop(session);
-        drop(store);
-        let (store, session) = reopen(
-            &directory,
-            template.clone(),
-            locator,
-            "CP2 Saved raw/semantic Image separation",
-        )
-        .await;
-        assert_eq!(
-            observe(&session, [a, b], "CP2 fresh full control").await,
-            expected_cp2
-        );
-        assert_initial_pin(&session, a, &baseline, &seed.raw);
-        assert_eq!(disk_owner(&root, &head(&root), a, project), cp2_a);
-        assert_eq!(
-            template.emitted.lock().unwrap().len(),
-            2,
-            "reopen must not regenerate initial documents"
-        );
-        drop(session);
-        drop(store);
     });
 }

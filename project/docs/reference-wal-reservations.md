@@ -191,6 +191,27 @@ Save帧及独立Save proof仍走完整默认路径；不提高Cold额度或插�
 完整枚举、全部旧引用、唯一新引用/角色/count及所有图/领域/历史验证不减少。实际树
 访问、比较和容器费用照账，未分页、未用摘要代替完整比较，也不重置已消费预算。
 
+## R2a：规范内容与不可变版本锚点
+
+正式trusted-template创建、Runtime初始化和冻结N保存把领域canonical输出实际写入
+RawBody、revision的唯一content与Saved baseline，不再只用它计算语义摘要。原输入先
+做领域/身份/长度校验，canonical不分配新ID，保声明/数组/文本/领域浮点语义；源原件
+和二进制资源不改写。创建保原two-owner/64MiB aggregate输入门，另核规范输出aggregate。
+
+Saved读取先从原授权Catalog中按完整revision/owner取得唯一content的digest/length，
+派生完整RawBodyRef，再独立核Saved Image身份、author revision、descriptor及语义。
+R2a仅接受canonical Full端点，content与Full语义digest/length一致，因此仍在原已计费
+Image强闭包；不接受未保护的其它表示，不把当前ImageIndex当历史字节地址。logical/
+physical Saved、history baseline、历史SavedSelection两端、public exact revision与
+冻结witness/proof共用这项规则，原N/tail/CID/Entry及R1c prior/default守卫不变。
+
+规范输出可能比原排版长，且Vec容量可能大于len。Caller沿原parent用`with_escrow`一次
+原子锁定五轴上界，子scope按实际容量/metadata消费，成功或错误都只归还unused，合并
+visit诊断；不足不执行callback，实际费用不退，嵌套仍守恒。成功encoder必须满足
+len<=M、capacity<=2M+128，helper在输出validate/RawArc/baseline/写入前检查容量。锁定
+可信serde producer的增长规则给出该界；不宣称为任意native代码内部或失败分配提供
+allocator沙箱。原Cold/hardcaps未提高，actual new_objects完整闭包union仍属R2b。
+
 ## 失败、取消与 Saved
 
 投影/发布失败保留已接受作者、pending事实与原prepared/job。Unknown不退款或重发命令。

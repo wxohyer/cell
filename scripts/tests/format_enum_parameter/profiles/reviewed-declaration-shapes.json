@@ -349,6 +349,15 @@
       "attributes": []
     },
     {
+      "kind": "mod",
+      "head": [
+        "mod",
+        "saved_anchor",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
       "kind": "use",
       "head": [
         "use",
@@ -365,6 +374,25 @@
         "step",
         "as",
         "replay_save_step",
+        ",",
+        "}",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
+        "saved_anchor",
+        ":",
+        ":",
+        "{",
+        "canonical_author_content",
+        ",",
+        "saved_content_reference",
+        ",",
+        "verify_saved_image",
         ",",
         "}",
         ";"
@@ -4074,6 +4102,49 @@
             "-",
             ">",
             "BudgetAllowance"
+          ],
+          "attributes": []
+        },
+        {
+          "kind": "fn",
+          "head": [
+            "fn",
+            "with_escrow",
+            "<",
+            "T",
+            ">",
+            "(",
+            "&",
+            "mut",
+            "self",
+            ",",
+            "upper",
+            ":",
+            "BudgetAllowance",
+            ",",
+            "run",
+            ":",
+            "impl",
+            "FnOnce",
+            "(",
+            "&",
+            "mut",
+            "Self",
+            ")",
+            "-",
+            ">",
+            "Result",
+            "<",
+            "T",
+            ">",
+            ",",
+            ")",
+            "-",
+            ">",
+            "Result",
+            "<",
+            "T",
+            ">"
           ],
           "attributes": []
         },

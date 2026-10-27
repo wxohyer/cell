@@ -137,6 +137,7 @@ pub(super) async fn verify<S: AsyncStorage>(
                 domains,
                 index: &after.images,
                 resolved: BTreeMap::new(),
+                saved: BTreeMap::new(),
                 ledger: ObjectBatch::default(),
             };
             let entry = images.entry(reference, b).await?;
@@ -405,45 +406,98 @@ pub(super) async fn verify<S: AsyncStorage>(
             .persistence_descriptor()
             .ok_or_else(|| invalid("Save domain profile"))?;
         let source_copy = &frozen_copies[&edge.owner];
-        let after_copy = if after.owners[&edge.owner].image == edge.after.image {
-            after.state.working_copies[&edge.owner].bytes.clone()
-        } else {
-            let mut images = Images {
-                storage,
-                project,
-                state: &after.state,
-                domains,
-                index: &after.images,
-                resolved: BTreeMap::new(),
-                ledger: ObjectBatch::default(),
-            };
-            images.get(edge.after.image, edge.owner, b).await?.body
-        };
-        for body in [&source_copy.bytes, &after_copy] {
-            require(
-                body.size_upper_bound() as u64 <= descriptor.max_body_bytes,
-                "Save selected comparison before allocation",
-            )?;
-            b.stage(
-                (body.size_upper_bound() as u64)
-                    .checked_mul(3)
-                    .ok_or_else(|| budget("Save comparison staging"))?,
-            )?;
-            b.work(
-                (body.size_upper_bound() as u64)
-                    .checked_mul(4)
-                    .ok_or_else(|| budget("Save comparison passes"))?,
-            )?;
-        }
-        let source_bytes = source_copy
-            .bytes
-            .materialize(descriptor.max_body_bytes as usize)?;
-        let target_bytes = after_copy.materialize(descriptor.max_body_bytes as usize)?;
+        let actual_record = after
+            .state
+            .catalog
+            .revisions
+            .get(&edge.after.revision)
+            .ok_or_else(|| invalid("Save actual revision content anchor missing"))?;
         require(
-            adapter.canonical_image_bytes(edge.owner, source_bytes)?
-                == adapter.canonical_image_bytes(edge.owner, target_bytes)?,
-            "Save reanchor actual frozen body semantic equality",
+            actual_record == record,
+            "Save proof record differs from actual Catalog revision",
         )?;
+        let mut images = Images {
+            storage,
+            project,
+            state: &after.state,
+            domains,
+            index: &after.images,
+            resolved: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            ledger: ObjectBatch::default(),
+        };
+        let selected_content = images.saved_content(&edge.after, b).await?;
+        let target_bytes = selected_content
+            .body
+            .materialize(descriptor.max_body_bytes as usize)?;
+        let bound = source_copy.bytes.size_upper_bound() as u64;
+        require(
+            bound <= descriptor.max_body_bytes,
+            "Save frozen source comparison before allocation",
+        )?;
+        let maximum = descriptor.max_body_bytes;
+        let upper = BudgetAllowance {
+            visits: 0,
+            logical_io: 0,
+            work: bound
+                .checked_mul(3)
+                .and_then(|n| n.checked_add(maximum.checked_mul(5)?))
+                .and_then(|n| n.checked_add(512))
+                .ok_or_else(|| budget("Save source canonical work upper"))?,
+            stage: bound
+                .checked_add(
+                    maximum
+                        .checked_mul(4)
+                        .ok_or_else(|| budget("Save source canonical stage upper"))?,
+                )
+                .and_then(|n| n.checked_add(512))
+                .ok_or_else(|| budget("Save source canonical stage upper"))?,
+            resident: bound
+                .checked_add(
+                    maximum
+                        .checked_mul(3)
+                        .ok_or_else(|| budget("Save source canonical resident upper"))?,
+                )
+                .and_then(|n| n.checked_add(512))
+                .ok_or_else(|| budget("Save source canonical resident upper"))?,
+        };
+        b.with_escrow(upper, |scope| {
+            scope.stage(bound)?;
+            scope.work(
+                bound
+                    .checked_mul(3)
+                    .and_then(|n| n.checked_add(maximum.checked_mul(4)?))
+                    .ok_or_else(|| budget("Save canonical validation passes"))?,
+            )?;
+            let source_bytes = source_copy.bytes.materialize(maximum as usize)?;
+            scope.resident(source_bytes.len() as u64)?;
+            let canonical =
+                match canonical_author_content(adapter.as_ref(), edge.owner, source_bytes) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        scope.stage(
+                            maximum
+                                .checked_mul(2)
+                                .ok_or_else(|| budget("failed Save canonical staging"))?,
+                        )?;
+                        scope.resident(maximum)?;
+                        return Err(error);
+                    }
+                };
+            scope.stage(
+                (canonical.capacity() as u64)
+                    .checked_mul(2)
+                    .ok_or_else(|| budget("Save canonical vector staging"))?,
+            )?;
+            scope.resident(canonical.capacity() as u64)?;
+            scope.work(canonical.len() as u64)?;
+            require(
+                canonical.as_slice() == target_bytes
+                    && canonical.len() as u64 == selected_content.reference.length
+                    && BlobId::for_bytes(&canonical) == selected_content.reference.digest,
+                "Save exact canonical frozen-N revision content",
+            )
+        })?;
         let namespace = cell_id::NamespacedIdGenerator::new(project.into_raw());
         require(
             edge.after.revision

@@ -1,5 +1,8 @@
 //! R1b-B：同一个正式 Native/Web Port 在 owned projection More 等待中必须可用。
 //! 只在测试构建注册项目专属 gate；真实 Fs/IDB、生命周期与授权 Port 均不替换。
+#[cfg(target_arch = "wasm32")]
+#[path = "reference_save_preparing_port_tests.rs"]
+pub(crate) mod preparing_port_tests;
 #[path = "reference_history_admission_port_tests.rs"]
 pub(crate) mod reference_history_admission_port_tests;
 use crate::*;
@@ -463,7 +466,7 @@ impl PortFixture {
         #[cfg(not(target_arch = "wasm32"))]
         let (temp, provider, locator) = {
             let artifacts = std::path::Path::new(
-                "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r1c-history/port-tests",
+                "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r2-saved/port-tests",
             );
             std::fs::create_dir_all(artifacts).unwrap();
             let temp = tempfile::Builder::new()

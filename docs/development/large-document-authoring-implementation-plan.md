@@ -84,10 +84,23 @@ Source/Intent/Final ACK。纯内核片不扩称实际GUI故障、kill或全部ID
 
 R3-A2已验证实际租约失效/异Head/原query额度耗尽，修复Unknown早期guard错误分类；
 Native内核4、正式Blueprint/NativePort9及Chrome相关3门通过。它不扩称OS takeover、
-kill或新的IDB故障。接续R3-B creation正式恢复，R3-C结果事实/详情生命周期，
+kill或新的IDB故障。R3-B已实现独立RecoverCreation、原plan验证与Native/Web、Host/CLI接线，
+Native真实文件7门、真实Chrome IDB 3门、公有Blueprint恢复1门和Host路由8门已通过；
+实际CLI已用独立故障现场首恢复、释放后第二进程重复确认，原HEAD/CAS/作品字节一致。
+同候选Native正式连接恢复/新PID冷开及Web正式恢复/新页面重开已验，Native原21个
+非租约文件和Web20条IDB记录逐项不变；Native7/IDB3含严格权限/位置/缺材料/live拒绝。
+本片实现、定向测试与限定实际验收已收口；原完整格式反例、portable31及fmt/deps/diff
+门通过，最终文档与独立提交按阶段收据登记；设计见
+[ADR-0037](../adr/0037-original-creation-recovery.md)。随后推进R3-C结果事实/详情生命周期，
 R3-D同源真实后端/进程与Host验收。接口冻结后才并行薄接入，生产共享
 Core不同时分给多个owner。该拆分不删除总R3退出门，也不把已闭的R2b/正常Saved门
 机械重跑。证据与未验范围见[阶段记录](large-document-p2-p3-progress.md)。
+
+R3-D继续保留以下明确待办：原plan的实际kill/后端故障重启、全IDB损坏边界、OS租约
+takeover与worker重启失败；创建后真实作者推进的later HEAD及交接竞态补门；CLI原
+operation等待读的Attach/Operation grant轮转恢复；Native已观察的首帧项目视图滞后定位；
+最终Web候选独立profile的新浏览器进程冷开。本片Web仅新页面重开，不冒称新进程。
+这些是发布/Host故障与观测门，不启动整体界面刷新方案或Preview优化。
 
 ### R1b-1：进程内来源与持久坐标分离
 

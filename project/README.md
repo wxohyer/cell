@@ -6,7 +6,11 @@ R3-A1已收口原失败完成回执与owning lane隔离，实际Native/Blueprint
 [R3-A1合同](docs/reference-wal-reservations.md#r3-a1原完成回执的收敛与归属)；
 R3-A2已闭租约/外来Head/原query预算故障边界，分层合同见
 [R3-A2](docs/reference-wal-reservations.md#r3-a2原unknown租约与查询额度)。
-现接续creation/结果生命周期及后端Host验收，正常项目能力仍属P3-R4。以下旧片段保留其当时
+R3-B 已接入正式 `RecoverCreation` Command、Native/Web Provider 与共享 Host/CLI 消费者，
+沿原 plan 续接，不重发 Create 或模板；位置、预算、租约与交接合同见
+[R3-B](docs/reference-wal-reservations.md#r3-b创建的原-plan-恢复)及
+[ADR-0037](../docs/adr/0037-original-creation-recovery.md)。实际验收按阶段记录分层登记，
+结果生命周期及其余后端Host验收仍待后续，正常项目能力仍属P3-R4。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

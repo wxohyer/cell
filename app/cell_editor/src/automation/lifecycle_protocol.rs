@@ -18,6 +18,11 @@ pub enum ProjectIntent {
         locator: Option<cell_project::ProjectLocator>,
         expected_session_generation: u64,
     },
+    RecoverCreation {
+        #[serde(deserialize_with = "strict_recovery_context")]
+        context: cell_project::ProjectCreationRecoveryContext,
+        expected_session_generation: u64,
+    },
     Open {
         #[serde(deserialize_with = "strict_locator")]
         locator: cell_project::ProjectLocator,
@@ -123,6 +128,14 @@ impl HostLifecycleOutcome {
             && fact["provider_session_returned"] == true
     }
 }
+fn strict_recovery_context<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<cell_project::ProjectCreationRecoveryContext, D::Error> {
+    crate::project_lifecycle_service::decode_creation_recovery_context(Value::deserialize(
+        deserializer,
+    )?)
+    .map_err(serde::de::Error::custom)
+}
 fn strict_locator<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<cell_project::ProjectLocator, D::Error> {
@@ -152,6 +165,7 @@ impl ProjectIntent {
         match self {
             Self::Create { .. } => "project.create",
             Self::CreateWithProfile { .. } => "project.create_with_profile",
+            Self::RecoverCreation { .. } => "project.recover_creation",
             Self::Open { .. } => "project.open",
         }
     }
@@ -162,6 +176,10 @@ impl ProjectIntent {
                 ..
             }
             | Self::CreateWithProfile {
+                expected_session_generation,
+                ..
+            }
+            | Self::RecoverCreation {
                 expected_session_generation,
                 ..
             }
@@ -199,6 +217,12 @@ impl ProjectIntent {
                     Self::CreateWithProfile { locator, .. } => locator.as_ref(),
                     _ => unreachable!(),
                 }
+            }
+            Self::RecoverCreation { context, .. } => {
+                return crate::project_lifecycle_service::validate_creation_recovery_context(
+                    context,
+                )
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()));
             }
             Self::Open { locator, .. } => Some(locator),
         };
@@ -240,6 +264,46 @@ impl ProjectIntent {
         Ok(())
     }
 }
+fn creation_recovery_context_schema(locator: Value) -> Value {
+    use super::schema::{object, typed_id};
+    let blob = json!({"type":"string","pattern":"^blob:[0-9a-fA-F]{64}$"});
+    let publication = object(
+        json!({
+            "project":typed_id::<db::ProjectId>(), "publication":typed_id::<cell_project::ProjectCommandId>(),
+            "plan":blob,"source_head":{"oneOf":[{"type":"null"},blob]},"intent_head":blob,"final_head":blob,
+            "storage_generation":{"type":"integer","minimum":0}
+        }),
+        &[
+            "project",
+            "publication",
+            "plan",
+            "source_head",
+            "intent_head",
+            "final_head",
+            "storage_generation",
+        ],
+    );
+    let record = object(
+        json!({"project_id":typed_id::<db::ProjectId>(),"name":{"type":"string","minLength":1,"maxLength":255},"locator":locator}),
+        &["project_id", "name", "locator"],
+    );
+    let mut retained_locator = locator.clone();
+    retained_locator["oneOf"][0]["properties"]["value"]["description"] = json!(
+        "Normalized absolute UTF-8 retained workspace path; Provider validates staging ownership and original plan."
+    );
+    object(
+        json!({"publication":publication,"stage":{"enum":["head_publication","workspace_staging_sync","workspace_rename","workspace_parent_sync","browser_notification","browser_index","open"]},"rename_confirmed":{"type":"boolean"},"target":record,"retained_locator":{"oneOf":[{"type":"null"},retained_locator]},"browser_database":{"oneOf":[{"type":"null"},{"type":"string","minLength":1,"maxLength":1024}]},"index_registered":{"type":"boolean"}}),
+        &[
+            "publication",
+            "stage",
+            "rename_confirmed",
+            "target",
+            "retained_locator",
+            "browser_database",
+            "index_registered",
+        ],
+    )
+}
 pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
     use super::schema::object;
     let locator = json!({"oneOf":[object(json!({"kind":{"const":"desktop_path"},"value":{"type":"string","minLength":1,"maxLength":4096,"description":"Normalized absolute .cell path. Provider performs no-overwrite creation/lease checks."}}),&["kind","value"]),object(json!({"kind":{"const":"browser_project"},"value":super::schema::typed_id::<db::ProjectId>()}),&["kind","value"]),object(json!({"kind":{"const":"remote_project"},"value":{"type":"string","minLength":1,"maxLength":1024}}),&["kind","value"])]});
@@ -258,6 +322,14 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
             object(
                 json!({"name":{"type":"string","minLength":1,"maxLength":255},"profile":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._-]+$"},"locator":{"oneOf":[{"type":"null"},locator.clone()]},"expected_session_generation":{"type":"integer","minimum":0}}),
                 &["name", "profile", "locator", "expected_session_generation"],
+            ),
+        ),
+        (
+            "project.recover_creation",
+            "Recover only the original creation publication. Context is an untrusted locator hint, never an authority or permission; Provider validates original plan/identity under its writer lease. Exact current session generation and normal author-state guards apply. Unknown retains updated context; never submit Create as recovery.",
+            object(
+                json!({"context":creation_recovery_context_schema(locator.clone()),"expected_session_generation":{"type":"integer","minimum":0}}),
+                &["context", "expected_session_generation"],
             ),
         ),
         (

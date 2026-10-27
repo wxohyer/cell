@@ -92,6 +92,36 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let loaded = refs::load(&storage, access_mode, &domains, limits, guard)
             .await
             .map_err(ProjectResourceSessionError::Command)?;
+        Self::from_reference_loaded(storage, access_mode, ids, limits, domains, loaded)
+    }
+    /// 消费原创建确认，沿同guard在真实存储复核exact Final后安装已验证候选；
+    /// 不运行template/populate、不重解码、不恢复另一个Intent。
+    pub(crate) async fn open_confirmed_creation(
+        storage: S,
+        confirmed: crate::creation_recovery::CreationPublicationConfirmed,
+        ids: G,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        let (loaded, domains, limits) = confirmed
+            .into_verified(&storage)
+            .await
+            .map_err(ProjectResourceSessionError::Command)?;
+        Self::from_reference_loaded(
+            storage,
+            ProjectAccessMode::Writable,
+            ids,
+            limits,
+            domains,
+            loaded,
+        )
+    }
+    fn from_reference_loaded(
+        storage: S,
+        access_mode: ProjectAccessMode,
+        ids: G,
+        limits: HistoryLimits,
+        domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+        loaded: refs::ReferenceLoaded,
+    ) -> Result<Self, ProjectResourceSessionError> {
         let mut session = Self::unpublished(storage, loaded.state, access_mode, ids, limits);
         session.domain_adapters = domains;
         session.history = loaded.history;

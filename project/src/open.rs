@@ -2380,6 +2380,67 @@ impl DesktopProjectSession {
     pub(crate) fn read_admission_handle(&self) -> Option<&crate::ProjectReadAdmissionHandle> {
         self.read_admission.as_ref()
     }
+
+    /// Adopt only the authority consumed from an exact creation proof. The
+    /// provider passes its continuously held (possibly relocated) lease;
+    /// this path neither opens/restarts HEAD nor acquires another writer.
+    pub(crate) fn adopt_confirmed_creation(
+        root: &Path,
+        authority: ProjectResourceSession<DesktopFsStorage>,
+        lease: std::sync::Arc<Mutex<ProjectWriteLease>>,
+    ) -> Result<Self, DesktopProjectOpenError> {
+        let canonical_root = root.canonicalize()?;
+        let project = authority.state().catalog.project_id;
+        {
+            let mut held = lease.lock().map_err(|_| {
+                ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::RecoveryRequired,
+                    "creation writer lease poisoned",
+                ))
+            })?;
+            if held.record().project_id != project
+                || held.path() != canonical_root.join(".cell/session.lock")
+            {
+                return Err(
+                    ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                        crate::ProjectErrorCode::RecoveryRequired,
+                        "creation writer lease target changed",
+                    ))
+                    .into(),
+                );
+            }
+            held.heartbeat()?;
+        }
+        let settings = authority.reference_settings().ok_or_else(|| {
+            ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "confirmed creation settings missing",
+            ))
+        })?;
+        let mut manifest = ProjectManifest::new(project, &settings.name);
+        manifest.apply_settings(&settings);
+        manifest.created_at = authority.state().catalog.created_at;
+        manifest.updated_at = authority.state().catalog.updated_at;
+        let mut external = DesktopProjectWatcher::new(&canonical_root)?;
+        let receipt = authority.last_publication().ok_or_else(|| {
+            ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RecoveryRequired,
+                "confirmed creation receipt missing",
+            ))
+        })?;
+        external.initialize_from_publication(receipt);
+        Ok(Self {
+            root: canonical_root,
+            manifest,
+            access_mode: ProjectAccessMode::Writable,
+            principal: local_principal(project, "desktop"),
+            resource: Mutex::new(authority),
+            command_ids: Mutex::new(SystemIdGenerator),
+            external: Mutex::new(external),
+            _lease: Some(lease),
+            read_admission: None,
+        })
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }

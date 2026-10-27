@@ -61,6 +61,25 @@ pub struct ProjectStoreCapabilities {
 pub type ProjectStoreFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProjectStoreError>> + 'a>>;
 
+fn creation_command_store_error(error: crate::ProjectCommandError) -> ProjectStoreError {
+    use crate::ProjectErrorCode as Code;
+    let code = match error.code {
+        Code::InvalidRequest | Code::InvalidTarget => ProjectStoreErrorCode::InvalidRequest,
+        Code::BudgetExceeded => ProjectStoreErrorCode::BudgetExceeded,
+        Code::PermissionDenied => ProjectStoreErrorCode::PermissionDenied,
+        Code::TargetNotFound => ProjectStoreErrorCode::NotFound,
+        Code::RevisionConflict | Code::RevisionOverflow | Code::PathConflict => {
+            ProjectStoreErrorCode::Conflict
+        }
+        Code::Unsupported => ProjectStoreErrorCode::Unsupported,
+        Code::RecoveryRequired | Code::FaultedSession => ProjectStoreErrorCode::StorageUnavailable,
+        Code::Cancelled | Code::AdapterFailure | Code::OperationFailed => {
+            ProjectStoreErrorCode::Internal
+        }
+    };
+    ProjectStoreError::provider_with_code(code, "recover original project creation", error)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {
     #[error("original project creation needs reconciliation: {error}")]
@@ -153,6 +172,19 @@ impl ProjectStoreError {
 }
 
 pub trait ProjectStoreProvider {
+    /// Reconcile only the original creation candidate. The request is a
+    /// locator hint; the provider must reacquire authority and verify it.
+    fn recover_project_creation(
+        &self,
+        _request: crate::ProjectCreationRecoveryRequest,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "recover original project creation",
+            })
+        })
+    }
+
     /// Trusted Host codec registration for closed-project format migration.
     /// This capability is never supplied through a serialized author request.
     fn configure_migration_domain_registry(
@@ -492,6 +524,128 @@ mod desktop {
     use super::*;
     use crate::{DesktopProjectOpenError, DesktopProjectSessionRegistry, ProjectLeaseError};
 
+    const CREATION_LOCATION_BYTES: u64 = 16 * 1024;
+    const CREATION_LOCATION_PATH: &str = ".cell/creation-location.json";
+
+    // Provider coordinates only. This is neither author state nor a substitute
+    // for Lifecycle authority, the writer lease or original-plan validation.
+    #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NativeCreationLocation {
+        format: String,
+        version: u32,
+        project: ProjectId,
+        target: PathBuf,
+        retained_origin: PathBuf,
+    }
+
+    fn canonical_creation_target(root: &std::path::Path) -> Result<PathBuf, ProjectStoreError> {
+        if root.as_os_str().as_encoded_bytes().len() as u64 > CREATION_LOCATION_BYTES {
+            return Err(ProjectStoreError::InvalidLocator(
+                ProjectLocator::DesktopPath(root.to_owned()),
+            ));
+        }
+        db::ProjectLayout::new(root.to_owned())
+            .map_err(|error| desktop_layout_error("creation target", error))?;
+        let parent = root
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let parent = std::fs::canonicalize(parent).map_err(|error| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidLocator,
+                "creation target parent",
+                error,
+            )
+        })?;
+        let name = root.file_name().ok_or_else(|| {
+            ProjectStoreError::InvalidLocator(ProjectLocator::DesktopPath(root.to_owned()))
+        })?;
+        Ok(parent.join(name))
+    }
+
+    fn read_creation_location(
+        root: &std::path::Path,
+    ) -> Result<NativeCreationLocation, ProjectStoreError> {
+        use std::io::Read;
+        let path = root.join(CREATION_LOCATION_PATH);
+        let invalid = |error: String| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidRequest,
+                "original creation location",
+                error,
+            )
+        };
+        let unavailable = |error: std::io::Error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                invalid("original creation location record is missing; it is never guessed".into())
+            } else {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                    "read original creation location",
+                    error,
+                )
+            }
+        };
+        let metadata = std::fs::symlink_metadata(&path).map_err(&unavailable)?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() > CREATION_LOCATION_BYTES
+        {
+            return Err(invalid("creation location type/size".into()));
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        std::fs::File::open(&path)
+            .map_err(&unavailable)?
+            .take(CREATION_LOCATION_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(&unavailable)?;
+        if bytes.len() as u64 > CREATION_LOCATION_BYTES {
+            return Err(invalid("creation location exceeds budget".into()));
+        }
+        let record: NativeCreationLocation =
+            serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
+        if record.format != "cell-native-creation-location"
+            || record.version != 1
+            || serde_json::to_vec(&record).map_err(|error| invalid(error.to_string()))? != bytes
+            || !record.target.is_absolute()
+            || !record.retained_origin.is_absolute()
+            || canonical_creation_target(&record.target)? != record.target
+            || record.retained_origin.parent() != record.target.parent()
+            || !record
+                .retained_origin
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".cell-project-") && name.len() > 14)
+        {
+            return Err(invalid("creation location format/coordinates".into()));
+        }
+        Ok(record)
+    }
+
+    fn retain_creation_error(
+        context: crate::ProjectCreationRecoveryContext,
+        error: ProjectStoreError,
+    ) -> ProjectStoreError {
+        let known_rejection = matches!(
+            error.code(),
+            ProjectStoreErrorCode::InvalidRequest
+                | ProjectStoreErrorCode::InvalidLocator
+                | ProjectStoreErrorCode::PermissionDenied
+                | ProjectStoreErrorCode::AuthenticationRequired
+                | ProjectStoreErrorCode::Unsupported
+        );
+        let retained = ProjectStoreError::CreationRecovery {
+            context,
+            error: Box::new(error),
+        };
+        if known_rejection {
+            retained
+        } else {
+            ProjectStoreError::OutcomeUnknown(Box::new(retained))
+        }
+    }
+
     pub struct DesktopProjectStoreProvider {
         registry: DesktopProjectSessionRegistry,
         user_state_root: Option<PathBuf>,
@@ -563,6 +717,159 @@ mod desktop {
             }
         }
 
+        async fn recover_creation_transaction(
+            &self,
+            mut context: crate::ProjectCreationRecoveryContext,
+        ) -> Result<ProjectSessionHandle, ProjectStoreError> {
+            let result = async {
+                crate::ProjectCreationRecoveryRequest::new(context.clone())
+                    .validate().map_err(creation_command_store_error)?;
+                let invalid = |message: &str| ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest, "recover original project creation", message);
+                let ProjectLocator::DesktopPath(target_hint) = &context.target.locator else {
+                    return Err(ProjectStoreError::InvalidLocator(context.target.locator.clone()));
+                };
+                if context.browser_database.is_some()
+                    || context.target.project_id != context.publication.project()
+                {
+                    return Err(invalid("creation platform/project binding"));
+                }
+                let target = canonical_creation_target(target_hint)?;
+                let retained = match &context.retained_locator {
+                    Some(ProjectLocator::DesktopPath(path)) => {
+                        if path.as_os_str().as_encoded_bytes().len() as u64 > CREATION_LOCATION_BYTES {
+                            return Err(invalid("retained creation locator exceeds original record bound"));
+                        }
+                        let parent = path.parent().filter(|path| !path.as_os_str().is_empty())
+                            .unwrap_or_else(|| std::path::Path::new("."));
+                        let parent = std::fs::canonicalize(parent)
+                            .map_err(|error| ProjectStoreError::provider_with_code(ProjectStoreErrorCode::InvalidLocator, "retained creation parent", error))?;
+                        let name = path.file_name().ok_or_else(|| invalid("retained creation filename"))?;
+                        Some(parent.join(name))
+                    }
+                    Some(other) => return Err(ProjectStoreError::InvalidLocator(other.clone())),
+                    None => None,
+                };
+                let target_present = std::fs::symlink_metadata(&target).is_ok();
+                let staging = retained.as_ref().filter(|path| **path != target);
+                let staging_present = staging.is_some_and(|path| std::fs::symlink_metadata(path).is_ok());
+                if target_present && staging_present {
+                    return Err(ProjectStoreError::provider_with_code(ProjectStoreErrorCode::Conflict,
+                        "recover original project creation", "both retained and target workspaces exist; neither is overwritten or removed"));
+                }
+                let at_staging = !target_present && staging_present;
+                let actual_root = if at_staging {
+                    staging.cloned().ok_or_else(|| invalid("missing retained creation"))?
+                } else if target_present {
+                    target.clone()
+                } else {
+                    return Err(ProjectStoreError::provider_with_code(ProjectStoreErrorCode::NotFound,
+                        "recover original project creation", "original retained and target workspaces are absent"));
+                };
+                if self.registry.current(&target).is_some()
+                    || self.registry.current(&actual_root).is_some()
+                {
+                    return Err(ProjectStoreError::provider_with_code(ProjectStoreErrorCode::LeaseBusy,
+                        "recover original project creation", "an active Session owns this creation; recovery never replaces it"));
+                }
+                let project = context.publication.project();
+                let workspace = if at_staging {
+                    ProjectWorkspace::open_retained_creation(actual_root.clone(), &target, project)
+                } else {
+                    ProjectWorkspace::open_creation_target(actual_root.clone(), project)
+                }.map_err(|error| desktop_layout_error("validate original creation workspace", error))?;
+                let location = read_creation_location(&actual_root)?;
+                if location.project != project || location.target != target
+                    || at_staging && location.retained_origin != actual_root
+                    || retained.as_ref().is_some_and(|path| *path != location.retained_origin && *path != location.target)
+                {
+                    return Err(invalid("creation request does not match durable original location"));
+                }
+                let lease = Arc::new(std::sync::Mutex::new(
+                    crate::ProjectWriteLease::acquire(workspace.layout(), project)
+                        .map_err(|error| ProjectStoreError::provider_with_code(ProjectStoreErrorCode::LeaseBusy, "acquire creation recovery writer", error))?
+                ));
+                let guard = crate::ProjectReferenceWriterGuard::native(lease.clone());
+                if read_creation_location(&actual_root)? != location {
+                    return Err(invalid("creation location changed while acquiring writer"));
+                }
+                let storage = DesktopFsStorage::builder()
+                    .mount(StorageScheme::Project, &actual_root).build()
+                    .map_err(|error| ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, "mount original creation", error))?;
+                #[cfg(test)]
+                let storage = creation_test_storage::wrap(storage, &target, &actual_root);
+                if !at_staging {
+                    let head = VirtualPath::new(StorageScheme::Project, crate::publication::PROJECT_HEAD_PATH)
+                        .map_err(|error| invalid(&error.to_string()))?;
+                    storage.metadata(&head).map_err(|error| {
+                        if matches!(&error, StorageError::NotFound(_)) {
+                            invalid("published creation target has no HEAD; initial Source is staging-only")
+                        } else {
+                            ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, "read published creation HEAD", error)
+                        }
+                    })?;
+                }
+                let proof = crate::creation_recovery::recover_publication(
+                    &storage, &context.publication, &guard, &self.creation.domains()?, db::HistoryLimits::default(), at_staging, &context.target.name
+                ).await.map_err(creation_command_store_error)?;
+                // Locator metadata never supplies the project name authority.
+                // The actual validated publication supplies the returned record.
+                context.target.name = proof.name().to_owned();
+                context.publication = proof.publication().clone();
+                context.index_registered = false;
+                context.target.locator = ProjectLocator::DesktopPath(target.clone());
+                if at_staging {
+                    let published = lease.lock().map_err(|_| invalid("creation lease poisoned"))?
+                        .publish_creation_workspace(workspace, &target);
+                    if let Err(error) = &published {
+                        if let ProjectLayoutError::PublicationUncertain { phase, rename_confirmed, retained, .. } = error {
+                            context.stage = match phase {
+                                db::project_layout::WorkspacePublicationPhase::StagingSync => crate::ProjectCreationRecoveryStage::WorkspaceStagingSync,
+                                db::project_layout::WorkspacePublicationPhase::Rename => crate::ProjectCreationRecoveryStage::WorkspaceRename,
+                                db::project_layout::WorkspacePublicationPhase::ParentSync => crate::ProjectCreationRecoveryStage::WorkspaceParentSync,
+                            };
+                            context.rename_confirmed = *rename_confirmed;
+                            context.retained_locator = Some(ProjectLocator::DesktopPath(retained.clone()));
+                        }
+                    }
+                    published.map_err(|error| desktop_layout_error("publish retained original creation", error))?;
+                } else {
+                    workspace.sync_creation_parent()
+                        .map_err(|error| desktop_layout_error("ack original creation parent sync", error))?;
+                }
+                context.rename_confirmed = true;
+                context.retained_locator = Some(ProjectLocator::DesktopPath(target));
+                context.stage = crate::ProjectCreationRecoveryStage::Open;
+                // Consume the exact validated graph and remaining budget;
+                // ordinary open could instead finish a different Intent.
+                let opened = async {
+                    let ProjectLocator::DesktopPath(target) = &context.target.locator else {
+                        return Err(invalid("confirmed desktop target missing"));
+                    };
+                    let storage = DesktopFsStorage::builder().mount(StorageScheme::Project, target).build()
+                        .map_err(|error| ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, "mount confirmed creation", error))?;
+                    let authority = crate::ProjectResourceSession::open_confirmed_creation(storage, proof, SystemIdGenerator).await
+                        .map_err(|error| desktop_open_error("open exact confirmed creation", error.into()))?;
+                    let session = crate::DesktopProjectSession::adopt_confirmed_creation(target, authority, lease.clone())
+                        .map_err(|error| desktop_open_error("adopt confirmed creation", error))?;
+                    let session = self.registry.adopt_confirmed_creation(session)
+                        .map_err(|error| desktop_open_error("register confirmed creation", error))?;
+                    let session: ProjectSessionHandle = session;
+                    Ok(session)
+                }.await;
+                opened
+                    .map_err(|error| ProjectStoreError::PublishedNeedsOpen {
+                        record: context.target.clone(),
+                        error: Box::new(ProjectStoreError::CreationRecovery { context: context.clone(), error: Box::new(error) }),
+                    })
+            }.await;
+            match result {
+                Err(error @ ProjectStoreError::PublishedNeedsOpen { .. }) => Err(error),
+                Err(error) => Err(retain_creation_error(context, error)),
+                Ok(session) => Ok(session),
+            }
+        }
+
         async fn create_project_transaction(
             &self,
             request: ProjectCreateRequest,
@@ -598,6 +905,7 @@ mod desktop {
             let settings = manifest.settings();
             let staging = ProjectWorkspace::stage(&root, manifest)
                 .map_err(|error| desktop_layout_error("stage workspace", error))?;
+            let root = canonical_creation_target(&root)?;
             inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterWorkspace)?;
             let root_storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, staging.layout().root())
@@ -606,6 +914,69 @@ mod desktop {
                     ProjectStoreError::provider_with_code(
                         ProjectStoreErrorCode::StorageUnavailable,
                         "mount new project authority",
+                        error,
+                    )
+                })?;
+            #[cfg(test)]
+            let root_storage =
+                creation_test_storage::wrap(root_storage, &root, staging.layout().root());
+            let location = NativeCreationLocation {
+                format: "cell-native-creation-location".into(),
+                version: 1,
+                project,
+                target: root.clone(),
+                retained_origin: std::fs::canonicalize(staging.layout().root()).map_err(
+                    |error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "creation staging location",
+                            error,
+                        )
+                    },
+                )?,
+            };
+            let bytes = serde_json::to_vec(&location).map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest,
+                    "encode creation location",
+                    error,
+                )
+            })?;
+            if bytes.len() as u64 > CREATION_LOCATION_BYTES {
+                return Err(ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::InvalidRequest,
+                    "creation location",
+                    "location exceeds 16 KiB",
+                ));
+            }
+            root_storage
+                .write_atomic(
+                    &VirtualPath::new(StorageScheme::Project, CREATION_LOCATION_PATH).map_err(
+                        |error| {
+                            ProjectStoreError::provider_with_code(
+                                ProjectStoreErrorCode::InvalidRequest,
+                                "creation location path",
+                                error,
+                            )
+                        },
+                    )?,
+                    &bytes,
+                    &OperationContext::default().with_budget(CREATION_LOCATION_BYTES),
+                )
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "persist creation location",
+                        error,
+                    )
+                })?;
+            #[cfg(unix)]
+            std::fs::File::open(staging.layout().resource_storage_root())
+                .and_then(|file| file.sync_all())
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "sync creation location directory",
                         error,
                     )
                 })?;
@@ -678,7 +1049,7 @@ mod desktop {
                     {
                         // Disable TempDir cleanup under the actual owned guard,
                         // even if another strong owner or poisoning prevents unwrap.
-                        let retained = staging_owner
+                        let _retained = staging_owner
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .preserve_on_drop();
@@ -691,7 +1062,9 @@ mod desktop {
                                 name: name.to_owned(),
                                 locator: ProjectLocator::DesktopPath(root.clone()),
                             },
-                            retained_locator: Some(ProjectLocator::DesktopPath(retained)),
+                            retained_locator: Some(ProjectLocator::DesktopPath(
+                                location.retained_origin.clone(),
+                            )),
                             browser_database: None,
                             index_registered: false,
                         };
@@ -735,8 +1108,6 @@ mod desktop {
                 if let ProjectLayoutError::PublicationUncertain {
                     phase,
                     rename_confirmed,
-                    retained,
-                    destination,
                     ..
                 } = &error
                 {
@@ -760,10 +1131,14 @@ mod desktop {
                                 target: ProjectStoreRecord {
                                     project_id: project,
                                     name: name.to_owned(),
-                                    locator: ProjectLocator::DesktopPath(destination.clone()),
+                                    locator: ProjectLocator::DesktopPath(root.clone()),
                                 },
                                 retained_locator: Some(ProjectLocator::DesktopPath(
-                                    retained.clone(),
+                                    if *rename_confirmed {
+                                        root.clone()
+                                    } else {
+                                        location.retained_origin.clone()
+                                    },
                                 )),
                                 browser_database: None,
                                 index_registered: false,
@@ -788,8 +1163,19 @@ mod desktop {
             }
             .await;
             opened.map_err(|error| ProjectStoreError::PublishedNeedsOpen {
-                record,
-                error: Box::new(error),
+                record: record.clone(),
+                error: Box::new(ProjectStoreError::CreationRecovery {
+                    context: crate::ProjectCreationRecoveryContext {
+                        publication,
+                        stage: crate::ProjectCreationRecoveryStage::Open,
+                        rename_confirmed: true,
+                        retained_locator: Some(record.locator.clone()),
+                        target: record,
+                        browser_database: None,
+                        index_registered: false,
+                    },
+                    error: Box::new(error),
+                }),
             })
         }
     }
@@ -825,6 +1211,13 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn recover_project_creation(
+            &self,
+            request: crate::ProjectCreationRecoveryRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(self.recover_creation_transaction(request.context))
+        }
+
         fn register_domain_adapters(
             &self,
             domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
@@ -1410,6 +1803,16 @@ mod desktop {
     }
 
     #[cfg(test)]
+    mod creation_test_storage {
+        include!("creation_recovery_test_storage.rs");
+    }
+
+    #[cfg(test)]
+    mod creation_recovery_native_tests {
+        include!("creation_recovery_native_tests.rs");
+    }
+
+    #[cfg(test)]
     mod tests {
         use std::{
             fs,
@@ -1747,34 +2150,100 @@ mod desktop {
 
         #[test]
         fn post_publish_open_failure_still_leaves_a_valid_project() {
-            let temporary = tempfile::tempdir().unwrap();
-            let root = temporary.path().join("Atomic.cell");
-            let provider = DesktopProjectStoreProvider::with_user_state_root(
-                temporary.path().join("user-state"),
+            fn walk(
+                root: &std::path::Path,
+                dir: &std::path::Path,
+                files: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>,
+            ) {
+                for entry in fs::read_dir(dir).unwrap() {
+                    let entry = entry.unwrap();
+                    if entry.file_type().unwrap().is_dir() {
+                        walk(root, &entry.path(), files);
+                    } else {
+                        files.insert(
+                            entry.path().strip_prefix(root).unwrap().to_owned(),
+                            fs::read(entry.path()).unwrap(),
+                        );
+                    }
+                }
+            }
+            let artifacts = PathBuf::from(
+                "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r3b-creation-recovery/tests/store-post-publish-open",
             );
+            fs::create_dir_all(&artifacts).unwrap();
+            let persistent = tempfile::tempdir_in(&artifacts).unwrap().keep();
+            let root = persistent.join("Atomic.cell");
+            println!(
+                "post-publish ordinary-open persistent root={}",
+                persistent.display()
+            );
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(persistent.join("user-state"));
             let result = pollster::block_on(provider.create_project_transaction(
                 create_request(&root),
                 Some(DesktopProjectCreatePhase::AfterPublish),
             ));
+            let summary = match &result {
+                Err(error) => format!("{error:?}"),
+                Ok(_) => "unexpected successful creation".into(),
+            };
+            fs::write(persistent.join("original-create-result.txt"), summary).unwrap();
             let Err(ProjectStoreError::PublishedNeedsOpen { record, .. }) = result else {
                 panic!("published project must retain its creation receipt");
             };
             assert_eq!(record.locator, ProjectLocator::DesktopPath(root.clone()));
 
             let workspace = ProjectWorkspace::open(&root).unwrap();
-            let storage = DesktopFsStorage::builder()
-                .mount(
-                    StorageScheme::Project,
-                    workspace.layout().resource_storage_root(),
-                )
-                .build()
-                .unwrap();
-            let repository =
-                pollster::block_on(ResourceRepository::open(storage, SystemIdGenerator)).unwrap();
+            assert_eq!(record.project_id, workspace.manifest().project_id);
+            let before_head = fs::read(root.join(crate::publication::PROJECT_HEAD_PATH)).unwrap();
+            // reference初次publication已占PR1；从原Final指向的实际PublishedCommit核同一值。
+            let original_head: serde_json::Value = serde_json::from_slice(&before_head).unwrap();
+            let published: crate::reference_format::ObjectRef =
+                serde_json::from_value(original_head["root_view"]["published_commit"].clone())
+                    .unwrap();
+            let published_path =
+                crate::publication::resource_object_path(published.digest).unwrap();
+            let published_bytes = fs::read(root.join(published_path.path())).unwrap();
+            let published_bytes = db::publication_object_codec::decode(
+                published_bytes,
+                published.digest,
+                crate::reference_format::CONTROL_BYTES,
+            )
+            .unwrap();
+            let published_payload: serde_json::Value =
+                serde_json::from_slice(&published_bytes).unwrap();
+            let original_published_revision =
+                published_payload["payload"]["publication_generation"]
+                    .as_u64()
+                    .unwrap();
+            assert_eq!(original_published_revision, 1);
+            let objects = root.join(".cell/objects");
+            let mut before_objects = std::collections::BTreeMap::new();
+            walk(&objects, &objects, &mut before_objects);
+            // 已确认Final的普通打开走正式Provider；不调用RecoverCreation或旧格式Repository。
+            let session = pollster::block_on(
+                provider.open_project(record.locator.clone(), ProjectAccessMode::Writable),
+            )
+            .unwrap();
+            let catalog = session.current_catalog().unwrap();
+            fs::write(persistent.join("ordinary-open-receipt.json"), serde_json::to_vec_pretty(&serde_json::json!({"record":record,"manifest":session.manifest(),"catalog":catalog,"revision":session.current_project_revision().unwrap()})).unwrap()).unwrap();
+            assert_eq!(catalog.project_id, workspace.manifest().project_id);
+            assert_eq!(session.manifest().project_id, record.project_id);
             assert_eq!(
-                repository.catalog().project_id,
-                workspace.manifest().project_id
+                session.current_project_revision().unwrap(),
+                crate::ProjectRevision::new(1)
             );
+            assert_eq!(
+                session.current_project_revision().unwrap(),
+                crate::ProjectRevision::new(original_published_revision)
+            );
+            assert_eq!(
+                fs::read(root.join(crate::publication::PROJECT_HEAD_PATH)).unwrap(),
+                before_head
+            );
+            let mut after_objects = std::collections::BTreeMap::new();
+            walk(&objects, &objects, &mut after_objects);
+            assert_eq!(after_objects, before_objects);
         }
 
         #[test]
@@ -2080,6 +2549,24 @@ mod web {
             })
         }
 
+        fn recover_project_creation(
+            &self,
+            request: crate::ProjectCreationRecoveryRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let session = self
+                    .registry
+                    .recover_project_creation(request.context, self.creation.domains()?)
+                    .await
+                    .map_err(|error| match error {
+                        WebProjectError::Command(error) => creation_command_store_error(error),
+                        other => web_store_error("recover original project creation", other),
+                    })?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            })
+        }
+
         fn create_project_with_profile(
             &self,
             request: ProjectCreateRequest,
@@ -2250,9 +2737,8 @@ mod web {
                 ProjectStoreErrorCode::StorageUnavailable
             }
             WebProjectError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
-            WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => {
-                ProjectStoreErrorCode::LeaseBusy
-            }
+            WebProjectError::Lease(WebProjectLeaseError::Busy(_))
+            | WebProjectError::SessionBusy => ProjectStoreErrorCode::LeaseBusy,
             WebProjectError::Lease(WebProjectLeaseError::Unsupported)
             | WebProjectError::UnsupportedIndexSchema { .. } => ProjectStoreErrorCode::Unsupported,
             WebProjectError::ProjectNotIndexed(_) => ProjectStoreErrorCode::NotFound,
@@ -2275,8 +2761,7 @@ mod web {
             | WebProjectError::ResourceSession(_)
             | WebProjectError::ResourceOperation(_)
             | WebProjectError::Permission(_)
-            | WebProjectError::Command(_)
-            | WebProjectError::SessionBusy => ProjectStoreErrorCode::Internal,
+            | WebProjectError::Command(_) => ProjectStoreErrorCode::Internal,
         };
         ProjectStoreError::provider_with_code(code, operation, error)
     }

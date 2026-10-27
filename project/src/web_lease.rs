@@ -1,17 +1,72 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use db::ProjectId;
 use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+/// 只保留本 realm 已最终 Drop、尚未收到浏览器释放回执的原请求。
+/// 它不是租约或授锁证明；每次写入仍必须取得真实 ifAvailable grant。
+struct LocalReleaseCompletion {
+    request: Promise,
+}
+
+thread_local! {
+    static LOCAL_RELEASE_COMPLETIONS: RefCell<BTreeMap<String, Rc<LocalReleaseCompletion>>> =
+        RefCell::new(BTreeMap::new());
+}
+
+fn clear_local_release(name: &str, completed: &Rc<LocalReleaseCompletion>) {
+    LOCAL_RELEASE_COMPLETIONS.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        if pending
+            .get(name)
+            .is_some_and(|current| Rc::ptr_eq(current, completed))
+        {
+            pending.remove(name);
+        }
+    });
+}
+
+fn remember_local_release(name: String, request: Promise) {
+    let completion = Rc::new(LocalReleaseCompletion { request });
+    LOCAL_RELEASE_COMPLETIONS.with(|pending| {
+        pending
+            .borrow_mut()
+            .insert(name.clone(), completion.clone());
+    });
+    // 仅等待原 navigator.locks.request 的一次真实完成；完成即自动清理，
+    // 即使此名字不再申请，也不积累历史记录。未来申请者共享同一 Promise。
+    spawn_local(async move {
+        let _ = JsFuture::from(completion.request.clone()).await;
+        clear_local_release(&name, &completion);
+    });
+}
+
+async fn await_local_release(project: ProjectId, name: &str) -> Result<(), WebProjectLeaseError> {
+    let completion = LOCAL_RELEASE_COMPLETIONS.with(|pending| pending.borrow().get(name).cloned());
+    if let Some(completion) = completion {
+        let result = JsFuture::from(completion.request.clone()).await;
+        clear_local_release(name, &completion);
+        result.map_err(js_error)?;
+        // 并发申请若产生了另一代本地释放，不追随无界交接队列；保持 Busy，
+        // 也不能让旧回执清掉新条目或绕过下一次真实授锁。
+        if LOCAL_RELEASE_COMPLETIONS.with(|pending| pending.borrow().contains_key(name)) {
+            return Err(WebProjectLeaseError::Busy(project));
+        }
+    }
+    Ok(())
+}
 
 pub struct WebProjectWriteLease {
     project: ProjectId,
+    name: String,
     release: Option<Function>,
     _callback: Closure<dyn FnMut(JsValue) -> Promise>,
-    _request: Promise,
+    request: Promise,
 }
 
 impl WebProjectWriteLease {
@@ -35,6 +90,7 @@ impl WebProjectWriteLease {
     }
 
     async fn acquire_named(project: ProjectId, name: &str) -> Result<Self, WebProjectLeaseError> {
+        await_local_release(project, name).await?;
         let navigator = web_sys::window()
             .ok_or(WebProjectLeaseError::WindowUnavailable)?
             .navigator();
@@ -105,9 +161,10 @@ impl WebProjectWriteLease {
             .ok_or(WebProjectLeaseError::AcquireProtocol)?;
         Ok(Self {
             project,
+            name: name.into(),
             release: Some(release),
             _callback: callback,
-            _request: request_promise,
+            request: request_promise,
         })
     }
 }
@@ -115,7 +172,14 @@ impl WebProjectWriteLease {
 impl Drop for WebProjectWriteLease {
     fn drop(&mut self) {
         if let Some(release) = self.release.take() {
-            let _ = release.call1(&JsValue::UNDEFINED, &JsValue::UNDEFINED);
+            if release
+                .call1(&JsValue::UNDEFINED, &JsValue::UNDEFINED)
+                .is_ok()
+            {
+                // resolve hold 只发起释放；原 request Promise 完成才证明浏览器
+                // 已释放。登记发生在当前同步栈，不会先发出下一次同名申请。
+                remember_local_release(self.name.clone(), self.request.clone());
+            }
         }
     }
 }

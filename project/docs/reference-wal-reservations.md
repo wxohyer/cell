@@ -300,6 +300,40 @@ Native内核4、正式Blueprint/Fs及Port9、Chrome相关3门通过，实际byte
 生产fault开关或任何界面刷新。creation、结果expiry、实际kill/full IDB与GUI迟到结果
 保后续R3阶段，Preview继续暂停。
 
+## R3-B：创建的原 plan 恢复
+
+`ProjectLifecycleCommand::RecoverCreation` 接收原失败回执中的
+`ProjectCreationRecoveryContext`，沿 `ProjectStoreProvider::recover_project_creation`
+进入同一个 ProjectSession。能力为 `project.lifecycle.recover_creation`。context 可以
+传输和反序列化，但只是定位提示；当前授权、实际 writer guard、bootstrap、原 plan
+和全部对象仍须验证。Recover 的 command ID 绑定原 publication CID，不使用原 Create
+仅用于 Host 关联的 correlation ID。恢复不调用 Create 或 template factory。
+
+共享内核读取并校验原 plan 的精确 Source(None)、Intent、Final 字节及完整初始资源、
+领域与历史闭包。候选 HEAD overlay 只供完整 loader 只读验证，不代表已经发布。
+单次显式恢复从验证到 ACK、Session 交接共用一份有限预算；交接再次检查原 guard 和
+实际 exact Final，消费已验证候选，不能另开普通 open 完成外来的 Intent。foreign 或
+advanced HEAD、缺块、身份/名称不匹配均保留原现场并拒绝。
+
+Native 原创建在 staging 内写入并同步 16 KiB 上限的位置记录
+`.cell/creation-location.json`，绑定原 project、target 和 retained origin。它不替代
+发布证明或权限；缺记录不猜测路径。只有实际原 staging 且目标不存在才允许初始无
+HEAD；已经到达 target 的工程缺 HEAD 不得退回 Source 重新创建。源与目标同时存在
+不覆盖、不删除。跨 rename 保持同一个真实 lease ID，暂停并 join heartbeat 后移动，
+按实际 owner 记录重新绑定和启动 worker；parent sync 不确定仍保留原恢复坐标。
+
+Web 持有真实项目锁，核对规范数据库与实际 index。通知成功只表示浏览器接受派发，
+index 成功要求实际 transaction completion 和读回，保留已有导航时间。活动 Session
+返回 Busy，不能重 ACK 或建立第二 writer。正常释放 Session 后，同 context 可再次
+确认原 Final；同 realm 的后续申请最多等待上一份本地锁释放 completion 一次，再走
+原 `ifAvailable`，不排队等待外来 writer，也不把释放回执当作 grant。
+
+Native 文件、真实 Chrome IndexedDB、公有 Blueprint 模板及 Host/CLI 路由的验收
+分别登记在[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。生成外部
+故障现场的 testcase 只证明真实 Unknown 现场可供接续，不计为恢复通过。实际 CLI、
+GUI 与冷开有各自门禁；R3-C 结果生命周期和 R3-D 其余后端故障仍单独推进。设计决策见
+[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)。
+
 ## R1a 验收记录与当时限制
 
 任务目录 `cell-large-document-p2-p3-20261025/p3-revised-r1a/` 保存逐版原始失败与最终收据：

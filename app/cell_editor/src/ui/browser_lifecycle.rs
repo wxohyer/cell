@@ -230,6 +230,7 @@ impl BrowserLifecycleBridge {
             "busy":app.project_controller.has_pending_operation(),
                 "project":app.project_controller.current_project_id(),
                 "operation":"project.create_with_profile",
+                "operations":["project.create_with_profile","project.recover_creation"],
                 "profile":crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE,
             })
             .to_string(),
@@ -265,18 +266,31 @@ impl BrowserLifecycleBridge {
                     "lifecycle JSON byte budget",
                 ));
             }
-            let args: Value = serde_json::from_str(&text)
+            let mut args: Value = serde_json::from_str(&text)
                 .map_err(|_| BridgeError::new("invalid_request", "invalid lifecycle JSON"))?;
-            let Request::Project { intent } = crate::automation::lifecycle_protocol::tool_request(
-                "project.create_with_profile",
-                args,
-            )?
+            let operation = args
+                .as_object_mut()
+                .and_then(|object| object.remove("operation"))
+                .unwrap_or_else(|| json!("project.create_with_profile"));
+            let operation = operation
+                .as_str()
+                .filter(|operation| {
+                    matches!(
+                        *operation,
+                        "project.create_with_profile" | "project.recover_creation"
+                    )
+                })
+                .ok_or_else(|| {
+                    BridgeError::new("invalid_request", "unsupported browser lifecycle operation")
+                })?;
+            let Request::Project { intent } =
+                crate::automation::lifecycle_protocol::tool_request(operation, args)?
             else {
                 unreachable!("typed lifecycle parser");
             };
             // Same actual App gates/controller task/result consumer used by
             // Native. The Browser cannot select a Principal or implementation.
-            app.automation_project_intent("project.create_with_profile".into(), intent)
+            app.automation_project_intent(operation.into(), intent)
         })();
         if let Ok(result) = &result
             && result["project_pending"] == true

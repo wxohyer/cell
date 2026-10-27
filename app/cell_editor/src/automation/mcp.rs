@@ -358,7 +358,10 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     }
     if matches!(
         name,
-        "project.create" | "project.create_with_profile" | "project.open"
+        "project.create"
+            | "project.create_with_profile"
+            | "project.recover_creation"
+            | "project.open"
     ) {
         return request(
             &instance,

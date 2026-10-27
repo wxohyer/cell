@@ -8,6 +8,86 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R3-B 创建恢复：当前实施与验收
+
+本片从 `dd16a026` 接续 R3-A2，新增正式 `RecoverCreation` 生命周期命令及
+`project.lifecycle.recover_creation` 能力，Native/Web Provider、App 和 CLI 共用同一
+恢复路径。请求保留原 publication CID、plan、HEAD 摘要和目标；它们是待验证提示，
+不能替代实际位置、对象、权限或 writer guard。恢复不重发 Create，不再次执行模板。
+原 Create 的 Host correlation ID 与 Kernel publication CID 分别保留，恢复绑定后者。
+决策见[ADR-0037](../adr/0037-original-creation-recovery.md)，内核合同见
+[R3-B](../../project/docs/reference-wal-reservations.md#r3-b创建的原-plan-恢复)。
+
+共享层完整验证原初始候选与领域/历史闭包，再按原 Source、Intent、Final 续接；
+一份显式恢复预算贯穿验证、ACK 和 Session 交接。Native 新增有界位置记录，绑定原
+staging 与 target；同 lease ID 跨真实 no-overwrite rename 移动并重新绑定 heartbeat。
+Web 按实际 index 与数据库核验，保留既有导航时间；完成索引事务并读回，通知接受派发
+与其它 Tab 已处理分开。实际已有活动 Session 返回 Busy，释放后才允许同 context
+确认原 Final。
+
+本片实现、定向测试和限定实际运行验收已收口，静态门通过。分层验证如下，最终文档
+检查与独立Git提交以本片最终收据及Git历史为准。
+
+| 验证层 | 已核结果与证据 |
+| --- | --- |
+| Native Provider | 4 exact：NeedsOpen、Source/Intent/Final、真实 staging sync/rename/parent sync 权限故障、late target 双目录拒覆盖；同 lease ID 与完整字节断言通过。`tests/native-matrix-r8/` 中仅这4项为绿，随后旧db oracle红灯单独保留 |
+| db 原受影响回归 | 原 staging 不能普通 open；测试改用正式 retained creation reader，拒覆盖、target sentinel、bootstrap 与身份断言保持。`tests/db-r9/` 单项补验通过，不放宽生产 normal open |
+| 原受影响回归补门 | lease4、store创建/并发/拒覆盖/普通重开4、db布局6通过；`tests/strict-negative-r13/` 原7绿与 `tests/remainder-r15/` 旧store1/db6分账，不重复冒算缺省全包门 |
+| 真实 Chrome IDB | 2 exact：generation channel 构造失败、index 实际 commit 成功但客户端 ACK 丢失；原 context 恢复、现存时间保留、活动 Session/实际锁 Busy、释放后立即同 context 重复通过。`tests/web-release-fix-r5/` |
+| 新增严格拒绝门 | Native3 exact（能力/CID、反序列化改目标/项目/plan/Final、缺位置/plan/已发布HEAD/改位置/live owner）及真实IDB1 exact（已有index后丢HEAD/foreign DB）通过。保原context、零HEAD/IDB写入、完整材料不变、不返回部分Session；`tests/strict-negative-r12/` 与 `tests/strict-negative-r13/` 分别保能力门和剩余最终绿 |
+| 公有 Blueprint | 真实模板生成两份文档后用权限故障取得原 Unknown；恢复、新 Provider 重复确认与再次正式重开通过，factory count 始终2，完整 Asset/Revision/Catalog、HEAD/CAS 与内容一致。`tests/blueprint-public-r10/` 实际恢复1 exact |
+| Host/CLI 路由 | CLI FakeTransport 5、Host RouterOracle 3 exact，通过严格参数/CID/generation与不调用Create断言；不计真实Provider或GUI恢复。`tests/db-r9/` |
+| 实际 CLI 进程 | 独立尚未恢复的真实 Blueprint 故障现场，首恢复及另一新进程同 context 确认均退出0；原 publication CID、project、全部 nonlease 文件一致，retained 到 target，GUI专用现场未变。`runtime-cli-r11/results.json` |
+| 实际 Native GUI | 同签名候选正式 connected Recover，原 operation 后读为 created，身份/原CID/plan匹配，21个原非租约文件逐项相同；实际显示两 Blueprint，正常关闭后新PID普通冷开也显示原资源。`gui-actual/receipt.json` |
+| 实际 Web GUI | 最终wasm、隔离origin，正式Create1/fault1/Recover1；原context恢复后20条真实IDB逐键长度/SHA一致，窗口显示两Blueprint，实际持有项目锁Busy。关闭原tab后新页面从实际index普通打开成功；不是新浏览器进程冷开 |
+| 构建与静态 | locked Native/Web/CLI、环境/LFS和Native strict签名通过；格式135families/119headers、原完整format selftests及独立portable31全过，fmt/deps/diff通过。`tests/remainder-r15/`；最终docs检查单独登记，不冒称workspace/all-targets全跑 |
+
+另一个具名 fixture generator 只生成 CLI/GUI 各自独立的真实 Unknown 现场，不调用
+Recover，manifest 标记 `EXTERNAL_FIXTURE_ONLY`、`recovery_pass=false`；其执行通过
+不计恢复通过。受控生成物均在任务目录
+`cell-large-document-p2-p3-20261025/p3-r3b-creation-recovery/`。
+
+保留全部首红：Web 初次 active Busy 公共分类不准确，修正为既有 LeaseBusy；其后
+立即重复恢复仍 Busy，经真实 Drop/request completion trace 定位为锁释放 ACK 竞态。
+修复只等待本 realm 已 Drop 锁的真实 request completion 一次，随后仍走原 ifAvailable，
+没有 timer、抢锁或等待外来 writer；原无等待测试按原判据转绿。Native 测试包装器的
+两轮 trait 编译错误、旧 db retained reader oracle 错误分别保原日志，不计产品首红。
+严格负例的缺 plan 文本断言首轮猜错，最终按真实 StorageError Display 和该请求的确切
+VirtualPath 匹配，不改为任意 Err。受影响旧 post-publish 回归原本用旧 ResourceRepository
+读取 reference HEAD；ProjectWorkspace 已正常打开，旧 Repository 才报缺 schema_version。
+测试改走正式 Provider 普通 open，保发布回执、原身份与 HEAD/CAS 守恒；初稿又误用
+旧 INITIAL=0，按正式初始化的 PR1 合同纠正，两个测试首红均保留，不改生产基线。
+
+实际 GUI 限制原样保留：Native 首次 CLI 等待读报 attach grant 过期，但保留原
+operation；随后只查询该 operation 得到 completed/created，没有重发。只读审计确认
+是既有 Attach/Operation 两次 RPC 之间 generation 轮转的竞态，旧 Open 有相同记录；
+Recover 共用原等待路径。Native 首帧曾仍显示未打开，正常非作品交互后显示原工程，
+冷开显示正常；不据此宣称即时呈现时序无缺陷，也不在本片改整体界面刷新。两个 Native
+进程均已消失，但 supervisor 未捕获退出码，不写 exit0。Web 使用用户现有 Chrome
+profile 的独立 origin，正常关闭本轮 tab 并新页面重开，未重启用户浏览器进程。
+Web 的 indexed 缺 HEAD/foreign DB 拒绝当前对外诊断码仍为通用 Internal；正式 outcome
+保 Unknown、原context 与 `retry_safe=false`，没有改判 Applied 或允许重发。负例核
+实际原因和零写入；不据此宣称双端诊断码完全一致。
+
+Native signed SHA `73d7e1045907139589cfc20542eb6a0426f5417b8fe618d017cbc0e492996985`，
+最终 Web wasm SHA `06cf6ab935fd7c6f5159afc87e808660b8a20e15c12803517a088f782302d202`；
+CLI 首恢复与 GUI 连接使用 `5da3eb88…`，官方 helper 环境最终 CLI 为 `a3301784…`。
+最终官方CLI又在原CLI专用现场用原context实际幂等确认，退出0且完整非租约文件
+delta为空，见 `runtime-cli-final-idempotent-r15/receipt.json`；这是最终binary重复确认，
+两者分开登记，不把不同 binary 冒称同一首恢复。完整三包 manifest 与生产源码指纹在
+`gui-candidate/handoff-receipt.json`；补测试与最终文档单列预期差异，不能写整树零漂移。
+检查器仅更新两项静态声明/名称登记及配套reviewed profile；Root独立AST比较确认除
+`_EPH_DECLARATION_PROFILE`、`_EPH_BOUND_NAMES` 两个赋值外代码完全相等，原拒绝规则
+与反例未放宽。证据为 `source-review/final/root-checker-ast-review.json`。
+
+完整 R3 仍含 R3-C 结果生命周期及 R3-D 其余真实后端、kill 与 Host 故障验收，正常项目
+能力仍属 R4。本片不扩结果 expiry、界面刷新或 Preview。R3-D明确接续CLI原operation
+鉴权轮转、Native首帧视图滞后、最终Web新浏览器进程冷开，以及真实later HEAD/交接
+竞态与worker重启失败补门；源码有相应保护不代表这些组合已全部动态覆盖。最终交付
+仍需文档与独立提交门，不声称完整P3或完整R3完成。
+
+## 既有阶段记录
+
 R0 将 Main 的代码候选统一为 A18 Core／B13 Host／最新独立测试；private 只读保留。
 这次集中使用原冻结字节，不把复制或旧收据转记为新版本通过。R0 设计提交与后续实现
 提交分开；当前长链预算与 canonical/Saved 实现仍须按新阶段完成。

@@ -1613,8 +1613,19 @@ pub(crate) async fn open<S: AsyncStorage>(
     limits: db::HistoryLimits,
     fence: Option<PublicationFence>,
 ) -> Result<Loaded> {
+    let mut budget = Budget::cold();
+    open_with_budget(storage, access, domains, limits, fence, None, &mut budget).await
+}
+pub(crate) async fn open_with_budget<S: AsyncStorage>(
+    storage: &S,
+    access: crate::ProjectAccessMode,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    fence: Option<PublicationFence>,
+    expected_head: Option<BlobId>,
+    mut b: &mut Budget,
+) -> Result<Loaded> {
     use cell_storage::{OperationContext, StorageScheme, VirtualPath};
-    let mut b = Budget::cold();
     let bootstrap_path = VirtualPath::new(StorageScheme::Project, "project.json").map_err(io)?;
     let meta = storage.metadata_async(&bootstrap_path).await.map_err(io)?;
     require(
@@ -1643,6 +1654,12 @@ pub(crate) async fn open<S: AsyncStorage>(
     let original_head = codec::head_bytes(storage)
         .await?
         .ok_or_else(|| invalid("missing project HEAD"))?;
+    if expected_head.is_some_and(|expected| BlobId::for_bytes(&original_head) != expected) {
+        return Err(crate::ProjectCommandError::new(
+            crate::ProjectErrorCode::RevisionConflict,
+            "confirmed creation HEAD changed; no other publication is recovered",
+        ));
+    }
     let observed: Head = decode(&original_head, Role::PublicationPlan, &mut b)?;
     observed.validate()?;
     require(

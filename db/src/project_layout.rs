@@ -403,9 +403,147 @@ impl ProjectWorkspace {
     /// No limit is inferred from project-settings readers on a different path.
     pub fn open_with_manifest_reader(
         root: impl Into<PathBuf>,
-        mut reader: impl FnMut(&Path) -> Result<Vec<u8>, ProjectLayoutError>,
+        reader: impl FnMut(&Path) -> Result<Vec<u8>, ProjectLayoutError>,
     ) -> Result<Self, ProjectLayoutError> {
         let layout = ProjectLayout::new(root)?;
+        Self::open_layout_with_manifest_reader(layout, reader)
+    }
+
+    /// Open an existing retained creation directory without taking cleanup
+    /// ownership. This validates location and bootstrap identity only; the
+    /// owning Project must separately verify its original publication plan.
+    pub fn open_retained_creation(
+        root: impl Into<PathBuf>,
+        destination: &Path,
+        expected: ProjectId,
+    ) -> Result<Self, ProjectLayoutError> {
+        let root = root.into();
+        validate_workspace_path(destination)?;
+        let staging_name = root.file_name().and_then(|name| name.to_str());
+        if !staging_name.is_some_and(|name| name.starts_with(".cell-project-") && name.len() > 14)
+            || fs::canonicalize(non_empty_parent(&root))?
+                != fs::canonicalize(non_empty_parent(destination))?
+        {
+            return Err(ProjectLayoutError::InvalidWorkspacePath(root));
+        }
+        Self::open_creation_layout(ProjectLayout { root }, expected)
+    }
+
+    /// Validate a published creation target using the same bounded identity
+    /// view as retained staging, without trusting locator-supplied identity.
+    pub fn open_creation_target(
+        root: impl Into<PathBuf>,
+        expected: ProjectId,
+    ) -> Result<Self, ProjectLayoutError> {
+        Self::open_creation_layout(ProjectLayout::new(root)?, expected)
+    }
+
+    fn open_creation_layout(
+        layout: ProjectLayout,
+        expected: ProjectId,
+    ) -> Result<Self, ProjectLayoutError> {
+        let metadata = fs::symlink_metadata(layout.root())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(ProjectLayoutError::ExpectedDirectory(
+                layout.root().to_owned(),
+            ));
+        }
+        // A retained locator must not redirect the bootstrap or publication
+        // directories outside the candidate through a substituted symlink.
+        let mut paths = vec![
+            layout.manifest_path(),
+            layout.content_root(),
+            layout.resource_storage_root(),
+        ];
+        paths.extend(
+            REQUIRED_CONTENT_DIRECTORIES
+                .iter()
+                .map(|path| layout.content_root().join(path)),
+        );
+        paths.extend(
+            REQUIRED_INTERNAL_DIRECTORIES
+                .iter()
+                .map(|path| layout.resource_storage_root().join(path)),
+        );
+        for path in paths {
+            if fs::symlink_metadata(&path)?.file_type().is_symlink() {
+                return Err(ProjectLayoutError::InvalidWorkspacePath(path));
+            }
+        }
+        let workspace = Self::open_layout_with_manifest_reader(layout, |path| {
+            use std::io::Read;
+            let file = fs::File::open(path)?;
+            let metadata = file.metadata()?;
+            if !metadata.is_file() || metadata.len() > 64 * 1024 {
+                return Err(ProjectLayoutError::InvalidManifest(
+                    "retained bootstrap size/type".into(),
+                ));
+            }
+            // The original bootstrap bound is checked before allocation, then
+            // the shared decoder rechecks actual length and canonical bytes.
+            let mut bytes = Vec::with_capacity(metadata.len() as usize);
+            file.take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })?;
+        if workspace.manifest.project_id != expected {
+            return Err(ProjectLayoutError::InvalidManifest(
+                "retained creation project identity".into(),
+            ));
+        }
+        Ok(workspace)
+    }
+
+    /// Publish a verified retained creation without ever owning its cleanup.
+    /// Project must keep its actual writer capability across this operation.
+    /// In particular, an error must not delete either directory.
+    pub fn publish_retained_creation(self, destination: &Path) -> Result<Self, ProjectLayoutError> {
+        let checked = Self::open_retained_creation(
+            self.layout.root().to_owned(),
+            destination,
+            self.manifest.project_id,
+        )?;
+        let target = ProjectLayout::new(destination.to_owned())?;
+        if fs::symlink_metadata(destination).is_ok() {
+            return Err(ProjectLayoutError::AlreadyExists(destination.to_owned()));
+        }
+        let uncertain = |phase, rename_confirmed, error| ProjectLayoutError::PublicationUncertain {
+            phase,
+            rename_confirmed,
+            retained: if rename_confirmed {
+                destination.to_owned()
+            } else {
+                checked.layout.root().to_owned()
+            },
+            destination: destination.to_owned(),
+            error: Box::new(error),
+        };
+        sync_workspace(&checked.layout)
+            .map_err(|error| uncertain(WorkspacePublicationPhase::StagingSync, false, error))?;
+        publish_directory(checked.layout.root(), destination).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ProjectLayoutError::AlreadyExists(destination.to_owned())
+            } else {
+                uncertain(WorkspacePublicationPhase::Rename, false, error.into())
+            }
+        })?;
+        sync_parent(destination)
+            .map_err(|error| uncertain(WorkspacePublicationPhase::ParentSync, true, error))?;
+        Ok(Self {
+            layout: target,
+            manifest: checked.manifest,
+        })
+    }
+
+    /// Re-ACK only the containing directory barrier after a validated creation
+    /// rename. Existence alone is never an acknowledgement of that barrier.
+    pub fn sync_creation_parent(&self) -> Result<(), ProjectLayoutError> {
+        sync_parent(self.layout.root())
+    }
+
+    fn open_layout_with_manifest_reader(
+        layout: ProjectLayout,
+        mut reader: impl FnMut(&Path) -> Result<Vec<u8>, ProjectLayoutError>,
+    ) -> Result<Self, ProjectLayoutError> {
         if !layout.root().is_dir() {
             return Err(ProjectLayoutError::MissingRequiredPath(
                 layout.root().to_owned(),
@@ -474,12 +612,18 @@ impl StagedProjectWorkspace {
     }
 
     pub fn publish(self) -> Result<ProjectWorkspace, ProjectLayoutError> {
-        if self.destination.root().exists() {
-            return Err(ProjectLayoutError::AlreadyExists(
-                self.destination.root().to_owned(),
-            ));
-        }
         let mut this = self;
+        if this.destination.root().exists() {
+            let retained = this.preserve_on_drop();
+            let destination = this.destination.root().to_owned();
+            return Err(ProjectLayoutError::PublicationUncertain {
+                phase: WorkspacePublicationPhase::Rename,
+                rename_confirmed: false,
+                retained,
+                destination: destination.clone(),
+                error: Box::new(ProjectLayoutError::AlreadyExists(destination)),
+            });
+        }
         if let Err(error) = sync_workspace(&this.staged_layout) {
             let retained = this.preserve_on_drop();
             return Err(ProjectLayoutError::PublicationUncertain {
@@ -491,18 +635,18 @@ impl StagedProjectWorkspace {
             });
         }
         if let Err(error) = publish_directory(this.directory.path(), this.destination.root()) {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(ProjectLayoutError::AlreadyExists(
-                    this.destination.root().to_owned(),
-                ));
-            }
             let retained = this.preserve_on_drop();
+            let error = if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ProjectLayoutError::AlreadyExists(this.destination.root().to_owned())
+            } else {
+                error.into()
+            };
             return Err(ProjectLayoutError::PublicationUncertain {
                 phase: WorkspacePublicationPhase::Rename,
                 rename_confirmed: false,
                 retained,
                 destination: this.destination.root().to_owned(),
-                error: Box::new(error.into()),
+                error: Box::new(error),
             });
         }
         if let Err(error) = sync_parent(this.destination.root()) {
@@ -934,16 +1078,63 @@ mod tests {
 
     #[test]
     fn staged_workspace_publish_refuses_a_late_destination() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().join("Raced.cell");
-        let staged = ProjectWorkspace::stage(&root, manifest()).unwrap();
+        let artifacts = PathBuf::from(
+            "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r3b-creation-recovery/tests/db-late-target",
+        );
+        fs::create_dir_all(&artifacts).unwrap();
+        let persistent = tempfile::tempdir_in(&artifacts).unwrap().keep();
+        let root = persistent.join("Raced.cell");
+        let expected = manifest();
+        let staged = ProjectWorkspace::stage(&root, expected.clone()).unwrap();
+        let original_staging = staged.layout().root().to_owned();
+        let original_bootstrap = fs::read(staged.layout().manifest_path()).unwrap();
         fs::create_dir(&root).unwrap();
+        let sentinel = root.join("foreign-sentinel.bin");
+        fs::write(&sentinel, b"late destination must not be overwritten").unwrap();
 
-        assert!(matches!(
-            staged.publish(),
-            Err(ProjectLayoutError::AlreadyExists(path)) if path == root
-        ));
+        let result = staged.publish();
+        let summary = match &result {
+            Err(error) => format!("{error:?}"),
+            Ok(_) => "unexpected successful publication".into(),
+        };
+        fs::write(persistent.join("publication-error.txt"), summary).unwrap();
+        println!(
+            "db late destination persistent root={}",
+            persistent.display()
+        );
+        let Err(ProjectLayoutError::PublicationUncertain {
+            phase,
+            rename_confirmed,
+            retained,
+            destination,
+            error,
+        }) = result
+        else {
+            panic!(
+                "complete staged candidate must remain available after late destination refusal"
+            );
+        };
+        assert_eq!(phase, WorkspacePublicationPhase::Rename);
+        assert!(!rename_confirmed);
+        assert_eq!(destination, root);
+        assert!(matches!(*error, ProjectLayoutError::AlreadyExists(ref path) if *path == root));
         assert!(root.is_dir());
+        assert_eq!(
+            fs::read(&sentinel).unwrap(),
+            b"late destination must not be overwritten"
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(retained, original_staging);
+        assert!(retained.is_dir());
+        assert_eq!(
+            fs::read(retained.join(MANIFEST_FILE)).unwrap(),
+            original_bootstrap
+        );
+        assert_bootstrap(&original_bootstrap, expected.project_id);
+        let reopened =
+            ProjectWorkspace::open_retained_creation(&retained, &root, expected.project_id)
+                .unwrap();
+        assert_identity(reopened.manifest(), expected.project_id);
     }
 
     #[test]

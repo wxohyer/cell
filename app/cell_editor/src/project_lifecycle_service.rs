@@ -130,6 +130,220 @@ pub async fn execute_create(
     result
 }
 
+fn recovery_object_has_exact_fields(value: &serde_json::Value, keys: &[&str]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+    })
+}
+
+/// Strict wire decoding for the original readonly context. Nested provider
+/// locator/record types also reject unknown fields at this external Host boundary.
+pub fn decode_creation_recovery_context(
+    value: serde_json::Value,
+) -> Result<cell_project::ProjectCreationRecoveryContext, String> {
+    if !recovery_object_has_exact_fields(
+        &value,
+        &[
+            "publication",
+            "stage",
+            "rename_confirmed",
+            "target",
+            "retained_locator",
+            "browser_database",
+            "index_registered",
+        ],
+    ) || !recovery_object_has_exact_fields(
+        &value["publication"],
+        &[
+            "project",
+            "publication",
+            "plan",
+            "source_head",
+            "intent_head",
+            "final_head",
+            "storage_generation",
+        ],
+    ) || !recovery_object_has_exact_fields(&value["target"], &["project_id", "name", "locator"])
+        || !recovery_object_has_exact_fields(&value["target"]["locator"], &["kind", "value"])
+        || (!value["retained_locator"].is_null()
+            && !recovery_object_has_exact_fields(&value["retained_locator"], &["kind", "value"]))
+    {
+        return Err(
+            "recovery context must match the complete declared schema without extra fields".into(),
+        );
+    }
+    let context = serde_json::from_value(value)
+        .map_err(|error| format!("invalid recovery context: {error}"))?;
+    validate_creation_recovery_context(&context).map_err(|error| error.to_string())?;
+    Ok(context)
+}
+
+pub fn decode_creation_recovery_request(
+    value: serde_json::Value,
+) -> Result<cell_project::ProjectCreationRecoveryRequest, String> {
+    let mut object = value
+        .as_object()
+        .cloned()
+        .filter(|object| object.len() == 1 && object.contains_key("context"))
+        .ok_or_else(|| "creation recovery request requires only context".to_owned())?;
+    let context =
+        decode_creation_recovery_context(object.remove("context").expect("checked context"))?;
+    Ok(cell_project::ProjectCreationRecoveryRequest { context })
+}
+
+/// Validate untrusted recovery coordinates without interpreting the publication plan.
+/// Provider revalidates storage, identity and the original publication under its lease.
+pub fn validate_creation_recovery_context(
+    context: &cell_project::ProjectCreationRecoveryContext,
+) -> Result<(), ProjectStoreError> {
+    let invalid = |message| {
+        ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidLocator,
+            "recover editor project creation",
+            message,
+        )
+    };
+    if serde_json::to_vec(context).map_or(true, |bytes| bytes.len() > 16 * 1024) {
+        return Err(invalid("creation recovery context exceeds 16 KiB"));
+    }
+    let target = context.target();
+    if target.name.is_empty()
+        || target.name.len() > 255
+        || target.name.chars().any(char::is_control)
+    {
+        return Err(invalid("invalid recovery target name"));
+    }
+    for (locator, is_target) in std::iter::once((&target.locator, true))
+        .chain(context.retained_locator().map(|locator| (locator, false)))
+    {
+        match locator {
+            ProjectLocator::DesktopPath(path)
+                if !path.is_absolute()
+                    || path.to_str().is_none_or(|text| {
+                        text.len() > 4096 || text.chars().any(char::is_control)
+                    })
+                    || path.components().any(|part| {
+                        matches!(
+                            part,
+                            std::path::Component::CurDir | std::path::Component::ParentDir
+                        )
+                    })
+                    || (is_target
+                        && path
+                            .extension()
+                            .is_none_or(|ext| !ext.eq_ignore_ascii_case("cell"))) =>
+            {
+                return Err(invalid(
+                    "recovery requires normalized absolute UTF-8 paths and a .cell target",
+                ));
+            }
+            ProjectLocator::RemoteProject(text)
+                if text.is_empty() || text.len() > 1024 || text.chars().any(char::is_control) =>
+            {
+                return Err(invalid("invalid remote recovery locator"));
+            }
+            _ => {}
+        }
+    }
+    if context.browser_database().is_some_and(|text| {
+        text.is_empty() || text.len() > 1024 || text.chars().any(char::is_control)
+    }) {
+        return Err(invalid("invalid browser recovery database hint"));
+    }
+    Ok(())
+}
+
+/// Recover the existing creation through the same authorized lifecycle Command.
+/// Registration never re-runs a template factory or allocates new author identities.
+pub async fn execute_recover_creation(
+    provider: &dyn ProjectStoreProvider,
+    request: ProjectLifecycleRequest,
+) -> ProjectLifecycleResult {
+    let ProjectLifecycleCommand::RecoverCreation(recovery) = &request.command else {
+        return ProjectLifecycleResult {
+            command_id: request.command_id,
+            outcome: ProjectLifecycleOutcome::Rejected(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::Unsupported,
+                "recover editor project creation",
+                "requires RecoverCreation Command",
+            )),
+        };
+    };
+    let validation = validate_creation_recovery_context(&recovery.context);
+    let locator = recovery.context.target().locator.clone();
+    if let Err(error) = validation {
+        return ProjectLifecycleResult {
+            command_id: request.command_id,
+            outcome: ProjectLifecycleOutcome::Rejected(error),
+        };
+    }
+    let mut result = ProjectLifecycleCommands::trusted_local(provider)
+        .execute(request)
+        .await;
+    result.outcome = match result.outcome {
+        ProjectLifecycleOutcome::Created(session) => {
+            match crate::session_api::configure_product_session(session.as_ref()) {
+                Ok(()) => ProjectLifecycleOutcome::Created(session),
+                Err(error) => {
+                    let manifest = session.manifest();
+                    ProjectLifecycleOutcome::CreatedNeedsOpen {
+                        record: ProjectStoreRecord {
+                            project_id: manifest.project_id,
+                            name: manifest.name.clone(),
+                            locator,
+                        },
+                        error: ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::Internal,
+                            "configure recovered editor project",
+                            error.to_string(),
+                        ),
+                    }
+                }
+            }
+        }
+        other => other,
+    };
+    result
+}
+
+/// A terminal one-shot recovery receipt. Dropping the returned Session releases
+/// its writer lease; no endpoint or live connection is published by this adapter.
+pub async fn recover_creation_closed(
+    provider: &dyn ProjectStoreProvider,
+    request: cell_project::ProjectCreationRecoveryRequest,
+) -> serde_json::Value {
+    let locator = request.context.target().locator.clone();
+    let result =
+        execute_recover_creation(provider, ProjectLifecycleRequest::recover_creation(request))
+            .await;
+    closed_creation_result(result, Some(locator))
+}
+
+fn closed_creation_result(
+    result: ProjectLifecycleResult,
+    locator: Option<ProjectLocator>,
+) -> serde_json::Value {
+    let command = result.command_id;
+    match result.outcome {
+        ProjectLifecycleOutcome::Migrated(proof) => {
+            serde_json::json!({"status":"migrated","command_id":command,"proof":proof,"closed_terminal":true,"retry_safe":false})
+        }
+        ProjectLifecycleOutcome::Created(session) => {
+            let manifest = session.manifest();
+            serde_json::json!({"status":"created","command_id":command,"project":manifest.project_id,"name":manifest.name,"locator":locator.unwrap_or(ProjectLocator::BrowserProject(manifest.project_id)),"closed_terminal":true,"retry_safe":false})
+        }
+        ProjectLifecycleOutcome::CreatedNeedsOpen { record, error } => {
+            serde_json::json!({"status":"created_needs_open","command_id":command,"record":record,"closed_terminal":true,"retry_safe":false,"provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("created_needs_open"))})
+        }
+        ProjectLifecycleOutcome::Rejected(error) => {
+            serde_json::json!({"status":"rejected","command_id":command,"closed_terminal":true,"retry_safe":false,"error":closed_creation_error(&error,serde_json::json!(error.code()))})
+        }
+        ProjectLifecycleOutcome::Unknown(error) => {
+            serde_json::json!({"status":"unknown","command_id":command,"closed_terminal":true,"retry_safe":false,"provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("unknown"))})
+        }
+    }
+}
+
 /// A one-invocation local creation result. It deliberately publishes no endpoint
 /// or fake live session; opening/serving is a separate explicit operation.
 pub async fn create_closed(
@@ -169,29 +383,7 @@ pub async fn create_closed_with_profile(
         None => ProjectLifecycleRequest::create(create),
     };
     let result = execute_create(provider, request).await;
-    let command = result.command_id;
-    let mut value = match result.outcome {
-        ProjectLifecycleOutcome::Migrated(proof) => {
-            serde_json::json!({"status":"migrated","command_id":command,"proof":proof,"closed_terminal":true,"retry_safe":false})
-        }
-        ProjectLifecycleOutcome::Created(session) => {
-            let manifest = session.manifest();
-            serde_json::json!({"status":"created","command_id":command,
-                "project":manifest.project_id,"name":manifest.name,
-                "locator":locator.unwrap_or(ProjectLocator::BrowserProject(manifest.project_id)),
-                "closed_terminal":true,"retry_safe":false})
-        }
-        ProjectLifecycleOutcome::CreatedNeedsOpen { record, error } => serde_json::json!({
-            "status":"created_needs_open","command_id":command,"record":record,
-            "closed_terminal":true,"retry_safe":false,
-            "provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("created_needs_open"))}),
-        ProjectLifecycleOutcome::Rejected(error) => serde_json::json!({
-            "status":"rejected","command_id":command,"closed_terminal":true,"retry_safe":false,
-            "error":closed_creation_error(&error,serde_json::json!(error.code()))}),
-        ProjectLifecycleOutcome::Unknown(error) => serde_json::json!({
-            "status":"unknown","command_id":command,"closed_terminal":true,"retry_safe":false,
-            "provider_error_code":error.code(),"error":closed_creation_error(&error,serde_json::json!("unknown"))}),
-    };
+    let mut value = closed_creation_result(result, locator);
     if let Some(profile) = profile {
         if let Some(object) = value.as_object_mut() {
             object.insert(

@@ -57,6 +57,9 @@ pub struct ProjectWriteLease {
     record: ProjectWriteLeaseRecord,
     heartbeat_worker: Option<LeaseHeartbeatWorker>,
     health_error: Arc<Mutex<Option<String>>>,
+    // Ambiguous relocation must never remove an owner at a guessed path.
+    cleanup_on_drop: bool,
+    creation_cleanup_identity: Option<ProjectWriteLeaseRecord>,
 }
 
 impl ProjectWriteLease {
@@ -165,12 +168,15 @@ impl ProjectWriteLease {
                 return Err(ProjectLeaseError::HeartbeatWorker(error.to_string()));
             }
         };
+        let original_owner = record.clone();
         Ok(Self {
             path,
             heartbeat_path,
             record,
             heartbeat_worker: Some(heartbeat_worker),
             health_error,
+            cleanup_on_drop: true,
+            creation_cleanup_identity: Some(original_owner),
         })
     }
 
@@ -204,6 +210,94 @@ impl ProjectWriteLease {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
+
+    /// Move only the retained creation protected by this actual lease. The
+    /// owner record moves with the directory; its lease ID is never released
+    /// and reacquired between staging and publication.
+    pub(crate) fn publish_creation_workspace(
+        &mut self,
+        workspace: db::ProjectWorkspace,
+        destination: &Path,
+    ) -> Result<db::ProjectWorkspace, db::ProjectLayoutError> {
+        let failure = |message: String| db::ProjectLayoutError::Io(std::io::Error::other(message));
+        if let Some(error) = self.health_error() {
+            return Err(failure(error));
+        }
+        if self.path != workspace.layout().resource_storage_root().join(LEASE_FILE)
+            || self.record.project_id != workspace.manifest().project_id
+        {
+            return Err(failure("creation lease/workspace binding changed".into()));
+        }
+        self.heartbeat()
+            .map_err(|error| failure(error.to_string()))?;
+        let owner = match read_creation_owner_record(&self.path) {
+            Ok(owner) => owner,
+            Err(error) => {
+                self.cleanup_on_drop = false;
+                if let Some(mut worker) = self.heartbeat_worker.take() {
+                    worker.stop();
+                }
+                return Err(failure(error.to_string()));
+            }
+        };
+        // Compare against the immutable snapshot captured at acquisition,
+        // including its timestamp. Manual heartbeat updates only self.record
+        // and the sidecar; no field is copied from untrusted owner bytes.
+        if self.creation_cleanup_identity.as_ref() != Some(&owner) {
+            self.cleanup_on_drop = false;
+            if let Some(mut worker) = self.heartbeat_worker.take() {
+                worker.stop();
+            }
+            return Err(failure(
+                "creation lease complete owner identity changed".into(),
+            ));
+        }
+        if let Some(mut worker) = self.heartbeat_worker.take() {
+            worker.stop();
+        }
+        if let Some(error) = self.health_error() {
+            return Err(failure(error));
+        }
+        let source_root = workspace.layout().root().to_owned();
+        let target = db::ProjectLayout::new(destination.to_owned())?;
+        let target_path = target.resource_storage_root().join(LEASE_FILE);
+        let result = workspace.publish_retained_creation(destination);
+        let source_owner = read_creation_owner_record(&self.path).ok();
+        let target_owner = read_creation_owner_record(&target_path).ok();
+        let source_present = fs::symlink_metadata(&source_root).is_ok();
+        let target_present = fs::symlink_metadata(destination).is_ok();
+        let at_source = source_present && source_owner.as_ref() == Some(&owner);
+        let at_target = target_present && target_owner.as_ref() == Some(&owner);
+        if at_target && !source_present {
+            self.path = target_path;
+            self.heartbeat_path = heartbeat_path(&self.path, self.record.lease_id);
+        } else if !at_source || at_target || result.is_ok() {
+            self.cleanup_on_drop = false;
+            let message =
+                "creation lease location is ambiguous; both workspaces and owner records retained"
+                    .to_owned();
+            *self
+                .health_error
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(message.clone());
+            return Err(failure(message));
+        }
+        // Identity decides where the still-held lease is located. It does not
+        // turn a rename/parent-sync error into a publication acknowledgement.
+        self.heartbeat()
+            .map_err(|error| failure(error.to_string()))?;
+        self.heartbeat_worker = Some(
+            LeaseHeartbeatWorker::spawn(
+                self.path.clone(),
+                self.heartbeat_path.clone(),
+                self.record.lease_id,
+                HEARTBEAT_INTERVAL,
+                Arc::clone(&self.health_error),
+            )
+            .map_err(|error| failure(error.to_string()))?,
+        );
+        result
+    }
 }
 
 impl Drop for ProjectWriteLease {
@@ -211,9 +305,45 @@ impl Drop for ProjectWriteLease {
         if let Some(mut worker) = self.heartbeat_worker.take() {
             worker.stop();
         }
-        remove_owner_if_matches(&self.path, self.record.lease_id);
-        let _ = fs::remove_file(&self.heartbeat_path);
+        let identity_matches = self
+            .creation_cleanup_identity
+            .as_ref()
+            .is_none_or(|expected| {
+                read_creation_owner_record(&self.path).ok().as_ref() == Some(expected)
+            });
+        if self.cleanup_on_drop && identity_matches {
+            remove_owner_if_matches(&self.path, self.record.lease_id);
+            let _ = fs::remove_file(&self.heartbeat_path);
+        }
     }
+}
+
+// Relocation reads both possible owner paths, including an untrusted occupied
+// target. Bound allocation and compare the complete canonical owner record.
+fn read_creation_owner_record(path: &Path) -> Result<ProjectWriteLeaseRecord, ProjectLeaseError> {
+    use std::io::Read;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 {
+        return Err(ProjectLeaseError::ProcessIdentity(
+            "creation owner type/size".into(),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    fs::File::open(path)?
+        .take(64 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > 64 * 1024 {
+        return Err(ProjectLeaseError::ProcessIdentity(
+            "creation owner exceeds bound".into(),
+        ));
+    }
+    let owner: ProjectWriteLeaseRecord = serde_json::from_slice(&bytes)?;
+    if owner.version != LEASE_FORMAT_VERSION || serde_json::to_vec_pretty(&owner)? != bytes {
+        return Err(ProjectLeaseError::ProcessIdentity(
+            "creation owner full record changed".into(),
+        ));
+    }
+    Ok(owner)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

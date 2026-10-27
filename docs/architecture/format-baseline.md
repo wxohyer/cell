@@ -50,6 +50,24 @@ checker 中的封闭声明、绑定名称和两个方法 token profile 与独立
 仍为 134 个 family、118 个 envelope/codec header。静态登记不证明闭包、预算或
 运行验收通过，实际阶段证据见[当前进展](../development/large-document-p2-p3-progress.md)。
 
+R3-B 新增 Native Provider 的位置元数据 family `cell-native-creation-location`：
+实际 `NativeCreationLocation` 位于 `project/src/store.rs`，固定文件为
+`.cell/creation-location.json`，必填 wire 字段为 `format / version / project / target / retained_origin`，
+其中 `format` 严格为 `cell-native-creation-location`、`version` 严格为 1。它在原 staging 中、
+initialization publication 之前以至多 16 KiB 的规范 JSON 原子写入并同步元数据目录。
+reader 拒绝符号链接、非文件、超限与非规范字节，核对身份、版本、绝对规范目标及同父 staging；
+恢复调用者再与实际 Project、bootstrap、原 plan 和路径绑定，取得 writer lease 后重读相等。
+它仅约束原创建目的地，不是作者状态、恢复权限或发布成功证明；缺失时保留材料并拒绝，不补猜记录。
+登记因此由前述 134 family／118 header 增为 135 family／119 header，没有为请求 context
+伪造新持久信封。具体边界见 [ADR-0037](../adr/0037-original-creation-recovery.md)。
+
+本项精确登记 location reader 的 `from_slice / to_vec` 与原 create producer 的 `to_vec`。
+Host 的 `decode_creation_recovery_context / from_value` 与有界编码另按内部 DTO 登记，
+完整字段检查先于类型解码；不新增 context 持久信封。扫描器函数、匹配规则和负例不变。
+Core 仅新增 `ReferenceLoaded / open_with_budget / CreationPublicationPlan` 私有重导出，
+对应父文件声明 profile 57→59 与四个 bound name 精确登记；schema、codec、模块清单及方法 token
+profile 不变，未增加原 publication wire 格式。静态登记不代替独立故障、租约、重开或 Native/Web 运行验收。
+
 P3.0a 另登记 8 个 **codec-only / 未接线**固定角色对象：`EntryRecord`、`EffectRecord`、
 `StackNode`、`HistoryRoot`、`AuthorRootSet`、`PublicationContext`、`RootDescriptor` 和
 `WalFrameV2`。其 owner 为 [history_objects.rs](../../project/src/history_objects.rs)，

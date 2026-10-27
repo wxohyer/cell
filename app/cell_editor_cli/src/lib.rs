@@ -124,6 +124,21 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         })?;
         return transport.local_format(input);
     }
+    if args.command == Command::ProjectRecoverCreation && args.project.is_some() {
+        let request = cell_editor::project_lifecycle_service::decode_creation_recovery_request(
+            read_input(&args.input, stdin)?,
+        )
+        .map_err(|error| BridgeError::new("invalid_request", error))?;
+        let target =
+            cell_project::ProjectLocator::DesktopPath(args.project.clone().expect("closed target"));
+        if request.context.target().locator != target {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "--project must equal the original recovery target locator",
+            ));
+        }
+        return transport.local_recover_creation(request);
+    }
     if args.command == Command::ProjectCreate && args.project.is_some() {
         require_empty_input(stdin)?;
         let name = args.name.clone().ok_or_else(|| {
@@ -723,7 +738,10 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     ) {
         return decode_runtime_input(command, value);
     }
-    if matches!(command, Command::ProjectCreate | Command::ProjectOpen) {
+    if matches!(
+        command,
+        Command::ProjectCreate | Command::ProjectRecoverCreation | Command::ProjectOpen
+    ) {
         let object = value.as_object_mut().ok_or_else(|| {
             BridgeError::new(
                 "invalid_request",
@@ -740,6 +758,8 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
             "intent".into(),
             json!(if *command == Command::ProjectCreate {
                 "create"
+            } else if *command == Command::ProjectRecoverCreation {
+                "recover_creation"
             } else {
                 "open"
             }),

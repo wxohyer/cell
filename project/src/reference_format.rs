@@ -35,6 +35,7 @@ mod wal_budget;
 mod wal_projection;
 mod wal_reservation;
 pub(crate) use load::open as load;
+pub(crate) use load::{Loaded as ReferenceLoaded, open_with_budget};
 pub(crate) use result_budget::admit as admit_result_details;
 pub(crate) use wal_budget::admit as admit_wal_refs;
 pub(crate) use wal_projection::{
@@ -60,6 +61,7 @@ pub(crate) use codec::{
 pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};
 pub(crate) use index::{Index, IndexProjectionStepper};
+pub(crate) use publication::CreationPublicationPlan;
 pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
 pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 pub(crate) use runtime::{

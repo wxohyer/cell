@@ -166,6 +166,14 @@ pub trait Transport {
             "this transport has no trusted closed-project format lifecycle adapter",
         ))
     }
+    fn local_recover_creation(
+        &mut self,
+        _request: cell_project::ProjectCreationRecoveryRequest,
+    ) -> Reply {
+        Err(BridgeError::unsupported(
+            "this transport has no trusted closed creation recovery adapter",
+        ))
+    }
     fn local_create(&mut self, _name: String) -> Reply {
         Err(BridgeError::unsupported(
             "this transport has no trusted standalone create adapter",

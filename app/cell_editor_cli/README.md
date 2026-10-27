@@ -11,6 +11,31 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
 A2 已接入 typed intent 与原 prepare/apply/cancel/save；本轮三域、GUI/Headless 与保存重开证据见同一阶段记录。
 
+## 恢复原创建
+
+```bash
+cell_editor_cli --project /absolute/Original.cell --json project recover-creation --file recovery.json
+cell_editor_cli --session HOST --json project recover-creation --file connected-recovery.json
+```
+
+关闭项目时，`recovery.json` 顶层只含 `context` 字段，值为原失败回执中的完整
+`creation_recovery` 对象。
+`--project` 必须与 context 内原 target 一致；允许原 retained staging 没有 `.cell` 后缀。
+连接 Host 时，输入另含原 `expected_session_generation`，沿现有作者、运行和 Draft
+护栏排队执行，不能读取最新 generation 替换调用方来源。输入不能选择 principal、
+operation 或创建回退；未知字段被拒绝。
+
+恢复通过正式 `RecoverCreation` Command 校验原 plan、作品、位置与 writer guard，
+不会重发 Create 或再次运行模板。关闭项目入口返回终态回执后释放会话，不产生连接端点。
+失败或 Unknown 保留原 context 及现场；`retry_safe=false` 不允许调用方把失败解释为
+可以重新创建。已确认发布但未打开时继续打开原工程或恢复原阶段，不另建工程。
+若连接命令在等待期间报错且带有原 operation ID，先用
+`cell_editor_cli --session HOST --json operation get ORIGINAL_OPERATION` 查询同一回执。
+项目安装会轮换 generation 与 attach grant；本轮实际遇到等待读的鉴权竞态，重新读取
+原 operation 后得到已完成的恢复。它不能作为重新发送 Create 或 Recover 的依据。
+设计见[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)，当前实际验收与限制见
+[P3 阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
 ## Agent 结果协议（A0）
 
 ```bash

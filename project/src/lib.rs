@@ -7,7 +7,7 @@ mod change_set;
 mod command;
 mod creation_recovery;
 pub use creation_recovery::{
-    ProjectCreationRecoveryContext, ProjectCreationRecoveryStage,
+    ProjectCreationRecoveryContext, ProjectCreationRecoveryRequest, ProjectCreationRecoveryStage,
     ProjectReferencePublicationRecovery,
 };
 #[cfg(not(target_arch = "wasm32"))]

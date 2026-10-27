@@ -275,7 +275,7 @@ impl CellEditor {
                     BridgeError::new("unknown", "lifecycle finished without a bound project")
                 })?;
                 Ok(
-                    json!({"sequence":sequence,"project":project,"session_generation":completion.generation,"status":if matches!(operation, "project.create" | "project.create_with_profile") {"created"} else {"opened"},"source_session_generation":completion.original_intent.as_ref().map(|intent|intent.generation()),"original_intent":completion.original_intent,"retry_safe":false}),
+                    json!({"sequence":sequence,"project":project,"session_generation":completion.generation,"status":if matches!(operation, "project.create" | "project.create_with_profile" | "project.recover_creation") {"created"} else {"opened"},"source_session_generation":completion.original_intent.as_ref().map(|intent|intent.generation()),"original_intent":completion.original_intent,"retry_safe":false}),
                 )
             };
             return self.retain_lifecycle_terminal(sequence, result);

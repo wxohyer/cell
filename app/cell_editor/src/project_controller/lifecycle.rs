@@ -127,7 +127,7 @@ impl LifecycleCoreReceipt {
             ProjectLifecycleOutcome::Unknown(error) => LifecycleCoreOutcome::Unknown {
                 error: store_error_evidence(error),
             },
-            // This Host submitted only an actual Create request, never migration.
+            // This Host submitted Create or RecoverCreation, never migration.
             // Preserve an unexpected result as unknown rather than claiming rejection.
             ProjectLifecycleOutcome::Migrated(_) => LifecycleCoreOutcome::Unknown {
                 error: serde_json::json!({"code":"unexpected_outcome","message":"Create returned a migration outcome; inspect original request, never replay"}),
@@ -228,6 +228,9 @@ pub(super) fn returned_session_record(
         crate::automation::ProjectIntent::Create { locator, .. }
         | crate::automation::ProjectIntent::Open { locator, .. } => Some(locator.clone()),
         crate::automation::ProjectIntent::CreateWithProfile { locator, .. } => locator.clone(),
+        crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
+            Some(context.target().locator.clone())
+        }
     };
     cell_project::ProjectStoreRecord {
         project_id: manifest.project_id,
@@ -456,7 +459,7 @@ impl ProjectController {
         #[cfg(test)]
         if !matches!(&intent, crate::automation::ProjectIntent::Open { .. }) {
             // Count the actual original-request constructor boundary below,
-            // whose Core constructor mints exactly one CID.
+            // whose Core constructor mints one Create CID or binds the original recovery publication CID.
             self.lifecycle.request_constructions += 1;
         }
         // Allocate the actual original Core request exactly once; retain its
@@ -480,6 +483,13 @@ impl ProjectController {
                 },
                 profile.clone(),
             )),
+            crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
+                Some(cell_project::ProjectLifecycleRequest::recover_creation(
+                    cell_project::ProjectCreationRecoveryRequest {
+                        context: context.clone(),
+                    },
+                ))
+            }
             crate::automation::ProjectIntent::Open { .. } => None,
         };
         self.lifecycle.original_intent = Some(intent.clone());
@@ -535,6 +545,22 @@ impl ProjectController {
                             let session =
                                 result.into_session().map_err(ProjectTaskFailure::Store)?;
                             (session, "创建项目", true)
+                        }
+                        crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
+                            let request =
+                                create_request.expect("original typed RecoverCreation request");
+                            let locator = context.target().locator.clone();
+                            let result =
+                                crate::project_lifecycle_service::execute_recover_creation(
+                                    provider.as_ref(),
+                                    request,
+                                )
+                                .await;
+                            core_receipt =
+                                Some(LifecycleCoreReceipt::from_result(&result, Some(locator)));
+                            let session =
+                                result.into_session().map_err(ProjectTaskFailure::Store)?;
+                            (session, "恢复创建项目", false)
                         }
                         crate::automation::ProjectIntent::Open {
                             locator, access, ..

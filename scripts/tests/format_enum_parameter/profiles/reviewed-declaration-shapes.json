@@ -299,6 +299,24 @@
       "kind": "use",
       "head": [
         "use",
+        "load",
+        ":",
+        ":",
+        "{",
+        "Loaded",
+        "as",
+        "ReferenceLoaded",
+        ",",
+        "open_with_budget",
+        "}",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
         "result_budget",
         ":",
         ":",
@@ -519,6 +537,18 @@
         ",",
         "IndexProjectionStepper",
         "}",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
+        "publication",
+        ":",
+        ":",
+        "CreationPublicationPlan",
         ";"
       ],
       "attributes": []

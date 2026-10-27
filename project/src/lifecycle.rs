@@ -16,6 +16,7 @@ const CREATE: &str = "project.lifecycle.create";
 const IMPORT: &str = "project.lifecycle.import";
 const MIGRATE: &str = "project.lifecycle.migrate_format";
 const RECOVER_MIGRATION: &str = "project.lifecycle.recover_format_migration";
+const RECOVER_CREATION: &str = "project.lifecycle.recover_creation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
@@ -27,6 +28,7 @@ pub enum ProjectLifecycleCommand {
     Import(crate::ProjectImportRequest),
     MigrateFormat(crate::ProjectFormatMigrationRequest),
     RecoverFormat(crate::ProjectFormatMigrationRecoveryRequest),
+    RecoverCreation(crate::ProjectCreationRecoveryRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +39,13 @@ pub struct ProjectLifecycleRequest {
     pub command: ProjectLifecycleCommand,
 }
 impl ProjectLifecycleRequest {
+    /// 恢复绑定原durable publication CID；它不是旧Create仅作correlation的外层ID。
+    pub fn recover_creation(request: crate::ProjectCreationRecoveryRequest) -> Self {
+        Self {
+            command_id: request.context.publication().publication(),
+            command: ProjectLifecycleCommand::RecoverCreation(request),
+        }
+    }
     pub fn migrate_format(request: crate::ProjectFormatMigrationRequest) -> Self {
         Self {
             command_id: request.plan.command_id(),
@@ -137,7 +146,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let principal = PrincipalContext::new(ids.generate());
         let scope: ScopePath = "project-store/local".parse().expect("static scope");
         let mut policies = PolicySet::new();
-        for operation in [CREATE, IMPORT, MIGRATE, RECOVER_MIGRATION] {
+        for operation in [CREATE, IMPORT, MIGRATE, RECOVER_MIGRATION, RECOVER_CREATION] {
             policies
                 .insert(PolicyRule::new(
                     ids.generate(),
@@ -165,6 +174,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
             ProjectLifecycleCommand::Import(_) => IMPORT,
             ProjectLifecycleCommand::MigrateFormat(_) => MIGRATE,
             ProjectLifecycleCommand::RecoverFormat(_) => RECOVER_MIGRATION,
+            ProjectLifecycleCommand::RecoverCreation(_) => RECOVER_CREATION,
         }
         .parse()
         .expect("static capability");
@@ -201,6 +211,16 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 ProjectStoreErrorCode::InvalidRequest,
                 "project name is empty, invalid or too long",
             )
+        } else if matches!(&request.command, ProjectLifecycleCommand::RecoverCreation(recover) if recover.context.publication().publication() != request.command_id)
+        {
+            reject(
+                ProjectStoreErrorCode::InvalidRequest,
+                "creation recovery identity differs from original publication",
+            )
+        } else if let ProjectLifecycleCommand::RecoverCreation(recover) = &request.command
+            && let Err(error) = recover.validate()
+        {
+            reject(ProjectStoreErrorCode::InvalidRequest, &error.message)
         } else if matches!(&request.command, ProjectLifecycleCommand::MigrateFormat(migrate) if migrate.plan.command_id() != request.command_id)
             || matches!(&request.command, ProjectLifecycleCommand::RecoverFormat(recover) if recover.command_id != request.command_id)
         {
@@ -224,6 +244,9 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 }
                 ProjectLifecycleCommand::Import(import) => {
                     self.provider.import_project(import).await
+                }
+                ProjectLifecycleCommand::RecoverCreation(recover) => {
+                    self.provider.recover_project_creation(recover).await
                 }
                 ProjectLifecycleCommand::MigrateFormat(_)
                 | ProjectLifecycleCommand::RecoverFormat(_) => {

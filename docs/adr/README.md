@@ -71,3 +71,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0035：项目存储采用新的单一格式基线](0035-single-project-format-baseline.md)
 
 - [ADR-0036：作者文档规范入库、精确 Saved 与分阶段持久投影](0036-canonical-author-documents-and-staged-persistence.md)
+
+- [ADR-0037：工程创建按原 plan 正式恢复](0037-original-creation-recovery.md)

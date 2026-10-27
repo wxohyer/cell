@@ -54,6 +54,7 @@ Commands:
   project info               Read current project state
   project settings           Query formal author settings/manifest_hash (JSON input)
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
+  project recover-creation   Original recovery context JSON; connected or closed --project PATH
   project format             Closed --project PATH format plan/inspect/query/apply/recover (JSON input)
   project open               GUI lifecycle JSON, or --project PATH --write foreground open
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
@@ -335,6 +336,7 @@ pub enum Command {
     ResourcePackageCancel { prepared: Option<String> },
     ResourcePackageExport,
     ProjectCreate,
+    ProjectRecoverCreation,
     ProjectOpen,
     ProjectFormat,
     CommandPrepare,
@@ -439,6 +441,7 @@ impl Command {
                 | Self::ResourcePackageCancel { .. }
                 | Self::ResourcePackageExport
                 | Self::ProjectCreate
+                | Self::ProjectRecoverCreation
                 | Self::ProjectOpen
                 | Self::ProjectFormat
                 | Self::Validate
@@ -858,6 +861,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         .validate()
         .map_err(|error| ParseError::invalid(error.to_string()))?;
     }
+    if command == Command::ProjectRecoverCreation
+        && project.is_some()
+        && (source.is_some() || write || no_wait || timeout_ms.is_some())
+    {
+        return Err(ParseError::invalid(
+            "closed creation recovery is terminal, without source/write/wait controls",
+        ));
+    }
     if matches!(command, Command::ProjectFormat) {
         if project.is_none() || instance.is_some() || session.is_some() {
             return Err(ParseError::invalid(
@@ -1110,6 +1121,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["attach"] => Command::Attach,
         ["project", "settings"] => Command::ProjectSettings,
         ["project", "create"] => Command::ProjectCreate,
+        ["project", "recover-creation"] => Command::ProjectRecoverCreation,
         ["project", "open"] => Command::ProjectOpen,
         ["project", "format"] => Command::ProjectFormat,
         ["import3d", "prepare"] => Command::Import3dPrepare,

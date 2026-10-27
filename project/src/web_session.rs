@@ -2050,6 +2050,65 @@ impl WebProjectIndex {
         self.write(&index).await
     }
 
+    /// 恢复只补完原创建的导航映射；同一项目 ID 的导入数据库仍属于外来映射。
+    fn validate_creation_mapping(
+        index: &StoredWebProjectIndex,
+        project: ProjectId,
+        database: &str,
+        name: &str,
+    ) -> Result<(), WebProjectError> {
+        if index
+            .databases
+            .get(&project)
+            .is_some_and(|registered| registered != database)
+            || index
+                .projects
+                .get(&project)
+                .is_some_and(|record| record.project_id != project || record.name != name)
+        {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "creation recovery cannot replace a foreign browser index mapping",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    async fn acknowledge_creation(
+        &self,
+        project: ProjectId,
+        database: &str,
+        name: &str,
+        created_at: DateTime<Utc>,
+    ) -> Result<(), WebProjectError> {
+        let _lease = WebProjectWriteLease::acquire_index(project).await?;
+        let mut index = self.read().await?;
+        Self::validate_creation_mapping(&index, project, database, name)?;
+        let now = Utc::now();
+        index
+            .projects
+            .entry(project)
+            .and_modify(|record| record.last_opened_at = now)
+            .or_insert_with(|| WebProjectRecord {
+                project_id: project,
+                name: name.into(),
+                // 已有索引使用初次 Manifest 时间，不能要求等于重开后的 Catalog 时间。
+                created_at,
+                last_opened_at: now,
+            });
+        // false 不能证明原写入没有发生；持真实索引锁，对兼容的原映射重新取得 ACK。
+        self.write(&index).await?;
+        if self.read().await? != index {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RecoveryRequired,
+                "creation browser index ACK/readback changed",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     async fn read(&self) -> Result<StoredWebProjectIndex, WebProjectError> {
         let path = index_path()?;
         match self
@@ -2699,6 +2758,181 @@ impl WebProjectSessionRegistry {
         Ok(session)
     }
 
+    pub(crate) async fn recover_project_creation(
+        &self,
+        mut context: crate::ProjectCreationRecoveryContext,
+        domains: Vec<std::sync::Arc<dyn ProjectDomainAdapter>>,
+    ) -> Result<Rc<WebProjectSession>, WebProjectError> {
+        crate::ProjectCreationRecoveryRequest::new(context.clone()).validate()?;
+        let project = context.publication.project();
+        let database = project_database_name(project);
+        let locator = crate::ProjectLocator::BrowserProject(project);
+        if context.target.project_id != project
+            || context.target.locator != locator
+            || context.retained_locator.as_ref() != Some(&locator)
+            || context.browser_database.as_deref() != Some(database.as_str())
+            || context.rename_confirmed
+            || !matches!(
+                context.stage,
+                crate::ProjectCreationRecoveryStage::HeadPublication
+                    | crate::ProjectCreationRecoveryStage::BrowserNotification
+                    | crate::ProjectCreationRecoveryStage::BrowserIndex
+                    | crate::ProjectCreationRecoveryStage::Open
+            )
+            || (context.index_registered
+                && !matches!(
+                    context.stage,
+                    crate::ProjectCreationRecoveryStage::BrowserIndex
+                        | crate::ProjectCreationRecoveryStage::Open
+                ))
+        {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "creation recovery browser coordinates are inconsistent",
+            )
+            .into());
+        }
+        if self.current(project).is_some() {
+            // 活动 Session 独占其发布 lane 和租约，不另建 writer 或旁路恢复作业。
+            return Err(WebProjectError::CreationUnknown {
+                context,
+                error: Box::new(WebProjectError::SessionBusy),
+            });
+        }
+        // 标志只是待核对的观察值；返回的索引确认只能来自本次真实后端 ACK。
+        context.index_registered = false;
+        let lease = WebProjectWriteLease::acquire(project)
+            .await
+            .map_err(|error| WebProjectError::CreationUnknown {
+                context: context.clone(),
+                error: Box::new(error.into()),
+            })?;
+        let lease = Rc::new(lease);
+        let guard = crate::ProjectReferenceWriterGuard::web(lease.clone());
+        let storage = WebHybridStorage::open(&database).await.map_err(|error| {
+            WebProjectError::CreationUnknown {
+                context: context.clone(),
+                error: Box::new(error.into()),
+            }
+        })?;
+        let allow_initial_source = {
+            let _index_lease =
+                WebProjectWriteLease::acquire_index(project)
+                    .await
+                    .map_err(|error| WebProjectError::CreationUnknown {
+                        context: context.clone(),
+                        error: Box::new(error.into()),
+                    })?;
+            let index =
+                self.index
+                    .read()
+                    .await
+                    .map_err(|error| WebProjectError::CreationUnknown {
+                        context: context.clone(),
+                        error: Box::new(error),
+                    })?;
+            WebProjectIndex::validate_creation_mapping(
+                &index,
+                project,
+                &database,
+                &context.target.name,
+            )
+            .map_err(|error| WebProjectError::CreationUnknown {
+                context: context.clone(),
+                error: Box::new(error),
+            })?;
+            // 已登记项目丢失 HEAD 不能凭旧创建提示回退为初始作品；此限制来自
+            // 真实索引，而非 hint。持续持有的项目租约阻止同项目再登记。
+            !index.projects.contains_key(&project) && !index.databases.contains_key(&project)
+        };
+        let confirmed = crate::creation_recovery::recover_publication(
+            &storage,
+            &context.publication,
+            &guard,
+            &domains,
+            db::HistoryLimits::default(),
+            allow_initial_source,
+            &context.target.name,
+        )
+        .await
+        .map_err(|error| WebProjectError::CreationUnknown {
+            context: context.clone(),
+            error: Box::new(error.into()),
+        })?;
+        if confirmed.name() != context.target.name.as_str() {
+            context.target.name = confirmed.name().into();
+            context.stage = crate::ProjectCreationRecoveryStage::BrowserNotification;
+            return Err(WebProjectError::CreationNeedsOpen {
+                context,
+                error: Box::new(
+                    crate::ProjectCommandError::new(
+                        crate::ProjectErrorCode::InvalidRequest,
+                        "creation recovery name differs from the original verified candidate",
+                    )
+                    .into(),
+                ),
+            });
+        }
+        context.stage = crate::ProjectCreationRecoveryStage::BrowserNotification;
+        let generation = WebProjectGenerationChannel::open(project).map_err(|error| {
+            WebProjectError::CreationNeedsOpen {
+                context: context.clone(),
+                error: Box::new(WebProjectError::Browser(js_message(error))),
+            }
+        })?;
+        generation
+            .publish(ProjectRevision::new(1))
+            .map_err(|error| WebProjectError::CreationNeedsOpen {
+                context: context.clone(),
+                error: Box::new(WebProjectError::Browser(js_message(error))),
+            })?;
+        context.stage = crate::ProjectCreationRecoveryStage::BrowserIndex;
+        self.index
+            .acknowledge_creation(project, &database, confirmed.name(), confirmed.created_at())
+            .await
+            .map_err(|error| WebProjectError::CreationNeedsOpen {
+                context: context.clone(),
+                error: Box::new(error),
+            })?;
+        context.index_registered = true;
+        context.stage = crate::ProjectCreationRecoveryStage::Open;
+        // 持同一真实写租约打开完整验证后的原结果，不重复模板或身份分配。
+        let resource =
+            ProjectResourceSession::open_confirmed_creation(storage, confirmed, SystemIdGenerator)
+                .await
+                .map_err(|error| WebProjectError::CreationNeedsOpen {
+                    context: context.clone(),
+                    error: Box::new(error.into()),
+                })?;
+        let settings =
+            resource
+                .reference_settings()
+                .ok_or_else(|| WebProjectError::CreationNeedsOpen {
+                    context: context.clone(),
+                    error: Box::new(WebProjectError::Browser(
+                        "recovered project settings missing".into(),
+                    )),
+                })?;
+        let mut manifest = ProjectManifest::new(project, &settings.name);
+        manifest.apply_settings(&settings);
+        manifest.created_at = resource.state().catalog.created_at;
+        manifest.updated_at = resource.state().catalog.updated_at;
+        let session = Rc::new(WebProjectSession {
+            manifest,
+            #[cfg(feature = "memory-first-authoring")]
+            database,
+            principal: local_principal(project, "web"),
+            resource: crate::web_resource_cell::WebResourceCell::new(resource),
+            command_ids: RefCell::new(SystemIdGenerator),
+            generation,
+            _lease: Some(lease),
+        });
+        self.sessions
+            .borrow_mut()
+            .insert(project, Rc::downgrade(&session));
+        Ok(session)
+    }
+
     /// Import a complete saved workspace. Index publication is the visibility boundary;
     /// neither partial staging nor duplicate identity can replace a registered project.
     pub async fn import_project(
@@ -2972,6 +3206,10 @@ pub enum WebProjectError {
 #[cfg(test)]
 #[path = "prepared_outcome_web_tests.rs"]
 mod prepared_outcome_web_tests;
+
+#[cfg(test)]
+#[path = "creation_recovery_web_tests.rs"]
+mod creation_recovery_web_tests;
 
 #[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "reference_save_projection_port_tests.rs"]

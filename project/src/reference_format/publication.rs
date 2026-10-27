@@ -370,6 +370,220 @@ fn unknown(error: impl std::fmt::Display) -> crate::ProjectCommandError {
     )
 }
 
+/// 原创建的持久plan；只由实际CAS完整读取构造，外部context不是此证明。
+pub(crate) struct CreationPublicationPlan {
+    project: ProjectId,
+    plan: PublicationPlan,
+    final_head: Head,
+    intent: Vec<u8>,
+    observed: Option<Vec<u8>>,
+    original: crate::ProjectReferencePublicationRecovery,
+}
+impl CreationPublicationPlan {
+    pub(crate) async fn read<S: AsyncStorage>(
+        storage: &S,
+        hint: &crate::ProjectReferencePublicationRecovery,
+        allow_initial_source: bool,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        require(
+            hint.source_head.is_none() && hint.storage_generation == 2,
+            "creation recovery is not an initial publication",
+        )?;
+        let path = crate::publication::resource_object_path(hint.plan).map_err(io)?;
+        let metadata = storage.metadata_async(&path).await.map_err(io)?;
+        require(
+            !metadata.is_directory && metadata.len > 0 && metadata.len <= CONTROL_BYTES,
+            "original creation plan size",
+        )?;
+        let plan_ref = ObjectRef {
+            role: Role::PublicationPlan,
+            version: VERSION,
+            project: hint.project,
+            digest: hint.plan,
+            length: metadata.len,
+        };
+        let plan: PublicationPlan =
+            codec::read(storage, &plan_ref, hint.project, Role::PublicationPlan, b).await?;
+        require(
+            plan.operation == hint.publication
+                && plan.source.is_none()
+                && plan.source_digest.is_none(),
+            "creation original plan operation/source mismatch",
+        )?;
+        b.work(plan.final_head.len() as u64)?;
+        require(
+            BlobId::for_bytes(&plan.final_head) == plan.final_digest
+                && plan.final_digest == hint.final_head,
+            "creation original final hash mismatch",
+        )?;
+        let final_head: Head = decode(&plan.final_head, Role::PublicationPlan, b)?;
+        final_head.validate()?;
+        require(
+            final_head.project == hint.project
+                && final_head.phase == Phase::Ready
+                && final_head.pending_plan.is_none()
+                && final_head.storage_generation == hint.storage_generation
+                && final_head.root_view.covered_sequence == 0
+                && final_head.root_view.last_sequence == 0
+                && final_head.root_view.covered_frame_id.is_none()
+                && final_head.root_view.wal_tip.is_none(),
+            "creation candidate original identity/generation",
+        )?;
+        require(plan.roots.len() == 1, "creation original root count")?;
+        plan.roots[0].check(hint.project, Role::StateRoot)?;
+        let mut intent_head = final_head.clone();
+        intent_head.phase = Phase::Intent;
+        intent_head.storage_generation = 1;
+        intent_head.pending_plan = Some(plan_ref);
+        intent_head.validate()?;
+        let intent = encode(&intent_head, CONTROL_BYTES, b)?;
+        b.work(intent.len() as u64)?;
+        require(
+            BlobId::for_bytes(&intent) == hint.intent_head,
+            "creation original intent hash mismatch",
+        )?;
+        b.io(CONTROL_BYTES)?;
+        b.work(2 * CONTROL_BYTES)?;
+        b.stage(CONTROL_BYTES)?;
+        let observed = codec::head_bytes(storage).await?;
+        if observed.is_none() && !allow_initial_source {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "published creation target lost HEAD; original Source cannot be replayed",
+            ));
+        }
+        if observed
+            .as_deref()
+            .is_some_and(|bytes| bytes != intent.as_slice() && bytes != plan.final_head.as_slice())
+        {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "creation recovery found a foreign or later HEAD; it was preserved",
+            ));
+        }
+        Ok(Self {
+            project: hint.project,
+            plan,
+            final_head,
+            intent,
+            observed,
+            original: hint.clone(),
+        })
+    }
+    pub(crate) fn final_bytes(&self) -> &[u8] {
+        &self.plan.final_head
+    }
+    pub(crate) fn state_root(&self) -> &ObjectRef {
+        &self.plan.roots[0]
+    }
+    pub(crate) fn original(&self) -> &crate::ProjectReferencePublicationRecovery {
+        &self.original
+    }
+    pub(crate) async fn verify_handoff<S: AsyncStorage>(
+        storage: &S,
+        fence: &PublicationFence,
+        original: &crate::ProjectReferencePublicationRecovery,
+        expected: &[u8],
+        b: &mut Budget,
+    ) -> Result<()> {
+        b.io(3 * CONTROL_BYTES)?;
+        b.work(3 * CONTROL_BYTES)?;
+        b.stage(3 * CONTROL_BYTES)?;
+        fence.publication_check(original.project).map_err(unknown)?;
+        require(
+            BlobId::for_bytes(expected) == original.final_head,
+            "creation handoff original final identity",
+        )?;
+        if codec::head_bytes(storage).await?.as_deref() != Some(expected) {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "creation final changed before Session handoff; no foreign plan recovered",
+            ));
+        }
+        let path = VirtualPath::new(StorageScheme::Project, "project.json").map_err(io)?;
+        let bytes = storage
+            .read_async(
+                &path,
+                &OperationContext::default().with_budget(CONTROL_BYTES),
+            )
+            .await
+            .map_err(io)?;
+        let bootstrap: Bootstrap = decode(&bytes, Role::PublicationPlan, b)?;
+        require(
+            bootstrap.project == original.project
+                && bootstrap.format == FORMAT
+                && bootstrap.version == VERSION,
+            "creation handoff bootstrap identity",
+        )?;
+        fence.publication_check(original.project).map_err(unknown)?;
+        if codec::head_bytes(storage).await?.as_deref() != Some(expected) {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "creation final changed during Session handoff; no foreign plan recovered",
+            ));
+        }
+        Ok(())
+    }
+    /// 只在调用方已验证完整候选closure/domain之后调用。重验实际原头，
+    /// Source发布原Intent再Final；Intent续原Final；Final重新取得backend ACK。
+    pub(crate) async fn acknowledge<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        fence: &PublicationFence,
+        b: &mut Budget,
+    ) -> Result<ConfirmedHead> {
+        b.io(PERSIST_IO)?;
+        b.work(PERSIST_WORK)?;
+        b.stage(PERSIST_STAGE)?;
+        fence.publication_check(self.project).map_err(unknown)?;
+        let actual = codec::head_bytes(storage).await.map_err(unknown)?;
+        if actual != self.observed {
+            return Err(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RevisionConflict,
+                "creation HEAD changed during complete validation; no replacement performed",
+            ));
+        }
+        let path = head_path()?;
+        let context = OperationContext::default().with_budget(CONTROL_BYTES);
+        if actual.is_none() {
+            storage
+                .write_atomic_async(&path, &self.intent, &context)
+                .await
+                .map_err(unknown)?;
+            fence.publication_check(self.project).map_err(unknown)?;
+            require(
+                codec::head_bytes(storage)
+                    .await
+                    .map_err(unknown)?
+                    .as_deref()
+                    == Some(self.intent.as_slice()),
+                "creation original intent ACK/readback",
+            )
+            .map_err(unknown)?;
+        }
+        fence.publication_check(self.project).map_err(unknown)?;
+        storage
+            .write_atomic_async(&path, &self.plan.final_head, &context)
+            .await
+            .map_err(unknown)?;
+        fence.publication_check(self.project).map_err(unknown)?;
+        require(
+            codec::head_bytes(storage)
+                .await
+                .map_err(unknown)?
+                .as_deref()
+                == Some(self.plan.final_head.as_slice()),
+            "creation original final ACK/readback",
+        )
+        .map_err(unknown)?;
+        Ok(ConfirmedHead {
+            head: self.final_head.clone(),
+            bytes: Arc::from(self.plan.final_head.clone()),
+        })
+    }
+}
+
 /// A restart Intent is only a proposal. The loader validates its complete
 /// candidate closure/domain history before `finish_restart` can install it.
 pub(crate) struct RestartIntent {

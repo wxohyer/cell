@@ -167,6 +167,19 @@
       ]
     },
     {
+      "schema_id": "cell-native-creation-location",
+      "schema_version": 1,
+      "owner": "project/src/store.rs",
+      "type": "NativeCreationLocation",
+      "version_field": "version",
+      "identity_field": "format",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/store.rs"
+      ]
+    },
+    {
       "schema_id": "cell.remote",
       "schema_version": 1,
       "owner": "project/src/remote_http.rs",
@@ -3675,6 +3688,11 @@
       "owner": "db/src/project_layout.rs",
       "format": "cell-project-refs",
       "purpose": "New sole project bootstrap/Head owner; independent typed role envelope v1, original-byte identity/source checked. Implementation WIP, no Save/fault readiness implied."
+    },
+    {
+      "owner": "project/src/store.rs",
+      "format": "cell-native-creation-location",
+      "policy": "Native provider-only .cell/creation-location.json; closed deny_unknown_fields NativeCreationLocation format/version/project/target/retained_origin. Producer writes bounded <=16KiB canonical JSON atomically and syncs the staging metadata directory before original initialization publication. Reader rejects symlink/non-file/oversize, limits actual read to16KiB+1, requires exact canonical bytes, fixed format/version, canonical absolute target and same-parent .cell-project-* retained origin. Recovery caller binds actual bootstrap/original plan/project/target/retained workspace, acquires original writer lease and re-reads location under lease; this record is not author content, a capability, or publication proof."
     }
   ],
   "serialization_boundary_audit": [
@@ -4407,10 +4425,10 @@
     },
     {
       "owner": "db/src/project_layout.rs",
-      "function": "open_with_manifest_reader",
+      "function": "open_layout_with_manifest_reader",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "Actual sole ProjectBootstrap write/read under reference baseline; metadata projection and obsolete cell-project family are not file authority.",
+      "review": "owned_envelope_codec_or_nested_payload; shared ProjectBootstrap decoder moved from open_with_manifest_reader into open_layout_with_manifest_reader so normal and retained creation layouts use the same64KiB actual-byte admission, typed closed bootstrap identity/version validation and canonical comparison. Normal wrapper still owns its reader allocations; retained/target creation caller additionally checks non-symlink topology, file type/metadata size, preallocation and64KiB+1 read before invoking this decoder, then binds expected ProjectId. No publication proof or rich settings are reconstructed here.",
       "families": [
         "cell-project-refs"
       ]
@@ -8227,14 +8245,14 @@
     },
     {
       "owner": "db/src/project_layout.rs",
-      "function": "open_with_manifest_reader",
+      "function": "open_layout_with_manifest_reader",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "purpose": "Exact observed production boundary after reference-format/typed Host integration; data validation/permissions remain owning runtime contract, no broad directory exclusion.",
+      "purpose": "Re-encode the just-decoded closed ProjectBootstrap solely to compare exact compact canonical input bytes in the shared layout reader; original producer remains materialize with ProjectBootstrap::new.",
       "families": [
         "cell-project-refs"
       ],
-      "review": "Exact canonical bootstrap byte comparison after decoding identity; not rich metadata serialization."
+      "review": "owned_envelope_codec_or_nested_payload; exact canonical bootstrap byte comparison after64KiB actual-byte bound and identity/version validation. Reader location changed only; this does not write metadata, create a format or confer writer authority."
     },
     {
       "owner": "app/cell_editor/src/project_lifecycle_service.rs",
@@ -8244,6 +8262,72 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Serialize the typed ProjectCreationRecoveryContext into a lifecycle error-context value; retained staging/reconciliation context only, not a new document envelope or author grant. Actual error wrapper and transport policy remain Host-owned."
+    },
+    {
+      "owner": "project/src/store.rs",
+      "function": "read_creation_location",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; bounded NativeCreationLocation reader after file-type/symlink/metadata and16KiB+1 actual-byte admission; fixed format/version/canonical bytes and actual recovery caller project/path/original-plan binding.",
+      "families": [
+        "cell-native-creation-location"
+      ]
+    },
+    {
+      "owner": "project/src/store.rs",
+      "function": "read_creation_location",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; re-encode decoded bounded NativeCreationLocation solely for exact canonical-byte comparison; rejects duplicate/unknown/omitted fields and alternative representation without rewriting input.",
+      "families": [
+        "cell-native-creation-location"
+      ]
+    },
+    {
+      "owner": "project/src/store.rs",
+      "function": "create_project_transaction_profile",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; encode original NativeCreationLocation from generated ProjectId and canonical target/staging coordinates; <=16KiB actual encoded budget before atomic write and metadata-directory sync, before original initialization publication.",
+      "families": [
+        "cell-native-creation-location"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "function": "decode_creation_recovery_context",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; complete exact context/publication/target/locator keys precede typed readonly context decode and bounded validation. Coordinates remain untrusted hints for the shared RecoverCreation Command, never a new envelope or authority.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "function": "validate_creation_recovery_context",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; serialize typed readonly context only to enforce16KiB Host budget before RecoverCreation dispatch. Strings and absolute UTF-8 normalized locators are bounded; .cell applies to target, retained workspace ownership and original-plan semantics remain Provider-owned. No document writer or capability.",
+      "families": []
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "function": "read_creation_owner_record",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; relocation-specific ProjectWriteLeaseRecord reader rejects symlink/non-file/metadata size>64KiB, takes at most64KiB+1 and checks actual length before typed decode; exact LEASE_FORMAT_VERSION and canonical pretty bytes required. Callers compare every field against immutable owner captured at acquire, including timestamp, to locate the same held lease after no-overwrite rename and to gate Drop cleanup; ambiguity preserves owner/material. Existing create_owner_file is the sole pretty owner producer, no new lease wire family or heartbeat payload.",
+      "families": [
+        "cell.write_lease"
+      ]
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "function": "read_creation_owner_record",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; canonical pretty re-encoding of the bounded decoded ProjectWriteLeaseRecord solely for byte identity against original owner input. It mirrors existing create_owner_file producer; no rewrite, heartbeat update, fresh lease or publication ACK occurs here. Relocation and Drop compare the returned complete owner to the immutable acquisition snapshot.",
+      "families": [
+        "cell.write_lease"
+      ]
     }
   ]
 }

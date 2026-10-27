@@ -84,6 +84,34 @@ impl DesktopProjectSessionRegistry {
             .and_then(Weak::upgrade)
     }
 
+    /// Register the authority already consumed from an exact creation proof.
+    /// Never replace a live Session or reopen its HEAD through another path.
+    pub(crate) fn adopt_confirmed_creation(
+        &self,
+        session: DesktopProjectSession,
+    ) -> Result<Arc<DesktopProjectSession>, DesktopProjectOpenError> {
+        let root = session.root().to_owned();
+        let mut sessions = self.sessions.lock().map_err(|_| {
+            crate::ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                crate::ProjectErrorCode::RecoveryRequired,
+                "creation session registry poisoned",
+            ))
+        })?;
+        if sessions.get(&root).and_then(Weak::upgrade).is_some() {
+            return Err(crate::ProjectResourceSessionError::Command(
+                crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::OperationFailed,
+                    "creation recovery Busy: an active Session owns this target",
+                ),
+            )
+            .into());
+        }
+        let session = Arc::new(session);
+        sessions.insert(root, Arc::downgrade(&session));
+        sessions.retain(|_, session| session.strong_count() > 0);
+        Ok(session)
+    }
+
     #[cfg(test)]
     pub(crate) fn admission_lock_is_free(&self) -> bool {
         self.sessions.try_lock().is_ok()

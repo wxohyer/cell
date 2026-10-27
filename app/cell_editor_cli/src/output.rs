@@ -32,6 +32,7 @@ pub fn agent_intent(
         Command::Request
         | Command::RecoveryReconcile
         | Command::ProjectCreate
+        | Command::ProjectRecoverCreation
         | Command::ProjectOpen
         | Command::ProjectFormat => AgentIntent::Unknown,
         Command::Run { .. }

@@ -1,7 +1,8 @@
 # 受限引用项目与 WAL 预留（P3-R1/R2）
 
-状态：2026-10-27，R2b 实际声明/闭包计费已完成独立源码审查、Native/真实 Chrome
-功能及实际 GUI/冷开验收；具体阶段提交和限制见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+状态：2026-10-27，R3-A1完成回执/owning lane内核片已完成Native、真实Blueprint/Fs及
+Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
+[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
 这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
 继续约束后续工作。
@@ -255,6 +256,28 @@ logical Saved与physical PublishedCommit分开。手动Save新增独立checkpoin
 作者cursor；UndoSave后AutoSavePreserve可产生新physical pin，RedoSave仍恢复原manual
 selected pin。公开Saved读取依logical overlay，不能把CAS物理Catalog.current_revision
 强等于StateRoot.saved的选定revision。冷开分别验证两条链。
+
+## R3-A1：原完成回执的收敛与归属
+
+Save已确认的prepublication失败保留原Err、candidate、预算和flight；原publisher死亡后，
+相同CID/输入可取得同一失败回执，不再执行codec或publication。外层publish不重新分类
+该终态，Core消费后归还原carrier并退lane。恢复KnownFailed不等于重试一笔新Save，
+失败CID没有因此成为持久结果事实。
+
+完成回执必须先匹配原Runtime的project、exact lane、edit Session。foreign成功/失败
+不得设置接收方recovery_required、操作原owner lane或利用同项目cached结果绕过归属。
+同owner重复结果沿原cache；原owner真实已发布但来源不符仍保持RecoveryRequired。
+
+WaitSaveLane是maintenance等待者，不拥有Save CID：needs_reconcile并不使它自动恢复。
+同原CID消费失败/成功清lane后notify，原waiter才能Ready。只读测试实际验证了原future
+的Pending→KnownFailed丢回执仍Pending→原结果消费→wake/Ready；不靠睡眠猜阶段。
+
+原publication/flush写入算法没有另建。真实publisher的Projecting取消经自然CP的实际
+Pending读取验证，原job/预算归还后继续；Source/Intent/Final故障沿同plan收敛，Final重ACK
+同bytes不等于重新执行命令。本片5个Native内核、6个真实Blueprint/Fs及3个Chrome相关
+门通过，具体分层与保留现场见[当前阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+租约/异Head/原query耗尽留A2；creation、详情过期、kill/真实IDB fault及GUI迟到结果
+分别留后续R3，不由本片推定完成。UI刷新实施已移出本次总计划，Preview继续暂停。
 
 ## R1a 验收记录与当时限制
 

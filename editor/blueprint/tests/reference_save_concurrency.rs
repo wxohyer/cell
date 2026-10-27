@@ -791,3 +791,472 @@ fn confirmed_worker_lost_host_completion_resumes_original_candidate_without_repu
         assert!(!f.session.session_save_needs_reconciliation());
     });
 }
+// R3-A1仅公有ProjectSession/Command与真实Fs；不使用cell_project cfgtest probes。
+use std::sync::atomic::AtomicU64;
+
+async fn fixture_r3a(case: &str) -> (Fixture, PathBuf) {
+    let parent = PathBuf::from(ROOT).join("p3-r3a-publication/tests/blueprint-fs");
+    std::fs::create_dir_all(&parent).unwrap();
+    let nonce: ProjectCommandId = SystemIdGenerator.generate();
+    let directory = parent.join(format!("{case}-{nonce}"));
+    std::fs::create_dir(&directory).unwrap();
+    let root = directory.join("formal.cell");
+    println!("reference Save real Fs root={}", root.display());
+    let provider = DesktopProjectStoreProvider::with_user_state_root(directory.join("user-state"));
+    provider
+        .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
+        .unwrap();
+    provider
+        .register_creation_template(Arc::new(
+            BlueprintCreationTemplate::new(
+                PROFILE,
+                ["A.bp", "B.bp"]
+                    .into_iter()
+                    .map(|path| ProjectTemplateAsset {
+                        kind: db::AssetKind::Blueprint,
+                        path: db::AssetPath::new(path).unwrap(),
+                        display_name: path.into(),
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    let created = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create_with_profile(
+            ProjectCreateRequest {
+                name: "Actual Save concurrency".into(),
+                locator: Some(ProjectLocator::DesktopPath(root.clone())),
+            },
+            PROFILE.into(),
+        ))
+        .await
+        .into_session()
+        .unwrap();
+    let catalog = created.current_catalog().unwrap();
+    let a = catalog
+        .assets
+        .values()
+        .find(|a| a.path.as_str() == "A.bp")
+        .unwrap()
+        .id;
+    let b = catalog
+        .assets
+        .values()
+        .find(|a| a.path.as_str() == "B.bp")
+        .unwrap()
+        .id;
+    let principal = principal_from_our_formal_baseline(&catalog);
+    let project = catalog.project_id;
+    drop(created);
+    drop(provider); // Do not keep the Provider's original real lease alive.
+    let storage = GatedFs::new(&root);
+    let mut session = guarded_open(&root, project, storage.clone()).await;
+    let initial_a = body(&session, &principal, a).await;
+    let initial_b = body(&session, &principal, b).await;
+    move_to(&mut session, &principal, a, [96., 48.]).await;
+    let n = session.edit_cursor();
+    assert_eq!(session.flush_recovery().await.unwrap(), n.seq);
+    drop(session);
+    // Cold backend state ensures Preparing must actually fetch its frozen
+    // source from Fs, not just inspect an already-resident object cache.
+    let session = guarded_open(&root, project, storage.clone()).await;
+    assert!(session.state().working_copies[&a].dirty);
+    let fixture = Fixture {
+        session,
+        storage,
+        principal,
+        a,
+        b,
+        initial_a,
+        initial_b,
+    };
+    (fixture, root)
+}
+
+#[derive(Clone)]
+struct PreparingReadFault {
+    inner: GatedFs,
+    fail_path: Arc<Mutex<bool>>,
+    injected: Arc<AtomicU64>,
+    writes: Arc<AtomicU64>,
+}
+impl PreparingReadFault {
+    fn new(inner: GatedFs) -> Self {
+        Self {
+            inner,
+            fail_path: Arc::new(Mutex::new(false)),
+            injected: Arc::new(AtomicU64::new(0)),
+            writes: Arc::new(AtomicU64::new(0)),
+        }
+    }
+    fn arm(&self) {
+        *self.fail_path.lock().unwrap() = true;
+    }
+}
+impl Storage for PreparingReadFault {
+    fn capabilities(
+        &self,
+        s: StorageScheme,
+    ) -> std::result::Result<StorageCapabilities, StorageError> {
+        self.inner.capabilities(s)
+    }
+    fn read(
+        &self,
+        p: &VirtualPath,
+        c: &OperationContext,
+    ) -> std::result::Result<Vec<u8>, StorageError> {
+        let mut armed = self.fail_path.lock().unwrap();
+        if *armed && p.path().starts_with(".cell/objects/") {
+            *armed = false;
+            self.injected.fetch_add(1, Ordering::SeqCst);
+            return Err(StorageError::InjectedFailure(
+                "R3 actual Blueprint Preparing object before real read delegate",
+            ));
+        }
+        drop(armed);
+        self.inner.read(p, c)
+    }
+    fn read_range(
+        &self,
+        p: &VirtualPath,
+        r: ByteRange,
+        c: &OperationContext,
+    ) -> std::result::Result<Vec<u8>, StorageError> {
+        self.inner.read_range(p, r, c)
+    }
+    fn write_atomic(
+        &self,
+        p: &VirtualPath,
+        b: &[u8],
+        c: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.write_atomic(p, b, c)
+    }
+    fn apply_batch_atomic(
+        &self,
+        m: &[StorageMutation],
+        c: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.apply_batch_atomic(m, c)
+    }
+    fn metadata(&self, p: &VirtualPath) -> std::result::Result<StorageMetadata, StorageError> {
+        self.inner.metadata(p)
+    }
+    fn list(&self, p: &VirtualPath) -> std::result::Result<Vec<StorageMetadata>, StorageError> {
+        self.inner.list(p)
+    }
+    fn copy(
+        &self,
+        a: &VirtualPath,
+        b: &VirtualPath,
+        c: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.copy(a, b, c)
+    }
+    fn move_path(
+        &self,
+        a: &VirtualPath,
+        b: &VirtualPath,
+        c: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.move_path(a, b, c)
+    }
+    fn remove(&self, p: &VirtualPath) -> std::result::Result<(), StorageError> {
+        self.inner.remove(p)
+    }
+    fn flush(&self, s: StorageScheme) -> std::result::Result<(), StorageError> {
+        self.inner.flush(s)
+    }
+    fn flush_parent(&self, p: &VirtualPath) -> std::result::Result<(), StorageError> {
+        self.inner.flush_parent(p)
+    }
+}
+
+#[test]
+fn actual_blueprint_known_failed_lost_completion_redelivers_original_error_without_writes() {
+    pollster::block_on(async {
+        let (mut f, root) = fixture_r3a("knownfailed-lost").await;
+        let original = f.save_request("R3 original known failure");
+        let plan = f
+            .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
+            .await;
+        let frozen = f.session.freeze_prepared_session_save(plan).unwrap();
+        let before = snapshot(&f.session);
+        let saved_before = saved(&f.session, &f.principal, f.a).await;
+        let wrapper = PreparingReadFault::new(f.storage.clone());
+        wrapper.arm();
+        let completed = frozen.publish(&wrapper).await;
+        assert_eq!(wrapper.injected.load(Ordering::SeqCst), 1);
+        assert_eq!(wrapper.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(snapshot(&f.session), before);
+        drop(completed);
+        let resume = f
+            .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
+            .await;
+        assert!(resume.is_reconciliation());
+        let frozen = f.session.freeze_prepared_session_save(resume).unwrap();
+        let result = f
+            .session
+            .complete_session_save(frozen.publish(&wrapper).await);
+        assert_eq!(result.command.command_id, original.command_id);
+        assert_ne!(result.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(wrapper.injected.load(Ordering::SeqCst), 1);
+        assert_eq!(wrapper.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(snapshot(&f.session), before);
+        assert_eq!(saved(&f.session, &f.principal, f.a).await, saved_before);
+        assert_eq!(body(&f.session, &f.principal, f.b).await, f.initial_b);
+        assert!(!f.session.recovery_required());
+        assert!(!f.session.session_save_needs_reconciliation());
+        drop(wrapper);
+        verify_post_completion_cold(f, root, None).await;
+    });
+}
+
+#[test]
+fn actual_blueprint_foreign_success_and_error_completed_save_preserve_both_sessions() {
+    pollster::block_on(async {
+        for fail in [false, true] {
+            let (mut owner, owner_root) = fixture_r3a(if fail {
+                "foreign-error-owner"
+            } else {
+                "foreign-ok-owner"
+            })
+            .await;
+            let (mut receiver, receiver_root) = fixture_r3a(if fail {
+                "foreign-error-receiver"
+            } else {
+                "foreign-ok-receiver"
+            })
+            .await;
+            let original = owner.save_request("R3 owner original Save");
+            let original_expected = owner.session.edit_cursor();
+            let plan = owner
+                .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
+                .await;
+            let frozen = owner.session.freeze_prepared_session_save(plan).unwrap();
+            let wrapper = PreparingReadFault::new(owner.storage.clone());
+            if fail {
+                wrapper.arm();
+            }
+            let completed = frozen.publish(&wrapper).await;
+            assert_eq!(wrapper.injected.load(Ordering::SeqCst), u64::from(fail));
+            let owner_before = snapshot(&owner.session);
+            let receiver_before = snapshot(&receiver.session);
+            let receiver_saved = saved(&receiver.session, &receiver.principal, receiver.a).await;
+            let owner_needs = owner.session.session_save_needs_reconciliation();
+            let writes = owner.storage.write_counts();
+            let result = receiver.session.complete_session_save(completed);
+            assert_ne!(result.command.status, ProjectCommandStatus::Applied);
+            assert!(!receiver.session.recovery_required());
+            assert_eq!(snapshot(&receiver.session), receiver_before);
+            assert_eq!(
+                saved(&receiver.session, &receiver.principal, receiver.a).await,
+                receiver_saved
+            );
+            assert_eq!(snapshot(&owner.session), owner_before);
+            assert!(!owner.session.recovery_required());
+            assert_eq!(
+                owner.session.session_save_needs_reconciliation(),
+                owner_needs
+            );
+            assert_eq!(owner.storage.write_counts(), writes);
+            // 原owner仍可经同CID公有协议消费；成功只安装原结果，失败只交付原错误。
+            let resume = owner
+                .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
+                .await;
+            assert!(resume.is_reconciliation());
+            let frozen = owner.session.freeze_prepared_session_save(resume).unwrap();
+            let result = owner
+                .session
+                .complete_session_save(frozen.publish(&wrapper).await);
+            assert_eq!(result.command.command_id, original.command_id);
+            if fail {
+                assert_ne!(result.command.status, ProjectCommandStatus::Applied);
+            } else {
+                assert_eq!(result.command.status, ProjectCommandStatus::Applied);
+            }
+            assert_eq!(owner.storage.write_counts(), writes);
+            assert!(!owner.session.session_save_needs_reconciliation());
+            drop(wrapper);
+            verify_post_completion_cold(
+                owner,
+                owner_root,
+                if fail {
+                    None
+                } else {
+                    Some((original, original_expected))
+                },
+            )
+            .await;
+            verify_post_completion_cold(receiver, receiver_root, None).await;
+        }
+    });
+}
+
+// 公有API fresh Session后端冷开；失败CID未持久化，不把失败重发冒充恢复。
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct PostCompletionSnapshot {
+    catalog: serde_json::Value,
+    author: BTreeMap<db::AssetId, (Vec<u8>, String, u64, bool)>,
+    saved: BTreeMap<db::AssetId, Vec<u8>>,
+    cursor: ProjectEditCursor,
+    history: ProjectHistoryState,
+}
+async fn post_completion_snapshot(
+    session: &Session,
+    principal: &PrincipalContext,
+    a: db::AssetId,
+    b: db::AssetId,
+) -> PostCompletionSnapshot {
+    let mut author = BTreeMap::new();
+    let mut selected = BTreeMap::new();
+    for asset in [a, b] {
+        let document = session
+            .read_domain_document(principal, asset)
+            .await
+            .unwrap();
+        author.insert(
+            asset,
+            (
+                document.bytes.materialize(MAX_BODY).unwrap().to_vec(),
+                document.domain,
+                document.revision,
+                document.dirty,
+            ),
+        );
+        selected.insert(asset, saved(session, principal, asset).await);
+    }
+    PostCompletionSnapshot {
+        catalog: serde_json::to_value(&session.state().catalog).unwrap(),
+        author,
+        saved: selected,
+        cursor: session.edit_cursor(),
+        history: session.history_state(),
+    }
+}
+async fn history_step(
+    session: &mut Session,
+    principal: &PrincipalContext,
+    command: ProjectCommand,
+) {
+    let edit = ProjectSessionEditRequest {
+        expected: session.edit_cursor(),
+        command: request(session, principal, command, "R3 cold full history endpoint"),
+    };
+    let result = session.accept_in_session(&edit).await;
+    assert_eq!(result.command_id, edit.command.command_id);
+    assert_eq!(
+        result.status,
+        ProjectSessionEditStatus::AcceptedInSession,
+        "{result:?}"
+    );
+}
+async fn verify_post_completion_cold(
+    f: Fixture,
+    root: PathBuf,
+    cached_success: Option<(ProjectCommandRequest, ProjectEditCursor)>,
+) {
+    let before = post_completion_snapshot(&f.session, &f.principal, f.a, f.b).await;
+    let project = f.session.state().catalog.project_id;
+    let principal = f.principal.clone();
+    let a = f.a;
+    let b = f.b;
+    let initial_a = f.initial_a.clone();
+    let initial_b = f.initial_b.clone();
+    assert_eq!(before.history.redo_len, 0);
+    assert!(before.history.undo_len == 1 || before.history.undo_len == 2);
+    std::fs::write(
+        root.parent()
+            .unwrap()
+            .join("post-completion-before-cold.json"),
+        serde_json::to_vec_pretty(&before).unwrap(),
+    )
+    .unwrap();
+    // 正常释放fixture所持Session及其真实writer guard，之后才重新取得lease。
+    drop(f);
+    let storage = GatedFs::new(&root);
+    let mut reopened = guarded_open(&root, project, storage.clone()).await;
+    let after = post_completion_snapshot(&reopened, &principal, a, b).await;
+    std::fs::write(
+        root.parent()
+            .unwrap()
+            .join("post-completion-after-cold.json"),
+        serde_json::to_vec_pretty(&after).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        after, before,
+        "fresh guarded Session must preserve every public author/Saved/catalog/history/cursor field"
+    );
+    assert_eq!(body(&reopened, &principal, b).await, initial_b);
+    if let Some((original, expected)) = cached_success {
+        let writes = storage.write_counts();
+        let plan = reopened
+            .prepare_session_save_with_history(
+                &original,
+                expected,
+                ProjectSessionSaveHistory::Checkpoint,
+            )
+            .await
+            .unwrap();
+        let result = reopened.apply_prepared_session_save(plan).await;
+        assert_eq!(result.command.command_id, original.command_id);
+        assert_eq!(
+            result.command.status,
+            ProjectCommandStatus::Applied,
+            "{result:?}"
+        );
+        assert_eq!(
+            storage.write_counts(),
+            writes,
+            "cold cached original CID must not republish"
+        );
+        assert_eq!(
+            post_completion_snapshot(&reopened, &principal, a, b).await,
+            before
+        );
+    }
+    // 已知全history仅原edit或edit+CheckpointSave：完整Undo/Redo因果链不以摘要替代。
+    let count = before.history.undo_len;
+    let current_a = before.author[&a].0.clone();
+    for step in 1..=count {
+        history_step(&mut reopened, &principal, ProjectCommand::Undo).await;
+        assert_eq!(reopened.history_state().undo_len, count - step);
+        assert_eq!(reopened.history_state().redo_len, step);
+        assert_eq!(
+            body(&reopened, &principal, a).await,
+            if step == count {
+                initial_a.clone()
+            } else {
+                current_a.clone()
+            }
+        );
+        assert_eq!(saved(&reopened, &principal, a).await, initial_a);
+        assert_eq!(body(&reopened, &principal, b).await, initial_b);
+    }
+    for step in 1..=count {
+        history_step(&mut reopened, &principal, ProjectCommand::Redo).await;
+        assert_eq!(reopened.history_state().undo_len, step);
+        assert_eq!(reopened.history_state().redo_len, count - step);
+        assert_eq!(body(&reopened, &principal, a).await, current_a);
+        assert_eq!(
+            saved(&reopened, &principal, a).await,
+            if step == count {
+                before.saved[&a].clone()
+            } else {
+                initial_a.clone()
+            }
+        );
+        assert_eq!(body(&reopened, &principal, b).await, initial_b);
+    }
+    assert_eq!(reopened.history_state(), before.history);
+    assert_eq!(body(&reopened, &principal, a).await, before.author[&a].0);
+    assert_eq!(saved(&reopened, &principal, a).await, before.saved[&a]);
+    println!(
+        "R3 post-completion public cold+full UndoRedo root={}",
+        root.display()
+    );
+}

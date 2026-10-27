@@ -135,6 +135,85 @@ struct CheckpointProjection {
     expired_through: u64,
 }
 pub(crate) struct PreparedFlush(FrozenFlush);
+
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct FlushPublicationProbe {
+    pub(crate) phase: &'static str,
+    pub(crate) identity: usize,
+    pub(crate) project: db::ProjectId,
+    pub(crate) through: u64,
+    pub(crate) cursor: ProjectEditCursor,
+    pub(crate) checkpoint: bool,
+    pub(crate) source_head: BlobId,
+    pub(crate) source_state: Option<ObjectRef>,
+    pub(crate) source_checkpoint: ObjectRef,
+    pub(crate) plan: Option<crate::ProjectReferencePublicationRecovery>,
+    pub(crate) job: Option<super::wal_projection::ProjectionTaskProbe>,
+    pub(crate) quota: Option<BudgetAllowance>,
+    pub(crate) job_leased: bool,
+}
+
+#[cfg(test)]
+impl PreparedFlush {
+    /// 只观察真实publisher/job，不推进任务，不改变phase/预算或存储。
+    pub(crate) fn publication_probe_for_test(&self) -> Result<FlushPublicationProbe> {
+        let phase = {
+            let status = self
+                .0
+                .flight
+                .status
+                .lock()
+                .map_err(|_| invalid("publication probe status poisoned"))?;
+            match &*status {
+                Status::Pending => "Pending",
+                Status::Projecting => "Projecting",
+                Status::Writing => "Writing",
+                Status::KnownFailed => "KnownFailed",
+                Status::Unknown => "Unknown",
+                Status::Confirmed(_) => "Confirmed",
+            }
+        };
+        let plan = self
+            .0
+            .flight
+            .plan
+            .lock()
+            .map_err(|_| invalid("publication probe plan poisoned"))?
+            .as_ref()
+            .map(|plan| plan.recovery_context());
+        let (job, quota, job_leased) = {
+            let slot = self
+                .0
+                .flight
+                .job
+                .lock()
+                .map_err(|_| invalid("publication probe job poisoned"))?;
+            match slot.as_ref() {
+                Some(job) => {
+                    let (probe, quota) = job.publication_probe_for_test()?;
+                    (Some(probe), quota, false)
+                }
+                None => (None, None, true),
+            }
+        };
+        Ok(FlushPublicationProbe {
+            phase,
+            identity: Arc::as_ptr(&self.0.flight) as usize,
+            project: self.0.source.project,
+            through: self.0.source.through_sequence,
+            cursor: self.0.source.through_cursor,
+            checkpoint: self.0.source.checkpoint,
+            source_head: BlobId::for_bytes(&self.0.source.head.bytes),
+            source_state: self.0.source.projected_state().ok(),
+            source_checkpoint: self.0.source.head.head.root_view.checkpoint.clone(),
+            plan,
+            job,
+            quota,
+            job_leased,
+        })
+    }
+}
 impl std::fmt::Debug for FrozenFlush {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FrozenReferenceFlush")

@@ -1139,3 +1139,21 @@ impl FrozenPrefixProjection {
         }
     }
 }
+
+#[cfg(test)]
+impl WalProjectionJob {
+    pub(crate) fn publication_probe_for_test(
+        &self,
+    ) -> Result<(ProjectionTaskProbe, Option<BudgetAllowance>)> {
+        let mut probe = self.task.probe()?;
+        if let Some(budgets) = &self.budgets {
+            probe.parent = Some(budgets.parent.remaining_allowance());
+            probe.projection = Some(budgets.projection.remaining_allowance());
+            probe.publication = Some(budgets.publication.remaining_allowance());
+        }
+        Ok((
+            probe,
+            self.quota_budget.as_ref().map(Budget::remaining_allowance),
+        ))
+    }
+}

@@ -145,6 +145,47 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R3-A1 完成回执收敛与 owning lane 隔离（有限内核片验收通过，2026-10-27）
+
+从R2b提交`4d0d85e5`接续，范围文档独立提交`4fbacf22`；UI属性面板/界面刷新优化已移出
+本次，Preview继续暂停。本片只收口原Save完成回执及publication关键状态，不扩creation、
+结果详情过期、正常项目或R3全部故障。
+
+两条真实baseline红灯与项目现场已保留：Preparing/Sealed确定失败的Save在Completed
+丢弃后保KnownFailed，但原CID重交被错误当作仍在进行；另一正式Session的完成结果会
+污染接收方recovery_required，已知失败结果还可能触碰原归属lane。产品修复只在
+reference_save：保留的prepublication KnownFailed须原publisher已死且原Err仍在，
+才重交原结果；不重新编码、发布、创建预算或把phase重置为Preparing。foreign结果
+先核权威project、确切lane与edit Session，再读cached结果/outcome或改任何状态。
+同lane重复回执仍走原cache，真正本Session已发布但source不符仍报RecoveryRequired。
+
+needs_reconcile表示原结果可收敛，不等于lane已空。Native/Web maintenance的WaitSaveLane
+不拥有原Save CID，不能自行重发/安装；真实poll在Preparing及KnownFailed丢完成后保持
+Pending，原CID结果消费清lane后waker收到通知且同future Ready。该消费者门实际通过。
+只读cfg(test) probe观察原phase/job/plan/余额，无phase setter、假plan或生产fault开关。
+
+| 验证轴 | 实际结果与边界 |
+| --- | --- |
+| Native内核模块5项 | 原2 red→green；foreign成功/确定失败及同项目不同ReadOnly Session隔离；KnownFailed waiter补证；真实publisher Projecting取消与原job续接；Source/Intent/Final ACK三variant |
+| Projecting门 | 自然到原checkpoint阈值，真实旧CP CAS read被poll为Pending；Projecting且ReadyJob借出，drop后KnownFailed/原job归slot，再用同prepared完成CP与ACK；未用readonly More或sleep代替 |
+| 原plan门 | Source/Intent/Final成功delegate分别2/2/3；Final最后两次实际ACK字节相同，原plan/CID/prefix/作者/历史及原费用保留 |
+| 真实Blueprint/Native Fs | 新2加原4共6 exact通过；正式Provider/Adapter、真实lease及公有API；5项目在结果消费后释放writer并cold，公有全A/B作者/Saved/catalog/history/cursor一致、完整小历史UndoRedo通过，成功原CID cached Applied零重发 |
+| 共享Web | wasm locked编译通过；真实Chrome选定3项Preparing N/tail M、source-tail拒旧来源、reviewed Save释放Port通过；不把Native Fs新5项或MemoryStorage算作真实IDB故障 |
+| 静态 | fmt、workspace依赖、格式baseline、diff均通过；产品/registry/工具规则无新变化，不无故重跑R2b全长1000或整套format负例 |
+
+证据在任务`p3-r3a-publication/a1-qa-receipt.json`及`tests/baseline-evidence`、`fix-r1`、
+`publisher-r2`、`actual-bp-cold-r2`、`wasm-subset-r1`、`a1-final`。每项实际binary/source
+分别绑定；最终KnownFailed case只增加消费者断言，生产及其余case无变，按明确hash继承
+已通过收据，不拼接不同产品源码。旧编译接线错误与原失败raw不覆盖、不当产品通过。
+
+本片是纯内核/接口片，实际运行门为真实Native文件与正式Blueprint公有API/fresh Session，
+没有新GUI输入/布局或界面刷新实现，不声称GUI迟到回执、故障UI流程或crash/kill通过。
+失败Save CID没有持久发布，未新增失败CID跨cold重交的schema合同。
+
+下一片R3-A2继续实际租约失效、异Head隔离与原Unknown/query额度耗尽；R3-B/C继续
+creation正式恢复与结果事实/详情生命周期，R3-D补实际kill/Intent/Final重启、真实malformed
+IDB与Host迟到结果。它们均不由A1绿灯代替，整个R3/P3仍未完成。
+
 ## P3-R2b 实际对象覆盖与闭包计费（有限阶段验收通过，2026-10-27）
 
 从R2a提交`b97bbb3f`接续，完成受限Blueprint profile的实际new_objects、角色闭包与

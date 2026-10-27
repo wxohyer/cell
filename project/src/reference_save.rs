@@ -622,7 +622,90 @@ pub(super) struct CompletedReferenceSave {
     pub(super) flight: Arc<ReferenceSaveFlight>,
     lane: Arc<Mutex<refs::PublicationLane>>,
 }
+
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct ReferenceSaveProbe {
+    pub(crate) phase: &'static str,
+    pub(crate) identity: usize,
+    pub(crate) project: db::ProjectId,
+    pub(crate) command_id: crate::ProjectCommandId,
+    pub(crate) expected: ProjectEditCursor,
+    pub(crate) publisher_live: bool,
+    pub(crate) prepublication_failure: bool,
+    pub(crate) plan: Option<crate::ProjectReferencePublicationRecovery>,
+    pub(crate) parent: Option<refs::BudgetAllowance>,
+    pub(crate) projection: Option<refs::BudgetAllowance>,
+    pub(crate) publication: Option<refs::BudgetAllowance>,
+    pub(crate) budget_leased: bool,
+}
+
+#[cfg(test)]
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// 仅给独立测试观察原flight；不能设置phase、制造完成或注入预算。
+    pub(crate) fn reference_save_probe_for_test(
+        &self,
+    ) -> Result<Option<ReferenceSaveProbe>, ProjectCommandError> {
+        let Some(runtime) = &self.reference else {
+            return Ok(None);
+        };
+        let flight = runtime
+            .lane
+            .lock()
+            .map_err(|_| refs::invalid("Save probe lane poisoned"))?
+            .save
+            .clone();
+        let Some(flight) = flight else {
+            return Ok(None);
+        };
+        let data = flight
+            .data
+            .lock()
+            .map_err(|_| refs::invalid("Save probe flight poisoned"))?;
+        let phase = match data.phase {
+            ReferenceSavePhase::Preparing => "Preparing",
+            ReferenceSavePhase::Sealed => "Sealed",
+            ReferenceSavePhase::Writing => "Writing",
+            ReferenceSavePhase::KnownFailed => "KnownFailed",
+            ReferenceSavePhase::Unknown => "Unknown",
+            ReferenceSavePhase::Confirmed => "Confirmed",
+            ReferenceSavePhase::Complete => "Complete",
+        };
+        Ok(Some(ReferenceSaveProbe {
+            phase,
+            identity: Arc::as_ptr(&flight) as usize,
+            project: flight.capture.binding.project,
+            command_id: flight.capture.binding.request.command_id,
+            expected: flight.capture.binding.expected,
+            publisher_live: data.publisher.upgrade().is_some(),
+            prepublication_failure: data.prepublication_failure,
+            plan: data.plan.as_ref().map(|plan| plan.recovery_context()),
+            parent: data
+                .budgets
+                .as_ref()
+                .map(|b| b.parent.remaining_allowance()),
+            projection: data
+                .budgets
+                .as_ref()
+                .map(|b| b.projection.remaining_allowance()),
+            publication: data
+                .budgets
+                .as_ref()
+                .map(|b| b.publication.remaining_allowance()),
+            budget_leased: data.budgets.is_none(),
+        }))
+    }
+}
 impl ReferenceSaveFlight {
+    fn retained_prepublication_failure(data: &SaveFlightData) -> bool {
+        data.phase == ReferenceSavePhase::KnownFailed
+            && data.prepublication_failure
+            && data
+                .outcome
+                .as_ref()
+                .is_some_and(|outcome| outcome.is_err())
+    }
+
     pub(crate) fn acceptance_gate(&self) -> Result<(), ProjectCommandError> {
         let data = self
             .data
@@ -644,10 +727,11 @@ impl ReferenceSaveFlight {
                 matches!(
                     data.phase,
                     ReferenceSavePhase::Unknown | ReferenceSavePhase::Confirmed
-                ) || (matches!(
+                ) || ((matches!(
                     data.phase,
                     ReferenceSavePhase::Preparing | ReferenceSavePhase::Sealed
-                ) && data.publisher.upgrade().is_none())
+                ) || Self::retained_prepublication_failure(&data))
+                    && data.publisher.upgrade().is_none())
             })
             .unwrap_or(true)
     }
@@ -1725,6 +1809,11 @@ impl FrozenReferenceSave {
             if data.phase == ReferenceSavePhase::Confirmed {
                 return Ok(());
             }
+            if ReferenceSaveFlight::retained_prepublication_failure(&data) {
+                // 这里只重交原确定失败完成。保持原分类/结果/预算，不能令外层
+                // publish把KnownFailed误重算成一次新发布失败，也不重做codec或I/O。
+                return Ok(());
+            }
             if data.phase == ReferenceSavePhase::Writing {
                 return Err(refs::invalid("Save already publishing"));
             }
@@ -1945,6 +2034,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         completed: CompletedReferenceSave,
     ) -> crate::ProjectSessionSaveResult {
         let binding = completed.flight.capture.binding.clone();
+        let owns_completion = self.reference.as_ref().is_some_and(|runtime| {
+            runtime.project == binding.project
+                && Arc::ptr_eq(&runtime.lane, &completed.lane)
+                && runtime.head.head.root_view.wal_epoch == binding.expected.session
+        }) && self.edit_session == binding.expected.session;
+        if !owns_completion {
+            // 外来完成不属于接收方，也不能借接收方处理原lane的失败/退役。
+            // 必须早于cache、outcome及recovery flag；真正本lane源错仍由下方处理。
+            return self.reference_save_failure(
+                &binding.request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "Save completion belongs to another owning Session/project/epoch",
+                ),
+            );
+        }
         if self.state.catalog.project_id == binding.project {
             if let Some((digest, result)) = self
                 .reference
@@ -2025,6 +2130,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .reference
                 .as_ref()
                 .ok_or_else(|| refs::invalid("completion reference authority missing"))?;
+            refs::require(
+                self.state.catalog.project_id == binding.project,
+                "Save completion current project source changed",
+            )?;
             refs::require(
                 self.edit_cursor() == candidate.live.cursor
                     && self.state_epoch == candidate.live.epoch
@@ -2399,7 +2508,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 matches!(
                     data.phase,
                     ReferenceSavePhase::Unknown | ReferenceSavePhase::Confirmed
-                ) || prepublication,
+                ) || prepublication
+                    || ReferenceSaveFlight::retained_prepublication_failure(&data),
                 "original Save is not awaiting reconciliation/installation",
             )?;
             refs::require(

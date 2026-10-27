@@ -2,7 +2,9 @@
 
 当前P3-R2b已独立提交`4d0d85e5`，完成实际声明/角色闭包计费、latest Save proof及
 原预算内冷恢复，见[当前阶段记录](../docs/development/large-document-p2-p3-progress.md)。
-现接续R3发布故障与结果生命周期，正常项目能力仍属P3-R4；以下各旧片段保留其当时
+R3-A1已收口原失败完成回执与owning lane隔离，实际Native/Blueprint/Chrome分层门见
+[R3-A1合同](docs/reference-wal-reservations.md#r3-a1原完成回执的收敛与归属)；
+现继续R3-A2及后续creation/结果生命周期，正常项目能力仍属P3-R4。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

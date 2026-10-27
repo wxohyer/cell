@@ -75,6 +75,18 @@
 | P3-R3 发布与结果生命周期 | publication lane、creation recovery、结果查询、Headless/GUI调度；复用现有原plan和writerguard | Create/Save/flush/CP原plan Source/Intent/Final可判定；Unknown不重发，迟到成功不丢；缺完成/重复完成幂等；详情过期不重做旧CID；真实Native/IDB故障边界 |
 | P3-R4 正常项目能力与接入收口 | 实际领域descriptor/reducer/codec与Project操作，App/CLI/Agent同入口；移除只为首片存在的2-owner/无依赖限制或明确开发限定 | 当前合法规模下项目/资产/目录/设置、BP/UI/Scene及依赖的必需操作表齐备；真正不支持的项明确限制且不默认启用；同候选Native/Chrome及真实GUI/CLI新建、编辑、保存、冷开；文档与阶段提交 |
 
+### R3 子片边界与当前进展
+
+R3-A1先独立闭合完成回执收敛/owning lane隔离：KnownFailed丢完成可重交原失败，
+foreign完成不污染接收者/原owner，maintenance waiter等原CID消费后唤醒。Native内核5、
+真实Blueprint/Fs6及Chrome相关3门已通过，并补真实publisher Projecting取消与原plan
+Source/Intent/Final ACK。纯内核片不扩称实际GUI故障、kill或全部IDB负例。
+
+接续R3-A2实际租约失效/异Head/原查询额度耗尽，R3-B creation正式恢复，R3-C结果事实/
+详情生命周期，R3-D同源真实后端/进程与Host验收。接口冻结后才并行薄接入，生产共享
+Core不同时分给多个owner。该拆分不删除总R3退出门，也不把已闭的R2b/正常Saved门
+机械重跑。证据与未验范围见[阶段记录](large-document-p2-p3-progress.md)。
+
 ### R1b-1：进程内来源与持久坐标分离
 
 R1a 已提交 `59b2766e`。R1b 先完成一个有限前置片：以原 Session publication lane 身份、

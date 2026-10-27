@@ -2086,3 +2086,6 @@ mod reference_history_cold_receipt_order_tests;
 
 #[path = "reference_actual_objects_tests.rs"]
 mod reference_actual_objects_tests;
+
+#[path = "reference_publication_fault_tests.rs"]
+mod reference_publication_fault_tests;

@@ -116,7 +116,7 @@ impl Runtime {
                 retained_reservation::batch_retained_weight(&value.objects)?.metadata_bytes;
             budget.work(metadata)?;
             budget.stage(metadata)?;
-            objects.merge(value.objects.as_ref().clone());
+            objects.merge(value.objects.as_ref().clone(), &mut budget)?;
         }
         Ok(objects)
     }

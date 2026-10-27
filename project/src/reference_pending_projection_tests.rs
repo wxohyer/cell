@@ -2083,3 +2083,6 @@ mod reference_history_more_ack_tests;
 
 #[path = "reference_history_cold_receipt_order_tests.rs"]
 mod reference_history_cold_receipt_order_tests;
+
+#[path = "reference_actual_objects_tests.rs"]
+mod reference_actual_objects_tests;

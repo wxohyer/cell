@@ -54,6 +54,14 @@ impl PrefixAmounts {
             // 容量的保守上界；不把共享Arc payload误称为实际重复编码。
             let aggregate_passes = mul(2, aggregate)?;
             out.encoding.work = add(out.encoding.work, aggregate_passes)?;
+            // 两次聚合都做incoming hash/交叉检查；按每行上界相加也覆盖
+            // 最后去重后的整batch clone，不重扫旧target或借原metadata余量。
+            let compatibility = ObjectBatch::compatibility_work_upper(
+                row.refs_upper(),
+                row.refs_upper(),
+                row.logical,
+            )?;
+            out.encoding.work = add(out.encoding.work, mul(2, compatibility)?)?;
             out.encoding.stage = add(out.encoding.stage, aggregate_passes)?;
             out.encoding.resident = add(out.encoding.resident, mul(2, upper)?)?;
             out.encoding.work = add(

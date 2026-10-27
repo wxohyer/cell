@@ -93,6 +93,7 @@ impl EventProjectionKernel {
             return Ok(ProjectionStep::More);
         }
         if self.frame.is_none() {
+            self.objects.check_inventory(self.facts.project, b)?;
             require(
                 self.objects.refs.len() <= 512,
                 "event frame new object fanout",

@@ -561,6 +561,7 @@ impl Runtime {
             budget("original candidate requires exact projection before acceptance")
         })?;
         let reservations = self.reserve_event(reservation)?;
+        self.check_prepared_event_compatibility(event)?;
         // An ordinary ACK preserves the author source but can remove objects
         // reused by this already-prepared event. Measure against CURRENT pending
         // before any author/history installation, never a prepare-time delta.
@@ -577,6 +578,27 @@ impl Runtime {
         self.ensure_event_reservation(reservation)?;
         self.pending_payload_after(&event.objects)?;
         Ok(())
+    }
+
+    pub(crate) fn check_prepared_event_compatibility(&self, event: &PreparedEvent) -> Result<()> {
+        let mut budget = event
+            .compatibility_budget
+            .lock()
+            .map_err(|_| invalid("pending compatibility budget poisoned"))?;
+        if event.compatibility_verified.get().is_none() {
+            let verified =
+                ObjectBatch::verify_immutable(&event.objects, self.project, &mut budget)?;
+            event
+                .compatibility_verified
+                .set(verified)
+                .map_err(|_| invalid("incoming compatibility receipt already installed"))?;
+        }
+        let verified = event
+            .compatibility_verified
+            .get()
+            .ok_or_else(|| invalid("incoming compatibility receipt missing"))?;
+        self.pending
+            .check_compatible_verified(&event.objects, verified, &mut budget)
     }
     fn pending_payload_after(&self, objects: &ObjectBatch) -> Result<u64> {
         let additional = objects
@@ -709,6 +731,15 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         self.pending_payload_after(&facts.objects)?;
+        // 原Hot准备结束后的余量随候选move；接受前重核当前pending交叉关系，
+        // 包括ACK后的复用，不创建新Hot/Cold，也不在安装后才返回失败。
+        let metadata = (std::mem::size_of::<std::sync::Mutex<Budget>>()
+            + std::mem::size_of::<OnceLock<super::codec::VerifiedBatch>>()
+            + 8 * std::mem::size_of::<usize>()) as u64;
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(metadata)?;
+        let compatibility_budget = b.take_remaining();
         Ok(PreparedEvent {
             author,
             images,
@@ -723,6 +754,8 @@ impl Runtime {
             facts,
             projection_admission,
             exact_task: std::sync::Mutex::new(None),
+            compatibility_budget: std::sync::Mutex::new(compatibility_budget),
+            compatibility_verified: OnceLock::new(),
             sequence,
         })
     }
@@ -799,6 +832,8 @@ pub(crate) struct PreparedEvent {
     pub(crate) facts: Arc<AcceptedEventFacts>,
     pub(crate) projection_admission: Option<crate::ProjectCommandError>,
     pub(crate) exact_task: std::sync::Mutex<Option<FrozenPrefixProjection>>,
+    compatibility_budget: std::sync::Mutex<Budget>,
+    compatibility_verified: OnceLock<super::codec::VerifiedBatch>,
     pub(crate) sequence: u64,
 }
 

@@ -564,12 +564,32 @@ impl Index {
         project: ProjectId,
         b: &mut Budget,
     ) -> Result<Self> {
+        Self::load_inner(storage, root, project, None, b).await
+    }
+    /// 原load实际校验pass顺手登记完整node/value身份，不再额外遍历树。
+    pub(crate) async fn load_collect<S: AsyncStorage>(
+        storage: &S,
+        root: &IndexRoot,
+        project: ProjectId,
+        collector: &mut super::closure::RequiredCollector,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        Self::load_inner(storage, root, project, Some(collector), b).await
+    }
+    async fn load_inner<S: AsyncStorage>(
+        storage: &S,
+        root: &IndexRoot,
+        project: ProjectId,
+        collector: Option<&mut super::closure::RequiredCollector>,
+        b: &mut Budget,
+    ) -> Result<Self> {
         require(root.count <= MAX_COUNT, "index root count")?;
         fn walk<'a, S: AsyncStorage + 'a>(
             storage: &'a S,
             reference: ObjectRef,
             depth: u32,
             project: ProjectId,
+            mut collector: Option<&'a mut super::closure::RequiredCollector>,
             b: &'a mut Budget,
             seen: &'a mut BTreeSet<BlobId>,
         ) -> Pin<Box<dyn Future<Output = Result<Arc<Node>>> + 'a>> {
@@ -594,6 +614,11 @@ impl Index {
                             entries.windows(2).all(|w| w[0].0 < w[1].0),
                             "index sorted unique keys",
                         )?;
+                        if let Some(into) = collector.as_deref_mut() {
+                            for (_, value) in &entries {
+                                into.record_verified(value, b)?;
+                            }
+                        }
                         leaf(entries, b)?
                     }
                     IndexNode::Branch {
@@ -605,8 +630,26 @@ impl Index {
                         count,
                         height,
                     } => {
-                        let a = walk(storage, left, depth + 1, project, b, seen).await?;
-                        let c = walk(storage, right, depth + 1, project, b, seen).await?;
+                        let a = walk(
+                            storage,
+                            left,
+                            depth + 1,
+                            project,
+                            collector.as_deref_mut(),
+                            b,
+                            seen,
+                        )
+                        .await?;
+                        let c = walk(
+                            storage,
+                            right,
+                            depth + 1,
+                            project,
+                            collector.as_deref_mut(),
+                            b,
+                            seen,
+                        )
+                        .await?;
                         require(
                             a.max < c.min
                                 && split_key == c.min
@@ -631,6 +674,9 @@ impl Index {
                         branch(a, c, b)?
                     }
                 };
+                if let Some(into) = collector.as_deref_mut() {
+                    into.record_verified(&reference, b)?;
+                }
                 let _ = node.stored.set(reference);
                 Ok(node)
             })
@@ -646,6 +692,7 @@ impl Index {
                     reference.clone(),
                     0,
                     project,
+                    collector,
                     b,
                     &mut BTreeSet::new(),
                 )
@@ -655,6 +702,43 @@ impl Index {
             }
         };
         Ok(Self(node))
+    }
+    /// 只收已完整load验证的树。借用遍历全部节点/值，无分页、无重解码，
+    /// 不将stored projection的“1个缓存节点”误当完整闭包数量。
+    pub(crate) fn collect_verified_refs(
+        &self,
+        into: &mut super::closure::RequiredCollector,
+        b: &mut Budget,
+    ) -> Result<()> {
+        fn walk(
+            node: &Node,
+            into: &mut super::closure::RequiredCollector,
+            b: &mut Budget,
+        ) -> Result<()> {
+            b.visit()?;
+            b.work(std::mem::size_of::<Node>() as u64)?;
+            let reference = node
+                .stored
+                .get()
+                .ok_or_else(|| invalid("closure requires verified loaded Index node"))?;
+            into.record_verified(reference, b)?;
+            match &node.body {
+                Body::Leaf(values) => {
+                    for (_, value) in values {
+                        into.record_verified(value, b)?;
+                    }
+                }
+                Body::Branch(left, right) => {
+                    walk(left, into, b)?;
+                    walk(right, into, b)?;
+                }
+            }
+            Ok(())
+        }
+        if let Some(root) = &self.0 {
+            walk(root, into, b)?;
+        }
+        Ok(())
     }
     /// Explicit cold closure enumeration, never used by per-edit projection.
     pub fn entries<'a>(&'a self, b: &mut Budget) -> Result<Vec<(&'a str, &'a ObjectRef)>> {

@@ -1,7 +1,8 @@
-# 受限引用项目与 WAL 预留（P3-R1a）
+# 受限引用项目与 WAL 预留（P3-R1/R2）
 
-状态：2026-10-26，受限 Blueprint scalar-pair 纵切面已完成本片独立源码审查、Native/真实
-Chrome 功能与实际 GUI/冷开验收；最终提交见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+状态：2026-10-27，R2b 实际声明/闭包计费已完成独立源码审查、Native/真实 Chrome
+功能及实际 GUI/冷开验收；具体阶段提交和限制见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
 这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
 继续约束后续工作。
 
@@ -11,7 +12,7 @@ Chrome 功能与实际 GUI/冷开验收；最终提交见[阶段记录](../../do
 profile 为 `cell.blueprint.scalar-pair.v1`，两个独立 Blueprint，固定成员/空groups，主要
 producer `blueprint.nodes_move` 与其 Undo/Redo、Save 选择 replay/ResultOnly。
 
-本片同时提交此前尚未提交的新格式 Core、领域 producer/template、Host/CLI 消费与独立
+R1a 首次交付同时提交此前尚未提交的新格式 Core、领域 producer/template、Host/CLI 消费与独立
 测试的完整依赖，共102份Rust；不能描述成只改一个WAL文件。新格式采用单一基线，未知
 格式拒绝，旧项目不转换或自动重写。只有本表列出的能力得到本片验收，普通项目/资产/
 目录/设置/UI/Scene和复杂依赖的能力收口仍属于P3-R4。
@@ -210,7 +211,39 @@ physical Saved、history baseline、历史SavedSelection两端、public exact re
 visit诊断；不足不执行callback，实际费用不退，嵌套仍守恒。成功encoder必须满足
 len<=M、capacity<=2M+128，helper在输出validate/RawArc/baseline/写入前检查容量。锁定
 可信serde producer的增长规则给出该界；不宣称为任意native代码内部或失败分配提供
-allocator沙箱。原Cold/hardcaps未提高，actual new_objects完整闭包union仍属R2b。
+allocator沙箱。原Cold/hardcaps未提高；R2a退出时实际new_objects完整闭包union留给
+下节R2b，不由canonical输出证明代替。
+
+## R2b：实际声明、覆盖与派生库存
+
+`closure.rs`将已验证source库存C、本帧实际required A和原writer声明D分开。
+普通帧必须在原source/epoch/ordinal、语义和D实际字节/具体DTO验证成功后，才能校验
+A−C被D覆盖并推进C∪A∪D；observed不是前态C。额外D只给自身浅层字节库存，
+不递归授予children语义。完整字段、角色、weak边及Save边界见
+[引用格式合同](../../docs/architecture/project-reference-state-format.md#wal-声明与实际覆盖合同)。
+
+`declared.rs`只补真实消费者尚未验证的声明对象，返回完整原D，cache不免逻辑费用。
+RawBody核raw字节；Delta沿原opaque Value DTO；其余role使用对应具体DTO。同帧重复
+typed key在额外读取前拒绝，跨帧重复可以去重。普通uncovered及Save tail继续原64MiB
+typed union，含frame；即时CP覆盖的Save自段计算完整独立逻辑账，沿原Save job/role/
+frame上限，不套ordinary 64MiB/513门或新建池。latest proof沿旧publication的真实
+N→tail→M审计，CP无uncovered时也不得跳过。
+
+ObjectBatch的put/raw/merge在容器修改前校完整身份、hash和双向role别名长度。
+Runtime候选的字节证明绑定确切Arc allocation及Project；Weak使get_mut不可用，
+make_mut或另一Arc不能复用。只有incoming首次完整hash可复用，每次接受前仍检查
+当前pending，ACK后不沿用旧交叉结论。证明只属原候选，不是全局CAS或作者语义权威。
+实际检查消费原Hot余量；耗尽直接返回BudgetExceeded，不能用维护CP重置。
+
+冷开只在完整prior/source/context及同列IndexRoot的完整tree ref/count相等时共享
+已完整验证的Index Arc；changed/default沿原load pass登记refs，省去第二次全树walk。
+排序delta批量合并复用不变子树，实际新节点照原五轴收费；声明重复检测用借用Vec
+排序，删除实际BTreeSet分配。没有改变任一预算上限、退款或隐藏新的Cold。
+
+本片Native86/Chrome43 exact、两端1000与自然CP/完整cold、最终包实际Native/Web
+GUI及新PID冷开均通过；具体binary/source/限制见[当前阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+Native AX toolbar、最终GUI新增Save entry与Web未暴露live状态不冒称通过，malformed
+真实IDB仍留R3故障补门。普通项目、nonFull、UI按行和Preview不随本片启用。
 
 ## 失败、取消与 Saved
 
@@ -223,7 +256,7 @@ logical Saved与physical PublishedCommit分开。手动Save新增独立checkpoin
 selected pin。公开Saved读取依logical overlay，不能把CAS物理Catalog.current_revision
 强等于StateRoot.saved的选定revision。冷开分别验证两条链。
 
-## 本片证据与限制
+## R1a 验收记录与当时限制
 
 任务目录 `cell-large-document-p2-p3-20261025/p3-revised-r1a/` 保存逐版原始失败与最终收据：
 
@@ -243,6 +276,7 @@ Native工具原子drag不能中途Esc，该子项NOTRUN；Native文字Draft取�
 分别PASS。Web鼠标File/Recent未呈picker不标PASS，真实Ctrl+O picker重开路径PASS。
 观察器的物理/逻辑pin误判、字典key及Node realm错误保留原件，不记作Core失败。
 
-KnownFailed与Projecting阶段取消两动态分支明确保留为P3-R3补门；本片不声称全故障/
-全取消、同项目epochrotation或完整Port并发通过。R2 canonical作者入库/精确Saved锚点/
-raw-512重定标尚待实现。UI按行、容量、GC和Preview优化均不在本片。
+KnownFailed与Projecting阶段取消两动态分支明确保留为P3-R3补门；R1a当时不声称全故障/
+全取消、同项目epochrotation或完整Port并发通过。其退出时R2 canonical作者入库/
+精确Saved锚点/raw-512重定标尚待后续；当前R2a/R2b状态见上文和阶段记录，不能把本段
+历史表格当作当前总验收。UI按行、容量、GC和Preview优化均不在R1a片。

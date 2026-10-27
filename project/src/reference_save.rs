@@ -1149,7 +1149,7 @@ impl ReferenceSaveFlight {
         )?;
         let mut objects = projected_prefix_objects(&live.runtime.pending, b)?;
         let prefix_objects: BTreeSet<_> = objects.refs.keys().cloned().collect();
-        objects.merge(selected_objects);
+        objects.merge(selected_objects, b)?;
         let mut images = live.runtime.images.clone();
         for (id, reference) in image_refs {
             images = images.put(id.to_string(), reference, b)?;
@@ -1405,6 +1405,7 @@ impl ReferenceSaveFlight {
                 .collect::<Result<_, _>>()?,
             published_commit: published_ref.clone(),
         };
+        objects.check_inventory(project, b)?;
         let frame = refs::WalFrame {
             save: Some(save),
             source: live

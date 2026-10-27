@@ -566,6 +566,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 return Ok(ReferencePrepareStep::Project { prepared, task });
             }
         } else {
+            // 原兼容检查作业耗尽不能靠CP恢复；保BudgetExceeded直接传播，
+            // 只有下面原容量准入失败才允许进入维护。
+            plan.check_compatibility(runtime)?;
             match plan.check_admission(runtime) {
                 Ok(()) => return Ok(ReferencePrepareStep::Ready(prepared)),
                 Err(error)

@@ -42,6 +42,14 @@ flush 完成前普通打开仍拒绝。显式恢复候选仅可跳过已验证�
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
 
+R2b 的静态登记仅接续已审查的生产源码：新增 `closure` / `declared` 模块边与导入，
+`ObjectBatch` 不可变字节证明、覆盖前完整身份检查，以及 `put/raw` 的先检查后写入。
+checker 中的封闭声明、绑定名称和两个方法 token profile 与独立 profile 数据同步；
+匹配规则、负例和拒绝策略不变。现有 `Envelope<T>` 的 role / version / project、
+严格 Serde 和 RawBody 独立字节入口不变，没有新增格式 family 或 header；
+仍为 134 个 family、118 个 envelope/codec header。静态登记不证明闭包、预算或
+运行验收通过，实际阶段证据见[当前进展](../development/large-document-p2-p3-progress.md)。
+
 P3.0a 另登记 8 个 **codec-only / 未接线**固定角色对象：`EntryRecord`、`EffectRecord`、
 `StackNode`、`HistoryRoot`、`AuthorRootSet`、`PublicationContext`、`RootDescriptor` 和
 `WalFrameV2`。其 owner 为 [history_objects.rs](../../project/src/history_objects.rs)，

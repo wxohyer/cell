@@ -91,6 +91,22 @@ impl Budget {
             resident: self.resident,
         }
     }
+
+    /// move原作业及其累计诊断；留下零额度占位，不生成新的Hot/Cold。
+    pub(crate) fn take_remaining(&mut self) -> Self {
+        let empty = Self {
+            phase: self.phase,
+            visit_attempts: [0; 8],
+            visit_charged: 0,
+            visit_exhausted: false,
+            visits: 0,
+            logical_io: 0,
+            work: 0,
+            staged: 0,
+            resident: 0,
+        };
+        std::mem::replace(self, empty)
+    }
     /// 同一原作业的同步有限scope。先原子锁定上界；成功或失败都只归还
     /// 尚未消费的余额，实际work/stage/resident及visit诊断始终留在原作业。
     pub(crate) fn with_escrow<T>(
@@ -531,7 +547,93 @@ pub(crate) struct ObjectBatch {
         ObjectRef,
     )>,
 }
+
+/// 只绑定这份不可变incoming Arc的本地byte/hash证明，不是CAS或传递语义信用。
+/// Weak保留原分配身份：get_mut不能改它，make_mut换分配后旧证明即失效。
+pub(crate) struct VerifiedBatch {
+    source: std::sync::Weak<ObjectBatch>,
+    project: ProjectId,
+}
+const BATCH_ROLES: [Role; 20] = [
+    Role::RawBody,
+    Role::Catalog,
+    Role::Settings,
+    Role::PublishedCommit,
+    Role::Image,
+    Role::IndexNode,
+    Role::AuthorOwner,
+    Role::SavedOwner,
+    Role::HistoryEntry,
+    Role::Effect,
+    Role::Delta,
+    Role::Diff,
+    Role::Request,
+    Role::HistoryNode,
+    Role::HistoryRoot,
+    Role::TerminalResult,
+    Role::StateRoot,
+    Role::WalFrame,
+    Role::Checkpoint,
+    Role::PublicationPlan,
+];
 impl ObjectBatch {
+    pub(crate) fn verify_immutable(
+        source: &Arc<Self>,
+        project: ProjectId,
+        b: &mut Budget,
+    ) -> Result<VerifiedBatch> {
+        source.check_inventory(project, b)?;
+        b.work(std::mem::size_of::<VerifiedBatch>() as u64)?;
+        Ok(VerifiedBatch {
+            source: Arc::downgrade(source),
+            project,
+        })
+    }
+
+    /// 仅用于原Runtime已接受的受控pending目标：其payload由put/memo/checked
+    /// merge保持hash不变量。每次重核当前交叉身份/长度，incoming全hash只做一次。
+    /// 任意外来batch仍须调用通用check_compatible，不能借此免掉坏payload检查。
+    pub(crate) fn check_compatible_verified(
+        &self,
+        source: &Arc<Self>,
+        verified: &VerifiedBatch,
+        b: &mut Budget,
+    ) -> Result<()> {
+        b.work((2 * std::mem::size_of::<VerifiedBatch>()) as u64)?;
+        require(
+            verified.source.ptr_eq(&Arc::downgrade(source)),
+            "verified incoming batch allocation changed",
+        )?;
+        self.check_target_header(Some(verified.project), b)?;
+        source.check_layout(Some(verified.project), false, b)?;
+        self.check_intersection(source, Some(verified.project), false, b)
+    }
+
+    /// 每次put/raw新增的固定交叉检查上界；旧同digest payload重hash另按字节计。
+    pub(crate) fn insertion_work_upper() -> u64 {
+        ((2 + BATCH_ROLES.len()) * std::mem::size_of::<ObjectRef>() + BATCH_ROLES.len()) as u64
+    }
+
+    /// 对incoming完整库存及其与旧目标交叉部分的只读上界；不扫描旧目标。
+    pub(crate) fn compatibility_work_upper(refs: u64, objects: u64, bytes: u64) -> Result<u64> {
+        let per_object = (64
+            + BATCH_ROLES.len() * std::mem::size_of::<BlobId>()
+            + BATCH_ROLES.len()
+            + BATCH_ROLES.len() * std::mem::size_of::<ObjectRef>()) as u64;
+        refs.checked_mul((2 * std::mem::size_of::<ObjectRef>()) as u64)
+            .and_then(|n| n.checked_add(objects.checked_mul(per_object)?))
+            .and_then(|n| n.checked_add(bytes.checked_mul(2)?))
+            .and_then(|n| n.checked_add(std::mem::size_of::<ObjectRef>() as u64))
+            .ok_or_else(|| budget("batch compatibility work upper"))
+    }
+
+    pub(crate) fn inventory_work_upper(refs: u64, objects: u64, bytes: u64) -> Result<u64> {
+        let per_object = (64 + BATCH_ROLES.len() * std::mem::size_of::<BlobId>()) as u64;
+        refs.checked_mul(std::mem::size_of::<ObjectRef>() as u64)
+            .and_then(|n| n.checked_add(objects.checked_mul(per_object)?))
+            .and_then(|n| n.checked_add(bytes))
+            .ok_or_else(|| budget("batch inventory work upper"))
+    }
     #[cfg(test)]
     pub(crate) fn index_node_count(&self) -> usize {
         self.index_nodes.len()
@@ -546,7 +648,186 @@ impl ObjectBatch {
         let metadata = legacy.max(weight.metadata_bytes);
         b.work(metadata)?;
         b.stage(metadata)?;
-        self.merge(other.clone());
+        self.check_compatible(other, b)?;
+        self.merge_verified(other.clone());
+        Ok(())
+    }
+
+    /// 只读preflight；全部可能失败的身份/hash检查完成前不改任一目标容器。
+    pub(crate) fn check_compatible(&self, other: &Self, b: &mut Budget) -> Result<()> {
+        let project = self
+            .refs
+            .values()
+            .next()
+            .or_else(|| other.refs.values().next())
+            .map(|reference| reference.project);
+        self.check_target_header(project, b)?;
+        other.check_layout(project, true, b)?;
+        self.check_intersection(other, project, true, b)
+    }
+
+    fn check_target_header(&self, project: Option<ProjectId>, b: &mut Budget) -> Result<()> {
+        // 目标由受控put/raw及此前成功的checked merge维持不变量。
+        // 不重复遍历累计库存；只检查新输入及其与目标的真实交叉部分。
+        if let Some(((role, digest), first)) = self.refs.first_key_value() {
+            b.work(std::mem::size_of::<ObjectRef>() as u64)?;
+            first.check(project.unwrap_or(first.project), *role)?;
+            require(
+                first.digest == *digest,
+                "batch existing reference key conflict",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_intersection(
+        &self,
+        other: &Self,
+        project: Option<ProjectId>,
+        verify_existing_hash: bool,
+        b: &mut Budget,
+    ) -> Result<()> {
+        for (key, incoming) in &other.refs {
+            b.work(std::mem::size_of::<ObjectRef>() as u64)?;
+            if let Some(payload) = self.objects.get(&incoming.digest) {
+                require(
+                    payload.len() as u64 == incoming.length,
+                    "batch incoming reference/target payload length conflict",
+                )?;
+            }
+            if let Some(previous) = self.refs.get(key) {
+                require(
+                    previous == incoming,
+                    "batch existing full reference conflict",
+                )?;
+            }
+        }
+        for (digest, incoming) in &other.objects {
+            self.check_payload_aliases(
+                *digest,
+                incoming.len() as u64,
+                project.ok_or_else(|| invalid("batch incoming payload project"))?,
+                b,
+            )?;
+            if let Some(previous) = self.objects.get(digest) {
+                require(
+                    previous.len() == incoming.len(),
+                    "batch existing payload length conflict",
+                )?;
+                if verify_existing_hash && !Arc::ptr_eq(previous, incoming) {
+                    b.work(previous.len() as u64)?;
+                    require(
+                        BlobId::for_bytes(previous) == *digest,
+                        "batch existing payload hash conflict",
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 封帧前核本batch库存；强闭包证明仍属于真实领域/loader消费者。
+    pub(crate) fn check_inventory(&self, project: ProjectId, b: &mut Budget) -> Result<()> {
+        self.check_layout(Some(project), true, b)
+    }
+
+    fn check_layout(
+        &self,
+        project: Option<ProjectId>,
+        payload_hashes: bool,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let metadata = (self.refs.len() as u64)
+            .checked_mul(std::mem::size_of::<ObjectRef>() as u64)
+            .and_then(|n| n.checked_add((self.objects.len() as u64).checked_mul(64)?))
+            .ok_or_else(|| budget("batch compatibility metadata"))?;
+        b.work(metadata)?;
+        for ((role, digest), reference) in &self.refs {
+            reference.check(
+                project.ok_or_else(|| invalid("batch project missing"))?,
+                *role,
+            )?;
+            require(reference.digest == *digest, "batch reference key conflict")?;
+            if let Some(bytes) = self.objects.get(digest) {
+                require(
+                    bytes.len() as u64 == reference.length,
+                    "batch payload/ref length conflict",
+                )?;
+            }
+        }
+        if !payload_hashes {
+            return Ok(());
+        }
+        // role是封闭枚举；逐role精确key查找，避免每个payload扫描整份库存。
+        for (digest, bytes) in &self.objects {
+            b.work((BATCH_ROLES.len() * std::mem::size_of::<BlobId>()) as u64)?;
+            require(
+                BATCH_ROLES
+                    .iter()
+                    .any(|role| self.refs.contains_key(&(*role, *digest))),
+                "batch owning payload has no typed reference",
+            )?;
+            b.work(bytes.len() as u64)?;
+            require(
+                BlobId::for_bytes(bytes) == *digest,
+                "batch payload hash conflict",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_payload_aliases(
+        &self,
+        digest: BlobId,
+        length: u64,
+        project: ProjectId,
+        b: &mut Budget,
+    ) -> Result<()> {
+        b.work(BATCH_ROLES.len() as u64)?;
+        for role in BATCH_ROLES {
+            if let Some(reference) = self.refs.get(&(role, digest)) {
+                b.work(std::mem::size_of::<ObjectRef>() as u64)?;
+                reference.check(project, role)?;
+                require(
+                    reference.digest == digest && reference.length == length,
+                    "batch existing alias/payload binding conflict",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_insert(&self, reference: &ObjectRef, bytes: &[u8], b: &mut Budget) -> Result<()> {
+        reference.check(reference.project, reference.role)?;
+        b.work((2 * std::mem::size_of::<ObjectRef>()) as u64)?;
+        if let Some(first) = self.refs.values().next() {
+            require(
+                first.project == reference.project,
+                "batch inserted project conflict",
+            )?;
+        }
+        if let Some(previous) = self.refs.get(&(reference.role, reference.digest)) {
+            require(
+                previous == reference,
+                "batch inserted full reference conflict",
+            )?;
+        }
+        self.check_payload_aliases(reference.digest, reference.length, reference.project, b)?;
+        require(
+            bytes.len() as u64 == reference.length,
+            "batch inserted payload length",
+        )?;
+        if let Some(previous) = self.objects.get(&reference.digest) {
+            require(
+                previous.len() == bytes.len(),
+                "batch inserted existing payload length",
+            )?;
+            b.work(previous.len() as u64)?;
+            require(
+                BlobId::for_bytes(previous) == reference.digest,
+                "batch inserted existing payload hash",
+            )?;
+        }
         Ok(())
     }
     pub fn raw(
@@ -565,7 +846,6 @@ impl ObjectBatch {
             b.stage(bytes.len() as u64)?;
         }
         let length = bytes.len() as u64;
-        self.objects.entry(digest).or_insert(bytes);
         let reference = ObjectRef {
             role: Role::RawBody,
             version: VERSION,
@@ -573,6 +853,8 @@ impl ObjectBatch {
             digest,
             length,
         };
+        self.check_insert(&reference, &bytes, b)?;
+        self.objects.entry(digest).or_insert(bytes);
         self.refs
             .insert((reference.role, reference.digest), reference.clone());
         Ok(reference)
@@ -600,6 +882,7 @@ impl ObjectBatch {
             digest: BlobId::for_bytes(&bytes),
             length: bytes.len() as u64,
         };
+        self.check_insert(&reference, &bytes, b)?;
         self.objects
             .entry(reference.digest)
             .or_insert_with(|| Arc::from(bytes));
@@ -758,7 +1041,13 @@ pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
     )
 }
 impl ObjectBatch {
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub(crate) fn merge(&mut self, other: Self, b: &mut Budget) -> Result<()> {
+        self.check_compatible(&other, b)?;
+        self.merge_verified(other);
+        Ok(())
+    }
+
+    fn merge_verified(&mut self, other: Self) {
         self.ledger_facts.extend(other.ledger_facts);
         self.objects.extend(other.objects);
         self.refs.extend(other.refs);

@@ -1,7 +1,16 @@
 //! The sole reference-state project format. Persistent declarations are not
 //! semantic proof: the owning Session validates domain endpoints before install.
+pub(crate) mod closure;
 mod codec;
+mod declared;
+pub(crate) use declared::{ByteVerifiedCache, VerifiedDeclared, verify_declared};
+#[cfg(test)]
+mod closure_integrity_tests;
 mod control_reservation;
+#[cfg(test)]
+mod declared_integrity_tests;
+#[cfg(test)]
+mod object_batch_integrity_tests;
 pub(crate) use control_reservation::ControlReservation;
 mod creation;
 pub(crate) use creation::{CreationRegistry, RegisteredTemplate, populate as populate_template};

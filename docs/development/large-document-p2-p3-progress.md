@@ -144,6 +144,67 @@ refs Vec header/Arc slice handle；源码无阻断。单事件retained政策覆�
 具体carrier计费、原worker让出、Save N/tail M和失败/Unknown续接，一起启用延后投影。
 P4/P5仍仅验证准备，Preview继续暂停。
 
+## P3-R2b 实际对象覆盖与闭包计费（有限阶段验收通过，2026-10-27）
+
+从R2a提交`b97bbb3f`接续，完成受限Blueprint profile的实际new_objects、角色闭包与
+保存proof校验。writer的D是原受控batch完整typed refs，可包含已有、pending重放或真实
+中间对象；不等于后态传递闭包差集或CAS首次物理写入集合。loader分别冻结确切source/
+epoch/ordinal下的前态库存C、实际required A与声明D，验证A−C被D覆盖，再推进C∪A∪D。
+本帧observed只省重复typed解码，不能倒灌C。额外D逐项核自身真实字节/具体DTO/完整身份，
+只授浅层字节库存，weak source/header/siblings不递归取得后代信用。
+
+同帧重复typed key拒绝，跨帧重复去重；同role/digest的project/version/length冲突在
+容器修改前拒绝，跨role同digest分别计逻辑费用。普通uncovered WAL与Save tail完整计
+D+frame的原64MiB union，cache或CP已有对象不免声明费用；CP/Plan/HEAD走原control。
+立即被CP覆盖的Save自段另算完整typed union/身份/逻辑账，沿原Save job、role及frame
+上限，不机械加ordinary 64MiB/513门或另建预算池。latest Save proof在uncovered为空时
+也执行，以旧parent publication的真实N→tail→M作为C审计Save，after只作A/observed。
+
+接受前incoming完整hash使用绑定确切Arc/Project的Weak证明，重复核对只复用该字节证明；
+每次仍按当前pending核完整身份和双向role/length兼容。make_mut或另一Arc不能借用证明。
+实际原预算耗尽直接返回BudgetExceeded，只有原容量不足可进入维护；不插额外CP或重做
+原语义候选。通用任意batch检查仍核完整hash，未把这项证明变成全局CAS或语义信用。
+
+冷开把source/context守卫前置：同列完整IndexRoot及count相同才共享已完整验证的Arc，
+其余在原load pass登记必要refs，删除第二次全树walk。排序增量批量合并库存，只创建
+实际变化的祖先；声明去重使用借用Vec排序，实际删除BTreeSet分配。新增节点/Vec及比较
+继续按原五轴收费，没有退款、提cap、新Cold或跳过原领域/历史/结果验证。临时诊断探针
+已移除。R1c prior/CID/Entry与R2a canonical Full、精确Saved锚点范围保持。
+
+| 最终候选验证轴 | 实际结果 |
+| --- | --- |
+| Native专项 | 27 exact：25新增加原2 first-red；含完整身份/alias、缺D、错DTO、cache逻辑费、普通Delta/IndexRoot及covered Save Effect选择性漏报、原预算真实耗尽、批量union独立oracle |
+| Native原受影响 | 40 exact；原约37.7MiB候选的精确投影回退与接受保持 |
+| Native保存/public | 6 Save加3短public，共9 exact |
+| Native规范/容量/长链 | A/B、容量/escrow6、两自然CP与专门public1000，共10 exact；合计86条Native exact通过 |
+| Chrome | 新共享逻辑21加原16；真实IDB canonical A/C2与public4含1000，共43条exact通过；跨端同case不另计独立逻辑用例 |
+| 长链/原故障盘 | Native/Chrome原完整two-CP exact从创建、1000混合、原选定Saved/Undo/Preserve/Redo到最终cold通过；最终CLI只读恢复原失败cursor1007/PR3项目，30,890文件前后无漂移 |
+| 实际GUI | Terra/medium单独操作最终签名Native/Web；从上轮作品恢复，Draft取消/确认、UndoRedo、保存、双静止快照、正常退出和新PID/新连接cold完整作者/Saved/历史对比通过 |
+| 构建/静态 | locked Native/Web/CLI、wasm编译和Native strict签名通过；134families/118headers、原完整格式selftest及portable31、docs/deps/fmt/diff均通过 |
+
+最终任务证据在`p3-r2b-closure/tests/final-r4-receipts/`、`tests/static-tooling-r2/`、
+`gui-final-r4/receipt.json`及各source-review收据；运行与静态收据分别保留。格式登记仅
+接续已审模块/声明/put与raw token和引用名称，checker除四个字面登记外AST/规则不变。
+原三项read_raw guard变异改为唯一函数span注入，避免新库存helper使全文件首匹配落错；
+原merge负例锚点接续checked merge实际impl，31项原约束与反例不删、不skip。
+七条tooling/docs/变异测试路径更新另列expected delta，生产/config/assets/runtime fixture
+及实际binary保持；最终交付文档另核doc-only变化，不冒称原整树零差异。
+
+原始失败不覆盖：两基线冷开错误返回Session、首轮重复hash导致Hot拒绝、Native长C的
+cold decoded resident红灯及所有原项目/二进制/raw均保留。最终真实allocation优化后，
+同盘快速诊断与完整新项目长门分别通过，没有把旧R2a只读成功或人工短序列当新门。
+
+GUI限制保持分轴：最终两端Save均观察到Preserve，未宣称本轮新增Save history；正式
+Native/Chrome Save与长C另验手动checkpoint及UndoSave/Preserve/Redo。Native AX toolbar
+Undo未验证，实际快捷键UndoRedo通过；一次CUA超时后先读到已接受结果，未重发。
+Web live SaveIdle/recoverySynced/unpublished接口未暴露，完整IDB/作者RawBody/cold证明
+不代称这三个API。真实malformed IDB负例仍NOT_RUN，MemoryStorage wasm不冒称IDB。
+
+本片不代表整个P3完成。R3继续KnownFailed/真实Projecting取消、kill/Intent/Final ACK、
+creation正式恢复与结果详情过期/CID生命周期；普通项目/R4、nonFull、UI行级与P4/P5/P6
+不在本片。后续模型按用户最新分工：测试/构建/无窗口GPT-6.1 Sol/low，computer use
+GPT-6.1 Terra/medium；常规开发Sol/high，复杂Core至多Astra/high。Preview继续暂停。
+
 ## P3-R2a 规范内容与精确 Saved 锚点（有限阶段验收通过，2026-10-27）
 
 R1c已独立提交`ba3b4bae`，Native/Web实际GUI与新进程冷开均通过，进入批准的R2保存/
@@ -381,8 +442,8 @@ P3.1a 已融合到该基线，源码、相关测试、精确 Native/Web/CLI 构�
   按新的单一格式实现，不再接旧项目兼容迁移。
 - Project／db 的共享 Core 保持单一写入 owner；领域与前端只消费冻结接口，不并行改写
   Core。独立 QA 继续拥有构建、测试与实际 Native／Web 验收。
-- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，后续测试、QA与computer use使用
-  GPT-6.1 Terra／high，不因模型调整重跑已通过门；
+- 按用户最新指定，子智能体默认 GPT-6.1 Sol／high，后续测试/构建/无窗口QA使用
+  GPT-6.1 Sol／low，computer use界面操作验收用GPT-6.1 Terra／medium，不因模型调整重跑已通过门；
   复杂 Core 架构／状态机任务才使用 Astra／high，且不超过此上限。
 - 前一轮暂停的 UI PreviewDocumentSync 优化不纳入本次。P2 的 Blueprint 可见图切片
   按其独立设计推进，不借此修改 UI 预览同步算法。

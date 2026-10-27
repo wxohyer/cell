@@ -17,8 +17,9 @@
    零用例、未运行、被前置阻断、合成单测和真实持久链必须明确区分。
 4. **阶段满足其退出条件即提交。** 用户可见接入须有同候选的真实应用门；纯内核/接口片
    可按自己的完整合同提交，但不能称产品启用。已耦合的新格式 WIP 不按文件机械拆成半成品交付。
-5. **不恢复 PreviewDocumentSync 优化。** 子代理默认 GPT-6.1 Sol/high，后续测试、QA与
-   computer use按用户最新指定使用GPT-6.1 Terra/high；不因模型调整重跑已通过门。
+5. **不恢复 PreviewDocumentSync 优化。** 子代理默认 GPT-6.1 Sol/high；后续测试、构建与
+   无窗口QA用GPT-6.1 Sol/low，computer use界面操作验收用GPT-6.1 Terra/medium。
+   不因模型调整重跑已通过门。
    复杂Core/状态机任务才用Astra/high且不超过此上限。主代理负责整合与证据复核，
    独立QA负责唯一构建/运行调度，真实窗口同时只交一个操作者。
 6. **workspace 独立缓存。** 当前 Main 使用任务目录 `build/p3-history`，private 使用
@@ -141,9 +142,12 @@ History收口后继续R2 canonical/精确Saved锚点与保存恢复，再完成�
 R2a接续该基线，先在当前canonical Full Saved接受集内完成创建/冻结N实际内容规范入库、
 AssetRevision唯一content精确锚点及reader/loader/witness/proof同片闭合。Native/Web专项
 A/B/C、两自然CP/1000、受影响原Save/Port/短public和实际GUI/新进程冷开已验，旧raw512
-oracle按ADR-0036保原并显式替换为新canonical短回归。R2b再补actual new_objects/实际闭包
-计费与剩余共享验证边界，不把R2a或成功Vec容量合同扩称任意native allocator沙箱、
-nonFull Saved或整个R2完成。分轴收据与异常/未验部分见当前进展记录。
+oracle按ADR-0036保原并显式替换为新canonical短回归。R2b已完成实际new_objects覆盖、
+角色闭包/声明计费与latest Save proof；接受前确切Arc字节证明免重复hash，冷开通过原
+验证pass收集与已验证Index共享减少真实分配，所有原预算保持。Native86/Chrome43、
+两端1000/自然CP及实际GUI/新进程冷开均已验；格式/原负例亦收口。剩余R3继续故障/
+恢复与结果生命周期，不把R2b扩称整个P3、任意native allocator沙箱、nonFull或普通项目
+能力。分轴收据、GUI限制与malformed IDB未验项见当前进展记录。
 
 ## 5. P2：用户可见的属性与结构增量
 

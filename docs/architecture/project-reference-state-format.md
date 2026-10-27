@@ -122,6 +122,40 @@ split／min／max、count／height，校验不交叠、计数、高度及平衡�
 positive reachability 可停止递归。ImageId 外键同样计入闭包。越过 hot 预算的级联清理／
 重锚在显式 cold 任务进行。上述 IO／staging／work 分轴限制不是总 RSS 的测量或承诺。
 
+## WAL 声明与实际覆盖合同
+
+`new_objects` 表示 writer 原受控 batch 的完整 typed 引用清单，允许包含已有或重放中的
+对象。它不等于后态传递闭包差集，也不等于 CAS 首次物理写入清单。普通帧与 Save 都须
+校验实际需要的对象是否由确切前态库存、先前未覆盖帧的有效浅层声明或本帧声明覆盖；
+Save 已进入 checkpoint 的 latest proof 仍须校验，不能随普通 uncovered 帧循环跳过。
+
+前态库存只来自同一项目、确切 source 和 WAL epoch 下已成功验证的强及浅强对象。
+本帧成功读取的对象可避免同一声明项重复解码，但不得回填前态库存、抹去遗漏声明。
+Image/History 的语义强边、索引节点和值、显式 Save N/tail/M 材料由各自真实消费者提供；
+weak source、sibling、header audit 引用不递归产生信用，不能用所有读取过的对象替代强闭包。
+
+每个声明项必须实际存在，完整 project/role/version/digest/length 与字节相符，并按
+具体 role 的正式 DTO 解码。RawBody 仅校验原始字节；Delta 沿其正式 opaque DTO，
+不能据此授予领域语义信用。允许合法的中间或冗余声明，额外声明只证明其自身字节，
+不能顺带证明其后代。帧内重复 typed key 拒绝；跨帧重复去重。同 role/digest 的完整
+身份冲突须在 batch 或 pending 容器被覆盖前拒绝；跨 role 的相同 digest 仍分别计费。
+
+未覆盖 WAL 仍对完整声明与 frame 自身的 typed union 计逻辑字节，不能扣除已在
+checkpoint 存在的声明，也不因 byte cache 命中免除费用。CP/Plan/HEAD 沿原 control
+预留，不并入普通帧费用。同次 checkpoint 立即覆盖的 Save 自段也计算完整声明与 frame
+的 typed union、身份及逻辑账，但不套用普通 uncovered WAL 的 64 MiB／513 refs 门。
+它仍受原 Save publication job 的有限各轴、每 role 上限和 1 MiB frame 约束，实际补充
+读取、解码及库存 metadata 消耗同一个原预算；不另建逻辑预算池，已验证 payload 不重复解码。
+Save 的普通 tail 仍沿原 uncovered WAL union。派生库存只在本次验证中使用，不新增
+wire 权威或另一预算池。
+该合同的实现与分阶段验收状态见[当前进展](../development/large-document-p2-p3-progress.md)。
+
+进程内证明复用也须保确切身份：接受前incoming字节证明绑定原不可变batch的Arc和
+Project，每次仍核当前pending的完整引用及别名长度。冷开Index复用只接受原成功验证
+状态中同列完整tree ref与count，且先核原source/context；D的浅层字节库存不提供这种
+资格。changed Index沿原加载验证pass收集引用，批量库存合并只分配实际变化节点。
+这些是实际工作/分配减少，不能通过抹去已发生费用、提高cap或追加CP让候选通过。
+
 ## 首片实现与验收
 
 首片使用正式生命周期／Provider 创建新项目。验收可由可信 Host 模板产生独立 A／B 蓝图，

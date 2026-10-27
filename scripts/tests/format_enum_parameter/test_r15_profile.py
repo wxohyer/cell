@@ -13,7 +13,13 @@ impl From<crate::ProjectSessionSaveHistory> for SavePolicy {
     }
 }'''
 MERGE='''impl ObjectBatch {
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub(crate) fn merge(&mut self, other: Self, b: &mut Budget) -> Result<()> {
+        self.check_compatible(&other, b)?;
+        self.merge_verified(other);
+        Ok(())
+    }
+
+    fn merge_verified(&mut self, other: Self) {
         self.ledger_facts.extend(other.ledger_facts);
         self.objects.extend(other.objects);
         self.refs.extend(other.refs);

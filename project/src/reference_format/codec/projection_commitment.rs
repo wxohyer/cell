@@ -428,7 +428,7 @@ impl RegularEventProjectionCommitment {
             stage: index_encoded_upper,
             ..Default::default()
         };
-        let codec = index_codec
+        let mut codec = index_codec
             .checked_add(state_shape.codec_allowance()?)?
             .checked_add(frame_shape.codec_allowance()?)?;
         let generated_bytes = sum([
@@ -440,6 +440,24 @@ impl RegularEventProjectionCommitment {
         if logical_upper > 64 << 20 {
             return Err(budget_error("ordinary projection logical cap"));
         }
+        // 7B只覆盖原codec，不含R2b新交叉检查。明确加入每次put固定metadata
+        // 及可能旧payload重hash、facts合并和封帧全库存hash；不借quota余量。
+        let fact_bytes = facts
+            .objects
+            .values()
+            .try_fold(0u64, |n, bytes| add(n, len(bytes.len())?))?;
+        let generated_objects = add(index_objects, 2)?;
+        let writer_checks = sum([
+            mul(generated_objects, ObjectBatch::insertion_work_upper())?,
+            generated_bytes,
+            ObjectBatch::compatibility_work_upper(
+                len(facts.refs.len())?,
+                len(facts.objects.len())?,
+                fact_bytes,
+            )?,
+            ObjectBatch::inventory_work_upper(typed_ref_upper, typed_ref_upper, logical_upper)?,
+        ])?;
+        codec.work = add(codec.work, writer_checks)?;
         let largest_object = state_shape
             .encoded_bytes
             .max(frame_shape.encoded_bytes)

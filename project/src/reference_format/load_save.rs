@@ -1,16 +1,43 @@
 //! Latest Save proof: finite verified N -> original accepted tail -> M -> K.
 //! Old entries use path witnesses, so this never follows previous Save proofs.
 use super::*;
+use crate::reference_format::closure::{RequiredCollector, VerifiedCoverage, VerifiedRefs};
+
+fn record_ledger(ledger: &ObjectBatch, observed: &mut VerifiedRefs, b: &mut Budget) -> Result<()> {
+    for (_, fact) in &ledger.ledger_facts {
+        if let Some(reference) = &fact.reference {
+            observed.record_verified(reference, b)?;
+        }
+    }
+    Ok(())
+}
+
+fn admit_tail_declaration(
+    current: &QuotaSet,
+    project: db::ProjectId,
+    declared: &VerifiedDeclared,
+    frame_ref: &ObjectRef,
+    b: &mut Budget,
+) -> Result<QuotaSet> {
+    let mut next = current.clone();
+    for chunk in declared.refs().chunks(1024) {
+        next = admit_wal_refs(&next, project, chunk.iter().cloned(), b)?;
+    }
+    admit_wal_refs(&next, project, std::iter::once(frame_ref.clone()), b)
+}
 
 pub(super) async fn verify<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
+    frame_ref: &ObjectRef,
     frame: &WalFrame,
     after: &ValidatedState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
     b: &mut Budget,
-) -> Result<()> {
+) -> Result<VerifiedCoverage> {
+    frame_ref.check(project, Role::WalFrame)?;
+    let mut proof_observed = VerifiedRefs::new(project);
     let proof = frame
         .save
         .as_ref()
@@ -42,18 +69,21 @@ pub(super) async fn verify<S: AsyncStorage>(
         b,
     )
     .await?;
+    proof_observed.record_verified(&proof.published_commit, b)?;
     let parent = published
         .parent
         .as_ref()
         .ok_or_else(|| invalid("Save physical predecessor missing"))?;
     let previous: PublishedCommit =
         codec::read(storage, parent, project, Role::PublishedCommit, b).await?;
+    proof_observed.record_verified(parent, b)?;
     require(
         previous.publication_generation.checked_add(1) == Some(published.publication_generation),
         "Save physical generation",
     )?;
     let original: RequestData =
         codec::read(storage, &proof.original, project, Role::Request, b).await?;
+    proof_observed.record_verified(&proof.original, b)?;
     let RequestData::Save {
         value: request,
         expected,
@@ -93,6 +123,17 @@ pub(super) async fn verify<S: AsyncStorage>(
         frozen.root.cursor == expected,
         "Save verified frozen cursor N",
     )?;
+    // N只由完整实际读取建立来源；after的A和wire D不能倒灌为旧覆盖。
+    let mut coverage = VerifiedCoverage::baseline(
+        project,
+        proof.frozen_state.clone(),
+        frame.epoch,
+        proof.frozen_sequence,
+        &frozen.required,
+        b,
+    )?;
+    let mut declared_cache = ByteVerifiedCache::default();
+    let mut tail_union = QuotaSet::default();
     let scope = match &request.command {
         crate::ProjectCommand::SaveAll => None,
         crate::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(*asset),
@@ -141,6 +182,9 @@ pub(super) async fn verify<S: AsyncStorage>(
                 ledger: ObjectBatch::default(),
             };
             let entry = images.entry(reference, b).await?;
+            // 此entry可能被真实tail trim，不保证留在after.history中；保留实际
+            // 读过的强/浅强字节需求，虚拟Image事实不伪造ObjectRef。
+            record_ledger(&images.ledger, &mut proof_observed, b)?;
             let Effect::SavedSelection {
                 owners: edges,
                 witness,
@@ -196,6 +240,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         require(
             !matches!(accepted.kind, WalKind::Save)
                 && accepted.save.is_none()
+                && accepted.new_objects.len() <= 512
                 && accepted.source == current_ref
                 && accepted.previous == previous_digest
                 && sequence.checked_add(1) == Some(accepted.sequence),
@@ -213,7 +258,26 @@ pub(super) async fn verify<S: AsyncStorage>(
         )
         .await?;
         validate_stack_endpoints(&next)?;
-        super::verify_frame(storage, project, &accepted, &current, &next, domains, b).await?;
+        let nested = super::verify_frame(
+            storage, project, reference, &accepted, &current, &next, domains, b,
+        )
+        .await?;
+        require(
+            nested.is_none(),
+            "ordinary Save tail cannot install Save coverage",
+        )?;
+        let observed = coverage.observed_for(&next.required, b)?;
+        let declared = verify_declared(
+            storage,
+            project,
+            &accepted.new_objects,
+            &observed,
+            &mut declared_cache,
+            b,
+        )
+        .await?;
+        tail_union = admit_tail_declaration(&tail_union, project, &declared, reference, b)?;
+        coverage = coverage.audit_frame(reference, &accepted, &next.required, &declared, b)?;
         let (kind, target) = match accepted.kind {
             WalKind::Execute => (SaveReplayKind::Execute, next.history.next_undo_entry()),
             WalKind::Undo => (SaveReplayKind::Undo, current.history.next_undo_entry()),
@@ -314,6 +378,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
+    proof_observed.record_verified(&frame.terminal, b)?;
     require(
         terminal.request == proof.original
             && terminal.command_id == frame.command_id
@@ -385,6 +450,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let mut catalog: db::ResourceCatalog =
         codec::read(storage, &previous.catalog, project, Role::Catalog, b).await?;
+    proof_observed.record_verified(&previous.catalog, b)?;
     let mut physical = Index::load(storage, &previous.owners, project, b).await?;
     require(
         proof.records.len() == proof.selected.len(),
@@ -427,6 +493,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             ledger: ObjectBatch::default(),
         };
         let selected_content = images.saved_content(&edge.after, b).await?;
+        record_ledger(&images.ledger, &mut proof_observed, b)?;
         let target_bytes = selected_content
             .body
             .materialize(descriptor.max_body_bytes as usize)?;
@@ -528,6 +595,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             .get(&edge.owner.to_string(), b)?
             .ok_or_else(|| invalid("Save physical owner"))?;
         let _: SavedOwner = codec::read(storage, ref_slot, project, Role::SavedOwner, b).await?;
+        proof_observed.record_verified(ref_slot, b)?;
         let mut batch = ObjectBatch::default();
         let slot = batch.put(project, Role::SavedOwner, &edge.after, b)?;
         physical = physical.put(edge.owner.to_string(), slot, b)?;
@@ -550,5 +618,23 @@ pub(super) async fn verify<S: AsyncStorage>(
         same_index(&expected_physical, &published.owners),
         "Save K-only physical selection",
     )?;
-    Ok(())
+    // C是已经逐tail审计到M的真实来源；完整after A只加入本段required，
+    // 必须经Save D证明新增覆盖，不能直接拿after.observed作为C。
+    let mut required = RequiredCollector::new(project, Some(coverage.refs()), b)?;
+    required.include_verified(after.required.observed(), b)?;
+    required.include_verified(&proof_observed, b)?;
+    let required = required.finish(b)?;
+    let observed = coverage.observed_for(&required, b)?;
+    let declared = verify_declared(
+        storage,
+        project,
+        &frame.new_objects,
+        &observed,
+        &mut declared_cache,
+        b,
+    )
+    .await?;
+    // audit_frame统一核完整D+actual frame的临时typed union并付metadata；
+    // Save自段随同一次CP覆盖，不机械套ordinary64MiB/513或另开logical池。
+    coverage.audit_frame(frame_ref, frame, &required, &declared, b)
 }

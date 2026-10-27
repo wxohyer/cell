@@ -383,7 +383,7 @@ impl HistoryProjectionStepper {
         )?;
         b.resident(reference.length)?;
         // 原bytes编码与memo驻留额度都成功后才把单节点加入输出batch。
-        objects.merge(staged);
+        objects.merge(staged, b)?;
         objects.ledger_history_node(&reference, body);
         // ObjectBatch::put 已建立实际 bytes；之后只有无失败的注册，不发布 durable map。
         let payload = objects.objects[&reference.digest].clone();

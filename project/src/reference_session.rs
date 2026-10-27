@@ -46,6 +46,12 @@ impl<G> ReferenceReview<G> {
     ) -> Result<(), ProjectCommandError> {
         runtime.check_prepared_event_admission(&self.event)
     }
+    pub(super) fn check_compatibility(
+        &self,
+        runtime: &refs::Runtime,
+    ) -> Result<(), ProjectCommandError> {
+        runtime.check_prepared_event_compatibility(&self.event)
+    }
     #[cfg(test)]
     pub(super) fn event_for_test(&self) -> &refs::PreparedEvent {
         &self.event

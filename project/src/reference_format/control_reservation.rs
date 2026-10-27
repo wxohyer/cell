@@ -153,6 +153,11 @@ impl ControlReservation {
         let work = (24 * CONTROL_BYTES)
             .checked_add(payload)
             .and_then(|n| n.checked_add(controls.checked_mul(32)?))
+            // 新CP/Plan put的交叉metadata和可能的旧payload重hash单列；
+            // HEAD不走ObjectBatch.put，不把新增固定成本藏入原codec倍数。
+            .and_then(|n| n.checked_add(self.checkpoint))
+            .and_then(|n| n.checked_add(self.plan))
+            .and_then(|n| n.checked_add(ObjectBatch::insertion_work_upper().checked_mul(2)?))
             .ok_or_else(|| budget("publication work reserve"))?;
         let stage = (12 * CONTROL_BYTES)
             .checked_add(payload)

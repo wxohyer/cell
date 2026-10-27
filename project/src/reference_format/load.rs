@@ -1,5 +1,6 @@
 //! Cold, bounded closure validation. Disk ImageIds are lookup keys, never proof
 //! of semantic equality. Real registered domain reducers rebuild the endpoints.
+use super::closure::{RequiredCollector, VerifiedCoverage, VerifiedRequired};
 use super::*;
 mod results_delta;
 #[path = "load_save.rs"]
@@ -619,6 +620,8 @@ type AuthorReceipt = (
 );
 type SavedReceipts = BTreeMap<crate::ProjectCommandId, (BlobId, SavedReceipt)>;
 struct ValidatedState {
+    required: VerifiedRequired,
+    coverage: Option<VerifiedCoverage>,
     // 同一次cold open内的验证来源；不是新的作者revision或持久事实。
     reference: ObjectRef,
     publication: ObjectRef,
@@ -704,10 +707,7 @@ async fn state_with_prior<S: AsyncStorage>(
         .into_iter()
         .collect();
     let mut author_state = ProjectResourceState::new(catalog, entrypoints).map_err(io)?;
-    let author = Index::load(storage, &root.author, project, b).await?;
-    let saved = Index::load(storage, &root.saved, project, b).await?;
-    let image_index = Index::load(storage, &root.images, project, b).await?;
-    let results = Index::load(storage, &root.results, project, b).await?;
+    // 先验证原source/context；不能用D的浅层byte库存给索引复用资格。
     if let Some((before, frame)) = prior {
         b.work(128)?;
         b.stage(128)?;
@@ -729,6 +729,52 @@ async fn state_with_prior<S: AsyncStorage>(
                 && before.root.cursor.seq <= root.cursor.seq,
             "ordinary validation cache exact source/context",
         )?;
+    }
+    let source_inventory = if let Some((before, _)) = prior {
+        Some(
+            before
+                .coverage
+                .as_ref()
+                .ok_or_else(|| invalid("ordinary verified source inventory missing"))?
+                .refs(),
+        )
+    } else {
+        None
+    };
+    let mut required = RequiredCollector::new(project, source_inventory, b)?;
+    required.record_verified(reference, b)?;
+    required.record_verified(&root.catalog, b)?;
+    required.record_verified(&root.settings, b)?;
+    // 同列完整tree ObjectRef和count都相同，才共享本次已验证的不可变索引。
+    let author = if let Some((before, _)) =
+        prior.filter(|(before, _)| same_index(&before.root.author, &root.author))
+    {
+        before.author.clone()
+    } else {
+        Index::load_collect(storage, &root.author, project, &mut required, b).await?
+    };
+    let saved = if let Some((before, _)) =
+        prior.filter(|(before, _)| same_index(&before.root.saved, &root.saved))
+    {
+        before.saved.clone()
+    } else {
+        Index::load_collect(storage, &root.saved, project, &mut required, b).await?
+    };
+    let image_index = if let Some((before, _)) =
+        prior.filter(|(before, _)| same_index(&before.root.images, &root.images))
+    {
+        before.images.clone()
+    } else {
+        Index::load_collect(storage, &root.images, project, &mut required, b).await?
+    };
+    let results = if let Some((before, _)) =
+        prior.filter(|(before, _)| same_index(&before.root.results, &root.results))
+    {
+        before.results.clone()
+    } else {
+        Index::load_collect(storage, &root.results, project, &mut required, b).await?
+    };
+    if let Some((before, frame)) = prior {
         require(
             before
                 .receipts
@@ -745,7 +791,6 @@ async fn state_with_prior<S: AsyncStorage>(
             b,
         )?;
     }
-
     require(
         author.len() == author_state.catalog.assets.len() as u64 && saved.len() == author.len(),
         "exact author/saved owner sets",
@@ -828,7 +873,44 @@ async fn state_with_prior<S: AsyncStorage>(
     }
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;
-    let physical_slots = Index::load(storage, &publication_record.owners, project, b).await?;
+    required.record_verified(publication, b)?;
+    // 物理publication元数据是明确验证依赖，不递归parent或Catalog所有revision正文。
+    if publication_record.catalog != root.catalog {
+        let physical_catalog: db::ResourceCatalog = codec::read(
+            storage,
+            &publication_record.catalog,
+            project,
+            Role::Catalog,
+            b,
+        )
+        .await?;
+        db::validate_catalog(&physical_catalog).map_err(io)?;
+        require(
+            physical_catalog.project_id == project,
+            "physical closure catalog project",
+        )?;
+        required.record_verified(&publication_record.catalog, b)?;
+    }
+    if publication_record.settings != root.settings {
+        let physical_settings: db::ProjectSettings = codec::read(
+            storage,
+            &publication_record.settings,
+            project,
+            Role::Settings,
+            b,
+        )
+        .await?;
+        physical_settings.validate().map_err(io)?;
+        required.record_verified(&publication_record.settings, b)?;
+    }
+    let physical_slots = Index::load_collect(
+        storage,
+        &publication_record.owners,
+        project,
+        &mut required,
+        b,
+    )
+    .await?;
     require(
         physical_slots.len() == owners.len() as u64,
         "history baseline physical owner set",
@@ -915,6 +997,9 @@ async fn state_with_prior<S: AsyncStorage>(
             codec::read(storage, &terminal.request, project, Role::Request, b).await?;
         let changes: Vec<crate::ProjectChange> =
             codec::read(storage, &terminal.actual_diff, project, Role::Diff, b).await?;
+        required.record_verified(reference, b)?;
+        required.record_verified(&terminal.request, b)?;
+        required.record_verified(&terminal.actual_diff, b)?;
         result_ledger = admit_result_details(
             &result_ledger,
             project,
@@ -1025,11 +1110,20 @@ async fn state_with_prior<S: AsyncStorage>(
             _ => return Err(invalid("terminal request/outcome kind mismatch")),
         }
     }
+    // Changed列在原load pass登记全部node/value；不变列从同列完整prior闭包继承。
+    for (_, fact) in &images.ledger.ledger_facts {
+        if let Some(reference) = &fact.reference {
+            required.record_verified(reference, b)?;
+        }
+    }
+    let required = required.finish(b)?;
     let binding_bytes = (2 * std::mem::size_of::<ObjectRef>() + std::mem::size_of::<u64>()) as u64;
     b.work(binding_bytes)?;
     b.stage(binding_bytes)?;
     b.resident(binding_bytes)?;
     Ok(ValidatedState {
+        required,
+        coverage: None,
         reference: reference.clone(),
         publication: publication.clone(),
         generation,
@@ -1139,12 +1233,13 @@ fn same_saved(a: &SavedOwner, b: &SavedOwner) -> bool {
 async fn verify_frame<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
+    frame_ref: &ObjectRef,
     frame: &WalFrame,
     before: &ValidatedState,
     after: &ValidatedState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     b: &mut Budget,
-) -> Result<()> {
+) -> Result<Option<VerifiedCoverage>> {
     if matches!(frame.kind, WalKind::Save) {
         require(
             frame.from == before.root.cursor && frame.to == after.root.cursor,
@@ -1153,13 +1248,15 @@ async fn verify_frame<S: AsyncStorage>(
         return Box::pin(save::verify(
             storage,
             project,
+            frame_ref,
             frame,
             after,
             domains,
             before.history.limits(),
             b,
         ))
-        .await;
+        .await
+        .map(Some);
     }
     require(frame.save.is_none(), "ordinary WAL carries Save proof")?;
     require(
@@ -1411,7 +1508,7 @@ async fn verify_frame<S: AsyncStorage>(
                     &terminal.actual_diff,
                     b,
                 )?;
-                return Ok(());
+                return Ok(None);
             }
             require(
                 same_index(&before.root.saved, &after.root.saved),
@@ -1506,7 +1603,7 @@ async fn verify_frame<S: AsyncStorage>(
         }
         WalKind::Save => return Err(invalid("Save dispatched before ordinary WAL decoder")),
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) async fn open<S: AsyncStorage>(
@@ -1602,6 +1699,14 @@ pub(crate) async fn open<S: AsyncStorage>(
     )
     .await?;
     validate_stack_endpoints(&current)?;
+    current.coverage = Some(VerifiedCoverage::baseline(
+        project,
+        checkpoint.state.clone(),
+        checkpoint.epoch,
+        checkpoint.covered_sequence,
+        &current.required,
+        &mut b,
+    )?);
     if let Some(reference) = &checkpoint.save_proof {
         let frame: WalFrame =
             codec::read(storage, reference, project, Role::WalFrame, &mut b).await?;
@@ -1625,9 +1730,10 @@ pub(crate) async fn open<S: AsyncStorage>(
             &mut b,
         )
         .await?;
-        save::verify(
+        let verified_save = save::verify(
             storage,
             project,
+            reference,
             &frame,
             &proof_state,
             domains,
@@ -1635,6 +1741,11 @@ pub(crate) async fn open<S: AsyncStorage>(
             &mut b,
         )
         .await?;
+        current
+            .coverage
+            .as_mut()
+            .ok_or_else(|| invalid("checkpoint coverage missing"))?
+            .include_verified(verified_save.refs(), &mut b)?;
         // Ordinary checkpointing changes representation, never an already
         // accepted operation fact. Snapshot expiry does not retire this CID /
         // terminal commitment; a future detail-retirement relation must prove
@@ -1685,17 +1796,9 @@ pub(crate) async fn open<S: AsyncStorage>(
         require(wal_bytes <= 64 << 20, "uncovered WAL byte budget")?;
         let frame: WalFrame =
             codec::read(storage, &reference, project, Role::WalFrame, &mut b).await?;
-        require(frame.new_objects.len() <= 512, "WAL new-object fanout")?;
-        wal_ledger = admit_wal_refs(
-            &wal_ledger,
-            project,
-            frame
-                .new_objects
-                .iter()
-                .cloned()
-                .chain(std::iter::once(reference.clone())),
-            &mut b,
-        )?;
+        if !matches!(frame.kind, WalKind::Save) {
+            require(frame.new_objects.len() <= 512, "WAL new-object fanout")?;
+        }
         require(
             frame.sequence == sequence && frame.epoch == checkpoint.epoch,
             "WAL contiguous sequence/epoch",
@@ -1728,7 +1831,8 @@ pub(crate) async fn open<S: AsyncStorage>(
     }
     frames.reverse();
     let mut state_ref = checkpoint.state.clone();
-    for (_, frame) in &frames {
+    let mut declared_cache = ByteVerifiedCache::default();
+    for (frame_ref, frame) in &frames {
         require(frame.source == state_ref, "WAL exact source StateRoot")?;
         let prior = match frame.kind {
             WalKind::Execute | WalKind::Undo | WalKind::Redo | WalKind::ResultOnly => {
@@ -1736,7 +1840,7 @@ pub(crate) async fn open<S: AsyncStorage>(
             }
             WalKind::Save => None,
         };
-        let after = state_with_prior(
+        let mut after = state_with_prior(
             storage,
             project,
             &frame.state,
@@ -1749,7 +1853,36 @@ pub(crate) async fn open<S: AsyncStorage>(
         )
         .await?;
         validate_stack_endpoints(&after)?;
-        verify_frame(storage, project, frame, &current, &after, domains, &mut b).await?;
+        let saved_coverage = verify_frame(
+            storage, project, frame_ref, frame, &current, &after, domains, &mut b,
+        )
+        .await?;
+        let source = current
+            .coverage
+            .as_ref()
+            .ok_or_else(|| invalid("WAL source coverage missing"))?;
+        let observed = match &saved_coverage {
+            Some(value) => value.refs().clone(),
+            None => source.observed_for(&after.required, &mut b)?,
+        };
+        let declared = verify_declared(
+            storage,
+            project,
+            &frame.new_objects,
+            &observed,
+            &mut declared_cache,
+            &mut b,
+        )
+        .await?;
+        let coverage = match saved_coverage {
+            Some(value) => value,
+            None => source.audit_frame(frame_ref, frame, &after.required, &declared, &mut b)?,
+        };
+        for refs in declared.refs().chunks(1024) {
+            wal_ledger = admit_wal_refs(&wal_ledger, project, refs.iter().cloned(), &mut b)?;
+        }
+        wal_ledger = admit_wal_refs(&wal_ledger, project, [frame_ref.clone()], &mut b)?;
+        after.coverage = Some(coverage);
         state_ref = frame.state.clone();
         current = after;
     }

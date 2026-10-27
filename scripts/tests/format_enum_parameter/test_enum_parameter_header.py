@@ -28,6 +28,22 @@ class EnumParameterHeaderTests(unittest.TestCase):
         return CHECKER.enum_parameter_header_inventory_errors(self.root,rows,registry)
     def mutate(self,path,old,new):
         self.assertIn(old,self.original[path]);(self.root/path).write_text(self.original[path].replace(old,new,1))
+    def mutate_read_raw_guard(self,replacement):
+        # 库存预检也调用同名guard；负例必须命中真正受保护的read_raw入口。
+        original=self.original[CODEC]
+        start_marker='pub(crate) async fn read_raw<'
+        end_marker='pub(crate) async fn read<'
+        self.assertEqual(original.count(start_marker),1)
+        self.assertEqual(original.count(end_marker),1)
+        start=original.index(start_marker);end=original.index(end_marker,start)
+        span=original[start:end];guard='reference.check(project, role)?;'
+        self.assertEqual(span.count(guard),1)
+        changed=span.replace(guard,replacement,1)
+        self.assertEqual(changed.count(replacement),1)
+        mutated=original[:start]+changed+original[end:]
+        self.assertEqual(mutated[:start],original[:start])
+        self.assertEqual(mutated[start+len(changed):],original[end:])
+        (self.root/CODEC).write_text(mutated)
     def test_01_real_envelope_and_all19_typed_roles(self):
         self.assertEqual(len(ROWS),19);self.assertEqual(self.errors(),[])
         for row in ROWS:self.assertEqual(CHECKER.enum_parameter_header_errors(self.root,row),[])
@@ -80,7 +96,11 @@ class EnumParameterHeaderTests(unittest.TestCase):
         ]
         for path,old,new in cases:
             with self.subTest(path=path,old=old):
-                self.reset();self.mutate(path,old,new);self.assertTrue(self.errors())
+                self.reset()
+                if path==CODEC and old=='reference.check(project, role)?;':
+                    self.mutate_read_raw_guard(new)
+                else:self.mutate(path,old,new)
+                self.assertTrue(self.errors())
     def test_04_source_escape_and_shadowing_fail_closed(self):
         cases=[
           (CODEC,'\nmod hidden;'),(SCHEMA,'\nmod hidden { }'),

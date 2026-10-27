@@ -517,11 +517,13 @@ dependencies = [
  "cell_storage",
  "chrono",
  "db",
+ "js-sys",
  "math",
  "pollster",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
+ "wasm-bindgen",
  "wasm-bindgen-test",
  "wasm-encoder",
 ]

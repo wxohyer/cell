@@ -5567,17 +5567,6 @@
     },
     {
       "owner": "project/src/lease.rs",
-      "function": "read_record",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.write_lease",
-        "cell.write_lease_heartbeat"
-      ]
-    },
-    {
-      "owner": "project/src/lease.rs",
       "function": "write_heartbeat_if_owner",
       "serde_call": "serde_json::to_vec_pretty",
       "count": 1,
@@ -8336,7 +8325,8 @@
       "review": "owned_envelope_codec_or_nested_payload; relocation-specific ProjectWriteLeaseRecord reader rejects symlink/non-file/metadata size>64KiB, takes at most64KiB+1 and checks actual length before typed decode; exact LEASE_FORMAT_VERSION and canonical pretty bytes required. Callers compare every field against immutable owner captured at acquire, including timestamp, to locate the same held lease after no-overwrite rename and to gate Drop cleanup; ambiguity preserves owner/material. Existing create_owner_file is the sole pretty owner producer, no new lease wire family or heartbeat payload.",
       "families": [
         "cell.write_lease"
-      ]
+      ],
+      "purpose": "The sole bounded canonical owner reader is now shared by ordinary acquire, claim rechecks, heartbeat, Drop and creation relocation. Exact immutable owner equality protects each operation; malformed/unknown OS identity never proves takeover. No owner wire/version change or new decoder."
     },
     {
       "owner": "project/src/lease.rs",
@@ -8346,7 +8336,8 @@
       "review": "owned_envelope_codec_or_nested_payload; canonical pretty re-encoding of the bounded decoded ProjectWriteLeaseRecord solely for byte identity against original owner input. It mirrors existing create_owner_file producer; no rewrite, heartbeat update, fresh lease or publication ACK occurs here. Relocation and Drop compare the returned complete owner to the immutable acquisition snapshot.",
       "families": [
         "cell.write_lease"
-      ]
+      ],
+      "purpose": "The sole bounded canonical owner reader is now shared by ordinary acquire, claim rechecks, heartbeat, Drop and creation relocation. Exact immutable owner equality protects each operation; malformed/unknown OS identity never proves takeover. No owner wire/version change or new decoder."
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",

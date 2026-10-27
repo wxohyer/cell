@@ -8,6 +8,50 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R3-D 真实故障（本轮CLI/无界面核心门通过，2026-10-28）
+
+本片从`1e0e45d2`接续，补真实进程中断、OS租约接管和真实浏览器IndexedDB故障恢复。
+GUI、属性、渲染验收后置，Preview不动。保存/事实/详情语义、预算和既有持久格式不变。
+
+生产窄修仅在`project/src/lease.rs`：严格OS启动身份语法，缺失可选boot不证明换进程，
+claim/heartbeat/清理核完整冻结owner，并复用原64KiB canonical reader。旧模拟identity
+fixture仅换成合法OS格式，保相同/不同身份意义。两条新增wasm测试依赖来自现有workspace，
+Cargo.lock只增加本地Blueprint测试依赖边，没有包版本、checksum升级或新包。
+
+当前Native租约4父与Save三个真实SIGKILL父门已通过，具体raw在任务
+`cell-large-document-p2-p3-20261025/p3-r3d-core-faults/tests/`。Source仍保持旧Saved且新
+Save不Applied，Intent完成原Final，Final普通open零HEAD写；原作者fact与双文档保持。
+辅助child仅供父门调用，不单独计PASS。首轮Source文件oracle遗漏合法reclaim inode，
+最终按旧/当前完整owner精确区分运行协议并保所有raw bytes，不删除inode或忽略任意journal。
+
+本片规定的三轴动态门已通过；最终文档/静态与独立提交以交付收据及Git历史核定。
+
+| 验证轴 | 实际结果与边界 |
+| --- | --- |
+| Native租约 | 4专项：真实活owner拒接管、自己child kill/wait后正式接管及旧token fence、畸形身份、macOS boot退化/same-ID完整owner字段变化；`tests/native-r2/`，新owner heartbeat/归档/Drop保持正确 |
+| Native进程 | Source/Intent/Final 3父门实际SIGKILL并wait signal9通过，完整双BP作者/Saved/history与原CID；`tests/native-r3/`。Root从实际pending plan校hash/length/project后独立逐字复核Intent恢复Final，`native-intent-exact-byte-audit.json` |
+| 真实IDB三故障 | `tests/idb-r5/`：abort的hit/delegate/request-success/abort/complete为1/1/1/1/0；Intent和Final提交后ACK错误为1/1/1/0/1。Intent缺失/坏plan拒绝且project新增writes0，原bytes还原正控通过；双作者/Saved/history及原plan/CID保持 |
+| 真正浏览器cold | producer只留未恢复Intent，不计恢复PASS；Chrome主PID90771实际退出后，同`http://127.0.0.1:63851`和cold-profile由新PID90887完成consumer，原项目/index/全部非HEAD bytes与原plan Final一致。无JSON回灌，consumer后PID亦退出；不是同realm重连或GUI验收 |
+| 正式CLI NativeFacade | 新lease候选debug CLI，自己Popen PID90413 SIGKILL/wait -9，PID90425正式接管、不同leaseID与完整原owner字节归档；原fact/body、完整作者、history、RecoverySynced和HEAD/CAS不变，仅reviewed Save收尾正常exit0。`native-cli-run-01/`；Saved限水位及HEAD/CAS证明，不扩称直接全Saved读或重跑Undo/Redo |
+| 原受影响回归 | 原lease unit12、R3-B Native creation4共16通过，`tests/affected-r5/`；完整owner/heartbeat改动实际影响这些路径，复用当前Core binary，不重编重跑新Native7 |
+
+IDB首轮取证listener晚于原TransactionFuture回调，产品已真实abort而统计快照仍为0，
+原红保留。最终在同一真实terminal handler先计事件，再委托原Rust handler；ACK故障
+直接调用捕获的原失败回调，不走actual-abort计数wrapper。没有timer/yield、弱化1/0
+断言或修改产品事务语义。编译中的fixture mut/VirtualPath显示错误同样单列，不当产品
+运行缺陷。独立复核与关闭依据在`source-review/addendum-r3d-final-20261028.md`。
+
+本轮只构建必要debug CLI并运行headless Chrome底层测试，没有GUI、属性/渲染、签名或
+GUI包。生产候选仍为lease文件窄修；未改共享publication/loader/结果语义或格式版本。
+未受影响的R3-C1000、结果/事务门及格式checker完整selftest/portable31复用，不机械全跑。
+`reused-format-evidence.json`确认checker、reviewed profiles和4个保护源文件与`1e0e45d2`
+逐字相同；本轮当前格式`--check`136families/119headers通过。审计仅移除已委托bounded
+reader的旧read_record直接serde调用登记，没有修改匹配器或扩大版本/解码范围。
+
+这不是任意私有步骤kill、硬件断电、所有IDB损坏或其他OS运行的穷尽证明；Create/flush/CP
+各个私有切点、worker重启失败及更多交接组合不转记为已验。现有未受影响门继续复用，
+GUI相关项另列阶段，Preview暂停。完整P3仍按正常项目能力与后续有限门推进。
+
 ## P3-R3-C 结果事实与详情（核心范围验收通过，2026-10-28）
 
 本片从`f5b41ec7`接续。用户最新要求保留现有实现，优先CLI/无界面编辑、Undo/Redo、

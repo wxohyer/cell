@@ -363,6 +363,36 @@ typed成功结果缓存经弱Session+CID复核当前权限/可用性，不能保
 CLI/无界面编辑、Undo/Redo、Save、关闭重开与失败恢复，及Native真实文件/真实浏览器
 IDB底层验证为准。界面接线保留但GUI、属性面板、渲染验收另开阶段；Preview继续暂停。
 
+## R3-D：真实进程、租约与IDB故障边界
+
+本片限定CLI/无界面核心，不运行GUI、属性或渲染验收，Preview暂停。Save三切点以
+真实HEAD字节和原plan区分：Source和Final都可以是Ready，不能仅凭phase命名判定。
+测试仅SIGKILL自己持有的child，并wait确认signal9；所有barrier在真实IO边界持久写出。
+
+Source在首次HEAD写前中断，普通冷开只能保留已RecoverySynced作者/原fact与旧Saved，
+不能凭孤立plan把新Save报Applied。Intent在第二次HEAD前中断，冷开须先完整验证原
+plan、身份、hash/generation、WAL/历史/Save proof/领域及声明闭包，再续写原Final。
+Final在真实delegate后中断，普通重开只读，不能再次写HEAD。显式reconcile重ACK原
+Final与普通open零写是不同合同，不混用oracle，也不重发原Save/作者命令。
+
+Native只接受当前平台实际OS探测器可产生的canonical start/boot身份。畸形/未知身份
+和可选boot信息缺失不能充当进程不同的证据，合法PID复用仍允许证明旧owner已退役。
+活owner即使停止heartbeat也不可只凭超时接管；真实child死亡并wait后才由正式acquire
+回收。claim前后、heartbeat与清理均核acquisition时冻结的完整owner，不能只比leaseID。
+变动展示用heartbeat时间不会改变该冻结身份。reclaim协调inode须保留，不能为文件
+比较或清理把它删掉；运行租约材料另存，HEAD/CAS等作品材料仍逐字比较。
+
+真实IDB测试分别核put delegate、request success、transaction abort和complete：真正
+abort应留下Source；Intent/Final已经complete但客户端ACK失败仍保持Unknown/原plan。
+缺失或损坏当前Intent必读plan时，冷开拒绝且不装部分Session、不新增project写；原
+bytes还原后才恢复。跨浏览器进程门分为未恢复现场producer与consumer，同真实profile/
+origin且不同Chrome主PID、前PID退出，不将导出JSON写回DB来冒充cold。producer本身
+仅生成故障现场，不计恢复通过。
+
+实际执行与有限覆盖见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+三Save切点不自动代表Create/flush/CP每个私有步骤、硬件断电或所有任意IDB损坏均已验。
+未受影响的R3-A/B/C及1000/规范编码证据复用，新增失败只扩大相应受影响门。
+
 ## R1a 验收记录与当时限制
 
 任务目录 `cell-large-document-p2-p3-20261025/p3-revised-r1a/` 保存逐版原始失败与最终收据：

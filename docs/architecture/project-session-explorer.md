@@ -542,8 +542,13 @@ Inspector subject；Snapshot/Diff 和 source 后台刷新不能抢走当前编�
 - 第一个可写会话取得工程租约；
 - 第二个进程默认只读打开或提示用户切换；
 - 租约记录宿主、进程、时间和心跳，但不能只凭 PID 判断有效性；
-- 异常退出后的租约回收必须结合 journal、宿主身份和超时；
-- 强制接管前先检查恢复状态并明确提示风险。
+- Native回收核同一已知host、完整owner记录与OS进程启动身份；确认进程已死，或两个合法
+  启动身份确实不同，才构成接管证据。活进程即使停止heartbeat也不能只凭时间接管；
+- 畸形/未知身份拒绝接管；macOS可选boot信息缺失不能证明同一start token已换进程；
+- claim锁内及归档后复核完整owner，heartbeat与Drop同样绑定acquisition时的不可变记录。
+  `.cell/session.reclaim-*`是保留的协调inode，不能为清理日志删除后让竞争者锁不同文件；
+- 接管只取得writer资格，原项目仍须经过完整恢复/领域/闭包校验；不能重发未知作者命令或
+  把未发布Save判为Applied。GUI强制接管交互不在本轮CLI核心范围。
 
 ### 统一 `cell_editor` 进程
 

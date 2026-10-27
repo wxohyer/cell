@@ -37,17 +37,18 @@ pub struct ProjectWriteLeaseRecord {
 
 impl ProjectWriteLeaseRecord {
     fn process_identity(&self) -> Option<ProcessIdentity> {
-        let identity = (self.version == LEASE_FORMAT_VERSION)
-            .then_some(self.process_start_token.as_deref())
-            .flatten()
-            .filter(|token| !token.is_empty())
-            .map(|start_token| ProcessIdentity {
-                start_token: start_token.to_owned(),
-                boot_id: self.boot_id.clone().filter(|boot_id| !boot_id.is_empty()),
-            })?;
-        let has_absolute_start_time = identity.start_token.starts_with("macos-proc:")
-            || identity.start_token.starts_with("windows-filetime:");
-        (identity.boot_id.is_some() || has_absolute_start_time).then_some(identity)
+        if self.version != LEASE_FORMAT_VERSION || self.process_id == 0 {
+            return None;
+        }
+        #[cfg(unix)]
+        if self.process_id > i32::MAX as u32 {
+            return None;
+        }
+        let identity = ProcessIdentity {
+            start_token: self.process_start_token.clone()?,
+            boot_id: self.boot_id.clone(),
+        };
+        identity.is_supported().then_some(identity)
     }
 }
 
@@ -59,6 +60,7 @@ pub struct ProjectWriteLease {
     health_error: Arc<Mutex<Option<String>>>,
     // Ambiguous relocation must never remove an owner at a guessed path.
     cleanup_on_drop: bool,
+    // acquire 时冻结的完整 owner；心跳仅更新 sidecar 和展示时间，不能改变此身份。
     creation_cleanup_identity: Option<ProjectWriteLeaseRecord>,
 }
 
@@ -87,6 +89,11 @@ impl ProjectWriteLease {
         let identity = probe
             .current_identity()
             .map_err(ProjectLeaseError::ProcessIdentity)?;
+        if !identity.is_supported() {
+            return Err(ProjectLeaseError::ProcessIdentity(
+                "unsupported or malformed current process identity".into(),
+            ));
+        }
         let path = layout.resource_storage_root().join(LEASE_FILE);
         let timestamp = unix_ms()?;
         let mut ids = SystemIdGenerator;
@@ -143,13 +150,10 @@ impl ProjectWriteLease {
         heartbeat_interval: Duration,
     ) -> Result<Self, ProjectLeaseError> {
         let heartbeat_path = heartbeat_path(&path, record.lease_id);
-        if let Err(error) = write_heartbeat_if_owner(
-            &path,
-            &heartbeat_path,
-            record.lease_id,
-            record.heartbeat_unix_ms,
-        ) {
-            remove_owner_if_matches(&path, record.lease_id);
+        if let Err(error) =
+            write_heartbeat_if_owner(&path, &heartbeat_path, &record, record.heartbeat_unix_ms)
+        {
+            remove_owner_if_matches(&path, &record);
             return Err(error);
         }
 
@@ -157,13 +161,13 @@ impl ProjectWriteLease {
         let heartbeat_worker = match LeaseHeartbeatWorker::spawn(
             path.clone(),
             heartbeat_path.clone(),
-            record.lease_id,
+            record.clone(),
             heartbeat_interval,
             Arc::clone(&health_error),
         ) {
             Ok(worker) => worker,
             Err(error) => {
-                remove_owner_if_matches(&path, record.lease_id);
+                remove_owner_if_matches(&path, &record);
                 let _ = fs::remove_file(&heartbeat_path);
                 return Err(ProjectLeaseError::HeartbeatWorker(error.to_string()));
             }
@@ -193,7 +197,9 @@ impl ProjectWriteLease {
         write_heartbeat_if_owner(
             &self.path,
             &self.heartbeat_path,
-            self.record.lease_id,
+            self.creation_cleanup_identity.as_ref().ok_or_else(|| {
+                ProjectLeaseError::ProcessIdentity("missing immutable acquired owner".into())
+            })?,
             timestamp,
         )?;
         self.record.heartbeat_unix_ms = timestamp;
@@ -290,7 +296,9 @@ impl ProjectWriteLease {
             LeaseHeartbeatWorker::spawn(
                 self.path.clone(),
                 self.heartbeat_path.clone(),
-                self.record.lease_id,
+                self.creation_cleanup_identity
+                    .clone()
+                    .ok_or_else(|| failure("missing immutable acquired owner".into()))?,
                 HEARTBEAT_INTERVAL,
                 Arc::clone(&self.health_error),
             )
@@ -305,27 +313,23 @@ impl Drop for ProjectWriteLease {
         if let Some(mut worker) = self.heartbeat_worker.take() {
             worker.stop();
         }
-        let identity_matches = self
-            .creation_cleanup_identity
-            .as_ref()
-            .is_none_or(|expected| {
-                read_creation_owner_record(&self.path).ok().as_ref() == Some(expected)
-            });
-        if self.cleanup_on_drop && identity_matches {
-            remove_owner_if_matches(&self.path, self.record.lease_id);
+        if self.cleanup_on_drop
+            && let Some(expected) = &self.creation_cleanup_identity
+            && read_record(&self.path).ok().as_ref() == Some(expected)
+        {
+            remove_owner_if_matches(&self.path, expected);
             let _ = fs::remove_file(&self.heartbeat_path);
         }
     }
 }
 
-// Relocation reads both possible owner paths, including an untrusted occupied
-// target. Bound allocation and compare the complete canonical owner record.
+// 读取和迁移共用有界、严格 canonical 的完整 owner，不能只凭 lease ID 认可替换记录。
 fn read_creation_owner_record(path: &Path) -> Result<ProjectWriteLeaseRecord, ProjectLeaseError> {
     use std::io::Read;
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 {
         return Err(ProjectLeaseError::ProcessIdentity(
-            "creation owner type/size".into(),
+            "lease owner type/size".into(),
         ));
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
@@ -334,13 +338,13 @@ fn read_creation_owner_record(path: &Path) -> Result<ProjectWriteLeaseRecord, Pr
         .read_to_end(&mut bytes)?;
     if bytes.len() > 64 * 1024 {
         return Err(ProjectLeaseError::ProcessIdentity(
-            "creation owner exceeds bound".into(),
+            "lease owner exceeds bound".into(),
         ));
     }
     let owner: ProjectWriteLeaseRecord = serde_json::from_slice(&bytes)?;
     if owner.version != LEASE_FORMAT_VERSION || serde_json::to_vec_pretty(&owner)? != bytes {
         return Err(ProjectLeaseError::ProcessIdentity(
-            "creation owner full record changed".into(),
+            "lease owner version or canonical record changed".into(),
         ));
     }
     Ok(owner)
@@ -350,6 +354,73 @@ fn read_creation_owner_record(path: &Path) -> Result<ProjectWriteLeaseRecord, Pr
 struct ProcessIdentity {
     start_token: String,
     boot_id: Option<String>,
+}
+
+impl ProcessIdentity {
+    /// 只认可本平台探测器能够产生的完整身份，畸形记录不能证明 PID 已复用。
+    fn is_supported(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            time_token(&self.start_token, "macos-proc:")
+                && self
+                    .boot_id
+                    .as_deref()
+                    .is_none_or(|boot| time_token(boot, "macos-boot:"))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.start_token
+                .strip_prefix("linux-proc:")
+                .is_some_and(decimal_token)
+                && self.boot_id.as_deref().is_some_and(|boot| {
+                    boot.len() == 36
+                        && boot.bytes().enumerate().all(|(index, byte)| {
+                            if matches!(index, 8 | 13 | 18 | 23) {
+                                byte == b'-'
+                            } else {
+                                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                            }
+                        })
+                })
+        }
+        #[cfg(windows)]
+        {
+            self.start_token
+                .strip_prefix("windows-filetime:")
+                .is_some_and(decimal_token)
+                && self.boot_id.is_none()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        {
+            false
+        }
+    }
+
+    fn proves_different_from(&self, recorded: &Self) -> bool {
+        // macOS 的绝对启动时间可独立标识进程；可选 boot 查询缺失不能证明身份不同。
+        self.is_supported()
+            && recorded.is_supported()
+            && (self.start_token != recorded.start_token
+                || matches!((&self.boot_id, &recorded.boot_id), (Some(a), Some(b)) if a != b))
+    }
+}
+
+fn decimal_token(value: &str) -> bool {
+    !value.is_empty()
+        && (value == "0" || !value.starts_with('0'))
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u64>().is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn time_token(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|time| {
+        time.split_once(':').is_some_and(|(seconds, micros)| {
+            decimal_token(seconds)
+                && decimal_token(micros)
+                && micros.parse::<u32>().is_ok_and(|value| value < 1_000_000)
+        })
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -393,7 +464,9 @@ fn lease_is_reclaimable(
     };
     match probe.process_state(record.process_id) {
         ProcessState::Dead => true,
-        ProcessState::Alive(current_identity) => current_identity != recorded_identity,
+        ProcessState::Alive(current_identity) => {
+            current_identity.proves_different_from(&recorded_identity)
+        }
         ProcessState::Unknown(_) => false,
     }
 }
@@ -432,13 +505,7 @@ fn create_owner_file(
 }
 
 fn read_record(path: &Path) -> Result<ProjectWriteLeaseRecord, ProjectLeaseError> {
-    let record: ProjectWriteLeaseRecord = serde_json::from_slice(&fs::read(path)?)?;
-    if record.version != LEASE_FORMAT_VERSION {
-        return Err(ProjectLeaseError::ProcessIdentity(
-            "unsupported lease format version".into(),
-        ));
-    }
-    Ok(record)
+    read_creation_owner_record(path)
 }
 
 fn try_archive_stale_lease(
@@ -472,7 +539,7 @@ fn try_archive_stale_lease(
         }
         Err(error) => return Err(error),
     };
-    if current.lease_id != expected.lease_id {
+    if &current != expected {
         return Ok(false);
     }
 
@@ -489,7 +556,7 @@ fn try_archive_stale_lease(
     ));
     fs::rename(path, &archived_path)?;
     let archived = read_record(&archived_path)?;
-    if archived.lease_id != expected.lease_id {
+    if &archived != expected {
         return Err(ProjectLeaseError::OwnershipChanged {
             expected: expected.lease_id,
             actual: archived.lease_id,
@@ -519,13 +586,13 @@ struct LeaseHeartbeatRecord {
 fn write_heartbeat_if_owner(
     owner_path: &Path,
     heartbeat_path: &Path,
-    lease_id: ProjectLeaseId,
+    expected: &ProjectWriteLeaseRecord,
     heartbeat_unix_ms: u64,
 ) -> Result<(), ProjectLeaseError> {
     let owner = read_record(owner_path)?;
-    if owner.lease_id != lease_id {
+    if &owner != expected {
         return Err(ProjectLeaseError::OwnershipChanged {
-            expected: lease_id,
+            expected: expected.lease_id,
             actual: owner.lease_id,
         });
     }
@@ -535,6 +602,7 @@ fn write_heartbeat_if_owner(
         .expect("heartbeat path always has a parent");
     fs::create_dir_all(parent)?;
     let sequence = NEXT_HEARTBEAT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+    let lease_id = expected.lease_id;
     let temporary = parent.join(format!(
         ".heartbeat-{}-{}-{sequence}.tmp",
         lease_id.as_raw(),
@@ -555,7 +623,7 @@ fn write_heartbeat_if_owner(
     drop(file);
 
     let owner = read_record(owner_path)?;
-    if owner.lease_id != lease_id {
+    if &owner != expected {
         return Err(ProjectLeaseError::OwnershipChanged {
             expected: lease_id,
             actual: owner.lease_id,
@@ -566,8 +634,8 @@ fn write_heartbeat_if_owner(
     Ok(())
 }
 
-fn remove_owner_if_matches(path: &Path, lease_id: ProjectLeaseId) {
-    if read_record(path).is_ok_and(|current| current.lease_id == lease_id) {
+fn remove_owner_if_matches(path: &Path, expected: &ProjectWriteLeaseRecord) {
+    if read_record(path).is_ok_and(|current| &current == expected) {
         let _ = fs::remove_file(path);
     }
 }
@@ -599,7 +667,7 @@ impl LeaseHeartbeatWorker {
     fn spawn(
         owner_path: PathBuf,
         heartbeat_path: PathBuf,
-        lease_id: ProjectLeaseId,
+        expected: ProjectWriteLeaseRecord,
         interval: Duration,
         health_error: Arc<Mutex<Option<String>>>,
     ) -> std::io::Result<Self> {
@@ -649,7 +717,7 @@ impl LeaseHeartbeatWorker {
                         {
                             test_timestamp = Some(timestamp);
                         }
-                        write_heartbeat_if_owner(&owner_path, &heartbeat_path, lease_id, timestamp)
+                        write_heartbeat_if_owner(&owner_path, &heartbeat_path, &expected, timestamp)
                     });
                     #[cfg(test)]
                     {
@@ -1029,9 +1097,36 @@ mod tests {
     }
 
     fn identity(token: &str) -> ProcessIdentity {
-        ProcessIdentity {
-            start_token: token.into(),
-            boot_id: Some("boot-a".into()),
+        let token = token.bytes().fold(0_u64, |value, byte| {
+            value.wrapping_mul(31).wrapping_add(u64::from(byte))
+        });
+        #[cfg(target_os = "macos")]
+        {
+            ProcessIdentity {
+                start_token: format!("macos-proc:{token}:0"),
+                boot_id: Some("macos-boot:1:0".into()),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            ProcessIdentity {
+                start_token: format!("linux-proc:{token}"),
+                boot_id: Some("00000000-0000-0000-0000-000000000001".into()),
+            }
+        }
+        #[cfg(windows)]
+        {
+            ProcessIdentity {
+                start_token: format!("windows-filetime:{token}"),
+                boot_id: None,
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        {
+            ProcessIdentity {
+                start_token: token.to_string(),
+                boot_id: None,
+            }
         }
     }
 
@@ -1335,8 +1430,13 @@ mod tests {
         // The real wait mutex now excludes an active worker write. Install a
         // known old sidecar without relying on wall-clock granularity, then
         // wake this exact worker and await its actual write completion.
-        write_heartbeat_if_owner(&lease.path, &lease.heartbeat_path, lease.record.lease_id, 0)
-            .unwrap();
+        write_heartbeat_if_owner(
+            &lease.path,
+            &lease.heartbeat_path,
+            lease.creation_cleanup_identity.as_ref().unwrap(),
+            0,
+        )
+        .unwrap();
         let completed = worker.test_progress.0.lock().unwrap().completed;
         worker.stop.1.notify_one();
         drop(stop);
@@ -1445,3 +1545,7 @@ mod tests {
         fs::remove_file(owner_path).unwrap();
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "lease_process_tests.rs"]
+mod process_tests;

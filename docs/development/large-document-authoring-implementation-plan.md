@@ -77,6 +77,19 @@
 
 ### R3 子片边界与当前进展
 
+R3-D本轮从`1e0e45d2`接续，有限退出条件为：真实Save Source/Intent/Final三个进程
+SIGKILL/冷开门；活owner拒接管/真实死亡后正式接管/畸形身份及完整owner字段fence；
+真实IDB abort、已commit ACK失败、损坏必读材料拒绝/还原，以及同profile/origin不同
+浏览器PID恢复原plan；短CLI NativeFacade确认杀死已同步会话后同CID/作者/历史恢复。
+按实际受影响路径回归与同步文档后独立提交，复用R3-C等未变证据，不重复1000或GUI。
+具体合同见[模块说明](../../project/docs/reference-wal-reservations.md#r3-d真实进程租约与idb故障边界)。
+
+2026-10-28本轮上述三轴动态门通过：Native租约4与真实SIGKILL3、真实IDB故障3与
+同origin/profile新ChromePID恢复1（fixture-only producer另计）、正式CLI接管短门1；
+受影响旧lease12/R3-B creation4通过。当前格式检查通过，保护输入/规则逐字不变的
+完整格式反例与portable31复用R3-C；最终静态/文档/独立提交按交付收据登记。没有
+GUI、属性、渲染、硬件断电或全平台穷尽声明；不重复原1000/无关矩阵。
+
 用户本轮进一步收窄：保留现有实现，以CLI/无界面大文档与事务核心流程收口；保留
 Native真实文件及真实浏览器IndexedDB的必要底层验证，暂不运行Native/Web GUI、
 属性面板或渲染交互。界面接入/验收另开阶段，不用本轮编译或旧GUI证据代替；UI整体
@@ -116,8 +129,9 @@ R3-D同源真实后端/进程与Host验收。接口冻结后才并行薄接入�
 Core不同时分给多个owner。该拆分不删除总R3退出门，也不把已闭的R2b/正常Saved门
 机械重跑。证据与未验范围见[阶段记录](large-document-p2-p3-progress.md)。
 
-R3-D继续保留以下明确待办：原plan的实际kill/后端故障重启、全IDB损坏边界、OS租约
-takeover与worker重启失败；创建后真实作者推进的later HEAD及交接竞态补门；CLI原
+R3-D旧待办中原plan实际kill/冷恢复、OS租约接管与本轮明确IDB故障已按上文有限门闭合。
+未覆盖组合仍保留为扩展故障清单：worker重启失败、Create/flush/CP私有切点、更多IDB
+损坏组合；创建后真实作者推进的later HEAD及交接竞态补门；CLI原
 operation等待读的Attach/Operation grant轮转恢复；Native已观察的首帧项目视图滞后定位；
 最终Web候选独立profile的新浏览器进程冷开。上述界面/呈现相关项转后续界面接入验收
 阶段，不构成本轮CLI核心收口门；核心故障项继续R3-D。本片R3-B Web仅新页面重开，

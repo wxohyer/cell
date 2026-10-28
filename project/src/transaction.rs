@@ -504,152 +504,17 @@ pub(crate) fn prepare_resource_path_candidate(
     })
 }
 
-pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
+/// 原Delete/Restore唯一纯候选；Catalog与资产时钟仍由旧wrapper管理。
+pub(crate) fn prepare_resource_lifecycle_candidate(
     state: &ProjectResourceState,
     command: &ProjectCommand,
-    label: &str,
-    merge_key: Option<String>,
-    principal: cell_permission::PrincipalId,
-    ids: &mut G,
-) -> Result<ProjectChangeSet, ProjectCommandError> {
+) -> Result<ProjectResourcePathCandidate, ProjectCommandError> {
     let mut after = state.clone();
     let mut forward = Vec::new();
     let mut reverse = Vec::new();
     let mut affected = BTreeSet::new();
     let mut blockers = BTreeSet::new();
-    let capability = match command {
-        ProjectCommand::CreateFolder { parent, name } => {
-            let candidate = prepare_create_folder_candidate(state, parent, name)?;
-            after = candidate.state;
-            forward = candidate.forward;
-            reverse = candidate.reverse;
-            "project.resource.create"
-        }
-        ProjectCommand::ExtractDomainArtifact { .. } => {
-            return Err(invalid(
-                "domain extraction must use the domain preparation path",
-            ));
-        }
-        ProjectCommand::CreateAsset { parent, name, kind } => {
-            let path = child_path(&after, parent, name)?;
-            if !after.path_is_available(&path) {
-                return Err(path_conflict(&path));
-            }
-            let id = ids.generate::<AssetId>();
-            let now = Utc::now();
-            let asset = AssetRecord {
-                id,
-                kind: kind.clone(),
-                path,
-                display_name: name.clone(),
-                tags: BTreeSet::new(),
-                current_revision: None,
-                created_at: now,
-                updated_at: now,
-            };
-            let entry = asset_snapshot(after.catalog.project_id, &asset);
-            after.catalog.assets.insert(id, asset);
-            affected.insert(id);
-            forward.push(ProjectChange::EntryCreated {
-                entry: Box::new(entry.clone()),
-            });
-            reverse.push(ProjectChange::EntryRemoved { target: entry.key });
-            "project.resource.create"
-        }
-        ProjectCommand::RenameEntry { .. } | ProjectCommand::MoveEntries { .. } => {
-            let candidate = prepare_resource_path_candidate(state, command)?;
-            after = candidate.state;
-            forward = candidate.forward;
-            reverse = candidate.reverse;
-            affected = candidate.affected;
-            // 保留旧wrapper的资产与Catalog时间策略；纯候选本身不读时钟。
-            for id in &affected {
-                after
-                    .catalog
-                    .assets
-                    .get_mut(id)
-                    .expect("validated path asset")
-                    .updated_at = Utc::now();
-            }
-            if matches!(command, ProjectCommand::RenameEntry { .. }) {
-                "project.resource.rename"
-            } else {
-                "project.resource.move"
-            }
-        }
-        ProjectCommand::DuplicateAssets {
-            assets,
-            destination,
-        } => {
-            if assets.is_empty() {
-                return Err(invalid("at least one asset is required"));
-            }
-            let destination_path = destination_folder(&after, destination)?;
-            let mut unique = BTreeSet::new();
-            for id in assets {
-                if after.working_copies.get(id).is_some_and(|copy| copy.dirty) {
-                    return Err(ProjectCommandError::new(
-                        ProjectErrorCode::Unsupported,
-                        "copying unsaved content requires a registered document adapter",
-                    ));
-                }
-                if !unique.insert(*id) {
-                    return Err(invalid("duplicate asset selection"));
-                }
-                let source = after
-                    .catalog
-                    .assets
-                    .get(id)
-                    .cloned()
-                    .ok_or_else(|| not_found(format!("asset {id}")))?;
-                if after
-                    .working_copies
-                    .get(id)
-                    .is_some_and(|copy| copy.domain != "cell.import")
-                {
-                    return Err(ProjectCommandError::new(
-                        ProjectErrorCode::Unsupported,
-                        "domain copy requires persistent identity remapping",
-                    ));
-                }
-                let path = next_copy_path(&after, destination_path.as_deref(), &source.path)?;
-                let new_id = ids.generate::<AssetId>();
-                let now = Utc::now();
-                let mut duplicate = source;
-                if let Some(revision_id) = duplicate.current_revision {
-                    let mut revision = after
-                        .catalog
-                        .revisions
-                        .get(&revision_id)
-                        .cloned()
-                        .ok_or_else(|| not_found(format!("revision {revision_id}")))?;
-                    revision.id = ids.generate();
-                    revision.asset_id = new_id;
-                    revision.parent = None;
-                    revision.author = principal;
-                    revision.created_at = now;
-                    revision.message = format!("Copy of asset {id}");
-                    duplicate.current_revision = Some(revision.id);
-                    after.catalog.revisions.insert(revision.id, revision);
-                }
-                if let Some(copy) = after.working_copies.get(id).cloned() {
-                    after.working_copies.insert(new_id, copy);
-                }
-                duplicate.id = new_id;
-                duplicate.path = path;
-                duplicate.display_name = leaf_name(duplicate.path.as_str()).to_owned();
-                duplicate.created_at = now;
-                duplicate.updated_at = now;
-                let entry = asset_snapshot(after.catalog.project_id, &duplicate);
-                after.catalog.assets.insert(new_id, duplicate);
-                affected.insert(new_id);
-                forward.push(ProjectChange::EntryCreated {
-                    entry: Box::new(entry.clone()),
-                });
-                reverse.push(ProjectChange::EntryRemoved { target: entry.key });
-            }
-            "project.resource.duplicate"
-        }
+    match command {
         ProjectCommand::DeleteEntries { targets } => {
             validate_target_batch(targets)?;
             let mut tombstones = Vec::with_capacity(targets.len());
@@ -800,6 +665,179 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 });
             }
             "project.resource.restore"
+        }
+        _ => {
+            return Err(invalid(
+                "lifecycle candidate requires DeleteEntries or RestoreEntries",
+            ));
+        }
+    };
+    after.validate().map_err(operation_error)?;
+    Ok(ProjectResourcePathCandidate {
+        state: after,
+        forward,
+        reverse,
+        affected,
+    })
+}
+
+pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+    label: &str,
+    merge_key: Option<String>,
+    principal: cell_permission::PrincipalId,
+    ids: &mut G,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    let mut after = state.clone();
+    let mut forward = Vec::new();
+    let mut reverse = Vec::new();
+    let mut affected = BTreeSet::new();
+    let blockers = BTreeSet::new();
+    let capability = match command {
+        ProjectCommand::CreateFolder { parent, name } => {
+            let candidate = prepare_create_folder_candidate(state, parent, name)?;
+            after = candidate.state;
+            forward = candidate.forward;
+            reverse = candidate.reverse;
+            "project.resource.create"
+        }
+        ProjectCommand::ExtractDomainArtifact { .. } => {
+            return Err(invalid(
+                "domain extraction must use the domain preparation path",
+            ));
+        }
+        ProjectCommand::CreateAsset { parent, name, kind } => {
+            let path = child_path(&after, parent, name)?;
+            if !after.path_is_available(&path) {
+                return Err(path_conflict(&path));
+            }
+            let id = ids.generate::<AssetId>();
+            let now = Utc::now();
+            let asset = AssetRecord {
+                id,
+                kind: kind.clone(),
+                path,
+                display_name: name.clone(),
+                tags: BTreeSet::new(),
+                current_revision: None,
+                created_at: now,
+                updated_at: now,
+            };
+            let entry = asset_snapshot(after.catalog.project_id, &asset);
+            after.catalog.assets.insert(id, asset);
+            affected.insert(id);
+            forward.push(ProjectChange::EntryCreated {
+                entry: Box::new(entry.clone()),
+            });
+            reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            "project.resource.create"
+        }
+        ProjectCommand::RenameEntry { .. } | ProjectCommand::MoveEntries { .. } => {
+            let candidate = prepare_resource_path_candidate(state, command)?;
+            after = candidate.state;
+            forward = candidate.forward;
+            reverse = candidate.reverse;
+            affected = candidate.affected;
+            // 保留旧wrapper的资产与Catalog时间策略；纯候选本身不读时钟。
+            for id in &affected {
+                after
+                    .catalog
+                    .assets
+                    .get_mut(id)
+                    .expect("validated path asset")
+                    .updated_at = Utc::now();
+            }
+            if matches!(command, ProjectCommand::RenameEntry { .. }) {
+                "project.resource.rename"
+            } else {
+                "project.resource.move"
+            }
+        }
+        ProjectCommand::DuplicateAssets {
+            assets,
+            destination,
+        } => {
+            if assets.is_empty() {
+                return Err(invalid("at least one asset is required"));
+            }
+            let destination_path = destination_folder(&after, destination)?;
+            let mut unique = BTreeSet::new();
+            for id in assets {
+                if after.working_copies.get(id).is_some_and(|copy| copy.dirty) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "copying unsaved content requires a registered document adapter",
+                    ));
+                }
+                if !unique.insert(*id) {
+                    return Err(invalid("duplicate asset selection"));
+                }
+                let source = after
+                    .catalog
+                    .assets
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| not_found(format!("asset {id}")))?;
+                if after
+                    .working_copies
+                    .get(id)
+                    .is_some_and(|copy| copy.domain != "cell.import")
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "domain copy requires persistent identity remapping",
+                    ));
+                }
+                let path = next_copy_path(&after, destination_path.as_deref(), &source.path)?;
+                let new_id = ids.generate::<AssetId>();
+                let now = Utc::now();
+                let mut duplicate = source;
+                if let Some(revision_id) = duplicate.current_revision {
+                    let mut revision = after
+                        .catalog
+                        .revisions
+                        .get(&revision_id)
+                        .cloned()
+                        .ok_or_else(|| not_found(format!("revision {revision_id}")))?;
+                    revision.id = ids.generate();
+                    revision.asset_id = new_id;
+                    revision.parent = None;
+                    revision.author = principal;
+                    revision.created_at = now;
+                    revision.message = format!("Copy of asset {id}");
+                    duplicate.current_revision = Some(revision.id);
+                    after.catalog.revisions.insert(revision.id, revision);
+                }
+                if let Some(copy) = after.working_copies.get(id).cloned() {
+                    after.working_copies.insert(new_id, copy);
+                }
+                duplicate.id = new_id;
+                duplicate.path = path;
+                duplicate.display_name = leaf_name(duplicate.path.as_str()).to_owned();
+                duplicate.created_at = now;
+                duplicate.updated_at = now;
+                let entry = asset_snapshot(after.catalog.project_id, &duplicate);
+                after.catalog.assets.insert(new_id, duplicate);
+                affected.insert(new_id);
+                forward.push(ProjectChange::EntryCreated {
+                    entry: Box::new(entry.clone()),
+                });
+                reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            }
+            "project.resource.duplicate"
+        }
+        ProjectCommand::DeleteEntries { .. } | ProjectCommand::RestoreEntries { .. } => {
+            let candidate = prepare_resource_lifecycle_candidate(state, command)?;
+            after = candidate.state;
+            forward = candidate.forward;
+            reverse = candidate.reverse;
+            affected = candidate.affected;
+            if matches!(command, ProjectCommand::DeleteEntries { .. }) {
+                "project.resource.delete"
+            } else {
+                "project.resource.restore"
+            }
         }
         ProjectCommand::SetEntrypoint { role, asset } => {
             validate_entrypoint_role(role)?;

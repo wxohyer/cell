@@ -15,6 +15,7 @@ pub fn command_host_operation(tag: &str) -> Option<&'static str> {
         "move_entries" => "command.prepare.move",
         "duplicate_assets" => "command.prepare.duplicate",
         "delete_entries" => "command.prepare.delete",
+        "restore_entries" => "command.prepare.restore",
         "set_entrypoint" => "command.prepare.set_entrypoint",
         "update_project_settings" => "command.prepare.settings",
         "save_all" => "project.save_all",

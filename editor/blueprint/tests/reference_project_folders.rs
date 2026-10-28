@@ -340,10 +340,10 @@ async fn empty_case() {
                 .implemented
         );
     }
+    // R4B3 enables delete/restore for the same asset-free folder profile.
     for tag in ["delete_entries", "restore_entries"] {
         assert!(
-            !caps
-                .commands
+            caps.commands
                 .iter()
                 .find(|c| c.tag == tag)
                 .unwrap()

@@ -382,6 +382,10 @@ raw typed source request。结果保 source/token、explicit_root、旧seed的Ca
 `coverage:folders_only`，不能作为完整Saved Explorer或资源路径历史快照。explicit_root
 只表示显式引用，不能据此认定pending目录已耐久。
 
+R4B3响应增加`deleted_subtrees`（空时可省略），每项包含原`root`与完整`folders`。
+`source_token`同时覆盖活动路径和删除记录，`folders_only`仅代表这个目录域bundle，
+不提供资产墓碑或完整Saved Explorer。三种source继续独立，不能用当前活动路径猜Saved的trash。
+
 独立 `--project` 仍不提供长寿命 `session_result` 入口；原结果事实需连接正式活动会话
 查询，不能用独立只读模式的Unsupported推断原fact遗忘。
 
@@ -390,9 +394,14 @@ raw typed source request。结果保 source/token、explicit_root、旧seed的Ca
 可含空后代；标准目录只在初始化seed，纯空时可改名/移动，旧路径不被正式投影补回。
 同名/同父返回原ResultOnly空Diff、不推进作者cursor/history，仍保原结果事实和权限检查。
 批次先验所有原targets，空/重复/重叠/循环/冲突/含资产与Asset目标拒绝。metadata-only
-SaveAll可保存空目录，Settings/Document scope不顺带保存目录。Delete/Restore后续推进。
+SaveAll可保存空目录，Settings/Document scope不顺带保存目录。
+R4B3 DeleteEntries/RestoreEntries仅支持无资产Folder子树，复用原Checked prepare/apply与
+Undo/Redo；Restore有独立`command.prepare.restore`路由和`project.resource.restore`授权。
+prepare/cancel不改作者bundle。恢复保原路径，已占用或缺外部父目录明确拒绝；嵌套删除
+记录先父后子恢复。纯空标准目录同样可删恢复，显式快照不补默认路径。
 范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)和
-[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
+[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)及
+[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)。
 
 长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
 prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式

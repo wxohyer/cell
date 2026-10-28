@@ -347,8 +347,7 @@ impl Runtime {
             selections.insert(owner, selection);
         }
         candidate.validate().map_err(io)?;
-        let folder_value =
-            crate::history::reference_folders::from_state_folders(&candidate.folders, &mut b)?;
+        let folder_value = crate::history::reference_folders::from_state(&candidate, &mut b)?;
         crate::history::reference_folders::validate(&folder_value, &candidate.catalog, &mut b)?;
         let folders_ref = objects.put(project, Role::Folders, &folder_value, &mut b)?;
         let catalog = objects.put(project, Role::Catalog, &candidate.catalog, &mut b)?;

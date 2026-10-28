@@ -413,6 +413,8 @@ pub(super) async fn verify<S: AsyncStorage>(
             && after.root.selected_folders.is_some() == current.root.selected_folders.is_some()
             && author_folders_ref == current.folders
             && after.folders == current.folders
+            && after.state.folders == current.state.folders
+            && after.state.tombstones == current.state.tombstones
             && selected_folders_ref == after.selected_folders
             && same_index(&current.root.author, &after.root.author)
             && current.owners.len() == after.owners.len()
@@ -767,7 +769,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         .unwrap_or(previous.folders.as_ref());
     require(
         published.folders.as_ref() == expected_physical_folders,
-        "Save physical Folders frozen N or predecessor",
+        "Save physical active/trash Folders frozen N or predecessor",
     )?;
     // Logical selected pins and active author metadata can differ from physical N.
     // Rebuild the exact author Catalog, retaining every published revision record.

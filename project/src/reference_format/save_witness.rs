@@ -149,6 +149,8 @@ pub(crate) async fn verify<S: AsyncStorage>(
         witness.header.folders.is_some() == witness.header.selected_folders.is_some(),
         "frozen Folders author/selected explicit shape",
     )?;
+    // 显式端点实际读取CAS并完整校验active+trash；旧None仅按空trash seed解释。
+    // 选择边返回原bundle引用，不把计算的seed地址视为已验证存储字节。
     let (_, folders) = super::load::read_folders(
         storage,
         project,

@@ -466,6 +466,21 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let project = f.session.state.catalog.project_id;
+        // The widened grammar does not replace the original semantic active limit.
+        let active_overflow = crate::reference_format::Folders {
+            paths: (0..=PROJECT_FOLDERS_MAX_COUNT)
+                .map(|n| AssetPath::new(format!("F{n:04}")).unwrap())
+                .collect(),
+            trash: Vec::new(),
+        };
+        assert!(
+            crate::history::reference_folders::validate_state(
+                &active_overflow,
+                &f.session.state.catalog,
+                &mut crate::reference_format::Budget::cold()
+            )
+            .is_err()
+        );
         // Serialize the actual typed envelope canonically; do not ask encode to
         // admit the over-limit input before the decode preflight under test.
         let too_many = crate::reference_format::Envelope {
@@ -473,8 +488,15 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             version: crate::reference_format::VERSION,
             project,
             payload: crate::reference_format::Folders {
-                paths: (0..=PROJECT_FOLDERS_MAX_COUNT)
-                    .map(|n| AssetPath::new(format!("F{n:04}")).unwrap())
+                paths: Vec::new(),
+                trash: (0..=PROJECT_FOLDERS_MAX_COUNT)
+                    .map(|n| {
+                        let root = AssetPath::new(format!("T{n:04}")).unwrap();
+                        ProjectFolderTombstone {
+                            root: root.clone(),
+                            folders: vec![root],
+                        }
+                    })
                     .collect(),
             },
         };
@@ -545,6 +567,48 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
         )
         .unwrap();
         assert_eq!(validated, f.session.state.folders);
-        assert!(validated.contains(&AssetPath::new(escaped_name).unwrap()));
+        assert!(validated.contains(&AssetPath::new(escaped_name.clone()).unwrap()));
+        let mut nested = envelope.payload.clone();
+        nested.trash = vec![
+            ProjectFolderTombstone {
+                root: AssetPath::new("Gone").unwrap(),
+                folders: vec![AssetPath::new("Gone").unwrap()],
+            },
+            ProjectFolderTombstone {
+                root: AssetPath::new("Gone/Child").unwrap(),
+                folders: vec![
+                    AssetPath::new("Gone/Child").unwrap(),
+                    AssetPath::new(format!("Gone/Child/{escaped_name}")).unwrap(),
+                ],
+            },
+        ];
+        let nested_envelope = crate::reference_format::Envelope {
+            role: crate::reference_format::Role::Folders,
+            version: crate::reference_format::VERSION,
+            project,
+            payload: nested,
+        };
+        let bytes = crate::reference_format::encode(
+            &nested_envelope,
+            PROJECT_FOLDERS_OBJECT_BYTES,
+            &mut crate::reference_format::Budget::cold(),
+        )
+        .unwrap();
+        let decoded: crate::reference_format::Envelope<crate::reference_format::Folders> =
+            crate::reference_format::decode(
+                &bytes,
+                crate::reference_format::Role::Folders,
+                &mut crate::reference_format::Budget::cold(),
+            )
+            .unwrap();
+        assert_eq!(decoded.payload, nested_envelope.payload);
+        let restored_state = crate::history::reference_folders::validate_state(
+            &decoded.payload,
+            &f.session.state.catalog,
+            &mut crate::reference_format::Budget::cold(),
+        )
+        .unwrap();
+        assert_eq!(restored_state.folders, f.session.state.folders);
+        assert_eq!(restored_state.tombstones.len(), 2);
     });
 }

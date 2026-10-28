@@ -102,3 +102,21 @@ R4B1已提交`ae294299`。R4B2复用原Folder effect接RenameEntry/MoveEntries�
 本片核心门已通过，语义/保存与有限验收边界见[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)
 和[阶段记录](large-document-p2-p3-progress.md)。本片不扩资产、Delete/Restore、GUI、
 渲染、属性面板或Preview，normal_project_ready继续false。
+
+## 7. R4B3 纯空子树删除和恢复
+
+R4B2已提交`ef86d776`。R4B3沿原DeleteEntries/RestoreEntries接入纯空Folder子树；
+目录快照内同时保存活动路径与完整原路径删除记录，Author/SelectedSaved/Published
+各自绑定整个bundle。空trash省略保原对象字节，Role、根类型与全局VERSION不变。
+原Undo/Redo、N/tailM、Checkpoint/Preserve、SaveAll和UndoSave均涵盖删除记录，部分
+保存不顺带选择目录。标准目录继续seed-only，显式快照不补默认路径。
+
+恢复遇原路径占用或缺外部父目录明确拒绝，嵌套记录先父后子；允许活动/历史路径复用，
+同root墓碑未恢复前不能再删。当前权限、批次原子性和完整Diff保留，Host提供独立
+Restore prepare/授权。2048总路径和1MiB合计预算同时覆盖活动与所有删除记录的出现
+次数及重复root字节，不把trash变成未计费空间。
+
+本片CLI/无界面核心门已通过，设计与有限退出门见[ADR-0042](../adr/0042-folder-trash-bundle-and-restore.md)，
+分层实际结果见[阶段记录](large-document-p2-p3-progress.md)。本片不支持含资产子树或
+资产墓碑，R4C–F及整体R4/P3仍未完成；normal_project_ready保持false，GUI/属性/渲染
+后置，Preview不动。

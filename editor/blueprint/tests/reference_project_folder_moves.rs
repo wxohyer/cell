@@ -520,9 +520,6 @@ async fn rejects_case() {
         relocate(&["Parent"], folder("Destination")),
         relocate(&["Other"], folder("Missing")),
         relocate(&["Other", "Missing"], folder("Destination")),
-        ProjectCommand::DeleteEntries {
-            targets: vec![folder("Other")],
-        },
         ProjectCommand::RestoreEntries {
             targets: vec![folder("Other")],
         },

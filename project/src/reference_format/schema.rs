@@ -215,6 +215,8 @@ pub(crate) struct SavedOwner {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Folders {
     pub paths: Vec<db::AssetPath>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<crate::ProjectFolderTombstone>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

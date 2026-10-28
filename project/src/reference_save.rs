@@ -588,7 +588,7 @@ impl LiveSnapshot {
         )?;
         refs::require(
             session.state.catalog.assets.len() <= 2
-                && session.state.tombstones.is_empty()
+                && super::reference_folders::pure_folder_trash(&session.state)
                 && session.state.catalog.retired_assets.is_empty()
                 && session.state.working_copies.len() == runtime.owners.len(),
             "Save live owner scope",
@@ -726,6 +726,7 @@ struct SaveCandidate {
     folders_ref: refs::ObjectRef,
     selected_folders_ref: refs::ObjectRef,
     author_folders: BTreeSet<db::AssetPath>,
+    author_tombstones: Vec<crate::ProjectResourceTombstone>,
     author_catalog: Arc<db::ResourceCatalog>,
     state: refs::ObjectRef,
     sequence: u64,
@@ -1169,7 +1170,7 @@ impl ReferenceSaveFlight {
         let mut baseline_updates = BTreeMap::new();
         let mut records = Vec::new();
         let mut selected = Vec::new();
-        super::reference_folders::reserve_state_folder_copy(&capture.physical.folders, 1, b)?;
+        super::reference_folders::reserve_state(&capture.physical, 1, b)?;
         let mut physical = capture.physical.clone();
         if let Some(edge) = &binding.folders {
             let value: refs::Folders = refs::read_mixed(
@@ -1181,7 +1182,9 @@ impl ReferenceSaveFlight {
                 b,
             )
             .await?;
-            physical.folders = super::reference_folders::validate(&value, &physical.catalog, b)?;
+            let decoded = super::reference_folders::validate_state(&value, &physical.catalog, b)?;
+            physical.folders = decoded.folders;
+            physical.tombstones = decoded.tombstones;
         }
         if let Some(edge) = &binding.settings {
             let frozen_settings: db::ProjectSettings = refs::read_mixed(
@@ -1193,7 +1196,7 @@ impl ReferenceSaveFlight {
                 b,
             )
             .await?;
-            super::reference_folders::reserve_state_folder_copy(&physical.folders, 1, b)?;
+            super::reference_folders::reserve_state(&physical, 1, b)?;
             physical = crate::settings::settings_candidate(&physical, &frozen_settings)?;
         }
         let mut physical_selections = capture.live.runtime.physical.clone();
@@ -1700,8 +1703,13 @@ impl ReferenceSaveFlight {
             folder_value.reference == folders_ref,
             "Save author folders exact M",
         )?;
-        let author_folders =
-            super::reference_folders::validate(&folder_value.value, author_catalog.as_ref(), b)?;
+        let author_directories = super::reference_folders::validate_state(
+            &folder_value.value,
+            author_catalog.as_ref(),
+            b,
+        )?;
+        let author_folders = author_directories.folders;
+        let author_tombstones = author_directories.tombstones;
         let actual_diff = objects.put(project, refs::Role::Diff, &changes, b)?;
         let sequence = live
             .runtime
@@ -1904,6 +1912,7 @@ impl ReferenceSaveFlight {
             folders_ref,
             selected_folders_ref,
             author_folders,
+            author_tombstones,
             author_catalog,
             state,
             sequence,
@@ -2326,17 +2335,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             Some(budgets) => budgets,
             None => refs::ProjectionBudgets::new_save(&reference.control_reservation)?,
         };
-        super::reference_folders::reserve_state_folder_copy(
-            &self.state.folders,
-            1,
-            &mut budgets.parent,
-        )?;
+        super::reference_folders::reserve_state(&self.state, 1, &mut budgets.parent)?;
         if let Some(physical) = &self.published_state {
-            super::reference_folders::reserve_state_folder_copy(
-                &physical.folders,
-                1,
-                &mut budgets.parent,
-            )?;
+            super::reference_folders::reserve_state(physical, 1, &mut budgets.parent)?;
         }
         let live = LiveSnapshot::capture(self)?;
         let physical = self
@@ -2494,7 +2495,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             refs::require(
                 self.state.catalog.assets.len() == candidate.live.copies.len()
                     && self.state.working_copies.len() == candidate.live.copies.len()
-                    && self.state.tombstones.is_empty()
+                    && super::reference_folders::pure_folder_trash(&self.state)
                     && self.state.catalog.retired_assets.is_empty(),
                 "Save completion owner set changed",
             )?;
@@ -2525,6 +2526,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             refs::require(
                 self.state.folders == candidate.author_folders
+                    && self.state.tombstones == candidate.author_tombstones
                     && self.state.catalog.updated_at == candidate.live.catalog_time
                     && self.state.catalog.project_name == candidate.author_catalog.project_name
                     && self.state.catalog.project_metadata

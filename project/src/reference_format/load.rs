@@ -471,8 +471,8 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 let source = ProjectResourceState {
                     catalog: self.state.catalog.clone(),
-                    folders: old,
-                    tombstones: Vec::new(),
+                    folders: old.folders,
+                    tombstones: old.tombstones,
                     entrypoints: self.state.entrypoints.clone(),
                     working_copies: BTreeMap::new(),
                 };
@@ -494,7 +494,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                 // 原 reducer 必须解释完整目标集合；单个 leaf Diff 正确不能授权隐藏目录变更。
                 let mut candidate = source;
                 change.apply(&mut candidate).map_err(io)?;
-                require(candidate.folders == new, "Folders exact original candidate")?;
+                require(
+                    candidate.folders == new.folders && candidate.tombstones == new.tombstones,
+                    "Folders exact original active/trash candidate",
+                )?;
                 authorize_entry(&candidate, &original.command.principal, &change, false)?;
                 codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
                 codec::read_raw(self.storage, reverse_diff, self.project, Role::Diff, b).await?;
@@ -557,14 +560,22 @@ impl<S: AsyncStorage> Images<'_, S> {
                 charge_settings_candidate(before_catalog, b)?;
                 verify_settings_catalog_source(&old_catalog, &self.state.catalog)?;
                 crate::history::reference_settings::require_fields(&old, &new)?;
-                let source = ProjectResourceState::new(
-                    old_catalog,
-                    old.main.map(|id| ("main".into(), id)).into_iter().collect(),
-                )
-                .map_err(io)?;
+                // Settings 不拥有目录；复算历史时保留当前完整目录值，不能重新seed或清空墓碑。
+                // source及下方两次纯Settings候选各复制一次完整目录集合。
+                crate::history::reference_folders::reserve_state(self.state, 3, b)?;
+                let source = ProjectResourceState {
+                    catalog: old_catalog,
+                    folders: self.state.folders.clone(),
+                    tombstones: self.state.tombstones.clone(),
+                    entrypoints: old.main.map(|id| ("main".into(), id)).into_iter().collect(),
+                    working_copies: BTreeMap::new(),
+                };
+                source.validate().map_err(io)?;
                 let candidate = crate::settings::settings_candidate(&source, &new)?;
                 require(
-                    candidate.catalog == actual_catalog,
+                    candidate.catalog == actual_catalog
+                        && candidate.folders == source.folders
+                        && candidate.tombstones == source.tombstones,
                     "Settings effect changes only project metadata",
                 )?;
                 let id = crate::history::reference_settings::logical_id(
@@ -938,8 +949,8 @@ async fn state_with_prior<S: AsyncStorage>(
     .await?;
     let mut author_state = ProjectResourceState {
         catalog,
-        folders: author_folders,
-        tombstones: Vec::new(),
+        folders: author_folders.folders,
+        tombstones: author_folders.tombstones,
         entrypoints,
         working_copies: BTreeMap::new(),
     };
@@ -1072,7 +1083,7 @@ async fn state_with_prior<S: AsyncStorage>(
             "duplicate saved owner",
         )?;
     }
-    crate::history::reference_folders::reserve_state_folder_copy(&author_state.folders, 1, b)?;
+    crate::history::reference_folders::reserve_state(&author_state, 1, b)?;
     let domain_catalog = author_state.clone();
     let mut images = Images {
         storage,
@@ -1538,17 +1549,20 @@ pub(super) async fn read_folders<S: AsyncStorage>(
     reference: Option<&ObjectRef>,
     catalog: &db::ResourceCatalog,
     b: &mut Budget,
-) -> Result<(BTreeSet<db::AssetPath>, ObjectRef)> {
+) -> Result<(
+    crate::history::reference_folders::DecodedFolderState,
+    ObjectRef,
+)> {
     let value = match reference {
         Some(reference) => codec::read(storage, reference, project, Role::Folders, b).await?,
         None => crate::history::reference_folders::seed(catalog, b)?,
     };
-    let paths = crate::history::reference_folders::validate(&value, catalog, b)?;
+    let state = crate::history::reference_folders::validate_state(&value, catalog, b)?;
     let effective = match reference {
         Some(reference) => reference.clone(),
         None => crate::history::reference_folders::computed_ref(project, &value, b)?,
     };
-    Ok((paths, effective))
+    Ok((state, effective))
 }
 
 // Legacy roots had a single immutable Settings identity. New roots always carry
@@ -1880,6 +1894,8 @@ async fn verify_frame<S: AsyncStorage>(
                     && selected_settings(&before.root) == selected_settings(&after.root)
                     && before.root.folders == after.root.folders
                     && before.root.selected_folders == after.root.selected_folders
+                    && before.state.folders == after.state.folders
+                    && before.state.tombstones == after.state.tombstones
                     && same_index(&before.root.saved, &after.root.saved)
                     && same_index(&before.root.author, &after.root.author)
                     && same_index(&before.root.images, &after.root.images)
@@ -1900,6 +1916,7 @@ async fn verify_frame<S: AsyncStorage>(
                     "Settings exact no-op source",
                 )?;
                 charge_settings_candidate(&before.root.catalog, b)?;
+                crate::history::reference_folders::reserve_state(&before.state, 1, b)?;
                 let change = crate::settings::settings_change(
                     &before.state,
                     settings,
@@ -2116,6 +2133,8 @@ async fn verify_frame<S: AsyncStorage>(
                         && selected_settings(&before.root) == selected_settings(&after.root)
                         && before.root.folders == after.root.folders
                         && before.root.selected_folders == after.root.selected_folders
+                        && before.state.folders == after.state.folders
+                        && before.state.tombstones == after.state.tombstones
                         && same_index(&before.root.author, &after.root.author)
                         && same_index(&before.root.saved, &after.root.saved)
                         && same_index(&before.root.images, &after.root.images),
@@ -2157,8 +2176,10 @@ async fn verify_frame<S: AsyncStorage>(
                 "non-Settings ordinary WAL cannot change project metadata",
             )?;
             require(
-                before.root.folders == after.root.folders,
-                "non-Folders ordinary WAL changed author directories",
+                before.root.folders == after.root.folders
+                    && before.state.folders == after.state.folders
+                    && before.state.tombstones == after.state.tombstones,
+                "non-Folders ordinary WAL changed author active/trash directories",
             )?;
             if let Effect::SavedSelection {
                 owners: selected,
@@ -2739,13 +2760,13 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     .await?;
     let mut physical = ProjectResourceState {
         catalog: physical_catalog,
-        folders: physical_folders,
-        tombstones: Vec::new(),
+        folders: physical_folders.folders,
+        tombstones: physical_folders.tombstones,
         entrypoints: physical_entrypoints,
         working_copies: BTreeMap::new(),
     };
     physical.validate().map_err(io)?;
-    crate::history::reference_folders::reserve_state_folder_copy(&physical.folders, 1, &mut b)?;
+    crate::history::reference_folders::reserve_state(&physical, 1, &mut b)?;
     let image_catalog = physical.clone();
     let mut images = Images {
         storage,

@@ -95,6 +95,30 @@ ledger、D声明、CAS及读回验证
 有限代价与后续优化边界见[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
 GUI/属性/渲染和Preview仍不在本片；目录Delete/Restore、含资产子树后续收口。
 
+## R4B3：纯目录删除记录与原路径恢复
+
+现有Role::Folders将活动paths与可选trash作为同一快照；空trash省略保旧规范字节。
+每条记录为原root和完整folders，内部排序/唯一/root闭包严格验证，跨记录及活动集合
+允许路径复用。权威仍在ProjectResourceState，三来源的source token覆盖完整bundle；
+正式查询增加deleted_subtrees，不能作为资产墓碑或完整Saved Explorer。
+
+Delete/Restore复用共同纯候选与原Folder effect、Single cause、CID/Entry及正反Diff，
+仅无资产Folder子树。13个标准逻辑目录继续seed-only普通策略，显式快照不重生旧路径。
+Restore不覆盖占用、不补缺父，先删子后删父的记录按父先子恢复；旧trash不随活动祖先
+rename/move重写，同root记录未恢复前不能重复删除。Host独立Restore路由及当前授权
+与Core一致，prepare/cancel保持原权威和历史。
+
+所有clone/encode/read/replay/Save检查均包含trash。总2048按活动加每条记录的路径
+出现次数计，原root重复元数据计入1MiB，单path1024/深度512与8MiB编码上限保持。
+Folders lexical depth5/items24602/string6144；serde前按实际词法项数乘64预留typed
+开销，checked算术和原三轴预算不变，不为小对象固定收最大profile费用。
+
+SaveAll、Checkpoint/Preserve、N/tailM与UndoSave保整个bundle；即使活动集合已相同，
+trash不同仍dirty。部分scope不选目录；冷恢复hydrate完整活动集合与记录，不能用
+Catalog或缓存补全。保B1有界future与B2 fresh History metadata/final D carry，原闭包
+与字节校验不放宽。合同见[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)，
+动态结果、证据继承和本轮未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
 ## 接受与预留
 
 R1a仍在接受前编码必要小对象，保即时Entry/Terminal/StateRoot/WalFrame坐标及现wire。

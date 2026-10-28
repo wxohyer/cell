@@ -415,6 +415,7 @@ fn supported_operation(operation: &str) -> bool {
             | "command.prepare.create"
             | "command.prepare.rename"
             | "command.prepare.delete"
+            | "command.prepare.restore"
             | "command.prepare.move"
             | "command.prepare.duplicate"
             | "command.prepare.set_entrypoint"

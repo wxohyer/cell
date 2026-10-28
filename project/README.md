@@ -24,7 +24,9 @@ R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已
 代表普通目录/资产/三域全部可用。R4B1目录三层根与正式CreateFolder的CLI/无界面核心门已通过，
 边界见[ADR-0040](../docs/adr/0040-reference-project-folders-and-creation.md)，
 分层测试、实际运行与source继承见阶段记录；R4B2纯空子树改名/移动与seed-only默认策略的核心门已通过，见
-[ADR-0041](../docs/adr/0041-empty-folder-subtree-rename-and-move.md)；删除/恢复仍后续推进。以下旧片段保留其当时
+[ADR-0041](../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。R4B3接入纯空子树删除/恢复与
+目录bundle删除记录，CLI/无界面核心门已通过，合同见[ADR-0042](../docs/adr/0042-folder-trash-bundle-and-restore.md)，
+分层验收状态以阶段记录为准。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

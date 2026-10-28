@@ -1852,6 +1852,7 @@ impl Automation {
                 | "command.prepare.create"
                 | "command.prepare.rename"
                 | "command.prepare.delete"
+                | "command.prepare.restore"
                 | "command.prepare.move"
                 | "command.prepare.duplicate"
                 | "command.prepare.set_entrypoint"
@@ -2687,6 +2688,7 @@ fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
         CreateFolder { .. } | CreateAsset { .. } => "command.prepare.create",
         RenameEntry { .. } => "command.prepare.rename",
         DeleteEntries { .. } => "command.prepare.delete",
+        RestoreEntries { .. } => "command.prepare.restore",
         MoveEntries { .. } => "command.prepare.move",
         DuplicateAssets { .. } => "command.prepare.duplicate",
         CommitWorkingCopy { .. } => "document.save",
@@ -2757,6 +2759,7 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
         | CreateAsset { .. }
         | RenameEntry { .. }
         | DeleteEntries { .. }
+        | RestoreEntries { .. }
         | MoveEntries { .. }
         | DuplicateAssets { .. }
         | CommitWorkingCopy { .. }

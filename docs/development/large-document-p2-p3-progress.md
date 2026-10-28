@@ -8,6 +8,56 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R4B3 纯空目录删除与恢复（CLI/无界面核心验收通过，2026-10-28）
+
+从R4B2提交`ef86d776`接续，按[ADR-0042](../adr/0042-folder-trash-bundle-and-restore.md)
+接原DeleteEntries/RestoreEntries与独立Restore Host路由，仅支持无资产Folder子树。
+活动paths与完整原路径trash复用一个Folders快照，三来源、Save/UndoSave、N/tailM、
+Checkpoint/Preserve和cold按整个bundle处理；正式查询增加deleted_subtrees。
+标准目录继续seed-only普通策略，Restore遇占用或缺父明确拒绝；历史记录不随活动
+祖先改名/移动。路径复用保留，总2048/1MiB同时计活动和所有记录，不单独扩大trash容量。
+
+本轮raw统一位于`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4b3-folder-delete-restore/`。
+本片核心测试与实际运行门已通过，以下按实际证据分层；最终静态门与独立提交分别
+记录收据，不把源码完成视为整个R4/P3完成。
+
+| 验证轴 | 实际结果与边界 |
+| --- | --- |
+| Core新增3 | N/tailM的Checkpoint/Preserve、当前delete/restore权限与prepare纯度、实际bundle及正反Diff缺坏/还原通过，`tests/core-r1/` |
+| Native真实文件3 | 正式Provider的Delete/Restore完整Diff/UndoRedo、原fact及详情退休、Save/三来源/cold、默认目录/路径复用/嵌套恢复/冲突与部分保存隔离通过，`tests/native-public-r1/` |
+| 真实Chrome IDB3 | 同3公共逻辑经真实Web Provider/IndexedDB通过，`tests/chrome-r1/`；不是GUI验收 |
+| 受影响旧门5 | R4A设置N/tailM、B1有界cold future两case、Folders解析预算与合法转义1、B2子树改名移动保存冷开1通过，`tests/affected-core-r1/`与`tests/old-public-r1/` |
+| Host与构建 | LFS环境门通过；新增Restore授权/opaque plan/cancel与旧schema2共3项通过`tests/host-r3/`；最终debug CLI构建与App wasm check通过`cli-final-r2/`，无Rust漂移 |
+| 实际CLI | 正式创建一次、Delete默认UI及嵌套子树、保trash的Create/Rename/Move、保存/正常关闭/新PID正式查询trash、Restore prepare/cancel/UndoRedo、占用冲突及移走后恢复、三来源/LocalSaved/最终Save与cold通过；`cli-actual-r1/`及明确续行`cli-continuation-r1/` |
+| 静态与格式 | 当前format检查、完整selftest及portable31已通过，`tests/format-r2/`与`tests/format-r3/`；checker仅Folders声明和三个bound names数据变更，原10方法guard/registry不变，实际仍137families/119headers。最终fmt/deps/docs/diff与精确37文件集合核对单列于`tests/static-final-r1/`，实际退出码及源继承以`final-gates.json`为准 |
+
+实际CLI首次运行已保存并正常关闭一次，新PID冷开正式查询发现完整trash。
+随后占用原路径Restore prepare返回确定failed/external_conflict/exit4；原session port
+将Core PathConflict映射为ExternalConflict，recipe错误预期path_conflict导致断言首红，
+不是观察到恢复成功或未知写。原FAILED与owned Host保留，不重Create或重发原writer。
+原失败前的三来源/context已落盘，disk/history前态只在局部变量中，没有持久化收据，
+不能事后补拍冒充。同现场全before落盘、fresh-context及独立label/operation的prepare
+冲突负例已通过，完整bundle/history/磁盘字节前后相同；见`cli-continuation-r1/verification.json`
+及before/after收据。该结果不反向补算原246全纯度通过，随后仅续未执行尾段，续行
+driver exit0，最终保存、新PID冷开、原fact与17个唯一History IDs/creator CID顺序通过。
+原三个Host PID6255/6387/7239均由各自父进程实际wait exit0；第二个Host的关闭收据
+交叉引用原supervisor的`initial-supervised-host-exit.json`，原失败recipe最终exit1单独
+保留，不把PID消失当正常退出，不抹掉首红。
+
+全流程98个已完成纯read在完整原raw保留后显式GET/ACK/GET，全部在ACK前仍有完整
+正文，ACK后为精确bare summary、retry_safe=false；writer/prepare/failed ACK均为0，
+小事实及128/4096额度不变。最终CLI二进制SHA为
+`08d425a5cac4bd0a66347d4830a8ed3413f93fab810fa2400d16c9d9aa550e77`。
+原配方SHA、单独审过的续行SHA及每次进程/命令raw均保留在本轮生成物，不改写原配方
+或补写失败项目。这里的CLI验收是Native无窗口；真实Chrome IDB来自上表独立公共门。
+
+旧R4B2的1000引用History metadata门不涉及本片Folders decode，其wire与预算未改，
+按路径复用，不重跑1000业务或完整故障矩阵；R3故障与结果生命周期未改部分保原收据。
+trash越root、内部缺父与重复乱序有严格源码校验，本片没有另列typed材料负例，不将
+缺坏字节测试扩称这些逐分支动态门。
+GUI、属性面板和渲染验收后置，Preview不动。含资产子树和R4C–F继续后续阶段，
+normal_project_ready保持false，整体R4/P3尚未完成。
+
 ## P3-R4B2 纯空目录子树改名与移动（CLI/无界面核心验收通过，2026-10-28）
 
 从R4B1提交`ae294299`接续，按[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)

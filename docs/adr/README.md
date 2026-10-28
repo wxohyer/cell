@@ -28,6 +28,8 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 当前决策
 
+- [ADR-0042：纯目录删除记录与原路径恢复](0042-folder-trash-bundle-and-restore.md)
+
 - [ADR-0041：纯空目录子树改名、移动与默认目录策略](0041-empty-folder-subtree-rename-and-move.md)
 
 - [ADR-0040：目录三层持久根与正式创建命令](0040-reference-project-folders-and-creation.md)

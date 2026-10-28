@@ -233,7 +233,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         ) = match &command.command {
             ProjectCommand::CreateFolder { .. }
             | ProjectCommand::RenameEntry { .. }
-            | ProjectCommand::MoveEntries { .. } => {
+            | ProjectCommand::MoveEntries { .. }
+            | ProjectCommand::DeleteEntries { .. }
+            | ProjectCommand::RestoreEntries { .. } => {
                 let stage = self.stage_reference_folders(request, &mut b)?;
                 if stage.noop {
                     (
@@ -256,11 +258,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     selected_folders = Some(selected_folders_ref.clone());
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
-                    super::reference_folders::reserve_state_folder_copy(
-                        &self.state.folders,
-                        1,
-                        &mut b,
-                    )?;
+                    super::reference_folders::reserve_state(&self.state, 1, &mut b)?;
                     let mut candidate = self.state.clone();
                     let plan = self
                         .history
@@ -480,11 +478,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     )?;
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
-                    super::reference_folders::reserve_state_folder_copy(
-                        &self.state.folders,
-                        1,
-                        &mut b,
-                    )?;
+                    super::reference_folders::reserve_state(&self.state, 1, &mut b)?;
                     let mut candidate = self.state.clone();
                     // The real operation invokes transition exactly once. Apply
                     // consumes this candidate and never reruns the reducer.
@@ -519,11 +513,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let stored = step
                     .reference_entry()
                     .ok_or_else(|| refs::invalid("mixed/unproven history entry"))?;
-                super::reference_folders::reserve_state_folder_copy(
-                    &self.state.folders,
-                    2,
-                    &mut b,
-                )?;
+                super::reference_folders::reserve_state(&self.state, 2, &mut b)?;
                 let mut candidate = self.state.clone();
                 let mut owners = reference.owners.clone();
                 let mut author = reference.author.clone();
@@ -549,10 +539,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         } else {
                             replay.apply(&mut candidate).map_err(operation_error)?;
                         }
-                        let value = super::reference_folders::from_state_folders(
-                            &candidate.folders,
-                            &mut b,
-                        )?;
+                        let value = super::reference_folders::from_state(&candidate, &mut b)?;
                         let actual =
                             objects.put(reference.project, refs::Role::Folders, &value, &mut b)?;
                         refs::require(actual == *target, "folder replay full endpoint")?;

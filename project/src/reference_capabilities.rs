@@ -154,6 +154,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         for (tag, capability) in [
             ("rename_entry", "project.resource.rename"),
             ("move_entries", "project.resource.move"),
+            ("delete_entries", "project.resource.delete"),
+            ("restore_entries", "project.resource.restore"),
         ] {
             push(
                 &mut commands,
@@ -280,8 +282,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             "refresh_project_settings",
             "create_asset",
             "duplicate_assets",
-            "delete_entries",
-            "restore_entries",
             "import_resource_graph",
             "import_files",
             "replace_asset_content",
@@ -324,7 +324,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             limitations: vec![
                 "two_owner_no_dependencies".into(),
                 "request_admission_required".into(),
-                "folders_empty_subtree_rename_move".into(),
+                "folders_empty_subtree_lifecycle".into(),
                 "folder_identity_is_path".into(),
                 "standard_folders_seed_only".into(),
             ],

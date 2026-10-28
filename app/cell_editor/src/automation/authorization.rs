@@ -112,6 +112,7 @@ pub(crate) fn authorize_delegation(
                 | "command.prepare.create"
                 | "command.prepare.rename"
                 | "command.prepare.delete"
+                | "command.prepare.restore"
                 | "command.prepare.move"
                 | "command.prepare.duplicate"
                 | "command.prepare.set_entrypoint"

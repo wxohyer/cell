@@ -35,6 +35,9 @@ use read_tasks::ReadTaskControl;
 mod author_graph;
 mod behavior_author;
 mod blueprint_author;
+mod blueprint_capabilities;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod blueprint_ui_capability_tests;
 mod debug_breakpoints;
 mod declarations;
 pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
@@ -196,6 +199,7 @@ pub struct ProjectController {
     scene_import_cancel: Option<cell_storage::CancellationToken>,
     ui_author: UiControllerState,
     blueprint_author: BlueprintControllerState,
+    blueprint_capabilities: blueprint_capabilities::BlueprintCapabilityState,
 }
 
 /// Transient editor selection and immutable display input. The project port owns all author data.
@@ -324,6 +328,10 @@ pub struct ProjectControllerOutcome {
     pub status: String,
     /// Resource-only progress does not invalidate the editor input or toolbar.
     pub scene_residency_only: bool,
+    /// 只读能力缓存刷新，不覆盖操作结果文案或触发作者文档重读。
+    pub blueprint_capabilities_changed: bool,
+    /// 仅真实蓝图编辑拒绝的原始展示来源；不参与授权或作者状态。
+    pub blueprint_failure: Option<BlueprintFailurePresentation>,
     pub preview_pixels: Option<PreviewPixelsChange>,
     /// The asynchronous 3D import reached a terminal ProjectSession result.
     pub scene_import_completed: bool,
@@ -336,6 +344,12 @@ pub struct ProjectControllerOutcome {
     pub discard_submitted_edit: bool,
     /// Command acknowledgement, independent of presentation/read success.
     pub blueprint_submission: Option<Box<BlueprintSubmissionReceipt>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlueprintFailurePresentation {
+    pub context: crate::blueprint_actions::BlueprintEditContext,
+    pub binding_generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -722,6 +736,7 @@ impl ProjectController {
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
+                blueprint_capabilities: Default::default(),
             };
             controller.refresh_recent_projects(None);
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
@@ -795,6 +810,7 @@ impl ProjectController {
                 scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
+                blueprint_capabilities: Default::default(),
             };
             controller.start_web_registry();
             controller
@@ -1177,6 +1193,7 @@ impl ProjectController {
             || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
             || self.breakpoint_background_pending()
+            || self.blueprint_capabilities.needs_poll()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
     }
@@ -2288,6 +2305,7 @@ impl ProjectController {
             let _ = session;
         }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
+        self.blueprint_capabilities.retire();
         self.bind_breakpoint_session();
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
@@ -4388,6 +4406,7 @@ impl ProjectController {
                 self.session_recovery
                     .activate(self.session.as_ref().expect("installed session"));
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
+                self.blueprint_capabilities.retire();
                 self.bind_breakpoint_session();
                 #[cfg(feature = "memory-authoring-test")]
                 if let Err(error) = self.activate_production_authoring() {
@@ -5019,6 +5038,9 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        if let Some(outcome) = self.poll_blueprint_operation_capabilities() {
+            return Some(outcome);
+        }
         if let Some(outcome) = self.service_package_import_cleanup() {
             return Some(outcome);
         }

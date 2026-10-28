@@ -117,8 +117,21 @@ impl CellEditor {
     }
 
     fn sync_blueprint_variables(&mut self) {
+        let availability = self.project_controller.blueprint_operation_availability();
+        let context = self.project_controller.blueprint_edit_context();
+        let unavailable = [
+            "behavior.variable_create",
+            "behavior.variable_set",
+            "behavior.variable_delete",
+            "behavior.type_create",
+            "behavior.type_set",
+            "behavior.type_delete",
+        ]
+        .into_iter()
+        .find_map(|op| availability.reason(context, op));
         if let Some(form) = &self.blueprint_variables {
-            let enabled = self.project_controller.can_modify_project()
+            let enabled = unavailable.is_none()
+                && self.project_controller.can_modify_project()
                 && self.blueprint_member_submission.is_none()
                 && !self.project_controller.has_pending_operation()
                 && self.project_controller.blueprint_edit_context()
@@ -131,7 +144,9 @@ impl CellEditor {
             form.sync(
                 &mut self.declarative,
                 enabled,
-                "修改只保存在当前表单；确认后提交一次作品事务。",
+                unavailable
+                    .as_deref()
+                    .unwrap_or("修改只保存在当前表单；确认后提交一次作品事务。"),
             );
         }
     }

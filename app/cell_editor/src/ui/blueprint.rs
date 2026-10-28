@@ -1,6 +1,7 @@
 //! Unified Blueprint editing and execution routing. All author writes use ProjectSession.
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+use cell_project::ProjectSessionErrorCode;
 
 impl CellEditor {
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
@@ -75,6 +76,8 @@ impl CellEditor {
     }
 
     pub(super) fn apply_blueprint_action(&mut self, action: BlueprintEditAction) {
+        self.blueprint_views
+            .set_operation_feedback(Some(action.context), None);
         let outcome = self.project_controller.apply_blueprint_edit(action.clone());
         self.blueprint_views.move_submission_result(
             &action,
@@ -85,6 +88,14 @@ impl CellEditor {
 
     pub(super) fn sync_blueprint_palette(&mut self) {
         let context = self.project_controller.blueprint_edit_context();
+        let mut availability = self.project_controller.blueprint_operation_availability();
+        if !self.editor_area_visible() {
+            availability.blocked_reason = Some("请先显示蓝图编辑区".into());
+        }
+        self.blueprint_views
+            .set_operation_availability(availability.clone());
+        self.blueprint_palette
+            .set_operation_availability(availability);
         let geometry = self
             .blueprint_views
             .canvas_geometry()
@@ -200,6 +211,40 @@ impl CellEditor {
         }
         self.sync_application_output();
     }
+}
+
+/// 对用户展示稳定中文含义，不把 provider、权限协议或版本编号作为产品文案。
+pub(super) fn blueprint_operation_failure_message(outcome: &ProjectControllerOutcome) -> String {
+    let reason = match outcome.error_code {
+        Some(
+            crate::project_controller::ProjectControllerErrorCode::StaleSource
+            | crate::project_controller::ProjectControllerErrorCode::StaleEntry
+            | crate::project_controller::ProjectControllerErrorCode::StaleDestination,
+        ) => "目标已更新，请重新选择后操作",
+        Some(crate::project_controller::ProjectControllerErrorCode::Session(code)) => match code {
+            ProjectSessionErrorCode::Unsupported => "当前项目暂不支持此操作",
+            ProjectSessionErrorCode::ReadOnly => "当前项目只读，无法修改蓝图",
+            ProjectSessionErrorCode::PermissionDenied
+            | ProjectSessionErrorCode::AuthenticationRequired => "没有修改此蓝图的权限",
+            ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::LeaseBusy => {
+                "项目正在处理其他操作，请稍后再操作"
+            }
+            ProjectSessionErrorCode::RevisionConflict
+            | ProjectSessionErrorCode::ExternalConflict => "蓝图已更新，请重新选择目标后操作",
+            ProjectSessionErrorCode::InvalidTarget | ProjectSessionErrorCode::NotFound => {
+                "目标节点或引脚已变化，请重新选择"
+            }
+            ProjectSessionErrorCode::InvalidRequest => "此操作的目标或参数不可用，请检查节点与引脚",
+            ProjectSessionErrorCode::BudgetExceeded => "本次修改超出处理上限，请减少操作范围",
+            ProjectSessionErrorCode::Cancelled => "操作已取消，未确认的编辑已停止",
+            ProjectSessionErrorCode::RecoveryRequired | ProjectSessionErrorCode::FaultedSession => {
+                "项目需要先完成状态恢复，请勿重复提交此操作"
+            }
+            _ => "暂时无法确认操作结果，请等待项目状态更新",
+        },
+        _ => "操作未能完成，请检查项目状态后再操作",
+    };
+    format!("蓝图操作未完成：{reason}。")
 }
 
 impl CellEditor {

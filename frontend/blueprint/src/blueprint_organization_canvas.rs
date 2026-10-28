@@ -141,8 +141,23 @@ impl OrganizationControls {
                         }
                         _ => false,
                     };
-                button.set_enabled(enabled);
+                let navigation = Some(id) == template.id("org-back")
+                    || Some(id) == template.id("org-layout-cancel");
+                let supported = navigation
+                    || state
+                        .operation_reason(if Some(id) == template.id("org-extract") {
+                            "behavior.function_extract"
+                        } else {
+                            "blueprint.organize"
+                        })
+                        .is_none();
+                button.set_enabled(enabled && supported);
                 button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+            }
+            if Some(id) == template.id("org-title") {
+                if let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() {
+                    input.set_read_only(state.operation_reason("blueprint.organize").is_some());
+                }
             }
             widget.visit_children_mut(&mut |child| update(child, state, template));
         }
@@ -871,6 +886,9 @@ impl View {
                     })
                     .map(|c| c.id)
             });
+        if target.is_none() && self.blank_canvas_point(document, start) {
+            return self.open_node_search(start, ctx);
+        }
         if let Some(id) = target {
             self.state.borrow_mut().selected_presentation = Some(id);
         }
@@ -1032,8 +1050,20 @@ impl View {
                 "恢复普通连线" => icons::REROUTE,
                 _ => icons::FUNCTION,
             };
-            let mut item = eui::MenuItem::new(label).with_icon_ref(icon);
-            item.enabled = enabled;
+            let reason = match &intent {
+                OrganizationIntent::Enter(_) | OrganizationIntent::Leave => None,
+                OrganizationIntent::Extract { .. } => {
+                    state.operation_reason("behavior.function_extract")
+                }
+                _ => state.operation_reason("blueprint.organize"),
+            };
+            let mut item = eui::MenuItem::new(if reason.is_some() {
+                format!("{label}（暂不可用）")
+            } else {
+                label.to_string()
+            })
+            .with_icon_ref(icon);
+            item.enabled = enabled && reason.is_none();
             let id = self.organization_menu.add_item(item);
             items.push((id, intent));
         };

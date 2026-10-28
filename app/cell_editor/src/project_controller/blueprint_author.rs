@@ -121,6 +121,13 @@ pub(super) struct BlueprintControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pending_edit: bool,
+    // 一个作者槽位的展示租约；迟到错误不得借当前图重建来源。
+    feedback_submission: Option<(
+        cell_semantics::SemanticRequestId,
+        BlueprintEditContext,
+        u64,
+        u64,
+    )>,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     #[cfg(feature = "memory-authoring-test")]
     root_lease: Option<cell_project::ProjectAuthorRootLease>,
@@ -2400,6 +2407,77 @@ impl ProjectController {
         &mut self,
         mut event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
+        // 在自身失败处理清理 generation/投影前冻结原展示来源；成功写入后的读取失败不是写入拒绝。
+        let failure_origin = self.blueprint_author.feedback_submission.and_then(
+            |(request, context, view, binding)| {
+                if binding != self.session_binding_generation
+                    || view != self.blueprint_author.generation.load(Ordering::Acquire)
+                {
+                    return None;
+                }
+                let matches =
+                    |key: &(ProjectId, AssetId, u64, Option<GraphTarget>),
+                     generation: u64,
+                     submission: &Option<BlueprintSubmissionReceipt>| {
+                        *key == (
+                            context.project,
+                            context.asset,
+                            context.project_revision.value(),
+                            Some(context.graph),
+                        ) && generation == view
+                            && submission
+                                .as_ref()
+                                .is_none_or(|receipt| receipt.request == request)
+                    };
+                let rejected = match &event {
+                    BlueprintTaskEvent::Edited {
+                        key,
+                        generation,
+                        submission,
+                        result,
+                        ..
+                    } => {
+                        matches(key, *generation, submission)
+                            && result.as_ref().map_or(true, |value| {
+                                value.status != cell_project::ProjectCommandStatus::Applied
+                            })
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    BlueprintTaskEvent::SessionReceipt {
+                        key,
+                        generation,
+                        submission,
+                        result,
+                        ..
+                    } => {
+                        matches(key, *generation, submission)
+                            && result.as_ref().map_or(true, |value| {
+                                value.status
+                                    != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                            })
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    BlueprintTaskEvent::SessionEdited {
+                        key,
+                        generation,
+                        submission,
+                        result,
+                        ..
+                    } => {
+                        matches(key, *generation, submission)
+                            && result.as_ref().map_or(true, |value| {
+                                value.status
+                                    != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                            })
+                    }
+                    _ => false,
+                };
+                rejected.then_some(super::BlueprintFailurePresentation {
+                    context,
+                    binding_generation: binding,
+                })
+            },
+        );
         #[cfg(all(test, feature = "memory-authoring-test"))]
         if self.blueprint_author.fail_next_submission_delivery
             && let BlueprintTaskEvent::SessionEdited {
@@ -2423,6 +2501,9 @@ impl ProjectController {
             _ => None,
         };
         let mut outcome = self.apply_blueprint_event_inner(event);
+        if outcome.error_code.is_some() {
+            outcome.blueprint_failure = failure_origin;
+        }
         if let Some(receipt) = submission {
             outcome.discard_submitted_edit |= receipt.result == BlueprintSubmissionResult::Rejected;
             outcome.blueprint_submission = Some(Box::new(receipt));
@@ -5617,6 +5698,21 @@ impl ProjectController {
         &mut self,
         action: BlueprintEditAction,
     ) -> ProjectControllerOutcome {
+        let context = action.context;
+        let binding_generation = self.session_binding_generation;
+        let mut result = self.apply_blueprint_edit_inner(action);
+        if result.error_code.is_some() {
+            result.blueprint_failure = Some(super::BlueprintFailurePresentation {
+                context,
+                binding_generation,
+            });
+        }
+        result
+    }
+    fn apply_blueprint_edit_inner(
+        &mut self,
+        action: BlueprintEditAction,
+    ) -> ProjectControllerOutcome {
         let snapshot = match self.current_blueprint_author() {
             Ok(s) => s,
             Err(e) => return e,
@@ -5626,6 +5722,10 @@ impl ProjectController {
                 ProjectSessionErrorCode::RevisionConflict,
                 "蓝图编辑上下文已改变，忽略旧操作",
             );
+        }
+        // 先核对原图租约，再进入统一 SaveAll，首次保存新 owner 不走文档局部发布。
+        if matches!(action.kind, BlueprintEditKind::Save) {
+            return self.save_project();
         }
         let asset = snapshot.asset;
         let created_selection = matches!(
@@ -5686,6 +5786,8 @@ impl ProjectController {
         result
     }
     pub(super) fn invalidate_blueprint_work(&mut self) {
+        self.invalidate_blueprint_operation_availability();
+        self.blueprint_author.feedback_submission = None;
         self.clear_blueprint_snapshot_qualification();
         self.blueprint_author.applied_receipt = None;
         self.blueprint_author
@@ -5781,6 +5883,14 @@ impl ProjectController {
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
+        self.blueprint_author.feedback_submission = submission_request.map(|request| {
+            (
+                request,
+                submission_before,
+                generation,
+                self.session_binding_generation,
+            )
+        });
         let property_request = match &command {
             ProjectCommand::ApplySemanticAction { request, .. }
                 if request.operation.as_str() == "blueprint.property_set" =>
@@ -5977,6 +6087,14 @@ impl ProjectController {
         };
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
+        self.blueprint_author.feedback_submission = submission_request.map(|request| {
+            (
+                request,
+                submission_before,
+                generation,
+                self.session_binding_generation,
+            )
+        });
         let label = label.to_owned();
         self.blueprint_author.pending_edit = true;
         let mut trace = crate::authoring_diagnostics::Trace::new(

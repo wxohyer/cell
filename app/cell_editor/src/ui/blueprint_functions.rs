@@ -454,8 +454,19 @@ impl CellEditor {
     }
 
     fn sync_blueprint_functions(&mut self) {
+        let availability = self.project_controller.blueprint_operation_availability();
+        let context = self.project_controller.blueprint_edit_context();
+        let unavailable = [
+            "behavior.function_create",
+            "behavior.task_create",
+            "behavior.interface_set",
+            "behavior.interface_delete",
+        ]
+        .into_iter()
+        .find_map(|op| availability.reason(context, op));
         if let Some(form) = &self.blueprint_functions {
-            let enabled = self.project_controller.can_modify_project()
+            let enabled = unavailable.is_none()
+                && self.project_controller.can_modify_project()
                 && self
                     .project_controller
                     .blueprint_declaration_semantics_current()
@@ -471,7 +482,9 @@ impl CellEditor {
             form.sync(
                 &mut self.declarative,
                 enabled,
-                if self
+                if let Some(reason) = unavailable.as_deref() {
+                    reason
+                } else if self
                     .project_controller
                     .blueprint_declaration_semantics_current()
                 {

@@ -262,6 +262,11 @@ impl CellEditor {
             .collect()
     }
 
+    pub(super) fn blueprint_basic_target_active(&self) -> bool {
+        self.current_or_offered_author_target()
+            .is_some_and(|target| target.kind == HierarchyKind::Blueprint)
+    }
+
     pub(super) fn basic_command_disabled_reason(
         &self,
         command: CellEditorCommand,
@@ -271,6 +276,25 @@ impl CellEditor {
         };
         if self.author_interaction_active(target.kind) {
             return Some("请先结束或取消当前交互".into());
+        }
+        if target.kind == HierarchyKind::Blueprint {
+            let operation = match command {
+                CellEditorCommand::Copy | CellEditorCommand::SelectAll => None,
+                CellEditorCommand::Paste => Some("blueprint.fragment_paste"),
+                CellEditorCommand::Duplicate => Some("blueprint.nodes_duplicate"),
+                CellEditorCommand::Rename => Some("blueprint.property_set"),
+                CellEditorCommand::Delete if self.blueprint_views.has_selected_wire() => {
+                    Some("blueprint.pin_disconnect")
+                }
+                CellEditorCommand::Delete | CellEditorCommand::Cut => {
+                    Some("blueprint.nodes_delete")
+                }
+                _ => None,
+            };
+            if let Some(reason) = operation.and_then(|op| self.blueprint_views.operation_reason(op))
+            {
+                return Some(reason);
+            }
         }
         if !matches!(
             command,
@@ -327,6 +351,9 @@ impl CellEditor {
     }
 
     pub(super) fn queue_basic_input(&mut self, input: &InputFrame) {
+        if self.blueprint_views.node_search_open() {
+            return;
+        }
         let Some(target) = self.author_target() else {
             return;
         };

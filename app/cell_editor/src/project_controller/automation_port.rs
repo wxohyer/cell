@@ -4,6 +4,7 @@ use super::*;
 impl ProjectController {
     pub(crate) fn set_host_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake.clone()));
+        self.blueprint_capabilities.set_host_waker(wake.clone());
         self.recent_projects
             .tasks
             .set_completion_waker(Some(wake.clone()));

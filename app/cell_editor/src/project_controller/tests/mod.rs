@@ -681,6 +681,7 @@ fn browser_state_controller(
         scene_import_cancel: None,
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
+        blueprint_capabilities: Default::default(),
     };
     controller.bind_breakpoint_session();
     (temporary, project, provider, controller)
@@ -1298,6 +1299,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         scene_import_cancel: None,
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
+        blueprint_capabilities: Default::default(),
     };
     controller.bind_breakpoint_session();
     controller.activate_editor("editor-blueprint");

@@ -270,7 +270,13 @@ impl BlueprintInspectorRows {
                             .as_any_mut()
                             .downcast_mut::<eui::Label>()
                             .unwrap()
-                            .set_text(spec.label.to_string());
+                            .set_text(
+                                if views.operation_reason("blueprint.property_set").is_some() {
+                                    format!("{} · 只读", spec.label)
+                                } else {
+                                    spec.label.to_string()
+                                },
+                            );
                     });
                 let pending = snapshot
                     .pending

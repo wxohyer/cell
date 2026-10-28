@@ -199,3 +199,13 @@ Library/Shared及真实跨资产依赖继续由R4D/E提供，不通过删除引�
 [第二版记录](blueprint-wire-editing-v2.md)
 与 [ADR-0046](../adr/0046-blueprint-wire-topology-edits.md)。本版不扩大 owner、预算、
 Library/Shared 或内嵌作者能力，也不将正常项目全部能力标为已完成。
+
+## 12. R4D 第三版：基础蓝图界面闭环
+
+2026-10-29 完成普通独立蓝图空白右键搜索、按源绑定的真实能力状态和中文失败提示。
+正式生产 UI 自动化已覆盖创建、连线、历史、保存双冷开，Native 已完成搜索、粘贴
+即筛选、编辑、保存冷开/继续写、只读与未支持原因可见性；具体候选、排除项和未验
+门见[第三版记录](blueprint-ui-workflow-v3.md)，设计边界见
+[ADR-0047](../adr/0047-blueprint-ui-availability-and-search.md)。
+这只闭合已支持的基础节点/连线 GUI，不开放属性、图组织等缺 producer 的写入，
+不将其它领域、Web 浏览器或完整正常项目能力计为完成，`normal_project_ready` 仍为 false。

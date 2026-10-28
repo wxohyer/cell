@@ -34,6 +34,8 @@ struct State {
     context: Option<BlueprintEditContext>,
     geometry: Option<CanvasGeometry>,
     writable: bool,
+    availability: Option<crate::blueprint_availability::BlueprintAvailability>,
+    availability_epoch: u64,
     generation: u64,
     preview: Option<(WidgetId, NodeTemplate, Vec2)>,
     preview_label: Option<String>,
@@ -50,6 +52,21 @@ pub struct BlueprintPalette {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintPalette {
+    pub fn set_operation_availability(
+        &self,
+        value: crate::blueprint_availability::BlueprintAvailability,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.availability.as_ref() != Some(&value) {
+            state.availability = Some(value);
+            state.availability_epoch = state.availability_epoch.wrapping_add(1);
+            state.generation = state.generation.wrapping_add(1);
+            state.paint_epoch = state.paint_epoch.wrapping_add(1);
+            state.drops.clear();
+            state.preview = None;
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -227,7 +244,7 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     }
     groups
 }
-fn matches(template: NodeTemplate, query: &str) -> bool {
+pub(crate) fn matches(template: NodeTemplate, query: &str) -> bool {
     let registry = BlueprintNodeRegistry::new();
     let d = registry.definition(template);
     let text = format!(
@@ -343,6 +360,7 @@ struct Palette {
     dirty: bool,
     painted: u64,
     catalog_revision: u64,
+    availability_epoch: u64,
 }
 impl Palette {
     fn new(state: Rc<RefCell<State>>) -> Self {
@@ -371,9 +389,16 @@ impl Palette {
             dirty: true,
             painted: 0,
             catalog_revision: 0,
+            availability_epoch: 0,
         };
         p.rebuild();
         p
+    }
+    fn blocked_reason(&self) -> Option<String> {
+        let s = self.state.borrow();
+        s.availability
+            .as_ref()
+            .and_then(|a| a.reason(s.context, "blueprint.node_create"))
     }
     fn collapse(&self) -> &Collapse {
         self.scroll
@@ -549,9 +574,14 @@ impl Widget for Palette {
         {
             collapse.style_mut().min_width = r.width().max(0.);
         }
+        let top = if self.blocked_reason().is_some() {
+            68.
+        } else {
+            44.
+        };
         self.scroll.layout(
-            r.min + Vec2::new(0., 44.),
-            Vec2::new(r.width(), (r.height() - 44.).max(0.)),
+            r.min + Vec2::new(0., top),
+            Vec2::new(r.width(), (r.height() - top).max(0.)),
         );
         self.dirty = true;
     }
@@ -572,10 +602,14 @@ impl Widget for Palette {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.painted = self.state.borrow().paint_epoch;
+        self.availability_epoch = self.state.borrow().availability_epoch;
         self.visit_children_mut(&mut |child| child.mark_clean());
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.dirty || self.catalog_changed() {
+        if self.dirty
+            || self.catalog_changed()
+            || self.availability_epoch != self.state.borrow().availability_epoch
+        {
             eui::WidgetInvalidation::Layout
         } else if self.is_dirty() {
             eui::WidgetInvalidation::Paint
@@ -671,6 +705,15 @@ impl Widget for Palette {
             muted(),
         );
         self.scroll.render(r);
+        if let Some(reason) = self.blocked_reason() {
+            r.draw_text(
+                self.bounds.min + Vec2::new(8., 45.),
+                &reason,
+                muted(),
+                11.,
+                Some((self.bounds.width() - 16.).max(0.)),
+            );
+        }
         r.pop_clip();
     }
 }
@@ -812,7 +855,19 @@ impl Row {
     }
     fn intent(&self) -> Option<PaletteDrop> {
         let s = self.state.borrow();
-        if !s.writable {
+        if !s.writable
+            || s.availability.as_ref().is_some_and(|a| {
+                a.reason(
+                    s.context,
+                    if self.library.is_some() {
+                        "blueprint.library_call_create"
+                    } else {
+                        "blueprint.node_create"
+                    },
+                )
+                .is_some()
+            })
+        {
             return None;
         }
         if self.template == NodeTemplate::LibraryCall && self.library.is_none() {
@@ -876,6 +931,9 @@ impl Row {
     }
 }
 impl Widget for Row {
+    fn is_enabled(&self) -> bool {
+        self.intent().is_some()
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -946,7 +1004,11 @@ impl Widget for Row {
         r.draw_text(
             self.bounds.min + Vec2::new(42., 9.),
             self.title(),
-            Color32::from_rgb(205, 213, 225),
+            if self.intent().is_some() {
+                Color32::from_rgb(205, 213, 225)
+            } else {
+                muted()
+            },
             12.,
             None,
         );

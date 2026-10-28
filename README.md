@@ -6,8 +6,10 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 当前分支的正式Provider默认使用reference项目格式，正常项目能力正在按
 [P3-R4矩阵](docs/development/large-document-p3-r4-capability-matrix.md)分阶段接入。
 下列较早CLI/GUI交付记录保留其当时范围，不能替代当前默认格式的能力判断；
-Core/CLI/Agent以实际producer和当前权限的有效能力为准。GUI、属性面板与渲染验收
-在本轮核心之外，Preview优化继续暂停。
+Core/CLI/Agent以实际producer和当前权限的有效能力为准。普通独立Blueprint的基础
+节点、连线与第三版界面闭环已单独完成限定Native验收，见
+[蓝图界面交付记录](docs/development/blueprint-ui-workflow-v3.md)；其它领域GUI及尚未
+接入的属性等写能力继续按矩阵推进，Preview优化继续暂停。
 
 ## 快速开始
 

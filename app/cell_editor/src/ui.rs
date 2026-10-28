@@ -50,6 +50,9 @@ mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_ui_v3_tests.rs"]
+mod blueprint_ui_v3_tests;
 #[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
 #[path = "ui/breakpoint_binding.rs"]
@@ -482,12 +485,14 @@ impl CellEditor {
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
+        blueprint_palette.set_operation_availability(Default::default());
         blueprint_palette
             .set_library_catalog(crate::builtin_function_libraries::catalog().to_vec());
         blueprint_palette
             .register_factories(&mut factories)
             .expect("Blueprint node library factory");
         let blueprint_views = crate::blueprint_surface::BlueprintViews::new();
+        blueprint_views.set_operation_availability(Default::default());
         blueprint_views
             .register_factories(&mut factories)
             .expect("Blueprint view factories");
@@ -1106,7 +1111,32 @@ impl CellEditor {
         self.wait_for_project_task_for_test();
     }
 
-    fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+    fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
+        if outcome.blueprint_capabilities_changed {
+            self.sync_blueprint_palette();
+            self.sync_command_states();
+            return;
+        }
+        let blueprint_failure_owner = outcome.blueprint_failure.and_then(|origin| {
+            (origin.binding_generation == self.project_controller.application_session_generation())
+                .then(|| self.blueprint_views.operation_owner_context())
+                .flatten()
+                .filter(|owner| owner.same_graph(origin.context))
+        });
+        if outcome.error_code.is_some()
+            && let Some(owner) = blueprint_failure_owner
+        {
+            let message = blueprint::blueprint_operation_failure_message(&outcome);
+            log::debug!(target: "cell_editor::blueprint", "author operation failed: {}", outcome.status);
+            outcome.status.clone_from(&message);
+            self.project_controller
+                .invalidate_blueprint_operation_availability();
+            self.blueprint_views
+                .set_operation_feedback(Some(owner), Some(message));
+        }
+        if outcome.error_code.is_none() && outcome.restore_browser_state {
+            self.blueprint_views.set_operation_feedback(None, None);
+        }
         #[cfg(feature = "allocation-diagnostics")]
         let _receipt_phase =
             crate::allocation_diagnostics::stage(crate::allocation_diagnostics::RECEIPT_PROJECTION);
@@ -1988,6 +2018,9 @@ impl CellEditor {
         #[cfg(feature = "allocation-diagnostics")]
         drop(_ui_inspector_phase);
         if let Some(views) = self.editor_documents.active_blueprint_views() {
+            views.set_operation_availability(
+                self.project_controller.blueprint_operation_availability(),
+            );
             let ids: Vec<_> = ["blueprint-hierarchy", "blueprint-inspector"]
                 .into_iter()
                 .filter_map(|name| self.declarative.output().id(name))
@@ -3188,6 +3221,23 @@ impl CellEditor {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();
         }
+        if self.author_surface_is_blueprint() {
+            let operation = match command {
+                CellEditorCommand::SaveProject => Some("project.save"),
+                CellEditorCommand::Undo => Some("project.undo"),
+                CellEditorCommand::Redo => Some("project.redo"),
+                _ => None,
+            };
+            if operation.is_some_and(|op| self.blueprint_views.operation_reason(op).is_some()) {
+                return false;
+            }
+            if basic_edit::is_basic(command)
+                && !self.text_editor_focused()
+                && self.blueprint_basic_target_active()
+            {
+                return self.basic_command_enabled(command);
+            }
+        }
         if let Some(enabled) = self.explicit_run_command_enabled_with_gate(command, run_gate) {
             return enabled;
         }
@@ -3316,6 +3366,11 @@ impl CellEditor {
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
         self.application_clipboard_context().is_some()
+            || focused.is_some_and(|id| {
+                scene
+                    .with_widget(id, |widget| widget.as_any().is::<eui::TextInput>())
+                    .unwrap_or(false)
+            })
             || scene.clipboard_offer().is_some()
             || self.author_views.clipboard_context().is_some()
             || focused == Some(self.ids.project_name_input)
@@ -3963,6 +4018,11 @@ impl EuiApplication for CellEditor {
             });
         self.hierarchy_views
             .set_cancel_requested(input.just_triggered("editor.cancel"));
+        // 搜索是当前输入所有者；仍将原始规范 UI 帧交给 TextInput/按钮，
+        // 但不能先行执行底层画布导航、作品快捷键或 Space 试跑。
+        if self.blueprint_views.node_search_open() {
+            return;
+        }
         self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
         if self.application_input_owned() {
@@ -4675,12 +4735,28 @@ impl EuiApplication for CellEditor {
             }
             changed = true;
         }
+        for message in self.blueprint_views.take_ui_feedback() {
+            self.set_status_left(message);
+            changed = true;
+        }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);
             changed = true;
         }
         for drop in self.blueprint_palette.take_drops() {
             let current = self.blueprint_views.canvas_geometry();
+            if !self.editor_area_visible()
+                || current != Some(drop.geometry)
+                || self.project_controller.blueprint_edit_context() != Some(drop.context)
+            {
+                self.blueprint_views.set_operation_feedback(
+                    self.project_controller.blueprint_edit_context(),
+                    Some("画布已变化，未添加节点；请在当前画布重新操作。".into()),
+                );
+                self.set_status_left("画布已变化，未添加节点；请重新操作".into());
+                changed = true;
+                continue;
+            }
             if self.editor_area_visible()
                 && current == Some(drop.geometry)
                 && self.project_controller.blueprint_edit_context() == Some(drop.context)
@@ -4692,6 +4768,12 @@ impl EuiApplication for CellEditor {
                     .editor_documents
                     .canvas_point_available(&self.declarative, point)
                 {
+                    self.blueprint_views.set_operation_feedback(
+                        Some(drop.context),
+                        Some("此位置不能放置节点，请选择可见的空白画布。".into()),
+                    );
+                    self.set_status_left("此位置不能放置节点，请选择空白画布".into());
+                    changed = true;
                     continue;
                 }
                 if let Some(position) = drop.geometry.screen_to_document(point) {
@@ -4710,6 +4792,13 @@ impl EuiApplication for CellEditor {
                             },
                         },
                     });
+                    changed = true;
+                } else {
+                    self.blueprint_views.set_operation_feedback(
+                        Some(drop.context),
+                        Some("画布位置已失效，请重新选择放置位置。".into()),
+                    );
+                    self.set_status_left("画布位置已失效，请重新操作".into());
                     changed = true;
                 }
             }
@@ -4924,6 +5013,17 @@ impl EuiApplication for CellEditor {
                 continue;
             }
 
+            if self
+                .blueprint_views
+                .handle_node_search_action(action, self.declarative.runtime_mut().scene_mut())
+            {
+                // AX/按钮确认与指针/键盘确认进入相同作者队列，不依赖下一次人机输入才提交。
+                for edit in self.blueprint_views.take_edit_actions() {
+                    self.apply_blueprint_action(edit);
+                }
+                changed = true;
+                continue;
+            }
             if self
                 .blueprint_palette
                 .handle_action(action, self.declarative.runtime_mut().scene_mut())

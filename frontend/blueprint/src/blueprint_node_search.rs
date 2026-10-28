@@ -1,0 +1,1214 @@
+//! 画布搜索弹层：标准输入框和按钮，只排版本绑定的 Create，不持有作者正文。
+use super::*;
+use eui::{Button, ButtonKind, TextInput};
+
+pub(super) struct NodeSearch {
+    id: WidgetId,
+    bounds: Rect,
+    search: TextInput,
+    buttons: Vec<Button>,
+    templates: Vec<blueprint_editor::NodeTemplate>,
+    highlight: usize,
+    start: usize,
+    query: String,
+    armed: Option<usize>,
+    row_capture: bool,
+    pub geometry: Option<CanvasGeometry>,
+    point: Vec2,
+    state: Rc<RefCell<State>>,
+    dirty: bool,
+    theme: eui::Theme,
+}
+impl NodeSearch {
+    pub fn new(state: Rc<RefCell<State>>) -> Self {
+        let mut search = TextInput::new();
+        search.set_placeholder("搜索添加节点…");
+        Self {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            search,
+            buttons: Vec::new(),
+            templates: Vec::new(),
+            highlight: 0,
+            start: 0,
+            query: String::new(),
+            armed: None,
+            row_capture: false,
+            geometry: None,
+            point: Vec2::ZERO,
+            state,
+            dirty: true,
+            theme: eui::Theme::default(),
+        }
+    }
+    pub fn open(&mut self, geometry: CanvasGeometry, screen: Vec2) {
+        self.geometry = Some(geometry);
+        self.point = (screen - geometry.origin) / geometry.scale;
+        self.search.set_text("");
+        self.query.clear();
+        self.highlight = 0;
+        self.start = 0;
+        self.armed = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.node_search_open = true;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+        self.rebuild();
+        let width = 360f32.min(geometry.bounds.width()).max(1.);
+        let height = 330f32.min(geometry.bounds.height()).max(1.);
+        let min = Vec2::new(
+            screen.x.clamp(
+                geometry.bounds.min.x,
+                (geometry.bounds.max.x - width).max(geometry.bounds.min.x),
+            ),
+            screen.y.clamp(
+                geometry.bounds.min.y,
+                (geometry.bounds.max.y - height).max(geometry.bounds.min.y),
+            ),
+        );
+        self.layout(min, Vec2::new(width, height));
+    }
+    pub fn close(&mut self) {
+        self.geometry = None;
+        self.armed = None;
+        self.row_capture = false;
+        {
+            let mut state = self.state.borrow_mut();
+            state.node_search_open = false;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+        self.dirty = true;
+    }
+    pub fn input_id(&self) -> WidgetId {
+        self.search.id()
+    }
+    pub fn visible(&self) -> bool {
+        self.geometry.is_some()
+    }
+    fn rebuild(&mut self) {
+        self.armed = None;
+        self.templates = blueprint_editor::NodeTemplate::ALL
+            .into_iter()
+            .filter(|t| {
+                !matches!(
+                    t,
+                    blueprint_editor::NodeTemplate::FunctionEntry
+                        | blueprint_editor::NodeTemplate::Return
+                        | blueprint_editor::NodeTemplate::LibraryCall
+                )
+            })
+            .filter(|t| crate::blueprint_palette::matches(*t, &self.query))
+            .collect();
+        let registry = blueprint_editor::BlueprintNodeRegistry::new();
+        let function_graph = self.state.borrow().document.as_ref().is_some_and(|d| {
+            d.nodes
+                .iter()
+                .any(|n| n.template == blueprint_editor::NodeTemplate::FunctionEntry)
+        });
+        let can_create = self
+            .state
+            .borrow()
+            .operation_reason("blueprint.node_create")
+            .is_none();
+        self.buttons = self
+            .templates
+            .iter()
+            .map(|t| {
+                let d = registry.definition(*t);
+                let allowed = can_create
+                    && !(function_graph
+                        && matches!(
+                            t,
+                            blueprint_editor::NodeTemplate::BeginPlay
+                                | blueprint_editor::NodeTemplate::EventParameter
+                        ));
+                let mut b = Button::new(format!(
+                    "{} · {}{}",
+                    d.label,
+                    t.title(),
+                    if allowed {
+                        ""
+                    } else {
+                        " · 当前图不可用"
+                    }
+                ));
+                b.set_enabled(allowed);
+                b.apply_theme(&self.theme);
+                b.style_mut().font_size = 13.;
+                b
+            })
+            .collect();
+        self.highlight = self.highlight.min(self.buttons.len().saturating_sub(1));
+        if !self
+            .buttons
+            .get(self.highlight)
+            .is_some_and(|b| b.is_enabled())
+        {
+            self.highlight = self
+                .buttons
+                .iter()
+                .position(|b| b.is_enabled())
+                .unwrap_or(0);
+        }
+        self.start = self.start.min(self.highlight);
+        self.dirty = true;
+        self.arrange();
+    }
+    fn rows(&self) -> usize {
+        ((self.bounds.height() - 76.) / 30.).floor().max(1.) as usize
+    }
+    fn arrange(&mut self) {
+        self.search.layout(
+            self.bounds.min + Vec2::new(10., 10.),
+            Vec2::new((self.bounds.width() - 20.).max(0.), 32.),
+        );
+        let count = self.rows();
+        for (index, b) in self.buttons.iter_mut().enumerate() {
+            b.set_kind(if index == self.highlight {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Text
+            });
+            if index >= self.start && index < self.start + count {
+                b.layout(
+                    self.bounds.min + Vec2::new(10., 48. + (index - self.start) as f32 * 30.),
+                    Vec2::new((self.bounds.width() - 20.).max(0.), 28.),
+                );
+            }
+        }
+    }
+    /// 标准文本控件可能消费Paste/AX编辑而不Bubble；统一从真实当前文字同步，重复通知不重建。
+    fn sync_query(&mut self) -> bool {
+        let query = self.search.text().to_lowercase();
+        if query == self.query {
+            return false;
+        }
+        self.query = query;
+        self.highlight = 0;
+        self.start = 0;
+        self.rebuild();
+        true
+    }
+    pub fn handle_action(&mut self, action: &UiAction) -> bool {
+        if !self.visible() {
+            return false;
+        }
+        if action.source == self.search.id() && action.kind == UiActionKind::ValueChanged {
+            self.sync_query();
+            return true;
+        }
+        if action.kind != UiActionKind::Activated {
+            return false;
+        }
+        // 先同步再按稳定Button ID解析；旧列表的激活动作不得套用新列表index。
+        self.sync_query();
+        let Some(index) = self.buttons.iter().position(|b| b.id() == action.source) else {
+            return false;
+        };
+        self.highlight = index;
+        self.choose();
+        true
+    }
+    fn choose(&mut self) {
+        if self.sync_query() {
+            return;
+        }
+        let Some(geometry) = self.geometry else {
+            return;
+        };
+        if !self
+            .buttons
+            .get(self.highlight)
+            .is_some_and(|b| b.is_enabled())
+        {
+            return;
+        }
+        let Some(template) = self.templates.get(self.highlight).copied() else {
+            return;
+        };
+        let mut s = self.state.borrow_mut();
+        if s.geometry != Some(geometry) {
+            drop(s);
+            self.close();
+            return;
+        }
+        if let Some(reason) = s.operation_reason("blueprint.node_create") {
+            s.ui_feedback.push(reason.clone());
+            s.operation_feedback = Some((Some(geometry.context), reason));
+        } else if s.context == Some(geometry.context) && !s.read_only && !s.busy {
+            s.edits.push(BlueprintEditAction {
+                context: geometry.context,
+                kind: BlueprintEditKind::Create {
+                    template,
+                    position: self.point,
+                },
+            });
+        }
+        drop(s);
+        self.close();
+    }
+}
+impl Widget for NodeSearch {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> eui::WidgetUpdate {
+        eui::WidgetUpdate {
+            layout_requested: self.visible() && source == self.search.id() && self.sync_query(),
+            ..Default::default()
+        }
+    }
+    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        eui::WidgetUpdate {
+            layout_requested: self.visible() && self.sync_query(),
+            ..Default::default()
+        }
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.is_dirty() {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.bounds.size()
+    }
+    fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.bounds = Rect::from_min_max(p, p + size);
+        self.arrange();
+        self.dirty = true;
+    }
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.visible().then(|| {
+            let mut descriptor =
+                eui::OverlayDescriptor::popup(eui::OverlayKind::CustomPopup, self.bounds);
+            descriptor.focus_scope = true;
+            descriptor.portal = true;
+            descriptor.creates_stacking_context = true;
+            descriptor
+        })
+    }
+    fn dismiss_overlay(&mut self, _: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {
+        self.close();
+        Some(eui::WidgetUpdate {
+            layout_requested: true,
+            ..Default::default()
+        })
+    }
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Dialog,
+            label: Some("添加节点".into()),
+            ..Default::default()
+        }
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.theme = theme.clone();
+        self.search.apply_theme(theme);
+        for button in &mut self.buttons {
+            button.apply_theme(theme);
+        }
+        self.dirty = true;
+    }
+    fn render(&self, r: &mut Renderer) {
+        self.render_overlay(r);
+    }
+    fn render_overlay(&self, r: &mut Renderer) {
+        r.draw_rounded_rect(
+            self.bounds,
+            math::CornerRadii::same(7.),
+            Some(self.theme.palette.elevated),
+            Some(StrokeStyle::new(self.theme.palette.border, 1.)),
+        );
+        r.render_widget(&self.search);
+        for b in self.buttons.iter().skip(self.start).take(self.rows()) {
+            r.render_widget(b);
+        }
+        let text = if self.buttons.is_empty() {
+            "没有匹配的节点"
+        } else {
+            "↑↓ 选择　Enter 添加　Esc 取消"
+        };
+        r.draw_text(
+            Vec2::new(self.bounds.min.x + 12., self.bounds.max.y - 23.),
+            text,
+            self.theme.palette.muted,
+            11.,
+            Some((self.bounds.width() - 24.).max(0.)),
+        );
+    }
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        if self.visible() {
+            v(&self.search);
+            for b in self.buttons.iter().skip(self.start).take(self.rows()) {
+                v(b);
+            }
+        }
+    }
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visible() {
+            v(&mut self.search);
+            let n = self.rows();
+            for b in self.buttons.iter_mut().skip(self.start).take(n) {
+                v(b);
+            }
+        }
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !self.visible() || ctx.current_target() != self.id {
+            return;
+        }
+        if !ctx.is_window_focused() {
+            self.close();
+            ctx.request_layout();
+            return;
+        }
+        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
+            self.sync_query();
+            if let Some(wheel) = editor_input::wheel(event) {
+                let step = (wheel.delta.y.abs() / 30.).ceil().max(1.) as usize;
+                self.start = if wheel.delta.y > 0. {
+                    self.start.saturating_sub(step)
+                } else {
+                    (self.start + step).min(self.buttons.len().saturating_sub(self.rows()))
+                };
+                self.armed = None;
+                if self.highlight < self.start || self.highlight >= self.start + self.rows() {
+                    self.highlight = self.start;
+                }
+                self.arrange();
+                self.dirty = true;
+                ctx.stop_propagation();
+                ctx.request_layout();
+                return;
+            }
+        }
+        if matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target) {
+            if let Some(key) = editor_input::key(event) {
+                let focused_row = self
+                    .buttons
+                    .iter()
+                    .position(|button| button.id() == ctx.target());
+                if let Some(index) = focused_row {
+                    self.highlight = index;
+                }
+                match key {
+                    editor_input::KeyIntent::Cancel => {
+                        self.close();
+                        ctx.stop_propagation();
+                        ctx.request_layout();
+                        return;
+                    }
+                    editor_input::KeyIntent::NavigateUp | editor_input::KeyIntent::NavigateDown
+                        if !self.search.has_pending_composition() =>
+                    {
+                        if !self.buttons.is_empty() {
+                            self.highlight = if key == editor_input::KeyIntent::NavigateUp {
+                                (0..self.highlight)
+                                    .rev()
+                                    .find(|i| self.buttons[*i].is_enabled())
+                                    .unwrap_or(self.highlight)
+                            } else {
+                                (self.highlight + 1..self.buttons.len())
+                                    .find(|i| self.buttons[*i].is_enabled())
+                                    .unwrap_or(self.highlight)
+                            };
+                            if self.highlight < self.start {
+                                self.start = self.highlight;
+                            } else if self.highlight >= self.start + self.rows() {
+                                self.start = self.highlight + 1 - self.rows();
+                            }
+                            self.arrange();
+                            if focused_row.is_some() {
+                                ctx.request_focus_for(self.buttons[self.highlight].id());
+                            }
+                        }
+                        ctx.stop_propagation();
+                        ctx.request_layout();
+                        return;
+                    }
+                    editor_input::KeyIntent::Activate if focused_row.is_some() => {
+                        self.choose();
+                        ctx.stop_propagation();
+                        ctx.request_layout();
+                        return;
+                    }
+                    editor_input::KeyIntent::Confirm if !self.search.has_pending_composition() => {
+                        self.choose();
+                        ctx.stop_propagation();
+                        ctx.request_layout();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(p) = editor_input::pointer(event) {
+                if p.button == eui::PointerButton::Primary {
+                    let row = (self.start..(self.start + self.rows()).min(self.buttons.len()))
+                        .find(|i| {
+                            self.buttons[*i].is_enabled()
+                                && contains(self.buttons[*i].bounds(), p.position)
+                        });
+                    if p.phase == editor_input::PointerPhase::Begin && row.is_some() {
+                        self.armed = row;
+                        self.row_capture = true;
+                        self.highlight = row.unwrap();
+                        self.arrange();
+                        ctx.capture_pointer();
+                        ctx.stop_propagation();
+                        ctx.request_paint();
+                    } else if p.phase == editor_input::PointerPhase::End && self.row_capture {
+                        self.row_capture = false;
+                        let accepted = self.armed.take().is_some_and(|i| Some(i) == row);
+                        if accepted {
+                            self.choose();
+                        }
+                        ctx.release_pointer();
+                        ctx.stop_propagation();
+                        ctx.request_layout();
+                    } else if p.phase == editor_input::PointerPhase::Cancel && self.row_capture {
+                        self.row_capture = false;
+                        self.armed = None;
+                        ctx.release_pointer();
+                    }
+                }
+            }
+        }
+        if ctx.phase() == UiEventPhase::Bubble && self.sync_query() {
+            ctx.request_layout();
+        }
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.search.is_dirty() || self.buttons.iter().any(|b| b.is_dirty())
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.search.mark_clean();
+        for b in &mut self.buttons {
+            b.mark_clean();
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SIZE: Vec2 = Vec2::new(900., 650.);
+    trait RectCenter {
+        fn center(self) -> Vec2;
+    }
+    impl RectCenter for Rect {
+        fn center(self) -> Vec2 {
+            (self.min + self.max) * 0.5
+        }
+    }
+    fn fixture() -> (BlueprintViews, eui::UiScene) {
+        use cell_id::IdGeneratorExt;
+        let mut graph = BlueprintEditor::new();
+        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        let context = BlueprintEditContext {
+            project: cell_id::SystemIdGenerator.generate(),
+            asset: cell_id::SystemIdGenerator.generate(),
+            graph: crate::test_support::current_graph(&graph),
+            project_revision: cell_project::ProjectRevision::new(0),
+            document_revision: 0,
+        };
+        views.sync(Some(graph), None, "search-test".into());
+        views.set_edit_context(Some(context), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(SIZE, Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        (views, scene)
+    }
+    fn pointer(
+        scene: &mut eui::UiScene,
+        p: Vec2,
+        kind: eui::PointerEventKind,
+        button: eui::PointerButton,
+    ) {
+        scene.update_with_event(
+            SIZE,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: p,
+                    pressed: button == eui::PointerButton::Primary
+                        && kind == eui::PointerEventKind::Down,
+                    released: button == eui::PointerButton::Primary
+                        && kind == eui::PointerEventKind::Up,
+                }),
+                pointer_pressed: button == eui::PointerButton::Primary
+                    && kind == eui::PointerEventKind::Down,
+                secondary_pointer_pressed: button == eui::PointerButton::Secondary
+                    && kind == eui::PointerEventKind::Down,
+                secondary_pointer_released: button == eui::PointerButton::Secondary
+                    && kind == eui::PointerEventKind::Up,
+                ..Default::default()
+            },
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind,
+                button,
+                position: p,
+                pressed: kind == eui::PointerEventKind::Down,
+                modifiers: Default::default(),
+            }),
+        );
+    }
+    fn open(scene: &mut eui::UiScene, p: Vec2) {
+        pointer(
+            scene,
+            p,
+            eui::PointerEventKind::Down,
+            eui::PointerButton::Secondary,
+        );
+        pointer(
+            scene,
+            p,
+            eui::PointerEventKind::Up,
+            eui::PointerButton::Secondary,
+        );
+    }
+    fn key(scene: &mut eui::UiScene, key: eui::UiKey) {
+        scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Key(eui::UiKeyEvent {
+                key,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+    }
+    fn query(scene: &mut eui::UiScene, text: &str) {
+        scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent { text: text.into() }),
+        );
+    }
+    #[test]
+    fn node_search_real_focus_filter_and_enter_queues_once_at_frozen_graph_position() {
+        let (views, mut scene) = fixture();
+        let point = Vec2::new(760., 520.);
+        let geometry = views.canvas_geometry().unwrap();
+        open(&mut scene, point);
+        assert!(views.node_search_open());
+        let input = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search
+            .input_id();
+        assert_eq!(scene.focused_widget(), Some(input));
+        query(&mut scene, "浮点");
+        let popup = &scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search;
+        assert!(
+            popup
+                .templates
+                .contains(&blueprint_editor::NodeTemplate::Float)
+        );
+        assert_eq!(popup.search.text(), "浮点");
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(!views.node_search_open());
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        assert!(
+            matches!(edits[0].kind,BlueprintEditKind::Create{template:blueprint_editor::NodeTemplate::Float,position} if (position-(point-geometry.origin)/geometry.scale).length()<0.01)
+        );
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_escape_outside_and_secondary_drag_cancel_without_author_actions() {
+        let (views, mut scene) = fixture();
+        let point = Vec2::new(760., 520.);
+        open(&mut scene, point);
+        query(&mut scene, "does-not-exist");
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .templates
+                .is_empty()
+        );
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(views.take_edit_actions().is_empty());
+        key(&mut scene, eui::UiKey::Escape);
+        assert!(!views.node_search_open(), "escape should dismiss");
+        open(&mut scene, point);
+        pointer(
+            &mut scene,
+            Vec2::new(5., 300.),
+            eui::PointerEventKind::Down,
+            eui::PointerButton::Primary,
+        );
+        assert!(!views.node_search_open(), "outside click should dismiss");
+        pointer(
+            &mut scene,
+            Vec2::new(5., 300.),
+            eui::PointerEventKind::Up,
+            eui::PointerButton::Primary,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerEventKind::Down,
+            eui::PointerButton::Secondary,
+        );
+        pointer(
+            &mut scene,
+            point + Vec2::new(30., 0.),
+            eui::PointerEventKind::Move,
+            eui::PointerButton::Secondary,
+        );
+        pointer(
+            &mut scene,
+            point + Vec2::new(30., 0.),
+            eui::PointerEventKind::Up,
+            eui::PointerButton::Secondary,
+        );
+        assert!(!views.node_search_open());
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_retires_on_geometry_or_permission_change_and_reports_blocked_create() {
+        let (views, mut scene) = fixture();
+        let point = Vec2::new(760., 520.);
+        open(&mut scene, point);
+        assert!(views.node_search_open());
+        scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap()
+            .pan += Vec2::new(20., 0.);
+        scene.update(SIZE, Default::default());
+        assert!(!views.node_search_open());
+        let context = views.state.borrow().context;
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context,
+            blocked_reason: Some("项目为只读，无法编辑".into()),
+            operations: Default::default(),
+        });
+        open(&mut scene, point);
+        assert!(!views.node_search_open());
+        assert!(views.operation_feedback().unwrap().contains("只读"));
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_row_capture_does_not_steal_search_release_and_tab_enter_uses_focused_row() {
+        let (views, mut scene) = fixture();
+        let anchor = Vec2::new(760., 520.);
+        open(&mut scene, anchor);
+        query(&mut scene, "Float");
+        let row = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search
+            .buttons[0]
+            .bounds()
+            .center();
+        pointer(
+            &mut scene,
+            row,
+            eui::PointerEventKind::Down,
+            eui::PointerButton::Primary,
+        );
+        pointer(
+            &mut scene,
+            Vec2::new(5., 300.),
+            eui::PointerEventKind::Up,
+            eui::PointerButton::Primary,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let search = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search
+            .search
+            .bounds()
+            .center();
+        pointer(
+            &mut scene,
+            search,
+            eui::PointerEventKind::Down,
+            eui::PointerButton::Primary,
+        );
+        pointer(
+            &mut scene,
+            search,
+            eui::PointerEventKind::Up,
+            eui::PointerButton::Primary,
+        );
+        scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Command(eui::UiCommandEvent {
+                command: eui::UiCommand::SelectAll,
+                text: None,
+            }),
+        );
+        query(&mut scene, "Add");
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .search
+                .text(),
+            "Add"
+        );
+        key(&mut scene, eui::UiKey::Escape);
+        open(&mut scene, anchor);
+        let (button, expected) = {
+            let p = &scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search;
+            (p.buttons[1].id(), p.templates[1])
+        };
+        scene.request_focus(button);
+        scene.update(SIZE, Default::default());
+        key(&mut scene, eui::UiKey::Enter);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind,BlueprintEditKind::Create{template,..} if template==expected)
+        );
+    }
+    #[test]
+    fn node_search_unknown_operations_are_blocked_without_retiring_accepted_preview() {
+        let (views, mut scene) = fixture();
+        let context = views.state.borrow().context.unwrap();
+        let graph = views.state.borrow().document.clone().unwrap();
+        let node = graph.nodes[0].id;
+        let kind = BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(150., 180.),
+        };
+        {
+            let mut state = views.state.borrow_mut();
+            let mut pending = PendingMove::from_kind(context, &kind).unwrap();
+            pending.accepted = true;
+            state.pending_move = Some(pending);
+            state.edits.push(BlueprintEditAction {
+                context,
+                kind: BlueprintEditKind::Clone {
+                    node,
+                    position: Vec2::ZERO,
+                },
+            });
+        }
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            ..Default::default()
+        });
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
+        assert!(views.operation_feedback().unwrap().contains("不支持"));
+        scene.update(SIZE, Default::default());
+    }
+    #[test]
+    fn node_search_wheel_scrolls_candidates_without_pan_or_author_changes() {
+        let (views, mut scene) = fixture();
+        open(&mut scene, Vec2::new(760., 520.));
+        let before = views.canvas_geometry();
+        let point = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search
+            .bounds()
+            .center();
+        scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Wheel(eui::UiWheelEvent {
+                position: point,
+                delta: Vec2::new(0., -90.),
+            }),
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .start
+                > 0
+        );
+        assert_eq!(views.canvas_geometry(), before);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_portal_render_entry_paints_surface_and_keeps_uppercase_query_focus_stable() {
+        let (views, mut scene) = fixture();
+        let marker = Color32::from_rgb(12, 47, 89);
+        let mut theme = eui::Theme::light();
+        theme.palette.elevated = marker;
+        scene.set_theme(theme).unwrap();
+        open(&mut scene, Vec2::new(760., 520.));
+        query(&mut scene, "Float");
+        let (row, template) = {
+            let popup = &scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search;
+            (popup.buttons[0].id(), popup.templates[0])
+        };
+        scene.request_focus(row);
+        scene.update(SIZE, Default::default());
+        assert_eq!(scene.focused_widget(), Some(row));
+        let popup = &scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search;
+        let descriptor = popup.overlay_descriptor().unwrap();
+        assert!(descriptor.portal && descriptor.focus_scope);
+        let bounds = popup.bounds();
+        let frame = scene.update(SIZE, Default::default());
+        // 真正通过 UiScene 的全局 portal composition 验证面板几何，不只检查输入/可见标志。
+        assert!(
+            frame
+                .mesh
+                .vertices
+                .iter()
+                .any(|vertex| vertex.color == marker
+                    && contains(
+                        Rect::from_min_max(
+                            bounds.min - Vec2::splat(2.),
+                            bounds.max + Vec2::splat(2.)
+                        ),
+                        vertex.pos
+                    )),
+            "vertices={} theme={:?} font={:?} overlays={:?}",
+            frame.mesh.vertices.len(),
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .theme
+                .palette
+                .elevated,
+            scene.font_atlas().borrow().last_error(),
+            scene.overlay_manager().entries()
+        );
+        key(&mut scene, eui::UiKey::Enter);
+        let actions = views.take_edit_actions();
+        assert!(
+            matches!(actions[0].kind,BlueprintEditKind::Create{template:actual,..}if actual==template)
+        );
+    }
+    #[test]
+    fn node_search_feedback_uses_exact_effective_owner_through_temporary_invalidation() {
+        let (views, _scene) = fixture();
+        let owner = views.state.borrow().context.unwrap();
+        views.set_operation_feedback(Some(owner), Some("操作失败，请刷新后重试".into()));
+        {
+            let mut state = views.state.borrow_mut();
+            state.context = None;
+            state.author_context = Some(owner);
+        }
+        assert!(views.operation_feedback().is_some());
+        let mut newer = owner;
+        newer.document_revision += 1;
+        views.state.borrow_mut().context = Some(newer);
+        assert!(views.operation_feedback().is_none());
+        views.set_operation_feedback(Some(newer), Some("当前图操作失败".into()));
+        assert!(views.operation_feedback().is_some());
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn node_search_clipboard_completion_filters_immediately_without_another_key() {
+        let (views, mut scene) = fixture();
+        open(&mut scene, Vec2::new(760., 520.));
+        let frame = scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Command(eui::UiCommandEvent {
+                command: eui::UiCommand::Paste,
+                text: None,
+            }),
+        );
+        let request = frame
+            .clipboard_requests
+            .iter()
+            .find(|r| r.operation == eui::ClipboardOperation::Paste)
+            .expect("real clipboard request")
+            .clone();
+        scene.complete_clipboard(request.completion(Ok(Some("分支".into()))));
+        let completed = scene.update(SIZE, Default::default());
+        for action in &completed.actions {
+            views.handle_node_search_action(action, &mut scene);
+        }
+        let popup = &scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search;
+        assert_eq!(popup.search.text(), "分支");
+        assert_eq!(popup.query, "分支");
+        assert_eq!(
+            popup.templates,
+            vec![blueprint_editor::NodeTemplate::Branch]
+        );
+        assert!(views.take_edit_actions().is_empty());
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::Create {
+                    template: blueprint_editor::NodeTemplate::Branch,
+                    ..
+                },
+                ..
+            }]
+        ));
+    }
+    #[test]
+    fn node_search_same_frame_paste_enter_and_ax_set_value_use_current_query_once() {
+        for source in 0..3 {
+            let (views, mut scene) = fixture();
+            open(&mut scene, Vec2::new(760., 520.));
+            let input = scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .input_id();
+            let mut runtime = eui::UiRuntime::new(scene);
+            if source == 1 {
+                runtime.perform_semantics_action(eui::SemanticsActionRequest {
+                    target: input,
+                    action: eui::SemanticsAction::SetValue("Float".into()),
+                });
+                let frame = runtime.update(SIZE);
+                for action in &frame.actions {
+                    views.handle_node_search_action(action, runtime.scene_mut());
+                }
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .node_search
+                        .query,
+                    "float"
+                );
+            }
+            if source == 2 {
+                let mut ime = input::UiInputCollector::default();
+                ime.preedit_text("浮点", Some((0, 6)));
+                runtime.update_with_input(SIZE, &ime.next_frame_with_delta(None, 0.));
+                assert!(
+                    runtime
+                        .scene()
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .node_search
+                        .search
+                        .has_pending_composition()
+                );
+                ime.commit_text("浮点");
+                let committed =
+                    runtime.update_with_input(SIZE, &ime.next_frame_with_delta(None, 0.));
+                for action in &committed.actions {
+                    views.handle_node_search_action(action, runtime.scene_mut());
+                }
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .node_search
+                        .query,
+                    "浮点"
+                );
+                assert!(views.take_edit_actions().is_empty());
+            }
+            let mut collector = input::UiInputCollector::default();
+            if source == 0 {
+                collector.clipboard_command(input::UiInputCommand::Paste, Some("Float".into()));
+            }
+            collector.key_input(input::UiInputKey::Enter, true, false);
+            let frame = runtime.update_with_input(SIZE, &collector.next_frame_with_delta(None, 0.));
+            for action in &frame.actions {
+                views.handle_node_search_action(action, runtime.scene_mut());
+            }
+            let actions = views.take_edit_actions();
+            assert_eq!(actions.len(), 1);
+            assert!(matches!(
+                actions[0].kind,
+                BlueprintEditKind::Create {
+                    template: blueprint_editor::NodeTemplate::Float,
+                    ..
+                }
+            ));
+        }
+    }
+    #[test]
+    fn node_search_capability_summary_paints_visible_neutral_text_and_failure_takes_priority() {
+        let (views, mut scene) = fixture();
+        let context = views.operation_owner_context().unwrap();
+        let operations = [
+            "blueprint.node_create",
+            "blueprint.nodes_move",
+            "blueprint.nodes_delete",
+            "blueprint.pin_connect",
+            "blueprint.pin_disconnect",
+        ]
+        .into_iter()
+        .map(|operation| {
+            (
+                operation.into(),
+                crate::blueprint_availability::BlueprintOperationState {
+                    enabled: true,
+                    reason: None,
+                },
+            )
+        })
+        .collect();
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            blocked_reason: None,
+            operations,
+        });
+        let (summary, bounds, neutral_background, neutral_text) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            (
+                view.operation_status_text().unwrap(),
+                view.bounds,
+                view.event_once_theme.palette.surface,
+                view.event_once_theme.palette.text,
+            )
+        };
+        assert!(summary.contains("可用：添加、移动、删除、连线、断开"));
+        assert!(summary.contains("暂不可用：属性、组织"));
+        let band = Rect::from_min_max(
+            Vec2::new(bounds.min.x + 8., bounds.max.y - 42.),
+            bounds.max - Vec2::new(8., 8.),
+        );
+        let expanded = Rect::from_min_max(band.min - Vec2::splat(2.), band.max + Vec2::splat(2.));
+        views.invalidate_changed_views(&mut scene);
+        let frame = scene.update(SIZE, Default::default());
+        assert!(
+            frame
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == neutral_background && contains(expanded, v.pos)),
+            "verts={} glyphs={} font={:?} expected={:?} actual={:?}",
+            frame.mesh.vertices.len(),
+            frame.mesh.glyphs.len(),
+            scene.font_atlas().borrow().last_error(),
+            neutral_background,
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .event_once_theme
+                .palette
+                .surface
+        );
+        assert!(
+            frame
+                .mesh
+                .glyphs
+                .iter()
+                .any(|g| g.color == neutral_text && g.min.y >= band.min.y && g.max.y <= band.max.y),
+            "same summary getter must also paint readable glyphs in the screen band"
+        );
+        views.set_operation_feedback(Some(context), Some("无法连接：引脚类型不兼容".into()));
+        views.invalidate_changed_views(&mut scene);
+        let frame = scene.update(SIZE, Default::default());
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .operation_status_text()
+                .as_deref(),
+            Some("无法连接：引脚类型不兼容")
+        );
+        assert!(
+            frame
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == Color32::from_rgb(65, 40, 40) && contains(expanded, v.pos))
+        );
+        assert!(
+            frame
+                .mesh
+                .glyphs
+                .iter()
+                .any(|g| g.color == Color32::from_rgb(255, 214, 198)
+                    && g.min.y >= band.min.y
+                    && g.max.y <= band.max.y)
+        );
+        views.set_operation_feedback(Some(context), None);
+        views.invalidate_changed_views(&mut scene);
+        let frame = scene.update(SIZE, Default::default());
+        assert!(
+            frame
+                .mesh
+                .glyphs
+                .iter()
+                .any(|g| g.color == neutral_text && g.min.y >= band.min.y && g.max.y <= band.max.y)
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

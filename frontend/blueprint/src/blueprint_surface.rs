@@ -52,6 +52,10 @@ use organization_canvas::{
     OrganizationPropertiesDraft, OrganizationPropertiesLease, OrganizationRegionDraft,
 };
 
+#[path = "blueprint_node_search.rs"]
+mod node_search;
+use node_search::NodeSearch;
+
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 const MIN_CANVAS_ZOOM: f32 = 0.1;
 const MAX_CANVAS_ZOOM: f32 = 8.;
@@ -95,6 +99,10 @@ struct State {
     actions: Vec<Option<NodeId>>,
     selection_actions: Vec<(Vec<NodeId>, Option<NodeId>)>,
     status: String,
+    availability: Option<crate::blueprint_availability::BlueprintAvailability>,
+    operation_feedback: Option<(Option<BlueprintEditContext>, String)>,
+    ui_feedback: Vec<String>,
+    node_search_open: bool,
     epoch: u64,
     context: Option<BlueprintEditContext>,
     graph_owner: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
@@ -567,11 +575,139 @@ fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
     false
 }
 /// 共享蓝图展示状态的协调句柄，连接作者投影、画布、侧栏和意图队列，不直接写作品。
+impl State {
+    fn operation_reason(&self, operation: &str) -> Option<String> {
+        if let Some(availability) = &self.availability {
+            availability.reason(self.context, operation)
+        } else {
+            // 独立宿主保留原合同；正式 Host 构造时显式投影 Default(未知/拒绝)，不借输入标志推断权限。
+            None
+        }
+    }
+    fn availability_summary(&self) -> Option<String> {
+        let availability = self.availability.as_ref()?;
+        if let Some(reason) = &availability.blocked_reason {
+            return Some(reason.clone());
+        }
+        if availability.context != self.context || self.context.is_none() {
+            return Some("操作状态正在刷新，请稍候".into());
+        }
+        let available = [
+            ("添加", "blueprint.node_create"),
+            ("移动", "blueprint.nodes_move"),
+            ("删除", "blueprint.nodes_delete"),
+            ("连线", "blueprint.pin_connect"),
+            ("断开", "blueprint.pin_disconnect"),
+        ]
+        .into_iter()
+        .filter(|(_, op)| self.operation_reason(op).is_none())
+        .map(|(label, _)| label)
+        .collect::<Vec<_>>();
+        let unsupported = [
+            ("属性", "blueprint.property_set"),
+            ("组织", "blueprint.organize"),
+        ]
+        .into_iter()
+        .filter(|(_, op)| self.operation_reason(op).is_some())
+        .map(|(label, _)| label)
+        .collect::<Vec<_>>();
+        Some(format!(
+            "可用：{}{}",
+            if available.is_empty() {
+                "暂无".to_string()
+            } else {
+                available.join("、")
+            },
+            if unsupported.is_empty() {
+                String::new()
+            } else {
+                format!("　｜　暂不可用：{}", unsupported.join("、"))
+            }
+        ))
+    }
+    fn deny_operation(&mut self, operation: &str) -> bool {
+        if let Some(reason) = self.operation_reason(operation) {
+            self.ui_feedback.push(reason.clone());
+            self.operation_feedback = Some((self.context, reason));
+            self.epoch = self.epoch.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintViews {
+    pub fn set_operation_availability(
+        &self,
+        value: crate::blueprint_availability::BlueprintAvailability,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.availability.as_ref() != Some(&value) {
+            state.availability = Some(value);
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    pub fn set_operation_feedback(
+        &self,
+        context: Option<BlueprintEditContext>,
+        message: Option<String>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        let value = message.map(|message| (context, message));
+        if state.operation_feedback != value {
+            state.operation_feedback = value;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    pub fn operation_feedback(&self) -> Option<String> {
+        let s = self.state.borrow();
+        s.operation_feedback
+            .as_ref()
+            .filter(|(context, _)| context.is_none() || *context == s.context.or(s.author_context))
+            .map(|(_, message)| message.clone())
+    }
+    pub fn take_ui_feedback(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.borrow_mut().ui_feedback)
+    }
+    pub fn operation_owner_context(&self) -> Option<BlueprintEditContext> {
+        let s = self.state.borrow();
+        s.context.or(s.author_context)
+    }
+    pub fn operation_reason(&self, operation: &str) -> Option<String> {
+        self.state.borrow().operation_reason(operation)
+    }
+    pub fn handle_node_search_action(&self, action: &UiAction, scene: &mut eui::UiScene) -> bool {
+        let ids = self
+            .state
+            .borrow()
+            .canvas_ids
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        for id in ids {
+            if scene
+                .with_widget_mut(id, |w| {
+                    let Some(view) = w.as_any_mut().downcast_mut::<View>() else {
+                        return false;
+                    };
+                    view.cancel_stale();
+                    view.node_search.handle_action(action)
+                })
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    pub fn node_search_open(&self) -> bool {
+        self.state.borrow().node_search_open
+    }
+
     // 只有保留式 BlueprintDocument 将投影生命周期交给实际画布；普通纯侧栏消费者仍显式持有来源。
     pub(crate) fn bind_document_lifetime(&self) {
         self.state.borrow_mut().document_lifetime = true;
@@ -936,7 +1072,8 @@ impl BlueprintViews {
                 .as_ref()
                 .filter(|pending| pending.lease.node == node)
                 .map(|pending| (pending.lease.field, pending.value.clone())),
-            editable: s.author_context == Some(context)
+            editable: s.operation_reason("blueprint.property_set").is_none()
+                && s.author_context == Some(context)
                 && !s.read_only
                 && !s.busy
                 && s.pending_field.is_none()
@@ -1054,6 +1191,9 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
+        if state.deny_operation("blueprint.property_set") {
+            return Err(state.operation_reason("blueprint.property_set").unwrap());
+        }
         let author = state
             .document
             .as_ref()
@@ -1115,6 +1255,9 @@ impl BlueprintViews {
             || s.pending_move.is_some()
         {
             return Ok(false);
+        }
+        if s.deny_operation("blueprint.property_set") {
+            return Err(s.operation_reason("blueprint.property_set").unwrap());
         }
         let author = s
             .document
@@ -1222,6 +1365,9 @@ impl BlueprintViews {
             || state.pending_move.is_some()
         {
             return Ok(None);
+        }
+        if state.deny_operation("blueprint.property_set") {
+            return Err(state.operation_reason("blueprint.property_set").unwrap());
         }
         let author = state
             .document
@@ -2334,7 +2480,37 @@ impl BlueprintViews {
         Ok(true)
     }
     pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
-        std::mem::take(&mut self.state.borrow_mut().edits)
+        let mut state = self.state.borrow_mut();
+        let edits = std::mem::take(&mut state.edits);
+        edits
+            .into_iter()
+            .filter(|edit| {
+                let op = crate::blueprint_availability::operation_for_edit(&edit.kind);
+                if state.deny_operation(op) {
+                    // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。
+                    if state
+                        .pending_move
+                        .as_ref()
+                        .is_some_and(|p| !p.accepted && p.matches(edit))
+                    {
+                        state.pending_move = None;
+                    }
+                    if state.pending_wire.as_ref().is_some_and(|p| {
+                        !p.accepted && p.context == edit.context && p.kind == edit.kind
+                    }) {
+                        state.pending_wire = None;
+                    }
+                    if state.pending_field.as_ref().is_some_and(|p| {
+                        !p.accepted && p.lease.context == edit.context && p.kind == edit.kind
+                    }) {
+                        state.pending_field = None;
+                    }
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect()
     }
     pub fn take_event_once_requests(&self) -> Vec<EventOnceRequest> {
         std::mem::take(&mut self.state.borrow_mut().event_once_requests)
@@ -2783,6 +2959,8 @@ struct View {
     organization_properties_controls: Option<OrganizationPropertiesControls>,
     organization_controls: OrganizationControls,
     organization_menu: eui::ContextMenu,
+    node_search: NodeSearch,
+    blocked_search_secondary: Option<Vec2>,
     presented_group_scope: Option<blueprint_editor::PresentationId>,
     last_organization_click: Option<(OrganizationHit, Instant, Vec2)>,
     organization_secondary_start: Option<(Vec2, BlueprintEditContext)>,
@@ -2889,6 +3067,8 @@ impl View {
                 &eui::Theme::default(),
             ),
             organization_menu: eui::ContextMenu::themed(),
+            node_search: NodeSearch::new(state.clone()),
+            blocked_search_secondary: None,
             presented_group_scope: None,
             last_organization_click: None,
             organization_secondary_start: None,
@@ -3022,9 +3202,70 @@ impl View {
                             .any(|edge| effect.matches_edge(d, edge)))
             })
     }
+    fn blank_canvas_point(&self, document: &Arc<BlueprintEditor>, point: Vec2) -> bool {
+        let (origin, scale) = self.transform(document);
+        !document
+            .nodes
+            .iter()
+            .any(|node| contains(self.node_rect(node, origin, scale), point))
+            && self.hit_pin(document, point, origin, scale).is_none()
+            && self.hit_wire(document, point, origin, scale).is_none()
+            && !document.presentation.groups.values().any(|g| {
+                contains(
+                    crate::organization_view::group_rect(g, origin, scale),
+                    point,
+                )
+            })
+            && !document.presentation.comments.values().any(|c| {
+                contains(
+                    Rect::from_min_max(
+                        origin + Vec2::new(c.position[0], c.position[1]) * scale,
+                        origin
+                            + (Vec2::new(c.position[0], c.position[1])
+                                + Vec2::new(c.size[0], c.size[1]))
+                                * scale,
+                    ),
+                    point,
+                )
+            })
+    }
+    fn open_node_search(&mut self, point: Vec2, ctx: &mut EventContext<'_>) -> bool {
+        if self
+            .state
+            .borrow_mut()
+            .deny_operation("blueprint.node_create")
+        {
+            ctx.request_paint();
+            ctx.stop_propagation();
+            return true;
+        }
+        let context = self.state.borrow().context;
+        let Some(geometry) = context.and_then(|c| self.capture_gesture_geometry(c)) else {
+            return false;
+        };
+        self.close_event_once_menu();
+        self.organization_menu.set_visible(false);
+        self.cancel_field();
+        self.node_search.open(geometry, point);
+        ctx.request_layout();
+        ctx.request_focus_for(self.node_search.input_id());
+        ctx.stop_propagation();
+        true
+    }
+    fn operation_status_text(&self) -> Option<String> {
+        let s = self.state.borrow();
+        s.operation_feedback
+            .as_ref()
+            .filter(|(context, _)| context.is_none() || *context == s.context.or(s.author_context))
+            .map(|(_, message)| message.clone())
+            .or_else(|| s.availability_summary())
+    }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
         s.context == Some(context)
+            && s.availability
+                .as_ref()
+                .is_none_or(|a| a.context == Some(context) && a.blocked_reason.is_none())
             && !s.read_only
             && !s.busy
             && s.pending_move.is_none()
@@ -3159,6 +3400,25 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     fn cancel_stale(&mut self) {
+        if let Some(geometry) = self.node_search.geometry {
+            let current = self.capture_gesture_geometry(geometry.context);
+            if self
+                .state
+                .borrow()
+                .operation_reason("blueprint.node_create")
+                .is_some()
+                || current.is_none_or(|now| {
+                    now.widget != geometry.widget
+                        || now.bounds != geometry.bounds
+                        || now.origin != geometry.origin
+                        || now.scale != geometry.scale
+                        || now.context != geometry.context
+                        || now.lease != geometry.lease
+                })
+            {
+                self.node_search.close();
+            }
+        }
         self.retire_stale_organization_point();
         self.retire_stale_organization_region();
         self.sync_organization_controls();
@@ -3452,6 +3712,14 @@ impl View {
         inline: Option<Rect>,
         ctx: &mut EventContext<'_>,
     ) {
+        if self
+            .state
+            .borrow_mut()
+            .deny_operation("blueprint.property_set")
+        {
+            ctx.request_paint();
+            return;
+        }
         let focus = self.activate_field(lease, value, inline);
         ctx.request_layout();
         ctx.request_focus_for(focus);
@@ -4765,6 +5033,7 @@ impl Widget for View {
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.event_once_theme = *theme;
         self.event_once_menu.apply_theme(theme);
+        self.node_search.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
         self.id
@@ -4815,7 +5084,8 @@ impl Widget for View {
         // 只有 render 确认实际绘制的代际；清理较早 Web 帧不能丢失迟到作者回执。
     }
     fn needs_frame(&self) -> bool {
-        self.released_fusion.is_some()
+        self.node_search.visible()
+            || self.released_fusion.is_some()
             || (matches!(self.kind, Kind::Canvas)
                 && self
                     .state
@@ -4824,7 +5094,8 @@ impl Widget for View {
                     .is_some_and(|request| request.geometry.widget == self.id))
     }
     fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
-        self.sync_organization_controls();
+        let popup_was_open = self.node_search.visible();
+        self.cancel_stale();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
@@ -4840,7 +5111,10 @@ impl Widget for View {
             }
             self.dirty = true;
         }
-        eui::WidgetUpdate::default()
+        eui::WidgetUpdate {
+            layout_requested: popup_was_open && !self.node_search.visible(),
+            ..Default::default()
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -4862,6 +5136,7 @@ impl Widget for View {
                 }
                 .into(),
             ),
+            description: self.operation_status_text(),
             read_only: {
                 let s = self.state.borrow();
                 s.read_only || s.busy || s.context.is_none()
@@ -5220,12 +5495,49 @@ impl Widget for View {
             self.organization_controls.render(r);
             self.draw_organization_properties_controls(r);
         }
+        if matches!(self.kind, Kind::Canvas) {
+            // 与语义说明复用同一个状态文本：部分能力不可用也必须在屏幕上可见。
+            let is_error = s.operation_feedback.as_ref().is_some_and(|(context, _)| {
+                context.is_none() || *context == s.context.or(s.author_context)
+            });
+            let feedback = self.operation_status_text();
+            if let Some(text) = feedback {
+                let box_rect = Rect::from_min_max(
+                    Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
+                    self.bounds.max - Vec2::new(8., 8.),
+                );
+                r.draw_rounded_rect(
+                    box_rect,
+                    math::CornerRadii::same(4.),
+                    Some(if is_error {
+                        Color32::from_rgb(65, 40, 40)
+                    } else {
+                        self.event_once_theme.palette.surface
+                    }),
+                    None,
+                );
+                r.draw_text(
+                    box_rect.min + Vec2::new(9., 7.),
+                    &text,
+                    if is_error {
+                        Color32::from_rgb(255, 214, 198)
+                    } else {
+                        self.event_once_theme.palette.text
+                    },
+                    12.,
+                    Some((box_rect.width() - 18.).max(0.)),
+                );
+            }
+        }
         r.pop_clip();
     }
     fn is_focusable(&self) -> bool {
         true
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.node_search.visible() {
+            visitor(&self.node_search);
+        }
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
             self.organization_controls.visit(visitor);
@@ -5253,6 +5565,9 @@ impl Widget for View {
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.node_search.visible() {
+            visitor(&mut self.node_search);
+        }
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
             self.organization_controls.visit_mut(visitor);
@@ -5280,6 +5595,7 @@ impl Widget for View {
         }
     }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.node_search);
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties(visitor);
             self.organization_controls.visit(visitor);
@@ -5291,6 +5607,7 @@ impl Widget for View {
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.node_search);
         if matches!(self.kind, Kind::Canvas) {
             self.visit_organization_properties_mut(visitor);
             self.organization_controls.visit_mut(visitor);
@@ -5313,6 +5630,9 @@ impl Widget for View {
         }
         let was_gesture = self.gesture.is_some();
         self.cancel_stale();
+        if self.node_search.visible() && ctx.target() != self.id {
+            return;
+        }
         // 属性只形成本地草稿；子控件保持原事件路径，背景手势不能提交无关作者命令。
         if self.state.borrow().organization_properties.is_some() {
             if editor_input::is_key_event(event)
@@ -5410,6 +5730,7 @@ impl Widget for View {
             if self.field.is_some()
                 || self.event_once_menu.is_visible()
                 || self.organization_menu.is_visible()
+                || self.node_search.visible()
             {
                 return;
             }
@@ -5598,16 +5919,49 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            self.organization_secondary_start = self
-                .state
-                .borrow()
-                .context
-                .map(|context| (position, context));
+            if self.blank_canvas_point(&document, position)
+                && self
+                    .state
+                    .borrow()
+                    .operation_reason("blueprint.node_create")
+                    .is_some()
+            {
+                self.blocked_search_secondary = Some(position);
+                self.organization_secondary_start = None;
+            } else {
+                self.blocked_search_secondary = None;
+                self.organization_secondary_start = self
+                    .state
+                    .borrow()
+                    .context
+                    .map(|context| (position, context));
+            }
         }
         if matches!(self.kind, Kind::Inspector) {
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
+            if let Some(start) = self.blocked_search_secondary {
+                if matches!(
+                    pointer.phase,
+                    editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave
+                ) || pointer.position.distance(start) > 4.
+                {
+                    self.blocked_search_secondary = None;
+                } else if pointer.phase == editor_input::PointerPhase::End
+                    && pointer.button == eui::PointerButton::Secondary
+                {
+                    self.blocked_search_secondary = None;
+                    self.drag = None;
+                    ctx.release_pointer();
+                    self.state
+                        .borrow_mut()
+                        .deny_operation("blueprint.node_create");
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
             if self.handle_organization_region(ctx, &pointer, &document) {
                 return;
             }
@@ -5699,6 +6053,35 @@ impl Widget for View {
                         self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
+                            if let Gesture::Wire {
+                                node,
+                                pin,
+                                origin,
+                                scale,
+                                ..
+                            } = &gesture
+                            {
+                                if let Some(candidate) = self.wire_candidate(
+                                    &document,
+                                    *node,
+                                    *pin,
+                                    pointer.position,
+                                    *origin,
+                                    *scale,
+                                ) {
+                                    if !candidate.compatible
+                                        && (candidate.node != *node || candidate.pin != *pin)
+                                    {
+                                        let mut state = self.state.borrow_mut();
+                                        let text =
+                                            "无法连接：请选择方向相反且类型兼容的引脚".to_string();
+                                        state.operation_feedback =
+                                            Some((Some(context), text.clone()));
+                                        state.ui_feedback.push(text);
+                                        state.epoch = state.epoch.wrapping_add(1);
+                                    }
+                                }
+                            }
                             let kind = match gesture {
                                 Gesture::Node {
                                     node,
@@ -5852,6 +6235,14 @@ impl Widget for View {
                             };
                             if let Some(kind) = kind {
                                 let mut s = self.state.borrow_mut();
+                                if s.deny_operation(
+                                    crate::blueprint_availability::operation_for_edit(&kind),
+                                ) {
+                                    ctx.release_pointer();
+                                    ctx.request_paint();
+                                    ctx.stop_propagation();
+                                    return;
+                                }
                                 if let Some(pending) = PendingMove::from_kind(context, &kind) {
                                     // 没有 Update 时，End 也可以携带全部位移。
                                     self.last_value_click = None;
@@ -5884,6 +6275,11 @@ impl Widget for View {
         self.released_fusion = None;
         self.pan_inertia.cancel();
         if matches!(self.kind, Kind::Canvas)
+            && self
+                .state
+                .borrow()
+                .operation_reason("blueprint.pin_disconnect")
+                .is_none()
             && editor_input::disconnect_requested(
                 self.state.borrow().input_actions.disconnect,
                 self.state.borrow().input_actions.disconnect_modifiers,
@@ -6051,7 +6447,12 @@ impl Widget for View {
                     && let Some(geometry) = self.capture_gesture_geometry(context)
                 {
                     self.gesture_geometry = Some(geometry);
-                    if let Some((node, pin)) = hit_pin {
+                    if let Some((node, pin)) = hit_pin.filter(|_| {
+                        self.state
+                            .borrow()
+                            .operation_reason("blueprint.pin_connect")
+                            .is_none()
+                    }) {
                         self.gesture = Some(Gesture::Wire {
                             context,
                             node,
@@ -6060,7 +6461,14 @@ impl Widget for View {
                             origin,
                             scale,
                         });
-                    } else if let Some(node) = selected.and_then(|id| document.node(id)) {
+                    } else if let Some(node) =
+                        selected.and_then(|id| document.node(id)).filter(|_| {
+                            self.state
+                                .borrow()
+                                .operation_reason("blueprint.nodes_move")
+                                .is_none()
+                        })
+                    {
                         self.gesture = Some(Gesture::Node {
                             context,
                             node: node.id,

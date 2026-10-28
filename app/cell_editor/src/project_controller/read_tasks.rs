@@ -178,7 +178,8 @@ impl super::ProjectController {
         if self.model_traces.read_in_flight() {
             return true;
         }
-        self.model_previews.read_in_flight()
+        self.blueprint_capabilities.needs_poll()
+            || self.model_previews.read_in_flight()
             || self.author_material_previews.read_in_flight()
             || self.material_draft_previews.read_in_flight()
             || self.material_previews.read_in_flight()
@@ -202,6 +203,9 @@ impl super::ProjectController {
     /// Queries may run after their own worker completes, even while the completion's key
     /// remains held against duplicate dispatch (notably Image). Other lanes remain excluded.
     pub(super) fn read_metadata_admitted(&self, lane: ReadLane) -> bool {
+        if self.blueprint_capabilities.worker_pending() {
+            return false;
+        }
         #[cfg(feature = "memory-authoring-test")]
         if self
             .session

@@ -1397,7 +1397,9 @@ impl View {
         if !on_node
             && !editor_input::disconnect_requested(
                 self.state.borrow().input_actions.disconnect,
+                self.state.borrow().input_actions.disconnect_modifiers,
                 pointer,
+                self.state.borrow().input_actions.author_shortcuts_managed,
             )
             && let Some((id, edges)) =
                 self.comment_chrome_hit(document, pointer.position, origin, scale)

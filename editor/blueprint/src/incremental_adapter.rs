@@ -2086,6 +2086,24 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.pin_connect" | "blueprint.pin_disconnect"
+        ) {
+            if !prepared.diff.changes.is_empty()
+                || !prepared.reverse_diff.changes.is_empty()
+                || prepared.delta.get("wire_noop").is_none()
+            {
+                return Ok(false);
+            }
+            let Some(verified) = self.prepare_topology(asset, revision, request)? else {
+                return Ok(false);
+            };
+            return Ok(verified.delta.get("wire_noop").is_some()
+                && verified.diff.changes.is_empty()
+                && verified.reverse_diff.changes.is_empty()
+                && exact_json_eq(&verified.delta, &prepared.delta));
+        }
         if request.operation.as_str() == "blueprint.nodes_move" {
             if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
                 return Ok(false);
@@ -2162,7 +2180,11 @@ impl ProjectDomainWorkingState for Working {
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if matches!(
             request.operation.as_str(),
-            "blueprint.node_create" | "blueprint.node_delete" | "blueprint.nodes_delete"
+            "blueprint.node_create"
+                | "blueprint.node_delete"
+                | "blueprint.nodes_delete"
+                | "blueprint.pin_connect"
+                | "blueprint.pin_disconnect"
         ) {
             return self.prepare_topology(asset, revision, request);
         }

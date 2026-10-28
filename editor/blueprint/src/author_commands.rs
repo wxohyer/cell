@@ -410,9 +410,7 @@ impl BlueprintAuthorPlan {
                 to_node,
                 to_pin,
             } => {
-                if document.connections.len() >= 16384 {
-                    return Err(invalid("已超过蓝图连线预算"));
-                }
+                // 预算由最终候选检查；替换或重复连接不一定增加边数。
                 arguments.insert(
                     name("blueprint.target_pin"),
                     SemanticValue::Reference(Box::new(pin_ref(to_node, to_pin))),
@@ -463,6 +461,39 @@ mod tests {
             definition: ids.generate(),
             graph: ids.generate(),
         }
+    }
+    #[test]
+    fn wire_planning_does_not_guess_net_growth_from_the_old_edge_count() {
+        let mut ids = cell_id::SequenceIdGenerator::new(4_720_000);
+        let asset = ids.generate();
+        let from = crate::BlueprintNode::new(ids.generate(), NodeTemplate::Float, Vec2::ZERO);
+        let to = crate::BlueprintNode::new(ids.generate(), NodeTemplate::Add, Vec2::ZERO);
+        let edge = crate::BlueprintConnection {
+            from_node: from.id,
+            from_pin: 0,
+            to_node: to.id,
+            to_pin: 0,
+            data_type: crate::PinType::Number,
+        };
+        let mut document = BlueprintEditor::new();
+        document.nodes = vec![from, to];
+        // 只验证规划职责：这是 synthetic 计数夹具，重复边并非合法作者图。
+        // 实际图、结果预算及原子性由正式候选 reducer 验证，而不由旧 count 猜测。
+        document.connections = vec![edge; 16_384];
+        let plan = BlueprintAuthorPlan::from_kind_for_graph(
+            asset,
+            graph_target(),
+            &document,
+            BlueprintEditKind::Connect {
+                from_node: edge.from_node,
+                from_pin: document.nodes[0].pin_id(0).unwrap(),
+                to_node: edge.to_node,
+                to_pin: document.nodes[1].pin_id(0).unwrap(),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(plan.operation, "blueprint.pin_connect");
     }
     #[test]
     fn property_and_pin_plans_bind_complete_author_identity() {

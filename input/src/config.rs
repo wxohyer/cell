@@ -10,10 +10,12 @@ use winit::keyboard::KeyCode;
 
 use crate::action::{ActionId, ActionKind};
 use crate::binding::BindingDefinition;
-use crate::event::ScrollUnit;
+use crate::event::{ModifierKey, ScrollUnit};
 
 #[derive(Debug, Error)]
 pub enum InputConfigError {
+    #[error("未知修饰键组: {0}")]
+    UnknownModifier(String),
     #[error("无法读取输入配置: {0}")]
     Io(#[from] std::io::Error),
     #[error("解析输入配置失败: {0}")]
@@ -144,6 +146,9 @@ pub enum TriggerConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BindingConfig {
+    Modifier {
+        modifier: String,
+    },
     Keyboard {
         key: String,
         #[serde(default = "default_scale")]
@@ -356,6 +361,16 @@ impl BindingConfig {
         action: &str,
     ) -> Result<BindingDefinition, InputConfigError> {
         match self {
+            Self::Modifier { modifier } => {
+                let value = match modifier.as_str() {
+                    "shift" => ModifierKey::Shift,
+                    "control" => ModifierKey::Control,
+                    "alt" => ModifierKey::Alt,
+                    "command" => ModifierKey::Command,
+                    _ => return Err(InputConfigError::UnknownModifier(modifier.clone())),
+                };
+                Ok(BindingDefinition::Modifier { modifier: value })
+            }
             Self::Keyboard { key, scale } => {
                 ensure_finite(action, "keyboard", "scale", *scale)?;
                 let key_code =

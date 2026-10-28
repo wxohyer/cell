@@ -201,6 +201,9 @@ pub fn validate_persisted_blueprint_delta(
     asset: AssetId,
     delta: &serde_json::Value,
 ) -> Result<(), ProjectCommandError> {
+    if delta.get("wire_noop").is_some() {
+        return Err(invalid("wire no-op proof cannot enter persistent history"));
+    }
     if delta.get("topology").is_some() {
         return super::topology::validate_persisted(asset, delta);
     }

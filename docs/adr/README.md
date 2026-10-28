@@ -89,3 +89,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0037：工程创建按原 plan 正式恢复](0037-original-creation-recovery.md)
 
 - [ADR-0045：普通蓝图节点编辑的可逆结构增量](0045-blueprint-node-topology-edits.md)
+
+- [ADR-0046：普通蓝图连线编辑的可逆结构增量](0046-blueprint-wire-topology-edits.md)

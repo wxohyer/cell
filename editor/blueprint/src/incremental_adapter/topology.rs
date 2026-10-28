@@ -1,5 +1,7 @@
 //! 普通独立蓝图节点拓扑的可逆前后像。结构编辑有界重建索引；移动仍使用稀疏快路。
 use super::*;
+#[path = "wire.rs"]
+mod wire;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +18,8 @@ pub(super) struct TopologyDelta {
     graph: SemanticRef,
     /// 独立分支判别，旧字段／移动 delta 的格式保持不变。
     topology: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wire: Option<wire::WireAction>,
     before: TopologyImage,
     after: TopologyImage,
 }
@@ -102,6 +106,11 @@ impl TopologyDelta {
         }
         let before_ids: BTreeSet<_> = self.before.data.nodes.iter().map(|n| n.id).collect();
         let after_ids: BTreeSet<_> = self.after.data.nodes.iter().map(|n| n.id).collect();
+        if !matches!(self.topology.as_str(), "pin_connect" | "pin_disconnect")
+            && self.wire.is_some()
+        {
+            return Err(invalid("node topology cannot carry wire arguments"));
+        }
         let mut expected = self.before.clone();
         match self.topology.as_str() {
             "node_create" => {
@@ -186,6 +195,17 @@ impl TopologyDelta {
                     }
                 }
             }
+            "pin_connect" | "pin_disconnect" => {
+                self.wire
+                    .as_ref()
+                    .ok_or_else(|| invalid("wire topology arguments missing"))?
+                    .apply_expected(
+                        &mut expected,
+                        self.asset,
+                        self.graph_target()?,
+                        &self.topology,
+                    )?;
+            }
             _ => return Err(invalid("unknown topology operation")),
         }
         if !exact_json_eq(&expected, &self.after) {
@@ -206,7 +226,11 @@ pub(super) fn validate_persisted(
     }
     let delta: TopologyDelta =
         serde_json::from_value(value.clone()).map_err(|e| invalid(e.to_string()))?;
-    delta.validate(asset)
+    delta.validate(asset)?;
+    if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
+        return Err(invalid("wire no-op proof cannot enter persistent history"));
+    }
+    Ok(())
 }
 
 impl Working {
@@ -247,6 +271,9 @@ impl Working {
         }
         let (_, target) = parse_graph_target(&request.target)
             .or_else(|| parse_node_target(&request.target).map(|(owner, graph, _)| (owner, graph)))
+            .or_else(|| {
+                parse_pin_target(&request.target).map(|(owner, graph, _, _)| (owner, graph))
+            })
             .ok_or_else(|| invalid("topology requires complete target"))?;
         let before = self.topology_image(target)?;
         let applied = crate::program_adapter::apply(
@@ -266,12 +293,14 @@ impl Working {
             schema_version: 1,
             asset,
             graph: graph_semantic_ref(asset.into_raw(), target),
-            topology: if request.operation.as_str() == "blueprint.node_create" {
-                "node_create"
-            } else {
-                "nodes_delete"
+            topology: match request.operation.as_str() {
+                "blueprint.node_create" => "node_create",
+                "blueprint.pin_connect" => "pin_connect",
+                "blueprint.pin_disconnect" => "pin_disconnect",
+                _ => "nodes_delete",
             }
             .into(),
+            wire: wire::WireAction::from_request(request)?,
             before,
             after: TopologyImage {
                 data: definition
@@ -285,6 +314,17 @@ impl Working {
         delta.validate(asset)?;
         if json_len(&applied.diff) + json_len(&applied.reverse_diff) > MAX_MOVE_DIFF_BYTES {
             return Err(invalid("topology semantic diff budget exceeded"));
+        }
+        if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
+            if !applied.diff.changes.is_empty() || !applied.reverse_diff.changes.is_empty() {
+                return Err(invalid("unchanged wire image has nonempty semantic diff"));
+            }
+            // 仅返回临时证明；持久解码器不接受 wire_noop。
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: serde_json::json!({"wire_noop": delta}),
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            }));
         }
         // 再以正式 transition 验证候选；不让新节点只存在于提交前的字节投影。
         let next = self.apply_topology(&delta, false)?;

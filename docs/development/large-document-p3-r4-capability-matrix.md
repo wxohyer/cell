@@ -189,3 +189,13 @@ Library/Shared及真实跨资产依赖继续由R4D/E提供，不通过删除引�
 [第一版记录](blueprint-node-editing-v1.md)，长期边界见
 [ADR-0045](../adr/0045-blueprint-node-topology-edits.md)。
 本首片不开放连线新增、属性、片段、内嵌行为或跨资产依赖，也不提高原 owner 与预算上限。
+
+## 11. R4D 第二版：普通蓝图连线编辑
+
+2026-10-29 用户批准接续第一版，实现 `blueprint.pin_connect` 与
+`blueprint.pin_disconnect` 的 Reference producer。沿用共享领域规则，同事务处理
+连接替换及展示清理，并补齐正反历史、保存冷开和无变化请求的零历史证明。
+本版专用测试、Input/事件期映射、Native 连接断开替换及保存冷开已通过，具体证据和限制见
+[第二版记录](blueprint-wire-editing-v2.md)
+与 [ADR-0046](../adr/0046-blueprint-wire-topology-edits.md)。本版不扩大 owner、预算、
+Library/Shared 或内嵌作者能力，也不将正常项目全部能力标为已完成。

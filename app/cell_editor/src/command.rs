@@ -812,17 +812,166 @@ mod tests {
         input
             .apply_config(CellEditorCommandRegistry::new().input_config())
             .unwrap();
-        for key in [
-            KeyCode::AltLeft,
-            KeyCode::AltRight,
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
-        ] {
-            input.handle_input_event(InputEvent::keyboard(key, ElementState::Pressed));
+        for modifier in [input::ModifierKey::Alt, input::ModifierKey::Control] {
+            input.handle_input_event(InputEvent::Modifier {
+                modifier,
+                state: ElementState::Pressed,
+            });
             assert!(input.next_frame().active("blueprint.disconnect"));
             assert!(input.next_frame().active("blueprint.disconnect"));
-            input.handle_input_event(InputEvent::keyboard(key, ElementState::Released));
+            input.handle_input_event(InputEvent::Modifier {
+                modifier,
+                state: ElementState::Released,
+            });
             assert!(!input.next_frame().active("blueprint.disconnect"));
+        }
+    }
+
+    fn pointer_disconnect(frame: &InputFrame) -> bool {
+        use blueprint_editor_frontend::input_intent::{
+            PointerIntent, PointerPhase, disconnect_requested,
+        };
+        let event = frame
+            .ui()
+            .events()
+            .iter()
+            .find(|event| {
+                matches!(
+                    event.kind,
+                    input::UiInputEventKind::PointerButton { pressed: true, .. }
+                )
+            })
+            .unwrap();
+        let pointer = PointerIntent {
+            phase: PointerPhase::Begin,
+            button: eui::PointerButton::Primary,
+            position: math::Vec2::ZERO,
+            pressed: true,
+            modifiers: event.modifiers,
+        };
+        disconnect_requested(
+            frame.active("blueprint.disconnect"),
+            frame.modifier_mask("blueprint.disconnect"),
+            &pointer,
+            true,
+        )
+    }
+    fn modifier_window(input: &mut InputManager, state: winit::keyboard::ModifiersState) {
+        input.handle_window_event(&winit::event::WindowEvent::ModifiersChanged(state.into()));
+    }
+    fn pointer_down_window(input: &mut InputManager) {
+        input.handle_window_event(&winit::event::WindowEvent::MouseInput {
+            device_id: winit::event::DeviceId::dummy(),
+            state: ElementState::Pressed,
+            button: winit::event::MouseButton::Left,
+        });
+    }
+    fn pointer_up_window(input: &mut InputManager) {
+        input.handle_window_event(&winit::event::WindowEvent::MouseInput {
+            device_id: winit::event::DeviceId::dummy(),
+            state: ElementState::Released,
+            button: winit::event::MouseButton::Left,
+        });
+    }
+    #[test]
+    fn disconnect_binding_resolves_the_actual_pointer_event_order_in_one_frame() {
+        use winit::keyboard::ModifiersState;
+        for order in 0..3 {
+            let mut input = InputManager::new();
+            input
+                .apply_config(CellEditorCommandRegistry::new().input_config())
+                .unwrap();
+            match order {
+                0 => {
+                    modifier_window(&mut input, ModifiersState::ALT);
+                    pointer_down_window(&mut input);
+                    pointer_up_window(&mut input);
+                    modifier_window(&mut input, ModifiersState::empty());
+                }
+                1 => {
+                    modifier_window(&mut input, ModifiersState::ALT);
+                    modifier_window(&mut input, ModifiersState::empty());
+                    pointer_down_window(&mut input);
+                    pointer_up_window(&mut input);
+                }
+                _ => {
+                    pointer_down_window(&mut input);
+                    pointer_up_window(&mut input);
+                    modifier_window(&mut input, ModifiersState::ALT);
+                }
+            }
+            let frame = input.next_frame();
+            assert_eq!(
+                frame.active("blueprint.disconnect"),
+                order == 2,
+                "final state for order {order}"
+            );
+            assert!(frame.ui().events().iter().any(|event| matches!(
+                event.kind,
+                input::UiInputEventKind::PointerButton { pressed: false, .. }
+            )));
+            assert_eq!(pointer_disconnect(&frame), order == 0);
+        }
+    }
+    #[test]
+    fn disconnect_binding_does_not_fallback_to_stale_active_when_configuration_is_unavailable() {
+        use input::{ActionConfig, ActionKind, BindingConfig, ContextConfig, InputContext};
+        use winit::keyboard::ModifiersState;
+        for mode in 0..3 {
+            let mut input = InputManager::new();
+            input
+                .apply_config(CellEditorCommandRegistry::new().input_config())
+                .unwrap();
+            modifier_window(&mut input, ModifiersState::ALT);
+            pointer_down_window(&mut input);
+            if mode == 0 {
+                let names = input
+                    .contexts()
+                    .map(|context| context.name().to_owned())
+                    .collect::<Vec<_>>();
+                for name in names {
+                    input.set_context_enabled(&name, false);
+                }
+            } else {
+                let action = ActionConfig::new(
+                    if mode == 1 {
+                        "blueprint.disconnect"
+                    } else {
+                        "higher.consume"
+                    },
+                    ActionKind::Digital,
+                )
+                .with_binding(BindingConfig::Modifier {
+                    modifier: "alt".into(),
+                });
+                let action = if mode == 2 {
+                    action.consuming()
+                } else {
+                    action
+                };
+                input
+                    .add_context(
+                        InputContext::from_config(
+                            &ContextConfig::new("additional")
+                                .with_priority(2000)
+                                .with_action(action),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            let frame = input.next_frame();
+            assert!(
+                frame.modifier_mask("blueprint.disconnect").is_none(),
+                "mode {mode}"
+            );
+            if mode != 0 {
+                assert!(
+                    frame.active("blueprint.disconnect"),
+                    "exercise active=true mask=None rejection"
+                );
+            }
+            assert!(!pointer_disconnect(&frame));
         }
     }
 

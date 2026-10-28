@@ -294,6 +294,8 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "blueprint.nodes_move",
                 "blueprint.node_delete",
                 "blueprint.nodes_delete",
+                "blueprint.pin_connect",
+                "blueprint.pin_disconnect",
             ],
             max_body_bytes: 32 * 1024 * 1024,
             max_delta_bytes: 4 * 1024 * 1024,
@@ -312,8 +314,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         crate::encode_program(&crate::decode_program(bytes)?)
     }
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str() == "blueprint.nodes_move"
-            || request.operation.as_str() == "blueprint.library_error_mode"
+        matches!(
+            request.operation.as_str(),
+            "blueprint.nodes_move" | "blueprint.pin_connect" | "blueprint.pin_disconnect"
+        ) || request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)
             || crate::function_library::is_override_request(request)
     }

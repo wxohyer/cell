@@ -31,7 +31,16 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 正反语义 Diff 合计最多 8 MiB，超限拒绝且不修改作者状态。结构操作复用完整领域校验并
 重建有界 resident 索引，保证保存、重开和继续编辑一致；它不是大图结构编辑的稀疏性能优化。
 已有字段／移动操作继续使用稀疏路径。Library、Shared 和 UI／Scene 内嵌行为不开放本拓扑变体。
-连线增删命令、复制／粘贴及节点字段配置的 Reference producer 按后续阶段接入。
+普通独立图第二版已接入 `blueprint.pin_connect` / `blueprint.pin_disconnect`。数据连接
+替换目标输入的旧边，执行连接替换源输出的旧边；一次确认进入一次原子事务。断开引脚
+移除该引脚的全部关联边，相关 route 同时清理，Undo 恢复原边顺序、身份和 route。
+
+连线增量冻结完整源／目标 Pin Ref，冷校验从原前像重算允许的边及 route 变化，
+禁止借连线修改节点、事件或其它展示字段；完整 owning codec 继续核验类型和来源。
+重复连接和空断开先走正式验证，再以精确临时证明返回零历史、零作者版本变化；
+该证明不能持久化或回放。旧节点增量格式不变，连线仍受原结构预算和独立图范围限制。
+实际验证见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
+复制／粘贴及节点字段配置的 Reference producer 按后续阶段接入。
 
 ## 身份与编辑
 

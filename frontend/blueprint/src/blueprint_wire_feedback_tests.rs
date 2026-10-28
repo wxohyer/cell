@@ -154,6 +154,15 @@ fn fixture(connected: bool) -> Fixture {
         document_revision: 1,
     };
     let views = BlueprintViews::new();
+    // 独立夹具显式提供配置语义，与生产同一窄适配路径；不依赖 cfg(test) 原始键回退。
+    views.set_input_actions(BlueprintInputActions {
+        disconnect_modifiers: Some(eui::UiModifiers {
+            alt: true,
+            control: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
     views.sync_author_snapshot(graph.clone(), context, Some(from), "wire-test".into());
     views.set_edit_context(Some(context), false, false);
     let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));

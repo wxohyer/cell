@@ -5,10 +5,13 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 use crate::action::{ActionKind, ActionValue};
-use crate::event::{InputEvent, ScrollUnit};
+use crate::event::{InputEvent, ModifierKey, ScrollUnit};
 
 #[derive(Clone, Debug)]
 pub(crate) enum BindingDefinition {
+    Modifier {
+        modifier: ModifierKey,
+    },
     Keyboard {
         key: KeyCode,
         scale: f32,
@@ -45,8 +48,10 @@ impl BindingDefinition {
             (
                 Self::Keyboard { .. },
                 ActionKind::Digital | ActionKind::Axis1D
-            ) | (Self::MouseButton { .. }, ActionKind::Digital)
-                | (Self::MouseWheel { .. }, ActionKind::Axis1D)
+            ) | (
+                Self::MouseButton { .. } | Self::Modifier { .. },
+                ActionKind::Digital
+            ) | (Self::MouseWheel { .. }, ActionKind::Axis1D)
                 | (
                     Self::PointerScroll { .. },
                     ActionKind::Axis1D | ActionKind::Axis2D
@@ -60,6 +65,7 @@ impl BindingDefinition {
 
     pub(crate) const fn name(&self) -> &'static str {
         match self {
+            Self::Modifier { .. } => "modifier",
             Self::Keyboard { .. } => "keyboard",
             Self::MouseButton { .. } => "mouse_button",
             Self::MouseWheel { .. } => "mouse_wheel",
@@ -122,6 +128,13 @@ pub(crate) struct BindingRuntime {
 }
 
 impl BindingRuntime {
+    pub(crate) fn modifier_key(&self) -> Option<ModifierKey> {
+        if let BindingDefinition::Modifier { modifier } = self.definition {
+            Some(modifier)
+        } else {
+            None
+        }
+    }
     pub(crate) fn new(definition: BindingDefinition, kind: ActionKind) -> Self {
         debug_assert!(definition.supports(kind));
         Self {
@@ -137,6 +150,13 @@ impl BindingRuntime {
         kind: ActionKind,
     ) -> BindingEventResult {
         match (&self.definition, event, kind) {
+            (
+                BindingDefinition::Modifier { modifier: required },
+                InputEvent::Modifier { modifier, state },
+                ActionKind::Digital,
+            ) if *required == modifier => {
+                BindingEventResult::matched(self.set_digital(state == ElementState::Pressed))
+            }
             (
                 BindingDefinition::Keyboard {
                     key: binding_key, ..

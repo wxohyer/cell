@@ -10,7 +10,7 @@ use winit::keyboard::PhysicalKey;
 use crate::action::{ActionId, ActionPhase, ActionValue, InputActionSnapshot, TriggerState};
 use crate::config::{InputConfig, InputConfigError, TriggerConfig};
 use crate::context::{ActionSample, InputContext};
-use crate::event::{InputEvent, ScrollUnit};
+use crate::event::{InputEvent, ModifierKey, ScrollUnit};
 use crate::trigger::{ActionTriggerRuntime, TriggerInput, evaluate_triggers};
 use crate::ui::{UiInputCollector, UiInputFrame};
 
@@ -28,6 +28,7 @@ pub struct InputManager {
     ui: UiInputCollector,
     pointer_scale_factor: f32,
     window_focus: Option<bool>,
+    modifier_state: [bool; 4],
 }
 
 impl Default for InputManager {
@@ -46,6 +47,7 @@ impl Default for InputManager {
             ui: UiInputCollector::default(),
             pointer_scale_factor: 1.0,
             window_focus: None,
+            modifier_state: [false; 4],
         }
     }
 }
@@ -275,6 +277,52 @@ impl InputManager {
             }
         }
 
+        if let InputEvent::Modifier { modifier, state } = event {
+            self.modifier_state[modifier.index()] = state == ElementState::Pressed;
+        }
+        let consumed = self.dispatch_to_contexts(event);
+        let after = self.current_action_samples();
+        self.record_changed_action_states(&before, &after);
+        self.record_instant_chord_starts(&before, &after);
+        consumed
+    }
+
+    fn configured_modifier_masks(&self) -> HashMap<ActionId, crate::UiModifiers> {
+        fn intersects(a: crate::UiModifiers, b: crate::UiModifiers) -> bool {
+            (a.shift && b.shift)
+                || (a.control && b.control)
+                || (a.alt && b.alt)
+                || (a.command && b.command)
+        }
+        let mut masks: HashMap<ActionId, Option<crate::UiModifiers>> = HashMap::new();
+        let mut consumers = crate::UiModifiers::default();
+        for context in self.contexts.iter().filter(|context| context.enabled()) {
+            let rows = context.modifier_metadata();
+            for (id, mask, _) in &rows {
+                let eligible = mask.filter(|mask| !intersects(*mask, consumers));
+                match masks.entry(id.clone()) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(eligible);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        entry.insert(None);
+                    }
+                }
+            }
+            for (_, _, consumed) in rows {
+                consumers.shift |= consumed.shift;
+                consumers.control |= consumed.control;
+                consumers.alt |= consumed.alt;
+                consumers.command |= consumed.command;
+            }
+        }
+        masks
+            .into_iter()
+            .filter_map(|(id, value)| value.map(|value| (id, value)))
+            .collect()
+    }
+
+    fn dispatch_to_contexts(&mut self, event: InputEvent) -> bool {
         let mut consumed = false;
         for context in &mut self.contexts {
             if context.handle_event(event, &self.pressed_mouse_buttons) {
@@ -286,9 +334,36 @@ impl InputManager {
                 }
             }
         }
+        consumed
+    }
+
+    // 一个 ModifiersChanged 是原子快照：先投递各组真实变化，再记录一次 Action 边沿，
+    // 避免 Alt→Control 同快照切换使两组 OR 绑定产生虚假的 Completed/Started。
+    fn observe_modifiers(&mut self, state: winit::keyboard::ModifiersState) -> bool {
+        let before = self.current_action_samples();
+        let mut consumed = false;
+        for (modifier, pressed) in [
+            (ModifierKey::Shift, state.shift_key()),
+            (ModifierKey::Control, state.control_key()),
+            (ModifierKey::Alt, state.alt_key()),
+            (ModifierKey::Command, state.super_key()),
+        ] {
+            if self.modifier_state[modifier.index()] != pressed {
+                self.modifier_state[modifier.index()] = pressed;
+                consumed |= self.dispatch_to_contexts(InputEvent::Modifier {
+                    modifier,
+                    state: if pressed {
+                        ElementState::Pressed
+                    } else {
+                        ElementState::Released
+                    },
+                });
+            }
+        }
         let after = self.current_action_samples();
         self.record_changed_action_states(&before, &after);
         self.record_instant_chord_starts(&before, &after);
+        self.ui.modifiers_changed(state);
         consumed
     }
 
@@ -313,7 +388,7 @@ impl InputManager {
                 return consumed;
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.ui.modifiers_changed(modifiers.state());
+                return self.observe_modifiers(modifiers.state());
             }
             WindowEvent::Ime(Ime::Commit(text)) => self.ui.commit_text(text),
             WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
@@ -506,6 +581,7 @@ impl InputManager {
         self.pending_chord_starts.clear();
 
         InputFrame {
+            modifier_masks: self.configured_modifier_masks(),
             actions,
             pointer_position: self.cursor_position,
             ui: self
@@ -523,6 +599,7 @@ impl InputManager {
     pub fn retire_content_input(&mut self) {
         self.cursor_position = None;
         self.pressed_mouse_buttons.clear();
+        self.modifier_state = [false; 4];
         for context in &mut self.contexts {
             context.cancel();
         }
@@ -539,6 +616,7 @@ impl InputManager {
     fn focus_lost(&mut self) {
         self.cursor_position = None;
         self.pressed_mouse_buttons.clear();
+        self.modifier_state = [false; 4];
         for context in &mut self.contexts {
             context.cancel();
         }
@@ -914,12 +992,19 @@ fn normalize_ui_scroll_delta(delta: Vec2, unit: ScrollUnit) -> Vec2 {
 
 #[derive(Clone, Debug, Default)]
 pub struct InputFrame {
+    modifier_masks: HashMap<ActionId, crate::UiModifiers>,
     actions: HashMap<ActionId, InputActionSnapshot>,
     pointer_position: Option<Vec2>,
     ui: UiInputFrame,
 }
 
 impl InputFrame {
+    /// 当前唯一启用、无 trigger 且纯 aggregate Modifier 的配置 OR mask。
+    /// 歧义、混合键绑定、停用或可能被更高优先级消费时返回 None。
+    /// 这是配置事实，供窄 Input adapter 对有序指针事件快照求值，不是最终按住状态。
+    pub fn modifier_mask(&self, id: impl AsRef<str>) -> Option<crate::UiModifiers> {
+        self.modifier_masks.get(id.as_ref()).copied()
+    }
     /// 借用字符串直接查询，不会为临时 [`ActionId`] 分配内存。
     pub fn action(&self, id: impl AsRef<str>) -> Option<&InputActionSnapshot> {
         self.actions.get(id.as_ref())
@@ -2011,3 +2096,7 @@ mod tests {
         assert!(chorded.triggered("special"));
     }
 }
+
+#[cfg(test)]
+#[path = "manager_modifier_tests.rs"]
+mod modifier_tests;

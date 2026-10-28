@@ -425,6 +425,10 @@ impl BlueprintEditor {
             to_pin,
             data_type,
         };
+        // 已有的同一合法连接不重排库存；重复确认可由 Project 验证为零历史。
+        if self.connections.contains(&new) {
+            return Ok(());
+        }
         self.connections
             .retain(|connection| !connection.is_replaced_by(&new));
         self.connections.push(new);

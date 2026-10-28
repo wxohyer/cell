@@ -8,7 +8,7 @@
 当前能力包括：
 
 - `digital`、`axis1d`、`axis2d` 三种 Action；
-- 键盘、鼠标键、纵向滚轮、二维滚动、指针位移、触控板捏合/旋转/滑动共 8 类 Binding；
+- 键盘、修饰键组、鼠标键、纵向滚轮、二维滚动、指针位移、触控板捏合/旋转/滑动共 9 类 Binding；
 - 可启停且有优先级的 Context，以及同时阻止低优先级 Action 和 EUI 文本注入的
   `consume`（适合全局快捷键）；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
@@ -23,6 +23,22 @@
 后续采样不会覆盖或重排该事实。`observe_window_focus`是非winit Host接入真实激活/失焦的
 相同Input边界，失焦继续清理键鼠状态与租约；这些API均不激活窗口或批准运行权限。
 `UiInputFrame::diagnostic_batch`仅是可选诊断关联，默认None，不改变事件顺序、消费或作品身份。
+
+`modifier` Binding 显式表达不分左右的 `alt`、`control`、`shift`、`command` 组，例如
+`(type: "modifier", modifier: "alt")`。Window adapter 把真实 `ModifiersChanged` 原子
+快照映射为 `InputEvent::Modifier`；无需同时收到物理 KeyboardInput，也不会合成左右
+KeyCode。旧 `keyboard` Binding 仍只消费真实侧键，失焦和内容输入退休清理组状态。
+直接回放修饰键组应投递 `InputEvent::Modifier`，不以 AltLeft 等物理事件冒充平台组事实。
+
+`InputFrame::modifier_mask` 只返回当前唯一启用、无 Trigger、纯修饰键组数字动作的
+配置 OR mask；停用、移除、歧义、混合键绑定或可能被更高优先级消费时返回 None。
+窄 Input adapter 可用该配置解释当前有序指针事件的修饰键快照，避免用帧末 held 状态
+重解释较早的点击。此接口只提供配置事实，不授予项目权限，也不替代确认命令校验。
+
+Cell Editor 的受管理蓝图断开指针绑定要求可用的纯 Modifier mask；mask 不可用时
+即使帧末 Action active 也拒绝解释为断开。自定义的旧 Keyboard-only 断开配置应迁移
+为 `modifier` Alt/Control；其它物理键绑定不受影响。独立、未管理的视图仍可接收明确
+的设备无关断开动作 bool，生产与测试不再使用不同的硬编码修饰键回退。
 
 ## 快速开始
 

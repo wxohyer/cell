@@ -24,8 +24,8 @@
                             (type: "keyboard", key: "KeyD"),
                         ], triggers: [(type: "chord", action: "shortcut.command")]),
                         (name: "blueprint.disconnect", bindings: [
-                            (type: "keyboard", key: "AltLeft"), (type: "keyboard", key: "AltRight"),
-                            (type: "keyboard", key: "ControlLeft"), (type: "keyboard", key: "ControlRight"),
+                            (type: "modifier", modifier: "alt"),
+                            (type: "modifier", modifier: "control"),
                         ]),
                         (name: "view.blueprint-maximize", consume: true, bindings: [(type: "keyboard", key: "Space")], triggers: [(type: "chord", action: "shortcut.command")]),
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),

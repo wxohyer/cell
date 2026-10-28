@@ -500,6 +500,8 @@ pub struct BlueprintInputActions {
     /// 作者快捷键归应用管理，独立视图夹具保留本地路由。
     pub author_shortcuts_managed: bool,
     pub disconnect: bool,
+    /// Input 提供的无歧义修饰键配置；在窄适配器按当前指针事件求值。
+    pub disconnect_modifiers: Option<eui::UiModifiers>,
     pub confirm: bool,
     pub cancel: bool,
     pub delete: bool,
@@ -1997,7 +1999,12 @@ impl BlueprintViews {
         let mut s = self.state.borrow_mut();
         let before = s.disconnect_cursor;
         s.disconnect_cursor = point.filter(|_| {
-            s.input_actions.disconnect && s.context.is_some() && !s.read_only && !s.busy
+            s.input_actions.disconnect
+                && (!s.input_actions.author_shortcuts_managed
+                    || s.input_actions.disconnect_modifiers.is_some())
+                && s.context.is_some()
+                && !s.read_only
+                && !s.busy
         });
         if before != s.disconnect_cursor {
             s.epoch = s.epoch.wrapping_add(1);
@@ -5879,7 +5886,9 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas)
             && editor_input::disconnect_requested(
                 self.state.borrow().input_actions.disconnect,
+                self.state.borrow().input_actions.disconnect_modifiers,
                 &pointer,
+                self.state.borrow().input_actions.author_shortcuts_managed,
             )
         {
             let (origin, scale) = self.transform(&document);
@@ -6584,6 +6593,14 @@ mod tests {
         let second = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
+        views.set_input_actions(BlueprintInputActions {
+            disconnect_modifiers: Some(input::UiModifiers {
+                alt: true,
+                control: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         views.sync(Some(graph.clone()), Some(first), "test".into());
         views.set_edit_context(Some(edit_context()), false, false);
         let mut scene = eui::UiScene::new(View::new(kind, views.state.clone()));

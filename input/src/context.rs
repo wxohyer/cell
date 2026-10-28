@@ -70,6 +70,40 @@ impl InputContext {
         self.name.as_ref() == name
     }
 
+    /// 仅暴露配置事实；无 trigger、纯 aggregate Modifier 的数字动作可在指针事件时求值。
+    pub(crate) fn modifier_metadata(
+        &self,
+    ) -> Vec<(ActionId, Option<crate::UiModifiers>, crate::UiModifiers)> {
+        self.actions
+            .iter()
+            .map(|action| {
+                let mut mask = crate::UiModifiers::default();
+                let mut pure = !action.bindings.is_empty();
+                for binding in &action.bindings {
+                    match binding.modifier_key() {
+                        Some(crate::ModifierKey::Shift) => mask.shift = true,
+                        Some(crate::ModifierKey::Control) => mask.control = true,
+                        Some(crate::ModifierKey::Alt) => mask.alt = true,
+                        Some(crate::ModifierKey::Command) => mask.command = true,
+                        None => pure = false,
+                    }
+                }
+                let eligible =
+                    (pure && action.kind == ActionKind::Digital && action.triggers.is_empty())
+                        .then_some(mask);
+                (
+                    action.id.clone(),
+                    eligible,
+                    if action.consume {
+                        mask
+                    } else {
+                        Default::default()
+                    },
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn action_definitions(
         &self,
     ) -> impl Iterator<Item = (&ActionId, ActionKind, &[TriggerConfig])> {

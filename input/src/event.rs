@@ -14,6 +14,25 @@ pub enum ScrollUnit {
     Pixel,
 }
 
+/// 不区分左右侧的真实平台修饰键状态；不伪造物理 KeyCode。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModifierKey {
+    Shift,
+    Control,
+    Alt,
+    Command,
+}
+impl ModifierKey {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Shift => 0,
+            Self::Control => 1,
+            Self::Alt => 2,
+            Self::Command => 3,
+        }
+    }
+}
+
 /// 与 `WindowEvent` 结构解耦、可被输入映射消费的底层事件。
 ///
 /// [`InputManager`](crate::InputManager) 会把 `winit::event::WindowEvent`
@@ -21,6 +40,10 @@ pub enum ScrollUnit {
 /// 直接构造这些事件。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputEvent {
+    Modifier {
+        modifier: ModifierKey,
+        state: ElementState,
+    },
     Keyboard {
         key: KeyCode,
         state: ElementState,
@@ -59,7 +82,10 @@ impl InputEvent {
     pub(crate) const fn is_release(self) -> bool {
         matches!(
             self,
-            Self::Keyboard {
+            Self::Modifier {
+                state: ElementState::Released,
+                ..
+            } | Self::Keyboard {
                 state: ElementState::Released,
                 ..
             } | Self::MouseButton {
@@ -77,7 +103,7 @@ impl InputEvent {
             Self::MouseWheel(value) | Self::TouchpadPinch(value) | Self::TouchpadRotate(value) => {
                 value.is_finite()
             }
-            Self::Keyboard { .. } | Self::MouseButton { .. } => true,
+            Self::Modifier { .. } | Self::Keyboard { .. } | Self::MouseButton { .. } => true,
         }
     }
 }

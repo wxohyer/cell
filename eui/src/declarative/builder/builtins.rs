@@ -1820,11 +1820,117 @@ impl Builder<'_> {
                 "spacing",
                 "font-size",
                 "color",
+                "checked-background",
+                "checked-hover-background",
+                "dot-color",
+                "focus-ring-color",
+                "focus-ring-width",
+                "focus-ring-offset",
             ],
         ) {
             styles::apply_radio_button_style(element, style, control.style_mut())?;
         }
         Ok(control)
+    }
+
+    /// 创建有界的配置式单选组；选项 key 是绑定值，未提供 value 时保持未选择。
+    pub(super) fn build_radio_group(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<RadioGroup, DeclarativeError> {
+        let mut options = Vec::new();
+        if element.children.len() > RadioGroup::MAX_OPTIONS {
+            return Err(build_error(
+                element,
+                "RadioGroup accepts at most 256 Item children",
+            ));
+        }
+        let mut keys = HashSet::new();
+        for item in &element.children {
+            if item.tag != "Item" || !item.children.is_empty() {
+                return Err(build_error(
+                    item,
+                    "RadioGroup only accepts leaf Item children",
+                ));
+            }
+            reject_item_binding(item)?;
+            let key = item
+                .attribute("key")
+                .ok_or_else(|| build_error(item, "RadioGroup Item requires key"))?;
+            if key.is_empty() || !keys.insert(key) {
+                return Err(build_error(
+                    item,
+                    "RadioGroup Item key must be nonempty and unique",
+                ));
+            }
+            bounded_segmented_text(key, item, "Item key")?;
+            let label = element_text(item);
+            bounded_segmented_text(&label, item, "Item text")?;
+            options.push(
+                crate::RadioOption::new(key, label).with_enabled(!strict_segmented_bool(
+                    item.attribute("disabled"),
+                    item,
+                    "Item disabled",
+                )?),
+            );
+        }
+        let mut group = RadioGroup::new(options);
+        group.set_controlled(element.attribute("bind").is_some());
+        group.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        group.set_block(bool_property(element, style, "block")?.unwrap_or(false));
+        group.set_size(
+            crate::RadioSize::parse(property(element, style, "size").unwrap_or("medium"))
+                .ok_or_else(|| {
+                    build_error(element, "RadioGroup size must be small, medium or large")
+                })?,
+        );
+        group.set_orientation(
+            match property(element, style, "orientation").unwrap_or("horizontal") {
+                "horizontal" => crate::RadioOrientation::Horizontal,
+                "vertical" => crate::RadioOrientation::Vertical,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "RadioGroup orientation must be horizontal or vertical",
+                    ));
+                }
+            },
+        );
+        group.set_option_type(
+            match property(element, style, "option-type").unwrap_or("default") {
+                "default" => crate::RadioOptionType::Default,
+                "button" => crate::RadioOptionType::Button,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "RadioGroup option-type must be default or button",
+                    ));
+                }
+            },
+        );
+        group.set_button_style(
+            match property(element, style, "button-style").unwrap_or("outline") {
+                "outline" => crate::RadioButtonVariant::Outline,
+                "solid" => crate::RadioButtonVariant::Solid,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "RadioGroup button-style must be outline or solid",
+                    ));
+                }
+            },
+        );
+        group.set_semantics_label(property(element, style, "semantics-label").map(str::to_owned));
+        if let Some(value) = property(element, style, "value") {
+            if !group.set_value(Some(crate::UiSelectionKey::Text(value.to_owned()))) {
+                return Err(build_error(
+                    element,
+                    "RadioGroup value must name an existing Item key",
+                ));
+            }
+        }
+        Ok(group)
     }
 
     /// 从源文字和样式构建标签，保留文本字面语义。

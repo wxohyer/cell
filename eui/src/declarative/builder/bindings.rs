@@ -884,6 +884,33 @@ pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
     )
 }
 
+/// RadioGroup 使用文本业务键双向同步；未知宿主键不覆盖当前合法值。
+pub(super) fn radio_group_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        |widget, property, value| {
+            if property != BindingProperty::Text {
+                return false;
+            }
+            let UiValue::Text(value) = value else {
+                return false;
+            };
+            let Some(group) = widget.as_any_mut().downcast_mut::<RadioGroup>() else {
+                return false;
+            };
+            // 空串是绑定协议的“未选择”，不会与合法的非空业务键冲突。
+            if value.is_empty() {
+                return group.value().is_some() && group.set_value(None);
+            }
+            let key = crate::UiSelectionKey::Text(value.to_owned());
+            if group.value() == Some(&key) {
+                return false;
+            }
+            group.set_value(Some(key))
+        },
+        standard_binding_value_from_action,
+    )
+}
+
 /// 以数字索引投影已有段身份，并从选择动作回收索引。
 pub(super) fn segmented_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)

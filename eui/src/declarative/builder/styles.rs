@@ -1879,6 +1879,35 @@ pub(super) fn apply_radio_button_style(
     }
     if let Some(value) = color(element, style, "color")?.flatten() {
         target.normal.label_color = value;
+        target.hover.label_color = value;
+        target.focus.label_color = value;
+        target.pressed.label_color = value;
+        target.selected.label_color = value;
+        target.selected_hover.label_color = value;
+    }
+    for (name, field) in [
+        ("checked-background", &mut target.selected.background),
+        (
+            "checked-hover-background",
+            &mut target.selected_hover.background,
+        ),
+        ("dot-color", &mut target.selected.dot_color),
+        ("focus-ring-color", &mut target.focus_ring_color),
+    ] {
+        if let Some(value) = color(element, style, name)?.flatten() {
+            *field = value;
+        }
+    }
+    if let Some(value) = color(element, style, "dot-color")?.flatten() {
+        target.selected_hover.dot_color = value;
+    }
+    for (name, field) in [
+        ("focus-ring-width", &mut target.focus_ring_width),
+        ("focus-ring-offset", &mut target.focus_ring_offset),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            *field = value.max(0.0);
+        }
     }
     Ok(())
 }
@@ -3076,6 +3105,12 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "padding",
             "spacing",
             "width",
+            "checked-background",
+            "checked-hover-background",
+            "dot-color",
+            "focus-ring-color",
+            "focus-ring-width",
+            "focus-ring-offset",
         ],
         "Splitter" => &[
             "orientation",

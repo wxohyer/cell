@@ -7,18 +7,18 @@
 
 ## 盘点口径
 
-维护基线为 `2e51aa6c` 加本轮按需编译（2026-10-26），交叉核对
+维护基线为 `ae294299` 加 RadioGroup 重构（2026-10-28），交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
 [`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry.rs)。
 
 | 口径 | 数量 | 说明 |
 | --- | ---: | --- |
-| 公开控件／布局入口 | **58** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
-| 对应公开 Widget 实现块 | **57** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
-| 默认公开控件／布局入口 | **50** | 全集 58 项中有 8 项可选；不包含其关闭的实现 |
-| 内置声明式注册标签 | 默认 **49**；全开 **59** | 全集含 56 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
+| 公开控件／布局入口 | **59** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
+| 对应公开 Widget 实现块 | **58** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
+| 默认公开控件／布局入口 | **51** | 全集 59 项中有 8 项可选；不包含其关闭的实现 |
+| 内置声明式注册标签 | 默认 **50**；全开 **60** | 全集含 57 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
 | 未作为独立工厂注册的公开入口 | **2** | ExternalImage 为 Rust-only；SplitterPanel 在 XML 中由 Splitter 专用解析 |
-| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 58 项 |
+| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 59 项 |
 
 `Frame` 是绘制装饰数据；XML `<Frame>` 构建 FrameContainer，不能再算一个 Widget。
 DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel 的标签别名。
@@ -48,13 +48,14 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 数字、圆点、状态徽标；可选一个内容 | [Badge](../src/widgets/badge.rs) | `Badge`；Value（count） | [Badge](components.md#badge) |
 | 包裹单个内容的缎带装饰 | [BadgeRibbon](../src/widgets/badge.rs) | `BadgeRibbon`；— | [Badge](components.md#badge) |
 
-## 操作与数据输入（13）
+## 操作与数据输入（14）
 
 | 功能与边界 | 核心 Rust 类型／源码 | XML 标签；绑定 | 相关文档 |
 | --- | --- | --- | --- |
 | 点击操作；类型、尺寸、图标、加载和禁用 | [Button](../src/widgets/button.rs) | `Button`；Text（文案） | [Button](button.md) |
 | 布尔选择和独立半选视觉 | [Checkbox](../src/widgets/checkbox.rs) | `Checkbox`；Checked | [Checkbox](checkbox.md) |
-| 单选项；互斥组由调用方管理 | [RadioButton](../src/widgets/radio_button.rs) | `RadioButton`；Checked | [公共契约](component-contract.md) |
+| 独立布尔单选项 | [RadioButton](../src/widgets/radio_button.rs) | `RadioButton`；Checked | [Radio](radio.md) |
+| 稳定键互斥组、方向键导航、圆形／按钮外观 | [RadioGroup](../src/widgets/radio_group.rs) | `RadioGroup`；Text（业务键） | [Radio](radio.md) |
 | 即时布尔切换；加载、只读、两态文字／图标 | [Switch](../src/widgets/switch.rs) | `Switch`；Checked | [Switch](switch.md) |
 | 稳定条目身份单选；横纵排列、尺寸、block | [SegmentedControl](../src/widgets/segmented.rs)、SegmentItem | `SegmentedControl`；Selected（数字索引）；Item 为数据 | [分段选择](segmented-control.md) |
 | 单／多行编辑、选择、IME、密码、装饰、清除和计数 | [TextInput](../src/widgets/text_input.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
@@ -143,7 +144,7 @@ Scene 统一负责浮层次序、命中、关闭与焦点；应用消费 Action 
 | TabView | `Tab` | TabPage 数据及一个内容 Widget |
 | Collapse | `CollapseItem`、`HeaderExtra`、`Content` | 正文与标题附加内容；HeaderExtra 的 start 为必填预留宽度 |
 | DockPanel | `Top`、`Bottom`、`Left`、`Right`、`Center` | 停靠区域及一个内容 Widget |
-| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 58 项计一次 |
+| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 59 项计一次 |
 | ApplicationLayerHost | `Content`、`GlobalOverlays` | 根内容与浮层区域；Content 恰好一个 Widget |
 
 内部 [ColorField](../src/widgets/color_picker/fields.rs)、

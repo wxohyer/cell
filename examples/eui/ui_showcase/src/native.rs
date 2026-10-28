@@ -3,9 +3,8 @@ use eui::{
     Button, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
     DividerOrientation, HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty,
     InspectorValue, Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover,
-    PopoverStyle, ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text,
-    TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
-    Window, WrapBox,
+    PopoverStyle, ProgressBar, Renderer, Select, SelectOption, StrokeStyle, Text, TextStyle, VBox,
+    Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
     ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
@@ -305,13 +304,6 @@ impl Widget for NavigationContextPreview {
 
 fn build_data_entry_native() -> WidgetRef {
     let mut root = row();
-
-    let mut selection = card("RadioButton");
-    let mut radio_a = RadioButton::new("Compact");
-    radio_a.set_selected(true);
-    selection.push(radio_a);
-    selection.push(RadioButton::new("Comfortable"));
-    root.push(selection);
 
     let mut select_card = card("Select");
     let mut select = Select::from_options(vec![

@@ -30,11 +30,11 @@ use crate::{
         LayoutParticipation, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
         MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
         ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
-        Popover, ProgressBar, RadioButton, ScrollView, SegmentedControl, Select, SelectOption,
-        Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput, TreeNode, TreeView,
-        TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
-        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
-        Widget, WidgetId, WidgetRef,
+        Popover, ProgressBar, RadioButton, RadioGroup, ScrollView, SegmentedControl, Select,
+        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
+        TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
+        TypographyEditable, TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind,
+        UiFrame, UiScene, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -93,7 +93,8 @@ fn override_widget_attribute(
     theme: &Theme,
 ) -> Result<(), DeclarativeError> {
     if (tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label"))
-        || (matches!(tag, "SegmentedControl" | "Splitter") && name == "semantics-label")
+        || (matches!(tag, "SegmentedControl" | "RadioGroup" | "Splitter")
+            && name == "semantics-label")
         || (tag == "ProgressBar" && name == "info-text")
     {
         style.override_literal_attribute(name, value);

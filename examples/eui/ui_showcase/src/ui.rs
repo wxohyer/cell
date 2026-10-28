@@ -1608,6 +1608,7 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
 fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("filters.query".into(), UiValue::Text(String::new())),
+        ("radio.value".into(), UiValue::Text("apple".into())),
         (
             "formula.source".into(),
             UiValue::Text(crate::formula_lab::DEFAULT_SOURCE.into()),

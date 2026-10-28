@@ -460,6 +460,28 @@
               <Label class="value">内嵌面板 · 同一控件与输入路径</Label>
               <HBox class="demo-row"><ColorPicker id="color-demo-inline" value="#1677FF80" inline-palette="true" bind="demo.color-value" allow-clear="true" presets="#1677FF,#52C41A,#F5222D,#FAAD14"/><ColorPicker id="color-demo-inline-gradient" mode="gradient" value="linear-gradient(135deg, #1677FF 0%, #722ED180 50%, #F5222D 100%)" inline-palette="true"/></HBox>
             </VBox></Frame>
+            <Frame id="radio-demo-card" class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Radio · 单选组合</Label>
+              <Label class="value">整组一个 Tab 停靠点；方向键循环选择并跳过禁用项，Space 选择。已选项再次激活不重复通知。</Label>
+              <HBox class="demo-row">
+                <RadioButton id="radio-demo-alone" text="独立 Radio"/>
+                <RadioButton text="Disabled" disabled="true"/>
+                <RadioButton text="Disabled checked" checked="true" disabled="true"/>
+              </HBox>
+              <Label class="value">横向／纵向共享同一值 · disabled 选项保持可见</Label>
+              <HBox class="demo-row">
+                <RadioGroup id="radio-demo-basic" bind="radio.value" semantics-label="水果横向"><Item key="apple" text="Apple"/><Item key="pear" text="Pear" disabled="true"/><Item key="orange" text="Orange"/></RadioGroup>
+                <RadioGroup id="radio-demo-vertical" orientation="vertical" bind="radio.value" semantics-label="水果纵向"><Item key="apple" text="Apple"/><Item key="pear" text="Pear" disabled="true"/><Item key="orange" text="Orange"/></RadioGroup>
+                <Label class="value-accent" bind="radio.value"/>
+              </HBox>
+              <Label class="value">按钮形态 · outline／solid · Small／Medium／Large</Label>
+              <WrapBox class="demo-row">
+                <RadioGroup id="radio-demo-outline" option-type="button" size="small" bind="radio.value" semantics-label="描边水果"><Item key="apple" text="Apple"/><Item key="pear" text="Pear" disabled="true"/><Item key="orange" text="Orange"/></RadioGroup>
+                <RadioGroup id="radio-demo-solid" option-type="button" button-style="solid" bind="radio.value" semantics-label="填色水果"><Item key="apple" text="Apple"/><Item key="pear" text="Pear" disabled="true"/><Item key="orange" text="Orange"/></RadioGroup>
+                <RadioGroup id="radio-demo-large" option-type="button" size="large" value="apple" disabled="true" semantics-label="禁用按钮组"><Item key="apple" text="Apple"/><Item key="orange" text="Orange"/></RadioGroup>
+              </WrapBox>
+              <SizeBox width="480"><RadioGroup id="radio-demo-block" block="true" option-type="button" value="desktop" semantics-label="铺满平台"><Item key="desktop" text="Desktop"/><Item key="web" text="Web"/><Item key="all" text="All"/></RadioGroup></SizeBox>
+            </VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 

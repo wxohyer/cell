@@ -46,6 +46,7 @@ pub mod popover;
 mod pressable;
 pub mod progress_bar;
 pub mod radio_button;
+pub mod radio_group;
 #[cfg(feature = "retainer")]
 pub mod retainer;
 pub mod scene;
@@ -155,6 +156,9 @@ pub use progress_bar::{
     ProgressPercentPosition, ProgressSize, ProgressStatus, ProgressSteps, ProgressStroke,
 };
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
+pub use radio_group::{
+    RadioButtonVariant, RadioGroup, RadioOption, RadioOptionType, RadioOrientation, RadioSize,
+};
 #[cfg(feature = "retainer")]
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
 pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};

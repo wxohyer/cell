@@ -328,7 +328,7 @@ impl Widget for RadioButton {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let visual = if !self.enabled {
+        let mut visual = if !self.enabled {
             self.style.disabled
         } else {
             let pointer = RadioVisual::lerp(
@@ -343,6 +343,30 @@ impl Widget for RadioButton {
             RadioVisual::lerp(pointer, self.style.focus, self.interaction_motion.focus())
         };
 
+        let selection = self.selection_motion.value();
+        if self.enabled {
+            let selected = RadioVisual::lerp(
+                self.style.selected,
+                self.style.selected_hover,
+                self.interaction_motion.hover(),
+            );
+            visual = RadioVisual::lerp(visual, selected, selection);
+        }
+        let focus = self.interaction_motion.focus();
+        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
+            let radius = self.style.circle_radius
+                + self.style.focus_ring_offset
+                + self.style.focus_ring_width * 0.5;
+            renderer.draw_rounded_rect_aa(
+                Rect::from_center_size(self.circle_center, Vec2::splat(radius * 2.0)),
+                CornerRadii::same(radius),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, focus),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
         let circle_bounds = Rect::from_center_size(
             self.circle_center,
             Vec2::splat(self.style.circle_radius * 2.0),
@@ -357,7 +381,6 @@ impl Widget for RadioButton {
             )),
         );
 
-        let selection = self.selection_motion.value();
         if selection > 0.0 {
             let inner_radius = (self.style.circle_radius - self.style.dot_inset)
                 .clamp(0.0, self.style.circle_radius);
@@ -466,6 +489,12 @@ pub struct RadioButtonStyle {
     pub focus: RadioVisual,
     pub pressed: RadioVisual,
     pub disabled: RadioVisual,
+    /// 已选中项及其悬停状态；标签颜色独立于圆点。
+    pub selected: RadioVisual,
+    pub selected_hover: RadioVisual,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_offset: f32,
     pub border_width: f32,
     pub padding: Vec2,
     pub spacing: f32,
@@ -501,12 +530,27 @@ impl RadioButtonStyle {
                 palette.muted,
                 palette.muted,
             ),
+            selected: RadioVisual::new(
+                palette.accent,
+                palette.accent,
+                palette.on_accent,
+                palette.text,
+            ),
+            selected_hover: RadioVisual::new(
+                palette.accent,
+                palette.accent,
+                palette.on_accent,
+                palette.text,
+            ),
+            focus_ring_color: multiply_alpha(palette.accent, 0.35),
+            focus_ring_width: 2.0,
+            focus_ring_offset: 2.0,
             border_width: 1.0,
             padding: Vec2::new(4.0, 4.0),
             spacing: metrics.spacing,
-            font_size: 15.0,
+            font_size: 14.0,
             circle_radius: 8.0,
-            dot_inset: 5.0,
+            dot_inset: 4.0,
             min_size: Vec2::new(72.0, metrics.control_height_compact),
         }
     }
@@ -635,7 +679,7 @@ mod tests {
     fn radio_theme_and_selection_motion_are_paint_only() {
         let mut radio = RadioButton::new("Animated");
         assert_eq!(radio.style().circle_radius, 8.0);
-        assert_eq!(radio.style().circle_radius - radio.style().dot_inset, 3.0);
+        assert_eq!(radio.style().circle_radius - radio.style().dot_inset, 4.0);
         radio.layout(Vec2::ZERO, Vec2::new(200.0, 40.0));
         radio.mark_clean();
         radio.selected = true;

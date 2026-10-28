@@ -417,3 +417,10 @@ Clear 完整点击保焦，以及视口边缘面板与独立列滚动。编译/�
 TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式运行
 `cargo test --locked -p ui_editor --features memory-first-authoring time_picker --lib`，
 覆盖正式 Command 接受未保存作者状态、非法候选原子拒绝、SaveAll 与冷开。
+
+## Radio 验证卡
+
+Data Entry 页的 `radio-demo-card` 使用正式 RadioGroup 工厂和双向值绑定，提供横纵共享值、
+禁用选项、outline/solid、按钮三尺寸与 block。独立 RadioButton 保留 Checked 布尔绑定。
+方向键在组内循环并跳过禁用项；重复选择不产生业务变化，主题切换保留选择。
+合同与独立验证入口见 [Radio](../../../eui/docs/radio.md)。

@@ -1030,6 +1030,25 @@ impl WidgetFactoryRegistry {
             NoChildren
         );
         builtin!(
+            "RadioGroup",
+            Some(Text),
+            Some(radio_group_binding()),
+            build_radio_group,
+            &[
+                "value",
+                "bind",
+                "disabled",
+                "orientation",
+                "option-type",
+                "button-style",
+                "size",
+                "block",
+                "semantics-label"
+            ],
+            &[SelectionChanged],
+            KeyedMultiple
+        );
+        builtin!(
             "Badge",
             Some(Value),
             Some(badge_binding()),
@@ -1698,6 +1717,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "ColorPicker"
         | "Checkbox"
         | "SegmentedControl"
+        | "RadioGroup"
         | "ProgressBar"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,

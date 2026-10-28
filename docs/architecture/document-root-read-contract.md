@@ -1,8 +1,9 @@
 # 文档根读取合同：P4 前置
 
-> 日期：2026-10-26。状态：P4 实现前的读取语义合同与缺口登记，**不是 P4 已实现或验收通过**。
-> 源码观察基线：Main `bb5760a6dd5268800daea33327bc70880700693b` 加本轮在途 P3 修改；
-> 这里只列可见接口，不把在途实现当作已冻结产品事实。不定义新的 ABI、wire 字段或格式版本。
+> 日期：2026-10-29。状态：已批准 P4-A0 提前启动的读取语义合同；**不是 P4 已实现或验收通过**。
+> 当前源码基线：`cb2e7972`（`codex/large-document-p1`，含蓝图界面 V3）。本次仅同步合同，
+> 未复跑历史验收；当前三条首片均见[阶段进展](../development/large-document-p4-p6-progress.md)。
+> 本文不定义新 ABI、wire 字段、role 或版本，不增加 writer/容量/配额。
 
 本文将 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)、
 [ADR-0035 单基线](../adr/0035-single-project-format-baseline.md)与
@@ -29,9 +30,9 @@ Storage 只读取字节，领域 Adapter 定义合法语义与 canonical codec�
 | 同文件 `ProjectAuthorRootLease::read_component / materialize` | 每次经原 Port 复核凭证；typed component 不编码全文，完整物化显式传 max_bytes | 同步方法没有 OperationContext，不得声称已有页 I/O、可中途取消或后台 CPU 调度 |
 | [ProjectDocumentBytes](../../project/src/working_document.rs) | opaque root identity、共享不可变 body、有上界的显式 materialize | 内存 root identity 不等于持久 Saved anchor 或 CAS 路径 |
 | [read_author_document](../../project/src/author_read.rs) | 工作副本优先，否则保存/初始正文；请求绑定 project、asset、expected project revision、max_bytes；完整领域 references；不创建副本 | 多次调用要另冻结/复核作者 cursor；project revision 单独不能识别所有未保存作者变化 |
-| [read_saved_author_document](../../project/src/package_source_read.rs) | 请求精确 AssetRevision，委托正式 `read_resource_blob` 的 content role；返回完整 bytes/hash，再经领域验证与引用枚举 | P3-R2 要保证 revision 的不可变 Saved anchor；不能从 current ImageIndex 重建后冒充该 revision 原保存表示 |
+| [read_saved_author_document](../../project/src/package_source_read.rs) | 请求精确 AssetRevision，委托正式 `read_resource_blob` 的 content role；返回完整 bytes/hash，再经领域验证与引用枚举 | 已有 R2 精确 revision.content canonical Full anchor；未来 Chunked 映射须另审，不能从 current ImageIndex 重建旧保存表示 |
 | [saved_publication_snapshot / read_saved_publication_blob / read_resource_blob](../../project/src/resource_read.rs) | 已发布元数据来源与精确 project/asset/revision/role 的块读取；有身份、权限、长度/摘要和 read authority 检查 | 返回 Vec 的端口不是正文分页；已发布与作者目录要保持各自选择规则 |
-| [OperationContext](../../storage/src/storage.rs)、[ResourceReadPort](../../resources/src/read_port.rs) | cancellation、deadline、priority、单次预算与精确资源键；缓存仍需当前授权和领域证明 | 单次 with_budget 不等于多页/多依赖累计账本；`read_exact` 不替代可信 descriptor 的领域内容证明 |
+| [OperationContext](../../storage/src/storage.rs)、[ResourceReadPort](../../resources/src/read_port.rs) | 已有 cancellation、priority、byte_budget 与精确资源键；deadline 当前 NOT_SUPPORTED，目标见下文 | 单次 with_budget 不等于多页/多依赖累计账本；`read_exact` 不替代可信 descriptor 的领域内容证明 |
 
 接口存在仅是接线依据。P3-R2 Saved/冷恢复、P3-R4 正常项目能力和 P4 实际平台门仍按各阶段
 独立验证；本文不推定当前 Full/Delta 候选已对所有领域或正常依赖拓扑开放。
@@ -58,12 +59,19 @@ ADR-0036 批准：已注册作者文档先经领域验证及 canonical 编码，
 外部源先核原 hash/身份/权限/预算/映射；源文件原件不被覆盖，图片/音频/字体等二进制保留原字节。
 需要永久保留作者源排版时另存 source 资源/来源记录。
 
-P3-R2 必须让冻结 N 的 Saved revision 绑定其 canonical 不可变表示；读取时精确匹配该 anchor。
+R2 已实现冻结 N 的 Saved revision → 唯一 revision.content → canonical Full RawBody 不可变锚，
+见 [saved_anchor.rs](../../project/src/reference_format/saved_anchor.rs)与
+[load.rs](../../project/src/reference_format/load.rs)；读取时精确匹配该 anchor。
 它不要求 Saved 等于外部 raw，也不要求等于保存期间已继续编辑的当前 M。相同 Image 的重新
 表示、两个真实恢复 checkpoint、跨 Save 的 Undo/Redo/UndoSave/Preserve 与冷开，均不得使
-已选 Saved anchor 漂移。当前 `SavedOwner`/Image 关联不能独自证明这个前置已验收。
+已选 Saved anchor 漂移。历史 R2 运行范围见
+[阶段记录](../development/large-document-p2-p3-progress.md)，本次不重新认定其运行结果；
+`SavedOwner`/Image 关联本身不替代精确 revision 的读取与验证。
 
-P4 在**同一 Saved anchor 语义**上扩展不可变 chunk manifest；此处不冻结其字段、对象 role、
+P4-A0 先冻结 Full/Delta/未来 Chunked 的逻辑 identity、Saved representation anchor 与完整
+canonical 导出映射：当前 revision.content 是完整正文；未来须明确保留该合同或显式改版，
+descriptor 与正文返回类型分开，新增 role/version 与旧格式拒绝先审。A0 的 Full reader 不改格式。
+P4-A1 才在**同一 Saved anchor 语义**上接生产不可变页；此处不冻结其字段、对象 role、
 页大小、哈希布局或 ABI。完整正文 API 继续返回承诺的实际完整正文，不把 descriptor/manifest
 JSON 标成 `.bp/.eui` 正文。若增加 canonical 导出、封闭包导出或 root/page API，产品动作和
 返回类型须明确；不能借“canonical”重新解释已经生成的历史 revision。
@@ -101,7 +109,9 @@ JSON 标成 `.bp/.eui` 正文。若增加 canonical 导出、封闭包导出或 
 不冒充 fsync。OPFS/pack 依据瓶颈另立优化，Worker 依据同步 CPU/主线程门决定；spawn_local
 本身不证明 CPU 已离开主线程。
 
-异步读取在开始、I/O/解码批次、依赖扩展和结果交付前检查 OperationContext 的取消/超时。
+目标异步读取须在开始、I/O/解码批次、依赖扩展和结果交付前检查取消/超时；当前
+OperationContext 只有 cancel/priority/byte_budget，没有 deadline，超时是 NOT_SUPPORTED，
+不得由字段描述或 A0-1 受控包装冒称实现。A0-1 只能在同步 materialize 前后观察取消。
 超限在扩大分配/解压/图展开前拒绝。同步无取消点的现有 materializer 须受单次上限约束，
 不能仅给它包 async 就声称可中断。选择变化、撤权、关闭、替换任务取消旧世代；迟到结果
 只可回收其资源，不能覆盖新 source 的视图。只读取消不改作者、历史或 Saved；导入/发布
@@ -134,8 +144,22 @@ Full/Delta 与未来 Chunked 共用上述 source、Saved anchor、授权、预�
 快开的证明。若复用先前验证结论，须绑定精确根/codec/验证规则与信任来源；不能跳过未验证
 依赖让 scope 可编辑。陌生根完整验证、已验证根按需读取、可取消只读浏览壳分别验收。
 
-P4 实施之前须复核 P3-R1/R2/R3 基线、特别是 canonical Saved anchor/两个真实恢复 checkpoint，
-以及 P3-R4 在当前合法规模下的正常项目/领域/依赖操作。P4-B 扩展分页与容量，不负责首次解除
-两 owner/无依赖等首片限制；P3-core 受限候选不能代替 normal-project 通过。
-P4-A/B/C/D 仍须用同一候选完成 Native 与真实 Chrome/IDB、局部编辑读写、精确旧 Saved/旧 root、
-保存重开、全部必要消费者及越限前拒绝；本文与消费者清单仅是可并行的文档前置。
+P4-A0 可提前完成受限、默认关闭的 Full reader 与只读计数/作业协议，不等待整体 R4。
+首片 A0-1 仅原 author_root_lease 已有 working_copy 的 ConfirmedAuthor Full 受控 read job：
+旧根每次核授权/lifecycle，单调累计请求/逻辑字节及 max_full_bound，取消在前后检查。
+不新增 Saved 凭证/wire，不宣称物理分页、同步中途取消或精确实际 encode；精确 Saved 和
+更多来源/消费者留 A0-2。A0 整体依赖相关 Blueprint canonical Full/Saved、原 CID、Save N/tail M、身份/pin 的冻结事实；
+不改 writer/格式/配额，不提升 normal-project 或局部页/容量状态。reader 作业从 A0 即固定
+source、权限、生命周期和累计预算，A1 直接复用，不能等 C 阶段补账本。
+
+P4-A1 生产页依赖 A0 和相关 R4D Blueprint producer、稳定 Node/Pin/owner、Saved/恢复事实；
+具体格式映射先审，发布/load/Saved witness/closure ledger 同片闭合。B1 专门覆盖 Catalog、
+Folders、ResourceArchive 三层根并依赖 R4C；B2 按相关 R4D/E/F 推广其它领域；C 随 A1 起
+逐消费者接线。D0/D1 容量开放仍依赖相关 R4E 的多 owner/依赖与必要消费者闭包。
+当前 Blueprint 正文 32 MiB、delta 4 MiB、正反 Diff 8 MiB 仍有效；100 MiB 整项目含附件与
+单正文容量分别登记，不能抬高一个数字推定全部消费者通过。
+
+各生产片用同一候选完成 Native 与真实 Chrome IDB、精确旧 Saved/旧 root、保存重开及
+受影响消费者；A1 同时计页写入与全文 encode/hash/验证、CPU/I/O/峰值，陌生根完整验证与
+已验证根局部读分别验。GUI/属性/渲染后置、Preview 暂停，当前 Full 准备不能填为这些轴通过。
+P5 删除保护与剩余边见[生存期合同](project-object-liveness-contract.md)。

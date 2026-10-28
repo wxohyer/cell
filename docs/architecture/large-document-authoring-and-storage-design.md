@@ -3,6 +3,9 @@
 状态：**2026-10-26，用户已批准修订方案及作者文档统一规范编码入库；按阶段恢复实施。**
 2026-10-27用户调整：UI属性面板按行更新移出本次，后续统一规划界面刷新；当前P3及
 后续存储/容量阶段不以该刷新优化为前置。
+2026-10-29 用户批准 P4/P5/P6 复核细化，当前源码基线 `cb2e7972`（含蓝图 V3）；
+本次合同同步不复跑历史验收。先合同独立提交，再并行 A0 Full reader、P5-A 只读准备、
+P6 外围账本，当前片与未验状态见[进展账本](../development/large-document-p4-p6-progress.md)。
 本次按现有代码重新审查 P2–P6，
 替换旧方案中已经不适用的后续安排；不是新格式、容量或 GC 已上线的声明。
 P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
@@ -14,13 +17,15 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 用户已取消旧项目格式兼容。批准的 canonical / Saved 合同见
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)；实现状态仍由阶段证据决定。
 
-## 1. 推荐结论与当前事实
+## 1. 推荐结论、历史动因与当前基线
 
 保留唯一 ProjectSession、领域 reducer、共享不可变历史、CAS 和受独占 writer 保护的
 原子发布。调整作者接受与持久化投影的分工、Saved 精确来源、维护调度及读取/回收合同。
 不再把每次预算失败都处理成一次独立索引替换；不另换存储引擎或另建作者仓库。
 
-| 当前代码事实 | 设计判断 |
+下表保留 2026-10-26 的历史动因；不能以其旧 producer、Saved 和预算状态判断当前能力。
+
+| 当时观察 | 设计判断 |
 | --- | --- |
 | A18 在一次接受中构造 history projection、Request/Diff/Terminal、各索引根、StateRoot、WalFrame 及派生配额账 | 内存接受被完整持久化元数据路径约束；应分层，不只是局部换容器 |
 | 已实施局部优化，各次实测拒绝边界为 cursor 9、131、151，仍耗尽同一 Hot256 | 长期编辑的完整准入合同尚未成立；性能改善须由可比配对测量证明，这些计数不是 CPU 时间 |
@@ -30,7 +35,14 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 | SavedOwner 通过 ImageId 关联当前表示，Full 表示可在 checkpoint 重锚 | Saved 必须锚定确切版本的不可变表示，不能从当前 ImageIndex 反推旧字节 |
 | retention 目前是保守扫描，报告始终不授权删除 | P3/P4 先形成精确根与读者合同，P5 再做真实回收 |
 
-当前实现、测试与未完成项详见[审查记录](../development/large-document-p2-p6-design-review-2026-10-26.md)。
+当前 `cb2e7972` 已包含 R2 的精确 revision.content canonical Full Saved anchor、R3 的
+原 plan/事实与详情生命周期，以及 R4C 生命周期和 R4D 蓝图节点/连线/V3 的限定交付。
+源码与运行范围分别见[实施记录](../development/large-document-p2-p3-progress.md)、
+[能力矩阵](../development/large-document-p3-r4-capability-matrix.md)与
+[蓝图 V3](../development/blueprint-ui-workflow-v3.md)；本次未复跑其外部收据。
+22 Role / 21 typed、Folders/Archive/resource effects 与剩余根缺口见
+[生存期合同](project-object-liveness-contract.md)。整体 R4D/E/F、normal-project、页/容量和 GC
+不能从这些局部交付推定完成。历史审查详见[原记录](../development/large-document-p2-p6-design-review-2026-10-26.md)。
 旧 Chrome、Native 并发和新 Native 结果属于各自候选，不能拼成当前版本总体通过。
 
 ## 2. 保留的权威与统一数据流
@@ -141,7 +153,8 @@ source 与 durable source 的映射、prepared 的旧源校验、原结果引用
 资源包和外部来源应先核原始封包的摘要、身份/版本映射、权限和预算，再规范化目标作者
 候选；不能先重编码后省略原来源验证。
 
-这是用户已批准的作者文件行为调整；当前候选实现仍保留输入 raw，尚须分阶段改造。
+这是用户已批准的作者文件行为调整；当时候选保留输入 raw 的缺口已由后续 R2 canonical
+Full/精确 Saved anchor 实现替代，实际范围见阶段记录。
 原 raw-512 红灯保留，按新合同重新冻结 oracle：输入语义/ID不变、Saved 为批准的 canonical
 表示、外部源原件不变、Undo/Save/重开和包导出一致，并保留原失败证据。
 
@@ -173,8 +186,8 @@ WAL”区分并公开统计，不能同时宣称持久 CID 幂等和全部持久
 不夹入保 wire 的分层试验。
 
 新格式默认启用前必须有通用能力矩阵：项目创建与打开、资产/目录/设置、BP/UI/Scene 的
-既有合法常用编辑、资源依赖、保存/历史/导入导出及必要读取者。当前两 owner、无依赖、
-only nodes_move 的限制只属于验证切片；P4 的新增容量不能承担现有合法操作的功能欠账。
+既有合法常用编辑、资源依赖、保存/历史/导入导出及必要读取者。早期两 owner、无依赖、
+only nodes_move 只属于当时验证切片，当前 producer 以能力矩阵为准；P4 的新增容量不能承担现有合法操作的功能欠账。
 通用化时还须移除 Terminal 中全 owner 数组等首片便利表示，改用确切不可变根或有界
 scope 投影，避免每次接受复制所有资产。涉及字段变化时单独审查 schema；不夹入首步保 wire 试验。
 
@@ -211,6 +224,15 @@ P2 的结构 delta、可见图切片与 mesh/hit 同版本继续作为独立门�
 表示共用不可变文档锚点；不能让 chunk 成为第二项目仓库。Catalog/AssetRevision 也要
 分页，单次普通修改只重写脏页和必要索引路径。32–128 KiB 仅作实验起点，不预先冻结万能页大小。
 
+批准任务图细分为 A0 Full reader/映射与作业协议、A1 Blueprint 页、B1 Catalog/Folders/Archive、
+B2 其它领域、C 消费者、D0 profile 与 D1 开放。A0 可提前，不等待整体 R4；首片 A0-1 仅已有
+working copy 的 ConfirmedAuthor Full 受控 read job，精确 Saved 和其它来源/消费者留 A0-2。
+当前 root lease/单次 materialize 可复用，不新加 Saved 凭证、writer、wire 或配额。
+未来 Chunked 的 revision.content/role/version/拒绝策略先审，生产发布/load/Saved witness/
+closure ledger 同片闭合；相关 Blueprint R4D producer/身份/Saved/恢复基线稳定后才进入 A1。
+B1 接 R4C 生命周期与大量 retired/墓碑/revision，B2 逐域接 R4D/E/F；C 从 A1 起逐项接线。
+读取协议与累计账本从 A0 起冻结，不等页写完才补。详见[根读取合同](document-root-read-contract.md)。
+
 | 消费者 | 目标边界 |
 | --- | --- |
 | Editor / Inspector / CLI查询 | 精确 source 下按字段、活动 scope 和页读取；保完整权限、分页结束及预算 |
@@ -231,20 +253,26 @@ Reader handle 从 P4 接线时就注册确切强根和生命周期，供 P5 使�
 再优化可信根快开；未知来源必须完成所需验证后才开放对应作者 scope。浏览壳先出现与
 可编辑必须分开计时，不能用未经证明的“本地可信”保证两秒可编辑。
 
-5k/10k、20/100 MiB 是独立正式容量门：领域节点/边/图、附件、文本与大值、历史、内存、
+当前 Blueprint 正文 32 MiB、delta 4 MiB、正反 Diff 8 MiB 不变；100 MiB 总项目含附件
+与 100 MiB 单正文分别登记。5k/10k、20/100 MiB 是按 profile 的目标，不是已开放容量，
+D1 仍要求相关 R4E 多 owner/依赖及全部消费者。领域节点/边/图、附件、文本与大值、历史、内存、
 冷开、保存、消费者、Native/Web 均须通过。取消旧项目兼容，不取消新内容导入验证、
 原子发布和未知结果恢复；不保留旧项目转换器、双 writer 或旧 reader 兼容矩阵。
 
 ## 8. P5：精确根、可审阅保留与安全回收
 
 P3 就定义角色的强边、浅强边、弱承诺和验证依赖；实际冷开仍必读的对象必须受到保护。
-P4 接入所有读者，P5 才执行删除。现有 retention 扫描及受控旧 GC 测试可作基础，不能
+P4 接入所有读者，P5 才执行删除。P5-A 可提前做当前 22 Role/边/holder 静态 inventory、
+独立 oracle 与只读报告准备；prep1 不等于全图退出，root_coverage=BLOCKED、
+deletion_authorized=false。R2 anchor 与 R3 fact/detail 既有实现不再标待开发；剩余是
+全部用途 union、根交接、跨进程/Tab reader、维护代际及可恢复逐批删除。现有 retention 扫描及受控旧 GC 测试可作基础，不能
 直接用于新 CAS 图；任意 blob 字符串扫描只可保守诊断，不能授权删除。
 
 根集包括当前 Published、accepted author、Undo/Redo、选定 Saved、保留版本/精确 pins、
 有效 WAL/checkpoint、SaveFlight、Unknown 原/候选根、导入 staging、活跃读取/运行/导出。
-parent 与终态 archive 不得无条件保留全部历史内容；但在验证协议解除依赖前也不能直接
-标成弱边删除。CID 事实与正文详情的退休按前述合同分别处理。
+ResourceArchive 的 exact owner ImageRef 是 Restore 承诺，不能视为垃圾；current/selected/
+history/result 用途独立 union。parent metadata 与终态事实不自动永久保留全部历史正文；
+验证依赖解除前不能直接标弱删除。CID 事实与正文详情退休按前述合同分别处理。
 
 推荐先交付 typed dry-run，再接完 reader lease，最后用现有 writer fence、原计划确认与
 有界删除原语实现逻辑 quarantine/sweep。Native 删除后目录确认失败可能已有副作用；
@@ -261,6 +289,11 @@ QA 隔离项目的删除演练与用户原项目的实际清理分开授权、�
 ## 9. P6：持续验证与最终产品交付
 
 验证贯穿各阶段；P6 负责最后同一候选的联合验收和启用决定，不成为所有缺陷的终点堆栈。
+P6-core 与 P6-gui 分组：core 保留实际 CLI、Native 真实文件、真实 Chrome IDB 和完整作品
+语义、容量/故障/长会话/回收后消费者；gui 当前后置，独立验真实输入、属性/结构与界面冷开。
+P6-final 仍要求两组和 P4/P5 前置闭合。外围账本关联 source→build→artifact→test→run/GUI，
+既有[输入 verifier](../development/acceptance-candidate-verifier.md)仍只核列出字节/名单，
+不执行命令、不认证构建来源，也不把历史 recorded hash 当实际文件已核。
 必须分别记录编译、合成单测、实际 CAS/Session、进程/浏览器冷开、真实 GUI/CLI、视觉与
 物理空间。无窗口 CellEditor 输入测试不能替代 OS 窗口，fresh Provider 不能替代进程冷启。
 
@@ -276,9 +309,11 @@ Undo、全部必要消费者、Native 与真实 Chrome。旧项目迁移/旧 rea
 ## 10. 已批准调整与执行边界
 
 用户已批准：保留核心权威与已验证基础；分离接受/持久投影；统一新作者 canonical 策略与
-独立 Saved 锚点；P3/P4 前置对象根和读者合同；P2 定向行更新；P4 专注语义分页及消费者；
+独立 Saved 锚点；P3/P4 前置对象根和读者合同；P2 定向行更新保留设计但实施后置；P4 专注语义分页及消费者；
 P5 独立授权删除；P6 贯穿式验证加最终同源验收。OPFS/pack/预览优化不进入当前关键路径。
 
 这些建议不要求丢弃已有源码。具体保留/改造映射、阶段顺序和退出条件见
-[实施计划](../development/large-document-authoring-implementation-plan.md)。后续按该计划先 P3、后 UI 行级更新；每阶段测试、实际运行验收、文档同步后独立提交。
+[实施计划](../development/large-document-authoring-implementation-plan.md)。后续按相关依赖分片推进，
+A0/P5-A 准备/P6 账本可并行，共享 Core 一次一包；不再使用历史 R1a 活跃指针。
+每片按有限合同审查、验证、文档同步后独立提交；GUI/属性/渲染后置，不自动启动 UI 行级更新。
 GC 对真实原项目的执行仍须落在已确认的具体保留计划内，Preview 优化继续暂停。

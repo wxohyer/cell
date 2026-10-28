@@ -14,7 +14,14 @@ pub use creation_recovery::{
 mod desktop_startup;
 pub mod diagnostics;
 mod diff;
+#[cfg(feature = "memory-first-authoring")]
+mod document_root_reader;
 mod domain;
+#[cfg(feature = "memory-first-authoring")]
+pub use document_root_reader::{
+    ProjectConfirmedAuthorSource, ProjectDocumentReadLimits, ProjectDocumentReadUsage,
+    ProjectFullAuthorReadRequest, ProjectFullAuthorReader,
+};
 mod reference_format;
 pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;

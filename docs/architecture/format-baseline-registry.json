@@ -2892,6 +2892,11 @@
       "reason": "Internal schema-1 variable/interface field delta with complete owner/member references and before/after values; transition/apply_member validates version, scope and field kinds inside Project recovery/history, not an independent author file"
     },
     {
+      "owner": "editor/blueprint/src/incremental_adapter/topology.rs",
+      "type": "TopologyDelta",
+      "reason": "Internal schema-1 reversible node/wire topology delta inside Project recovery/history, not an independent author envelope; strict fields, 4 MiB bound, exact AssetId/GraphRef and operation-specific before/after images are validated by validate_persisted/TopologyDelta::validate; apply_topology checks the current definition/graph/before image and reopens the complete owning Program codec"
+    },
+    {
       "owner": "release/src/manifest.rs",
       "type": "DomainCodec",
       "reason": "Nested domain codec identity/version requirement in cell.runtime_package Manifest; owning domain validates opaque runtime descriptor payload, not a separate envelope"
@@ -4733,8 +4738,16 @@
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "transition",
       "serde_call": "serde_json::from_value",
-      "count": 3,
-      "review": "nested_dto_or_third_party; decodes bounded MemberDelta, MoveBatch or NodeDelta and delegates to version/owner/before-image checked transitions; these are internal recovery/history deltas, not author envelopes",
+      "count": 4,
+      "review": "nested_dto_or_third_party; decodes bounded TopologyDelta, MemberDelta, MoveBatch or NodeDelta; topology dispatch first validates the strict schema-1 asset/GraphRef payload, then apply_topology verifies the exact current before image and complete owning Program codec; all four remain internal recovery/history deltas, not author envelopes",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/topology.rs",
+      "function": "validate_persisted",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; checks the 4 MiB encoded bound before strict TopologyDelta decode, then validates schema 1, exact asset/complete GraphRef, graph budgets and operation-specific before/after structure; persisted wire no-op proofs are rejected; owning-definition/type compatibility and exact current before-image checks remain with full transition/replay",
       "families": []
     },
     {

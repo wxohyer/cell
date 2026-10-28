@@ -2,7 +2,11 @@
 
 状态：**2026-10-26，用户已批准修订方案及作者 canonical 入库，恢复分阶段实施。**
 2026-10-27 范围调整：用户将 UI 属性面板按行更新移出本次计划，后续统一规划界面刷新。
-当前继续 P3 热路径、保存恢复、发布/结果生命周期及正常项目接入；不在 P3 后自动接 Inspector 刷新优化。
+当前继续正常项目能力分片；不在 P3 后自动接 Inspector 刷新优化。
+2026-10-29 用户批准 P4/P5/P6 复核后的细化：先独立提交本次合同，再并行启动 P4-A0 Full reader、
+P5-A 只读准备和 P6 证据账本；R4D/E/F 继续分片。批准源码基线为 `cb2e7972`
+（`codex/large-document-p1`，含蓝图界面 V3）；本次合同同步未重新运行其历史验收。
+当前三条首片及未验范围见[P4–P6 进展](large-document-p4-p6-progress.md)。
 本计划依据[修订设计](../architecture/large-document-authoring-and-storage-design.md)与
 [源码审查记录](large-document-p2-p6-design-review-2026-10-26.md)。替换原 35 包/多线并进的
 后续排程；已完成的 P0/P1、P2/P3 独立提交保留，不重复开发或重新计作本轮成果。
@@ -264,30 +268,47 @@ oracle按ADR-0036保原并显式替换为新canonical短回归。R2b已完成实
 未来统一刷新方案仍须遵守真实权限撤销取消失效Draft。不能通过删revision比较、关闭恢复或保留错误值
 来制造缓存命中。PreviewDocumentSync继续冻结，不把它的成本混进Inspector优化收益。
 
-## 6. P4：分块与正式容量，删除兼容迁移支线
+## 6. P4：读取、语义页与按能力开放容量
 
-| 包 | 可提交范围 | 退出条件 |
+| 包 | 可提交范围 | 前置与退出条件 |
 | --- | --- | --- |
-| P4-A RootReader与首个语义页 | 复用Project source/权限/预算；Full与Chunked文档锚点；按稳定ID/树边界划页，大值独立表示；先一个领域闭环 | 正式Command编辑只写实际脏页/索引路径；完整导出与领域模型等价；精确Saved/旧root读取；Native与IDB真实重开 |
-| P4-B Catalog与其它领域 | 资产/修订分页，批准的BP/UI/Scene页codec；复用同Publisher与Save tail | 不按每次保存重写全部Catalog/正文；引用、身份、顺序、Undo/Save/恢复保持；以前置P3-R4已通过的正常拓扑为基线，只扩展分页表示和新增容量，不承担两owner/无依赖限制的首次解除 |
-| P4-C 消费者与平台闭包 | Editor/CLI局部read；Run/Publish/export显式物化；资源包/import/外改；reader-root生命周期；必要WebCPU调度 | 所有必要路径绑定确切根/pin，不把descriptor当正文；原子导入与取消/Unknown；Native/真实Chrome；不得有裸Content长期读绕过reader协议 |
-| P4-D 容量开放 | 1k控制、5k/10k节点；单/多图、稀疏/密集边；2/20/100MiB与大值/附件分别计费 | 同一正式profile验证节点/边/图/文本/内存/历史/冷开/保存/所有消费者；越限前拒绝；默认启用只对已通过能力 |
+| P4-A0 Full reader 与协议冻结 | 受限、默认关闭的只读 Full reader 适配；复用原 Session source/权限/root lease，登记全文/页请求、逻辑/物理 I/O、CPU 与峰值；冻结未来 Full/Delta/Chunked 的语义 identity、精确 Saved representation anchor、完整 canonical 导出的映射，以及 reader 作业累计账本 | 可在整体 R4 未闭合时提前启动；只依赖相关 Blueprint canonical Full/Saved、原 CID、Save N/tail M、身份/pin 的既有事实。保留完整正文 API、当前格式/配额；协议草案不等于新 wire。旧 revision/旧 root、撤权、预算/取消/关闭/迟到交付分别验证；全源线性计数如实报告，不计作局部页或容量通过 |
+| P4-A1 Blueprint 首个语义页 | 按稳定 Node/Pin/owner identity 划页，大值独立表示；生产页的发布、load、Saved reader/witness/proof、closure/history ledger、原预算预留同片闭合 | A0 协议及相关 R4D Blueprint producer/身份/Save tail/恢复与读取权限事实稳定后推进；不要求无关 UI/Scene 全部完成。生产 writer 前先审具体 role/version/拒绝策略与 revision.content 映射。正式 Command 只写脏页/必要索引路径；完整 Diff/Undo/Redo/原 CID 不变；两次真实恢复 CP、UndoSave/Preserve 后精确 Saved 不漂移；Native 与真实 IDB 重开，陌生根完整验证与已验证根局部读分别验 |
+| P4-B1 Catalog / Folders / Archive | 分页 Author、SelectedSaved、Published 三层元数据根与 selection；复用同 Publisher 和 Save tail | 依赖 A1 与 R4C 生命周期；大量墓碑/retired 身份、长 revision、prefix 改名/移动、删除/原身份 Restore、occupied path、稀疏 Saved、局部 Save/UndoSave、空活动集发布冷开；量测元数据页/编码量/峰值，不将现有 CAS Index 当作元数据已分页 |
+| P4-B2 其它领域 | 批准的 UI/Scene/其它领域页 codec，逐域复用原 Project 权威与保存恢复链 | 各域相关 R4D producer 和 R4E 拓扑基线先成立；必要导入/外改依赖 R4F。只扩表示及已验能力的规模，不在页实现内首次解除两 owner/无依赖限制 |
+| P4-C 消费者与平台闭包 | reader 协议在 A0 冻结、A1 即采用，实际接线随 A1 起逐项闭合；CLI/Agent 局部读，Run/Publish/export 显式物化，资源包/import/外改/媒体/缩略图及 root 生命周期 | [十类消费者](p4-document-reader-checklist.md)逐条标局部 reader、显式全源 materializer、Unsupported 或不可达证据；确切 source/pin、累计预算、撤权/缓存、取消/迟到/释放路径，Native/真实 Chrome IDB；不得用 descriptor 替完整正文或用 RAM lease 证明 GC 删除保护 |
+| P4-D0 profile 冻结 | 按领域/拓扑列节点/边/图、单次操作、单文档/整项目字节、文本/大值/附件、历史/冷验证/Save/Run/export 与有效能力 | 当前 Blueprint 正文 32 MiB、单 delta 4 MiB、正反 Diff 8 MiB 保持；100 MiB 整项目含附件与 100 MiB 单正文分开，RawBody 对象 cap 不等于产品容量。1k 控制、5k/10k 及 2/20/100 MiB 是目标行，未运行不标通过 |
+| P4-D1 按矩阵开放 | 只开放通过的领域/拓扑/规模与消费者组合 | 欲开放的相关 R4D/E/F、A/B/C 同候选闭合，特别是 R4E 多 owner、依赖 source/pin/权限/witness/replay 与全部必要消费者；越限在分配/解压/展开前拒绝。A0 准备不受此容量门阻塞，未通过的 profile 继续关闭 |
 
-当前资源包/发行chunk、CAS索引或压缩不等于作者语义页。Native范围读与IDB整value获取
-分别计物理成本；IDB独立page key优先。OPFS和pack仅在实际瓶颈证据下另立优化包，不阻塞
-正确的IDB页方案。Worker按同步CPU/主线程门决定，不能把spawn_local计为后台CPU执行。
+A0-1 首片只接已有 working_copy 的 ConfirmedAuthor Full author_root_lease；每次授权/
+lifecycle、单调累计请求/逻辑字节/max_full_bound 与同步 materialize 前后取消。精确 Saved
+凭证/更多消费者留 A0-2；首片不宣称物理分页、同步中途取消、精确实际 encode 或 deadline。
+OperationContext 当前仅 cancel/priority/byte_budget，deadline 是目标/NOT_SUPPORTED。
+A0 整体目标账本覆盖累计 work/I/O/pages/dependencies/decoded/resident/temporary，不能每页重置；
+A1 同时量测全文 materialize、encode/hash/验证次数，不能凭脏页写字节下降推定 CPU/峰值已扩展。
+精确 Full Saved anchor 已有实现；未来 Chunked 必须显式保留或改版 revision.content 合同，
+不把 manifest 当 `.bp/.eui` 正文，也不从当前 ImageIndex 倒推旧 Saved。
 
-旧项目转换、旧history/recovery迁移、双writer握手、旧客户端回退全部删除。
-受支持的独立源文件/资源导入、完整JSON或新封闭项目包导出、新格式拒绝和故障恢复保留。
+当前资源包/发行 chunk、CAS 索引或压缩不等于作者语义页。Native 范围读与 IDB 整 value 获取
+分别计物理成本；IDB 独立 page key 优先。OPFS/pack 按瓶颈另包，Worker 按主线程门决定，
+不能把 spawn_local 计为后台 CPU。GUI/属性/渲染后置，Preview 继续暂停；对象只增不删。
+旧项目转换、旧 history/recovery 迁移、双 writer 握手、旧客户端回退不恢复。
+受支持源文件/资源导入、完整 JSON 或新封闭项目包导出、新格式拒绝和原 plan 恢复保留。
 
 ## 7. P5：根合同前置，真实删除分阶段开放
 
-P3交付typed依赖语义和保留政策接口；P4交付可观察的reader根。P5复用已有只读报告、
-旧受控GC测试和后端删除原语，不把现有generic扫描直接升级为删除器。
+当前 `cb2e7972` 为 22 Role / 21 typed 对象（RawBody 按 exact bytes 单列）；精确 canonical
+Saved anchor、R3-C 结果事实/详情退休已有实现。当前边与剩余缺口以
+[生存期合同](../architecture/project-object-liveness-contract.md)为准，旧 20 Role 草案仅供追溯。
+P5-A-prep1 首片仅当前 22 Role/边/holder 静态 inventory，可选真实 Native CAS 单 ObjectRef
+字节探针，root_coverage=BLOCKED、deletion_authorized=false，不等于 P5-A 全图退出。
+合同、独立 oracle/正负例及 dry-run 规格可提前并行；真实 CAS 只读接线若触及共享 Core，
+仍须等当前包退出后排程。准备不等于全图 walker、reader/维护协议或真实 GC 已完成。
+复用已有只读报告、旧受控 GC 测试和后端原语，不把 generic 扫描直接升级为删除器。
 
 | 包 | 可提交范围 | 退出条件 |
 | --- | --- | --- |
-| P5-A typed retention dry-run | 准确强/浅强/弱/验证依赖，当前/历史/Saved/命名版本/Unknown/flight/import/reader根；说明可回收与阻塞原因 | 与独立闭包oracle一致；未知schema/缺块/不完整lease明确阻断；不授权删除 |
+| P5-A typed retention dry-run | 按当前 22 Role 与使用上下文登记强/浅强/弱/验证依赖，补 Archive/Folders、resource effects、事实与详情边及全部 root holders；准备独立 oracle 和只读报告规格 | 全图实现后与独立闭包 oracle 一致；先 shallow 后 strong 可升级，未知 schema/缺块/身份冲突/不完整 lease 明确阻断；报告始终 deletion_authorized=false |
 | P5-B reader与维护协议 | Native进程/Web Tab/Run/Export/CLI等确切root lease；发布写屏障、根代际复核、可恢复计划；明确冲突延期 | 读者存活期间对象保护；原writerguard与原plan身份有效；不能用TTL/窗口关闭猜测排他；必要并发/进程退出实测 |
 | P5-C 有界quarantine/sweep | 明确保留计划、逻辑隔离、后端删除与逐批确认、崩溃reconcile、结果事实独立退役 | 同一维护fence内逐批复核并保护到确认，新根/旧对象复活/reader注册受同一屏障约束；Native/IDB真实删除故障及恢复；删后当前/保留版本/Undo/pins/包导出/重开完整；逻辑/物理字节账一致；无未授权原项目删除 |
 
@@ -296,8 +317,19 @@ P3交付typed依赖语义和保留政策接口；P4交付可观察的reader根�
 
 ## 8. P6：贯穿式回归与最终冻结
 
-每阶段建立同源测试与受控运行记录，P6-final对最终产品候选运行联合矩阵，不重复把全部
-历史测试成本机械相加，也不省掉阶段变更可能影响的端到端门。
+每阶段建立同源测试与受控运行记录。P6-prep 可提前进行外围证据账本、候选输入治理、
+增量影响映射和性能配方；不修改既有 verifier 的窄职责，见
+[核验工具边界](acceptance-candidate-verifier.md)与[P4–P6 进展](large-document-p4-p6-progress.md)。
+
+- P6-core：相关 R4D/E/F、P4 正式 profile/消费者及 P5 删除门闭合后，冻结候选，覆盖必需
+  作者/结构/依赖、完整 Diff/身份/历史、实际 CLI、Native 真实文件、真实 Chrome IDB、
+  原 plan/Unknown/kill/新进程冷开、容量/长会话/GC 后运行导出；可以先验有限核心片，
+  不能把有限片命名为完整 P6-core PASS。
+- P6-gui：当前后置，基于 core 候选或经 delta 复核的新候选，独立关闭 Native/Chrome
+  真实 Input/Draft/属性/结构/选择/滚动/IME/颜色/公式、保存/退出/冷开及 CLI 等价；
+  不恢复行级刷新或 Preview 优化，不以无窗口或 IDB 测试代替 GUI。
+- P6-final：两组及 P4/P5 前置均闭合并关联最终候选，差异补门后才作交付和启用判断。
+  继承只保原断言/平台/候选范围；不机械累加历史成本，不省掉受变化影响的端到端门。
 
 | 维度 | 最终退出要求 |
 | --- | --- |
@@ -324,18 +356,21 @@ P3交付typed依赖语义和保留政策接口；P4交付可观察的reader根�
 
 ## 9. 已批准顺序与停止扩展规则
 
-执行顺序：**R0 → P3-R1/R2/R3/R4 → P4-A/B/C/D → P5真实删除 → P6-final**。
-P2-I与界面/可见投影刷新优化移出当前链，后续统一界面刷新计划单独安排；必需的作品
-结构Command、稳定身份和完整Diff仍在P3-R4及P4各自语义门验证。P5根政策设计从R0/P3开始，reader接线随P4完成，不能到删除前才补。
-低风险独立文档/审计可并行；共享Core只执行当前包。若依赖迫使调序，先更新任务图再写代码。
+2026-10-29 已批准任务图：先独立提交合同；随后 **P4-A0 Full reader / P5-A 只读准备 /
+P6-prep 账本** 可按文件所有权并行，R4D/E/F 继续分片。P4-A0 是唯一可提前进入的受限
+Full 读取实施片，不增加 writer/格式/配额/容量；共享 Core 仍一次一个包。
+相关 Blueprint producer/身份/Saved/恢复基线稳定且 A0 协议冻结 → A1 → B1（另接 R4C）/
+B2（逐域接 R4D/E/F）与 C 逐项接线 → D0/D1（相关 R4E 与消费者齐备）→ P5-B/C
+真实删除门 → P6-core / P6-gui → P6-final。不再以整体 R4 阻塞 A0，也不以 A0 取代
+normal-project 或容量前置。P5-B 协议设计可准备，删除仍不开。
 
-2026-10-26 用户进一步要求检查 P4/P5/P6 可提前启动项。允许不争用 Core 的前置并行：
-P4 [根读取合同](../architecture/document-root-read-contract.md)与
-[消费者清单](p4-document-reader-checklist.md)、P5
-[对象生存期合同](../architecture/project-object-liveness-contract.md)、P6
-[只读候选核验工具](acceptance-candidate-verifier.md)。P6 工具已独立提交 `789366cc`，
-只证明其输入核验工具行为，不证明产品 P6 完成。前置合同不启用新 ABI/wire、分页发布、
-容量或删除；P3-R1a 仍是唯一活跃 Core 实施包，P4/P5 生产接线等待既定前置。
+P2-I 与界面/可见投影刷新移出当前链；GUI/属性/渲染验收后置，蓝图 V3 的限定 Native
+交付事实保留，不能提升 Web/CLI/其它领域状态。Preview 不动。
+[根读取合同](../architecture/document-root-read-contract.md)、[消费者清单](p4-document-reader-checklist.md)、
+[生存期合同](../architecture/project-object-liveness-contract.md)与[阶段账本](large-document-p4-p6-progress.md)
+共同记录前置；P6 工具提交 `789366cc` 仅证明其输入核验行为。10 月 26 日的
+“R1a 唯一活跃包”已是历史，当前包与状态以阶段账本为准。前置不启用新 ABI/wire、
+分页发布、容量或删除；生产页格式变更仍先审具体映射。
 
 以下情况立即回到当前包设计，不再叠补丁：同一成本失败只后移位置；新增wire/强根/保存语义
 却没有更新合同；普通操作只有降低样例或扩大预算才过；读取者尚未受保护就准备删除。

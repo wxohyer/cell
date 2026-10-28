@@ -641,3 +641,10 @@ from/to、PR、完整结果摘要与长度、根元数据摘要和覆盖数。�
 Principal 授权及跨资源关系仍由正式 Undo/恢复验证，不将此窄候选门或外层 managed state
 校验称作全部领域恢复验收。旧无 registry 的便捷入口保留安全默认；含作者材料的调用方应
 使用 `*_with_domains` 或配置正式 Provider registry，不能因拒绝而删除历史。
+
+## P4 读取前置
+
+[P4-A0-1 Full作者读作业](../docs/development/p4-full-author-read-job.md)在原QueryPort和
+opaque author lease上提供累计额度、逐次授权与取消检查；当前只支持已有working copy的
+ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6进展](../docs/development/large-document-p4-p6-progress.md)
+分别记录接口、只读保留准备和证据账本的验收，不据此开放正常项目容量或真实删除。

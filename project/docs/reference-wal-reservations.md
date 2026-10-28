@@ -78,6 +78,23 @@ Future+PinBox大小（≤32KiB）收work/stage/resident，再构造/分配；后
 的mixed cold-open栈布局风险；实际原候选、诊断及最终clean的证据分别登记，不扩成
 全浏览器/深度容量证明。
 
+## R4B2：纯空子树改名和移动
+
+默认目录仅初始化/旧None作seed。显式作者folders投影严格从集合出发，空标准目录也
+可改名/移动，不按默认表补回旧路径。Folder-only原targets整批先验，循环/重叠/冲突/
+含资产拒绝后再构候选；原Clock策略留在旧wrapper，reference/cold共用纯候选。
+每个实际变化根使用原EntryRenamed/EntryMoved表示整棵子树prefix；完整SetFolder与
+before/after roots核所有后代，反向事件用新路径。未变化根不产生事件，整批No-op用
+ResultOnly且旧None不升级，不改作者cursor/history；结果事实仍按原CID合同保留。
+
+Save不能把warm durable-history cache当frozen N库存。最终Save对完整可达历史节点
+metadata作有界fresh投影（最多1999节点），独立batch经merge_charged组装且最终D
+显式保本次history实际keys，避免pending prefix差集抹掉重新需要的节点；实际编码、
+ledger、D声明、CAS及读回验证
+沿原预算；不放宽reader/ByteVerifiedCache或借全CAS存在抹漏项。普通接受保原缓存。
+有限代价与后续优化边界见[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
+GUI/属性/渲染和Preview仍不在本片；目录Delete/Restore、含资产子树后续收口。
+
 ## 接受与预留
 
 R1a仍在接受前编码必要小对象，保即时Entry/Terminal/StateRoot/WalFrame坐标及现wire。

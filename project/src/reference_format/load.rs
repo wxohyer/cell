@@ -442,10 +442,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                 reverse_diff,
             } => {
                 require(
-                    matches!(
-                        original.command.command,
-                        crate::ProjectCommand::CreateFolder { .. }
-                    ) && before != after
+                    crate::history::reference_folders::capability(&original.command.command)
+                        .is_some()
+                        && before != after
                         && entry.label == original.command.label,
                     "Folders effect original command/endpoints/label",
                 )?;
@@ -1911,6 +1910,32 @@ async fn verify_frame<S: AsyncStorage>(
                         b,
                     )?,
                     &original.command.label,
+                )?;
+                authorize_entry(&before.state, &original.command.principal, &change, false)?;
+                return Ok(None);
+            }
+            if crate::history::reference_folders::capability(&original.command.command).is_some() {
+                require(
+                    !original.command.dry_run && original.command.merge_key.is_none(),
+                    "Folders no-op original input",
+                )?;
+                let change = crate::history::reference_folders::change(
+                    &before.state,
+                    &original.command.command,
+                    crate::history::reference_folders::logical_id(
+                        project,
+                        &original,
+                        &before.folders,
+                        b,
+                    )?,
+                    &original.command.label,
+                    b,
+                )?;
+                require(
+                    change.operations().is_empty()
+                        && change.forward_changes().is_empty()
+                        && change.reverse_changes().is_empty(),
+                    "Folders exact no-op candidate",
                 )?;
                 authorize_entry(&before.state, &original.command.principal, &change, false)?;
                 return Ok(None);

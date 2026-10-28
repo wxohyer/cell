@@ -83,7 +83,8 @@
 R4E多owner/依赖、R4F导入/其余接入分片；具体依赖/退出门见矩阵，决策见
 [ADR-0039](../adr/0039-reference-project-settings-and-effective-capabilities.md)。R4A的CLI/无界面核心门已通过，
 R4B1已闭合目录三层持久根、正式CreateFolder与原Undo/Redo、保存和冷开核心门；
-R4B2/B3再接纯空子树改名/移动和删除/恢复。合同见
+R4B2已收口纯空子树改名/移动及seed-only默认目录策略的核心门，详见
+[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)；R4B3后续接删除/恢复。合同见
 [ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。整体仍不称
 normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
 

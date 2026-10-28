@@ -1,5 +1,6 @@
 //! 有界完整目录集合；作品值仍只在原ProjectResourceState，旧seed计算不授存储信用。
 use super::*;
+use crate::ProjectEntryRef;
 use crate::reference_format as refs;
 use db::AssetPath;
 use std::collections::BTreeSet;
@@ -288,6 +289,121 @@ pub(crate) fn logical_id(
     )
 }
 
+/// 正式producer清单同时供接受、只读prepare与cold因果重建使用。
+pub(crate) fn capability(command: &ProjectCommand) -> Option<&'static str> {
+    match command {
+        ProjectCommand::CreateFolder { .. } => Some("project.resource.create"),
+        ProjectCommand::RenameEntry { .. } => Some("project.resource.rename"),
+        ProjectCommand::MoveEntries { .. } => Some("project.resource.move"),
+        _ => None,
+    }
+}
+
+fn reserve_path_candidate(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+    b: &mut refs::Budget,
+) -> Result<(), ProjectCommandError> {
+    let (count, prefix_bytes) = match command {
+        ProjectCommand::RenameEntry { name, .. } => (1, name.len() as u64),
+        ProjectCommand::MoveEntries {
+            targets,
+            destination,
+        } => (
+            targets.len() as u64,
+            match destination {
+                ProjectEntryRef::Folder { path } => path.as_str().len() as u64,
+                _ => 0,
+            },
+        ),
+        _ => return Ok(()),
+    };
+    // 旧rewrite每个root扫描/复制完整集合；按整批上界在任何候选分配前计费。
+    let copies = count
+        .checked_mul(8)
+        .and_then(|n| n.checked_add(4))
+        .ok_or_else(|| refs::budget("folder rewrite copies"))?;
+    reserve_state_folder_copy(&state.folders, copies, b)?;
+    let upper = (state.folders.len() as u64)
+        .checked_add(count)
+        .and_then(|n| {
+            n.checked_mul(prefix_bytes.checked_add(PROJECT_FOLDERS_MAX_PATH_BYTES as u64 + 512)?)
+        })
+        .and_then(|n| n.checked_mul(copies))
+        .and_then(|n| n.checked_add(count.checked_mul(count)?.checked_mul(64)?))
+        .ok_or_else(|| refs::budget("folder rewrite prefix/batch upper"))?;
+    b.work(upper)?;
+    b.stage(upper)?;
+    b.resident(upper)
+}
+
+fn require_empty_subtrees(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+    b: &mut refs::Budget,
+) -> Result<(), ProjectCommandError> {
+    let unsupported = || {
+        ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "folder rename/move requires pure empty folder subtrees without retired assets/tombstones",
+        )
+    };
+    if !state.catalog.retired_assets.is_empty() || !state.tombstones.is_empty() {
+        return Err(unsupported());
+    }
+    let targets = match command {
+        ProjectCommand::RenameEntry { target, .. } => std::slice::from_ref(target),
+        ProjectCommand::MoveEntries {
+            targets,
+            destination,
+        } => {
+            crate::transaction::validate_target_batch(targets)?;
+            crate::transaction::destination_folder(state, destination)?;
+            targets.as_slice()
+        }
+        _ => return Ok(()),
+    };
+    // 每个源必须在原作者集合存在；不允许上一项迁移产物被后一项重新解释成源。
+    for target in targets {
+        let ProjectEntryRef::Folder { path } = target else {
+            return Err(unsupported());
+        };
+        if !state.folder_exists(path) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::TargetNotFound,
+                format!("folder {}", path.as_str()),
+            ));
+        }
+        for asset in state.catalog.assets.values() {
+            b.work(asset.path.as_str().len() as u64 + path.as_str().len() as u64)?;
+            if asset.path == *path
+                || asset
+                    .path
+                    .as_str()
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            {
+                return Err(unsupported());
+            }
+        }
+        if let ProjectCommand::MoveEntries {
+            destination: ProjectEntryRef::Folder { path: destination },
+            ..
+        } = command
+        {
+            if destination == path
+                || destination
+                    .as_str()
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            {
+                return Err(refs::invalid("folder cannot be moved into itself"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn change(
     state: &ProjectResourceState,
     command: &ProjectCommand,
@@ -295,28 +411,51 @@ pub(crate) fn change(
     label: &str,
     b: &mut refs::Budget,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
-    let ProjectCommand::CreateFolder { parent, name } = command else {
-        return Err(ProjectCommandError::new(
+    let capability = capability(command).ok_or_else(|| {
+        ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
-            "folder profile supports CreateFolder only",
-        ));
-    };
+            "folder profile command unsupported",
+        )
+    })?;
     let before = from_state_folders(&state.folders, b)?;
     validate(&before, &state.catalog, b)?;
+    reserve_path_candidate(state, command, b)?;
+    require_empty_subtrees(state, command, b)?;
     reserve_folder_copy(&before, 3, b)?;
     super::reference_settings::reserve_catalog_copy(&state.catalog, 2, b)?;
-    let candidate = crate::transaction::prepare_create_folder_candidate(state, parent, name)?;
-    let after = from_state_folders(&candidate.state.folders, b)?;
+    let (candidate, forward, reverse) = match command {
+        ProjectCommand::CreateFolder { parent, name } => {
+            let candidate =
+                crate::transaction::prepare_create_folder_candidate(state, parent, name)?;
+            (candidate.state, candidate.forward, candidate.reverse)
+        }
+        _ => {
+            let candidate = crate::transaction::prepare_resource_path_candidate(state, command)?;
+            refs::require(
+                candidate.affected.is_empty(),
+                "empty folder candidate changed assets",
+            )?;
+            (candidate.state, candidate.forward, candidate.reverse)
+        }
+    };
+    let after = from_state_folders(&candidate.folders, b)?;
     validate(&after, &state.catalog, b)?;
+    refs::require(
+        candidate.catalog == state.catalog
+            && candidate.tombstones == state.tombstones
+            && candidate.entrypoints == state.entrypoints
+            && candidate.working_copies == state.working_copies,
+        "Folders candidate changed non-folder state",
+    )?;
     Ok(ProjectChangeSet::from_states(
         id,
         label,
         None,
         state,
-        &candidate.state,
-        candidate.forward,
-        candidate.reverse,
-        "project.resource.create",
+        &candidate,
+        forward,
+        reverse,
+        capability,
         crate::ProjectDependencyImpact::default(),
     )
     .with_project_view_requirement(&state.catalog))
@@ -327,6 +466,7 @@ pub(super) struct FoldersStage {
     pub folders: refs::ObjectRef,
     pub selected_folders: refs::ObjectRef,
     pub objects: refs::ObjectBatch,
+    pub noop: bool,
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(super) fn stage_reference_folders(
@@ -339,12 +479,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .as_ref()
             .ok_or_else(|| refs::invalid("folders authority absent"))?;
         self.authorize(&request.command.principal, "project.view")?;
-        self.authorize(&request.command.principal, "project.resource.create")?;
+        let required = capability(&request.command.command)
+            .ok_or_else(|| refs::invalid("folder producer command"))?;
+        self.authorize(&request.command.principal, required)?;
         let before = from_state_folders(&self.state.folders, b)?;
         validate(&before, &self.state.catalog, b)?;
         let mut objects = refs::ObjectBatch::default();
-        // 首次旧None接受必须真实携带seed bytes；地址计算不提供CAS存在性。
-        let before_ref = objects.put(runtime.project, refs::Role::Folders, &before, b)?;
+        let before_ref = computed_ref(runtime.project, &before, b)?;
         refs::require(
             before_ref == runtime.folders_ref,
             "folder author source mismatch",
@@ -364,6 +505,25 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             b,
         )?;
         self.authorize_change_set(&request.command.principal, &change, false)?;
+        if change.operations().is_empty() {
+            refs::require(
+                change.forward_changes().is_empty() && change.reverse_changes().is_empty(),
+                "Folders no-op diff",
+            )?;
+            return Ok(FoldersStage {
+                change,
+                folders: runtime.folders_ref.clone(),
+                selected_folders: runtime.selected_folders_ref.clone(),
+                objects,
+                noop: true,
+            });
+        }
+        // 首次旧None实际演化须携真实seed bytes；no-op不改变None形状。
+        let stored_before = objects.put(runtime.project, refs::Role::Folders, &before, b)?;
+        refs::require(
+            stored_before == before_ref,
+            "Folders materialized original source",
+        )?;
         use db::ReversibleOperation;
         let mut candidate = self.state.clone();
         let mut apply = change.clone();
@@ -426,6 +586,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             folders: after_ref,
             selected_folders: runtime.selected_folders_ref.clone(),
             objects,
+            noop: false,
         })
     }
 

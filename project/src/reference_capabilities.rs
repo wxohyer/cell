@@ -151,6 +151,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.authorize(principal, "project.resource.create").is_ok(),
             false,
         );
+        for (tag, capability) in [
+            ("rename_entry", "project.resource.rename"),
+            ("move_entries", "project.resource.move"),
+        ] {
+            push(
+                &mut commands,
+                tag,
+                true,
+                self.authorize(principal, capability).is_ok(),
+                false,
+            );
+        }
         push(&mut commands, "save_all", true, save_authorized, false);
         push(
             &mut commands,
@@ -267,8 +279,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         for tag in [
             "refresh_project_settings",
             "create_asset",
-            "rename_entry",
-            "move_entries",
             "duplicate_assets",
             "delete_entries",
             "restore_entries",
@@ -314,7 +324,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             limitations: vec![
                 "two_owner_no_dependencies".into(),
                 "request_admission_required".into(),
-                "folders_create_only".into(),
+                "folders_empty_subtree_rename_move".into(),
+                "folder_identity_is_path".into(),
+                "standard_folders_seed_only".into(),
             ],
         })
     }

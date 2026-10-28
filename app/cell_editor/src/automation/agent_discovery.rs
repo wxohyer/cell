@@ -53,6 +53,7 @@ pub fn effective_capabilities(
     value["observation_only"] = json!(true);
     value["request_admission_required"] = json!(true);
     value["supported_prepare_commands"] = json!(supported_prepare_commands(&value));
+    value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();
     value
 }
 

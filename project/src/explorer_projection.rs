@@ -8,22 +8,6 @@ use crate::{
     ProjectResourceState, ProjectRevision,
 };
 
-const DEFAULT_FOLDERS: &[&str] = &[
-    "UI",
-    "Blueprints",
-    "Documents",
-    "Scenes",
-    "Prefabs",
-    "Assets",
-    "Assets/Images",
-    "Assets/Fonts",
-    "Assets/Models",
-    "Assets/Materials",
-    "Assets/Audio",
-    "Assets/Textures",
-    "Assets/Animations",
-];
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectExplorerSnapshot {
     pub project_id: ProjectId,
@@ -39,6 +23,7 @@ pub enum ProjectBrowserQueryError {
     InvalidLocation { location: ProjectEntryRef },
 }
 
+/// 仅有Catalog时的兼容投影：按初始化seed补目录，不代表权威目录集合。
 pub fn project_explorer_snapshot(
     manifest: &ProjectManifest,
     catalog: &ResourceCatalog,
@@ -48,6 +33,7 @@ pub fn project_explorer_snapshot(
     project_explorer_snapshot_with_folders(manifest, catalog, None, revision, read_only)
 }
 
+/// 仅有Catalog时的兼容投影；正式Session应查询resource-state版本。
 pub fn project_browser_snapshot(
     manifest: &ProjectManifest,
     catalog: &ResourceCatalog,
@@ -158,14 +144,17 @@ fn folder_paths(
     catalog: &ResourceCatalog,
     explicit_folders: Option<&BTreeSet<AssetPath>>,
 ) -> BTreeSet<String> {
-    let mut folder_paths = DEFAULT_FOLDERS
+    // 显式目录已由ProjectResourceState校验；投影不得恢复已改名/移走的seed路径。
+    if let Some(explicit_folders) = explicit_folders {
+        return explicit_folders
+            .iter()
+            .map(|path| path.as_str().to_owned())
+            .collect();
+    }
+    let mut folder_paths = crate::resource_operation::STANDARD_FOLDERS
         .iter()
         .map(|path| (*path).to_owned())
         .collect::<BTreeSet<_>>();
-    if let Some(explicit_folders) = explicit_folders {
-        folder_paths.extend(explicit_folders.iter().map(|path| path.as_str().to_owned()));
-        return folder_paths;
-    }
     for asset in catalog.assets.values() {
         let mut current = asset.path.as_str();
         while let Some((parent, _)) = current.rsplit_once('/') {
@@ -297,7 +286,7 @@ fn build_project_explorer_snapshot(
 
     for path in folder_paths {
         let asset_path = AssetPath::new(path.clone())
-            .expect("default and catalog parent paths are already validated");
+            .expect("seed, explicit folder and catalog parent paths are already validated");
         let parent = parent_path(&path)
             .map(|path| ProjectEntryRef::Folder {
                 path: AssetPath::new(path).expect("parent path is already validated"),

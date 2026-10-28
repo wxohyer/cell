@@ -231,43 +231,61 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             next_seq,
         ) = match &command.command {
-            ProjectCommand::CreateFolder { .. } => {
+            ProjectCommand::CreateFolder { .. }
+            | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::MoveEntries { .. } => {
                 let stage = self.stage_reference_folders(request, &mut b)?;
-                folders_ref = stage.folders;
-                selected_folders_ref = stage.selected_folders;
-                folders = Some(folders_ref.clone());
-                selected_folders = Some(selected_folders_ref.clone());
-                let changes = stage.change.forward_changes().to_vec();
-                let requirements = stage.change.authorization_requirements(false).to_vec();
-                super::reference_folders::reserve_state_folder_copy(
-                    &self.state.folders,
-                    1,
-                    &mut b,
-                )?;
-                let mut candidate = self.state.clone();
-                let plan = self
-                    .history
-                    .prepare_execute(&mut candidate, stage.change)
-                    .map_err(history_error)?;
-                (
-                    Some(candidate),
-                    Next::Execute(plan),
-                    reference.author.clone(),
-                    reference.images.clone(),
-                    reference.owners.clone(),
-                    stage.objects,
-                    changes,
-                    requirements,
-                    refs::WalKind::Execute,
-                    Some(
-                        self.state_epoch
+                if stage.noop {
+                    (
+                        None,
+                        Next::Noop,
+                        reference.author.clone(),
+                        reference.images.clone(),
+                        reference.owners.clone(),
+                        stage.objects,
+                        Vec::new(),
+                        stage.change.authorization_requirements(false).to_vec(),
+                        refs::WalKind::ResultOnly,
+                        None,
+                        self.edit_seq,
+                    )
+                } else {
+                    folders_ref = stage.folders;
+                    selected_folders_ref = stage.selected_folders;
+                    folders = Some(folders_ref.clone());
+                    selected_folders = Some(selected_folders_ref.clone());
+                    let changes = stage.change.forward_changes().to_vec();
+                    let requirements = stage.change.authorization_requirements(false).to_vec();
+                    super::reference_folders::reserve_state_folder_copy(
+                        &self.state.folders,
+                        1,
+                        &mut b,
+                    )?;
+                    let mut candidate = self.state.clone();
+                    let plan = self
+                        .history
+                        .prepare_execute(&mut candidate, stage.change)
+                        .map_err(history_error)?;
+                    (
+                        Some(candidate),
+                        Next::Execute(plan),
+                        reference.author.clone(),
+                        reference.images.clone(),
+                        reference.owners.clone(),
+                        stage.objects,
+                        changes,
+                        requirements,
+                        refs::WalKind::Execute,
+                        Some(
+                            self.state_epoch
+                                .checked_add(1)
+                                .ok_or_else(|| refs::budget("folder epoch exhausted"))?,
+                        ),
+                        self.edit_seq
                             .checked_add(1)
-                            .ok_or_else(|| refs::budget("folder epoch exhausted"))?,
-                    ),
-                    self.edit_seq
-                        .checked_add(1)
-                        .ok_or_else(|| refs::budget("folder sequence exhausted"))?,
-                )
+                            .ok_or_else(|| refs::budget("folder sequence exhausted"))?,
+                    )
+                }
             }
             ProjectCommand::UpdateProjectSettings { .. } => {
                 let stage = self.stage_reference_settings(request, &mut b)?;

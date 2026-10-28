@@ -330,12 +330,17 @@ async fn empty_case() {
         .find(|c| c.tag == "create_folder")
         .unwrap();
     assert!(create.implemented && create.authorized && create.supported);
-    for tag in [
-        "rename_entry",
-        "move_entries",
-        "delete_entries",
-        "restore_entries",
-    ] {
+    // R4B2 extends these producers to pure folder subtrees only.
+    for tag in ["rename_entry", "move_entries"] {
+        assert!(
+            caps.commands
+                .iter()
+                .find(|c| c.tag == tag)
+                .unwrap()
+                .implemented
+        );
+    }
+    for tag in ["delete_entries", "restore_entries"] {
         assert!(
             !caps
                 .commands

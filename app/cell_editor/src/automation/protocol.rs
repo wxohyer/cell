@@ -863,6 +863,7 @@ pub fn capabilities() -> Value {
     }
     value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
     value["limits"]["project_folders"] = super::schema::project_folders_limits();
+    value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();
     value["limits"]["debug_inspection"] =
         super::schema::debug_inspection_bundle()["limits"].clone();
     value

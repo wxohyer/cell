@@ -1618,13 +1618,18 @@ impl ReferenceSaveFlight {
             let r = objects.put(project, refs::Role::SavedOwner, selection, b)?;
             saved = saved.put(owner.to_string(), r, b)?;
         }
-        let history_ref = live.runtime.projection.project(
+        // Save的C仅覆盖冻结来源当前可达图；旧热缓存可能含早先声明后已不可达的节点。
+        // 全部有界history节点metadata实际编码进本D/ledger/CAS，沿原Save预算付费；
+        // 不重编码Entry/领域正文，普通编辑热路径仍保留原cache。
+        let mut history_objects = refs::ObjectBatch::default();
+        let history_ref = refs::HistoryProjection::default().project(
             &history,
             project,
             published_ref.clone(),
-            &mut objects,
+            &mut history_objects,
             b,
         )?;
+        objects.merge_charged(&history_objects, b)?;
         let mut history_baseline = live.runtime.history_baseline.clone();
         history_baseline.extend(baseline_updates);
         let history_ledger = live.runtime.history_ledger.transition(
@@ -1823,7 +1828,10 @@ impl ReferenceSaveFlight {
             new_objects: objects
                 .refs
                 .iter()
-                .filter(|(key, _)| !prefix_objects.contains(key))
+                // 本次实际编码的最终history图必须进D；早先pending声明不等于冻结N的C覆盖。
+                .filter(|(key, _)| {
+                    !prefix_objects.contains(key) || history_objects.refs.contains_key(key)
+                })
                 .map(|(_, value)| value.clone())
                 .collect(),
             epoch: live.cursor.session,

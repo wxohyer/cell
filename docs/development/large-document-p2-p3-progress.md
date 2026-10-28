@@ -8,6 +8,63 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R4B2 纯空目录子树改名与移动（CLI/无界面核心验收通过，2026-10-28）
+
+从R4B1提交`ae294299`接续，按[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)
+接原RenameEntry/MoveEntries，仅Folder-only且源子树无资产。13个标准目录为seed-only
+普通目录，显式投影不补默认路径；同名/同父沿ResultOnly空Diff，不改作者cursor和
+History。原Folders effect、三来源与保存/冷恢复复用，无新格式或FolderId。GUI/属性/
+渲染后置，Preview不动，目录Delete/Restore及含资产子树仍未开放。
+
+Core、Native、真实Chrome、旧入口受影响替代回归、Host与实际CLI已按有限门通过，
+source继承逐项登记；最终文档/集合检查和独立提交以交付收据核定。全部raw统一在
+`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4b2-empty-folder-moves/`。
+
+| 验证轴 | 实际结果与边界 |
+| --- | --- |
+| Core新增5 | N/tailM的Checkpoint/Preserve、prepare/cancel/当前权限、rename实际Folders与正反Diff缺坏/还原、1000引用metadata预算、直接shared wrapper原ID/时钟/apply-revert均通过。权限C2继承未改路径；最终Save实现影响的C1/C3和metadata在`tests/core-r5/`复验，wrapper在`tests/affected-core-r7/` |
+| Native正式Provider4 | 子树完整路径/root Diff/历史/原fact/Save/cold、批量与含资产及1029字节增长拒绝、全部13默认目录/No-op/投影无复活、真实旧None复制后No-op/flush/cold不升级；`tests/native-public-r6/` |
+| 真实Chrome IDB3 | 同3公共逻辑逐项通过`tests/chrome-r2/`，真实Web Provider/IDB，不是GUI验收。旧None仅Native实物，不用删Some伪造 |
+| 旧受影响门 | 正式ResultOnly同cursor来源失效1及B1 Create public1通过；两个旧session_catalog共用旧create fixture已Unsupported，首项未到业务规则即失败、另项未跑，不计PASS；以新直接shared wrapper1验证被抽取调用方，保明确scope |
+| Host/构建 | 原schema tags与全部formal sample roundtrip2通过`tests/host-r4/`，LFS环境门通过；最终debug CLI与App wasm check通过`cli-final-r6/`，未修改原Host路由/权限规则 |
+| 实际CLI | 原新工程只Create一次，完成nested rename、批量move、默认UI改名及Assets空子树移动、cancel/UndoRedo/保存选择；触发正文回执窗口背压后于同Host续行未执行尾段，最终Save/原fact/完整12个History IDs及新PID冷开、HEAD/CAS不变通过`cli-resume-read-ack-r7/` |
+| 静态/格式 | fmt/deps/diff通过`tests/static-final-r7/`；当前format为137families/119headers，checker/registry/profiles/受保护源与B1逐hash相同，完整selftest/portable31复用`tests/format-r2/reuse-proof.json`，未重跑等价全套 |
+
+实际保存/冷开曾两次拒绝，原两盘完整保留：旧cached history_node仅在seq4曾声明，已
+不在frozen N8实际闭包；Save重组历史又引用它。fresh投影初修已补实际编码，但后置
+`!prefix_objects`差集仍抹掉本次D。最终独立history_objects fresh投影、merge_charged，
+在最终D明确carry本次实际metadata keys；其它prefix规则、SourceC、reader、codec和
+额度不改，不补写坏盘。独立只读审计在Save9实际D23中发现唯一node：曾seq4声明、
+N当前闭包没有、最终图需要且本次D实含；完整typedRef/CAS hash/length和盘面前后都核。
+证据为`tests/native-public-r5/save-D-carry-audit.json`，正式原cold门随后完整通过。
+
+该最小修复的成本是Save有界O(history nodes≤1999) metadata投影与原预算内合并；普通
+编辑保cache，不重编码Entry/领域正文。上限门只构1000 typed entry refs的owning树、
+实际编码1999 nodes+root并merge后核原预算、完整canonical tree；无IO，不冒称1000真实
+业务或完整Save容量。后续source-covered cache优化须单列，不能把warm CAS存在当N覆盖。
+
+CLI曾在纯status读触发原128活跃正文槽背压，原150/FAILED保留，原写结果没有重做。
+先GET核原Save及真正最后UndoSave的确定终态；等待期间正文按既有TTL已退休，小事实
+仍保留。受审64个已完成纯read在执行前均为PayloadExpired，显式ACK后逐个GET仍为
+Acknowledged/retry_safe=false，不能说此次ACK才释放64个活跃正文槽。原状态、三来源、
+HEAD/CAS和History Undo10/Redo1精确保持后，仅续未执行branch/finalSave/cold尾段。
+未ACK writer、删facts、提高128/4096额度、重Create或重发原命令。原PID39764由原父
+39761实际wait0，后续PID42725由其父实际wait0；原失败监督exit1保留，续行driver exit0。
+受审清单/原body及哈希/授权/TTL分支见`cli-ack-execution-r7/`及续行交叉收据。
+
+其余首红分开保留：缺ProjectEntryRef导入属类型门；Envelope<Value>重排导致canonical
+测试错误后改按真实Folders/Diff类型；public曾拿Save前Available与cold后Expired整态
+相等，最终按原完整immutable fact与明确Expired同时核warm/cold，不改R3C退休规则。
+旧legacy create fixture不恢复、不放宽持久规则；新增直接wrapper门不代表reference支持
+资产改名/移动。真实早期reference None夹具只复制到测试自有目录，运行前须设置
+`CELL_R4B_LEGACY_PROJECT_PATH`至任务保留的原producer；缺前置明确失败，不虚记跳过PASS。
+
+本轮protected格式源、工具和registry逐字不变，实际原B1 checker raw亦为137/119；旧
+汇总的120是笔误，已纠正文档，原raw/历史汇总不重写，不是本轮少了类型。最终CLI SHA
+为`406c7cdbfd67010414ce6cf6a20e57e879e7df25570df6288f096deb39d28bb5`，分层证据统一
+索引任务根`final-gates.json`。未重跑未受影响1000业务长链、完整故障或GUI矩阵；完整
+R4/P3尚未完成，下一片为R4B3目录删除/恢复及其tombstone持久闭环。
+
 ## P3-R4B1 目录持久根与创建（CLI/无界面核心验收通过，2026-10-28）
 
 从R4A提交`5352f371`接续，仅接目录Author/SelectedSaved/Published三来源及原
@@ -35,8 +92,8 @@ CreateFolder，闭合原Undo/Redo、SaveAll Checkpoint/Preserve、部分保存�
 | 实际CLI | 原默认Create仅一次；原首次prepare因Host遗漏项目view而Failed，核零作者/history后原PID16943正常exit0。新binary于同原工程续行，无Create，完整目录三来源/部分保存/UndoRedo/最终保存/新PID冷开通过，PID19426与19564均真实wait0，`cli-resume-r6/` |
 | 最终clean小门 | 原缺/坏cold1和新堆容器预算2通过`tests/core-final-r7/`；Native mixed partial1通过`tests/native-final-r7/`。公开业务test字节恢复原5055c52，无阶段日志或layout诊断残留 |
 | 最终CLI只读 | `readonly-final-r7/`的info/三folders/三Settings通过，完整typed CAS history为undo6/redo0且等R6，HEAD/CAS及138个原项目文件逐字不变；独立C3 session_result为正式Unsupported5，facts证据复用R6 connected与Core完整cold，不冒称该surface支持 |
-| 构建/静态 | 最终debug CLI与App wasm lib检查通过；fmt/deps/当前format137/120/diff通过`tests/static-final-r7/`。原完整格式suite按相同checker/registry/profiles/Python输入逐hash复用，未重新全跑 |
-| 格式 | 新Folders Envelope后137families/120headers；原完整selftest及独立portable31通过`tests/format-final-r3/`。人工只改6既有body+2records、BATCH_ROLES20→21、13bound names及2serde边界；10token/matcher原样。正控19→20仅对应唯一新Folders，原各row及全部负例保留 |
+| 构建/静态 | 最终debug CLI与App wasm lib检查通过；fmt/deps/当前format137/119/diff通过`tests/static-final-r7/`。原完整格式suite按相同checker/registry/profiles/Python输入逐hash复用，未重新全跑 |
+| 格式 | 新Folders Envelope后137families/119headers（原汇总误记120，本轮核原raw纠正）；原完整selftest及独立portable31通过`tests/format-final-r3/`。人工只改6既有body+2records、BATCH_ROLES20→21、13bound names及2serde边界；10token/matcher原样。正控19→20仅对应唯一新Folders，原各row及全部负例保留 |
 
 Host实际prepare红灯属于生产delegation漏项：只增加当前项目精确scope的project.view，
 原writer/op/ancestor/Core当前权限不放宽。原plan是owned候选，拒绝时Drop，未到作者/

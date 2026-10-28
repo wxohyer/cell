@@ -303,6 +303,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .stage_reference_settings(&original, &mut refs::Budget::hot())?
                 .change);
         }
+        if super::reference_folders::capability(&request.command).is_some() {
+            let original = ProjectSessionEditRequest {
+                command: request.clone(),
+                expected: self.edit_cursor(),
+            };
+            return Ok(self
+                .stage_reference_folders(&original, &mut refs::Budget::hot())?
+                .change);
+        }
         let ProjectCommand::ApplySemanticAction {
             asset,
             request: action,

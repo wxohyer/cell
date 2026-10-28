@@ -71,6 +71,29 @@ pub fn project_folders_limits() -> Value {
         "complete_saved_explorer":false,
     })
 }
+/// 协议识别范围不授予写权限；reference目录producer的参数限制由正式prepare重验。
+pub fn project_folder_authoring_profile() -> Value {
+    json!({
+        "producer_scope":"asset_free_folder_subtrees",
+        "commands":["create_folder","rename_entry","move_entries"],
+        "rename_entry_target":"existing_folder_subtree",
+        "move_entries_targets":"existing_folder_subtrees",
+        "move_entries_selection":"nonempty_nonoverlapping_original_subtrees",
+        "move_entries_destination":"exact_project_root_or_existing_folder",
+        "subtree_assets":"none",
+        "asset_targets_supported":false,
+        "retired_assets_or_tombstones_supported":false,
+        "project_root_target_supported":false,
+        "folder_identity":"project_relative_path",
+        "default_folder_policy":"seed_only",
+        "default_folder_semantics":"seeded at initialization or legacy None; explicit folder sets are authoritative and may rename or move asset-free standard subtrees",
+        "diff_semantics":"root EntryRenamed or EntryMoved denotes the complete subtree prefix rewrite; exact before/after folder sets and all SetFolder operations are verified by Core",
+        "no_op_semantics":"same name or same parent yields no author or history change; unchanged roots are omitted from mixed move batches",
+        "admission":"original_checked_prepare_apply_required",
+        "support_semantics":"recognized wire shapes include assets; current effective_authoring and formal prepare determine actual producer, current grants, scope, conflicts and budgets",
+        "observation_only":true
+    })
+}
 /// The same strict view-intent shape is published through capabilities and MCP.
 pub fn view_intent() -> Value {
     let asset = typed_id::<db::AssetId>();
@@ -550,6 +573,7 @@ pub fn bundle() -> Value {
         "observation_only":true
     });
     bundle["project_folders_sources"]["limits"] = project_folders_limits();
+    bundle["project_folder_authoring"] = project_folder_authoring_profile();
     bundle["project_settings_sources"] = json!({
         "method":"project_settings_source",
         "query":object(json!({

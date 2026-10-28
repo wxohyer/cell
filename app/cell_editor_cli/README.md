@@ -385,10 +385,14 @@ raw typed source request。结果保 source/token、explicit_root、旧seed的Ca
 独立 `--project` 仍不提供长寿命 `session_result` 入口；原结果事实需连接正式活动会话
 查询，不能用独立只读模式的Unsupported推断原fact遗忘。
 
-目录写继续原CreateFolder Checked prepare/apply，parent明确为项目或已存在目录，name
-沿原规则；嵌套需先父后子。metadata-only SaveAll可保存空目录，Settings/Document scope
-不顺带保存目录。改名/移动/删除/恢复在后续片，不因Create的Undo存在而声明已经支持。
-具体范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)。
+目录写沿原CreateFolder、RenameEntry、MoveEntries Checked prepare/apply；Create parent
+明确为项目或已有目录，嵌套需先父后子。R4B2 Rename/Move仅Folder目标和无资产整子树，
+可含空后代；标准目录只在初始化seed，纯空时可改名/移动，旧路径不被正式投影补回。
+同名/同父返回原ResultOnly空Diff、不推进作者cursor/history，仍保原结果事实和权限检查。
+批次先验所有原targets，空/重复/重叠/循环/冲突/含资产与Asset目标拒绝。metadata-only
+SaveAll可保存空目录，Settings/Document scope不顺带保存目录。Delete/Restore后续推进。
+范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)和
+[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
 
 长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
 prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式
@@ -1058,3 +1062,8 @@ CLI 4 MiB 输入和既有结果预算继续生效；大到无法交付完整计�
 保持未知并指向原请求查询；不会因 query 完成或 proof 可解析就重试写入。
 
 实际编译、测试、进程和 GUI/Web 验收状态以 P1 QA 记录为准。
+
+长CLI会话按原128活跃正文/4096小事实额度背压。客户端完整消费并留存原结果后，可
+对明确终态使用公开operation ack，把正文退休为可查Acknowledged；TTL只退休正文，
+不删除startup小事实。Unknown/Pending不能ACK或据此重发。读取也可能产生异步回执，
+不能无限积累；这些是原Host生命周期规则，不因目录命令提高限额。

@@ -333,6 +333,177 @@ pub(crate) fn prepare_create_folder_candidate(
     })
 }
 
+pub(crate) struct ProjectResourcePathCandidate {
+    pub state: ProjectResourceState,
+    pub forward: Vec<ProjectChange>,
+    pub reverse: Vec<ProjectChange>,
+    pub affected: BTreeSet<AssetId>,
+}
+
+/// 原Rename/Move共用候选；时钟只属于旧资源wrapper，不参与reference重放。
+pub(crate) fn prepare_resource_path_candidate(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+) -> Result<ProjectResourcePathCandidate, ProjectCommandError> {
+    let mut after = state.clone();
+    let mut forward = Vec::new();
+    let mut reverse = Vec::new();
+    let mut affected = BTreeSet::new();
+    match command {
+        ProjectCommand::RenameEntry { target, name } => {
+            validate_name(name)?;
+            match target {
+                ProjectEntryRef::Asset { id } => {
+                    let asset = after
+                        .catalog
+                        .assets
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| not_found(format!("asset {id}")))?;
+                    let parent = parent_path(asset.path.as_str());
+                    let path = join_optional(parent, name)?;
+                    ensure_available_except(&after, &path, Some(*id), None)?;
+                    let mut renamed = asset.clone();
+                    renamed.path = path;
+                    renamed.display_name = name.clone();
+                    after.catalog.assets.insert(*id, renamed);
+                    affected.insert(*id);
+                    forward.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: asset.display_name.clone(),
+                        after: name.clone(),
+                    });
+                    reverse.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: name.clone(),
+                        after: asset.display_name,
+                    });
+                }
+                ProjectEntryRef::Folder { path } => {
+                    if !after.folder_exists(path) {
+                        return Err(not_found(format!("folder {}", path.as_str())));
+                    }
+                    let parent = parent_path(path.as_str());
+                    let renamed = join_optional(parent, name)?;
+                    ensure_available_except(&after, &renamed, None, Some(path))?;
+                    if renamed == *path {
+                        return Ok(ProjectResourcePathCandidate {
+                            state: after,
+                            forward,
+                            reverse,
+                            affected,
+                        });
+                    }
+                    rewrite_folder_prefix(&mut after, path, &renamed, &mut affected)?;
+                    forward.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: leaf_name(path.as_str()).to_owned(),
+                        after: name.clone(),
+                    });
+                    reverse.push(ProjectChange::EntryRenamed {
+                        target: ProjectEntryRef::Folder {
+                            path: renamed.clone(),
+                        },
+                        before: name.clone(),
+                        after: leaf_name(path.as_str()).to_owned(),
+                    });
+                }
+                ProjectEntryRef::Project { .. } => {
+                    return Err(invalid(
+                        "project root cannot be renamed by a resource command",
+                    ));
+                }
+            }
+            "project.resource.rename"
+        }
+        ProjectCommand::MoveEntries {
+            targets,
+            destination,
+        } => {
+            validate_target_batch(targets)?;
+            let destination_path = destination_folder(&after, destination)?;
+            for target in targets {
+                match target {
+                    ProjectEntryRef::Asset { id } => {
+                        let asset = after
+                            .catalog
+                            .assets
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| not_found(format!("asset {id}")))?;
+                        let path = join_optional(
+                            destination_path.as_deref(),
+                            leaf_name(asset.path.as_str()),
+                        )?;
+                        ensure_available_except(&after, &path, Some(*id), None)?;
+                        let before_parent =
+                            entry_parent(after.catalog.project_id, asset.path.as_str());
+                        let mut moved = asset;
+                        moved.path = path;
+                        after.catalog.assets.insert(*id, moved);
+                        affected.insert(*id);
+                        forward.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(before_parent.clone()),
+                            after_parent: Some(destination.clone()),
+                        });
+                        reverse.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(destination.clone()),
+                            after_parent: Some(before_parent),
+                        });
+                    }
+                    ProjectEntryRef::Folder { path } => {
+                        if !after.folder_exists(path) {
+                            return Err(not_found(format!("folder {}", path.as_str())));
+                        }
+                        if destination_path.as_deref().is_some_and(|destination| {
+                            destination == path.as_str()
+                                || destination.starts_with(&format!("{}/", path.as_str()))
+                        }) {
+                            return Err(invalid("folder cannot be moved into itself"));
+                        }
+                        let moved =
+                            join_optional(destination_path.as_deref(), leaf_name(path.as_str()))?;
+                        ensure_available_except(&after, &moved, None, Some(path))?;
+                        if moved == *path {
+                            continue;
+                        }
+                        let before_parent = entry_parent(after.catalog.project_id, path.as_str());
+                        rewrite_folder_prefix(&mut after, path, &moved, &mut affected)?;
+                        forward.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(before_parent.clone()),
+                            after_parent: Some(destination.clone()),
+                        });
+                        reverse.push(ProjectChange::EntryMoved {
+                            target: ProjectEntryRef::Folder { path: moved },
+                            before_parent: Some(destination.clone()),
+                            after_parent: Some(before_parent),
+                        });
+                    }
+                    ProjectEntryRef::Project { .. } => {
+                        return Err(invalid("project root cannot be moved"));
+                    }
+                }
+            }
+            "project.resource.move"
+        }
+        _ => {
+            return Err(invalid(
+                "path candidate requires RenameEntry or MoveEntries",
+            ));
+        }
+    };
+    after.validate().map_err(operation_error)?;
+    Ok(ProjectResourcePathCandidate {
+        state: after,
+        forward,
+        reverse,
+        affected,
+    })
+}
+
 pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     state: &ProjectResourceState,
     command: &ProjectCommand,
@@ -385,135 +556,26 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             reverse.push(ProjectChange::EntryRemoved { target: entry.key });
             "project.resource.create"
         }
-        ProjectCommand::RenameEntry { target, name } => {
-            validate_name(name)?;
-            match target {
-                ProjectEntryRef::Asset { id } => {
-                    let asset = after
-                        .catalog
-                        .assets
-                        .get(id)
-                        .cloned()
-                        .ok_or_else(|| not_found(format!("asset {id}")))?;
-                    let parent = parent_path(asset.path.as_str());
-                    let path = join_optional(parent, name)?;
-                    ensure_available_except(&after, &path, Some(*id), None)?;
-                    let mut renamed = asset.clone();
-                    renamed.path = path;
-                    renamed.display_name = name.clone();
-                    renamed.updated_at = Utc::now();
-                    after.catalog.assets.insert(*id, renamed);
-                    affected.insert(*id);
-                    forward.push(ProjectChange::EntryRenamed {
-                        target: target.clone(),
-                        before: asset.display_name.clone(),
-                        after: name.clone(),
-                    });
-                    reverse.push(ProjectChange::EntryRenamed {
-                        target: target.clone(),
-                        before: name.clone(),
-                        after: asset.display_name,
-                    });
-                }
-                ProjectEntryRef::Folder { path } => {
-                    if !after.folder_exists(path) {
-                        return Err(not_found(format!("folder {}", path.as_str())));
-                    }
-                    let parent = parent_path(path.as_str());
-                    let renamed = join_optional(parent, name)?;
-                    ensure_available_except(&after, &renamed, None, Some(path))?;
-                    rewrite_folder_prefix(&mut after, path, &renamed, &mut affected)?;
-                    forward.push(ProjectChange::EntryRenamed {
-                        target: target.clone(),
-                        before: leaf_name(path.as_str()).to_owned(),
-                        after: name.clone(),
-                    });
-                    reverse.push(ProjectChange::EntryRenamed {
-                        target: ProjectEntryRef::Folder {
-                            path: renamed.clone(),
-                        },
-                        before: name.clone(),
-                        after: leaf_name(path.as_str()).to_owned(),
-                    });
-                }
-                ProjectEntryRef::Project { .. } => {
-                    return Err(invalid(
-                        "project root cannot be renamed by a resource command",
-                    ));
-                }
+        ProjectCommand::RenameEntry { .. } | ProjectCommand::MoveEntries { .. } => {
+            let candidate = prepare_resource_path_candidate(state, command)?;
+            after = candidate.state;
+            forward = candidate.forward;
+            reverse = candidate.reverse;
+            affected = candidate.affected;
+            // 保留旧wrapper的资产与Catalog时间策略；纯候选本身不读时钟。
+            for id in &affected {
+                after
+                    .catalog
+                    .assets
+                    .get_mut(id)
+                    .expect("validated path asset")
+                    .updated_at = Utc::now();
             }
-            "project.resource.rename"
-        }
-        ProjectCommand::MoveEntries {
-            targets,
-            destination,
-        } => {
-            validate_target_batch(targets)?;
-            let destination_path = destination_folder(&after, destination)?;
-            for target in targets {
-                match target {
-                    ProjectEntryRef::Asset { id } => {
-                        let asset = after
-                            .catalog
-                            .assets
-                            .get(id)
-                            .cloned()
-                            .ok_or_else(|| not_found(format!("asset {id}")))?;
-                        let path = join_optional(
-                            destination_path.as_deref(),
-                            leaf_name(asset.path.as_str()),
-                        )?;
-                        ensure_available_except(&after, &path, Some(*id), None)?;
-                        let before_parent =
-                            entry_parent(after.catalog.project_id, asset.path.as_str());
-                        let mut moved = asset;
-                        moved.path = path;
-                        moved.updated_at = Utc::now();
-                        after.catalog.assets.insert(*id, moved);
-                        affected.insert(*id);
-                        forward.push(ProjectChange::EntryMoved {
-                            target: target.clone(),
-                            before_parent: Some(before_parent.clone()),
-                            after_parent: Some(destination.clone()),
-                        });
-                        reverse.push(ProjectChange::EntryMoved {
-                            target: target.clone(),
-                            before_parent: Some(destination.clone()),
-                            after_parent: Some(before_parent),
-                        });
-                    }
-                    ProjectEntryRef::Folder { path } => {
-                        if !after.folder_exists(path) {
-                            return Err(not_found(format!("folder {}", path.as_str())));
-                        }
-                        if destination_path.as_deref().is_some_and(|destination| {
-                            destination == path.as_str()
-                                || destination.starts_with(&format!("{}/", path.as_str()))
-                        }) {
-                            return Err(invalid("folder cannot be moved into itself"));
-                        }
-                        let moved =
-                            join_optional(destination_path.as_deref(), leaf_name(path.as_str()))?;
-                        ensure_available_except(&after, &moved, None, Some(path))?;
-                        let before_parent = entry_parent(after.catalog.project_id, path.as_str());
-                        rewrite_folder_prefix(&mut after, path, &moved, &mut affected)?;
-                        forward.push(ProjectChange::EntryMoved {
-                            target: target.clone(),
-                            before_parent: Some(before_parent.clone()),
-                            after_parent: Some(destination.clone()),
-                        });
-                        reverse.push(ProjectChange::EntryMoved {
-                            target: ProjectEntryRef::Folder { path: moved },
-                            before_parent: Some(destination.clone()),
-                            after_parent: Some(before_parent),
-                        });
-                    }
-                    ProjectEntryRef::Project { .. } => {
-                        return Err(invalid("project root cannot be moved"));
-                    }
-                }
+            if matches!(command, ProjectCommand::RenameEntry { .. }) {
+                "project.resource.rename"
+            } else {
+                "project.resource.move"
             }
-            "project.resource.move"
         }
         ProjectCommand::DuplicateAssets {
             assets,
@@ -1018,7 +1080,6 @@ fn rewrite_folder_prefix(
             let suffix = asset.path.as_str().strip_prefix(before.as_str()).unwrap();
             asset.path =
                 AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)?;
-            asset.updated_at = Utc::now();
             affected.insert(asset.id);
         }
     }
@@ -1050,7 +1111,9 @@ pub(crate) fn destination_folder(
     }
 }
 
-fn validate_target_batch(targets: &[ProjectEntryRef]) -> Result<(), ProjectCommandError> {
+pub(crate) fn validate_target_batch(
+    targets: &[ProjectEntryRef],
+) -> Result<(), ProjectCommandError> {
     if targets.is_empty() {
         return Err(invalid("at least one target is required"));
     }

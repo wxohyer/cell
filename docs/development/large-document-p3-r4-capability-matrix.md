@@ -91,3 +91,14 @@ effect前必须真实物化；已Some不得在后继丢掉。
 本片CLI/无界面核心门已通过，分层收据与source继承以[阶段记录](large-document-p2-p3-progress.md)为准。改名/移动
 与删除/恢复分别在R4B2/B3后续收口，含资产子树与其它资产能力归R4C及后续；
 Create的Undo不代表通用DeleteEntries已可用，normal_project_ready继续false。
+
+## 6. R4B2 纯空子树改名和移动
+
+R4B1已提交`ae294299`。R4B2复用原Folder effect接RenameEntry/MoveEntries，子树可有
+空后代但不能包含资产，整批原targets先验，Asset/Project目标、循环/重叠/冲突继续拒绝。
+所有标准目录为seed-only普通目录，显式集合不补默认路径；物理bootstrap布局不随逻辑
+目录改名。合法同名/同父为原ResultOnly无变化结果，不生成空Folders effect。
+
+本片核心门已通过，语义/保存与有限验收边界见[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)
+和[阶段记录](large-document-p2-p3-progress.md)。本片不扩资产、Delete/Restore、GUI、
+渲染、属性面板或Preview，normal_project_ready继续false。

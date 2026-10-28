@@ -2,6 +2,9 @@
 //! of semantic equality. Real registered domain reducers rebuild the endpoints.
 use super::closure::{RequiredCollector, VerifiedCoverage, VerifiedRequired};
 use super::*;
+#[cfg(test)]
+#[path = "load_future_budget_tests.rs"]
+mod future_budget_tests;
 mod results_delta;
 #[path = "load_save.rs"]
 mod save;
@@ -432,6 +435,86 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 change
             }
+            Effect::Folders {
+                before,
+                after,
+                forward_diff,
+                reverse_diff,
+            } => {
+                require(
+                    matches!(
+                        original.command.command,
+                        crate::ProjectCommand::CreateFolder { .. }
+                    ) && before != after
+                        && entry.label == original.command.label,
+                    "Folders effect original command/endpoints/label",
+                )?;
+                let (old, _) = read_folders(
+                    self.storage,
+                    self.project,
+                    Some(before),
+                    &self.state.catalog,
+                    b,
+                )
+                .await?;
+                let (new, _) = read_folders(
+                    self.storage,
+                    self.project,
+                    Some(after),
+                    &self.state.catalog,
+                    b,
+                )
+                .await?;
+                crate::history::reference_settings::reserve_catalog_copy(
+                    &self.state.catalog,
+                    1,
+                    b,
+                )?;
+                let source = ProjectResourceState {
+                    catalog: self.state.catalog.clone(),
+                    folders: old,
+                    tombstones: Vec::new(),
+                    entrypoints: self.state.entrypoints.clone(),
+                    working_copies: BTreeMap::new(),
+                };
+                source.validate().map_err(io)?;
+                let id = crate::history::reference_folders::logical_id(
+                    self.project,
+                    &original,
+                    before,
+                    b,
+                )?;
+                require(entry.logical_id == id, "Folders original identity")?;
+                let mut change = crate::history::reference_folders::change(
+                    &source,
+                    &original.command.command,
+                    id,
+                    &entry.label,
+                    b,
+                )?;
+                // 原 reducer 必须解释完整目标集合；单个 leaf Diff 正确不能授权隐藏目录变更。
+                let mut candidate = source;
+                change.apply(&mut candidate).map_err(io)?;
+                require(candidate.folders == new, "Folders exact original candidate")?;
+                authorize_entry(&candidate, &original.command.principal, &change, false)?;
+                codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
+                codec::read_raw(self.storage, reverse_diff, self.project, Role::Diff, b).await?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.forward_changes(),
+                    forward_diff,
+                    b,
+                )?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.reverse_changes(),
+                    reverse_diff,
+                    b,
+                )?;
+                change
+            }
             Effect::Settings {
                 before_catalog,
                 after_catalog,
@@ -717,6 +800,9 @@ struct ValidatedState {
     catalog_value: Arc<db::ResourceCatalog>,
     state: ProjectResourceState,
     settings: db::ProjectSettings,
+    // effective 地址包含旧 seed 的计算身份；只有原始 Some ref 可记为 CAS 已验证叶子。
+    folders: ObjectRef,
+    selected_folders: ObjectRef,
     author: Index,
     saved: Index,
     images: Index,
@@ -732,6 +818,25 @@ struct ValidatedState {
     save_receipts: Arc<SavedReceipts>,
     receipts: Vec<Arc<AuthorReceipt>>,
 }
+/// 冷验证 future 的受控容器；先核固定上限并从原预算收费，再构造/分配一次。
+/// 容器只改变持有位置，不改变 validator、实际读取、来源或错误语义。
+fn boxed_cold_state_future<'a, F: std::future::Future>(
+    b: &'a mut Budget,
+    create: impl FnOnce(&'a mut Budget) -> F,
+) -> Result<std::pin::Pin<Box<F>>> {
+    const MAX_BYTES: u64 = 32 * 1024;
+    let bytes = (std::mem::size_of::<F>() as u64)
+        .checked_add(std::mem::size_of::<std::pin::Pin<Box<F>>>() as u64)
+        .ok_or_else(|| budget("cold state future container size"))?;
+    if bytes > MAX_BYTES {
+        return Err(budget("cold state future container limit"));
+    }
+    b.work(bytes)?;
+    b.stage(bytes)?;
+    b.resident(bytes)?;
+    Ok(Box::pin(create(b)))
+}
+
 async fn state<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
@@ -743,17 +848,19 @@ async fn state<S: AsyncStorage>(
     b: &mut Budget,
 ) -> Result<ValidatedState> {
     // 初始checkpoint及独立Save证明没有可继承的已验证来源账本。
-    state_with_prior(
-        storage,
-        project,
-        reference,
-        publication,
-        generation,
-        domains,
-        limits,
-        None,
-        b,
-    )
+    boxed_cold_state_future(b, |b| {
+        state_with_prior(
+            storage,
+            project,
+            reference,
+            publication,
+            generation,
+            domains,
+            limits,
+            None,
+            b,
+        )
+    })?
     .await
 }
 async fn state_with_prior<S: AsyncStorage>(
@@ -816,7 +923,28 @@ async fn state_with_prior<S: AsyncStorage>(
         b.resident(upper)?;
         Arc::new(catalog.clone())
     };
-    let mut author_state = ProjectResourceState::new(catalog, entrypoints).map_err(io)?;
+    require(
+        root.folders.is_some() == root.selected_folders.is_some(),
+        "Folders author/selected explicit shape",
+    )?;
+    let (author_folders, folders) =
+        read_folders(storage, project, root.folders.as_ref(), &catalog, b).await?;
+    let (_, selected_folders) = read_folders(
+        storage,
+        project,
+        root.selected_folders.as_ref(),
+        &catalog,
+        b,
+    )
+    .await?;
+    let mut author_state = ProjectResourceState {
+        catalog,
+        folders: author_folders,
+        tombstones: Vec::new(),
+        entrypoints,
+        working_copies: BTreeMap::new(),
+    };
+    author_state.validate().map_err(io)?;
     // 先验证原source/context；不能用D的浅层byte库存给索引复用资格。
     if let Some((before, frame)) = prior {
         b.work(128)?;
@@ -868,6 +996,12 @@ async fn state_with_prior<S: AsyncStorage>(
         crate::history::reference_settings::require_fields(&settings, &selected)?;
     }
     required.record_verified(selected_settings(&root), b)?;
+    for reference in [&root.folders, &root.selected_folders]
+        .into_iter()
+        .flatten()
+    {
+        required.record_verified(reference, b)?;
+    }
     // 同列完整tree ObjectRef和count都相同，才共享本次已验证的不可变索引。
     let author = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.author, &root.author))
@@ -939,6 +1073,7 @@ async fn state_with_prior<S: AsyncStorage>(
             "duplicate saved owner",
         )?;
     }
+    crate::history::reference_folders::reserve_state_folder_copy(&author_state.folders, 1, b)?;
     let domain_catalog = author_state.clone();
     let mut images = Images {
         storage,
@@ -1000,15 +1135,35 @@ async fn state_with_prior<S: AsyncStorage>(
                     entry.reference_entry().is_some_and(|stored| {
                         matches!(
                             &stored.effect,
-                            Effect::Domain { .. } | Effect::SavedSelection { settings: None, .. }
+                            Effect::Domain { .. }
+                                | Effect::Folders { .. }
+                                | Effect::SavedSelection { settings: None, .. }
                         )
                     })
                 }),
             "legacy Settings fallback cannot erase independent selection",
         )?;
     }
+    if root.folders.is_none() {
+        require(
+            publication_record.folders.is_none()
+                && history.iter_undo().chain(history.iter_redo()).all(|entry| {
+                    entry.reference_entry().is_some_and(|stored| {
+                        !matches!(&stored.effect, Effect::Folders { .. })
+                            && !matches!(
+                                &stored.effect,
+                                Effect::SavedSelection {
+                                    folders: Some(_),
+                                    ..
+                                }
+                            )
+                    })
+                }),
+            "legacy Folders fallback cannot erase explicit directory history/publication",
+        )?;
+    }
     // 物理publication元数据是明确验证依赖，不递归parent或Catalog所有revision正文。
-    if publication_record.catalog != root.catalog {
+    let physical_catalog = if publication_record.catalog != root.catalog {
         let physical_catalog: db::ResourceCatalog = codec::read(
             storage,
             &publication_record.catalog,
@@ -1023,6 +1178,20 @@ async fn state_with_prior<S: AsyncStorage>(
             "physical closure catalog project",
         )?;
         required.record_verified(&publication_record.catalog, b)?;
+        Some(physical_catalog)
+    } else {
+        None
+    };
+    read_folders(
+        storage,
+        project,
+        publication_record.folders.as_ref(),
+        physical_catalog.as_ref().unwrap_or(catalog_value.as_ref()),
+        b,
+    )
+    .await?;
+    if let Some(reference) = &publication_record.folders {
+        required.record_verified(reference, b)?;
     }
     if publication_record.settings != root.settings {
         let physical_settings: db::ProjectSettings = codec::read(
@@ -1146,6 +1315,20 @@ async fn state_with_prior<S: AsyncStorage>(
         terminal.actual_diff.check(project, Role::Diff)?;
         terminal.snapshot_catalog.check(project, Role::Catalog)?;
         terminal.snapshot_settings.check(project, Role::Settings)?;
+        require(
+            terminal.snapshot_folders.is_some() == terminal.snapshot_selected_folders.is_some()
+                && (terminal.snapshot_folders.is_none() || root.folders.is_some()),
+            "settled fact Folders explicit shape/continuity",
+        )?;
+        for reference in [
+            &terminal.snapshot_folders,
+            &terminal.snapshot_selected_folders,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            reference.check(project, Role::Folders)?;
+        }
         require(
             terminal.snapshot_owners.len() <= 2
                 && terminal.snapshot_saved.len() <= 2
@@ -1329,6 +1512,8 @@ async fn state_with_prior<S: AsyncStorage>(
         catalog_value,
         state: author_state,
         settings,
+        folders,
+        selected_folders,
         author,
         saved,
         images: image_index,
@@ -1344,6 +1529,27 @@ async fn state_with_prior<S: AsyncStorage>(
         save_receipts,
         receipts,
     })
+}
+
+// Some 经实际 CAS 读取，None 仅产生规范的旧 seed 地址。
+// 调用方只能将 Some 分支加入已验证字节库存。
+pub(super) async fn read_folders<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    reference: Option<&ObjectRef>,
+    catalog: &db::ResourceCatalog,
+    b: &mut Budget,
+) -> Result<(BTreeSet<db::AssetPath>, ObjectRef)> {
+    let value = match reference {
+        Some(reference) => codec::read(storage, reference, project, Role::Folders, b).await?,
+        None => crate::history::reference_folders::seed(catalog, b)?,
+    };
+    let paths = crate::history::reference_folders::validate(&value, catalog, b)?;
+    let effective = match reference {
+        Some(reference) => reference.clone(),
+        None => crate::history::reference_folders::computed_ref(project, &value, b)?,
+    };
+    Ok((paths, effective))
 }
 
 // Legacy roots had a single immutable Settings identity. New roots always carry
@@ -1426,6 +1632,7 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
     fn walk<'a>(
         mut owners: BTreeMap<AssetId, AuthorOwner>,
         mut settings: ObjectRef,
+        mut folders: ObjectRef,
         entries: impl Iterator<Item = &'a crate::ProjectChangeSet>,
         undo: bool,
     ) -> Result<()> {
@@ -1435,6 +1642,18 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                 .ok_or_else(|| invalid("history semantic evidence missing"))?
                 .effect;
             match effect {
+                Effect::Folders { before, after, .. } => {
+                    let (source, target) = if undo {
+                        (after, before)
+                    } else {
+                        (before, after)
+                    };
+                    require(
+                        folders == *source,
+                        "Folders history exact semantic endpoint",
+                    )?;
+                    folders = target.clone();
+                }
                 Effect::Settings { before, after, .. } => {
                     let (source, target) = if undo {
                         (after, before)
@@ -1473,8 +1692,15 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                 Effect::SavedSelection {
                     owners: selected,
                     settings: settings_edge,
+                    folders: folders_edge,
                     ..
                 } => {
+                    if let Some(edge) = folders_edge {
+                        require(
+                            folders == edge.after,
+                            "Folders Saved history semantic endpoint",
+                        )?;
+                    }
                     if let Some(edge) = settings_edge {
                         require(
                             settings == edge.after,
@@ -1498,12 +1724,14 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
     walk(
         value.owners.clone(),
         value.root.settings.clone(),
+        value.folders.clone(),
         value.history.iter_undo().rev(),
         true,
     )?;
     walk(
         value.owners.clone(),
         value.root.settings.clone(),
+        value.folders.clone(),
         value.history.iter_redo().rev(),
         false,
     )
@@ -1579,6 +1807,11 @@ async fn verify_frame<S: AsyncStorage>(
         before.root.selected_settings.is_none() || after.root.selected_settings.is_some(),
         "ordinary WAL cannot remove explicit Settings selection",
     )?;
+    require(
+        (before.root.folders.is_none() || after.root.folders.is_some())
+            && (before.root.selected_folders.is_none() || after.root.selected_folders.is_some()),
+        "ordinary WAL cannot remove explicit Folders roots",
+    )?;
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
     require(
@@ -1588,6 +1821,8 @@ async fn verify_frame<S: AsyncStorage>(
             && terminal.to == frame.to
             && terminal.snapshot_catalog == after.root.catalog
             && terminal.snapshot_settings == after.root.settings
+            && terminal.snapshot_folders == after.root.folders
+            && terminal.snapshot_selected_folders == after.root.selected_folders
             && terminal.snapshot_owners.len() == after.owners.len()
             && terminal.snapshot_saved.len() == after.selections.len()
             && terminal.snapshot_owners.iter().all(|value| {
@@ -1644,6 +1879,8 @@ async fn verify_frame<S: AsyncStorage>(
                     && before.root.catalog == after.root.catalog
                     && before.root.settings == after.root.settings
                     && selected_settings(&before.root) == selected_settings(&after.root)
+                    && before.root.folders == after.root.folders
+                    && before.root.selected_folders == after.root.selected_folders
                     && same_index(&before.root.saved, &after.root.saved)
                     && same_index(&before.root.author, &after.root.author)
                     && same_index(&before.root.images, &after.root.images)
@@ -1796,6 +2033,50 @@ async fn verify_frame<S: AsyncStorage>(
                 .ok_or_else(|| invalid("entry source proof"))?
                 .effect;
             authorize_entry(&before.state, &original.command.principal, entry, undo)?;
+            if let Effect::Folders {
+                before: old,
+                after: new,
+                ..
+            } = effect
+            {
+                let (source, target) = if undo { (new, old) } else { (old, new) };
+                require(
+                    before.folders == *source
+                        && after.root.folders.as_ref() == Some(target)
+                        && after.root.selected_folders.is_some()
+                        && before.selected_folders == after.selected_folders
+                        && before.root.catalog == after.root.catalog
+                        && before.root.settings == after.root.settings
+                        && selected_settings(&before.root) == selected_settings(&after.root)
+                        && same_index(&before.root.author, &after.root.author)
+                        && same_index(&before.root.saved, &after.root.saved)
+                        && same_index(&before.root.images, &after.root.images),
+                    "Folders WAL exact endpoints and unchanged metadata/owner selections",
+                )?;
+                // 只有首个目录命令可以把旧 seed 物化为显式根。
+                require(
+                    before.root.selected_folders == after.root.selected_folders
+                        || (before.root.folders.is_none()
+                            && before.root.selected_folders.is_none()
+                            && matches!(frame.kind, WalKind::Execute)
+                            && after.root.selected_folders.as_ref()
+                                == Some(&before.selected_folders)),
+                    "Folders WAL exact selected root shape",
+                )?;
+                let expected = if undo {
+                    entry.reverse_changes()
+                } else {
+                    entry.forward_changes()
+                };
+                codec::expected_reference(
+                    project,
+                    Role::Diff,
+                    &expected,
+                    &terminal.actual_diff,
+                    b,
+                )?;
+                return Ok(None);
+            }
             if let Effect::Settings {
                 before: old,
                 after: new,
@@ -1808,6 +2089,8 @@ async fn verify_frame<S: AsyncStorage>(
                         && after.root.settings == *target
                         && after.root.selected_settings.is_some()
                         && selected_settings(&before.root) == selected_settings(&after.root)
+                        && before.root.folders == after.root.folders
+                        && before.root.selected_folders == after.root.selected_folders
                         && same_index(&before.root.author, &after.root.author)
                         && same_index(&before.root.saved, &after.root.saved)
                         && same_index(&before.root.images, &after.root.images),
@@ -1848,9 +2131,14 @@ async fn verify_frame<S: AsyncStorage>(
                     && before.root.settings == after.root.settings,
                 "non-Settings ordinary WAL cannot change project metadata",
             )?;
+            require(
+                before.root.folders == after.root.folders,
+                "non-Folders ordinary WAL changed author directories",
+            )?;
             if let Effect::SavedSelection {
                 owners: selected,
                 settings: settings_edge,
+                folders: folders_edge,
                 ..
             } = effect
             {
@@ -1937,6 +2225,25 @@ async fn verify_frame<S: AsyncStorage>(
                         "owner Saved replay changed Settings selection",
                     )?;
                 }
+                if let Some(edge) = folders_edge {
+                    let target = if undo { &edge.before } else { &edge.after };
+                    require(
+                        before.folders == edge.after
+                            && after.root.selected_folders.as_ref() == Some(target),
+                        "Folders Saved replay exact endpoint/selection",
+                    )?;
+                    if before.selected_folders != *target {
+                        expected.push(crate::ProjectChange::FoldersSavedSelectionChanged {
+                            before: before.selected_folders.digest,
+                            after: target.digest,
+                        });
+                    }
+                } else {
+                    require(
+                        before.root.selected_folders == after.root.selected_folders,
+                        "non-Folders Saved replay changed directory selection",
+                    )?;
+                }
                 codec::expected_reference(
                     project,
                     Role::Diff,
@@ -1948,7 +2255,8 @@ async fn verify_frame<S: AsyncStorage>(
             }
             require(
                 same_index(&before.root.saved, &after.root.saved)
-                    && selected_settings(&before.root) == selected_settings(&after.root),
+                    && selected_settings(&before.root) == selected_settings(&after.root)
+                    && before.root.selected_folders == after.root.selected_folders,
                 "domain replay changed Saved interpretation",
             )?;
             let Effect::Domain {
@@ -2212,6 +2520,12 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 || current.root.selected_settings.is_some(),
             "checkpoint cannot erase explicit Settings selection established by Save",
         )?;
+        require(
+            (proof_state.root.folders.is_none() || current.root.folders.is_some())
+                && (proof_state.root.selected_folders.is_none()
+                    || current.root.selected_folders.is_some()),
+            "checkpoint cannot erase explicit Folders roots established by Save",
+        )?;
         current
             .coverage
             .as_mut()
@@ -2390,8 +2704,23 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         .map(|id| ("main".into(), id))
         .into_iter()
         .collect();
-    let mut physical =
-        ProjectResourceState::new(physical_catalog, physical_entrypoints).map_err(io)?;
+    let (physical_folders, _) = read_folders(
+        storage,
+        project,
+        published.folders.as_ref(),
+        &physical_catalog,
+        &mut b,
+    )
+    .await?;
+    let mut physical = ProjectResourceState {
+        catalog: physical_catalog,
+        folders: physical_folders,
+        tombstones: Vec::new(),
+        entrypoints: physical_entrypoints,
+        working_copies: BTreeMap::new(),
+    };
+    physical.validate().map_err(io)?;
+    crate::history::reference_folders::reserve_state_folder_copy(&physical.folders, 1, &mut b)?;
     let image_catalog = physical.clone();
     let mut images = Images {
         storage,
@@ -2519,6 +2848,10 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         catalog_value: current.catalog_value,
         settings: current.root.settings.clone(),
         selected_settings: selected_settings(&current.root).clone(),
+        folders: current.root.folders.clone(),
+        selected_folders: current.root.selected_folders.clone(),
+        folders_ref: current.folders,
+        selected_folders_ref: current.selected_folders,
         sequence: head.root_view.last_sequence,
         saved_through: current.root.saved_through,
         latest_frame: head.root_view.wal_tip.clone(),
@@ -2579,6 +2912,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Effect::SavedSelection {
             owners,
             settings: settings_edge,
+            folders: folders_edge,
             frozen_owners,
             frozen_saved,
             witness,
@@ -2586,7 +2920,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         else {
             return Err(invalid("Saved effect kind"));
         };
-        let (witnessed_owners, witnessed_saved) =
+        let (witnessed_owners, witnessed_saved, frozen_folders, frozen_selected_folders) =
             save_witness::verify(self.storage, self.project, witness, b).await?;
         require(
             witness.header.cursor == expected
@@ -2605,7 +2939,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             "Saved entry exact N header/owner evidence",
         )?;
         require(
-            (!owners.is_empty() || settings_edge.is_some())
+            (!owners.is_empty() || settings_edge.is_some() || folders_edge.is_some())
                 && owners.len() <= 2
                 && frozen_owners.len() <= 2
                 && frozen_owners.len() == frozen_saved.len()
@@ -2686,6 +3020,36 @@ impl<S: AsyncStorage> Images<'_, S> {
                     asset,
                 ));
             }
+        }
+        let expected_folders = matches!(original.command, crate::ProjectCommand::SaveAll)
+            && frozen_folders != frozen_selected_folders;
+        require(
+            folders_edge.is_some() == expected_folders,
+            "Saved checkpoint exact Folders scope/dirty selection",
+        )?;
+        if let Some(edge) = folders_edge {
+            require(
+                edge.before == frozen_selected_folders
+                    && edge.after == frozen_folders
+                    && edge.before != edge.after
+                    && witness.header.folders.is_some()
+                    && witness.header.selected_folders.is_some(),
+                "Saved checkpoint frozen Folders endpoints",
+            )?;
+            crate::external_plan::authorize(
+                self.state,
+                &original.principal,
+                "project.domain.commit",
+                None,
+            )?;
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.domain.commit",
+            ));
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.view",
+            ));
         }
         let changed: Vec<_> = selected
             .iter()
@@ -2794,6 +3158,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                 after: edge.after.digest,
             });
             reverse.push(crate::ProjectChange::SettingsSavedSelectionChanged {
+                before: edge.after.digest,
+                after: edge.before.digest,
+            });
+        }
+        if let Some(edge) = folders_edge {
+            forward.push(crate::ProjectChange::FoldersSavedSelectionChanged {
+                before: edge.before.digest,
+                after: edge.after.digest,
+            });
+            reverse.push(crate::ProjectChange::FoldersSavedSelectionChanged {
                 before: edge.after.digest,
                 after: edge.before.digest,
             });

@@ -8,6 +8,58 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R4B1 目录持久根与创建（CLI/无界面核心验收通过，2026-10-28）
+
+从R4A提交`5352f371`接续，仅接目录Author/SelectedSaved/Published三来源及原
+CreateFolder，闭合原Undo/Redo、SaveAll Checkpoint/Preserve、部分保存隔离和冷开。
+决策见[ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。目录改名、移动、
+删除/恢复及含资产子树不在本片开放；normal_project_ready保持false。GUI/属性/渲染
+验收继续后置，Preview不动。
+
+原CreateFolder分支抽共用纯候选，旧wrapper保时间策略，reference不改Catalog时间，
+先父后子语义不变。三层根、terminal/WAL/CP/Save proof、实际seed物化、完整正反Diff
+和当前权限都沿原Session/History；空owner K的目录only SaveAll也真实发布。
+仅公开完整有界folders-only查询，不宣称完整Saved Explorer。Folder专用lexical profile
+与typed节点预留阻止解析前大Vec，Domain候选clone额外计实际目录集合费用。
+
+必要新门及最终clean source复验已通过；最终文档检查与独立提交由交付收据核定。全部raw统一在
+`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4b-folders/`。
+
+| 验证轴 | 实际结果与来源边界 |
+| --- | --- |
+| 新Core4 | N/tailM的Checkpoint/Preserve、缺/坏folders和reverseDiff/还原正控、当前create/delete权限、解析前项数与合法转义名均通过；`tests/core-r1/`。该binary早于唯一Domain目录clone计费补充，4case不走该分支，按路径复用，不冒记最新全源重跑 |
+| Native正式Provider4 | 原子创建/nested/取消拒绝/历史；目录only保存与UndoSave；BP/Settings/目录partial scope；真实旧None CLI产物首Create升级和冷开，`tests/native-public-r2/`。其中partial实际走最终Domain clone计费路径 |
+| 受影响原10 | 原R4A N/tailM1、projection7、ledger2通过，`tests/affected-core-r2/`；新根完整计数/强浅边保原负例，不重跑1000或全故障矩阵 |
+| Chrome真实IDB3 | 原前2case逐项通过`tests/chrome-r2/`；mixed partial/cold第3原OOB保原红，共享有预算Box因果候选通过后，最终无marker业务源码同case也通过`tests/chrome-final-r7/`。不是GUI验收或整份旧失败aggregate转绿 |
+| Host/CLI单元 | Host来源/当前交付guard/strict decode原3通过`tests/host-r3/`；真实生产delegation需求及prepare→cancel新增1通过`tests/host-r5/`；CLI命名/显式来源和拒非法输入2通过`tests/cli-unit-r3/` |
+| 实际CLI | 原默认Create仅一次；原首次prepare因Host遗漏项目view而Failed，核零作者/history后原PID16943正常exit0。新binary于同原工程续行，无Create，完整目录三来源/部分保存/UndoRedo/最终保存/新PID冷开通过，PID19426与19564均真实wait0，`cli-resume-r6/` |
+| 最终clean小门 | 原缺/坏cold1和新堆容器预算2通过`tests/core-final-r7/`；Native mixed partial1通过`tests/native-final-r7/`。公开业务test字节恢复原5055c52，无阶段日志或layout诊断残留 |
+| 最终CLI只读 | `readonly-final-r7/`的info/三folders/三Settings通过，完整typed CAS history为undo6/redo0且等R6，HEAD/CAS及138个原项目文件逐字不变；独立C3 session_result为正式Unsupported5，facts证据复用R6 connected与Core完整cold，不冒称该surface支持 |
+| 构建/静态 | 最终debug CLI与App wasm lib检查通过；fmt/deps/当前format137/120/diff通过`tests/static-final-r7/`。原完整格式suite按相同checker/registry/profiles/Python输入逐hash复用，未重新全跑 |
+| 格式 | 新Folders Envelope后137families/120headers；原完整selftest及独立portable31通过`tests/format-final-r3/`。人工只改6既有body+2records、BATCH_ROLES20→21、13bound names及2serde边界；10token/matcher原样。正控19→20仅对应唯一新Folders，原各row及全部负例保留 |
+
+Host实际prepare红灯属于生产delegation漏项：只增加当前项目精确scope的project.view，
+原writer/op/ancestor/Core当前权限不放宽。原plan是owned候选，拒绝时Drop，未到作者/
+reservation安装；现场仍按原Failed、cursor/history0、无flight/unknown、fullyPublished
+核实后才正常close。原现场和lease变化单列，不能说完全没跑过Core prepare或盲重发。
+
+Web越界经真实console定位到mixed保存后的cold；外层future约8KiB，不等于内部poll栈。
+原wasm与诊断wasm的prologue/source分开审计，r5临时future局部变量会扰动frame，不能
+把其最后日志倒记原候选faultpoint。最终采用共享state()有预算堆容器，先核Future+PinBox
+实际大小≤32KiB、扣原三轴后才factory/Box，保全部validator、源、格式与stack/timeout。
+最终已删除全部temporary marker/layout诊断，最终同业务case已通过；不以该小门宣称
+穷尽浏览器或深度容量。原故障确切指令和动态峰值SP没有独立测量，不混同静态帧和布局。
+
+Host测试初轮把唯一外层context误作strict Core DTO，后精确核context与完整字段集再
+剥离；CLI单测配方曾误给不存在的feature，修正式默认配置；格式旧正控硬编码19因新role
+改20。这些原红逐项保留，不混成产品运行故障，不移除Core deny_unknown或放宽守卫。
+未受影响R4A/R3证据继续按源/路径继承，R4B2/B3与其余R4能力尚未完成。
+
+最终debug CLI SHA为`26a2600b27841cdb3089c2f1408e1dd154d99478ed780c6b27b7009603ecb996`。
+分层门与source继承统一索引为任务根`final-gates.json`，不把早期binary的所有用例
+写成最终同binary全部重跑。只读C3未开放的facts入口仍明确Unsupported，不另造文件读
+旁路或重复connected写流程。当前完整R4/P3尚未完成，下一片按矩阵推进目录生命周期。
+
 ## P3-R4A 设置事务与有效能力（CLI/无界面核心验收通过，2026-10-28）
 
 从`109e604e`接续，先核对[正常项目能力矩阵](large-document-p3-r4-capability-matrix.md)。

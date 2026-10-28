@@ -366,13 +366,29 @@ UTF-8 路径的 `canonical_path` 为字符串；Native 非 UTF-8 路径返回 `c
 | 来源 | 读取语义 |
 | --- | --- |
 | `author` | 独立 Session 当前确认的作者视图，可包含正式 Provider 保留/恢复的 retained author root；看不到另一 GUI 尚未落盘的内存尾部或交互 Draft |
-| `saved` | 资产/领域/入口查询沿原 Published 根；`project settings` 单独读取可 UndoSave 的 logical SelectedSaved，不能当作物理 Published 设置 |
+| `saved` | 资产/领域/入口查询沿原 Published 根；`project settings` 与 `project folders` 单独读取可 UndoSave 的 logical SelectedSaved，不能当作物理 Published 设置 |
 
 R4A 设置查询区分三种来源：`project settings` 默认读取 Author，
 `--project PATH --source saved project settings` 读取 SelectedSaved；物理 Published
 设置需显式 `project_settings_source` typed request，携 project、expected_revision、
 expected_cursor 和 source。响应的 source/token 与当前会话来源绑定，不能用 Manifest
 缓存名称推测作者值。UndoSave 改逻辑保存选择，不回滚已实际发布的 Published 设置。
+
+R4B1 的 `project folders --file REQUEST.json` 使用同一 typed
+`project_folders_source` 读取，命名 body 的 query 必须明确给出原 project、
+expected_revision、expected_cursor；不会补成最新版本。连接模式命名读取为 Author，
+独立 `--project PATH --source saved project folders` 为 SelectedSaved；Published 只用
+raw typed source request。结果保 source/token、explicit_root、旧seed的Catalog token与
+`coverage:folders_only`，不能作为完整Saved Explorer或资源路径历史快照。explicit_root
+只表示显式引用，不能据此认定pending目录已耐久。
+
+独立 `--project` 仍不提供长寿命 `session_result` 入口；原结果事实需连接正式活动会话
+查询，不能用独立只读模式的Unsupported推断原fact遗忘。
+
+目录写继续原CreateFolder Checked prepare/apply，parent明确为项目或已存在目录，name
+沿原规则；嵌套需先父后子。metadata-only SaveAll可保存空目录，Settings/Document scope
+不顺带保存目录。改名/移动/删除/恢复在后续片，不因Create的Undo存在而声明已经支持。
+具体范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)。
 
 长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
 prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式

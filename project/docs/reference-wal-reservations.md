@@ -44,6 +44,40 @@ Host 在交付时再叠当前 grant，不能使用 worker 启动时的旧授权�
 设计见 [ADR-0039](../../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)，
 动态结果与未验范围统一见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
+## R4B1：目录持久根与正式创建
+
+目录作品仍由唯一`ProjectResourceState.folders`持有。`reference_folders`复用原
+CreateFolder纯候选与SetFolder，保原父存在、名称和路径冲突规则；一次一个leaf，
+nested需先父后子。旧事务wrapper仍保时间策略，目录reference effect不改Catalog。
+原History/CID/正反Diff与当前权限保留，取消或拒绝不安装候选。
+
+Folders v1完整路径向量严格排序且唯一；总2048项含默认目录、UTF-8合计1MiB、
+单path1024字节、512段，Role编码8MiB。解码先以目录专用lexical profile截断超大项数，
+再预留typed节点开销，沿原总预算读取、编码和重放；显式Some先实际CAS读取再记verified。
+这是当前有限集合，不是P4分页容量结论。
+
+StateRoot独立Author/SelectedSaved根，PublishedCommit持实际目录；terminal snapshot、
+WAL/CP与latest Save proof均保这组身份。旧None只是该层实际Catalog的标准/父目录seed，
+查询不写原项目，不提供CAS存在信用；首次目录effect所用before seed须真实入批次声明。
+新初始化与目录演化显式Some，后继不得用None抹选择。
+
+仅目录dirty的SaveAll也真实发布并记目录选择Diff和冻结时间；Settings/Document scope
+不隐式发布目录。Settings-only遇dirty目录不虚升全项目前缀，独立fullyPublished仍检查
+所有作者维度。物理N、作者tail M与logical选择分别沿原SaveFlight/finite replay核定，
+UndoSave不改作者或物理根。Checkpoint/Preserve沿原History合同，preview元素排序不
+作为持久/actual Diff顺序合同，actual目录选择Diff保持在原owner/Settings变化之后。
+
+Port/CLI提供明确的folders-only三来源查询，不用Catalog/Explorer猜空目录；命名saved
+读SelectedSaved，Published为显式source。CreateFolder以外的目录生命周期仍未开放，
+normal_project_ready保持false。合同见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)，
+运行/继承/未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
+冷恢复shared state的嵌套future使用同原Budget的有界堆容器：调用factory前按实际
+Future+PinBox大小（≤32KiB）收work/stage/resident，再构造/分配；后轴拒绝不回滚前轴
+费用。所有平台同样保原读取/validator，未抬wasm stack/timeout。该边界针对本片已复现
+的mixed cold-open栈布局风险；实际原候选、诊断及最终clean的证据分别登记，不扩成
+全浏览器/深度容量证明。
+
 ## 接受与预留
 
 R1a仍在接受前编码必要小对象，保即时Entry/Terminal/StateRoot/WalFrame坐标及现wire。

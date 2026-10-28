@@ -21,7 +21,9 @@ R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已
 正常项目能力现按[P3-R4矩阵](../docs/development/large-document-p3-r4-capability-matrix.md)
 分片推进，首片R4A设置事务/有效能力的CLI/无界面核心门已通过，合同见
 [ADR-0039](../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)；尚未
-代表普通目录/资产/三域全部可用。以下旧片段保留其当时
+代表普通目录/资产/三域全部可用。R4B1目录三层根与正式CreateFolder的CLI/无界面核心门已通过，
+边界见[ADR-0040](../docs/adr/0040-reference-project-folders-and-creation.md)，
+分层测试、实际运行与source继承见阶段记录；目录改名/移动/删除/恢复仍后续推进。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

@@ -72,3 +72,22 @@ StateRoot的selected_settings及SaveCompletion/SavedSelection的设置边是显�
 丢字段来抹选择。保现有全局VERSION，不承诺旧reader打开新effect；旧reader必须在安装
 前fail closed。完整字节/hash/role/版本、closure、预算和原facts/CAS/ordinal身份不跳过。
 新字段进原计数承诺，不另发明semantic fingerprint或第二作者authority。
+
+## 5. R4B1 首片交付边界
+
+R4A已独立提交`5352f371`，设置与有效能力的本片核心门通过；本表上方基线列继续
+描述`109e604e`时的缺口，不将旧基线状态冒充现在。R4B1接续三层目录持久根和
+正式CreateFolder，决策见[ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。
+
+首片只创建单个leaf；嵌套目录须先父后子。复用原唯一folders集合、名称/父位置/冲突
+规则及SetFolder历史操作，保原CID、正反Diff、当前权限和预算；目录only SaveAll也
+真实发布，Settings/Document scope保持目录隔离。Author、SelectedSaved、Published
+各自来源明确，查询为完整有界folders-only集合，不冒充完整Saved Explorer。
+
+目录根v1上限2048项（含标准目录）、路径UTF-8合计1MiB、单路径1024字节和512段，
+编码上限8MiB；不是P4分页容量完成。旧合法None仅按原Catalog seed解释，引用到新
+effect前必须真实物化；已Some不得在后继丢掉。
+
+本片CLI/无界面核心门已通过，分层收据与source继承以[阶段记录](large-document-p2-p3-progress.md)为准。改名/移动
+与删除/恢复分别在R4B2/B3后续收口，含资产子树与其它资产能力归R4C及后续；
+Create的Undo不代表通用DeleteEntries已可用，normal_project_ready继续false。

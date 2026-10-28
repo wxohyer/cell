@@ -53,6 +53,7 @@ Commands:
   attach                     Inspect the selected connection
   project info               Read current project state
   project settings           Query formal author settings/manifest_hash (JSON input)
+  project folders            Query the selected directory set only (JSON input)
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
   project recover-creation   Original recovery context JSON; connected or closed --project PATH
   project format             Closed --project PATH format plan/inspect/query/apply/recover (JSON input)
@@ -216,6 +217,8 @@ from --file/stdin, and rejects historical/native body fields and wait controls.
 Selection is 1..2048 typed entries. Explicit local author source is unsupported.
 Project settings returns the formal author view, manifest_hash and original context;
 --project --source saved reads logical selected_saved settings; published settings require an explicit typed source query.
+Project folders uses the same explicit project/revision/cursor query; --source saved selects logical selected_saved.
+Published folders require an explicit project_folders_source request; folders_only is not a complete Saved Explorer.
 Standalone create returns closed_terminal with the original command ID; it does
 not advertise a live session. Open --project PATH --write aliases session serve.
 GUI create/open uses original locator/access/expected_session_generation JSON;
@@ -327,6 +330,7 @@ pub enum Command {
     DocumentDiscover,
     Entrypoint,
     ProjectSettings,
+    ProjectFolders,
     Import3dPrepare,
     Import3dCancel { prepared: Option<String> },
     FunctionPackagePrepare,
@@ -432,6 +436,7 @@ impl Command {
                 | Self::AgentObserve
                 | Self::AgentRunCheck
                 | Self::ProjectSettings
+                | Self::ProjectFolders
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
                 | Self::FunctionPackagePrepare
@@ -1120,6 +1125,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["recovery", "reconcile"] => Command::RecoveryReconcile,
         ["attach"] => Command::Attach,
         ["project", "settings"] => Command::ProjectSettings,
+        ["project", "folders"] => Command::ProjectFolders,
         ["project", "create"] => Command::ProjectCreate,
         ["project", "recover-creation"] => Command::ProjectRecoverCreation,
         ["project", "open"] => Command::ProjectOpen,

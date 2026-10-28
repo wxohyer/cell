@@ -342,6 +342,17 @@ impl ObjectBatch {
     pub(crate) fn ledger_entry(&mut self, reference: &ObjectRef, entry: &Entry, effect: &Effect) {
         let mut effect_edges = Vec::new();
         match effect {
+            Effect::Folders {
+                before,
+                after,
+                forward_diff,
+                reverse_diff,
+            } => {
+                for value in [before, after, forward_diff, reverse_diff] {
+                    self.ledger_leaf(value);
+                    effect_edges.push(Edge::object(value));
+                }
+            }
             Effect::Settings {
                 before_catalog,
                 after_catalog,
@@ -384,8 +395,25 @@ impl ObjectBatch {
                 owners,
                 witness,
                 settings,
+                folders,
                 ..
             } => {
+                if let Some(edge) = folders {
+                    for value in [&edge.before, &edge.after] {
+                        self.ledger_leaf(value);
+                        effect_edges.push(Edge::object(value));
+                    }
+                }
+                for value in [
+                    witness.header.folders.as_ref(),
+                    witness.header.selected_folders.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    self.ledger_shallow(value);
+                    effect_edges.push(Edge::shallow(value));
+                }
                 if let Some(edge) = settings {
                     for value in [&edge.before, &edge.after] {
                         self.ledger_leaf(value);

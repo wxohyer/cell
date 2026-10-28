@@ -82,7 +82,10 @@
 执行按R4A设置/有效能力、R4B目录持久根、R4C资产生命周期、R4D有界完整领域候选、
 R4E多owner/依赖、R4F导入/其余接入分片；具体依赖/退出门见矩阵，决策见
 [ADR-0039](../adr/0039-reference-project-settings-and-effective-capabilities.md)。R4A的CLI/无界面核心门已通过，
-R4B接续目录三层持久根与正式命令；整体仍不称normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
+R4B1已闭合目录三层持久根、正式CreateFolder与原Undo/Redo、保存和冷开核心门；
+R4B2/B3再接纯空子树改名/移动和删除/恢复。合同见
+[ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。整体仍不称
+normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
 
 ### R3 子片边界与当前进展
 

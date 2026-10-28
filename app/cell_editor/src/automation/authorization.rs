@@ -85,6 +85,7 @@ pub(crate) fn authorize_delegation(
             | "project.catalog"
             | "function_package.catalog"
             | "project.settings"
+            | "project.folders_source"
             | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"
@@ -176,13 +177,15 @@ pub(crate) fn authorize_delegation(
                     | "project.resource.duplicate"
                     | "project.resource.restore"
                     | "project.resource.set_entrypoint"
-            ) || (matches!(
-                operation,
-                "resource.import3d.prepare"
-                    | "resource.function_package.prepare"
-                    | "resource.package.prepare"
-                    | "recovery.reconcile"
-                    | "command.apply"
-            ) && requirement.capability.as_str() == "project.resource.import"))
+            ) || (requirement.capability.as_str() == "project.view"
+                && requirement.scope == *project_scope)
+                || (matches!(
+                    operation,
+                    "resource.import3d.prepare"
+                        | "resource.function_package.prepare"
+                        | "resource.package.prepare"
+                        | "recovery.reconcile"
+                        | "command.apply"
+                ) && requirement.capability.as_str() == "project.resource.import"))
     })
 }

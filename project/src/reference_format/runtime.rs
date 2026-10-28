@@ -46,6 +46,10 @@ pub(crate) struct Runtime {
     pub catalog_value: Arc<db::ResourceCatalog>,
     pub settings: ObjectRef,
     pub selected_settings: ObjectRef,
+    pub folders: Option<ObjectRef>,
+    pub selected_folders: Option<ObjectRef>,
+    pub folders_ref: ObjectRef,
+    pub selected_folders_ref: ObjectRef,
     pub sequence: u64,
     pub saved_through: crate::ProjectEditCursor,
     pub latest_frame: Option<ObjectRef>,
@@ -343,9 +347,14 @@ impl Runtime {
             selections.insert(owner, selection);
         }
         candidate.validate().map_err(io)?;
+        let folder_value =
+            crate::history::reference_folders::from_state_folders(&candidate.folders, &mut b)?;
+        crate::history::reference_folders::validate(&folder_value, &candidate.catalog, &mut b)?;
+        let folders_ref = objects.put(project, Role::Folders, &folder_value, &mut b)?;
         let catalog = objects.put(project, Role::Catalog, &candidate.catalog, &mut b)?;
         let settings_ref = objects.put(project, Role::Settings, settings, &mut b)?;
         let published = PublishedCommit {
+            folders: Some(folders_ref.clone()),
             parent: None,
             publication_generation: 1,
             catalog: catalog.clone(),
@@ -364,6 +373,8 @@ impl Runtime {
             &mut b,
         )?;
         let root = StateRoot {
+            folders: Some(folders_ref.clone()),
+            selected_folders: Some(folders_ref.clone()),
             selected_settings: Some(settings_ref.clone()),
             expired_result_snapshots_through: 0,
             author: author.project(project, &mut objects, &mut b)?,
@@ -488,6 +499,10 @@ impl Runtime {
             selections,
             catalog,
             catalog_value,
+            folders: Some(folders_ref.clone()),
+            selected_folders: Some(folders_ref.clone()),
+            selected_folders_ref: folders_ref.clone(),
+            folders_ref,
             selected_settings: settings_ref.clone(),
             settings: settings_ref,
             sequence: 0,
@@ -653,6 +668,10 @@ impl Runtime {
         catalog_value: Arc<db::ResourceCatalog>,
         settings: ObjectRef,
         selected_settings: ObjectRef,
+        folders: Option<ObjectRef>,
+        selected_folders: Option<ObjectRef>,
+        folders_ref: ObjectRef,
+        selected_folders_ref: ObjectRef,
         history_ref: ObjectRef,
         history_ledger: HistoryLedger,
         b: &mut Budget,
@@ -672,6 +691,8 @@ impl Runtime {
             b,
         )?;
         let terminal = TerminalResult {
+            snapshot_folders: folders.clone(),
+            snapshot_selected_folders: selected_folders.clone(),
             wal_sequence: sequence,
             snapshot_owners: owners.values().cloned().collect(),
             snapshot_saved: selections.values().cloned().collect(),
@@ -734,6 +755,8 @@ impl Runtime {
         let source = self.live_source();
         WalReservation::reserve_acceptance_metadata(&objects, b)?;
         let facts = Arc::new(AcceptedEventFacts {
+            folders,
+            selected_folders,
             project: self.project,
             live_before: source.clone(),
             live_after: source.next_event(sequence)?,
@@ -780,6 +803,8 @@ impl Runtime {
         b.resident(metadata)?;
         let compatibility_budget = b.take_remaining();
         Ok(PreparedEvent {
+            folders_ref,
+            selected_folders_ref,
             catalog_value,
             author,
             images,
@@ -802,6 +827,10 @@ impl Runtime {
         })
     }
     pub(crate) fn install(&mut self, event: PreparedEvent, pending_bytes: u64) {
+        self.folders = event.facts.folders.clone();
+        self.selected_folders = event.facts.selected_folders.clone();
+        self.folders_ref = event.folders_ref;
+        self.selected_folders_ref = event.selected_folders_ref;
         self.catalog = event.facts.catalog.clone();
         self.catalog_value = event.catalog_value;
         self.settings = event.facts.settings.clone();
@@ -847,6 +876,8 @@ impl Runtime {
 }
 /// 原接受事实与四个不可变索引根。projected只存派生成功结果，不是作者/发布权威。
 pub(crate) struct AcceptedEventFacts {
+    pub(crate) folders: Option<ObjectRef>,
+    pub(crate) selected_folders: Option<ObjectRef>,
     pub(crate) selected_settings: ObjectRef,
     pub(crate) project: ProjectId,
     pub(crate) live_before: LiveSource,
@@ -869,6 +900,8 @@ pub(crate) struct AcceptedEventFacts {
     pub(crate) projected: OnceLock<Arc<ProjectedEvent>>,
 }
 pub(crate) struct PreparedEvent {
+    pub(crate) folders_ref: ObjectRef,
+    pub(crate) selected_folders_ref: ObjectRef,
     pub(crate) catalog_value: Arc<db::ResourceCatalog>,
     pub(crate) author: Index,
     pub(crate) images: Index,

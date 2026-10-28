@@ -108,6 +108,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let before = crate::settings::current_settings(&self.state);
         require_fields(&before, settings)?;
         self.authorize_settings_main(&request.command.principal, before.main)?;
+        super::reference_folders::reserve_state_folder_copy(&self.state.folders, 3, b)?;
         reserve_catalog_copy(&self.state.catalog, 3, b)?;
         let candidate = crate::settings::settings_candidate(&self.state, settings)?;
         let mut change = crate::settings::settings_change(

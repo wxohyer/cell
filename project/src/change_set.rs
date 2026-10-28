@@ -903,6 +903,17 @@ impl ProjectChangeSet {
             .collect()
     }
 
+    pub(crate) fn with_project_view_requirement(mut self, catalog: &db::ResourceCatalog) -> Self {
+        let required = crate::AuthorizationRequirement::project(catalog, "project.view");
+        self.forward_requirements.push(required.clone());
+        self.reverse_requirements.push(required);
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        self
+    }
+
     /// Settings carry the complete main reference even when only an informational field
     /// changes. Retain that read obligation in prepare/apply and both history directions.
     pub(crate) fn with_settings_read_requirements(mut self, catalog: &db::ResourceCatalog) -> Self {

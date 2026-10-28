@@ -2099,3 +2099,7 @@ mod reference_result_safety_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "reference_settings_tests.rs"]
 mod reference_settings_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "reference_folders_tests.rs"]
+mod reference_folders_tests;

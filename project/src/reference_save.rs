@@ -164,7 +164,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 self.state.entrypoints.get("main").copied(),
             )?;
         }
-        let mut noop = !settings_scope || runtime.settings == runtime.selected_settings;
+        let folders_scope = matches!(request.command, ProjectCommand::SaveAll);
+        let folders_dirty = runtime.folders_ref != runtime.selected_folders_ref;
+        if folders_scope && folders_dirty {
+            self.authorize(&request.principal, "project.domain.commit")?;
+        }
+        let mut noop = (!settings_scope || runtime.settings == runtime.selected_settings)
+            && (!folders_scope || !folders_dirty);
         for (id, author) in &runtime.owners {
             if matches!(request.command, ProjectCommand::SaveSettings)
                 || owner.is_some_and(|owner| owner != *id)
@@ -238,6 +244,7 @@ pub(super) struct SaveBinding {
     pub history: OperationHistory<ProjectChangeSet>,
     pub selected: Vec<SaveSelection>,
     pub settings: Option<refs::SettingsSelectionChange>,
+    pub folders: Option<refs::FoldersSelectionChange>,
     pub at: chrono::DateTime<chrono::Utc>,
     pub checkpoint_id: Option<db::ChangeSetId>,
     pub preview: crate::ProjectCommandPreview,
@@ -339,6 +346,32 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 after: edge.after.digest,
             });
         }
+        let folders = if matches!(request.command, ProjectCommand::SaveAll)
+            && reference.folders_ref != reference.selected_folders_ref
+        {
+            let required = crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.domain.commit",
+            );
+            self.authorize_requirement(&request.principal, &required)?;
+            requirements.insert(required);
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.view",
+            ));
+            Some(refs::FoldersSelectionChange {
+                before: reference.selected_folders_ref.clone(),
+                after: reference.folders_ref.clone(),
+            })
+        } else {
+            None
+        };
+        if let Some(edge) = &folders {
+            changes.push(ProjectChange::FoldersSavedSelectionChanged {
+                before: edge.before.digest,
+                after: edge.after.digest,
+            });
+        }
         for (&owner, author) in &reference.owners {
             if matches!(request.command, ProjectCommand::SaveSettings)
                 || profile.is_some_and(|target| target != owner)
@@ -404,7 +437,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             });
         }
         refs::require(selected.len() <= 2, "Save K bound")?;
-        let checkpoint_id = if (!selected.is_empty() || settings.is_some())
+        let checkpoint_id = if (!selected.is_empty() || settings.is_some() || folders.is_some())
             && policy == crate::ProjectSessionSaveHistory::Checkpoint
         {
             Some(namespace.derive::<db::ChangeSetId>(format!(
@@ -415,12 +448,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             None
         };
         let saved_through = if matches!(request.command, ProjectCommand::SaveSettings)
-            && reference.owners.iter().any(|(owner, author)| {
-                reference
-                    .selections
-                    .get(owner)
-                    .is_none_or(|saved| saved.image != author.image)
-            }) {
+            && (reference.folders_ref != reference.selected_folders_ref
+                || reference.owners.iter().any(|(owner, author)| {
+                    reference
+                        .selections
+                        .get(owner)
+                        .is_none_or(|saved| saved.image != author.image)
+                })) {
             reference.saved_through
         } else {
             expected
@@ -449,6 +483,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: self.history.clone(),
             selected,
             settings,
+            folders,
             at: chrono::Utc::now(),
             checkpoint_id,
             preview,
@@ -476,6 +511,10 @@ struct RuntimeCapture {
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
+    folders: Option<refs::ObjectRef>,
+    selected_folders: Option<refs::ObjectRef>,
+    folders_ref: refs::ObjectRef,
+    selected_folders_ref: refs::ObjectRef,
     sequence: u64,
     state: Option<refs::ObjectRef>,
     live_source: refs::LiveSource,
@@ -508,6 +547,10 @@ impl RuntimeCapture {
             catalog: value.catalog.clone(),
             settings: value.settings.clone(),
             selected_settings: value.selected_settings.clone(),
+            folders: value.folders.clone(),
+            selected_folders: value.selected_folders.clone(),
+            folders_ref: value.folders_ref.clone(),
+            selected_folders_ref: value.selected_folders_ref.clone(),
             sequence: value.sequence,
             state: value.projection_source().map(|source| source.state),
             live_source: value.live_source(),
@@ -678,6 +721,11 @@ struct SaveCandidate {
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
+    folders: Option<refs::ObjectRef>,
+    selected_folders: Option<refs::ObjectRef>,
+    folders_ref: refs::ObjectRef,
+    selected_folders_ref: refs::ObjectRef,
+    author_folders: BTreeSet<db::AssetPath>,
     author_catalog: Arc<db::ResourceCatalog>,
     state: refs::ObjectRef,
     sequence: u64,
@@ -895,6 +943,7 @@ fn replay_history(
         OperationHistory<ProjectChangeSet>,
         BTreeMap<AssetId, refs::SavedOwner>,
         refs::ObjectRef,
+        refs::ObjectRef,
     ),
     ProjectCommandError,
 > {
@@ -909,6 +958,8 @@ fn replay_history(
     let mut selections = capture.live.runtime.selections.clone();
     let mut settings = capture.live.runtime.settings.clone();
     let mut selected_settings = capture.live.runtime.selected_settings.clone();
+    let mut folders = capture.live.runtime.folders_ref.clone();
+    let mut selected_folders = capture.live.runtime.selected_folders_ref.clone();
     if let Some(checkpoint) = checkpoint {
         let effect = &checkpoint
             .reference_entry()
@@ -921,6 +972,8 @@ fn replay_history(
             &mut selections,
             &mut settings,
             &mut selected_settings,
+            &mut folders,
+            &mut selected_folders,
         )?;
         let plan = history
             .prepare_record::<ProjectResourceState>(checkpoint.clone())
@@ -928,6 +981,9 @@ fn replay_history(
         history.commit_prepared::<ProjectResourceState>(plan);
     }
     if checkpoint.is_none() {
+        if let Some(edge) = &capture.binding.folders {
+            selected_folders = edge.after.clone();
+        }
         if let Some(edge) = &capture.binding.settings {
             selected_settings = edge.after.clone();
         }
@@ -959,6 +1015,8 @@ fn replay_history(
             &mut selections,
             &mut settings,
             &mut selected_settings,
+            &mut folders,
+            &mut selected_folders,
         )?;
         if !matches!(accepted.kind, AcceptedTailKind::Noop) {
             refs::require(
@@ -1007,7 +1065,11 @@ fn replay_history(
         settings == live.runtime.settings,
         "Save tail preserves active author Settings",
     )?;
-    Ok((history, selections, selected_settings))
+    refs::require(
+        folders == live.runtime.folders_ref,
+        "Save tail preserves active author folders",
+    )?;
+    Ok((history, selections, selected_settings, selected_folders))
 }
 
 /// Aggregate owning Arc metadata only after the original Save budget is leased.
@@ -1107,7 +1169,20 @@ impl ReferenceSaveFlight {
         let mut baseline_updates = BTreeMap::new();
         let mut records = Vec::new();
         let mut selected = Vec::new();
+        super::reference_folders::reserve_state_folder_copy(&capture.physical.folders, 1, b)?;
         let mut physical = capture.physical.clone();
+        if let Some(edge) = &binding.folders {
+            let value: refs::Folders = refs::read_mixed(
+                storage,
+                &objects,
+                &edge.after,
+                project,
+                refs::Role::Folders,
+                b,
+            )
+            .await?;
+            physical.folders = super::reference_folders::validate(&value, &physical.catalog, b)?;
+        }
         if let Some(edge) = &binding.settings {
             let frozen_settings: db::ProjectSettings = refs::read_mixed(
                 storage,
@@ -1118,6 +1193,7 @@ impl ReferenceSaveFlight {
                 b,
             )
             .await?;
+            super::reference_folders::reserve_state_folder_copy(&physical.folders, 1, b)?;
             physical = crate::settings::settings_candidate(&physical, &frozen_settings)?;
         }
         let mut physical_selections = capture.live.runtime.physical.clone();
@@ -1410,6 +1486,11 @@ impl ReferenceSaveFlight {
             physical_index = physical_index.put(owner.to_string(), r, b)?;
         }
         let published = refs::PublishedCommit {
+            folders: binding
+                .folders
+                .as_ref()
+                .map(|edge| edge.after.clone())
+                .or_else(|| predecessor.folders.clone()),
             parent: Some(live.runtime.head.head.root_view.published_commit.clone()),
             publication_generation: next_revision.value(),
             catalog: physical_catalog.clone(),
@@ -1431,6 +1512,7 @@ impl ReferenceSaveFlight {
         )?;
         let checkpoint_change = if binding.policy == crate::ProjectSessionSaveHistory::Checkpoint {
             let effect = refs::Effect::SavedSelection {
+                folders: binding.folders.clone(),
                 settings: binding.settings.clone(),
                 owners: selected.clone(),
                 frozen_owners: capture.live.runtime.owners.values().cloned().collect(),
@@ -1481,6 +1563,16 @@ impl ReferenceSaveFlight {
                     after: edge.before.digest,
                 });
             }
+            if let Some(edge) = &binding.folders {
+                forward.push(ProjectChange::FoldersSavedSelectionChanged {
+                    before: edge.before.digest,
+                    after: edge.after.digest,
+                });
+                reverse.push(ProjectChange::FoldersSavedSelectionChanged {
+                    before: edge.after.digest,
+                    after: edge.before.digest,
+                });
+            }
             let producer = crate::entry_origin::EntryProducer::from_validated_request(
                 project,
                 &binding.request,
@@ -1519,7 +1611,7 @@ impl ReferenceSaveFlight {
         } else {
             None
         };
-        let (history, selections, selected_settings) =
+        let (history, selections, selected_settings, selected_folders_ref) =
             replay_history(capture, &live, tail, checkpoint_change.as_ref(), &selected)?;
         let mut saved = live.runtime.saved.clone();
         for (owner, selection) in &selections {
@@ -1575,6 +1667,36 @@ impl ReferenceSaveFlight {
                 after: selected_settings.digest,
             });
         }
+        if selected_folders_ref != live.runtime.selected_folders_ref {
+            changes.push(ProjectChange::FoldersSavedSelectionChanged {
+                before: live.runtime.selected_folders_ref.digest,
+                after: selected_folders_ref.digest,
+            });
+        }
+        let folders = live.runtime.folders.clone();
+        let folders_ref = live.runtime.folders_ref.clone();
+        let selected_folders =
+            if live.runtime.selected_folders.is_some() || binding.folders.is_some() {
+                Some(selected_folders_ref.clone())
+            } else {
+                None
+            };
+        let folder_value = super::reference_folders::resolve_folders(
+            storage,
+            &objects,
+            project,
+            folders.as_ref(),
+            &catalog,
+            author_catalog.as_ref(),
+            b,
+        )
+        .await?;
+        refs::require(
+            folder_value.reference == folders_ref,
+            "Save author folders exact M",
+        )?;
+        let author_folders =
+            super::reference_folders::validate(&folder_value.value, author_catalog.as_ref(), b)?;
         let actual_diff = objects.put(project, refs::Role::Diff, &changes, b)?;
         let sequence = live
             .runtime
@@ -1582,6 +1704,8 @@ impl ReferenceSaveFlight {
             .checked_add(1)
             .ok_or_else(|| refs::budget("Save WAL sequence"))?;
         let terminal = refs::TerminalResult {
+            snapshot_folders: folders.clone(),
+            snapshot_selected_folders: selected_folders.clone(),
             wal_sequence: sequence,
             snapshot_owners: Vec::new(),
             snapshot_saved: Vec::new(),
@@ -1636,6 +1760,8 @@ impl ReferenceSaveFlight {
             b,
         )?;
         let root = refs::StateRoot {
+            folders: folders.clone(),
+            selected_folders: selected_folders.clone(),
             selected_settings: Some(selected_settings.clone()),
             expired_result_snapshots_through: sequence,
             author: live.runtime.author.project(project, &mut objects, b)?,
@@ -1650,6 +1776,8 @@ impl ReferenceSaveFlight {
         };
         let state = objects.put(project, refs::Role::StateRoot, &root, b)?;
         let save = refs::SaveCompletion {
+            folders: binding.folders.clone(),
+            folders_at: binding.folders.as_ref().map(|_| binding.at),
             original,
             frozen_state: binding.source.state.clone(),
             frozen_binding: binding.frozen_digest,
@@ -1763,6 +1891,11 @@ impl ReferenceSaveFlight {
             catalog,
             settings,
             selected_settings,
+            folders,
+            selected_folders,
+            folders_ref,
+            selected_folders_ref,
+            author_folders,
             author_catalog,
             state,
             sequence,
@@ -2167,7 +2300,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             "reviewed Save original source changed",
         )?;
         refs::require(
-            !binding.selected.is_empty() || binding.settings.is_some(),
+            !binding.selected.is_empty() || binding.settings.is_some() || binding.folders.is_some(),
             "no-op Save must return Validated without a publication flight",
         )?;
         for selected in &binding.selected {
@@ -2179,6 +2312,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             refs::require(
                 actual.bytes.ptr_eq(&selected.body) && actual.revision == selected.author.revision,
                 "selected frozen body source changed",
+            )?;
+        }
+        let mut budgets = match guard.take_projection_budget_for_save(&binding.live_source)? {
+            Some(budgets) => budgets,
+            None => refs::ProjectionBudgets::new_save(&reference.control_reservation)?,
+        };
+        super::reference_folders::reserve_state_folder_copy(
+            &self.state.folders,
+            1,
+            &mut budgets.parent,
+        )?;
+        if let Some(physical) = &self.published_state {
+            super::reference_folders::reserve_state_folder_copy(
+                &physical.folders,
+                1,
+                &mut budgets.parent,
             )?;
         }
         let live = LiveSnapshot::capture(self)?;
@@ -2193,12 +2342,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             physical,
             live: live.clone(),
         });
-        // Claim a ready project-only carrier under the original lane lock.
-        // An actual recovery publisher remains Busy and cannot be promoted.
-        let budgets = match guard.take_projection_budget_for_save(&capture.binding.live_source)? {
-            Some(budgets) => budgets,
-            None => refs::ProjectionBudgets::new_save(&reference.control_reservation)?,
-        };
         let publisher = Arc::new(());
         let flight = Arc::new(ReferenceSaveFlight {
             capture,
@@ -2373,7 +2516,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )?;
             }
             refs::require(
-                self.state.catalog.updated_at == candidate.live.catalog_time
+                self.state.folders == candidate.author_folders
+                    && self.state.catalog.updated_at == candidate.live.catalog_time
                     && self.state.catalog.project_name == candidate.author_catalog.project_name
                     && self.state.catalog.project_metadata
                         == candidate.author_catalog.project_metadata,
@@ -2478,6 +2622,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         runtime.catalog_value = candidate.author_catalog.clone();
         runtime.settings = candidate.settings.clone();
         runtime.selected_settings = candidate.selected_settings.clone();
+        runtime.folders = candidate.folders.clone();
+        runtime.selected_folders = candidate.selected_folders.clone();
+        runtime.folders_ref = candidate.folders_ref.clone();
+        runtime.selected_folders_ref = candidate.selected_folders_ref.clone();
         runtime.state_root = candidate.state.clone();
         runtime.sequence = candidate.sequence;
         runtime.saved_through = binding.saved_through;
@@ -2632,6 +2780,10 @@ impl ReferenceSaveFlight {
             catalog: event.facts.catalog.clone(),
             settings: event.facts.settings.clone(),
             selected_settings: event.facts.selected_settings.clone(),
+            folders: event.facts.folders.clone(),
+            selected_folders: event.facts.selected_folders.clone(),
+            folders_ref: event.folders_ref.clone(),
+            selected_folders_ref: event.selected_folders_ref.clone(),
             sequence: event.sequence,
             state: projected.as_ref().map(|event| event.state.clone()),
             live_source: event.facts.live_after.clone(),

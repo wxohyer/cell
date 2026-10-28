@@ -2152,6 +2152,39 @@
       "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
     },
     {
+      "schema_id": "cell.project.reference.folders",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "folders",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "Folders",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. Bounded sorted canonical directory payload under original Envelope. Explicit Author/SelectedSaved/Published roots remain owning Session facts; legacy None is a computed seed, never actual CAS proof. New role uses its own finite lexical/typed-node limits; original current-source/cause/permission/closure gates remain required."
+    },
+    {
       "schema_id": "cell.project.reference.published_commit",
       "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
@@ -3615,6 +3648,11 @@
     },
     {
       "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.folders",
+      "policy": "Original ObjectBatch.put/read/read_raw with actual byte identity and Folders-only lexical/typed-node budget; reference lifecycle/cause/three-source gates independently required. Static header recognition is not runtime acceptance."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.published_commit",
       "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
     },
@@ -3817,12 +3855,12 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 5,
+      "count": 6,
       "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog/ProjectSessionLifecycleStatus and formal ProjectSettingsView including manifest_hash after exact Project/PR/source checks. The original whole AuthorContext is added after same captured source survives the read; no internal Catalog, SaveFlight, policy state, recovery frames or new Settings authority.",
       "families": [
         "cell.automation_reply"
       ],
-      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author settings and explicit three-source ProjectSettingsSourceView DTO delivery under the captured project/PR/cursor. Physical, logical selected Saved and author source tags/tokens remain owning Core results, not a new author authority."
+      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author Settings and explicit three-source Settings/Folders view DTO delivery under captured project/PR/cursor and current Host read grant. Folders coverage is folders_only; explicit root is not durability. Source tags/tokens remain owning Core results, never a new author authority."
     },
     {
       "owner": "app/cell_editor/src/automation/import_engine.rs",
@@ -8395,6 +8433,15 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Bounded read-only SettingsSourceView from exact author/selected_saved/published query; preserves actual Core source token and does not overwrite source tags or synthesize Saved from active author."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "folders_source",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves explicit_root, legacy seed Catalog token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author."
     }
   ]
 }

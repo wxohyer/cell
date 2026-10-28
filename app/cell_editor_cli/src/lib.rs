@@ -10,6 +10,10 @@ pub mod output;
 pub mod recipe;
 pub mod workflow;
 
+#[cfg(test)]
+#[path = "tests/project_folders.rs"]
+mod project_folders_tests;
+
 use args::{CliArgs, Command, InputSource};
 use backend::{ReadRequest, Transport};
 use cell_editor::automation::{
@@ -224,7 +228,35 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             )
         }
         command => {
-            let request = decode_input(command, &args.input, stdin)?;
+            let request = if *command == Command::ProjectFolders {
+                let mut value = read_input(&args.input, stdin)?;
+                let query = value
+                    .get_mut("query")
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| {
+                        BridgeError::new(
+                            "invalid_request",
+                            "project folders requires a query object",
+                        )
+                    })?;
+                if query.contains_key("source") {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "project folders selects source through --source; use request for an explicit source query",
+                    ));
+                }
+                query.insert(
+                    "source".into(),
+                    json!(if args.source == args::ProjectSource::Saved {
+                        "selected_saved"
+                    } else {
+                        "author"
+                    }),
+                );
+                decode_value(command, value)?
+            } else {
+                decode_input(command, &args.input, stdin)?
+            };
             let operation = match &request {
                 Request::Operation { operation } => {
                     validate_operation(operation)?;
@@ -800,6 +832,7 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
             Command::HeadlessGraphTrial => "headless_graph_trial",
             Command::AssetList => "catalog",
             Command::ProjectSettings => "project_settings",
+            Command::ProjectFolders => "project_folders_source",
             Command::FunctionPackageCatalog => "function_package_catalog",
             Command::Import3dPrepare => "import3d_prepare",
             Command::Import3dCancel { .. } => "import3d_cancel",

@@ -8,6 +8,8 @@ pub(super) struct SelectionReplay {
     pub saved: refs::Index,
     pub selections: BTreeMap<AssetId, refs::SavedOwner>,
     pub selected_settings: refs::ObjectRef,
+    pub selected_folders: Option<refs::ObjectRef>,
+    pub selected_folders_ref: refs::ObjectRef,
     pub changes: Vec<ProjectChange>,
 }
 struct SelectionUpdate {
@@ -35,13 +37,16 @@ impl SelectionReplay {
             .reference_entry()
             .ok_or_else(|| refs::invalid("selection history proof missing"))?;
         let refs::Effect::SavedSelection {
-            owners, settings, ..
+            owners,
+            settings,
+            folders,
+            ..
         } = &stored.effect
         else {
             return Err(refs::invalid("selection entry kind"));
         };
         refs::require(
-            (!owners.is_empty() || settings.is_some())
+            (!owners.is_empty() || settings.is_some() || folders.is_some())
                 && owners.len() <= 2
                 && owners.windows(2).all(|p| p[0].owner < p[1].owner),
             "selection K set",
@@ -58,6 +63,24 @@ impl SelectionReplay {
             }
         } else {
             reference.selected_settings.clone()
+        };
+        let selected_folders_ref = if let Some(edge) = folders {
+            refs::require(
+                reference.folders_ref == edge.after,
+                "folder selection semantic endpoint changed",
+            )?;
+            if undo {
+                edge.before.clone()
+            } else {
+                edge.after.clone()
+            }
+        } else {
+            reference.selected_folders_ref.clone()
+        };
+        let selected_folders = if folders.is_some() {
+            Some(selected_folders_ref.clone())
+        } else {
+            reference.selected_folders.clone()
         };
         let mut saved = reference.saved.clone();
         let mut selections = reference.selections.clone();
@@ -132,7 +155,15 @@ impl SelectionReplay {
                 after: selected_settings.digest,
             });
         }
+        if selected_folders_ref != reference.selected_folders_ref {
+            changes.push(ProjectChange::FoldersSavedSelectionChanged {
+                before: reference.selected_folders_ref.digest,
+                after: selected_folders_ref.digest,
+            });
+        }
         Ok(Self {
+            selected_folders,
+            selected_folders_ref,
             updates,
             saved,
             selections,

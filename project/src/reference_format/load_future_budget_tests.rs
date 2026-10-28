@@ -1,0 +1,124 @@
+//! Narrow contract for the actual cold-state future container: admit and charge
+//! before invoking its factory; this does not duplicate any cold validator.
+use super::{Budget, boxed_cold_state_future};
+use std::{
+    cell::Cell,
+    future::Future,
+    mem::size_of,
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+
+struct OversizedFuture {
+    pad: [u8; 32768],
+    marker: u8,
+}
+impl Future for OversizedFuture {
+    type Output = u8;
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<u8> {
+        Poll::Ready(self.pad[0] ^ self.marker)
+    }
+}
+struct SmallFuture(u64);
+impl Future for SmallFuture {
+    type Output = u64;
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<u64> {
+        Poll::Ready(self.0)
+    }
+}
+#[test]
+fn oversized_cold_future_rejects_before_factory_or_budget_charge() {
+    let calls = Cell::new(0);
+    assert!(size_of::<OversizedFuture>() > 32 * 1024);
+    let mut budget = Budget::cold();
+    let before = budget.remaining_allowance();
+    let rejected = boxed_cold_state_future(&mut budget, |_| {
+        calls.set(calls.get() + 1);
+        OversizedFuture {
+            pad: [0; 32768],
+            marker: 1,
+        }
+    });
+    assert!(rejected.is_err());
+    let error = rejected.err().unwrap();
+    assert!(
+        error.message.contains("cold state future container limit"),
+        "{error:?}"
+    );
+    assert_eq!(calls.get(), 0);
+    let after = budget.remaining_allowance();
+    assert_eq!(
+        (
+            after.visits,
+            after.logical_io,
+            after.work,
+            after.stage,
+            after.resident
+        ),
+        (
+            before.visits,
+            before.logical_io,
+            before.work,
+            before.stage,
+            before.resident
+        )
+    );
+}
+#[test]
+fn cold_future_factory_waits_for_all_three_axes_then_charges_exact_container() {
+    let bytes = (size_of::<SmallFuture>() + size_of::<Pin<Box<SmallFuture>>>()) as u64;
+    assert!(bytes > 0);
+    for axis in 0..3 {
+        let mut available = [bytes; 3];
+        available[axis] -= 1;
+        let mut owner = Budget::cold();
+        let mut budget = owner
+            .take_allowance(0, 0, available[0], available[1], available[2])
+            .unwrap();
+        let calls = Cell::new(0);
+        let rejected = boxed_cold_state_future(&mut budget, |_| {
+            calls.set(calls.get() + 1);
+            SmallFuture(73)
+        });
+        assert!(rejected.is_err(), "axis {axis} must reject before factory");
+        let error = rejected.err().unwrap();
+        let expected = ["object pass work", "staging", "decoded resident"][axis];
+        assert!(error.message.contains(expected), "axis {axis}: {error:?}");
+        assert_eq!(calls.get(), 0);
+        // Later-axis failure does not promise rollback of earlier charges.
+        let remaining = budget.remaining_allowance();
+        let actual = [remaining.work, remaining.stage, remaining.resident];
+        for index in 0..3 {
+            assert_eq!(
+                actual[index],
+                if index < axis { 0 } else { available[index] }
+            );
+        }
+    }
+    let mut owner = Budget::cold();
+    let mut budget = owner
+        .take_allowance(7, 11, bytes * 2, bytes * 2, bytes * 2)
+        .unwrap();
+    let calls = Cell::new(0);
+    for expected_calls in 1..=2 {
+        let mut accepted = boxed_cold_state_future(&mut budget, |_| {
+            calls.set(calls.get() + 1);
+            SmallFuture(0x4f4c_4446_5554)
+        })
+        .unwrap();
+        assert_eq!(calls.get(), expected_calls);
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(
+            accepted.as_mut().poll(&mut context),
+            Poll::Ready(0x4f4c_4446_5554)
+        );
+        drop(accepted);
+        let remaining = budget.remaining_allowance();
+        let expected = bytes * (2 - expected_calls as u64);
+        assert_eq!(
+            (remaining.work, remaining.stage, remaining.resident),
+            (expected, expected, expected)
+        );
+        assert_eq!((remaining.visits, remaining.logical_io), (7, 11));
+    }
+}

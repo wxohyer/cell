@@ -47,7 +47,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             && after.root.expired_result_snapshots_through == frame.sequence
             && proof.tail.len() <= 256
             && proof.selected.len() <= 2
-            && (!proof.selected.is_empty() || proof.settings.is_some())
+            && (!proof.selected.is_empty() || proof.settings.is_some() || proof.folders.is_some())
             && proof.selected.windows(2).all(|w| w[0].owner < w[1].owner)
             && frame.source == proof.through_state
             && frame.from == frame.to
@@ -79,7 +79,8 @@ pub(super) async fn verify<S: AsyncStorage>(
         codec::read(storage, parent, project, Role::PublishedCommit, b).await?;
     proof_observed.record_verified(parent, b)?;
     require(
-        previous.publication_generation.checked_add(1) == Some(published.publication_generation),
+        previous.publication_generation.checked_add(1) == Some(published.publication_generation)
+            && (previous.folders.is_none() || published.folders.is_some()),
         "Save physical generation",
     )?;
     let original: RequestData =
@@ -139,12 +140,13 @@ pub(super) async fn verify<S: AsyncStorage>(
     // Scope source N is independent of the whole-project saved prefix. Saving
     // only Settings cannot cover an owner that was still dirty in frozen N.
     let expected_saved_through = if settings_only
-        && frozen.owners.iter().any(|(owner, author)| {
-            frozen
-                .selections
-                .get(owner)
-                .is_none_or(|saved| saved.image != author.image)
-        }) {
+        && (frozen.folders != frozen.selected_folders
+            || frozen.owners.iter().any(|(owner, author)| {
+                frozen
+                    .selections
+                    .get(owner)
+                    .is_none_or(|saved| saved.image != author.image)
+            })) {
         frozen.root.saved_through
     } else {
         expected
@@ -214,9 +216,33 @@ pub(super) async fn verify<S: AsyncStorage>(
             )?;
         }
     }
+    let expected_folders = matches!(request.command, crate::ProjectCommand::SaveAll)
+        && frozen.folders != frozen.selected_folders;
+    require(
+        proof.folders.is_some() == expected_folders,
+        "Save exact Folders scope and dirty selection",
+    )?;
+    if let Some(edge) = &proof.folders {
+        require(
+            edge.before == frozen.selected_folders
+                && edge.after == frozen.folders
+                && edge.before != edge.after
+                && frozen.root.folders.is_some()
+                && frozen.root.selected_folders.is_some(),
+            "Save frozen Folders exact N endpoints",
+        )?;
+        crate::external_plan::authorize(
+            &frozen.state,
+            &request.principal,
+            "project.domain.commit",
+            None,
+        )?;
+    }
     let frozen_settings = frozen.settings.clone();
     let mut author_settings_ref = frozen.root.settings.clone();
     let mut selected_settings_ref = selected_settings(&frozen.root).clone();
+    let mut author_folders_ref = frozen.folders.clone();
+    let mut selected_folders_ref = frozen.selected_folders.clone();
     let mut history = frozen.history.clone();
     let mut owners = frozen.owners.clone();
     let mut selections = frozen.selections.clone();
@@ -239,6 +265,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             let Effect::SavedSelection {
                 owners: edges,
                 settings: settings_edge,
+                folders: folders_edge,
                 witness,
                 ..
             } = &entry
@@ -256,7 +283,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             let a = codec::encode(edges, CONTROL_BYTES, b)?;
             let c = codec::encode(&proof.selected, CONTROL_BYTES, b)?;
             require(
-                a == c && settings_edge == &proof.settings,
+                a == c && settings_edge == &proof.settings && folders_edge == &proof.folders,
                 "Save checkpoint exact selected edges",
             )?;
             interpret_save_effect(
@@ -269,6 +296,8 @@ pub(super) async fn verify<S: AsyncStorage>(
                 &mut selections,
                 &mut author_settings_ref,
                 &mut selected_settings_ref,
+                &mut author_folders_ref,
+                &mut selected_folders_ref,
             )?;
             let plan = history
                 .prepare_record::<ProjectResourceState>(entry.clone())
@@ -282,6 +311,9 @@ pub(super) async fn verify<S: AsyncStorage>(
             }
             if let Some(edge) = &proof.settings {
                 selected_settings_ref = edge.after.clone();
+            }
+            if let Some(edge) = &proof.folders {
+                selected_folders_ref = edge.after.clone();
             }
             None
         }
@@ -354,6 +386,8 @@ pub(super) async fn verify<S: AsyncStorage>(
             &mut selections,
             &mut author_settings_ref,
             &mut selected_settings_ref,
+            &mut author_folders_ref,
+            &mut selected_folders_ref,
         )?;
         sequence = accepted.sequence;
         previous_digest = Some(reference.digest);
@@ -375,6 +409,11 @@ pub(super) async fn verify<S: AsyncStorage>(
             && author_settings_ref == current.root.settings
             && after.root.settings == current.root.settings
             && selected_settings_ref == *selected_settings(&after.root)
+            && after.root.folders == current.root.folders
+            && after.root.selected_folders.is_some() == current.root.selected_folders.is_some()
+            && author_folders_ref == current.folders
+            && after.folders == current.folders
+            && selected_folders_ref == after.selected_folders
             && same_index(&current.root.author, &after.root.author)
             && current.owners.len() == after.owners.len()
             && owners.len() == current.owners.len()
@@ -464,6 +503,8 @@ pub(super) async fn verify<S: AsyncStorage>(
             && terminal.snapshot_saved.is_empty()
             && terminal.snapshot_catalog == after.root.catalog
             && terminal.snapshot_settings == after.root.settings
+            && terminal.snapshot_folders == after.root.folders
+            && terminal.snapshot_selected_folders == after.root.selected_folders
             && terminal.changed_images.is_empty()
             && terminal.history_summary
                 == crate::ProjectHistoryState {
@@ -516,13 +557,24 @@ pub(super) async fn verify<S: AsyncStorage>(
             after: selected_settings_ref.digest,
         });
     }
+    if current.selected_folders != selected_folders_ref {
+        changes.push(crate::ProjectChange::FoldersSavedSelectionChanged {
+            before: current.selected_folders.digest,
+            after: selected_folders_ref.digest,
+        });
+    }
     codec::expected_reference(project, Role::Diff, &changes, &terminal.actual_diff, b)?;
     require(
         proof.settings.is_some() == proof.settings_at.is_some(),
         "Save Settings exact frozen timestamp presence",
     )?;
+    require(
+        proof.folders.is_some() == proof.folders_at.is_some(),
+        "Save Folders exact frozen timestamp presence",
+    )?;
     let frozen_at = proof
         .settings_at
+        .or(proof.folders_at)
         .or_else(|| proof.records.first().map(|record| record.created_at))
         .ok_or_else(|| invalid("Save frozen timestamp missing"))?;
     require(
@@ -530,6 +582,8 @@ pub(super) async fn verify<S: AsyncStorage>(
             .records
             .iter()
             .all(|record| record.created_at == frozen_at)
+            && proof.settings_at.is_none_or(|at| at == frozen_at)
+            && proof.folders_at.is_none_or(|at| at == frozen_at)
             && published.at == frozen_at.max(current.state.catalog.updated_at),
         "Save frozen timestamp/current global metadata",
     )?;
@@ -705,6 +759,15 @@ pub(super) async fn verify<S: AsyncStorage>(
     require(
         &published.settings == expected_physical_settings,
         "Save physical Settings frozen N or predecessor",
+    )?;
+    let expected_physical_folders = proof
+        .folders
+        .as_ref()
+        .map(|edge| Some(&edge.after))
+        .unwrap_or(previous.folders.as_ref());
+    require(
+        published.folders.as_ref() == expected_physical_folders,
+        "Save physical Folders frozen N or predecessor",
     )?;
     // Logical selected pins and active author metadata can differ from physical N.
     // Rebuild the exact author Catalog, retaining every published revision record.

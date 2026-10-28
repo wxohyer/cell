@@ -107,6 +107,7 @@ impl LocalTransport {
                 | Request::Entrypoint { .. }
                 | Request::ProjectSettings { .. }
                 | Request::ProjectSettingsSource { .. }
+                | Request::ProjectFoldersSource { .. }
         ) {
             return Err(local_unsupported());
         }
@@ -166,6 +167,7 @@ impl LocalTransport {
                 )?,
             },
             Request::ProjectSettingsSource { query } => settings_source(session, &context, query)?,
+            Request::ProjectFoldersSource { query } => folders_source(session, &context, query)?,
             Request::Catalog { query } => {
                 let page = pollster::block_on(match source {
                     ProjectSource::Author => session.query_assets(query),
@@ -211,7 +213,7 @@ impl LocalTransport {
         // Access is independent of source: a read-only retained Session can
         // contain accepted author state. Never relabel it as saved/publication.
         object.insert("author_mode".into(), json!("read_only"));
-        // 显式Settings来源返回自己的三层source，不能被默认--source标签覆盖。
+        // 显式Settings/Folders来源保原三层source，不能被默认--source标签覆盖。
         object
             .entry("source")
             .or_insert_with(|| json!(source_name(source)));
@@ -474,6 +476,35 @@ fn settings_source(
     serde_json::to_value(view).map_err(json_error)
 }
 
+fn folders_source(
+    session: &ProjectSessionHandle,
+    context: &AuthorContext,
+    query: cell_project::ProjectFoldersSourceQuery,
+) -> Reply {
+    if query.project != context.project
+        || query.expected_revision != context.published_revision
+        || Some(query.expected_cursor) != context.author_cursor
+    {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "folders source query differs from original context",
+        ));
+    }
+    let expected_source = query.source.clone();
+    let view = pollster::block_on(session.query_project_folders_source(query))?;
+    check_result_source(view.project, view.revision, context)?;
+    if Some(view.cursor) != context.author_cursor
+        || view.source != expected_source
+        || view.coverage != cell_project::ProjectFoldersCoverage::FoldersOnly
+    {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "folders source result differs from original context or coverage",
+        ));
+    }
+    serde_json::to_value(view).map_err(json_error)
+}
+
 fn effective_capabilities(
     session: &ProjectSessionHandle,
     context: &AuthorContext,
@@ -519,7 +550,7 @@ fn capabilities(
         "schema_id":"cell.automation_capabilities",
         "protocol":PROTOCOL_VERSION,
         "transport":"independent_read_only",
-        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source"],
+        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source","project.folders_source"],
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
         "normal_project_ready":false,
@@ -529,6 +560,7 @@ fn capabilities(
         "strict_author_context":false,
         "query_sources":["author","saved"],
         "project_settings":{"available":true,"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"saved_supported":true,"published":"explicit_project_settings_source_request_only"},
+        "project_folders":{"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"coverage":"folders_only","complete_saved_explorer":false,"published":"explicit_project_folders_source_request_only"},
         "current_saved_publication":{
             "available":source==ProjectSource::Saved,
             "profiles":["native.raster","web.raster"],
@@ -537,6 +569,7 @@ fn capabilities(
             "accepts_historical_context":false,
         },
         "limits":{
+            "project_folders":cell_editor::automation::schema::project_folders_limits(),
             "response_bytes":MAX_RESULT_BYTES,
             "asset_query_bytes":cell_project::ASSET_QUERY_MAX_BYTES,
             "asset_query_limit":cell_project::ASSET_QUERY_MAX_LIMIT,

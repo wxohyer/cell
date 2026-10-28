@@ -443,6 +443,14 @@ impl Write for Compare<'_> {
     }
 }
 fn profile(role: Role) -> (u16, u64, usize) {
+    if role == Role::Folders {
+        // Envelope<Folders>：最大2048项，路径1024 raw bytes允许最坏6倍JSON转义。
+        return (
+            3,
+            2 * crate::PROJECT_FOLDERS_MAX_COUNT as u64 + 21,
+            6 * crate::PROJECT_FOLDERS_MAX_PATH_BYTES,
+        );
+    }
     if role.cap() == CONTROL_BYTES {
         (32, 100_000, 4096)
     } else {
@@ -522,6 +530,9 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
         .ok_or_else(|| budget("decode pass overflow"))?;
     b.work(parse_and_compare)?;
     b.resident(bytes.len() as u64)?;
+    if role == Role::Folders {
+        crate::history::reference_folders::reserve_decode_nodes(b)?;
+    }
     let value: T = serde_json::from_slice(bytes).map_err(io)?;
     let mut compare = Compare { bytes, at: 0 };
     serde_json::to_writer(&mut compare, &value).map_err(io)?;
@@ -554,10 +565,11 @@ pub(crate) struct VerifiedBatch {
     source: std::sync::Weak<ObjectBatch>,
     project: ProjectId,
 }
-const BATCH_ROLES: [Role; 20] = [
+const BATCH_ROLES: [Role; 21] = [
     Role::RawBody,
     Role::Catalog,
     Role::Settings,
+    Role::Folders,
     Role::PublishedCommit,
     Role::Image,
     Role::IndexNode,

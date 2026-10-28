@@ -122,6 +122,8 @@ fn actual_event(
         catalog: reference(project, Role::Catalog, 101),
         settings: reference(project, Role::Settings, 102),
         selected_settings: Some(reference(project, Role::Settings, 104)),
+        folders: Some(reference(project, Role::Folders, 105)),
+        selected_folders: Some(reference(project, Role::Folders, 106)),
         cursor,
         saved_through: cursor,
     };

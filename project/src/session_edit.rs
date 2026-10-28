@@ -169,9 +169,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .is_some_and(|reference| reference.settings != reference.selected_settings)
     }
 
+    pub fn has_unpublished_folders(&self) -> bool {
+        self.reference
+            .as_ref()
+            .is_some_and(|runtime| runtime.folders_ref != runtime.selected_folders_ref)
+    }
+
     pub fn has_unpublished_edits(&self) -> bool {
         if let Some(reference) = &self.reference {
-            return reference.settings != reference.selected_settings
+            return reference.folders_ref != reference.selected_folders_ref
+                || reference.settings != reference.selected_settings
                 || reference.owners.iter().any(|(owner, current)| {
                     reference
                         .selections

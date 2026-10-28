@@ -22,8 +22,19 @@ pub(crate) fn interpret_effect(
     selections: &mut BTreeMap<AssetId, refs::SavedOwner>,
     settings: &mut ObjectRef,
     selected_settings: &mut ObjectRef,
+    folders: &mut ObjectRef,
+    selected_folders: &mut ObjectRef,
 ) -> Result<()> {
     match effect {
+        refs::Effect::Folders { before, after, .. } => {
+            let (source, target) = if undo {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            require(*folders == *source, "tail folders exact source")?;
+            *folders = target.clone();
+        }
         refs::Effect::Settings { before, after, .. } => {
             let (source, target) = if undo {
                 (after, before)
@@ -59,8 +70,20 @@ pub(crate) fn interpret_effect(
         refs::Effect::SavedSelection {
             owners: selected,
             settings: settings_edge,
+            folders: folders_edge,
             ..
         } => {
+            if let Some(edge) = folders_edge {
+                require(
+                    *folders == edge.after,
+                    "tail folder selection semantic endpoint",
+                )?;
+                *selected_folders = if undo {
+                    edge.before.clone()
+                } else {
+                    edge.after.clone()
+                };
+            }
             if let Some(edge) = settings_edge {
                 require(
                     *settings == edge.after,
@@ -113,6 +136,8 @@ pub(crate) fn step(
     selections: &mut BTreeMap<AssetId, SavedOwner>,
     settings: &mut ObjectRef,
     selected_settings: &mut ObjectRef,
+    folders: &mut ObjectRef,
+    selected_folders: &mut ObjectRef,
 ) -> Result<()> {
     match kind {
         SaveReplayKind::Noop => refs::require(entry.is_none(), "tail no-op coordinates")?,
@@ -125,6 +150,8 @@ pub(crate) fn step(
                 selections,
                 settings,
                 selected_settings,
+                folders,
+                selected_folders,
             )?;
             let plan = history
                 .prepare_record_existing::<ProjectResourceState>(entry)
@@ -157,6 +184,8 @@ pub(crate) fn step(
                         selections,
                         settings,
                         selected_settings,
+                        folders,
+                        selected_folders,
                     )?;
                     refs::require(
                         history.commit_undo::<ProjectResourceState>(),
@@ -179,6 +208,8 @@ pub(crate) fn step(
                 selections,
                 settings,
                 selected_settings,
+                folders,
+                selected_folders,
             )?;
             refs::require(
                 history.commit_undo::<ProjectResourceState>(),
@@ -200,6 +231,8 @@ pub(crate) fn step(
                     selections,
                     settings,
                     selected_settings,
+                    folders,
+                    selected_folders,
                 )?;
                 refs::require(
                     history.commit_redo::<ProjectResourceState>(),
@@ -216,6 +249,8 @@ pub(crate) fn step(
                     selections,
                     settings,
                     selected_settings,
+                    folders,
+                    selected_folders,
                 )?;
                 let plan = history
                     .prepare_record_existing::<ProjectResourceState>(target)

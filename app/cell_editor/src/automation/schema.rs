@@ -56,6 +56,21 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "save_all",
     ]
 }
+
+/// 仅投影Core的同一有界目录profile，不在Host另定义容量或扩大协议预算。
+pub fn project_folders_limits() -> Value {
+    json!({
+        "max_count":cell_project::PROJECT_FOLDERS_MAX_COUNT,
+        "max_path_utf8_bytes":cell_project::PROJECT_FOLDERS_MAX_PATH_BYTES,
+        "max_total_path_utf8_bytes":cell_project::PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
+        "max_depth":cell_project::PROJECT_FOLDERS_MAX_DEPTH,
+        "max_create_name_utf8_bytes":cell_project::PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES,
+        "object_bytes":cell_project::PROJECT_FOLDERS_OBJECT_BYTES,
+        "query_bytes":cell_project::PROJECT_FOLDERS_QUERY_MAX_BYTES,
+        "coverage":"folders_only",
+        "complete_saved_explorer":false,
+    })
+}
 /// The same strict view-intent shape is published through capabilities and MCP.
 pub fn view_intent() -> Value {
     let asset = typed_id::<db::AssetId>();
@@ -517,6 +532,24 @@ fn program_inventory() -> Value {
 pub fn bundle() -> Value {
     let limits = blueprint_editor::DefinitionLimits::default();
     let mut bundle = json!({"$defs":defs(),"recognized_prepare_commands":prepare_tags(),"supported_prepare_commands":[],"prepare_support_semantics":"recognized wire shapes do not imply current Session producer or authorization","semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
+    bundle["project_folders_sources"] = json!({
+        "method":"project_folders_source",
+        "query":object(json!({
+            "project":typed_id::<db::ProjectId>(),
+            "expected_revision":{"type":"integer","minimum":0},
+            "expected_cursor":object(json!({
+                "session":typed_id::<cell_project::ProjectEditSessionId>(),
+                "seq":{"type":"integer","minimum":0}
+            }), &["session","seq"]),
+            "source":{"enum":["author","selected_saved","published"]}
+        }), &["project","expected_revision","expected_cursor","source"]),
+        "coverage":"folders_only",
+        "complete_saved_explorer":false,
+        "source_identity":"source_token identifies only the complete bounded folder set; explicit_root=false is computed from the exact seed_catalog_token and does not attest stored or durable CAS bytes",
+        "named_command":"project folders accepts query without source; --project --source saved selects selected_saved; published requires an explicit typed request",
+        "observation_only":true
+    });
+    bundle["project_folders_sources"]["limits"] = project_folders_limits();
     bundle["project_settings_sources"] = json!({
         "method":"project_settings_source",
         "query":object(json!({

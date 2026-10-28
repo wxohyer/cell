@@ -141,6 +141,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .is_ok()
                     })
             });
+        let save_authorized = save_authorized
+            && (reference.folders_ref == reference.selected_folders_ref
+                || self.authorize(principal, "project.domain.commit").is_ok());
+        push(
+            &mut commands,
+            "create_folder",
+            true,
+            self.authorize(principal, "project.resource.create").is_ok(),
+            false,
+        );
         push(&mut commands, "save_all", true, save_authorized, false);
         push(
             &mut commands,
@@ -152,10 +162,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let undo_authorized = self.history.next_undo().is_none_or(|entry| {
             self.authorize_history_change_set(principal, entry, true)
                 .is_ok()
+                && entry
+                    .authorization_requirements(true)
+                    .iter()
+                    .all(|required| self.authorize_requirement(principal, required).is_ok())
         });
         let redo_authorized = self.history.next_redo().is_none_or(|entry| {
             self.authorize_history_change_set(principal, entry, false)
                 .is_ok()
+                && entry
+                    .authorization_requirements(false)
+                    .iter()
+                    .all(|required| self.authorize_requirement(principal, required).is_ok())
         });
         push(&mut commands, "undo", true, undo_authorized, false);
         push(&mut commands, "redo", true, redo_authorized, false);
@@ -248,7 +266,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         for tag in [
             "refresh_project_settings",
-            "create_folder",
             "create_asset",
             "rename_entry",
             "move_entries",
@@ -272,7 +289,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             project: query.project,
             revision: self.revision,
             cursor: self.edit_cursor(),
-            authority_profile: "reference_scalar_settings_v1".into(),
+            authority_profile: "reference_scalar_settings_folders_v1".into(),
             query_scope: if query.asset.is_some() {
                 "asset"
             } else {
@@ -297,6 +314,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             limitations: vec![
                 "two_owner_no_dependencies".into(),
                 "request_admission_required".into(),
+                "folders_create_only".into(),
             ],
         })
     }

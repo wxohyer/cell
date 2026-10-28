@@ -400,6 +400,7 @@ fn supported_operation(operation: &str) -> bool {
             | "document.query"
             | "capabilities.discover"
             | "project.settings"
+            | "project.folders_source"
             | "function_package.catalog"
             | "resource.import3d.prepare"
             | "resource.import3d.cancel"

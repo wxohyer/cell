@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ProjectEntryRef;
 
-const STANDARD_FOLDERS: &[&str] = &[
+pub(crate) const STANDARD_FOLDERS: &[&str] = &[
     "UI",
     "Blueprints",
     "Documents",
@@ -55,6 +55,20 @@ pub struct ProjectWorkingCopy {
     pub dirty: bool,
 }
 
+/// 原初始化目录规则；reference旧None seed复用，不读取物理文件夹。
+pub(crate) fn seed_folder_paths(
+    catalog: &ResourceCatalog,
+) -> Result<BTreeSet<AssetPath>, ProjectResourceOperationError> {
+    let mut folders = STANDARD_FOLDERS
+        .iter()
+        .map(|path| AssetPath::new(*path))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    for asset in catalog.assets.values() {
+        insert_parent_paths(&mut folders, asset.path.as_str())?;
+    }
+    Ok(folders)
+}
+
 impl ProjectResourceState {
     pub(crate) fn has_dirty_author_copies(&self) -> bool {
         self.working_copies
@@ -71,13 +85,7 @@ impl ProjectResourceState {
         catalog: ResourceCatalog,
         entrypoints: BTreeMap<String, AssetId>,
     ) -> Result<Self, ProjectResourceOperationError> {
-        let mut folders = STANDARD_FOLDERS
-            .iter()
-            .map(|path| AssetPath::new(*path))
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        for asset in catalog.assets.values() {
-            insert_parent_paths(&mut folders, asset.path.as_str())?;
-        }
+        let folders = seed_folder_paths(&catalog)?;
         let state = Self {
             catalog,
             folders,

@@ -178,6 +178,8 @@ fn state_shape(indexes: [&Index; 4]) -> Result<JsonShapeBounds> {
     envelope(
         "state_root",
         object(&[
+            ("folders", reference("folders")?),
+            ("selected_folders", reference("folders")?),
             ("selected_settings", reference("settings")?),
             ("expired_result_snapshots_through", scalar(20)),
             ("author", index_root(indexes[0].len() > 0)?),

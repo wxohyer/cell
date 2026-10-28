@@ -195,6 +195,10 @@ pub enum Request {
         #[serde(deserialize_with = "strict_settings_source_query")]
         query: cell_project::ProjectSettingsSourceQuery,
     },
+    ProjectFoldersSource {
+        #[serde(deserialize_with = "strict_folders_source_query")]
+        query: cell_project::ProjectFoldersSourceQuery,
+    },
     ResourcePackagePrepare {
         path: String,
         #[serde(deserialize_with = "super::import_protocol::strict_destination")]
@@ -252,6 +256,26 @@ pub enum Request {
         action: PreviewAction,
     },
 }
+fn strict_folders_source_query<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<cell_project::ProjectFoldersSourceQuery, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: cell_project::ProjectEditCursor,
+        source: cell_project::ProjectFoldersSource,
+    }
+    let query = Query::deserialize(deserializer)?;
+    Ok(cell_project::ProjectFoldersSourceQuery {
+        project: query.project,
+        expected_revision: query.expected_revision,
+        expected_cursor: query.expected_cursor,
+        source: query.source,
+    })
+}
+
 fn strict_settings_source_query<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<cell_project::ProjectSettingsSourceQuery, D::Error> {
@@ -812,6 +836,7 @@ pub fn capabilities() -> Value {
         features.push(serde_json::json!("agent.schema"));
         features.push(serde_json::json!("project.settings"));
         features.push(serde_json::json!("project.settings_source"));
+        features.push(serde_json::json!("project.folders_source"));
         features.push(serde_json::json!("resource.package.prepare"));
         features.push(serde_json::json!("resource.package.cancel"));
         features.push(serde_json::json!("resource.package.export"));
@@ -837,6 +862,7 @@ pub fn capabilities() -> Value {
         value["session_result"] = super::schema::session_result_input();
     }
     value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
+    value["limits"]["project_folders"] = super::schema::project_folders_limits();
     value["limits"]["debug_inspection"] =
         super::schema::debug_inspection_bundle()["limits"].clone();
     value

@@ -660,6 +660,20 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// 仅目录集合的精确来源查询，不代表完整Saved Explorer或资产路径快照。
+    fn query_project_folders_source(
+        &self,
+        _query: crate::ProjectFoldersSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectFoldersSourceView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project folders source",
+                "provider does not support explicit project folder sources",
+            ))
+        })
+    }
+
     fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
         let snapshot = self.current_explorer_snapshot()?;
         Ok(

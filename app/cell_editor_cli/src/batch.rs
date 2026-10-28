@@ -441,6 +441,7 @@ fn official_context(
             | Request::SessionClose { .. }
             | Request::ProjectSettings { .. }
             | Request::ProjectSettingsSource { .. }
+            | Request::ProjectFoldersSource { .. }
             | Request::Import3dPrepare { .. }
             | Request::FunctionPackagePrepare { .. }
             | Request::ResourcePackagePrepare { .. }

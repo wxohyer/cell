@@ -304,6 +304,35 @@ pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
     ))
 }
 
+pub(crate) struct ProjectCreateFolderCandidate {
+    pub state: ProjectResourceState,
+    pub forward: Vec<ProjectChange>,
+    pub reverse: Vec<ProjectChange>,
+}
+
+/// 唯一CreateFolder候选，不读时钟；旧wrapper保其统一timestamp策略。
+pub(crate) fn prepare_create_folder_candidate(
+    state: &ProjectResourceState,
+    parent: &ProjectEntryRef,
+    name: &str,
+) -> Result<ProjectCreateFolderCandidate, ProjectCommandError> {
+    let path = child_path(state, parent, name)?;
+    if !state.path_is_available(&path) {
+        return Err(path_conflict(&path));
+    }
+    let mut after = state.clone();
+    after.folders.insert(path.clone());
+    after.validate().map_err(operation_error)?;
+    let entry = folder_snapshot(after.catalog.project_id, path);
+    Ok(ProjectCreateFolderCandidate {
+        state: after,
+        forward: vec![ProjectChange::EntryCreated {
+            entry: Box::new(entry.clone()),
+        }],
+        reverse: vec![ProjectChange::EntryRemoved { target: entry.key }],
+    })
+}
+
 pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     state: &ProjectResourceState,
     command: &ProjectCommand,
@@ -319,16 +348,10 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     let mut blockers = BTreeSet::new();
     let capability = match command {
         ProjectCommand::CreateFolder { parent, name } => {
-            let path = child_path(&after, parent, name)?;
-            if !after.path_is_available(&path) {
-                return Err(path_conflict(&path));
-            }
-            after.folders.insert(path.clone());
-            let entry = folder_snapshot(after.catalog.project_id, path.clone());
-            forward.push(ProjectChange::EntryCreated {
-                entry: Box::new(entry.clone()),
-            });
-            reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            let candidate = prepare_create_folder_candidate(state, parent, name)?;
+            after = candidate.state;
+            forward = candidate.forward;
+            reverse = candidate.reverse;
             "project.resource.create"
         }
         ProjectCommand::ExtractDomainArtifact { .. } => {

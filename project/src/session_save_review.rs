@@ -555,7 +555,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             _ => None,
         };
         if let Some(binding) = reference_body {
-            if binding.selected.is_empty() && binding.settings.is_none() {
+            if binding.selected.is_empty()
+                && binding.settings.is_none()
+                && binding.folders.is_none()
+            {
                 if self.reference.as_ref().is_none_or(|r| {
                     r.live_source() != binding.live_source
                         || r.projection_source().as_ref() != Some(&binding.source)

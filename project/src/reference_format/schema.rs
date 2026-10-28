@@ -20,6 +20,7 @@ pub(crate) enum Role {
     RawBody,
     Catalog,
     Settings,
+    Folders,
     PublishedCommit,
     Image,
     IndexNode,
@@ -45,6 +46,7 @@ impl Role {
             // Domain description remains <=16 KiB UTF-8. JSON escaping and
             // fixed settings/envelope fields have their own bounded allowance.
             Self::Settings => 256 * 1024,
+            Self::Folders => crate::PROJECT_FOLDERS_OBJECT_BYTES,
             Self::Delta | Self::Diff | Self::Catalog | Self::Request => DATA_BYTES,
             _ => CONTROL_BYTES,
         }
@@ -209,9 +211,22 @@ pub(crate) struct SavedOwner {
     pub revision: AssetRevisionId,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Folders {
+    pub paths: Vec<db::AssetPath>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FoldersSelectionChange {
+    pub before: ObjectRef,
+    pub after: ObjectRef,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PublishedCommit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<ObjectRef>,
     pub parent: Option<ObjectRef>,
     pub publication_generation: u64,
     pub catalog: ObjectRef,
@@ -223,6 +238,12 @@ pub(crate) struct PublishedCommit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub(crate) enum Effect {
+    Folders {
+        before: ObjectRef,
+        after: ObjectRef,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
     /// 原 whole-settings Command 的完整 source/candidate；不包含 owner 拓扑变化。
     Settings {
         before_catalog: ObjectRef,
@@ -245,6 +266,8 @@ pub(crate) enum Effect {
         reverse_diff: ObjectRef,
     },
     SavedSelection {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folders: Option<FoldersSelectionChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<SettingsSelectionChange>,
         owners: Vec<SelectionChange>,
@@ -340,6 +363,10 @@ pub(crate) struct IndexMembership {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SaveCompletion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<FoldersSelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders_at: Option<chrono::DateTime<chrono::Utc>>,
     pub original: ObjectRef,
     pub frozen_state: ObjectRef,
     pub frozen_binding: BlobId,
@@ -402,6 +429,10 @@ pub(crate) struct HistoryRoot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TerminalResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_folders: Option<ObjectRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_selected_folders: Option<ObjectRef>,
     pub wal_sequence: u64,
     pub snapshot_owners: Vec<AuthorOwner>,
     pub snapshot_saved: Vec<SavedOwner>,
@@ -421,6 +452,10 @@ pub(crate) struct TerminalResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateRoot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<ObjectRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_folders: Option<ObjectRef>,
     /// None 是原 scalar 项目；其 logical Saved Settings 等于 settings。
     /// 独立解释根不改变真实 PublishedCommit，也不成为第二份作者正文。
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -92,6 +92,15 @@ pub use session_receipt::{
 };
 #[path = "reference_capabilities.rs"]
 mod reference_capabilities;
+#[path = "reference_folders.rs"]
+pub(crate) mod reference_folders;
+pub use reference_folders::{
+    PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
+    PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
+    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFoldersCoverage,
+    ProjectFoldersSource, ProjectFoldersSourceQuery, ProjectFoldersSourceView,
+};
+
 #[path = "reference_settings.rs"]
 pub(crate) mod reference_settings;
 pub use reference_capabilities::{

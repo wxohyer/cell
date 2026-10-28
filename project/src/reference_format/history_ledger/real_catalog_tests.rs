@@ -409,6 +409,16 @@ impl<'a> Oracle<'a> {
                 self.object(&e.effect);
             }
             Role::Effect => match self.read::<Effect>(r, r.role) {
+                Effect::Folders {
+                    before,
+                    after,
+                    forward_diff,
+                    reverse_diff,
+                } => {
+                    for value in [before, after, forward_diff, reverse_diff] {
+                        self.shallow(&value);
+                    }
+                }
                 Effect::Settings {
                     before_catalog,
                     after_catalog,
@@ -449,8 +459,19 @@ impl<'a> Oracle<'a> {
                     owners,
                     witness,
                     settings,
+                    folders,
                     ..
                 } => {
+                    if let Some(change) = folders {
+                        self.shallow(&change.before);
+                        self.shallow(&change.after);
+                    }
+                    for value in [&witness.header.folders, &witness.header.selected_folders]
+                        .into_iter()
+                        .flatten()
+                    {
+                        self.shallow(value);
+                    }
                     if let Some(change) = settings {
                         self.shallow(&change.before);
                         self.shallow(&change.after);

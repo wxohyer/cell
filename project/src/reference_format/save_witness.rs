@@ -94,6 +94,8 @@ pub(crate) async fn verify<S: AsyncStorage>(
 ) -> Result<(
     BTreeMap<db::AssetId, AuthorOwner>,
     BTreeMap<db::AssetId, SavedOwner>,
+    ObjectRef,
+    ObjectRef,
 )> {
     codec::expected_reference(
         project,
@@ -143,6 +145,26 @@ pub(crate) async fn verify<S: AsyncStorage>(
         codec::read(storage, selected_ref, project, Role::Settings, b).await?;
     selected.validate().map_err(io)?;
     crate::history::reference_settings::require_fields(&settings, &selected)?;
+    require(
+        witness.header.folders.is_some() == witness.header.selected_folders.is_some(),
+        "frozen Folders author/selected explicit shape",
+    )?;
+    let (_, folders) = super::load::read_folders(
+        storage,
+        project,
+        witness.header.folders.as_ref(),
+        &catalog,
+        b,
+    )
+    .await?;
+    let (_, selected_folders) = super::load::read_folders(
+        storage,
+        project,
+        witness.header.selected_folders.as_ref(),
+        &catalog,
+        b,
+    )
+    .await?;
     let mut owners = BTreeMap::new();
     let mut saved = BTreeMap::new();
     for p in &witness.author {
@@ -218,5 +240,5 @@ pub(crate) async fn verify<S: AsyncStorage>(
         // endpoints by Images::get/entry, not inferred from this membership.
     }
     require(expected.is_empty(), "frozen images complete")?;
-    Ok((owners, saved))
+    Ok((owners, saved, folders, selected_folders))
 }

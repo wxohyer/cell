@@ -105,6 +105,10 @@ pub(crate) struct ReferenceSemanticCandidate<G> {
     catalog_value: Arc<db::ResourceCatalog>,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
+    folders: Option<refs::ObjectRef>,
+    selected_folders: Option<refs::ObjectRef>,
+    folders_ref: refs::ObjectRef,
+    selected_folders_ref: refs::ObjectRef,
 }
 pub(crate) enum ReferenceCandidateFinish<G> {
     Ready(ReferenceReview<G>),
@@ -210,6 +214,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut catalog_value = reference.catalog_value.clone();
         let mut settings = reference.settings.clone();
         let mut selected_settings = reference.selected_settings.clone();
+        let mut folders = reference.folders.clone();
+        let mut selected_folders = reference.selected_folders.clone();
+        let mut folders_ref = reference.folders_ref.clone();
+        let mut selected_folders_ref = reference.selected_folders_ref.clone();
         let (
             candidate,
             next,
@@ -223,6 +231,44 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             next_seq,
         ) = match &command.command {
+            ProjectCommand::CreateFolder { .. } => {
+                let stage = self.stage_reference_folders(request, &mut b)?;
+                folders_ref = stage.folders;
+                selected_folders_ref = stage.selected_folders;
+                folders = Some(folders_ref.clone());
+                selected_folders = Some(selected_folders_ref.clone());
+                let changes = stage.change.forward_changes().to_vec();
+                let requirements = stage.change.authorization_requirements(false).to_vec();
+                super::reference_folders::reserve_state_folder_copy(
+                    &self.state.folders,
+                    1,
+                    &mut b,
+                )?;
+                let mut candidate = self.state.clone();
+                let plan = self
+                    .history
+                    .prepare_execute(&mut candidate, stage.change)
+                    .map_err(history_error)?;
+                (
+                    Some(candidate),
+                    Next::Execute(plan),
+                    reference.author.clone(),
+                    reference.images.clone(),
+                    reference.owners.clone(),
+                    stage.objects,
+                    changes,
+                    requirements,
+                    refs::WalKind::Execute,
+                    Some(
+                        self.state_epoch
+                            .checked_add(1)
+                            .ok_or_else(|| refs::budget("folder epoch exhausted"))?,
+                    ),
+                    self.edit_seq
+                        .checked_add(1)
+                        .ok_or_else(|| refs::budget("folder sequence exhausted"))?,
+                )
+            }
             ProjectCommand::UpdateProjectSettings { .. } => {
                 let stage = self.stage_reference_settings(request, &mut b)?;
                 if stage.noop {
@@ -416,6 +462,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     )?;
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
+                    super::reference_folders::reserve_state_folder_copy(
+                        &self.state.folders,
+                        1,
+                        &mut b,
+                    )?;
                     let mut candidate = self.state.clone();
                     // The real operation invokes transition exactly once. Apply
                     // consumes this candidate and never reruns the reducer.
@@ -450,11 +501,51 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let stored = step
                     .reference_entry()
                     .ok_or_else(|| refs::invalid("mixed/unproven history entry"))?;
+                super::reference_folders::reserve_state_folder_copy(
+                    &self.state.folders,
+                    2,
+                    &mut b,
+                )?;
                 let mut candidate = self.state.clone();
                 let mut owners = reference.owners.clone();
                 let mut author = reference.author.clone();
                 let mut objects = refs::ObjectBatch::default();
                 let changes = match &stored.effect {
+                    refs::Effect::Folders { before, after, .. } => {
+                        let (source, target) = if undo {
+                            (after, before)
+                        } else {
+                            (before, after)
+                        };
+                        refs::require(
+                            reference.folders_ref == *source,
+                            "folder history exact source",
+                        )?;
+                        for required in step.authorization_requirements(undo) {
+                            self.authorize_requirement(&command.principal, required)?;
+                        }
+                        use db::ReversibleOperation;
+                        let mut replay = step.clone();
+                        if undo {
+                            replay.revert(&mut candidate).map_err(operation_error)?;
+                        } else {
+                            replay.apply(&mut candidate).map_err(operation_error)?;
+                        }
+                        let value = super::reference_folders::from_state_folders(
+                            &candidate.folders,
+                            &mut b,
+                        )?;
+                        let actual =
+                            objects.put(reference.project, refs::Role::Folders, &value, &mut b)?;
+                        refs::require(actual == *target, "folder replay full endpoint")?;
+                        folders_ref = target.clone();
+                        folders = Some(target.clone());
+                        if undo {
+                            step.reverse_changes().to_vec()
+                        } else {
+                            step.forward_changes().to_vec()
+                        }
+                    }
                     refs::Effect::Settings { before, after, .. } => {
                         let (source, target) = if undo {
                             (after, before)
@@ -585,6 +676,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             "selection prepare actual source",
                         )?;
                         selected_settings = patch.selected_settings.clone();
+                        selected_folders_ref = patch.selected_folders_ref.clone();
+                        selected_folders = patch.selected_folders.clone();
                         interpretation = Some((patch.saved.clone(), patch.selections.clone()));
                         let changes = patch.changes.clone();
                         patch.install(&mut candidate);
@@ -683,6 +776,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             catalog_value,
             settings,
             selected_settings,
+            folders,
+            selected_folders,
+            folders_ref,
+            selected_folders_ref,
         })
     }
     pub(crate) fn finish_reference_candidate(
@@ -755,6 +852,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             value.catalog_value.clone(),
             value.settings.clone(),
             value.selected_settings.clone(),
+            value.folders.clone(),
+            value.selected_folders.clone(),
+            value.folders_ref.clone(),
+            value.selected_folders_ref.clone(),
             history_ref,
             history_ledger,
             &mut value.hot,

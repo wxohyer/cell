@@ -1,10 +1,11 @@
 use eui::widgets::ScrollView;
 use eui::{
-    Button, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
+    Button, ColorPicker, ContextMenu, ContextMenuStylePatch, DeclarativeError, Divider,
     DividerOrientation, HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty,
-    InspectorValue, Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover,
-    PopoverStyle, ProgressBar, Renderer, Select, SelectOption, StrokeStyle, Text, TextStyle, VBox,
-    Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef, Window, WrapBox,
+    InspectorValue, Label, LabelStyle, MenuItem, MenuItemKind, Modal, ModalStyle, Panel,
+    Popconfirm, Popover, PopoverStyle, ProgressBar, Renderer, Select, SelectOption, StrokeStyle,
+    Text, TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
+    Window, WrapBox,
 };
 use eui_components::{
     ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
@@ -100,6 +101,9 @@ pub(crate) struct NavigationContextPreview {
     content: HBox,
     trigger: WidgetId,
     menu: ContextMenu,
+    grid_item: eui::MenuItemId,
+    sort_name: eui::MenuItemId,
+    sort_recent: eui::MenuItemId,
     bounds: Rect,
     viewport: Option<Rect>,
     dirty: bool,
@@ -108,7 +112,7 @@ pub(crate) struct NavigationContextPreview {
 impl NavigationContextPreview {
     fn new() -> Self {
         let mut content = row();
-        let mut menu_card = card("ContextMenu · Rust API");
+        let mut menu_card = card("ContextMenu · 分组 / 状态 / 级联");
         let trigger = Button::new("打开上下文菜单");
         let trigger_id = trigger.id();
         menu_card.push(trigger);
@@ -117,19 +121,40 @@ impl NavigationContextPreview {
         let mut note = card("Navigation coverage");
         note.push(caption("Menu / Dropdown / TabView / SegmentedControl"));
         note.push(caption("在本页上方使用声明式 XML 构建。"));
-        note.push(caption("ContextMenu 保持 Rust API 边界。"));
+        note.push(caption("ContextMenu 的 Rust / XML 均可配置级联。"));
         content.push(note);
-        let mut menu = ContextMenu::new(ContextMenuStyle {
-            min_width: 220.0,
-            font_size: 13.0,
-            background: Color32::from_rgb(34, 42, 52),
-            border_color: Some(BORDER),
-            text_color: TEXT,
-            highlight_color: Color32::from_rgb(38, 58, 74),
-            ..ContextMenuStyle::default()
-        });
-        menu.add_item(MenuItem::new("新建组件示例"));
-        menu.add_item(MenuItem::new("复制 Rust API"));
+        let mut menu = ContextMenu::themed();
+        menu.set_style_patch(ContextMenuStylePatch {
+            min_width: eui::StyleOverride::Override(220.0),
+            font_size: eui::StyleOverride::Override(13.0),
+            ..Default::default()
+        })
+        .expect("valid menu demo style");
+        menu.add_item(MenuItem::group_heading("编辑操作"));
+        menu.add_item(MenuItem::new("新建组件示例").with_key("create"));
+        menu.add_item(
+            MenuItem::new("复制 Rust API")
+                .with_key("copy")
+                .with_shortcut("⌘C"),
+        );
+        menu.add_item(MenuItem::separator());
+        let grid = MenuItem::checkbox("显示网格", true).with_key("grid");
+        let grid_item = grid.id;
+        menu.add_item(grid);
+        let by_name = MenuItem::radio("按名称排序", "sort", true).with_key("sort-name");
+        let sort_name = by_name.id;
+        menu.add_item(by_name);
+        let by_recent = MenuItem::radio("按最近使用排序", "sort", false).with_key("sort-recent");
+        let sort_recent = by_recent.id;
+        menu.add_item(by_recent);
+        menu.add_item(
+            MenuItem::new("更多操作").with_key("more").with_children([
+                MenuItem::new("在此处查看详情").with_key("details"),
+                MenuItem::new("删除示例")
+                    .with_key("delete")
+                    .with_danger(true),
+            ]),
+        );
         let mut disabled = MenuItem::new("未实现的平台操作");
         disabled.enabled = false;
         menu.add_item(disabled);
@@ -139,6 +164,9 @@ impl NavigationContextPreview {
             content,
             trigger: trigger_id,
             menu,
+            grid_item,
+            sort_name,
+            sort_recent,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: None,
             dirty: true,
@@ -159,12 +187,40 @@ impl NavigationContextPreview {
     pub(crate) fn handle_actions(&mut self, actions: &[eui::UiAction]) -> bool {
         for action in actions {
             if action.source == self.trigger && action.kind == eui::UiActionKind::Activated {
-                self.menu.set_visible(true);
-                self.place_menu();
+                if let Some(trigger) = self.trigger_bounds() {
+                    self.menu.open_at(
+                        Vec2::new(trigger.min.x, trigger.max.y + 4.),
+                        self.viewport.unwrap_or(self.bounds),
+                    );
+                }
                 self.dirty = true;
             } else if action.source == self.menu.id()
                 && action.kind == eui::UiActionKind::SelectionChanged
             {
+                // 演示设置由Host确认后回投；菜单本身不假定业务写入成功。
+                if let eui::UiActionValue::Selection {
+                    key: Some(eui::UiSelectionKey::StableId(id)),
+                    ..
+                } = &action.value
+                {
+                    if *id == self.grid_item {
+                        let _ = self.menu.update_item(*id, |item| {
+                            if let MenuItemKind::Checkbox { checked } = &mut item.kind {
+                                *checked = !*checked;
+                            }
+                        });
+                    } else if *id == self.sort_name || *id == self.sort_recent {
+                        let mut items = self.menu.items().to_vec();
+                        for item in &mut items {
+                            if let MenuItemKind::Radio { group, checked } = &mut item.kind {
+                                if group.as_str() == "sort" {
+                                    *checked = item.id == *id;
+                                }
+                            }
+                        }
+                        let _ = self.menu.set_items(items);
+                    }
+                }
                 // The menu reports the real choice; this preview Host owns
                 // the selection-close lifecycle, in the same action order.
                 self.menu.set_visible(false);
@@ -191,30 +247,9 @@ impl NavigationContextPreview {
     }
 
     fn place_menu(&mut self) {
-        let Some(trigger) = self.trigger_bounds() else {
-            return;
-        };
-        let preferred = self.menu.preferred_size();
-        let mut origin = Vec2::new(trigger.min.x, trigger.max.y + 4.);
-        let mut size = preferred;
-        if let Some(viewport) = self.viewport {
-            size.x = size.x.min(viewport.width().max(0.));
-            size.y = size.y.min(viewport.height().max(0.));
-            if origin.y + size.y > viewport.max.y {
-                origin.y = trigger.min.y - size.y - 4.;
-            }
-            origin.x = origin.x.clamp(
-                viewport.min.x,
-                (viewport.max.x - size.x).max(viewport.min.x),
-            );
-            origin.y = origin.y.clamp(
-                viewport.min.y,
-                (viewport.max.y - size.y).max(viewport.min.y),
-            );
-        }
-        let rect = Rect::from_min_max(origin, origin + size);
-        if self.menu.bounds() != rect {
-            self.menu.layout(origin, size);
+        if self.menu.is_visible() {
+            self.menu
+                .fit_to_viewport(self.viewport.unwrap_or(self.bounds));
         }
     }
 

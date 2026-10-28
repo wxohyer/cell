@@ -526,6 +526,7 @@ impl WidgetFactoryRegistry {
         if entry.descriptor.builtin {
             if element.tag == "ContextMenu" {
                 builtins::validate_context_menu_properties(element)?;
+                self.validate_author_style(element, &ResolvedStyle::default())?;
             }
 
             #[cfg(feature = "descriptions")]
@@ -581,7 +582,8 @@ impl WidgetFactoryRegistry {
         }
         if matches!(
             element.tag.as_str(),
-            "TextInput"
+            "ContextMenu"
+                | "TextInput"
                 | "TimePicker"
                 | "Switch"
                 | "SegmentedControl"
@@ -602,7 +604,10 @@ impl WidgetFactoryRegistry {
                     }
                 }
             }
-            if element.tag == "BorderBeam" {
+            if element.tag == "ContextMenu" {
+                let mut target = crate::ContextMenuStyle::from_theme(&theme);
+                styles::apply_context_menu_style(&element, &resolved, &mut target)?;
+            } else if element.tag == "BorderBeam" {
                 #[cfg(feature = "border-beam")]
                 border_beam::validate(&element, &resolved)?;
             } else if element.tag == "ProgressBar" {

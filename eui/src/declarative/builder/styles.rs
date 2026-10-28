@@ -1391,7 +1391,7 @@ pub(super) fn apply_context_menu_style(
         target.border_color = value;
     }
     if let Some(value) = number(element, style, "border-width")? {
-        target.border_width = value.max(0.0);
+        target.border_width = value;
     }
     if let Some(value) = color(element, style, "color")?.flatten() {
         target.text_color = value;
@@ -1403,16 +1403,61 @@ pub(super) fn apply_context_menu_style(
         target.highlight_color = value;
     }
     if let Some(value) = number(element, style, "font-size")? {
-        target.font_size = value.max(1.0);
+        target.font_size = value;
     }
     if let Some(value) = number(element, style, "item-height")? {
-        target.item_height = value.max(1.0);
+        target.item_height = value;
     }
     if let Some(value) = vector(element, style, "padding")? {
         target.outer_padding = value;
     }
     if let Some(value) = number(element, style, "min-width")? {
-        target.min_width = value.max(1.0);
+        target.min_width = value;
+    }
+    for (name, field) in [
+        ("max-width", &mut target.max_width),
+        ("corner-radius", &mut target.corner_radius),
+        ("hover-delay", &mut target.hover_delay),
+        ("submenu-grace", &mut target.submenu_grace),
+        ("separator-height", &mut target.separator_height),
+        ("group-height", &mut target.group_height),
+        ("item-spacing", &mut target.item_spacing),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            *field = value;
+        }
+    }
+    if let Some(value) = vector(element, style, "item-padding")? {
+        target.item_padding = value;
+    }
+    let mut shadow = target.shadow.unwrap_or(crate::Shadow::NONE);
+    let mut has_shadow_fields = false;
+    if let Some(value) = color(element, style, "shadow-color")? {
+        shadow.color = value.unwrap_or(math::Color32::transparent());
+        has_shadow_fields = true;
+    }
+    if let Some(value) = vector(element, style, "shadow-offset")? {
+        shadow.offset = value;
+        has_shadow_fields = true;
+    }
+    for (name, field) in [
+        ("shadow-blur", &mut shadow.blur),
+        ("shadow-spread", &mut shadow.spread),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            *field = value;
+            has_shadow_fields = true;
+        }
+    }
+    // 即便最终关闭阴影，也校验作者提供的数值，避免错误值被开关掩盖。
+    if has_shadow_fields {
+        target.shadow = Some(shadow);
+    }
+    target
+        .validate()
+        .map_err(|error| build_error(element, error.to_string()))?;
+    if let Some(enabled) = bool_property(element, style, "shadow")? {
+        target.shadow = enabled.then_some(shadow);
     }
     Ok(())
 }
@@ -2997,7 +3042,20 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "hover-background",
             "item-height",
             "min-width",
+            "max-width",
             "padding",
+            "item-padding",
+            "item-spacing",
+            "corner-radius",
+            "hover-delay",
+            "submenu-grace",
+            "separator-height",
+            "group-height",
+            "shadow",
+            "shadow-color",
+            "shadow-offset",
+            "shadow-blur",
+            "shadow-spread",
         ],
         "Collapse" => &[
             "arrow-color",

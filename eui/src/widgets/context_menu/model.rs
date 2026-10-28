@@ -7,6 +7,21 @@ use uuid::Uuid;
 /// 菜单项的唯一标识，使用 `Uuid` 避免冲突。
 pub type MenuItemId = Uuid;
 
+/// 菜单行的展示语义；勾选值由Host投影，选择动作不等同业务设置已成功。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum MenuItemKind {
+    #[default]
+    Command,
+    Separator,
+    GroupHeading,
+    Checkbox {
+        checked: bool,
+    },
+    Radio {
+        group: String,
+        checked: bool,
+    },
+}
 /// 右键菜单中的单个条目，包含文本、状态与 ID。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuItem {
@@ -17,6 +32,9 @@ pub struct MenuItem {
     pub icon: Option<IconRef>,
     /// 业务命令键，与稳定条目ID分开；声明式可据此查找行为。
     pub key: Option<String>,
+    pub kind: MenuItemKind,
+    pub danger: bool,
+    pub shortcut: Option<String>,
 }
 
 impl MenuItem {
@@ -29,6 +47,56 @@ impl MenuItem {
             children: Vec::new(),
             icon: None,
             key: None,
+            kind: MenuItemKind::Command,
+            danger: false,
+            shortcut: None,
+        }
+    }
+
+    pub fn separator() -> Self {
+        let mut item = Self::new("");
+        item.kind = MenuItemKind::Separator;
+        item
+    }
+    pub fn group_heading(label: impl Into<String>) -> Self {
+        let mut item = Self::new(label);
+        item.kind = MenuItemKind::GroupHeading;
+        item
+    }
+    pub fn checkbox(label: impl Into<String>, checked: bool) -> Self {
+        let mut item = Self::new(label);
+        item.kind = MenuItemKind::Checkbox { checked };
+        item
+    }
+    pub fn radio(label: impl Into<String>, group: impl Into<String>, checked: bool) -> Self {
+        let mut item = Self::new(label);
+        item.kind = MenuItemKind::Radio {
+            group: group.into(),
+            checked,
+        };
+        item
+    }
+    pub fn with_danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
+        self
+    }
+    pub fn with_shortcut(mut self, shortcut: impl Into<String>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+    pub fn is_actionable(&self) -> bool {
+        self.enabled
+            && !matches!(
+                self.kind,
+                MenuItemKind::Separator | MenuItemKind::GroupHeading
+            )
+    }
+    pub fn checked(&self) -> Option<bool> {
+        match self.kind {
+            MenuItemKind::Checkbox { checked } | MenuItemKind::Radio { checked, .. } => {
+                Some(checked)
+            }
+            _ => None,
         }
     }
 
@@ -61,6 +129,8 @@ pub enum ContextMenuItemsError {
     TextBudget,
     MissingItem(MenuItemId),
     IdentityChanged(MenuItemId),
+    InvalidKind,
+    RadioConflict(String),
 }
 impl std::fmt::Display for ContextMenuItemsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -73,6 +143,7 @@ pub(super) fn validate_items(items: &[MenuItem]) -> Result<(), ContextMenuItemsE
     let mut stack = vec![(items, 1usize)];
     let mut ids = HashSet::new();
     let mut keys = HashSet::new();
+    let mut checked_groups = HashSet::new();
     let mut count = 0usize;
     let mut bytes = 0usize;
     while let Some((items, depth)) = stack.pop() {
@@ -86,6 +157,31 @@ pub(super) fn validate_items(items: &[MenuItem]) -> Result<(), ContextMenuItemsE
             }
             if !ids.insert(item.id) {
                 return Err(ContextMenuItemsError::DuplicateId(item.id));
+            }
+            if !matches!(item.kind, MenuItemKind::Command) && !item.children.is_empty() {
+                return Err(ContextMenuItemsError::InvalidKind);
+            }
+            if let MenuItemKind::Radio { group, checked } = &item.kind {
+                if group.trim().is_empty() || group.len() > 4096 {
+                    return Err(ContextMenuItemsError::InvalidKind);
+                }
+                bytes = bytes.saturating_add(group.len());
+                if *checked && !checked_groups.insert(group.as_str()) {
+                    return Err(ContextMenuItemsError::RadioConflict(group.clone()));
+                }
+            }
+            if let Some(shortcut) = &item.shortcut {
+                if shortcut.len() > 256 {
+                    return Err(ContextMenuItemsError::TextBudget);
+                }
+                bytes = bytes.saturating_add(shortcut.len());
+            }
+            if matches!(
+                item.kind,
+                MenuItemKind::Separator | MenuItemKind::GroupHeading
+            ) && (item.icon.is_some() || item.shortcut.is_some() || item.danger)
+            {
+                return Err(ContextMenuItemsError::InvalidKind);
             }
             if let Some(key) = &item.key {
                 if key.trim().is_empty() || key.len() > 4096 {

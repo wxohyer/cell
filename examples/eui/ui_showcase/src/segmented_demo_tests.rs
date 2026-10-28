@@ -459,7 +459,7 @@ fn navigation_context_menu_starts_closed_and_real_trigger_preserves_blocking_lif
     pointer_click(&mut app, &mut input, p);
     assert!(context(&app, NavigationContextPreview::menu_visible));
     let (source_bounds, item) = context(&app, |preview| {
-        (preview.menu_bounds(), preview.menu_item_bounds(0).unwrap())
+        (preview.menu_bounds(), preview.menu_item_bounds(1).unwrap())
     });
     let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
     let global = tree.find(menu).unwrap().bounds;
@@ -474,7 +474,7 @@ fn navigation_context_menu_starts_closed_and_real_trigger_preserves_blocking_lif
     let selected = pointer_click(&mut app, &mut input, selected_point);
     assert!(selected.actions.iter().any(|a| a.source == menu
         && a.kind == UiActionKind::SelectionChanged
-        && matches!(a.value, UiActionValue::Selection { index: 0, .. })));
+        && matches!(a.value, UiActionValue::Selection { index: 1, .. })));
     assert!(!context(&app, NavigationContextPreview::menu_visible));
 
     let p = center(&app, trigger);

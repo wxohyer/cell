@@ -5400,7 +5400,18 @@ fn context_menu_items(
                 ));
             }
             for name in element.attributes.keys() {
-                if !matches!(name.as_str(), "key" | "label" | "disabled" | "icon-ref") {
+                if !matches!(
+                    name.as_str(),
+                    "key"
+                        | "label"
+                        | "disabled"
+                        | "icon-ref"
+                        | "kind"
+                        | "checked"
+                        | "group"
+                        | "danger"
+                        | "shortcut"
+                ) {
                     return Err(build_error(
                         element,
                         format!("unsupported MenuItem property {name}"),
@@ -5427,6 +5438,37 @@ fn context_menu_items(
             let mut item = ContextMenuItem::new(label);
             item.id = uuid::Uuid::new_v5(&owner, identity.as_bytes());
             item.key = key.map(str::to_owned);
+            let checked =
+                strict_segmented_bool(element.attribute("checked"), element, "MenuItem checked")?;
+            let group = element.attribute("group");
+            item.kind = match element.attribute("kind").unwrap_or("command") {
+                "command" => crate::MenuItemKind::Command,
+                "separator" => crate::MenuItemKind::Separator,
+                "group" => crate::MenuItemKind::GroupHeading,
+                "checkbox" => crate::MenuItemKind::Checkbox { checked },
+                "radio" => crate::MenuItemKind::Radio {
+                    group: group
+                        .ok_or_else(|| build_error(element, "radio item requires group"))?
+                        .to_owned(),
+                    checked,
+                },
+                _ => return Err(build_error(element, "unknown MenuItem kind")),
+            };
+            if element.attribute("checked").is_some()
+                && !matches!(
+                    item.kind,
+                    crate::MenuItemKind::Checkbox { .. } | crate::MenuItemKind::Radio { .. }
+                )
+            {
+                return Err(build_error(element, "checked requires checkbox/radio kind"));
+            }
+            if group.is_some() && !matches!(item.kind, crate::MenuItemKind::Radio { .. }) {
+                return Err(build_error(element, "group requires radio kind"));
+            }
+            item.danger =
+                strict_segmented_bool(element.attribute("danger"), element, "MenuItem danger")?;
+            item.shortcut = element.attribute("shortcut").map(str::to_owned);
+
             item.enabled = !strict_segmented_bool(
                 element.attribute("disabled"),
                 element,

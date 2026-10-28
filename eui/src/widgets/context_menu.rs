@@ -13,6 +13,7 @@ use super::{
     },
 };
 use crate::{
+    Shadow,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -20,7 +21,7 @@ use crate::{
 
 #[path = "context_menu/model.rs"]
 mod model;
-pub use model::{ContextMenuItemsError, MenuItem, MenuItemId};
+pub use model::{ContextMenuItemsError, MenuItem, MenuItemId, MenuItemKind};
 use model::{find_item_mut, validate_items};
 #[path = "context_menu/style_patch.rs"]
 mod style_patch;
@@ -50,6 +51,9 @@ pub struct ContextMenu {
     pointer_armed: bool,
     scroll_offset: f32,
     last_items_error: Option<ContextMenuItemsError>,
+    hover_pending: Option<(usize, f32)>,
+    grace_pending: Option<(Option<usize>, f32)>,
+    last_pointer: Option<Vec2>,
 }
 
 impl ContextMenu {
@@ -86,6 +90,9 @@ impl ContextMenu {
             pointer_armed: false,
             scroll_offset: 0.0,
             last_items_error: None,
+            hover_pending: None,
+            grace_pending: None,
+            last_pointer: None,
         }
     }
 
@@ -121,27 +128,31 @@ impl ContextMenu {
         if self.items == items {
             return Ok(());
         }
+        let metrics_changed = !same_item_metrics(&self.items, &items);
         let highlighted = self
             .highlighted
             .and_then(|i| self.items.get(i))
             .map(|i| i.id);
+        let had_expanded = self.submenu.is_some();
         let expanded = self
             .submenu
             .take()
             .and_then(|(index, child)| self.items.get(index).map(|item| (item.id, child)));
+        self.hover_pending = None;
+        self.grace_pending = None;
         self.items = items;
         self.item_bounds
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
         self.highlighted = highlighted.and_then(|id| {
             self.items
                 .iter()
-                .position(|item| item.id == id && item.enabled)
+                .position(|item| item.id == id && item.is_actionable())
         });
         if let Some((id, mut child)) = expanded
             && let Some(index) = self
                 .items
                 .iter()
-                .position(|item| item.id == id && item.enabled && !item.children.is_empty())
+                .position(|item| item.id == id && item.is_actionable() && !item.children.is_empty())
         {
             // 子面板只是根数据的派生投影；保留仍存在的稳定ID路径。
             let _ = child.set_items(self.items[index].children.clone());
@@ -149,7 +160,12 @@ impl ContextMenu {
         }
         self.pointer_armed = false;
         self.dirty = true;
-        self.layout_dirty = true;
+        self.layout_dirty |= metrics_changed
+            || had_expanded != self.submenu.is_some()
+            || self
+                .submenu
+                .as_ref()
+                .is_some_and(|(_, child)| child.layout_dirty);
         Ok(())
     }
     /// 单项修改在候选树执行并验证，失败保留原值与稳定身份。
@@ -272,6 +288,8 @@ impl ContextMenu {
 
     /// 移除全部条目、条目几何、高亮与级联子菜单，并请求布局。
     pub fn clear_items(&mut self) {
+        self.hover_pending = None;
+        self.grace_pending = None;
         self.submenu = None;
         self.highlighted = None;
         self.items.clear();
@@ -287,6 +305,8 @@ impl ContextMenu {
 
     /// 可变访问条目列表并请求布局与绘制。
     pub fn items_mut(&mut self) -> &mut [MenuItem] {
+        self.hover_pending = None;
+        self.grace_pending = None;
         self.semantic_epoch = Uuid::new_v4();
         self.submenu = None;
         self.dirty = true;
@@ -324,6 +344,9 @@ impl ContextMenu {
             self.scroll_offset = 0.;
         }
         self.pointer_armed = false;
+        self.hover_pending = None;
+        self.grace_pending = None;
+        self.last_pointer = None;
         if !visible {
             self.anchor = None;
         }
@@ -396,6 +419,9 @@ impl ContextMenu {
                 })
         });
         if child_input && let Some((_, child)) = &mut self.submenu {
+            self.hover_pending = None;
+            self.grace_pending = None;
+            self.last_pointer = None;
             let event = child.update_interaction(interaction);
             self.dirty |= child.dirty;
             self.layout_dirty |= child.layout_dirty;
@@ -408,6 +434,25 @@ impl ContextMenu {
                     rect_contains(*rect, pointer.position)
                         && rect_contains(self.content_viewport(), pointer.position)
                 });
+                if !pointer.pressed
+                    && !pointer.released
+                    && self
+                        .submenu
+                        .as_ref()
+                        .is_some_and(|(owner, _)| Some(*owner) != hit_index)
+                    && self.toward_submenu(pointer.position)
+                {
+                    if !self
+                        .grace_pending
+                        .is_some_and(|(target, _)| target == hit_index)
+                    {
+                        self.grace_pending = Some((hit_index, self.style.submenu_grace));
+                    }
+                    self.last_pointer = Some(pointer.position);
+                    return event;
+                }
+                self.grace_pending = None;
+                self.last_pointer = Some(pointer.position);
                 // 条目在面板边缘前结束；指针穿过这段留白时，保留已展开项的高亮，
                 // 直到命中另一个实际行。
                 let new_highlight =
@@ -428,22 +473,29 @@ impl ContextMenu {
                 }
 
                 if let Some(index) = self.highlighted {
-                    self.open_submenu(index, false);
+                    if pointer.pressed {
+                        self.hover_pending = None;
+                        self.open_submenu(index, false);
+                    } else {
+                        self.schedule_submenu(index);
+                    }
+                } else {
+                    self.hover_pending = None;
                 }
 
                 if pointer.released
                     && let Some(index) = hit_index
                     && let Some(item) = self.items.get(index)
-                    && item.enabled
+                    && item.is_actionable()
                     && item.children.is_empty()
                 {
                     event.selected = Some(item.id);
                 }
             } else {
+                self.cancel_pending();
                 if self.highlighted.is_some() {
                     self.highlighted = None;
                     self.dirty = true;
-                    self.layout_dirty = true;
                 }
                 if pointer.pressed {
                     event.dismissed = true;
@@ -453,17 +505,19 @@ impl ContextMenu {
             && !interaction.focus
             && interaction.text_edit.is_none()
         {
+            self.cancel_pending();
             self.highlighted = None;
             self.dirty = true;
-            self.layout_dirty = true;
         }
 
         if let Some(edit) = interaction.text_edit {
+            self.hover_pending = None;
+            self.grace_pending = None;
             let enabled: Vec<_> = self
                 .items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.enabled)
+                .filter(|(_, item)| item.is_actionable())
                 .map(|(index, _)| index)
                 .collect();
             if !enabled.is_empty() {
@@ -502,7 +556,7 @@ impl ContextMenu {
         }
 
         if let Some(index) = self.highlighted
-            && let Some(item) = self.items.get(index)
+            && let Some(item) = self.items.get(index).filter(|item| item.is_actionable())
         {
             event.highlighted = Some(item.id);
         }
@@ -510,11 +564,82 @@ impl ContextMenu {
         event
     }
 
+    /// 取消整条派生面板链的计时候选；不改变已经展开的拓扑。
+    fn cancel_pending(&mut self) {
+        self.hover_pending = None;
+        self.grace_pending = None;
+        self.last_pointer = None;
+        if let Some((_, child)) = &mut self.submenu {
+            child.cancel_pending();
+        }
+    }
+
+    fn schedule_submenu(&mut self, index: usize) {
+        if !self
+            .items
+            .get(index)
+            .is_some_and(|item| item.is_actionable() && !item.children.is_empty())
+        {
+            self.hover_pending = None;
+            return;
+        }
+        if self
+            .submenu
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == index)
+        {
+            self.hover_pending = None;
+            return;
+        }
+        if self.style.hover_delay == 0. {
+            self.hover_pending = None;
+            self.open_submenu(index, false);
+        } else if !self
+            .hover_pending
+            .is_some_and(|(target, _)| target == index)
+        {
+            self.hover_pending = Some((index, self.style.hover_delay));
+        }
+    }
+    fn toward_submenu(&self, point: Vec2) -> bool {
+        if self.style.submenu_grace == 0. {
+            return false;
+        }
+        let Some(previous) = self.last_pointer else {
+            return false;
+        };
+        let Some((_, child)) = &self.submenu else {
+            return false;
+        };
+        let right = child.bounds.min.x >= self.bounds.min.x;
+        let movement = (point.x - previous.x) * if right { 1. } else { -1. };
+        if movement < 0. {
+            return false;
+        }
+        if self.grace_pending.is_some() {
+            return true;
+        }
+        if movement == 0. {
+            return false;
+        }
+        let x = if right {
+            child.bounds.min.x
+        } else {
+            child.bounds.max.x
+        };
+        point_in_triangle(
+            point,
+            previous,
+            Vec2::new(x, child.bounds.min.y - 8.),
+            Vec2::new(x, child.bounds.max.y + 8.),
+        )
+    }
+
     fn open_submenu(&mut self, index: usize, focus_first: bool) {
         let Some(item) = self
             .items
             .get(index)
-            .filter(|item| item.enabled && !item.children.is_empty())
+            .filter(|item| item.is_actionable() && !item.children.is_empty())
         else {
             return;
         };
@@ -522,7 +647,7 @@ impl ContextMenu {
             && *open == index
         {
             if focus_first {
-                child.highlighted = child.items.iter().position(|item| item.enabled);
+                child.highlighted = child.items.iter().position(|item| item.is_actionable());
                 child.dirty = true;
                 self.dirty = true;
             }
@@ -537,7 +662,7 @@ impl ContextMenu {
         }
         child.set_visible(true);
         if focus_first {
-            child.highlighted = child.items.iter().position(|item| item.enabled);
+            child.highlighted = child.items.iter().position(|item| item.is_actionable());
         }
         self.submenu = Some((index, Box::new(child)));
         self.place_submenu();
@@ -624,10 +749,10 @@ impl ContextMenu {
         }
         let viewport = self.content_viewport();
         let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
-        for _item in &self.items {
+        for item in &self.items {
             let item_rect = Rect::from_min_max(
                 cursor,
-                Vec2::new(viewport.max.x, cursor.y + self.style.item_height),
+                Vec2::new(viewport.max.x, cursor.y + self.row_height(item)),
             );
             self.item_bounds.push(item_rect);
             cursor.y = item_rect.max.y + self.style.item_spacing;
@@ -636,28 +761,65 @@ impl ContextMenu {
         self.layout_dirty = true;
     }
 
-    fn preferred_width(&self) -> f32 {
-        let mut max_width = self.style.min_width;
-        for item in &self.items {
-            let text_size = estimate_text_size(&item.label, self.style.font_size);
-            let arrow = if item.children.is_empty() {
-                0.0
-            } else {
-                self.style.font_size + self.style.item_padding.x
-            };
-            let icon = if item.icon.is_some() { 22.0 } else { 0.0 };
-            max_width = max_width.max(text_size.x + self.style.item_padding.x * 2.0 + arrow + icon);
+    fn row_height(&self, item: &MenuItem) -> f32 {
+        match item.kind {
+            MenuItemKind::Separator => self.style.separator_height,
+            MenuItemKind::GroupHeading => self.style.group_height,
+            _ => self.style.item_height,
         }
-        max_width + self.style.outer_padding.x * 2.0
     }
-
-    fn preferred_height(&self) -> f32 {
-        if self.items.is_empty() {
-            return self.style.outer_padding.y * 2.0 + self.style.item_height;
+    fn columns(&self) -> (f32, f32, f32, f32) {
+        let check = if self.items.iter().any(|i| i.checked().is_some()) {
+            22.
+        } else {
+            0.
+        };
+        let icon = if self.items.iter().any(|i| i.icon.is_some()) {
+            22.
+        } else {
+            0.
+        };
+        let shortcut = self
+            .items
+            .iter()
+            .filter_map(|i| i.shortcut.as_ref())
+            .map(|s| {
+                estimate_text_size(s, self.style.font_size * 0.85)
+                    .x
+                    .min(112.)
+            })
+            .fold(0., f32::max);
+        let arrow = if self.items.iter().any(|i| !i.children.is_empty()) {
+            18.
+        } else {
+            0.
+        };
+        (
+            check,
+            icon,
+            if shortcut > 0. { shortcut + 16. } else { 0. },
+            arrow,
+        )
+    }
+    fn preferred_width(&self) -> f32 {
+        let (check, icon, shortcut, arrow) = self.columns();
+        let mut width = self.style.min_width;
+        for item in &self.items {
+            width = width.max(
+                estimate_text_size(&item.label, self.style.font_size).x
+                    + self.style.item_padding.x * 2.
+                    + check
+                    + icon
+                    + shortcut
+                    + arrow,
+            );
         }
-        let items_height = self.items.len() as f32 * self.style.item_height;
-        let spacing = (self.items.len().saturating_sub(1) as f32) * self.style.item_spacing;
-        items_height + spacing + self.style.outer_padding.y * 2.0
+        (width + self.style.outer_padding.x * 2.).min(self.style.max_width)
+    }
+    fn preferred_height(&self) -> f32 {
+        self.items.iter().map(|i| self.row_height(i)).sum::<f32>()
+            + self.items.len().saturating_sub(1) as f32 * self.style.item_spacing
+            + self.style.outer_padding.y * 2.
     }
 
     fn content_viewport(&self) -> Rect {
@@ -702,6 +864,7 @@ impl ContextMenu {
         }
     }
     fn scroll_at(&mut self, point: Vec2, delta: f32) {
+        self.cancel_pending();
         if let Some((_, child)) = &mut self.submenu
             && child.contains_visible_panel(point)
         {
@@ -754,9 +917,15 @@ impl Widget for ContextMenu {
         if !self.visible {
             return;
         }
+        let check_column = self.columns().0;
         for (index, item) in self.items.iter().enumerate() {
             if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
-                collector.request(icon, menu_icon_bounds(*rect, self.style.item_padding.x));
+                if intersect(*rect, self.content_viewport()).is_some() {
+                    collector.request(
+                        icon,
+                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
+                    );
+                }
             }
         }
         if let Some((_, child)) = &self.submenu {
@@ -801,18 +970,39 @@ impl Widget for ContextMenu {
                     owner: self.id,
                     bounds: intersect(self.item_bounds(index)?, self.content_viewport())?,
                     enabled: item.enabled,
-                    focused: self.highlighted == Some(index),
+                    focused: item.is_actionable() && self.highlighted == Some(index),
                     clips_children: false,
                     semantics: WidgetSemantics {
-                        role: SemanticsRole::MenuItem,
+                        role: match item.kind {
+                            MenuItemKind::Checkbox { .. } => SemanticsRole::CheckBox,
+                            MenuItemKind::Radio { .. } => SemanticsRole::RadioButton,
+                            MenuItemKind::Separator => SemanticsRole::Separator,
+                            MenuItemKind::GroupHeading => SemanticsRole::Text,
+                            _ => SemanticsRole::MenuItem,
+                        },
+                        checked: item.checked().map(|checked| {
+                            if checked {
+                                super::CheckedState::True
+                            } else {
+                                super::CheckedState::False
+                            }
+                        }),
+                        description: match &item.kind {
+                            MenuItemKind::Radio { group, .. } => {
+                                Some(format!("radio group: {group}"))
+                            }
+                            _ => item.shortcut.clone(),
+                        },
                         label: Some(item.label.clone()),
-                        selected: Some(self.highlighted == Some(index)),
+                        selected: item
+                            .is_actionable()
+                            .then_some(self.highlighted == Some(index)),
                         expanded: (!item.children.is_empty()).then_some(
                             self.submenu
                                 .as_ref()
                                 .is_some_and(|(open, _)| *open == index),
                         ),
-                        actions: if item.enabled {
+                        actions: if item.is_actionable() {
                             vec![
                                 crate::SemanticsActionKind::Focus,
                                 crate::SemanticsActionKind::Activate,
@@ -846,15 +1036,18 @@ impl Widget for ContextMenu {
         ) {
             return None;
         }
+        self.hover_pending = None;
+        self.grace_pending = None;
+        self.last_pointer = None;
         if let Some((_, child)) = &mut self.submenu
             && let Some(update) = child.perform_semantics_action(target, action)
         {
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
             return Some(update);
         }
         let index = self.items.iter().position(|item| {
-            item.enabled
+            item.is_actionable()
                 && crate::virtual_semantics_id(
                     self.id,
                     &format!("{}:{}", self.semantic_epoch, item.id),
@@ -922,6 +1115,7 @@ impl Widget for ContextMenu {
                         }
                     }
                     PointerEventKind::Cancel | PointerEventKind::Leave => {
+                        self.cancel_pending();
                         self.pointer_armed = false;
                         ctx.release_pointer();
                     }
@@ -1026,67 +1220,191 @@ impl Widget for ContextMenu {
         if !self.visible {
             return;
         }
-
         let stroke = self
             .style
             .border_color
             .map(|color| StrokeStyle::new(color, self.style.border_width));
-        renderer.draw_rect(self.bounds, Some(self.style.background), stroke);
-
+        renderer.draw_rounded_rect_with_shadow(
+            self.bounds,
+            self.style.corner_radius,
+            Some(self.style.background),
+            stroke,
+            self.style.shadow,
+        );
+        let (check, icon, shortcut, arrow) = self.columns();
         renderer.push_clip(self.content_viewport());
         for (index, item) in self.items.iter().enumerate() {
-            let rect = match self.item_bounds.get(index) {
-                Some(rect) => *rect,
-                None => continue,
+            let Some(rect) = self.item_bounds.get(index).copied() else {
+                continue;
             };
-
-            if Some(index) == self.highlighted && item.enabled {
-                renderer.draw_rect(rect, Some(self.style.highlight_color), None);
+            if intersect(rect, self.content_viewport()).is_none() {
+                continue;
             }
-
-            let text_color = if item.enabled {
-                self.style.text_color
-            } else {
-                self.style.disabled_text_color
-            };
-            let text_size = estimate_text_size(&item.label, self.style.font_size);
-            let text_origin = Vec2::new(
-                rect.min.x
-                    + self.style.item_padding.x
-                    + if item.icon.is_some() { 22.0 } else { 0.0 },
-                rect.min.y + (self.style.item_height - text_size.y).max(0.0) * 0.5,
-            );
-            if let Some(icon) = &item.icon {
-                renderer.draw_icon(
-                    icon,
-                    menu_icon_bounds(rect, self.style.item_padding.x),
-                    text_color,
+            renderer.push_clip(rect);
+            if matches!(item.kind, MenuItemKind::Separator) {
+                let y = (rect.min.y + rect.max.y) * 0.5;
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                        Vec2::new(
+                            (rect.max.x - self.style.item_padding.x)
+                                .max(rect.min.x + self.style.item_padding.x),
+                            y + 1.,
+                        ),
+                    ),
+                    Some(
+                        self.style
+                            .border_color
+                            .unwrap_or(self.style.disabled_text_color),
+                    ),
+                    None,
+                );
+                renderer.pop_clip();
+                continue;
+            }
+            if Some(index) == self.highlighted && item.is_actionable() {
+                renderer.draw_rounded_rect(
+                    rect,
+                    self.style.corner_radius.min(4.),
+                    Some(self.style.highlight_color),
+                    None,
                 );
             }
+            let color = if !item.enabled || matches!(item.kind, MenuItemKind::GroupHeading) {
+                self.style.disabled_text_color
+            } else if item.danger {
+                Color32::from_rgb(235, 92, 96)
+            } else {
+                self.style.text_color
+            };
+            let left = rect.min.x + self.style.item_padding.x;
+            let center = Vec2::new(left + 7., (rect.min.y + rect.max.y) * 0.5);
+            if let Some(checked) = item.checked() {
+                if matches!(item.kind, MenuItemKind::Radio { .. }) {
+                    renderer.draw_circle(center, 5., None, Some(StrokeStyle::new(color, 1.)));
+                    if checked {
+                        renderer.draw_circle(center, 2.5, Some(color), None);
+                    }
+                } else if checked {
+                    renderer.draw_polyline(
+                        &[
+                            center + Vec2::new(-5., 0.),
+                            center + Vec2::new(-1., 4.),
+                            center + Vec2::new(6., -5.),
+                        ],
+                        StrokeStyle::new(color, 1.5),
+                        false,
+                    );
+                }
+            }
+            if let Some(reference) = &item.icon {
+                renderer.draw_icon(
+                    reference,
+                    menu_icon_bounds(rect, self.style.item_padding.x + check),
+                    color,
+                );
+            }
+            let text_left = left + check + icon;
+            let text_right =
+                (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
+            let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
+            renderer.push_clip(Rect::from_min_max(
+                Vec2::new(text_left, rect.min.y),
+                Vec2::new(text_right, rect.max.y),
+            ));
             renderer.draw_text(
-                text_origin,
+                Vec2::new(text_left, y),
                 &item.label,
-                text_color,
+                color,
                 self.style.font_size,
                 None,
             );
+            renderer.pop_clip();
+            if let Some(text) = &item.shortcut {
+                let x =
+                    (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.).max(text_left);
+                renderer.push_clip(Rect::from_min_max(
+                    Vec2::new(x, rect.min.y),
+                    Vec2::new(
+                        (rect.max.x - self.style.item_padding.x - arrow).max(x),
+                        rect.max.y,
+                    ),
+                ));
+                renderer.draw_text(
+                    Vec2::new(x, y + 1.),
+                    text,
+                    self.style.disabled_text_color,
+                    self.style.font_size * 0.85,
+                    None,
+                );
+                renderer.pop_clip();
+            }
             if !item.children.is_empty() {
                 renderer.draw_text(
-                    Vec2::new(
-                        rect.max.x - self.style.item_padding.x - self.style.font_size,
-                        text_origin.y,
-                    ),
+                    Vec2::new(rect.max.x - self.style.item_padding.x - 10., y),
                     "›",
-                    text_color,
+                    color,
                     self.style.font_size,
                     None,
                 );
             }
+            renderer.pop_clip();
         }
         renderer.pop_clip();
         if let Some((_, child)) = &self.submenu {
             child.render(renderer);
         }
+    }
+
+    fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
+        let mut update = WidgetUpdate::default();
+        if !self.visible {
+            return update;
+        }
+        let dt = if dt.is_finite() { dt.max(0.) } else { 0. };
+        if let Some((target, left)) = self.grace_pending {
+            let left = (left - dt).max(0.);
+            if left == 0. {
+                self.grace_pending = None;
+                self.submenu = None;
+                self.highlighted = target;
+                self.dirty = true;
+                self.layout_dirty = true;
+                update.layout_requested = true;
+                if let Some(index) = target {
+                    self.schedule_submenu(index);
+                }
+            } else {
+                self.grace_pending = Some((target, left));
+            }
+        }
+        if let Some((index, left)) = self.hover_pending {
+            let left = (left - dt).max(0.);
+            if left == 0. {
+                self.hover_pending = None;
+                self.open_submenu(index, false);
+                update.layout_requested = true;
+            } else {
+                self.hover_pending = Some((index, left));
+            }
+        }
+        if let Some((_, child)) = &mut self.submenu {
+            let result = child.update_frame(dt, theme);
+            update.layout_requested |= result.layout_requested;
+            update.actions.extend(result.actions);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+        }
+        update
+    }
+    fn needs_frame(&self) -> bool {
+        self.visible
+            && (self.hover_pending.is_some()
+                || self.grace_pending.is_some()
+                || self
+                    .submenu
+                    .as_ref()
+                    .is_some_and(|(_, child)| child.needs_frame()))
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {
@@ -1186,6 +1504,13 @@ pub struct ContextMenuStyle {
     pub outer_padding: Vec2,
     pub item_padding: Vec2,
     pub min_width: f32,
+    pub max_width: f32,
+    pub corner_radius: f32,
+    pub shadow: Option<Shadow>,
+    pub hover_delay: f32,
+    pub submenu_grace: f32,
+    pub separator_height: f32,
+    pub group_height: f32,
 }
 
 impl ContextMenuStyle {
@@ -1205,6 +1530,18 @@ impl ContextMenuStyle {
             outer_padding: Vec2::new(6.0, 6.0),
             item_padding: Vec2::new(10.0, 4.0),
             min_width: 160.0,
+            max_width: 420.,
+            corner_radius: 6.,
+            shadow: Some(Shadow {
+                offset: Vec2::new(0., 4.),
+                spread: 0.,
+                blur: 12.,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+            }),
+            hover_delay: 0.15,
+            submenu_grace: 0.3,
+            separator_height: 9.,
+            group_height: 26.,
         }
     }
 }
@@ -1261,6 +1598,9 @@ impl ContextMenuStyle {
             && self.outer_padding == other.outer_padding
             && self.item_padding == other.item_padding
             && self.min_width == other.min_width
+            && self.max_width == other.max_width
+            && self.separator_height == other.separator_height
+            && self.group_height == other.group_height
     }
 }
 
@@ -1414,4 +1754,28 @@ fn valid_viewport(viewport: Rect) -> bool {
         && viewport.max.y.is_finite()
         && viewport.width() > 0.
         && viewport.height() > 0.
+}
+
+fn same_item_metrics(a: &[MenuItem], b: &[MenuItem]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.id == b.id
+                && a.label == b.label
+                && a.icon == b.icon
+                && a.shortcut == b.shortcut
+                && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+                && same_item_metrics(&a.children, &b.children)
+        })
+}
+
+fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+    fn cross(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+        (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+    }
+    let d1 = cross(p, a, b);
+    let d2 = cross(p, b, c);
+    let d3 = cross(p, c, a);
+    let has_negative = d1 < 0. || d2 < 0. || d3 < 0.;
+    let has_positive = d1 > 0. || d2 > 0. || d3 > 0.;
+    !(has_negative && has_positive)
 }

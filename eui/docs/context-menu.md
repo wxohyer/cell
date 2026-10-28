@@ -43,8 +43,32 @@ ProjectBrowser/Explorer、Hierarchy、Scene创建和蓝图菜单入口迁移到�
 
 ## 版本三：视觉与菜单能力
 
-实现目标：分隔线、分组标题、危险项、快捷键、勾选／单选状态，统一列布局、文本裁剪、
-圆角阴影，以及延时展开和跨面板指针移动容错。
+新增 MenuItemKind：普通命令、分隔线、分组标题、Checkbox 和带group的Radio。分隔线
+与标题不参与键盘导航或激活；checked由Host投影，选择仍是StableId回执，不自动宣称
+业务设置写入成功。danger与shortcut分别表示危险操作和快捷键说明。
+
+行内按状态/图标、名称、快捷键、级联箭头分列，长文单行裁剪。面板提供最大宽度、圆角
+和轻阴影；各面板仍独立裁剪和滚动，不把联合矩形空白变成命中区域。
+
+悬停展开默认延迟0.15秒，跨向子菜单的移动保留0.3秒容错；键盘右键立即进入。
+计时通过既有帧调度推进，拓扑变化时重收集浮层，无等待任务时停止请求持续帧。
+
+XML MenuItem 的kind使用 command/separator/group/checkbox/radio，附加checked、group、
+danger、shortcut；非法组合和未知字段拒绝。原Rust/XML key、icon-ref、disabled继续有效。
+Navigation Rust示例演示新种类，Host确认网格/排序选项后回投并关闭。既有fixture只做
+行索引与悬停时间推进适配，未执行测试。
+
+```xml
+<ContextMenu>
+  <MenuItem kind="group" label="视图"/>
+  <MenuItem key="grid" kind="checkbox" checked="true" label="显示网格"/>
+  <MenuItem kind="separator"/>
+  <MenuItem key="sort-name" kind="radio" group="sort" checked="true" label="按名称"/>
+  <MenuItem key="sort-time" kind="radio" group="sort" label="按时间"/>
+  <MenuItem key="copy" label="复制" shortcut="⌘C"/>
+  <MenuItem key="delete" label="删除" danger="true"/>
+</ContextMenu>
+```
 
 ## 后续验收
 

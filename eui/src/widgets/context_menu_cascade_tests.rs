@@ -102,7 +102,12 @@ impl Fixture {
     }
     fn move_to(&mut self, point: Vec2) -> UiFrame {
         self.collector.pointer_moved(point);
-        self.frame()
+        let mut frame = self.frame();
+        // 级联意图保持不变；真实运行时由帧调度推进默认悬停延迟和斜向容错窗口。
+        for _ in 0..30 {
+            frame.actions.extend(self.frame().actions);
+        }
+        frame
     }
     fn click(&mut self, point: Vec2) -> UiFrame {
         self.collector.pointer_moved(point);

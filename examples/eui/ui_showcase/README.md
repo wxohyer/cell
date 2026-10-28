@@ -437,3 +437,11 @@ Data Display 页尾提供可选 Descriptions：边框、横纵、冒号和三尺
 Extra 真实按钮、span/filled、空列表、窄宽容器响应式。搜索 `descriptions` 或“描述列表”，
 Native 也可设置 `UI_SHOWCASE_PAGE=descriptions`。按钮只更新演示状态，不执行作品编辑。
 合同与 feature 边界见 [Descriptions](../../../eui/docs/descriptions.md)。
+
+## ContextMenu 三版源码改造
+
+Navigation 的 Rust 示例增加分组/分隔、shortcut、danger、checkbox/radio和级联。
+网格/排序由示例Host接收StableId后回投，菜单不会伪造业务设置成功；主题继承由稀疏
+StylePatch保留。菜单显式打开和周期重排使用不同API。
+本次仅编码与静态检查，未构建或实际运行；完整合同与后续验收见
+[ContextMenu](../../../eui/docs/context-menu.md)。

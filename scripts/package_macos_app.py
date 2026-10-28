@@ -78,7 +78,7 @@ MAX_CELLAPP_BYTES = 2 * 1024 * 1024 * 1024
 # 不接收任意 Cargo 特性串，避免绕过本脚本的目标范围或误将拼写错误打进包。
 WIDGET_FEATURES = frozenset({
     'border-beam', 'color-picker', 'date-picker', 'time-picker',
-    'math-formula', 'inspector', 'floating-window', 'retainer', 'all-widgets',
+    'math-formula', 'inspector', 'floating-window', 'retainer', 'descriptions', 'all-widgets',
 })
 # 仅用于 Native App 打包:不改变 workspace 的 Debug/perf 与 Web 构建。
 # release 打包时通过环境变量临时覆盖 Cargo profile(缩减体积、提升性能)，

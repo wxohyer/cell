@@ -350,3 +350,14 @@ Radio、outline/solid、disabled/block、Tooltip 及 Dark/Light 切换。用于�
 窄验收示例可通过 `CELL_COMPONENT_QA_LOG` 显式启用归一输入／Action 追加日志；
 默认不写日志。本机验收路径使用 `/Volumes/App/codex`，日志用于区分窗口焦点、真实
 指针和辅助技术路径，不把工具元素点击直接等同于库的语义 Activate。
+
+## Descriptions 窄界面验收
+
+```bash
+cargo run --locked -p widgets --example descriptions
+```
+
+[Descriptions 示例](examples/descriptions.rs) 使用同一正式工厂、Input、Theme 和 Host，
+验证三尺寸、横纵、边框、容器响应式以及 Extra/content 真实按钮。
+本示例包显式启用 EUI all-widgets；库消费者只需开启 `eui/descriptions`，
+不能用示例构建证明默认包已经包含可选控件。

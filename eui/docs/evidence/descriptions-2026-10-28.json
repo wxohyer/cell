@@ -1,0 +1,118 @@
+{
+  "evidence_kind": "descriptions-component-delivery",
+  "date": "2026-10-28",
+  "baseline": "02c6d58376adcbda74d52c2ae9cb383093a57fcf",
+  "artifact_root": "/Volumes/App/codex/descriptions-2026-10-28",
+  "reference": "https://ant.design/components/descriptions-cn/",
+  "models": {
+    "automated": "gpt-6.1-sol low",
+    "computer_use": "gpt-6.1-terra high"
+  },
+  "feature": {
+    "name": "descriptions",
+    "default_enabled": false,
+    "all_widgets_enabled": true,
+    "registry_counts": {
+      "default": 51,
+      "descriptions_only": 52,
+      "all_widgets": 62
+    },
+    "forwarding": [
+      "cell_ui_eui",
+      "ui_editor",
+      "cell_publish",
+      "cell_player",
+      "cell"
+    ],
+    "packager_option": "--widget-features descriptions"
+  },
+  "automated": {
+    "final_descriptions_only": 15,
+    "final_all_widgets": 15,
+    "final_default_off": 1,
+    "initial_libs": {
+      "default": {
+        "passed": 889,
+        "ignored": 7
+      },
+      "descriptions_only": {
+        "passed": 889,
+        "ignored": 7
+      },
+      "all_widgets": {
+        "passed": 1018,
+        "ignored": 7
+      }
+    },
+    "registry_followup": 5,
+    "author_followup": 1,
+    "python_packager_tests": 45,
+    "initial_wasm": [
+      "default",
+      "descriptions",
+      "all-widgets"
+    ],
+    "consumer_native_checks": [
+      "cell_ui_eui/descriptions",
+      "ui_editor/descriptions",
+      "cell_player/descriptions",
+      "cell/descriptions"
+    ],
+    "showcase_targeted": [
+      "pages and factories",
+      "sidebar route",
+      "search route"
+    ],
+    "final_builds": [
+      "Native focused example",
+      "Native Showcase",
+      "Trunk release wasm"
+    ],
+    "notes": "Initial full-library and consumer gates retained; internal visual fixes reverified with focused tests and incremental builds."
+  },
+  "runtime": {
+    "official": "size, bordered, vertical, responsive 520px and filled observed",
+    "native_focused_r2": "stable Dark/Light, bordered horizontal/vertical, responsive 360/780, three sizes, Extra/content mouse and Tab/Space passed",
+    "native_focused_r3": "Plain span/filled value alignment and Light bordered reverified",
+    "web_showcase": "real Data Display rich-child activation, responsive, theme, horizontal/vertical bordered passed; final Plain alignment reverified Dark/Light",
+    "full_native_showcase": {
+      "status": "passed within listed scope",
+      "report": "/Volumes/App/codex/descriptions-2026-10-28/computer-qa/full-native/report.md",
+      "target": "formal Desktop Data Display page, not focused example",
+      "checks": [
+        "Dark/Light",
+        "Large/Medium/Small",
+        "horizontal bordered/plain",
+        "vertical bordered",
+        "colon toggle",
+        "360 one-column / 780 three-column",
+        "span2/filled multiline alignment",
+        "vertical plain and empty list visible",
+        "Extra/content pointer Activated",
+        "Extra/content Shift+Tab,Tab,Space with focus and feedback"
+      ],
+      "followup": "Rebound the existing idle instance successfully; no persistent read limitation observed in this run."
+    },
+    "transient_observation": "one immediate layout-switch screenshot omitted text; following stable frame normal; not a stable reproduced defect",
+    "initial_full_native_attempt": "one getApp timeout; retained as historical evidence"
+  },
+  "corrected_defects": [
+    "bordered label surface overlapped actual horizontal/vertical child content",
+    "declarative no-CSS instance did not update owned surface/title on Light theme",
+    "bordered spans enlarged label instead of value area",
+    "plain spans shifted value start with span width"
+  ],
+  "production_sha256": "0a650824f6e92efcc46fa19c71d97c2cd6bde4b83ff836e768b6697f11d44c6b",
+  "native_focused": {
+    "path": "/Volumes/App/codex/descriptions-2026-10-28/native-focused-r3/Cell Descriptions Acceptance.app/Contents/MacOS/descriptions",
+    "sha256": "f78070d034f74a65a6b35b1065c0534e84f997caeeb98887f587f2c1cd7bf9ae"
+  },
+  "native_showcase": {
+    "path": "/Volumes/App/codex/descriptions-2026-10-28/native-showcase-final/Cell Descriptions Showcase.app/Contents/MacOS/ui_showcase",
+    "sha256": "5af622b211e89d600c5994797c47df78d814a41eb4701a6206bfdb64a61f7c3d"
+  },
+  "web_wasm": {
+    "path": "/Volumes/App/codex/descriptions-2026-10-28/web/ui_showcase-5d98fc8086c5a5d_bg.wasm",
+    "sha256": "d6e1131f59be881a8bcefe632e9337640164ed575be93b4ae0a8aed523dda899"
+  }
+}

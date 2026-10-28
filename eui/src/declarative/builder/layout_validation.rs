@@ -234,6 +234,32 @@ impl Validator<'_> {
                     }
                 }
             }
+            #[cfg(feature = "descriptions")]
+            LayoutChildTopology::DescriptionRegions => {
+                for (index, child) in element.children.iter().enumerate() {
+                    let child_path = element_path(&path, child, index);
+                    if !matches!(child.tag.as_str(), "DescriptionItem" | "Extra") {
+                        self.error(
+                            &child_path,
+                            "tag",
+                            "Descriptions expects DescriptionItem or Extra",
+                        );
+                        continue;
+                    }
+                    self.region(
+                        child,
+                        child_path,
+                        depth + 1,
+                        if child.tag == "DescriptionItem" && child.attribute("text").is_some() {
+                            WidgetChildPolicy::None
+                        } else {
+                            WidgetChildPolicy::Single
+                        },
+                        false,
+                        layout.child_slot,
+                    );
+                }
+            }
             LayoutChildTopology::Data => {
                 for (index, child) in element.children.iter().enumerate() {
                     self.data(child, element_path(&path, child, index), depth + 1);

@@ -8,6 +8,7 @@ edition = "2024"
 default = []
 all-widgets = [
     "border-beam",
+    "descriptions",
     "color-picker",
     "date-picker",
     "time-picker",
@@ -17,6 +18,7 @@ all-widgets = [
     "retainer",
 ]
 border-beam = []
+descriptions = []
 color-picker = []
 date-picker = ["dep:chrono"]
 time-picker = ["dep:chrono"]

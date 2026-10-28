@@ -804,8 +804,71 @@ impl UiShowcase {
         true
     }
 
+    fn update_descriptions_demo(&mut self, command: &str) -> bool {
+        if command == "descriptions-narrow" || command == "descriptions-wide" {
+            let id = self
+                .declarative
+                .output()
+                .id("descriptions-demo-width")
+                .expect("Descriptions SizeBox");
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::SizeBox>()
+                        .expect("SizeBox")
+                        .set_width(Some(if command == "descriptions-narrow" {
+                            360.0
+                        } else {
+                            780.0
+                        }));
+                });
+        } else if command == "descriptions-extra" || command == "descriptions-content" {
+            self.set_model_text(
+                "descriptions.events",
+                format!("{} · 真实子控件 Activated；未执行作品编辑", command),
+            );
+        } else {
+            let id = self
+                .declarative
+                .output()
+                .id("descriptions-demo-main")
+                .expect("Descriptions demo");
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |widget| {
+                    let details = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Descriptions>()
+                        .expect("Descriptions");
+                    match command {
+                        "descriptions-large" => details.set_size(eui::DescriptionSize::Large),
+                        "descriptions-medium" => details.set_size(eui::DescriptionSize::Medium),
+                        "descriptions-small" => details.set_size(eui::DescriptionSize::Small),
+                        "descriptions-border" => details.set_bordered(!details.is_bordered()),
+                        "descriptions-colon" => details.set_colon(!details.colon()),
+                        "descriptions-layout" => details.set_layout(
+                            if details.layout_kind() == eui::DescriptionLayout::Horizontal {
+                                eui::DescriptionLayout::Vertical
+                            } else {
+                                eui::DescriptionLayout::Horizontal
+                            },
+                        ),
+                        _ => {}
+                    }
+                });
+        }
+        true
+    }
+
     fn execute(&mut self, command: &str) -> bool {
         match command {
+            command if command.starts_with("descriptions-") => {
+                self.update_descriptions_demo(command)
+            }
             "tooltip-toggle-open" => self.update_tooltip_demo(false),
             "tooltip-toggle-title" => self.update_tooltip_demo(true),
             "toggle-console" => self.toggle_console(),
@@ -1072,7 +1135,7 @@ impl EuiApplication for UiShowcase {
                 "general" => Some((2, "General")),
                 "navigation" => Some((3, "Navigation")),
                 "data-entry" => Some((4, "Data Entry")),
-                "data-display" => Some((5, "Data Display")),
+                "data-display" | "descriptions" => Some((5, "Data Display")),
                 "feedback" | "progress" | "tooltip" => Some((6, "Feedback & Overlay")),
                 "layout" => Some((7, "Layout & Container")),
                 "composites" => Some((8, "eui_components")),
@@ -1553,6 +1616,8 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
             "Data Display",
             &[
                 "data display",
+                "descriptions",
+                "描述列表",
                 "badge",
                 "list",
                 "tree",
@@ -1638,6 +1703,10 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
 fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("filters.query".into(), UiValue::Text(String::new())),
+        (
+            "descriptions.events".into(),
+            UiValue::Text("只读展示 · 等待真实子控件操作".into()),
+        ),
         ("radio.value".into(), UiValue::Text("apple".into())),
         (
             "formula.source".into(),

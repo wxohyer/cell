@@ -38,6 +38,12 @@ use crate::{
     },
 };
 
+#[cfg(feature = "descriptions")]
+use crate::widgets::{
+    DescriptionItem, DescriptionLayout, DescriptionSize, DescriptionSpan, Descriptions,
+    DescriptionsStyle,
+};
+
 #[cfg(feature = "retainer")]
 use crate::widgets::RetainerPanel;
 #[cfg(feature = "floating-window")]

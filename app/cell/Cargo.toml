@@ -7,7 +7,7 @@ description = "Cell 已发布项目的独立光栅运行器"
 
 [features]
 default = []
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 border-beam = ["eui/border-beam", "cell_ui_eui/border-beam", "cell_player/border-beam"]
 color-picker = ["eui/color-picker", "cell_ui_eui/color-picker", "cell_player/color-picker"]
 date-picker = ["eui/date-picker", "cell_ui_eui/date-picker", "cell_player/date-picker"]
@@ -16,6 +16,7 @@ math-formula = ["eui/math-formula", "cell_ui_eui/math-formula", "cell_player/mat
 inspector = ["eui/inspector", "cell_ui_eui/inspector", "cell_player/inspector"]
 floating-window = ["eui/floating-window", "cell_ui_eui/floating-window", "cell_player/floating-window"]
 retainer = ["eui/retainer", "cell_ui_eui/retainer", "cell_player/retainer"]
+descriptions = ["eui/descriptions", "cell_ui_eui/descriptions", "cell_player/descriptions"]
 
 [dependencies]
 blueprint = { workspace = true }

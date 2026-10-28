@@ -193,6 +193,11 @@ fn optional_feature_mapping_remains_available_when_widgets_are_enabled_or_disabl
             "retainer",
             cfg!(feature = "retainer"),
         ),
+        (
+            &["Descriptions"][..],
+            "descriptions",
+            cfg!(feature = "descriptions"),
+        ),
     ] {
         for tag in tags {
             assert_eq!(WidgetFactoryRegistry::optional_feature(tag), Some(feature));
@@ -281,6 +286,7 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
         (cfg!(feature = "inspector"), 2),
         (cfg!(feature = "floating-window"), 1),
         (cfg!(feature = "retainer"), 2),
+        (cfg!(feature = "descriptions"), 1),
     ];
     let enabled_optional: usize = optional_counts
         .into_iter()

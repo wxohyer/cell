@@ -47,6 +47,7 @@ fn compiled_widget_feature(feature: &str) -> bool {
         "inspector" => cfg!(feature = "inspector"),
         "floating-window" => cfg!(feature = "floating-window"),
         "retainer" => cfg!(feature = "retainer"),
+        "descriptions" => cfg!(feature = "descriptions"),
         _ => false,
     }
 }

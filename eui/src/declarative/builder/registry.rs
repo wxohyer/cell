@@ -71,6 +71,9 @@ pub enum LayoutChildTopology {
     #[default]
     Widgets,
     Data,
+    /// Descriptions 的文本或真实内容条目，以及可选 Extra 区域。
+    #[cfg(feature = "descriptions")]
+    DescriptionRegions,
     /// 每个命名区域仅包含一个控件，例如 TabView/Tab。
     SingleContentRegions(&'static [&'static str]),
     /// ApplicationLayerHost 的 Content 与可选 GlobalOverlays 区域。
@@ -460,6 +463,7 @@ impl WidgetFactoryRegistry {
     fn optional_feature_state(tag: &str) -> Option<(&'static str, bool)> {
         match tag {
             "BorderBeam" => Some(("border-beam", cfg!(feature = "border-beam"))),
+            "Descriptions" => Some(("descriptions", cfg!(feature = "descriptions"))),
             "ColorPicker" => Some(("color-picker", cfg!(feature = "color-picker"))),
             "DatePicker" => Some(("date-picker", cfg!(feature = "date-picker"))),
             "TimePicker" => Some(("time-picker", cfg!(feature = "time-picker"))),
@@ -520,6 +524,10 @@ impl WidgetFactoryRegistry {
             return validate(element);
         }
         if entry.descriptor.builtin {
+            #[cfg(feature = "descriptions")]
+            if element.tag == "Descriptions" {
+                builtins::descriptions_parameters(element, &ResolvedStyle::default())?;
+            }
             if element.tag == "TextInput" {
                 builtins::validate_text_input_properties(element)?;
                 styles::text_input_size(element, &ResolvedStyle::default())?;
@@ -561,6 +569,12 @@ impl WidgetFactoryRegistry {
         if !self.contains(&element.tag) && Self::unavailable_feature(&element.tag).is_some() {
             return Err(Self::unavailable_widget_error(&element.tag));
         }
+        #[cfg(feature = "descriptions")]
+        if element.tag == "Descriptions" {
+            builtins::descriptions_parameters(element, style)?;
+            let mut target = DescriptionsStyle::from_theme(&Theme::default());
+            return styles::apply_descriptions_style(element, style, &mut target);
+        }
         if matches!(
             element.tag.as_str(),
             "TextInput"
@@ -570,6 +584,7 @@ impl WidgetFactoryRegistry {
                 | "Splitter"
                 | "ProgressBar"
                 | "BorderBeam"
+                | "Descriptions"
         ) {
             // 与构建器保持相同的 XML 覆盖 CSS 优先级和令牌解析规则。
             let theme = Theme::default();
@@ -1046,6 +1061,25 @@ impl WidgetFactoryRegistry {
                 "semantics-label"
             ],
             &[SelectionChanged],
+            KeyedMultiple
+        );
+        #[cfg(feature = "descriptions")]
+        builtin!(
+            "Descriptions",
+            None,
+            None,
+            build_descriptions,
+            &[
+                "title",
+                "column",
+                "responsive-columns",
+                "layout",
+                "bordered",
+                "colon",
+                "size",
+                "disabled"
+            ],
+            &[],
             KeyedMultiple
         );
         builtin!(
@@ -1739,6 +1773,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "Checkbox"
         | "SegmentedControl"
         | "RadioGroup"
+        | "Descriptions"
         | "ProgressBar"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
@@ -1754,6 +1789,8 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         _ => SlotParentKind::None,
     };
     let child_topology = match tag {
+        #[cfg(feature = "descriptions")]
+        "Descriptions" => LayoutChildTopology::DescriptionRegions,
         "ApplicationLayerHost" => LayoutChildTopology::ApplicationRegions,
         "DockPanel" => {
             LayoutChildTopology::SingleContentRegions(&["Top", "Bottom", "Left", "Right", "Center"])
@@ -1942,6 +1979,7 @@ fn builtin_descriptor(
                 | "Splitter"
                 | "ProgressBar"
                 | "BorderBeam"
+                | "Descriptions"
         ) {
             styles::supported_fields(tag)
         } else {

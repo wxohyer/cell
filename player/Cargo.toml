@@ -5,7 +5,7 @@ edition = "2024"
 description = "Shared application lifecycle and immutable runtime descriptors"
 
 [features]
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 border-beam = ["ui", "eui/border-beam", "cell_ui_eui/border-beam"]
 color-picker = ["ui", "eui/color-picker", "cell_ui_eui/color-picker"]
 date-picker = ["ui", "eui/date-picker", "cell_ui_eui/date-picker"]
@@ -14,6 +14,7 @@ math-formula = ["ui", "eui/math-formula", "cell_ui_eui/math-formula"]
 inspector = ["ui", "eui/inspector", "cell_ui_eui/inspector"]
 floating-window = ["ui", "eui/floating-window", "cell_ui_eui/floating-window"]
 retainer = ["ui", "eui/retainer", "cell_ui_eui/retainer"]
+descriptions = ["ui", "eui/descriptions", "cell_ui_eui/descriptions"]
 default = []
 test-support = ["dep:serde_json"]
 functions = ["dep:math", "dep:cell_blueprint_function", "dep:cell_blueprint_function_wasm", "dep:sha2", "dep:web-time"]

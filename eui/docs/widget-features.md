@@ -16,10 +16,11 @@ EUI 的基础输入、布局、主题、事件和 Scene 默认可用；低频复
 | `inspector` | Inspector 及内部组合行 | 作者属性面板，职责区别于作品自身的基本 UI | `Inspector`、`DetailsPanel` |
 | `floating-window` | EUI 内部浮动 Window | 复杂工作区才需要；不是 Native OS 窗口开关 | `Window` |
 | `retainer` | RetainerPanel 和专用缓存容器 | 显式缓存包装，使用范围较窄 | `Retainer`、`RetainerPanel` |
+| `descriptions` | Descriptions 字段排布、测量与富内容 | 低频详情展示容器，普通界面无需携带 | `Descriptions` |
 
 每项可独立开启，也可组合开启；不设置互斥 feature。模块、公开导出、声明式工厂、
 样式、绑定及专属解析路径一起裁剪。未启用的类型不能被 Rust 调用方导入。
-默认内置注册表有 **49 个标签**，全部开启时 **59 个**，包含 Inspector 和 Retainer 的别名。
+默认内置注册表有 **51 个标签**，全部开启时 **62 个**，包含 Inspector 和 Retainer 的别名。
 控件全集与源码位置见[控件总表](component-catalog.md)。
 
 TreeView、Drawer、AutoComplete 本轮仍为默认能力：共享 ProjectExplorer、ConsoleDrawer
@@ -50,7 +51,7 @@ OverlayKind 及共享渐变绘制协议保持可复用，不能连同某个控�
 
 | 层次 | 默认策略 | 如何开启 |
 | --- | --- | --- |
-| `eui` | 基础控件 | 八个独立 feature 或 `all-widgets` |
+| `eui` | 基础控件 | 九个独立 feature 或 `all-widgets` |
 | `cell_ui_eui` | 共享最小注册表 | 同名 feature 转发 EUI；作者、发布与运行使用同一工厂 |
 | `ui_editor` | 领域库不强开完整控件 | 同名 feature；不新增作品格式、历史或 writer |
 | `cell_publish` | 发布库不强开完整控件 | 同名转发作者校验所需能力；Editor 组合根显式全开 |
@@ -104,7 +105,7 @@ python3 scripts/package_macos_app.py cell --release \
   --output /Volumes/App/codex/cell-feature-bundles
 ```
 
-省略 `--widget-features` 保持默认精简；参数支持八个名称与 `all-widgets`，规范化去重后传给
+省略 `--widget-features` 保持默认精简；参数支持九个名称与 `all-widgets`，规范化去重后传给
 主程序 Cargo 构建，包元数据记录请求的功能集合。该选项不改变函数 helper 的构建，
 也不跳过原有的作品核验、内嵌身份检查、签名和原子更新。Editor 已由依赖显式启用完整控件，
 不接受这个 Cell 专属参数。Web 可在原 Trunk 构建命令中用 `--features` 选择相同集合。

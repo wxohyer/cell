@@ -6,7 +6,7 @@ description = "Shared EUI adapter for neutral Cell UI values"
 
 [features]
 default = []
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 border-beam = ["eui/border-beam"]
 color-picker = ["eui/color-picker"]
 date-picker = ["eui/date-picker"]
@@ -15,6 +15,7 @@ math-formula = ["eui/math-formula"]
 inspector = ["eui/inspector"]
 floating-window = ["eui/floating-window"]
 retainer = ["eui/retainer"]
+descriptions = ["eui/descriptions"]
 
 [dependencies]
 cell_ui = { workspace = true }

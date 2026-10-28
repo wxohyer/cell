@@ -30,6 +30,7 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 | 领域 | 专题 |
 | --- | --- |
 | 操作与选择 | [Button](button.md)、[Checkbox](checkbox.md)、[Radio](radio.md)、[Switch](switch.md)、[SegmentedControl](segmented-control.md) |
+| 详情字段 | [Descriptions](descriptions.md) |
 | 展示与图像 | [Image 图集与平铺预算](image.md) |
 | 文本与数值 | [TextInput](text-input.md)、[密码与作者外观参数](password-and-author-fields.md)、[InputNumber](input-number.md)、[Slider](slider.md) |
 | 日期、时间、颜色 | [DatePicker](date-picker.md)、[TimePicker](time-picker.md)、[ColorPicker](color-picker.md) |

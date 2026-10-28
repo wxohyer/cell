@@ -6,7 +6,7 @@ description = "UI-neutral Cell UI document model and project adapter"
 
 [features]
 default = []
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer"]
+all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 border-beam = ["eui/border-beam", "cell_ui_eui/border-beam"]
 color-picker = ["eui/color-picker", "cell_ui_eui/color-picker"]
 date-picker = ["eui/date-picker", "cell_ui_eui/date-picker"]
@@ -15,6 +15,7 @@ math-formula = ["eui/math-formula", "cell_ui_eui/math-formula"]
 inspector = ["eui/inspector", "cell_ui_eui/inspector"]
 floating-window = ["eui/floating-window", "cell_ui_eui/floating-window"]
 retainer = ["eui/retainer", "cell_ui_eui/retainer"]
+descriptions = ["eui/descriptions", "cell_ui_eui/descriptions"]
 memory-first-authoring = ["blueprint_editor/memory-first-authoring", "cell_project/memory-first-authoring"]
 
 [dependencies]

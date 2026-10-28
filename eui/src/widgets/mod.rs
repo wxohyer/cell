@@ -20,6 +20,8 @@ pub mod context_menu;
 pub mod cursor;
 #[cfg(feature = "date-picker")]
 pub mod date_picker;
+#[cfg(feature = "descriptions")]
+pub mod descriptions;
 pub mod divider;
 pub mod drawer;
 pub mod dropdown;
@@ -109,6 +111,11 @@ pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem
 pub use cursor::CursorIcon;
 #[cfg(feature = "date-picker")]
 pub use date_picker::{DatePanelMode, DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
+#[cfg(feature = "descriptions")]
+pub use descriptions::{
+    DescriptionItem, DescriptionLayout, DescriptionSize, DescriptionSpan, Descriptions,
+    DescriptionsError, DescriptionsStyle,
+};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{

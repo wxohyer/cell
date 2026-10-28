@@ -5140,3 +5140,242 @@ fn parse_tooltip_placement(value: &str) -> Option<crate::TooltipPlacement> {
         _ => return None,
     })
 }
+
+#[cfg(feature = "descriptions")]
+pub(super) struct DescriptionsParameters {
+    title: String,
+    column: usize,
+    responsive: Vec<(f32, usize)>,
+    layout: DescriptionLayout,
+    size: DescriptionSize,
+    bordered: bool,
+    colon: bool,
+    enabled: bool,
+}
+/// 运行构建与纯作者验证共用结构及参数检查；不创建控件或字体。
+#[cfg(feature = "descriptions")]
+pub(super) fn descriptions_parameters(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<DescriptionsParameters, DeclarativeError> {
+    let err = |message: &str| build_error(element, message);
+    let title = property(element, style, "title").unwrap_or("").to_owned();
+    let column = property(element, style, "column")
+        .unwrap_or("3")
+        .parse::<usize>()
+        .map_err(|_| err("Descriptions column must be an integer in 1..64"))?;
+    if column == 0 || column > Descriptions::MAX_COLUMNS {
+        return Err(err("Descriptions column must be in 1..64"));
+    }
+    let mut responsive = vec![];
+    if let Some(raw) = property(element, style, "responsive-columns") {
+        if raw.is_empty() {
+            return Err(err("Descriptions responsive-columns cannot be empty"));
+        }
+        for part in raw.split(',') {
+            let Some((width, count)) = part.trim().split_once(':') else {
+                return Err(err(
+                    "Descriptions responsive-columns must use width:column pairs",
+                ));
+            };
+            let w = width
+                .trim()
+                .parse::<f32>()
+                .map_err(|_| err("invalid responsive width"))?;
+            let c = count
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| err("invalid responsive column"))?;
+            if !w.is_finite()
+                || w < 0.
+                || c == 0
+                || c > Descriptions::MAX_COLUMNS
+                || responsive.last().is_some_and(|(old, _)| w <= *old)
+            {
+                return Err(err(
+                    "Descriptions responsive columns must have finite increasing widths and valid counts",
+                ));
+            }
+            responsive.push((w, c));
+            if responsive.len() > 16 {
+                return Err(err(
+                    "Descriptions supports at most 16 responsive breakpoints",
+                ));
+            }
+        }
+        if responsive[0].0 != 0. {
+            return Err(err("Descriptions responsive columns must start at 0"));
+        }
+    }
+    let layout = match property(element, style, "layout").unwrap_or("horizontal") {
+        "horizontal" => DescriptionLayout::Horizontal,
+        "vertical" => DescriptionLayout::Vertical,
+        _ => return Err(err("Descriptions layout must be horizontal or vertical")),
+    };
+    let size = match property(element, style, "size").unwrap_or("large") {
+        "large" => DescriptionSize::Large,
+        "medium" => DescriptionSize::Medium,
+        "small" => DescriptionSize::Small,
+        _ => return Err(err("Descriptions size must be large, medium or small")),
+    };
+    if title.len() > Descriptions::MAX_LABEL_BYTES {
+        return Err(err("Descriptions title budget exceeded"));
+    }
+    let mut count = 0;
+    let mut extra = false;
+    let mut keys = HashSet::new();
+    let mut bytes = title.len();
+    for item in &element.children {
+        if item.tag == "Extra" {
+            if extra
+                || item.children.len() != 1
+                || !item.attributes.is_empty()
+                || !item.text.trim().is_empty()
+            {
+                return Err(build_error(
+                    item,
+                    "Descriptions accepts one Extra with exactly one Widget",
+                ));
+            }
+            extra = true;
+            continue;
+        }
+        if item.tag != "DescriptionItem" {
+            return Err(build_error(
+                item,
+                "Descriptions children must be DescriptionItem or Extra",
+            ));
+        }
+        count += 1;
+        if count > Descriptions::MAX_ITEMS {
+            return Err(build_error(item, "Descriptions item budget exceeded"));
+        }
+        for field in item.attributes.keys() {
+            if !matches!(field.as_str(), "key" | "label" | "text" | "span") {
+                return Err(build_error(
+                    item,
+                    format!("unsupported DescriptionItem attribute '{field}'"),
+                ));
+            }
+        }
+        let key = item
+            .attribute("key")
+            .ok_or_else(|| build_error(item, "DescriptionItem requires key"))?;
+        let label = item.attribute("label").unwrap_or("");
+        if key.is_empty() || !keys.insert(key) {
+            return Err(build_error(
+                item,
+                "DescriptionItem key must be nonempty and unique",
+            ));
+        }
+        if key.len() > Descriptions::MAX_LABEL_BYTES || label.len() > Descriptions::MAX_LABEL_BYTES
+        {
+            return Err(build_error(
+                item,
+                "DescriptionItem label/key budget exceeded",
+            ));
+        }
+        let text = item.attribute("text");
+        if !item.text.trim().is_empty()
+            || (text.is_some() && !item.children.is_empty())
+            || (text.is_none() && item.children.len() != 1)
+        {
+            return Err(build_error(
+                item,
+                "DescriptionItem requires text or exactly one Widget child",
+            ));
+        }
+        bytes = bytes.saturating_add(key.len() + label.len() + text.map_or(0, str::len));
+        if bytes > Descriptions::MAX_TEXT_BYTES {
+            return Err(build_error(item, "Descriptions text budget exceeded"));
+        }
+        description_span(item)?;
+    }
+    Ok(DescriptionsParameters {
+        title,
+        column,
+        responsive,
+        layout,
+        size,
+        bordered: bool_property(element, style, "bordered")?.unwrap_or(false),
+        colon: bool_property(element, style, "colon")?.unwrap_or(true),
+        enabled: !bool_property(element, style, "disabled")?.unwrap_or(false),
+    })
+}
+#[cfg(feature = "descriptions")]
+fn description_span(item: &UiElement) -> Result<DescriptionSpan, DeclarativeError> {
+    match item.attribute("span").unwrap_or("1") {
+        "filled" => Ok(DescriptionSpan::Filled),
+        raw => {
+            let n = raw.parse::<usize>().map_err(|_| {
+                build_error(item, "DescriptionItem span must be an integer or filled")
+            })?;
+            if n == 0 || n > Descriptions::MAX_COLUMNS {
+                return Err(build_error(item, "DescriptionItem span must be in 1..64"));
+            }
+            Ok(DescriptionSpan::Columns(n))
+        }
+    }
+}
+
+#[cfg(feature = "descriptions")]
+impl Builder<'_> {
+    /// 构建真实保留的详情内容树；全部配置验证成功才挂载条目。
+    pub(super) fn build_descriptions(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Descriptions, DeclarativeError> {
+        let p = descriptions_parameters(element, style)?;
+        let mut control = Descriptions::new();
+        control
+            .set_title(p.title)
+            .map_err(|e| build_error(element, e.to_string()))?;
+        control
+            .set_column(p.column)
+            .map_err(|e| build_error(element, e.to_string()))?;
+        control
+            .set_responsive_columns(p.responsive)
+            .map_err(|e| build_error(element, e.to_string()))?;
+        control.set_layout(p.layout);
+        control.set_size(p.size);
+        control.set_bordered(p.bordered);
+        control.set_colon(p.colon);
+        control.set_enabled(p.enabled);
+        let mut items = vec![];
+        for item in &element.children {
+            if item.tag == "Extra" {
+                control
+                    .set_extra(Some(self.build_element(&item.children[0])?))
+                    .map_err(|e| build_error(item, e.to_string()))?;
+                continue;
+            }
+            let mut value = if let Some(text) = item.attribute("text") {
+                DescriptionItem::text(
+                    item.attribute("key").unwrap(),
+                    item.attribute("label").unwrap_or(""),
+                    text,
+                )
+            } else {
+                DescriptionItem::new(
+                    item.attribute("key").unwrap(),
+                    item.attribute("label").unwrap_or(""),
+                    self.build_element(&item.children[0])?,
+                )
+            };
+            value
+                .set_span(description_span(item)?)
+                .map_err(|e| build_error(item, e.to_string()))?;
+            items.push(value);
+        }
+        control
+            .set_items(items)
+            .map_err(|e| build_error(element, e.to_string()))?;
+        if has_any_property(element, style, styles::supported_fields("Descriptions")) {
+            let mut target = *control.style();
+            styles::apply_descriptions_style(element, style, &mut target)?;
+            control.set_declarative_style(target);
+        }
+        Ok(control)
+    }
+}

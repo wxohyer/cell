@@ -5,7 +5,7 @@
 保存及历史由应用的正式项目会话管理。
 
 默认只编译基础能力。BorderBeam、ColorPicker、DatePicker、TimePicker、MathFormula、
-Inspector、浮动 Window 和 RetainerPanel 通过独立 Cargo feature 启用；
+Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo feature 启用；
 `all-widgets` 显式启用全部，使用和打包方法见[控件按需编译](docs/widget-features.md)。
 
 ## 从哪里开始

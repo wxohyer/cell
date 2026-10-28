@@ -430,3 +430,10 @@ Data Entry 页的 `radio-demo-card` 使用正式 RadioGroup 工厂和双向值�
 Feedback & Overlay 页尾新增正式 Tooltip：默认 hover/focus、仅 focus、click、空内容、
 disabled、十二位置、箭头与长文本，以及宿主显隐／清空内容。提示不抢焦点或阻断子按钮。
 接口、专用提示兼容边界与验收口径见 [Tooltip](../../../eui/docs/tooltip.md)。
+
+## Descriptions 验证卡
+
+Data Display 页尾提供可选 Descriptions：边框、横纵、冒号和三尺寸切换，rich content 与
+Extra 真实按钮、span/filled、空列表、窄宽容器响应式。搜索 `descriptions` 或“描述列表”，
+Native 也可设置 `UI_SHOWCASE_PAGE=descriptions`。按钮只更新演示状态，不执行作品编辑。
+合同与 feature 边界见 [Descriptions](../../../eui/docs/descriptions.md)。

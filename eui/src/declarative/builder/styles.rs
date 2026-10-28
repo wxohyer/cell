@@ -337,6 +337,14 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_checkbox_style(&element("Checkbox"), style, target),
             Checkbox::declarative_style_owned,
         )),
+        #[cfg(feature = "descriptions")]
+        "Descriptions" => Some(WidgetStyleAdapter::typed_with_setter(
+            Descriptions::style,
+            Descriptions::set_declarative_style,
+            |_, theme| DescriptionsStyle::from_theme(theme),
+            |style, target| apply_descriptions_style(&element("Descriptions"), style, target),
+            Descriptions::declarative_style_owned,
+        )),
         "Tooltip" => Some(WidgetStyleAdapter::typed_with_setter(
             Tooltip::style,
             Tooltip::set_declarative_style,
@@ -3105,6 +3113,22 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "focus-ring-offset",
             "check-stroke-width",
         ],
+        #[cfg(feature = "descriptions")]
+        "Descriptions" => &[
+            "background",
+            "label-background",
+            "border-color",
+            "label-color",
+            "title-color",
+            "font-size",
+            "title-font-size",
+            "padding",
+            "item-gap",
+            "title-gap",
+            "label-gap",
+            "label-ratio",
+            "border-width",
+        ],
         "Tooltip" => &[
             "background",
             "color",
@@ -3846,6 +3870,53 @@ pub(super) fn apply_tooltip_style(
                 element,
                 "Tooltip padding must be finite and nonnegative",
             ));
+        }
+        target.padding = value;
+    }
+    Ok(())
+}
+
+/// 解析详情网格绘制与测量参数；不重建真实内容，也不更改字段值。
+#[cfg(feature = "descriptions")]
+pub(super) fn apply_descriptions_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut DescriptionsStyle,
+) -> Result<(), DeclarativeError> {
+    for (name, field) in [
+        ("background", &mut target.background),
+        ("label-background", &mut target.label_background),
+        ("border-color", &mut target.border_color),
+        ("label-color", &mut target.label_color),
+        ("title-color", &mut target.title_color),
+    ] {
+        if let Some(value) = color(element, style, name)?.flatten() {
+            *field = value;
+        }
+    }
+    for (name, field) in [
+        ("font-size", &mut target.font_size),
+        ("title-font-size", &mut target.title_font_size),
+        ("item-gap", &mut target.item_gap),
+        ("title-gap", &mut target.title_gap),
+        ("label-gap", &mut target.label_gap),
+        ("label-ratio", &mut target.label_ratio),
+        ("border-width", &mut target.border_width),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if !value.is_finite()
+                || value < 0.
+                || ((name == "font-size" || name == "title-font-size") && value == 0.)
+                || (name == "label-ratio" && !(0.05..=0.95).contains(&value))
+            {
+                return Err(build_error(element, format!("invalid Descriptions {name}")));
+            }
+            *field = value;
+        }
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        if !value.x.is_finite() || !value.y.is_finite() || value.x < 0. || value.y < 0. {
+            return Err(build_error(element, "invalid Descriptions padding"));
         }
         target.padding = value;
     }

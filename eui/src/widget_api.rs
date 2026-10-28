@@ -98,3 +98,9 @@ pub use crate::widgets::window::{Window, WindowEvent, WindowStyle};
 
 #[cfg(feature = "retainer")]
 pub use crate::widgets::retainer::{RetainerPanel, RetainerUpdateMode};
+
+#[cfg(feature = "descriptions")]
+pub use crate::widgets::descriptions::{
+    DescriptionItem, DescriptionLayout, DescriptionSize, DescriptionSpan, Descriptions,
+    DescriptionsError, DescriptionsStyle,
+};

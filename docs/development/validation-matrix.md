@@ -24,7 +24,7 @@ cargo check --locked -p cell
 cargo check --locked -p cell --target wasm32-unknown-unknown
 ```
 
-还须逐项执行八个 feature 的 `eui` 检查与共享注册表回归；完整矩阵和已知限制见
+还须逐项执行九个 feature 的 `eui` 检查与共享注册表回归；完整矩阵和已知限制见
 [按需编译验收](../../eui/docs/widget-features-acceptance.md)。
 
 | 工作包 | 回归入口 | 运行验收 |

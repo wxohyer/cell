@@ -107,7 +107,9 @@ pub use color_picker::{
     ColorPickerPlacement, ColorPickerSize, ColorPickerStyle, ColorPickerTrigger, ColorPickerValue,
     ColorPresetGroup, ColorStop,
 };
-pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
+pub use context_menu::{
+    ContextMenu, ContextMenuEvent, ContextMenuItemsError, ContextMenuStyle, MenuItem, MenuItemId,
+};
 pub use cursor::CursorIcon;
 #[cfg(feature = "date-picker")]
 pub use date_picker::{DatePanelMode, DatePicker, DatePickerEvent, DatePickerStyle, DateValue};

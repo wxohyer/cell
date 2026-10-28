@@ -1,11 +1,12 @@
 //! 右键或快捷操作使用的上下文菜单。
 
-use crate::{IconRef, IconRequestCollector};
+use crate::IconRequestCollector;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    EventContext, PointerButton, PointerEventKind, UiAction, UiActionKind, UiActionValue, UiEvent,
+    UiEventKind, UiEventPhase, UiKey, UiSelectionKey,
     widget::{
         EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
@@ -17,43 +18,10 @@ use crate::{
     style::Theme,
 };
 
-/// 菜单项的唯一标识，使用 `Uuid` 避免冲突。
-pub type MenuItemId = Uuid;
-
-/// 右键菜单中的单个条目，包含文本、状态与 ID。
-#[derive(Clone, Debug)]
-pub struct MenuItem {
-    pub id: MenuItemId,
-    pub label: String,
-    pub enabled: bool,
-    pub children: Vec<MenuItem>,
-    pub icon: Option<IconRef>,
-}
-
-impl MenuItem {
-    /// 创建具有新稳定 ID 的可用叶子条目。
-    pub fn new(label: impl Into<String>) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            label: label.into(),
-            enabled: true,
-            children: Vec::new(),
-            icon: None,
-        }
-    }
-
-    /// 附加子条目，将当前项配置为级联菜单入口。
-    pub fn with_children(mut self, children: impl IntoIterator<Item = MenuItem>) -> Self {
-        self.children.extend(children);
-        self
-    }
-
-    /// 为条目附加场景注册表图标引用。
-    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-}
+#[path = "context_menu/model.rs"]
+mod model;
+pub use model::{ContextMenuItemsError, MenuItem, MenuItemId};
+use model::{find_item_mut, validate_items};
 
 /// 保留右键菜单及级联子面板的高亮、展开与命中状态，按条目稳定身份报告选择。
 #[derive(Clone, Debug)]
@@ -72,6 +40,9 @@ pub struct ContextMenu {
     dirty: bool,
     layout_dirty: bool,
     semantic_epoch: Uuid,
+    pointer_armed: bool,
+    scroll_offset: f32,
+    last_items_error: Option<ContextMenuItemsError>,
 }
 
 impl ContextMenu {
@@ -101,18 +72,82 @@ impl ContextMenu {
             dirty: true,
             layout_dirty: true,
             semantic_epoch: Uuid::new_v4(),
+            pointer_armed: false,
+            scroll_offset: 0.0,
+            last_items_error: None,
         }
     }
 
-    /// 追加条目并返回其稳定 ID，随后重新计算菜单布局。
+    pub const MAX_ITEMS: usize = 4096;
+    pub const MAX_DEPTH: usize = 16;
+    pub const MAX_TEXT_BYTES: usize = 256 * 1024;
+
+    /// 兼容插入入口；拒绝非法树但保留请求的ID，不悄悄分配新身份。
+    /// 需要直接消费错误的调用方应使用 try_add_item；错误也可由 last_items_error 查询。
     pub fn add_item(&mut self, item: MenuItem) -> MenuItemId {
         let id = item.id;
-        self.items.push(item);
+        let _ = self.try_add_item(item);
+        id
+    }
+    pub fn try_add_item(&mut self, item: MenuItem) -> Result<MenuItemId, ContextMenuItemsError> {
+        if let Err(error) = validate_items(&self.items) {
+            self.last_items_error = Some(error.clone());
+            return Err(error);
+        }
+        let id = item.id;
+        let mut next = self.items.clone();
+        next.push(item);
+        self.set_items(next)?;
+        Ok(id)
+    }
+    /// 整树原子替换，所有层级共享身份、深度、数量及UTF-8预算。
+    pub fn set_items(&mut self, items: Vec<MenuItem>) -> Result<(), ContextMenuItemsError> {
+        if let Err(error) = validate_items(&items) {
+            self.last_items_error = Some(error.clone());
+            return Err(error);
+        }
+        self.last_items_error = None;
+        if self.items == items {
+            return Ok(());
+        }
+        self.items = items;
         self.item_bounds
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        self.highlighted = None;
+        self.submenu = None;
+        self.pointer_armed = false;
+        self.scroll_offset = 0.;
+        self.semantic_epoch = Uuid::new_v4();
         self.dirty = true;
         self.layout_dirty = true;
-        id
+        Ok(())
+    }
+    /// 单项修改在候选树执行并验证，失败保留原值与稳定身份。
+    pub fn update_item(
+        &mut self,
+        id: MenuItemId,
+        update: impl FnOnce(&mut MenuItem),
+    ) -> Result<(), ContextMenuItemsError> {
+        if let Err(error) = validate_items(&self.items) {
+            self.last_items_error = Some(error.clone());
+            return Err(error);
+        }
+        let mut next = self.items.clone();
+        let Some(item) = find_item_mut(&mut next, id) else {
+            let error = ContextMenuItemsError::MissingItem(id);
+            self.last_items_error = Some(error.clone());
+            return Err(error);
+        };
+        update(item);
+        if item.id != id {
+            let error = ContextMenuItemsError::IdentityChanged(id);
+            self.last_items_error = Some(error.clone());
+            return Err(error);
+        }
+        self.set_items(next)
+    }
+    pub fn last_items_error(&self) -> Option<&ContextMenuItemsError> {
+        self.last_items_error.as_ref()
     }
 
     /// 移除全部条目、条目几何、高亮与级联子菜单，并请求布局。
@@ -159,9 +194,14 @@ impl ContextMenu {
 
     /// 静默切换菜单可见性；隐藏时清理高亮与级联子菜单，显示时更新语义代际。
     pub fn set_visible(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
         if visible {
             self.semantic_epoch = Uuid::new_v4();
+            self.scroll_offset = 0.;
         }
+        self.pointer_armed = false;
         if !visible {
             self.highlighted = None;
             self.submenu = None;
@@ -183,7 +223,19 @@ impl ContextMenu {
         &mut self,
         interaction: super::widget::EventState,
     ) -> ContextMenuEvent {
+        let mut interaction = interaction;
+        if interaction.activate {
+            interaction
+                .text_edit
+                .get_or_insert_with(Default::default)
+                .submit = true;
+        }
         let mut event = ContextMenuEvent::default();
+        if let Err(error) = validate_items(&self.items) {
+            self.last_items_error = Some(error);
+            self.set_visible(false);
+            return event;
+        }
 
         if !self.visible {
             if self.highlighted.is_some() {
@@ -227,10 +279,10 @@ impl ContextMenu {
 
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
-                let hit_index = self
-                    .item_bounds
-                    .iter()
-                    .position(|rect| rect_contains(*rect, pointer.position));
+                let hit_index = self.item_bounds.iter().position(|rect| {
+                    rect_contains(*rect, pointer.position)
+                        && rect_contains(self.content_viewport(), pointer.position)
+                });
                 // 条目在面板边缘前结束；指针穿过这段留白时，保留已展开项的高亮，
                 // 直到命中另一个实际行。
                 let new_highlight =
@@ -238,7 +290,6 @@ impl ContextMenu {
                 if self.highlighted != new_highlight {
                     self.highlighted = new_highlight;
                     self.dirty = true;
-                    self.layout_dirty = true;
                 }
                 if let Some(index) = hit_index
                     && self
@@ -309,6 +360,7 @@ impl ContextMenu {
                 };
                 if let Some(next) = next {
                     self.highlighted = Some(enabled[next]);
+                    self.ensure_highlight_visible();
                     self.dirty = true;
                     if edit.submit || edit.move_right > 0 {
                         let index = enabled[next];
@@ -375,7 +427,13 @@ impl ContextMenu {
         let Some(anchor) = self.item_bounds.get(*index).copied() else {
             return;
         };
-        let size = child.preferred_size();
+        let preferred = child.preferred_size();
+        let size = child.viewport.map_or(preferred, |v| {
+            Vec2::new(
+                preferred.x.min(v.width().max(0.)),
+                preferred.y.min(v.height().max(0.)),
+            )
+        });
         let mut origin = Vec2::new(self.bounds.max.x, anchor.min.y - self.style.outer_padding.y);
         if let Some(viewport) = self.viewport {
             if origin.x + size.x > viewport.max.x {
@@ -439,17 +497,12 @@ impl ContextMenu {
         if self.items.is_empty() {
             return;
         }
-        let mut cursor = Vec2::new(
-            self.bounds.min.x + self.style.outer_padding.x,
-            self.bounds.min.y + self.style.outer_padding.y,
-        );
+        let viewport = self.content_viewport();
+        let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
         for _item in &self.items {
             let item_rect = Rect::from_min_max(
                 cursor,
-                Vec2::new(
-                    self.bounds.max.x - self.style.outer_padding.x,
-                    cursor.y + self.style.item_height,
-                ),
+                Vec2::new(viewport.max.x, cursor.y + self.style.item_height),
             );
             self.item_bounds.push(item_rect);
             cursor.y = item_rect.max.y + self.style.item_spacing;
@@ -480,6 +533,69 @@ impl ContextMenu {
         let items_height = self.items.len() as f32 * self.style.item_height;
         let spacing = (self.items.len().saturating_sub(1) as f32) * self.style.item_spacing;
         items_height + spacing + self.style.outer_padding.y * 2.0
+    }
+
+    fn content_viewport(&self) -> Rect {
+        let px = self
+            .style
+            .outer_padding
+            .x
+            .max(0.)
+            .min(self.bounds.width().max(0.) * 0.5);
+        let py = self
+            .style
+            .outer_padding
+            .y
+            .max(0.)
+            .min(self.bounds.height().max(0.) * 0.5);
+        Rect::from_min_max(
+            self.bounds.min + Vec2::new(px, py),
+            self.bounds.max - Vec2::new(px, py),
+        )
+    }
+    fn max_scroll(&self) -> f32 {
+        (self.preferred_height() - self.bounds.height()).max(0.)
+    }
+    fn ensure_highlight_visible(&mut self) {
+        let Some(rect) = self.highlighted.and_then(|i| self.item_bounds(i)) else {
+            return;
+        };
+        let viewport = self.content_viewport();
+        let change = if rect.min.y < viewport.min.y {
+            rect.min.y - viewport.min.y
+        } else if rect.max.y > viewport.max.y {
+            rect.max.y - viewport.max.y
+        } else {
+            0.
+        };
+        let offset = (self.scroll_offset + change).clamp(0., self.max_scroll());
+        if offset != self.scroll_offset {
+            self.scroll_offset = offset;
+            self.recompute_item_bounds();
+            self.place_submenu();
+            self.dirty = true;
+        }
+    }
+    fn scroll_at(&mut self, point: Vec2, delta: f32) {
+        if let Some((_, child)) = &mut self.submenu
+            && child.contains_visible_panel(point)
+        {
+            child.scroll_at(point, delta);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
+            return;
+        }
+        if !rect_contains(self.bounds, point) || !delta.is_finite() {
+            return;
+        }
+        let offset = (self.scroll_offset - delta).clamp(0., self.max_scroll());
+        if offset != self.scroll_offset {
+            self.scroll_offset = offset;
+            self.submenu = None;
+            self.highlighted = None;
+            self.recompute_item_bounds();
+            self.dirty = true;
+        }
     }
 
     fn event_update(&self, event: ContextMenuEvent) -> WidgetUpdate {
@@ -558,7 +674,7 @@ impl Widget for ContextMenu {
                         &format!("{}:{}", self.semantic_epoch, item.id),
                     ),
                     owner: self.id,
-                    bounds: self.item_bounds(index)?,
+                    bounds: intersect(self.item_bounds(index)?, self.content_viewport())?,
                     enabled: item.enabled,
                     focused: self.highlighted == Some(index),
                     clips_children: false,
@@ -596,6 +712,9 @@ impl Widget for ContextMenu {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        if !self.visible || validate_items(&self.items).is_err() {
+            return None;
+        }
         if !matches!(
             action,
             crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
@@ -609,11 +728,15 @@ impl Widget for ContextMenu {
             self.layout_dirty = true;
             return Some(update);
         }
-        let index = self
-            .semantics_children()
-            .iter()
-            .position(|node| node.id == target && node.enabled)?;
+        let index = self.items.iter().position(|item| {
+            item.enabled
+                && crate::virtual_semantics_id(
+                    self.id,
+                    &format!("{}:{}", self.semantic_epoch, item.id),
+                ) == target
+        })?;
         self.highlighted = Some(index);
+        self.ensure_highlight_visible();
         if self
             .submenu
             .as_ref()
@@ -645,6 +768,84 @@ impl Widget for ContextMenu {
         }
     }
 
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target || !self.visible {
+            return;
+        }
+        if !ctx.is_window_focused() {
+            self.set_visible(false);
+            ctx.emit_action(UiActionKind::Dismissed);
+            ctx.request_layout();
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) => {
+                if pointer.button != PointerButton::Primary {
+                    return;
+                }
+                match pointer.kind {
+                    PointerEventKind::Down => {
+                        self.pointer_armed = self.contains_visible_panel(pointer.position);
+                        if self.pointer_armed {
+                            ctx.capture_pointer();
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        ctx.release_pointer();
+                        if !std::mem::take(&mut self.pointer_armed) {
+                            return;
+                        }
+                    }
+                    PointerEventKind::Cancel | PointerEventKind::Leave => {
+                        self.pointer_armed = false;
+                        ctx.release_pointer();
+                    }
+                    _ => {}
+                }
+            }
+            UiEventKind::Wheel(wheel) => {
+                self.scroll_at(wheel.position, wheel.delta.y);
+                if self.layout_dirty {
+                    ctx.request_layout();
+                }
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            UiEventKind::Key(key) if !matches!(key.key, UiKey::Escape) => {
+                if key.modifiers != crate::UiModifiers::default()
+                    || !(ctx.is_focused()
+                        || ctx.owns_overlay_keyboard()
+                        || ctx.is_semantic_activation())
+                {
+                    return;
+                }
+                if matches!(key.key, UiKey::Enter | UiKey::Space) && key.repeat_count > 1 {
+                    return;
+                }
+            }
+            _ => {}
+        }
+        if let Some(interaction) = EventState::from_event(
+            event,
+            ctx.is_focused() || ctx.owns_overlay_keyboard(),
+            ctx.is_focus_visible(),
+        ) {
+            let response = self.update_interaction(interaction);
+            let update = self.event_update(response);
+            ctx.apply_widget_update(update);
+            if self.layout_dirty {
+                ctx.request_layout();
+            } else if self.dirty {
+                ctx.request_paint();
+            }
+        }
+        if matches!(&event.kind,UiEventKind::Key(k) if matches!(k.key,UiKey::Enter|UiKey::Space|UiKey::ArrowLeft|UiKey::ArrowRight|UiKey::ArrowUp|UiKey::ArrowDown|UiKey::Home|UiKey::End))
+        {
+            ctx.stop_propagation();
+        }
+    }
+
     fn apply_event_state(
         &mut self,
         interaction: EventState,
@@ -660,8 +861,17 @@ impl Widget for ContextMenu {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        if let Err(error) = validate_items(&self.items) {
+            self.last_items_error = Some(error);
+            self.set_visible(false);
+            self.item_bounds.clear();
+            return;
+        }
         let preferred = self.preferred_size();
-        let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
+        let size = Vec2::new(
+            extent(preferred.x).min(extent(max_size.x)),
+            extent(preferred.y).min(extent(max_size.y)),
+        );
         let new_bounds =
             Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
@@ -669,7 +879,9 @@ impl Widget for ContextMenu {
             self.dirty = true;
             self.layout_dirty = true;
         }
+        self.scroll_offset = self.scroll_offset.clamp(0., self.max_scroll());
         self.recompute_item_bounds();
+        self.ensure_highlight_visible();
         self.place_submenu();
     }
 
@@ -688,6 +900,7 @@ impl Widget for ContextMenu {
             .map(|color| StrokeStyle::new(color, self.style.border_width));
         renderer.draw_rect(self.bounds, Some(self.style.background), stroke);
 
+        renderer.push_clip(self.content_viewport());
         for (index, item) in self.items.iter().enumerate() {
             let rect = match self.item_bounds.get(index) {
                 Some(rect) => *rect,
@@ -737,6 +950,7 @@ impl Widget for ContextMenu {
                 );
             }
         }
+        renderer.pop_clip();
         if let Some((_, child)) = &self.submenu {
             child.render(renderer);
         }
@@ -744,6 +958,23 @@ impl Widget for ContextMenu {
 
     fn prepare_overlay(&mut self, viewport: Rect) {
         self.viewport = Some(viewport);
+        let size = Vec2::new(
+            self.bounds.width().min(extent(viewport.width())),
+            self.bounds.height().min(extent(viewport.height())),
+        );
+        let origin = Vec2::new(
+            self.bounds.min.x.clamp(
+                viewport.min.x,
+                (viewport.max.x - size.x).max(viewport.min.x),
+            ),
+            self.bounds.min.y.clamp(
+                viewport.min.y,
+                (viewport.max.y - size.y).max(viewport.min.y),
+            ),
+        );
+        if self.bounds != Rect::from_min_max(origin, origin + size) {
+            self.layout(origin, size);
+        }
         self.place_submenu();
         if let Some((_, child)) = &mut self.submenu {
             child.prepare_overlay(viewport);
@@ -1039,3 +1270,16 @@ mod tests {
 #[cfg(test)]
 #[path = "context_menu_cascade_tests.rs"]
 mod cascade_tests;
+
+fn extent(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0., 1_000_000.)
+    } else {
+        0.
+    }
+}
+fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+    let min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
+    let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
+    (max.x > min.x && max.y > min.y).then(|| Rect::from_min_max(min, max))
+}

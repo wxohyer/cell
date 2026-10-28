@@ -34,7 +34,7 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 | 展示与图像 | [Image 图集与平铺预算](image.md) |
 | 文本与数值 | [TextInput](text-input.md)、[密码与作者外观参数](password-and-author-fields.md)、[InputNumber](input-number.md)、[Slider](slider.md) |
 | 日期、时间、颜色 | [DatePicker](date-picker.md)、[TimePicker](time-picker.md)、[ColorPicker](color-picker.md) |
-| 进度与反馈 | [Progress](progress.md)、[BorderBeam 装饰流光](border-beam.md)、[Tooltip](tooltip.md) |
+| 进度与反馈 | [Progress](progress.md)、[BorderBeam 装饰流光](border-beam.md)、[Tooltip](tooltip.md)、[ContextMenu](context-menu.md) |
 | 布局与窗口 | [Splitter](splitter.md)、[Window](window.md) |
 | 数学公式 | [设计与支持范围](math-formula-design.md)、[使用入口](components.md#mathformula) |
 

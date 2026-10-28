@@ -33,7 +33,7 @@ P5-B/C reader/维护与真实删除门不因准备提前而开放。P6-core 与 
 | --- | --- | --- | --- |
 | P4-A0-1 ConfirmedAuthor Full read job | 仅原 author_root_lease 当前已有 working_copy；复用原 Session 和权限，每次核旧根授权/lifecycle；单调累计请求/逻辑字节/max_full_bound，同步 materialize 前后观察取消；受限、默认关闭 | A0-2 再做精确 Saved 与更多来源/消费者；首片不新建 Saved 凭证/wire，不宣称物理分页、同步中途取消、精确实际 encode、生产页、容量或 GC reader 保护 | NOT RUN；源码/编译/测试/真实后端收据待实施登记 |
 | P5-A-prep1 当前 inventory / 只读规格 | 当前 22 Role / 21 typed、边与 holder 静态 inventory；可选真实 Native CAS 单 ObjectRef 字节探针；列 retained union/oracle 正负例规格与报告字段 | root_coverage=BLOCKED、deletion_authorized=false；单对象 hash/type 探针不等于闭包展开、全根覆盖或 P5-A 完整退出；P5-B/C 与真实删除继续关闭 | NOT RUN；inventory/探针/独立 oracle 的实际完成状态待登记 |
-| P6-prep1 外围证据账本与 validator | 定义 gate/候选/输入/构建/artifact/测试/执行/后端收据、继承/影响分析与状态；只读验证结构/关联和明确请求的现有字节 | 不执行命令、不认证构建来源；历史 binary 只有 recorded hash 无 actual file 时 artifactBytesVerified=false；不改旧 verifier、不把账本准备称 core/gui/final 通过 | NOT RUN；首版 schema/示例/validator 与自身验证待登记 |
+| P6-prep1 外围证据账本与 validator | 定义 gate/候选/输入/构建/artifact/测试/执行/后端收据、继承/影响分析与状态；只读验证结构/关联和明确请求的现有字节 | 不执行命令、不认证构建来源；历史 binary 只有 recorded hash 无 actual file 时 artifactBytesVerified=false；不改旧 verifier、不把账本准备称 core/gui/final 通过 | PASS（准备工具）；13项定向回归及合成/历史样本CLI通过，非P6-core/gui/final |
 
 OperationContext 当前为 cancel/priority/byte_budget，没有 deadline；deadline 是目标能力，
 首片标 NOT_SUPPORTED。全局预算目标含 work/I/O/pages/dependencies/decoded/resident/temporary，
@@ -67,9 +67,27 @@ renderer/GPU/present 分层。wall span、逻辑 payload、Storage API 字节、
 GUI 回显属于后置 P6-gui；暂停的 Preview/刷新成本如实计入整窗总量，阻塞时保留归因与
 BLOCKED，不删慢样本/扣成本求通过，不因此恢复优化。
 
-## 4. 本次合同交付状态
+## 4. 合同提交时状态（历史冻结）
 
 合同覆盖实施计划、设计、root reader、十类消费者、对象生存期、候选 verifier 外围边界及本页。
 编译、测试、Native/Web/CLI 运行、GUI/视觉与真实删除均 NOT RUN；本文不将任何未来门标 PASS。
 本批运行生成物目录为 `/Volumes/App/codex/cell-p4-p6-prep-20261029/`，合同工作记录在
 `contracts/`。静态审查、check_docs/diff 与独立提交由主集成线复核后另记；未提交不冒称提交。
+
+## 5. P6-prep1：证据账本准备工具已验
+
+合同已独立提交`9f878a84`，Sol低档QA的check_docs/diff均通过。首片新增
+[外围证据账本](acceptance-evidence-ledger.md)及只读validator，保留旧candidate verifier。
+关联原命令/exit/log SHA、候选、artifact metadata/实际字节、逐门状态与限定继承；
+保留全部已列失败，不认证未列失败、作者、构建来源或产品通过。
+
+定向13项用例按实际变化去重：r1中12绿及1个根内软链接oracle首红保留；r2修正为
+根内允许/越界拒绝并通过；有限JSON浮点解析新增拒绝1e999后，r3补path/strictJSON两项，
+其余11项继承原成功范围。合法有限浮点仍接受；不透明引用只核字节，不猜JSON语义。
+合成账本和真实C2–C5历史小样本CLI通过，实际导入3门，保留旧失败与unknown/forced退出；
+历史artifact缺实际字节时artifactBytesVerified=false。报告的历史PASS不提升为当前候选验收。
+
+运行收据位于`/Volumes/App/codex/cell-p4-p6-prep-20261029/qa/p6-r1/`、`p6-r2/`、
+`p6-r3/`；真实样本在同根`p6/c2c5-sample/`。脚本最终SHA为
+`8499a19105f288365cc9654db5cf08d9946b6b6e4f0fd11e91e39947d0d683d9`。
+本片没有执行账本命令或产品编译；不计P4/P5、GUI、容量或删除通过。

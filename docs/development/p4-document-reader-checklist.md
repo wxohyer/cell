@@ -1,22 +1,26 @@
 # P4 正式文档消费者接线清单
 
-> 日期：2026-10-26。状态：只读合同/接线前置，所有实施与运行门均待验证；**不表示 P4 完成**。
-> 观察基线：Main `bb5760a6dd5268800daea33327bc70880700693b` 与本轮在途 P3 文件；
-> 本清单复用本轮 P4 消费者审查，只复核代表性正式入口，不宣称已穷尽全库 transitive callsite。
+> 日期：2026-10-29。状态：已批准读取合同/消费者接线清单，实施与运行门待验证；**不表示 P4 完成**。
+> 当前基线：`cb2e7972`（含蓝图界面 V3）；本次未复跑旧验收。代表性入口须在接线时重新
+> 搜索其实际调用者，不宣称已穷尽 transitive callsite。三条首片见[进展账本](large-document-p4-p6-progress.md)。
 
 统一语义见[文档根读取合同](../architecture/document-root-read-contract.md)。阶段依赖与容量范围见
 [大文档实施计划](large-document-authoring-implementation-plan.md)，格式范围见
 [ADR-0035](../adr/0035-single-project-format-baseline.md)，canonical Saved 见
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)。
 较早审查中“保留外部作者 raw 为 Saved pin”的建议已被 ADR-0036 调整：外部 raw 独立保留，
-新 Saved 绑定经领域 canonical 的不可变表示；P3-R2 是接线前置，不在 P4 重定义。
+新 Saved 绑定经领域 canonical 的不可变表示；R2 的精确 canonical Full Saved anchor 已实现，P4-A0 只冻结未来表示映射，不重定义旧 revision。
 
 ## 1. 依赖与证据规则
 
 - P3-R1/R2/R3 先形成可运行基线：原接受/完整结果、不可漂移的 Saved anchor、两个真实恢复
   checkpoint、Save tail/Unknown/原 CID 确认；本文不占用共享 Core 或唯一 QA。
-- P3-R4 先验证当前合法规模的普通项目能力、领域与依赖拓扑。P4 只扩展分页表示/新增容量，
-  不将两 owner/无依赖首片测试当作正常项目闭包；正式 UI producer 与 P2-I/P2-S 各有独立门。
+- P4-A0 可提前做受限、默认关闭的 Full reader/只读计数与累计作业协议；不增加 writer、格式、
+  配额或容量。相关 R4D Blueprint producer/身份/Saved/恢复事实稳定后才进入 A1 生产页，
+  不等待无关 UI/Scene。B1 接 R4C 元数据生命周期，B2 逐域接 R4D/E/F，C 随 A1 逐项接线。
+- D0/D1 欲开放的领域/拓扑仍依赖 R4E 多 owner/依赖与所有必要消费者，不能将两 owner/
+  无依赖首片当作正常项目闭包。GUI/属性/渲染后置；下列 GUI gate 属于 P6-gui 待验行，
+  本轮 Core/CLI/Agent、Native 文件与真实 IDB 门独立登记，不因此恢复刷新或 Preview 优化。
 - 下列十类每项最终记录精确候选 SHA/文件清单、来源/pin、命令/入口、预算计数、结果、生成物
   和未验证项。所有“应”均为待做验收，接口存在与旧报告不能填成 Passed。
 - 局部热读记录触达页/字段/依赖、全文请求/编码次数、逻辑与物理 I/O、CPU/主线程及峰值内存。
@@ -37,9 +41,11 @@
 **适配。** 活动图/节点/字段通过原 Port 读取固定 root 的必要页/typed component；不新建 Editor
 正文。保留 Input→Draft→一次 Command/Transaction 与完整结果消费；整源复制/导出显式物化。
 
-**Native gate。** 正式 UI text/width 与结构用例，Draft 更新/取消零作者变化、确认一次事务，
+**Core gate。** 当前支持 producer 的 source/权限/旧 root/累计预算/取消与结果消费；
+Full 完整物化计线性成本。**后置 GUI gate。** 正式 UI text/width 与结构用例，Draft 更新/取消零作者变化、确认一次事务，
 Undo/Redo、Save/冷开；旧 root/撤权/切换选择/迟到结果不污染新视图，固定可见量下计数可解释。
-**Web gate。** 同候选真实 Chrome/IDB 重复上述行为，记录主线程与实际 value/page 读取，编译不代验。
+**Web gate。** 同候选真实 Chrome IDB 的读取/保存恢复与实际 value/page 成本独立验证；
+真实 GUI 重复上述交互属后置门，编译不代验。
 
 ### 02 CLI / Agent 查询：局部热读
 
@@ -194,11 +200,15 @@ PreviewDocumentSync/GPU/视觉优化作为此包内容。
 局部 reader、显式全源 materializer、明确 Unsupported 或已不可达的证据。源码关键词命中不等于
 违规，可达路径消失也不能只靠整目录 allowlist。保留原 Command/历史/发布/恢复路径。
 
-P4-A 先单领域真实页与 Native/IDB 保存重开，随后 P4-B/C 扩其它领域/Catalog/消费者，P4-D
-再对同一正式 profile 开放 5k/10k、2/20/100 MiB 等经实测范围；1k 控制、文本/附件/大值与
-稀疏/密集依赖分别计费。不能凭某项完整物化成功直接开放全部容量。
+P4-A0 先 Full reader/源绑定/累计账本及未来表示映射，A1 再 Blueprint 真实页与 Native/IDB
+保存重开；B1 单列 Catalog/Folders/Archive 三层根与 retired/墓碑/revision 增长，B2 推广
+其它领域，C 从 A1 开始逐消费者闭合。D0 冻结 profile，D1 才按证据开放 5k/10k、2/20/100 MiB
+目标行。当前 Blueprint 32 MiB 正文、4 MiB delta、8 MiB 正反 Diff 不变；100 MiB 总项目含
+附件与单正文是不同声明。1k 控制、文本/附件/大值、单/多图及稀疏/密集依赖分别计费。
+容量仍需相关 R4E 与消费者，完整物化成功不能直接开放其它维度。
 
 P4 reader 接线与 RAM lease 不代表 P5 跨进程/Tab 删除保护已验收；对象可先只增不删。
 P5 必须覆盖 reader/SaveFlight/Unknown/import 等根与维护 fence 后才做真实删除；本前置不
 新增删除实现或授权。OPFS、pack 按瓶颈另包；Worker 按主线程门选择，不强加为先行条件。
-P6 联合验收需同候选串起上述全部必要门，不能用文档检查、编译、纯 codec 或旧候选报告替代。
+P6-core 与后置 P6-gui 分账，P6-final 需同候选串起上述全部必要门；输入/构建/执行/运行/GUI
+收据见[核验工具外围账本](acceptance-candidate-verifier.md)，文档检查、编译、codec 或旧报告不能替代。

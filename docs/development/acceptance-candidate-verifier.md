@@ -75,3 +75,32 @@ python3 scripts/test_verify_acceptance_candidate.py -v
 `/Volumes/App/codex/acceptance-candidate-verifier/tmp`。覆盖有效输入、错误源码/工具/锁文件、
 错误二进制、路径与软链接逃逸、类型/版本/SHA 拒绝、空名单、精确名称/数量和只读性质。
 这些是核验工具自身的回归，不替代产品测试。
+
+## P6 外围证据账本（2026-10-29 已批准）
+
+当前批准源码基线 `cb2e7972`（含蓝图界面 V3）；本次合同同步未重跑历史测试。
+P6-prep 先建外围账本/validator，状态见[P4–P6 进展](large-document-p4-p6-progress.md)，
+生产退出门见[实施计划](large-document-authoring-implementation-plan.md)。既有脚本的输入、
+输出及窄职责不变；外围 validator 也不得执行清单中的命令或认证构建来源。
+
+每个 gate 单独记录：候选 checkout/HEAD 与列出文件覆盖；源码/工具/资源指纹；构建原命令、
+toolchain/profile/features 和前后输入指纹；artifact 路径/hash/是否实际读取；测试 binary 与
+精确名单；执行命令、原 stdout/stderr、退出码；实际 Native/IDB/CLI/GUI、PID/origin/profile、
+冷/热状态、原 CID/source/plan、收据路径与未覆盖轴。字段是证据协议目标，不表示已有工具会
+自动收集或核全部字段；输入覆盖与构建来源需独立审核，hash 匹配只证明列出字节相等。
+
+状态分别保留 inputs_verified、executed、functional_pass、runtime_pass、gui_pass；不适用项
+须写理由，未请求或缺证据保持 NOT RUN/BLOCKED，不能由 inputsVerified=true 推出后续 PASS。
+仅有历史报告 recorded hash、实际文件已不存在或未提供时，artifactBytesVerified=false；
+录入 hash 不等于校验过二进制，也不能升级为当前候选真实运行。validator 对关联/字段/路径
+或现有字节的检查结论，与人工审查构建来源、实际执行及产品结论分别记账。
+
+继承行须保留原候选/测试/receipt、当前 delta、受影响路径、继承理由、替代门、未覆盖轴与
+审核人。继承只保原断言/平台/后端范围；不能把多个历史 binary 拼成最终 artifact 全测。
+首红和后续替代收据同时保留，不覆写失败历史。公共 Input/Command/Adapter 等变化先做
+影响分析，只补受影响项；没有新的变化/失败/风险时不机械重复全部历史矩阵。
+
+P6-core 保留 Native 真实文件、真实 Chrome IndexedDB、实际 CLI 与完整作品/历史/恢复及
+已批准容量、GC 后消费者；P6-gui 当前后置，真实窗口/浏览器交互与视觉单独记。
+P6-final 要求两组和相关 P4/P5 前置关联最终候选闭合。GUI 后置不删除底层 IDB 或 Input/
+Draft 正确性，也不恢复行级刷新/Preview；只读账本不新增 writer、格式、配额、容量或删除。

@@ -142,8 +142,15 @@ fn actual_native_save_verify_future_fits_original_cold_container_limit() {
     ) -> usize {
         size_of::<F>() + size_of::<Pin<Box<F>>>()
     }
-    let bytes = actual_bytes(super::save::verify::<cell_storage::DesktopFsStorage>);
+    let bytes = actual_bytes(
+        super::save::verify::<
+            crate::project_storage_host::ProjectStorageHost<cell_storage::DesktopFsStorage>,
+        >,
+    );
     println!("actual Native save::verify Future plus Pin<Box> container: {bytes} bytes");
+    for (name, child_bytes) in super::save::actual_native_child_future_sizes() {
+        println!("actual Native child {name} Future plus Pin<Box> container: {child_bytes} bytes");
+    }
     assert!(bytes > size_of::<Pin<Box<()>>>());
     assert!(
         bytes <= 32 * 1024,

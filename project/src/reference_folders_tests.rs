@@ -472,7 +472,6 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             paths: (0..=PROJECT_FOLDERS_MAX_COUNT)
                 .map(|n| AssetPath::new(format!("F{n:04}")).unwrap())
                 .collect(),
-            trash: Vec::new(),
         };
         assert!(
             crate::history::reference_folders::validate_state(
@@ -489,15 +488,8 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             version: crate::reference_format::VERSION,
             project,
             payload: crate::reference_format::Folders {
-                paths: Vec::new(),
-                trash: (0..=PROJECT_FOLDERS_MAX_COUNT)
-                    .map(|n| {
-                        let root = AssetPath::new(format!("T{n:04}")).unwrap();
-                        ProjectFolderTombstone {
-                            root: root.clone(),
-                            folders: vec![root],
-                        }
-                    })
+                paths: (0..(12 * PROJECT_FOLDERS_MAX_COUNT + 27))
+                    .map(|n| AssetPath::new(format!("T{n:06}")).unwrap())
                     .collect(),
             },
         };
@@ -569,8 +561,7 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
         .unwrap();
         assert_eq!(validated, f.session.state.folders);
         assert!(validated.contains(&AssetPath::new(escaped_name.clone()).unwrap()));
-        let mut nested = envelope.payload.clone();
-        nested.trash = vec![
+        let tombstones = vec![
             ProjectFolderTombstone {
                 root: AssetPath::new("Gone").unwrap(),
                 folders: vec![AssetPath::new("Gone").unwrap()],
@@ -583,8 +574,23 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
                 ],
             },
         ];
+        let nested = crate::reference_format::ResourceArchive {
+            entries: tombstones
+                .iter()
+                .map(|t| crate::reference_format::ResourceArchiveEntry {
+                    target: ProjectEntryRef::Folder {
+                        path: t.root.clone(),
+                    },
+                    folders: t.folders.clone(),
+                    assets: Vec::new(),
+                    dependencies: Vec::new(),
+                    entrypoints: BTreeMap::new(),
+                    owners: Vec::new(),
+                })
+                .collect(),
+        };
         let nested_envelope = crate::reference_format::Envelope {
-            role: crate::reference_format::Role::Folders,
+            role: crate::reference_format::Role::ResourceArchive,
             version: crate::reference_format::VERSION,
             project,
             payload: nested,
@@ -595,21 +601,30 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             &mut crate::reference_format::Budget::cold(),
         )
         .unwrap();
-        let decoded: crate::reference_format::Envelope<crate::reference_format::Folders> =
+        let decoded: crate::reference_format::Envelope<crate::reference_format::ResourceArchive> =
             crate::reference_format::decode(
                 &bytes,
-                crate::reference_format::Role::Folders,
+                crate::reference_format::Role::ResourceArchive,
                 &mut crate::reference_format::Budget::cold(),
             )
             .unwrap();
         assert_eq!(decoded.payload, nested_envelope.payload);
-        let restored_state = crate::history::reference_folders::validate_state(
+        super::super::reference_resource_archive::validate_archive_metadata(
             &decoded.payload,
             &f.session.state.catalog,
             &mut crate::reference_format::Budget::cold(),
         )
         .unwrap();
-        assert_eq!(restored_state.folders, f.session.state.folders);
-        assert_eq!(restored_state.tombstones.len(), 2);
+        assert_eq!(validated, f.session.state.folders);
+        assert_eq!(decoded.payload.entries.len(), 2);
+        for (actual, expected) in decoded.payload.entries.iter().zip(&tombstones) {
+            assert_eq!(
+                actual.target,
+                ProjectEntryRef::Folder {
+                    path: expected.root.clone()
+                }
+            );
+            assert_eq!(actual.folders, expected.folders);
+        }
     });
 }

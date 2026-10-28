@@ -258,7 +258,25 @@ impl ProjectResourceState {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectResourceTopologyState {
+    pub catalog: ResourceCatalog,
+    pub folders: BTreeSet<AssetPath>,
+    pub tombstones: Vec<ProjectResourceTombstone>,
+    pub entrypoints: BTreeMap<String, AssetId>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectResourceBodyTransition {
+    pub owner: AssetId,
+    pub before: Option<ProjectWorkingCopy>,
+    pub after: Option<ProjectWorkingCopy>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectResourceOperation {
+    ApplyResourceTopology {
+        before: Box<ProjectResourceTopologyState>,
+        after: Box<ProjectResourceTopologyState>,
+        bodies: Vec<ProjectResourceBodyTransition>,
+    },
     SetCheckpoint {
         id: db::ProjectCheckpointId,
         before: Option<Box<db::ProjectCheckpoint>>,
@@ -274,6 +292,14 @@ pub enum ProjectResourceOperation {
         path: AssetPath,
         before: bool,
         after: bool,
+    },
+    /// 目录根结构证明决定写能力；内部资产的suffix不能被任意跨父重写。
+    SetFolderAssetPath {
+        id: AssetId,
+        before_root: AssetPath,
+        after_root: AssetPath,
+        before_path: AssetPath,
+        after_path: AssetPath,
     },
     /// 窄路径操作保留之后Save发布的版本pin与时间。
     SetAssetPath {
@@ -374,6 +400,61 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                     .map(|c| c.message.len() + c.revisions.len() * 64)
                     .sum(),
                 Self::SetFolder { path, .. } => path.as_str().len(),
+                Self::ApplyResourceTopology {
+                    before,
+                    after,
+                    bodies,
+                } => {
+                    let meta = |v: &ProjectResourceTopologyState| {
+                        v.catalog
+                            .assets
+                            .values()
+                            .chain(v.catalog.retired_assets.values())
+                            .map(estimate_asset)
+                            .sum::<usize>()
+                            .saturating_add(
+                                v.catalog
+                                    .revisions
+                                    .values()
+                                    .map(|r| {
+                                        256 + r.message.len()
+                                            + r.blobs
+                                                .iter()
+                                                .map(|b| b.role.len() + 96)
+                                                .sum::<usize>()
+                                    })
+                                    .sum::<usize>(),
+                            )
+                            .saturating_add(
+                                v.folders
+                                    .iter()
+                                    .map(|p| p.as_str().len() + 96)
+                                    .sum::<usize>(),
+                            )
+                            .saturating_add(
+                                v.tombstones.iter().map(estimate_tombstone).sum::<usize>(),
+                            )
+                    };
+                    meta(before).saturating_add(meta(after)).saturating_add(
+                        bodies
+                            .iter()
+                            .flat_map(|r| r.before.iter().chain(r.after.iter()))
+                            .map(estimate_working_copy)
+                            .sum::<usize>(),
+                    )
+                }
+                Self::SetFolderAssetPath {
+                    before_root,
+                    after_root,
+                    before_path,
+                    after_path,
+                    ..
+                } => {
+                    before_root.as_str().len()
+                        + after_root.as_str().len()
+                        + before_path.as_str().len()
+                        + after_path.as_str().len()
+                }
                 Self::SetAssetPath {
                     before_path,
                     after_path,
@@ -515,6 +596,158 @@ impl ProjectResourceOperation {
                 if reverse { *before } else { *after },
                 "folder",
             ),
+            Self::ApplyResourceTopology {
+                before,
+                after,
+                bodies,
+            } => {
+                let (source, next) = if reverse {
+                    (after.as_ref(), before.as_ref())
+                } else {
+                    (before.as_ref(), after.as_ref())
+                };
+                let same_business = |a: &ResourceCatalog, b: &ResourceCatalog| {
+                    a.project_id == b.project_id
+                        && a.assets.len() == b.assets.len()
+                        && a.assets.iter().all(|(id, a)| {
+                            b.assets.get(id).is_some_and(|b| {
+                                a.id == b.id
+                                    && a.kind == b.kind
+                                    && a.path == b.path
+                                    && a.display_name == b.display_name
+                                    && a.tags == b.tags
+                                    && a.created_at == b.created_at
+                            })
+                        })
+                };
+                if !same_business(&target.catalog, &source.catalog)
+                    || target.folders != source.folders
+                    || target.tombstones != source.tombstones
+                    || target.entrypoints != source.entrypoints
+                {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "resource topology semantic source changed".into(),
+                    ));
+                }
+                for body in bodies {
+                    let expected = if reverse { &body.after } else { &body.before };
+                    let actual = target.working_copies.get(&body.owner);
+                    let equal = match (actual, expected) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => {
+                            a.domain == b.domain && a.revision == b.revision
+                            // 确切Image身份由reference原effect/source解释器校验；冷解码Arc不是持久身份。
+                        }
+                        _ => false,
+                    };
+                    if !equal {
+                        return Err(ProjectResourceOperationError::StateMismatch(
+                            "resource topology original body changed".into(),
+                        ));
+                    }
+                }
+                let mut known = target.catalog.retired_assets.clone();
+                known.extend(target.catalog.assets.iter().map(|(k, v)| (*k, v.clone())));
+                let mut active = BTreeMap::new();
+                for (id, business) in &next.catalog.assets {
+                    let mut record = known.get(id).cloned().unwrap_or_else(|| business.clone());
+                    if record.id != business.id
+                        || record.kind != business.kind
+                        || record.created_at != business.created_at
+                    {
+                        return Err(ProjectResourceOperationError::StateMismatch(
+                            "resource topology static identity changed".into(),
+                        ));
+                    }
+                    record.path = business.path.clone();
+                    record.display_name = business.display_name.clone();
+                    record.tags = business.tags.clone();
+                    active.insert(*id, record);
+                }
+                for (id, record) in &next.catalog.retired_assets {
+                    known.entry(*id).or_insert_with(|| record.clone());
+                }
+                for id in active.keys() {
+                    known.remove(id);
+                }
+                for (id, record) in source
+                    .catalog
+                    .revisions
+                    .iter()
+                    .chain(next.catalog.revisions.iter())
+                {
+                    if target
+                        .catalog
+                        .revisions
+                        .get(id)
+                        .is_some_and(|old| old != record)
+                    {
+                        return Err(ProjectResourceOperationError::StateMismatch(
+                            "immutable resource revision changed".into(),
+                        ));
+                    }
+                    target
+                        .catalog
+                        .revisions
+                        .entry(*id)
+                        .or_insert_with(|| record.clone());
+                }
+                target.catalog.assets = active;
+                target.catalog.retired_assets = known;
+                target.catalog.updated_at = target.catalog.updated_at.max(next.catalog.updated_at);
+                target.folders = next.folders.clone();
+                target.tombstones = next.tombstones.clone();
+                target.entrypoints = next.entrypoints.clone();
+                for body in bodies {
+                    let replacement = if reverse { &body.before } else { &body.after };
+                    match replacement {
+                        Some(copy) => {
+                            target.working_copies.insert(body.owner, copy.clone());
+                        }
+                        None => {
+                            target.working_copies.remove(&body.owner);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Self::SetFolderAssetPath {
+                id,
+                before_root,
+                after_root,
+                before_path,
+                after_path,
+            } => {
+                let (source_root, target_root, source, target_path) = if reverse {
+                    (after_root, before_root, after_path, before_path)
+                } else {
+                    (before_root, after_root, before_path, after_path)
+                };
+                let suffix = source
+                    .as_str()
+                    .strip_prefix(source_root.as_str())
+                    .filter(|s| s.starts_with('/'))
+                    .ok_or_else(|| {
+                        ProjectResourceOperationError::StateMismatch(
+                            "folder asset source prefix".into(),
+                        )
+                    })?;
+                if target_path.as_str().strip_prefix(target_root.as_str()) != Some(suffix) {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "folder asset target suffix changed".into(),
+                    ));
+                }
+                let asset = target.catalog.assets.get_mut(id).ok_or_else(|| {
+                    ProjectResourceOperationError::StateMismatch("folder asset missing".into())
+                })?;
+                if asset.path != *source {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "folder asset original path changed".into(),
+                    ));
+                }
+                asset.path.clone_from(target_path);
+                Ok(())
+            }
             Self::SetAssetPath {
                 id,
                 before_path,

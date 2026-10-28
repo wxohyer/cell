@@ -97,6 +97,19 @@ C1已沿现有owner的窄路径操作、原来源proof与逻辑保存选择闭�
 [ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)，当前退出门以
 [矩阵](large-document-p3-r4-capability-matrix.md#8-r4c-当前资产生命周期缺口与阶段)和阶段记录为准。
 
+2026-10-28用户调整后，C2–C5改为联合开发批次：C3创建、C4删除/恢复、C5复制并行，
+先统一owner生命周期、稀疏Saved、一般Archive、身份/版本保留与同一保存恢复接口，
+各producer只准备候选，不各建writer或保存模型。开发期间仅做必要编译/静态检查；
+全部代码集成冻结后统一执行一轮受影响功能、Native真实文件、真实Chrome IDB及CLI
+无界面验收，修复后只补受影响项，不按四个producer重复建矩阵或分别提交。
+领域仍遵当前canonical准入，产品Blueprint先行，UI/Scene/Library和引用基础不暗中强开；
+设计见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+
+该联合批次已完成限定Blueprint核心的20项唯一功能门与实际CLI原项目恢复、两次
+新PID冷开/正式关闭；修复后只重跑受影响7项，其余按源码分支继承，实际证据与
+旧unknown/forced退出边界见[阶段记录](large-document-p2-p3-progress.md)。本片按一个
+独立提交交付；后续R4D/E/F、GUI/属性/渲染与Preview保持原边界，不自动开放。
+
 ### R3 子片边界与当前进展
 
 R3-D本轮从`1e0e45d2`接续，有限退出条件为：真实Save Source/Intent/Final三个进程

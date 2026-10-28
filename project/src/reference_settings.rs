@@ -174,6 +174,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             "Settings original folders source mismatch",
         )?;
         let effect = refs::Effect::Settings {
+            before_archive: reference.archive.clone(),
             before_folders,
             before_catalog: reference.catalog.clone(),
             after_catalog: catalog.clone(),

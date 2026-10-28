@@ -20,6 +20,36 @@ pub struct ProjectChangeSet {
     origin: crate::entry_origin::EntryOrigin,
     reference_entry: Option<Arc<crate::reference_format::StoredEntry>>,
     asset_path_catalogs: Option<Arc<AssetPathCatalogProof>>,
+    resource_archives: Option<
+        Arc<(
+            (
+                crate::reference_format::ObjectRef,
+                Arc<crate::reference_format::ResourceArchive>,
+            ),
+            (
+                crate::reference_format::ObjectRef,
+                Arc<crate::reference_format::ResourceArchive>,
+            ),
+        )>,
+    >,
+    resource_settings: Option<
+        Arc<(
+            (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
+            (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
+        )>,
+    >,
+    resource_folders: Option<
+        Arc<(
+            (
+                crate::reference_format::ObjectRef,
+                Arc<crate::reference_format::Folders>,
+            ),
+            (
+                crate::reference_format::ObjectRef,
+                Arc<crate::reference_format::Folders>,
+            ),
+        )>,
+    >,
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +100,9 @@ impl ProjectChangeSet {
             data: Arc::new(data),
             reference_entry: None,
             asset_path_catalogs: None,
+            resource_archives: None,
+            resource_folders: None,
+            resource_settings: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::Constructed,
             ),
@@ -80,6 +113,9 @@ impl ProjectChangeSet {
             data: Arc::new(data),
             reference_entry: None,
             asset_path_catalogs: None,
+            resource_archives: None,
+            resource_folders: None,
+            resource_settings: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::RecoveryRecord,
             ),
@@ -104,9 +140,12 @@ impl ProjectChangeSet {
                 ..
             } => (before_catalog, after_catalog),
             refs::Effect::SavedSelection {
-                asset_paths: Some(paths),
+                resource_catalog: Some(paths),
                 ..
             } => (&paths.before, &paths.after),
+            refs::Effect::ResourceTopology { before, after, .. } => {
+                (&before.catalog, &after.catalog)
+            }
             _ => return Err(refs::invalid("Entry has no bound asset path endpoints")),
         };
         refs::require(
@@ -125,10 +164,7 @@ impl ProjectChangeSet {
                 "path cache typed Catalog reference mismatch",
             )?;
         }
-        crate::history::reference_asset_paths::require_static_assets(
-            before.1.as_ref(),
-            after.1.as_ref(),
-        )?;
+
         let metadata = (std::mem::size_of::<AssetPathCatalogProof>()
             + 4 * std::mem::size_of::<usize>()) as u64;
         b.work(metadata)?;
@@ -146,6 +182,189 @@ impl ProjectChangeSet {
             Some(&cache.before.1)
         } else if cache.after.0 == *reference {
             Some(&cache.after.1)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn with_resource_archives(
+        mut self,
+        before: (
+            crate::reference_format::ObjectRef,
+            Arc<crate::reference_format::ResourceArchive>,
+        ),
+        after: (
+            crate::reference_format::ObjectRef,
+            Arc<crate::reference_format::ResourceArchive>,
+        ),
+        b: &mut crate::reference_format::Budget,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        use crate::reference_format as refs;
+        let effect = &self
+            .reference_entry
+            .as_ref()
+            .ok_or_else(|| refs::invalid("resource cache requires bound Entry"))?
+            .effect;
+        let (old, next) = match effect {
+            refs::Effect::SavedSelection {
+                archive: Some(edge),
+                ..
+            } => (&edge.before, &edge.after),
+            refs::Effect::ResourceTopology { before, after, .. } => {
+                (&before.archive, &after.archive)
+            }
+            _ => return Err(refs::invalid("Entry lacks bound archive endpoints")),
+        };
+        refs::require(
+            before.0 == *old && after.0 == *next,
+            "resource cache original endpoints",
+        )?;
+        for (reference, value) in [&before, &after] {
+            let actual = refs::ObjectBatch::default().put(
+                reference.project,
+                refs::Role::ResourceArchive,
+                value.as_ref(),
+                b,
+            )?;
+            refs::require(actual == *reference, "resource cache typed identity")?;
+        }
+        b.work(1024)?;
+        b.stage(1024)?;
+        b.resident(1024)?;
+        self.resource_archives = Some(Arc::new((before, after)));
+        Ok(self)
+    }
+    pub(crate) fn resource_archive(
+        &self,
+        reference: &crate::reference_format::ObjectRef,
+    ) -> Option<&Arc<crate::reference_format::ResourceArchive>> {
+        let pair = self.resource_archives.as_ref()?;
+        if pair.0.0 == *reference {
+            Some(&pair.0.1)
+        } else if pair.1.0 == *reference {
+            Some(&pair.1.1)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn with_resource_folders(
+        mut self,
+        before: (
+            crate::reference_format::ObjectRef,
+            Arc<crate::reference_format::Folders>,
+        ),
+        after: (
+            crate::reference_format::ObjectRef,
+            Arc<crate::reference_format::Folders>,
+        ),
+        b: &mut crate::reference_format::Budget,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        use crate::reference_format as refs;
+        let effect = &self
+            .reference_entry
+            .as_ref()
+            .ok_or_else(|| refs::invalid("resource cache requires bound Entry"))?
+            .effect;
+        let (old, next) = match effect {
+            refs::Effect::SavedSelection {
+                folders: Some(edge),
+                ..
+            } => (&edge.before, &edge.after),
+            refs::Effect::ResourceTopology { before, after, .. } => {
+                (&before.folders, &after.folders)
+            }
+            refs::Effect::AssetPaths {
+                before_folders,
+                after_folders,
+                ..
+            } => (before_folders, after_folders),
+            _ => return Err(refs::invalid("Entry lacks bound folders endpoints")),
+        };
+        refs::require(
+            before.0 == *old && after.0 == *next,
+            "resource cache original endpoints",
+        )?;
+        for (reference, value) in [&before, &after] {
+            let actual = refs::ObjectBatch::default().put(
+                reference.project,
+                refs::Role::Folders,
+                value.as_ref(),
+                b,
+            )?;
+            refs::require(actual == *reference, "resource cache typed identity")?;
+        }
+        b.work(1024)?;
+        b.stage(1024)?;
+        b.resident(1024)?;
+        self.resource_folders = Some(Arc::new((before, after)));
+        Ok(self)
+    }
+    pub(crate) fn resource_folders(
+        &self,
+        reference: &crate::reference_format::ObjectRef,
+    ) -> Option<&Arc<crate::reference_format::Folders>> {
+        let pair = self.resource_folders.as_ref()?;
+        if pair.0.0 == *reference {
+            Some(&pair.0.1)
+        } else if pair.1.0 == *reference {
+            Some(&pair.1.1)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn with_resource_settings(
+        mut self,
+        before: (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
+        after: (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
+        b: &mut crate::reference_format::Budget,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        use crate::reference_format as refs;
+        let effect = &self
+            .reference_entry
+            .as_ref()
+            .ok_or_else(|| refs::invalid("settings cache requires bound Entry"))?
+            .effect;
+        let (old, next) = match effect {
+            refs::Effect::SavedSelection {
+                settings: Some(edge),
+                ..
+            } => (&edge.before, &edge.after),
+            refs::Effect::ResourceTopology { before, after, .. } => {
+                (&before.settings, &after.settings)
+            }
+            refs::Effect::Settings { before, after, .. } => (before, after),
+            _ => return Err(refs::invalid("Entry lacks settings endpoints")),
+        };
+        refs::require(
+            before.0 == *old && after.0 == *next,
+            "settings cache source",
+        )?;
+        for (reference, value) in [&before, &after] {
+            let actual = refs::ObjectBatch::default().put(
+                reference.project,
+                refs::Role::Settings,
+                value.as_ref(),
+                b,
+            )?;
+            refs::require(actual == *reference, "settings cache typed identity")?;
+        }
+        b.work(1024)?;
+        b.stage(1024)?;
+        b.resident(1024)?;
+        self.resource_settings = Some(Arc::new((before, after)));
+        Ok(self)
+    }
+    pub(crate) fn resource_settings(
+        &self,
+        reference: &crate::reference_format::ObjectRef,
+    ) -> Option<&Arc<db::ProjectSettings>> {
+        let pair = self.resource_settings.as_ref()?;
+        if pair.0.0 == *reference {
+            Some(&pair.0.1)
+        } else if pair.1.0 == *reference {
+            Some(&pair.1.1)
         } else {
             None
         }
@@ -690,6 +909,143 @@ impl ProjectChangeSet {
         })
     }
 
+    pub(crate) fn with_resource_topology_operation(
+        mut self,
+        catalog: &db::ResourceCatalog,
+        operation: ProjectResourceOperation,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        let mut operations = ChangeSet::new(self.id, self.label.clone());
+        operations.push(operation);
+        self.operations = operations;
+        let forward = crate::authorization::requirements(
+            catalog,
+            self.operations(),
+            self.capability(),
+            false,
+        );
+        let reverse =
+            crate::authorization::requirements(catalog, self.operations(), self.capability(), true);
+        self.forward_requirements.extend(forward);
+        self.reverse_requirements.extend(reverse);
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        Ok(self)
+    }
+
+    pub(crate) fn rebuild_resource_proposal(
+        mut self,
+        before: &ProjectResourceState,
+        after: &ProjectResourceState,
+        forward: Vec<ProjectChange>,
+        reverse: Vec<ProjectChange>,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        let fresh = Self::from_states(
+            self.id,
+            self.label.clone(),
+            self.merge_key.clone(),
+            before,
+            after,
+            forward,
+            reverse,
+            self.capability.clone(),
+            self.dependency_impact.clone(),
+        );
+        self.operations = fresh.operations.clone();
+        self.forward_changes = fresh.forward_changes.clone();
+        self.reverse_changes = fresh.reverse_changes.clone();
+        self.forward_requirements
+            .extend(fresh.forward_requirements.iter().cloned());
+        self.reverse_requirements
+            .extend(fresh.reverse_requirements.iter().cloned());
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        Ok(self)
+    }
+
+    pub(crate) fn narrow_resource_paths(
+        mut self,
+        catalog: &db::ResourceCatalog,
+        roots: &[(db::AssetPath, db::AssetPath)],
+    ) -> Result<Self, crate::ProjectCommandError> {
+        use crate::reference_format as refs;
+        let mut result = ChangeSet::new(self.id, self.label.clone());
+        for operation in self.operations() {
+            match operation {
+                ProjectResourceOperation::SetFolder { .. } => result.push(operation.clone()),
+                ProjectResourceOperation::SetAsset {
+                    id,
+                    before: Some(old),
+                    after: Some(new),
+                } => {
+                    let mut expected = (**old).clone();
+                    expected.path = new.path.clone();
+                    expected.display_name = new.display_name.clone();
+                    refs::require(expected == **new, "path proposal changed non-path fields")?;
+                    if let Some((before_root, after_root)) = roots.iter().find(|(before, _)| {
+                        old.path
+                            .as_str()
+                            .strip_prefix(before.as_str())
+                            .is_some_and(|s| s.starts_with('/'))
+                    }) {
+                        refs::require(
+                            old.display_name == new.display_name,
+                            "folder rewrite renamed asset leaf",
+                        )?;
+                        let suffix = old
+                            .path
+                            .as_str()
+                            .strip_prefix(before_root.as_str())
+                            .ok_or_else(|| refs::invalid("folder path source"))?;
+                        refs::require(
+                            new.path.as_str().strip_prefix(after_root.as_str()) == Some(suffix),
+                            "folder path target suffix",
+                        )?;
+                        result.push(ProjectResourceOperation::SetFolderAssetPath {
+                            id: *id,
+                            before_root: before_root.clone(),
+                            after_root: after_root.clone(),
+                            before_path: old.path.clone(),
+                            after_path: new.path.clone(),
+                        });
+                    } else {
+                        refs::require(
+                            roots.is_empty(),
+                            "asset path not owned by original Folder root",
+                        )?;
+                        result.push(ProjectResourceOperation::SetAssetPath {
+                            id: *id,
+                            before_path: old.path.clone(),
+                            after_path: new.path.clone(),
+                            before_display_name: old.display_name.clone(),
+                            after_display_name: new.display_name.clone(),
+                        });
+                    }
+                }
+                _ => return Err(refs::invalid("path proposal changed non-path state")),
+            }
+        }
+        self.operations = result;
+        let forward = crate::authorization::requirements(
+            catalog,
+            self.operations(),
+            self.capability(),
+            false,
+        );
+        let reverse =
+            crate::authorization::requirements(catalog, self.operations(), self.capability(), true);
+        self.forward_requirements.extend(forward);
+        self.reverse_requirements.extend(reverse);
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        Ok(self)
+    }
+
     /// 仅reference资产路径producer使用；不把全Record放进可逆历史覆盖后续发布pin。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_asset_path_states(
@@ -1033,7 +1389,13 @@ impl ProjectChangeSet {
             } else {
                 self.forward_requirements.iter()
             }
-            .filter(|requirement| requirement.capability.as_str() == "asset.view")
+            .filter(|requirement| {
+                requirement.capability.as_str() == "asset.view"
+                    || requirement.capability.as_str() == "project.view"
+                    || self.reference_entry.as_ref().is_some_and(|e| {
+                        matches!(e.effect, crate::reference_format::Effect::AssetPaths { .. })
+                    })
+            })
             .cloned(),
         );
         requirements.sort();

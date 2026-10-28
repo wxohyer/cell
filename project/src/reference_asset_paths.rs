@@ -68,8 +68,6 @@ pub(crate) fn require_static_assets(
         a.project_id == b.project_id
             && a.assets.len() <= 2
             && a.assets.len() == b.assets.len()
-            && a.retired_assets.is_empty()
-            && b.retired_assets.is_empty()
             && a.dependencies.is_empty()
             && b.dependencies.is_empty()
             && a.assets.iter().all(|(id, old)| {
@@ -147,6 +145,32 @@ pub(crate) fn logical_id(
     )
 }
 
+pub(crate) fn is_joint_path_command(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+) -> bool {
+    if is_asset_path_command(command) {
+        return true;
+    }
+    let targets: Vec<_> = match command {
+        ProjectCommand::RenameEntry { target, .. } => vec![target],
+        ProjectCommand::MoveEntries { targets, .. } => targets.iter().collect(),
+        _ => return false,
+    };
+    targets.iter().any(|target| {
+        if let crate::ProjectEntryRef::Folder { path } = target {
+            state.catalog.assets.values().any(|a| {
+                a.path
+                    .as_str()
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|s| s.starts_with('/'))
+            })
+        } else {
+            false
+        }
+    })
+}
+
 pub(crate) fn is_asset_path_command(command: &ProjectCommand) -> bool {
     match command {
         ProjectCommand::RenameEntry {
@@ -210,9 +234,7 @@ pub(crate) fn change(
         }
     };
     refs::require(
-        state.catalog.assets.len() <= 2
-            && super::reference_folders::pure_folder_trash(state)
-            && state.catalog.dependencies.is_empty(),
+        state.catalog.assets.len() <= 2 && state.catalog.dependencies.is_empty(),
         "asset path owner profile",
     )?;
     super::reference_folders::reserve_state(state, 4, b)?;
@@ -276,13 +298,41 @@ pub(crate) fn change(
     .with_additional_requirements(requirements))
 }
 
+pub(crate) fn change_with_request(
+    state: &ProjectResourceState,
+    request: &ProjectSessionEditRequest,
+    id: db::ChangeSetId,
+    b: &mut refs::Budget,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    if is_asset_path_command(&request.command.command) {
+        return change(
+            state,
+            &request.command.command,
+            id,
+            &request.command.label,
+            b,
+        );
+    }
+    let roots =
+        super::reference_resource_paths::folder_root_mappings(state, &request.command.command)?;
+    let proposal = super::reference_resource_paths::prepare_reference_resource_paths(
+        state,
+        &request.command,
+        id,
+        b,
+    )?;
+    proposal.narrow_resource_paths(&state.catalog, &roots)
+}
+
 pub(super) struct AssetPathsStage {
     pub change: ProjectChangeSet,
+    pub folders: refs::ObjectRef,
+    pub folders_value: Arc<refs::Folders>,
     pub catalog: refs::ObjectRef,
     pub catalog_value: Arc<ResourceCatalog>,
-    pub selected_asset_catalog: Option<refs::ObjectRef>,
-    pub selected_asset_catalog_ref: refs::ObjectRef,
-    pub selected_asset_catalog_value: Arc<ResourceCatalog>,
+
+    pub selected_resource_catalog: refs::ObjectRef,
+    pub selected_resource_catalog_value: Arc<ResourceCatalog>,
     pub objects: refs::ObjectBatch,
     pub noop: bool,
 }
@@ -297,11 +347,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .as_ref()
             .ok_or_else(|| refs::invalid("asset path authority missing"))?;
         self.authorize(&request.command.principal, "project.view")?;
-        let mut change = change(
+        if !is_asset_path_command(&request.command.command) {
+            for required in super::reference_resource_paths::resource_path_requirements(
+                &self.state,
+                &request.command.command,
+                b,
+            )? {
+                self.authorize_requirement(&request.command.principal, &required)?;
+            }
+        }
+        let mut change = change_with_request(
             &self.state,
-            &request.command.command,
+            request,
             logical_id(runtime.project, request, &runtime.catalog, b)?,
-            &request.command.label,
             b,
         )?;
         self.authorize_change_set(&request.command.principal, &change, false)?;
@@ -312,12 +370,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "asset path noop diff",
             )?;
             return Ok(AssetPathsStage {
+                folders: runtime.folders_ref.clone(),
+                folders_value: runtime.folders_value.clone(),
                 change,
                 catalog: runtime.catalog.clone(),
                 catalog_value: runtime.catalog_value.clone(),
-                selected_asset_catalog: runtime.selected_asset_catalog.clone(),
-                selected_asset_catalog_ref: runtime.selected_asset_catalog_ref.clone(),
-                selected_asset_catalog_value: runtime.selected_asset_catalog_value.clone(),
+                selected_resource_catalog: runtime.selected_resource_catalog.clone(),
+                selected_resource_catalog_value: runtime.selected_resource_catalog_value.clone(),
                 objects,
                 noop: true,
             });
@@ -358,7 +417,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             before_folders == runtime.folders_ref,
             "asset path original folders source mismatch",
         )?;
+        let next_folders_value = super::reference_folders::from_state(&candidate, b)?;
+        let next_folders =
+            objects.put(runtime.project, refs::Role::Folders, &next_folders_value, b)?;
+        let next_folders_value = Arc::new(next_folders_value);
         let effect = refs::Effect::AssetPaths {
+            before_archive: runtime.archive.clone(),
+            before_settings: runtime.settings.clone(),
+            after_folders: next_folders.clone(),
             before_folders,
             before_catalog: before,
             after_catalog: catalog.clone(),
@@ -404,6 +470,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let stored = objects.put(runtime.project, refs::Role::HistoryEntry, &wire, b)?;
         objects.ledger_entry(&stored, &wire, &effect);
         Ok(AssetPathsStage {
+            folders: next_folders.clone(),
+            folders_value: next_folders_value.clone(),
             change: change
                 .with_reference_entry(refs::StoredEntry {
                     reference: stored,
@@ -414,12 +482,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     (runtime.catalog.clone(), runtime.catalog_value.clone()),
                     (catalog.clone(), catalog_value.clone()),
                     b,
+                )?
+                .with_resource_folders(
+                    (runtime.folders_ref.clone(), runtime.folders_value.clone()),
+                    (next_folders, next_folders_value),
+                    b,
                 )?,
             catalog,
             catalog_value,
-            selected_asset_catalog: Some(runtime.selected_asset_catalog_ref.clone()),
-            selected_asset_catalog_ref: runtime.selected_asset_catalog_ref.clone(),
-            selected_asset_catalog_value: runtime.selected_asset_catalog_value.clone(),
+
+            selected_resource_catalog: runtime.selected_resource_catalog.clone(),
+            selected_resource_catalog_value: runtime.selected_resource_catalog_value.clone(),
             objects,
             noop: false,
         })
@@ -453,10 +526,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut b = refs::Budget::cold();
         let (catalog_ref, explicit_root) = match query.source {
             ProjectAssetPathsSource::Author => (runtime.catalog.clone(), true),
-            ProjectAssetPathsSource::SelectedSaved => (
-                runtime.selected_asset_catalog_ref.clone(),
-                runtime.selected_asset_catalog.is_some(),
-            ),
+            ProjectAssetPathsSource::SelectedSaved => {
+                (runtime.selected_resource_catalog.clone(), true)
+            }
             ProjectAssetPathsSource::Published => {
                 let publication: refs::PublishedCommit = refs::read_mixed(
                     &self.storage,
@@ -480,7 +552,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )
         .await?;
         db::validate_catalog(&catalog).map_err(|e| refs::invalid(e.to_string()))?;
-        require_static_assets(&catalog, &self.state.catalog)?;
+        refs::require(
+            catalog.project_id == self.state.catalog.project_id
+                && catalog.assets.len() <= 2
+                && catalog.assets.iter().all(|(id, asset)| {
+                    self.state
+                        .catalog
+                        .assets
+                        .get(id)
+                        .or_else(|| self.state.catalog.retired_assets.get(id))
+                        .is_some_and(|known| {
+                            known.id == asset.id
+                                && known.kind == asset.kind
+                                && known.created_at == asset.created_at
+                        })
+                }),
+            "source path known inventory",
+        )?;
         for id in catalog.assets.keys() {
             self.authorize_requirement(
                 principal,
@@ -501,7 +589,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 || self.access_mode != ProjectAccessMode::Writable,
             author_dirty_vs_selected: !same_paths(
                 &self.state.catalog,
-                runtime.selected_asset_catalog_value.as_ref(),
+                runtime.selected_resource_catalog_value.as_ref(),
             ),
         };
         refs::encode(&view, refs::DATA_BYTES, &mut b)?;

@@ -11,8 +11,12 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum ProjectChange {
-    /// 资产路径的逻辑Saved选择；不覆盖正文版本或物理Published路径。
-    AssetPathsSavedSelectionChanged {
+    ResourceArchiveSavedSelectionChanged {
+        before: db::BlobId,
+        after: db::BlobId,
+    },
+    /// 资产库存与业务元数据的逻辑Saved选择；不覆盖正文版本或实际Published。
+    ResourceSavedSelectionChanged {
         before: db::BlobId,
         after: db::BlobId,
     },

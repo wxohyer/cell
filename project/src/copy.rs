@@ -1,3 +1,4 @@
+use crate::reference_format as refs;
 use crate::{
     ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError, ProjectCommandRequest,
     ProjectDependencyImpact, ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectErrorCode,
@@ -5,6 +6,7 @@ use crate::{
 };
 use cell_id::NamespacedIdGenerator;
 use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
+use chrono::{DateTime, Utc};
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +19,42 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
     request: &ProjectCommandRequest,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
+    Ok(
+        prepare_copy_recorded(storage, state, request, adapters, Utc::now(), None)
+            .await?
+            .proposal,
+    )
+}
+
+/// 实际内容证据独立于语义Image身份；None是实际作者正文，Some是所属的确切不可变版本。
+#[derive(Clone, Debug)]
+pub(crate) struct CopyContentEvidence {
+    pub(crate) owner: AssetId,
+    pub(crate) revision: Option<AssetRevisionId>,
+    pub(crate) content: db::BlobReference,
+}
+
+pub(crate) struct PreparedReferenceCopy {
+    pub(crate) proposal: ProjectChangeSet,
+    pub(crate) identity_map: ProjectDocumentIdentityMap,
+    pub(crate) source_contents: Vec<CopyContentEvidence>,
+    pub(crate) output_contents: Vec<CopyContentEvidence>,
+}
+
+pub(crate) struct ReferenceCopyContext<'a> {
+    pub(crate) pending: &'a refs::ObjectBatch,
+    pub(crate) budget: &'a mut refs::Budget,
+}
+
+/// 两格式共用确切版本闭包、原CID命名空间与Adapter复制器；原prepare记录一次时刻，重放只接收它。
+pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    request: &ProjectCommandRequest,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    now: DateTime<Utc>,
+    mut reference: Option<ReferenceCopyContext<'_>>,
+) -> Result<PreparedReferenceCopy, ProjectCommandError> {
     let ProjectCommand::DuplicateAssets {
         assets,
         destination,
@@ -35,7 +73,6 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         .map(|source| (*source, ids.derive(format!("copy/asset/{source}"))))
         .collect();
     let mut after = state.clone();
-    let now = chrono::Utc::now();
     for (source, target) in &mapping {
         if state.catalog.assets.contains_key(target)
             || state.catalog.retired_assets.contains_key(target)
@@ -82,6 +119,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
     let mut input_budget = 0_usize;
     let mut reference_budget = 0_usize;
     let mut initial_documents = BTreeMap::new();
+    let mut source_contents = Vec::new();
+    let mut output_contents = Vec::new();
     for source in &selected {
         let original = &state.catalog.assets[source];
         let adapter = adapter_for(
@@ -91,12 +130,16 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         )?;
         if let Some(copy) = state.working_copies.get(source) {
             input_budget = checked_budget(input_budget, copy.bytes.len() as u64)?;
+            charge_body_pass(&mut reference, copy.bytes.len() as u64, 3, 0)?;
+            source_contents.push(content_evidence(*source, None, &copy.bytes));
             collect_pinned(
                 adapter,
                 &copy.bytes,
                 &selected,
                 &mut needed,
                 &mut reference_budget,
+                state,
+                &mut reference,
             )?;
         } else if original.current_revision.is_none()
             && let Some(adapter) = adapter
@@ -109,6 +152,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                 &selected,
                 &mut needed,
                 &mut reference_budget,
+                state,
+                &mut reference,
             )?;
             initial_documents.insert(*source, bytes);
         }
@@ -125,7 +170,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
                 "copy cannot reconstruct the referenced exact revision",
             )
         })?;
-        if revision.asset_id != source {
+        if revision.id != old_revision || revision.asset_id != source {
             return Err(invalid("copy exact revision belongs to another source"));
         }
         let primary = revision
@@ -133,24 +178,24 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             .iter()
             .find(|blob| blob.role == "content")
             .ok_or_else(|| invalid("copy revision has no primary content"))?;
-        input_budget = checked_budget(input_budget, primary.len)?;
-        let hash = primary.blob.hex();
-        let path = VirtualPath::new(
-            StorageScheme::Project,
-            format!(".cell/objects/{}/{}", &hash[..2], hash),
-        )
-        .map_err(invalid)?;
-        let bytes = storage
-            .read_async(
-                &path,
-                &OperationContext::default().with_budget(64 * 1024 * 1024),
-            )
-            .await
-            .map_err(invalid)?;
-        if BlobId::for_bytes(&bytes) != primary.blob || bytes.len() as u64 != primary.len {
-            return Err(invalid("copy source object failed integrity validation"));
+        if reference.is_some() && (revision.blobs.len() != 1 || primary.role != "content") {
+            return Err(unsupported(
+                "reference copy requires one exact primary content",
+            ));
         }
-        let adapter = adapter_for(&state.catalog.assets[&source].kind, adapters, false)?;
+        input_budget = checked_budget(input_budget, primary.len)?;
+        let bytes = read_copy_content(storage, primary, &mut reference).await?;
+        source_contents.push(CopyContentEvidence {
+            owner: source,
+            revision: Some(old_revision),
+            content: primary.clone(),
+        });
+        let record = state
+            .catalog
+            .assets
+            .get(&source)
+            .ok_or_else(|| invalid("copy exact source is not active"))?;
+        let adapter = adapter_for(&record.kind, adapters, false)?;
         let mut discovered = BTreeSet::new();
         collect_pinned(
             adapter,
@@ -158,6 +203,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             &selected,
             &mut discovered,
             &mut reference_budget,
+            state,
+            &mut reference,
         )?;
         for key in discovered {
             if needed.insert(key) {
@@ -180,6 +227,16 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         assets: mapping.clone(),
         revisions: revision_map.clone(),
     };
+    let reference_sources = if let Some(context) = reference.as_mut() {
+        Some(reference_sources(
+            state,
+            &selected,
+            &images,
+            context.budget,
+        )?)
+    } else {
+        None
+    };
     let mut copier = DocumentCopier {
         storage,
         state,
@@ -188,6 +245,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         identities: &identities,
         reads: selected.clone(),
         source_budget: 0,
+        reference: reference.as_mut(),
+        reference_sources: reference_sources.as_ref(),
     };
     let mut new_objects = BTreeMap::new();
     let mut baselines = BTreeMap::new();
@@ -212,12 +271,18 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             .remap(adapter, *source, mapping[source], bytes, true)
             .await?;
         let new_hash = BlobId::for_bytes(&bytes);
-        if new_hash != primary.blob {
+        if new_hash != primary.blob || copier.reference.is_some() {
+            copier.charge(bytes.len() as u64, 2, bytes.len() as u64)?;
             new_objects.insert(new_hash, bytes.clone());
         }
         primary.blob = new_hash;
         primary.len = bytes.len() as u64;
         revision.id = revision_map[&(*source, *old_revision)];
+        output_contents.push(CopyContentEvidence {
+            owner: mapping[source],
+            revision: Some(revision.id),
+            content: primary.clone(),
+        });
         if state.catalog.revisions.contains_key(&revision.id) {
             return Err(invalid("copy revision identity was already used"));
         }
@@ -269,7 +334,10 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             Some(ProjectWorkingCopy {
                 domain,
                 revision: 0,
-                bytes: bytes.clone().into(),
+                bytes: {
+                    copier.charge(bytes.len() as u64, 1, bytes.len() as u64)?;
+                    bytes.clone().into()
+                },
                 dirty: false,
             })
         } else if let Some(adapter) = adapter {
@@ -287,6 +355,8 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             None
         };
         if let Some(copy) = copy {
+            copier.charge(copy.bytes.len() as u64, 2, 0)?;
+            output_contents.push(content_evidence(*target, None, &copy.bytes));
             after.working_copies.insert(*target, copy);
         }
     }
@@ -325,7 +395,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             });
         }
     }
-    Ok(ProjectChangeSet::from_states(
+    let proposal = ProjectChangeSet::from_states(
         ids.derive("copy/change-set"),
         &request.label,
         request.merge_key.clone(),
@@ -340,7 +410,13 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
         },
     )
     .with_source_reads(&state.catalog, copier.reads)
-    .with_new_objects(new_objects))
+    .with_new_objects(new_objects);
+    Ok(PreparedReferenceCopy {
+        proposal,
+        identity_map: identities,
+        source_contents,
+        output_contents,
+    })
 }
 fn adapter_for<'a>(
     kind: &AssetKind,
@@ -367,7 +443,7 @@ fn adapter_for<'a>(
 }
 /// Shared copy inputs and cumulative read budget for every saved and author image
 /// in one command. The caller uses the collected reads in the final ChangeSet.
-struct DocumentCopier<'a, S> {
+struct DocumentCopier<'a, 'b, S> {
     storage: &'a S,
     state: &'a ProjectResourceState,
     principal: &'a cell_permission::PrincipalContext,
@@ -375,9 +451,22 @@ struct DocumentCopier<'a, S> {
     identities: &'a ProjectDocumentIdentityMap,
     reads: BTreeSet<AssetId>,
     source_budget: usize,
+    reference: Option<&'a mut ReferenceCopyContext<'b>>,
+    reference_sources: Option<&'a crate::ProjectDomainDescriptors>,
 }
 
-impl<S: AsyncStorage> DocumentCopier<'_, S> {
+impl<S: AsyncStorage> DocumentCopier<'_, '_, S> {
+    fn charge(
+        &mut self,
+        bytes: u64,
+        passes: u64,
+        allocation: u64,
+    ) -> Result<(), ProjectCommandError> {
+        if let Some(context) = self.reference.as_mut() {
+            charge(context.budget, bytes, passes, allocation)?;
+        }
+        Ok(())
+    }
     async fn remap(
         &mut self,
         adapter: Option<&dyn ProjectDomainAdapter>,
@@ -387,25 +476,71 @@ impl<S: AsyncStorage> DocumentCopier<'_, S> {
         saved: bool,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         if let Some(adapter) = adapter {
+            // 可信native codec合同约束成功返回值与可控pass，不是任意Adapter内部的分配器沙箱。
+            let output_bound =
+                if self.reference.is_some() {
+                    let bound = adapter
+                        .duplicate_document_size_upper_bound(bytes.len())
+                        .ok_or_else(|| unsupported("copy domain has no bounded duplicate codec"))?
+                        as u64;
+                    let descriptor = adapter
+                        .persistence_descriptor()
+                        .ok_or_else(|| unsupported("copy domain has no canonical profile"))?;
+                    refs::require(
+                        bound > 0 && bytes.len() as u64 <= descriptor.max_body_bytes,
+                        "copy codec input bound",
+                    )?;
+                    let capacity = bound
+                        .checked_mul(2)
+                        .and_then(|n| n.checked_add(128))
+                        .ok_or_else(|| refs::budget("copy output capacity"))?;
+                    self.charge(
+                        bytes.len() as u64,
+                        16,
+                        capacity
+                            .checked_add((bytes.len() as u64).checked_mul(16).ok_or_else(|| {
+                                refs::budget("copy controlled codec source bound")
+                            })?)
+                            .ok_or_else(|| refs::budget("copy controlled codec allocation"))?,
+                    )?;
+                    self.charge(capacity, 8, 0)?;
+                    Some((bound, capacity, descriptor.max_body_bytes))
+                } else {
+                    None
+                };
             for reference in adapter.referenced_assets(bytes)? {
                 self.identities.remap(crate::ImportAssetIdentity {
                     asset: reference.asset,
                     revision: reference.pinned_revision,
                 })?;
             }
-            let sources = crate::domain_relations::resolve_query_sources(
-                self.storage,
-                self.state,
-                self.principal,
-                self.adapters,
-                crate::domain_relations::DomainSourceDocument {
-                    adapter,
-                    asset: source,
-                    bytes,
-                },
-                &OperationContext::default().with_budget(64 * 1024 * 1024),
-            )
-            .await?;
+            let legacy_sources;
+            let sources = if let Some(sources) = self.reference_sources {
+                self.charge(bytes.len() as u64, 8, 0)?;
+                if adapter.query_source_requirements(source, bytes, sources)?
+                    != crate::ProjectDomainRelationCheck::Complete
+                {
+                    return Err(unsupported(
+                        "copy requires sources outside the registered reference profile",
+                    ));
+                }
+                sources
+            } else {
+                legacy_sources = crate::domain_relations::resolve_query_sources(
+                    self.storage,
+                    self.state,
+                    self.principal,
+                    self.adapters,
+                    crate::domain_relations::DomainSourceDocument {
+                        adapter,
+                        asset: source,
+                        bytes,
+                    },
+                    &OperationContext::default().with_budget(64 * 1024 * 1024),
+                )
+                .await?;
+                &legacy_sources
+            };
             self.source_budget =
                 checked_budget(self.source_budget, sources.retained_bytes() as u64)?;
             self.reads.extend(sources.asset_ids());
@@ -414,8 +549,19 @@ impl<S: AsyncStorage> DocumentCopier<'_, S> {
                 destination,
                 bytes,
                 self.identities,
-                &sources,
+                sources,
             )?;
+            if let Some((bound, capacity, document_limit)) = output_bound {
+                refs::require(
+                    !copied.is_empty()
+                        && copied.len() as u64 <= bound
+                        && copied.len() as u64 <= document_limit,
+                    "copy codec output length",
+                )?;
+                if copied.capacity() as u64 > capacity {
+                    return Err(refs::budget("copy codec returned excess capacity"));
+                }
+            }
             if saved {
                 adapter.validate_commit(&copied)?;
             } else {
@@ -447,11 +593,38 @@ fn collect_pinned(
     selected: &BTreeSet<AssetId>,
     needed: &mut BTreeSet<(AssetId, AssetRevisionId)>,
     reference_budget: &mut usize,
+    state: &ProjectResourceState,
+    reference_context: &mut Option<ReferenceCopyContext<'_>>,
 ) -> Result<(), ProjectCommandError> {
     let Some(adapter) = adapter else {
         return Ok(());
     };
+    charge_body_pass(
+        reference_context,
+        bytes.len() as u64,
+        8,
+        bytes.len() as u64 * 4,
+    )?;
     for reference in adapter.referenced_assets(bytes)? {
+        if reference_context.is_some() && !selected.contains(&reference.asset) {
+            return Err(unsupported(
+                "external, Library and Shared copy sources are outside the reference profile",
+            ));
+        }
+        if reference_context.is_some() {
+            let record = state
+                .catalog
+                .assets
+                .get(&reference.asset)
+                .ok_or_else(|| invalid("copy reference source is not active"))?;
+            if reference
+                .expected_kind
+                .as_ref()
+                .is_some_and(|kind| kind != &record.kind)
+            {
+                return Err(invalid("copy source reference kind differs"));
+            }
+        }
         *reference_budget = reference_budget
             .checked_add(1)
             .ok_or_else(|| invalid("copy reference budget overflow"))?;
@@ -465,4 +638,148 @@ fn collect_pinned(
         }
     }
     Ok(())
+}
+
+fn unsupported(message: &str) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::Unsupported, message)
+}
+
+fn charge(
+    budget: &mut refs::Budget,
+    bytes: u64,
+    passes: u64,
+    allocation: u64,
+) -> Result<(), ProjectCommandError> {
+    let work = bytes
+        .checked_mul(passes)
+        .ok_or_else(|| refs::budget("copy controlled work overflow"))?;
+    budget.work(work)?;
+    budget.stage(allocation)?;
+    budget.resident(allocation)
+}
+
+fn charge_body_pass(
+    context: &mut Option<ReferenceCopyContext<'_>>,
+    bytes: u64,
+    passes: u64,
+    allocation: u64,
+) -> Result<(), ProjectCommandError> {
+    if let Some(context) = context {
+        charge(context.budget, bytes, passes, allocation)?;
+    }
+    Ok(())
+}
+
+fn content_evidence(
+    owner: AssetId,
+    revision: Option<AssetRevisionId>,
+    bytes: &[u8],
+) -> CopyContentEvidence {
+    CopyContentEvidence {
+        owner,
+        revision,
+        content: db::BlobReference {
+            role: "content".into(),
+            blob: BlobId::for_bytes(bytes),
+            len: bytes.len() as u64,
+        },
+    }
+}
+
+/// 和旧copy共用CAS地址、确切hash/len；pending是实际原批次字节，不能用cache存在性充当证明。
+async fn read_copy_content<S: AsyncStorage>(
+    storage: &S,
+    content: &db::BlobReference,
+    reference: &mut Option<ReferenceCopyContext<'_>>,
+) -> Result<Vec<u8>, ProjectCommandError> {
+    let hash = content.blob.hex();
+    let path = VirtualPath::new(
+        StorageScheme::Project,
+        format!(".cell/objects/{}/{}", &hash[..2], hash),
+    )
+    .map_err(invalid)?;
+    let bytes = if let Some(context) = reference {
+        let capacity = content
+            .len
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(128))
+            .ok_or_else(|| refs::budget("copy CAS capacity"))?;
+        // 预收read/hash与成功返回缓冲容量；storage/native内部临时堆不是RSS沙箱。
+        context.budget.visit()?;
+        charge(context.budget, content.len, 3, capacity)?;
+        let bytes = if let Some(bytes) = context.pending.objects.get(&content.blob) {
+            refs::require(
+                bytes.len() as u64 == content.len,
+                "copy pending source length",
+            )?;
+            bytes.to_vec()
+        } else {
+            context.budget.io(content.len)?;
+            let metadata = storage.metadata_async(&path).await.map_err(refs::io)?;
+            refs::require(
+                !metadata.is_directory && metadata.len == content.len,
+                "copy CAS exact source length",
+            )?;
+            storage
+                .read_async(&path, &OperationContext::default().with_budget(content.len))
+                .await
+                .map_err(refs::io)?
+        };
+        if bytes.capacity() as u64 > capacity {
+            return Err(refs::budget("copy CAS returned excess capacity"));
+        }
+        bytes
+    } else {
+        storage
+            .read_async(
+                &path,
+                &OperationContext::default().with_budget(64 * 1024 * 1024),
+            )
+            .await
+            .map_err(invalid)?
+    };
+    if BlobId::for_bytes(&bytes) != content.blob || bytes.len() as u64 != content.len {
+        return Err(invalid("copy source object failed integrity validation"));
+    }
+    Ok(bytes)
+}
+
+/// 同一原source闭包的只读descriptor表。所有版本先按owner/原revision核实，
+/// Arc副本及from_verified_package的hash pass均在分配之前消费同一原job预算。
+fn reference_sources(
+    state: &ProjectResourceState,
+    selected: &BTreeSet<AssetId>,
+    images: &BTreeMap<(AssetId, AssetRevisionId), Vec<u8>>,
+    budget: &mut refs::Budget,
+) -> Result<crate::ProjectDomainDescriptors, ProjectCommandError> {
+    let mut saved = Vec::new();
+    let mut author = Vec::new();
+    for (&(owner, revision), bytes) in images {
+        charge(budget, bytes.len() as u64, 3, bytes.len() as u64)?;
+        saved.push(crate::ProjectDomainDescriptor {
+            asset: owner,
+            revision,
+            kind: state.catalog.assets[&owner].kind.clone(),
+            hash: BlobId::for_bytes(bytes),
+            bytes: Arc::from(bytes.as_slice()),
+        });
+    }
+    for &owner in selected {
+        let copy = state
+            .working_copies
+            .get(&owner)
+            .ok_or_else(|| invalid("reference copy requires its complete author source"))?;
+        charge(budget, copy.bytes.len() as u64, 3, copy.bytes.len() as u64)?;
+        author.push(crate::ProjectDomainAuthorDescriptor {
+            project: state.catalog.project_id,
+            asset: owner,
+            kind: state.catalog.assets[&owner].kind.clone(),
+            document_revision: copy.revision,
+            saved_revision: state.catalog.assets[&owner].current_revision,
+            dirty: copy.dirty,
+            hash: BlobId::for_bytes(&copy.bytes),
+            bytes: Arc::from(copy.bytes.as_slice()),
+        });
+    }
+    crate::ProjectDomainDescriptors::from_verified_package(state.catalog.project_id, author, saved)
 }

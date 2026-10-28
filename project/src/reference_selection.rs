@@ -1,4 +1,4 @@
-//! K-only publication interpretation over the actual author state/history.
+//! 保存选择只解释原不可变Entry；稀疏Saved与三个metadata根一次校验后安装。
 use super::*;
 use crate::reference_format as refs;
 use db::{AssetId, AssetRecord};
@@ -8,11 +8,14 @@ pub(super) struct SelectionReplay {
     pub saved: refs::Index,
     pub selections: BTreeMap<AssetId, refs::SavedOwner>,
     pub selected_settings: refs::ObjectRef,
-    pub selected_asset_catalog: Option<refs::ObjectRef>,
-    pub selected_asset_catalog_ref: refs::ObjectRef,
-    pub selected_asset_catalog_value: Arc<db::ResourceCatalog>,
+    pub selected_settings_value: Arc<db::ProjectSettings>,
+    pub selected_resource_catalog: refs::ObjectRef,
+    pub selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     pub selected_folders: Option<refs::ObjectRef>,
     pub selected_folders_ref: refs::ObjectRef,
+    pub selected_folders_value: Arc<refs::Folders>,
+    pub selected_archive: refs::ObjectRef,
+    pub selected_archive_value: Arc<refs::ResourceArchive>,
     pub changes: Vec<ProjectChange>,
 }
 struct SelectionUpdate {
@@ -20,14 +23,13 @@ struct SelectionUpdate {
     expected_asset: AssetRecord,
     expected_root: crate::ProjectDocumentRootId,
     expected_domain: String,
-    expected_author_revision: u64,
+    expected_revision: u64,
     expected_dirty: bool,
-    after: refs::SavedOwner,
+    pin: Option<db::AssetRevisionId>,
+    updated_at: chrono::DateTime<chrono::Utc>,
     dirty: bool,
 }
 impl SelectionReplay {
-    /// `entry` must come from the actual source-bound history top, never a
-    /// decoded declaration or an equal logical ChangeSetId supplied by callers.
     pub(super) fn prepare(
         reference: &refs::Runtime,
         state: &ProjectResourceState,
@@ -38,143 +40,206 @@ impl SelectionReplay {
     ) -> Result<Self, ProjectCommandError> {
         let stored = entry
             .reference_entry()
-            .ok_or_else(|| refs::invalid("selection history proof missing"))?;
+            .ok_or_else(|| refs::invalid("selection original entry missing"))?;
         let refs::Effect::SavedSelection {
             owners,
             settings,
             folders,
-            asset_paths,
+            resource_catalog,
+            archive,
             ..
         } = &stored.effect
         else {
-            return Err(refs::invalid("selection entry kind"));
+            return Err(refs::invalid("selection original effect kind"));
         };
         refs::require(
             (!owners.is_empty()
                 || settings.is_some()
                 || folders.is_some()
-                || asset_paths.is_some())
-                && owners.len() <= 2
-                && owners.windows(2).all(|p| p[0].owner < p[1].owner),
-            "selection K set",
+                || resource_catalog.is_some()
+                || archive.is_some())
+                && owners.len() <= 4
+                && owners.windows(2).all(|w| w[0].owner < w[1].owner),
+            "selection bounded sparse difference",
         )?;
-        let selected_settings = if let Some(edge) = settings {
+        let selected_settings = settings
+            .as_ref()
+            .map(|edge| if undo { &edge.before } else { &edge.after })
+            .unwrap_or(&reference.selected_settings)
+            .clone();
+        let selected_settings_value = if settings.is_some() {
+            entry
+                .resource_settings(&selected_settings)
+                .ok_or_else(|| refs::invalid("selection Settings exact cache absent"))?
+                .clone()
+        } else {
+            reference.selected_settings_value.clone()
+        };
+        if let Some(edge) = settings {
             refs::require(
                 reference.settings == edge.after,
-                "Settings selection semantic endpoint changed",
+                "selection author Settings endpoint changed",
             )?;
-            if undo {
-                edge.before.clone()
-            } else {
-                edge.after.clone()
-            }
+        }
+        let selected_resource_catalog = resource_catalog
+            .as_ref()
+            .map(|edge| if undo { &edge.before } else { &edge.after })
+            .unwrap_or(&reference.selected_resource_catalog)
+            .clone();
+        let selected_resource_catalog_value = if let Some(edge) = resource_catalog {
+            let semantic = entry
+                .asset_path_catalog(&edge.after)
+                .ok_or_else(|| refs::invalid("selection resource author cache absent"))?;
+            refs::require(
+                super::reference_resources::resource_projection_token(&state.catalog, b)?
+                    == super::reference_resources::resource_projection_token(semantic.as_ref(), b)?,
+                "selection author resource endpoint changed",
+            )?;
+            entry
+                .asset_path_catalog(&selected_resource_catalog)
+                .ok_or_else(|| refs::invalid("selection resource target cache absent"))?
+                .clone()
         } else {
-            reference.selected_settings.clone()
+            reference.selected_resource_catalog_value.clone()
         };
-        let selected_folders_ref = if let Some(edge) = folders {
+        let selected_folders_ref = folders
+            .as_ref()
+            .map(|edge| if undo { &edge.before } else { &edge.after })
+            .unwrap_or(&reference.selected_folders_ref)
+            .clone();
+        let selected_folders_value = if let Some(edge) = folders {
             refs::require(
                 reference.folders_ref == edge.after,
-                "folder selection semantic endpoint changed",
+                "selection author Folders endpoint changed",
             )?;
-            if undo {
-                edge.before.clone()
-            } else {
-                edge.after.clone()
-            }
+            entry
+                .resource_folders(&selected_folders_ref)
+                .ok_or_else(|| refs::invalid("selection Folders target cache absent"))?
+                .clone()
         } else {
-            reference.selected_folders_ref.clone()
+            reference.selected_folders_value.clone()
         };
-        let selected_folders = if folders.is_some() {
-            Some(selected_folders_ref.clone())
+        let selected_archive = archive
+            .as_ref()
+            .map(|edge| if undo { &edge.before } else { &edge.after })
+            .unwrap_or(&reference.selected_archive)
+            .clone();
+        let selected_archive_value = if let Some(edge) = archive {
+            refs::require(
+                reference.archive == edge.after,
+                "selection author Archive endpoint changed",
+            )?;
+            entry
+                .resource_archive(&selected_archive)
+                .ok_or_else(|| refs::invalid("selection Archive target cache absent"))?
+                .clone()
         } else {
-            reference.selected_folders.clone()
+            reference.selected_archive_value.clone()
         };
-        let (selected_asset_catalog, selected_asset_catalog_ref, selected_asset_catalog_value) =
-            if let Some(edge) = asset_paths {
-                let semantic = entry
-                    .asset_path_catalog(&edge.after)
-                    .ok_or_else(|| refs::invalid("saved path semantic cache missing"))?;
-                refs::require(
-                    super::reference_asset_paths::same_paths(&state.catalog, semantic.as_ref()),
-                    "saved path semantic endpoint changed",
-                )?;
-                let target = if undo { &edge.before } else { &edge.after };
-                let value = entry
-                    .asset_path_catalog(target)
-                    .ok_or_else(|| refs::invalid("saved path original target cache missing"))?
-                    .clone();
-                (Some(target.clone()), target.clone(), value)
-            } else {
-                (
-                    reference.selected_asset_catalog.clone(),
-                    reference.selected_asset_catalog_ref.clone(),
-                    reference.selected_asset_catalog_value.clone(),
-                )
-            };
         let mut saved = reference.saved.clone();
         let mut selections = reference.selections.clone();
-        let mut updates = Vec::new();
-        let mut changes = Vec::new();
         for edge in owners {
             refs::require(
-                edge.owner == edge.before.owner && edge.owner == edge.after.owner,
-                "selection owner binding",
+                edge.before.as_ref().is_none_or(|s| s.owner == edge.owner)
+                    && edge.after.as_ref().is_none_or(|s| s.owner == edge.owner),
+                "selection sparse owner binding",
             )?;
-            let current = reference
-                .owners
-                .get(&edge.owner)
-                .ok_or_else(|| refs::invalid("current semantic owner missing"))?;
-            // Both directions are publication interpretation at the frozen
-            // selected author image. An AutoSave may have chosen a newer pin.
-            // It never licenses replay at a different semantic body endpoint.
-            refs::require(
-                current.image == edge.after.image && current.revision == edge.after.author_revision,
-                "selection replay semantic endpoint changed",
-            )?;
+            if let Some(after) = &edge.after {
+                if let Some(current) = reference.owners.get(&edge.owner) {
+                    refs::require(
+                        current.image == after.image && current.revision == after.author_revision,
+                        "selection frozen author body endpoint",
+                    )?;
+                } else {
+                    refs::require(
+                        resource_catalog.is_some(),
+                        "selection removed author needs resource proof",
+                    )?;
+                }
+            }
             let target = if undo { &edge.before } else { &edge.after };
+            if let Some(target) = target {
+                let record = state
+                    .catalog
+                    .revisions
+                    .get(&target.revision)
+                    .ok_or_else(|| {
+                        refs::invalid("selection exact immutable Saved revision missing")
+                    })?;
+                refs::saved_content_reference(reference.project, target, record, b)?;
+                let value = objects.put(reference.project, refs::Role::SavedOwner, target, b)?;
+                saved = saved.put(edge.owner.to_string(), value, b)?;
+                selections.insert(edge.owner, target.clone());
+            } else {
+                saved = saved.remove(&edge.owner.to_string(), b)?;
+                selections.remove(&edge.owner);
+            }
+        }
+        refs::require(
+            selections.len() <= 2
+                && selections
+                    .keys()
+                    .eq(selected_resource_catalog_value.assets.keys()),
+            "selection complete sparse inventory",
+        )?;
+        let layer = super::reference_resources::project_resource_metadata(
+            reference.catalog_value.as_ref(),
+            selected_resource_catalog_value.as_ref(),
+            b,
+        )?;
+        super::reference_folders::validate_state(
+            selected_folders_value.as_ref(),
+            layer.as_ref(),
+            b,
+        )?;
+        super::reference_resource_save::validate_archive_layer(
+            selected_archive_value.as_ref(),
+            layer.as_ref(),
+            b,
+        )?;
+        refs::require(
+            selected_settings_value
+                .main
+                .is_none_or(|id| layer.assets.contains_key(&id)),
+            "selection main outside chosen inventory",
+        )?;
+        let mut updates = Vec::new();
+        let mut changes = Vec::new();
+        for (&owner, author) in &reference.owners {
             let asset = state
                 .catalog
                 .assets
-                .get(&edge.owner)
-                .ok_or_else(|| refs::invalid("selected asset absent"))?;
+                .get(&owner)
+                .ok_or_else(|| refs::invalid("selection active author metadata absent"))?;
             let copy = state
                 .working_copies
-                .get(&edge.owner)
-                .ok_or_else(|| refs::invalid("selected author copy absent"))?;
-            let revision = state
-                .catalog
-                .revisions
-                .get(&target.revision)
-                .ok_or_else(|| refs::invalid("selection exact saved revision absent"))?;
-            refs::require(
-                revision.asset_id == edge.owner,
-                "selection saved revision owner",
-            )?;
-            let dirty = current.image != target.image;
-            if asset.current_revision != Some(target.revision) {
+                .get(&owner)
+                .ok_or_else(|| refs::invalid("selection active author body absent"))?;
+            let target = selections.get(&owner);
+            let pin = target.map(|s| s.revision);
+            let dirty = target.is_none_or(|s| s.image != author.image);
+            if asset.current_revision != pin {
                 changes.push(ProjectChange::AssetRevisionChanged {
-                    asset: edge.owner,
+                    asset: owner,
                     before: asset.current_revision,
-                    after: Some(target.revision),
+                    after: pin,
                 });
             }
             if copy.dirty != dirty {
                 changes.push(ProjectChange::WorkingCopyChanged {
-                    asset: edge.owner,
+                    asset: owner,
                     dirty,
                 });
             }
-            let target_ref = objects.put(reference.project, refs::Role::SavedOwner, target, b)?;
-            saved = saved.put(edge.owner.to_string(), target_ref, b)?;
-            selections.insert(edge.owner, target.clone());
             updates.push(SelectionUpdate {
-                owner: edge.owner,
+                owner,
                 expected_asset: asset.clone(),
                 expected_root: copy.bytes.root_identity(),
                 expected_domain: copy.domain.clone(),
-                expected_author_revision: copy.revision,
+                expected_revision: copy.revision,
                 expected_dirty: copy.dirty,
-                after: target.clone(),
+                pin,
+                updated_at: target.map_or(asset.updated_at, |s| asset.updated_at.max(s.updated_at)),
                 dirty,
             });
         }
@@ -190,28 +255,36 @@ impl SelectionReplay {
                 after: selected_folders_ref.digest,
             });
         }
-        let old_paths = super::reference_asset_paths::path_token(
-            reference.selected_asset_catalog_value.as_ref(),
+        let before = super::reference_resources::resource_projection_token(
+            reference.selected_resource_catalog_value.as_ref(),
             b,
         )?;
-        let next_paths =
-            super::reference_asset_paths::path_token(selected_asset_catalog_value.as_ref(), b)?;
-        if old_paths != next_paths {
-            changes.push(ProjectChange::AssetPathsSavedSelectionChanged {
-                before: old_paths,
-                after: next_paths,
+        let after = super::reference_resources::resource_projection_token(
+            selected_resource_catalog_value.as_ref(),
+            b,
+        )?;
+        if before != after {
+            changes.push(ProjectChange::ResourceSavedSelectionChanged { before, after });
+        }
+        if selected_archive != reference.selected_archive {
+            changes.push(ProjectChange::ResourceArchiveSavedSelectionChanged {
+                before: reference.selected_archive.digest,
+                after: selected_archive.digest,
             });
         }
         Ok(Self {
-            selected_asset_catalog,
-            selected_asset_catalog_ref,
-            selected_asset_catalog_value,
-            selected_folders,
-            selected_folders_ref,
             updates,
             saved,
             selections,
             selected_settings,
+            selected_settings_value,
+            selected_resource_catalog,
+            selected_resource_catalog_value,
+            selected_folders: Some(selected_folders_ref.clone()),
+            selected_folders_ref,
+            selected_folders_value,
+            selected_archive,
+            selected_archive_value,
             changes,
         })
     }
@@ -221,28 +294,34 @@ impl SelectionReplay {
                 && state.working_copies.get(&u.owner).is_some_and(|copy| {
                     copy.bytes.root_identity() == u.expected_root
                         && copy.domain == u.expected_domain
-                        && copy.revision == u.expected_author_revision
+                        && copy.revision == u.expected_revision
                         && copy.dirty == u.expected_dirty
                 })
         })
     }
-    /// Call only after matches + exact history/source checks under the owning
-    /// Session acceptance gate. Only K publication fields change; body roots,
-    /// unrelated records, retained versions and global metadata are preserved.
-    pub(super) fn install(self, state: &mut ProjectResourceState) {
+    pub(super) fn install(
+        self,
+        state: &mut ProjectResourceState,
+    ) -> Result<(), ProjectCommandError> {
+        // 先全量核证再写known pins；retired没有活动WC，不能靠active更新循环解释它。
+        super::reference_resources::normalize_known_pins_from_sparse(
+            &mut state.catalog,
+            &self.selections,
+        )?;
         for update in self.updates {
             let asset = state
                 .catalog
                 .assets
                 .get_mut(&update.owner)
-                .expect("checked selected asset source");
-            asset.current_revision = Some(update.after.revision);
-            asset.updated_at = update.after.updated_at;
+                .expect("verified selection active metadata");
+            asset.current_revision = update.pin;
+            asset.updated_at = update.updated_at;
             state
                 .working_copies
                 .get_mut(&update.owner)
-                .expect("checked selected body source")
+                .expect("verified selection active copy")
                 .dirty = update.dirty;
         }
+        Ok(())
     }
 }

@@ -193,7 +193,12 @@ async fn fixture() -> Fixture {
         .into_iter()
         .find(|c| c.base_matches_current_head)
         .unwrap();
-    let storage = std::mem::take(&mut source.storage);
+    let storage = std::mem::replace(
+        &mut source.storage,
+        crate::project_storage_host::ProjectStorageHost::new(MemoryStorage::default()),
+    )
+    .try_into_inner()
+    .unwrap_or_else(|_| panic!("reopen fixture must exclusively own its original storage"));
     let mut reopened = ProjectResourceSession::open(
         storage,
         ProjectAccessMode::Writable,

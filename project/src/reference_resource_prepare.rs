@@ -1,0 +1,499 @@
+//! 原来源的一次异步资源准备；不持live Session锁、不创建第二作者/发布者。
+use super::*;
+use crate::reference_format as refs;
+use db::AssetId;
+
+pub(crate) struct ReferenceResourceTask {
+    input: Box<ResourcePreparationInput>,
+}
+pub(crate) struct ReferenceResourceCompletion {
+    pub(super) input: Box<ResourcePreparationInput>,
+    pub(super) result: Result<ResourceProposalOutput, ProjectCommandError>,
+}
+pub(super) struct ResourcePreparationInput {
+    pub ticket: super::reference_maintenance::ReferenceMaintenanceTicket,
+    pub request: ProjectSessionEditRequest,
+    pub source: ProjectResourceState,
+    pub domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub change_id: db::ChangeSetId,
+    pub pending: refs::ObjectBatch,
+    rows: Vec<refs::WalReservation>,
+    prefix: Option<refs::FrozenPrefixProjection>,
+    pub author: refs::Index,
+    pub saved: refs::Index,
+    pub images: refs::Index,
+    pub owners: BTreeMap<AssetId, refs::AuthorOwner>,
+    pub selections: BTreeMap<AssetId, refs::SavedOwner>,
+    pub roots: refs::ResourceMetadataRoots,
+    pub roots_archive: Arc<refs::ResourceArchive>,
+    pub budget: refs::Budget,
+    pub history_budget: refs::Budget,
+}
+pub(super) struct ResourceProposalOutput {
+    pub proposal: Option<ProjectChangeSet>,
+    pub verified_sources: refs::ObjectBatch,
+    pub witness: refs::FrozenResourceSource,
+    pub allocation: Option<refs::ResourceAllocation>,
+    pub copy: Option<crate::copy::PreparedReferenceCopy>,
+    pub content_bytes: BTreeMap<db::BlobId, Arc<Vec<u8>>>,
+}
+impl ReferenceResourceTask {
+    pub(crate) async fn run<S: AsyncStorage>(mut self, storage: &S) -> ReferenceResourceCompletion {
+        let result = match bounded_resource_future(self.input.as_mut(), |input| {
+            run_original(storage, input)
+        }) {
+            Ok(future) => future.await,
+            Err(error) => Err(error),
+        };
+        ReferenceResourceCompletion {
+            input: self.input,
+            result,
+        }
+    }
+}
+fn bounded_resource_future<'a, F: std::future::Future>(
+    input: &'a mut ResourcePreparationInput,
+    create: impl FnOnce(&'a mut ResourcePreparationInput) -> F,
+) -> Result<std::pin::Pin<Box<F>>, ProjectCommandError> {
+    let bytes = std::mem::size_of::<F>()
+        .checked_add(std::mem::size_of::<std::pin::Pin<Box<F>>>())
+        .and_then(|n| n.checked_add(2 * std::mem::size_of::<usize>()))
+        .ok_or_else(|| refs::budget("resource future container overflow"))?;
+    if bytes > 32 * 1024 {
+        return Err(refs::budget(
+            "resource future exceeds original 32KiB container limit",
+        ));
+    }
+    input.budget.work(bytes as u64)?;
+    input.budget.stage(bytes as u64)?;
+    input.budget.resident(bytes as u64)?;
+    Ok(Box::pin(create(input)))
+}
+
+async fn run_original<S: AsyncStorage>(
+    storage: &S,
+    input: &mut ResourcePreparationInput,
+) -> Result<ResourceProposalOutput, ProjectCommandError> {
+    let project = input.source.catalog.project_id;
+    let completion = input
+        .prefix
+        .take()
+        .ok_or_else(|| refs::invalid("resource source projection already consumed"))?
+        .drive()
+        .await?;
+    refs::require(
+        completion.source() == *input.ticket.live_source(),
+        "resource projection original LiveSource",
+    )?;
+    let source = completion.projection_source()?.state;
+    // 真正原prefix的派生对象；只供immutable读取，不能把整批当新effect的CAS信用。
+    for row in &input.rows {
+        let projected = row
+            .projected()
+            .ok_or_else(|| refs::invalid("resource original prefix incomplete"))?;
+        input
+            .pending
+            .merge_charged(&projected.objects, &mut input.budget)?;
+    }
+    let header: refs::StateRoot = refs::read_mixed(
+        storage,
+        &input.pending,
+        &source,
+        project,
+        refs::Role::StateRoot,
+        &mut input.budget,
+    )
+    .await?;
+    refs::require(
+        header.folders.as_ref() == Some(&input.roots.folders)
+            && header.cursor == input.request.expected
+            && header.catalog == input.roots.catalog
+            && header.archive == input.roots.archive
+            && header.settings == input.roots.settings,
+        "resource original exact StateRoot context",
+    )?;
+    let mut proof_objects = refs::ObjectBatch::default();
+    let mut author = Vec::new();
+    for id in input.owners.keys() {
+        author.push(input.author.membership(
+            &id.to_string(),
+            project,
+            &mut proof_objects,
+            &mut input.budget,
+        )?);
+    }
+    let mut saved = Vec::new();
+    for id in input.selections.keys() {
+        saved.push(input.saved.membership(
+            &id.to_string(),
+            project,
+            &mut proof_objects,
+            &mut input.budget,
+        )?);
+    }
+    input
+        .pending
+        .merge_charged(&proof_objects, &mut input.budget)?;
+    let mut related = BTreeSet::new();
+    match &input.request.command.command {
+        ProjectCommand::ApplySemanticAction { asset, .. } => {
+            if let Some(owner) = input.owners.get(asset) {
+                related.insert(owner.image);
+            }
+        }
+        ProjectCommand::DuplicateAssets { assets, .. } => {
+            for asset in assets {
+                if let Some(owner) = input.owners.get(asset) {
+                    related.insert(owner.image);
+                }
+            }
+        }
+        ProjectCommand::DeleteEntries { targets } => {
+            let has_asset = input.source.catalog.assets.values().any(|asset| {
+                targets.iter().any(|target| match target {
+                    crate::ProjectEntryRef::Asset { id } => *id == asset.id,
+                    crate::ProjectEntryRef::Folder { path } => asset
+                        .path
+                        .as_str()
+                        .strip_prefix(path.as_str())
+                        .is_some_and(|s| s.starts_with('/')),
+                    _ => false,
+                })
+            });
+            if has_asset {
+                related.extend(input.owners.values().map(|owner| owner.image));
+            }
+        }
+        ProjectCommand::RestoreEntries { targets } => {
+            for tomb in &input.source.tombstones {
+                if targets.contains(&tomb.target) {
+                    for id in &tomb.assets {
+                        for row in input.roots_archive.entries.iter().flat_map(|e| &e.owners) {
+                            if row.author.owner == *id {
+                                related.insert(row.author.image);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ProjectCommand::SetEntrypoint {
+            asset: Some(asset), ..
+        } => {
+            if let Some(owner) = input.owners.get(asset) {
+                related.insert(owner.image);
+            }
+        }
+        _ => {}
+    }
+    refs::require(related.len() <= 4, "resource related source image bound")?;
+    let mut related_images = Vec::new();
+    for image in related {
+        related_images.push(input.images.membership(
+            &image.to_string(),
+            project,
+            &mut proof_objects,
+            &mut input.budget,
+        )?);
+    }
+    input
+        .pending
+        .merge_charged(&proof_objects, &mut input.budget)?;
+    let witness = refs::FrozenResourceSource {
+        source,
+        header,
+        author,
+        saved,
+        related_images,
+    };
+    let verified = refs::verify_resource_source(
+        storage,
+        &input.pending,
+        project,
+        &witness,
+        &mut input.budget,
+    )
+    .await?;
+    let verified_sources = refs::verify_resource_archive_context(
+        storage,
+        &input.pending,
+        project,
+        &witness.header,
+        verified.catalog.as_ref(),
+        &input.domains,
+        &witness.related_images,
+        &mut input.budget,
+    )
+    .await?;
+    if matches!(
+        input.request.command.command,
+        ProjectCommand::ApplySemanticAction { .. }
+    ) {
+        return Ok(ResourceProposalOutput {
+            proposal: None,
+            verified_sources,
+            witness,
+            allocation: None,
+            copy: None,
+            content_bytes: BTreeMap::new(),
+        });
+    }
+    let (proposal, allocation, copy) = match &input.request.command.command {
+        ProjectCommand::CreateAsset { .. } => {
+            let allocation = Some(refs::ResourceAllocation::Create {
+                asset: super::reference_resources::reference_create_asset_id(
+                    input.request.command.command_id,
+                ),
+            });
+            (
+                super::reference_asset_creation::prepare_reference_create(
+                    &input.source,
+                    &input.request.command,
+                    &input.domains,
+                    input.at,
+                    input.change_id,
+                    &mut input.budget,
+                )?,
+                allocation,
+                None,
+            )
+        }
+        ProjectCommand::DuplicateAssets { .. } => {
+            let package = super::reference_asset_copy::prepare_reference_copy(
+                storage,
+                &input.source,
+                &input.request.command,
+                &input.domains,
+                &input.pending,
+                input.at,
+                &mut input.budget,
+            )
+            .await?;
+            let allocation = Some(super::reference_resources::copy_allocation(
+                &package.identity_map,
+            ));
+            let proposal = super::reference_resources::normalize_copy_proposal(
+                &input.source,
+                package.proposal.clone(),
+                &mut input.budget,
+            )?;
+            (proposal, allocation, Some(package))
+        }
+        _ => (
+            super::reference_asset_lifecycle::prepare_reference_lifecycle(
+                &input.source,
+                &input.request.command,
+                input.at,
+                input.change_id,
+                &mut input.budget,
+            )?,
+            None,
+            None,
+        ),
+    };
+    // 删除的剩余正文是真实关系source，不能借metadata表把dirty引用藏到旧saved基线。
+    let mut candidate = input.source.clone();
+    use db::ReversibleOperation;
+    proposal
+        .clone()
+        .apply(&mut candidate)
+        .map_err(operation_error)?;
+    let mut footprint: BTreeSet<_> = proposal.affected_assets.iter().copied().collect();
+    if matches!(
+        input.request.command.command,
+        ProjectCommand::DeleteEntries { .. }
+    ) && input
+        .source
+        .catalog
+        .assets
+        .keys()
+        .any(|id| !candidate.catalog.assets.contains_key(id))
+    {
+        footprint.extend(input.source.catalog.assets.keys().copied());
+    }
+    for id in footprint {
+        let state = if candidate.catalog.assets.contains_key(&id) {
+            &candidate
+        } else {
+            &input.source
+        };
+        let Some(copy) = state.working_copies.get(&id) else {
+            continue;
+        };
+        let adapter = refs::adapter(state, id, &input.domains)?;
+        let descriptor = adapter
+            .persistence_descriptor()
+            .ok_or_else(|| refs::invalid("resource source codec unavailable"))?;
+        let upper = copy.bytes.size_upper_bound() as u64;
+        refs::require(
+            upper <= descriptor.max_body_bytes,
+            "resource source body bound",
+        )?;
+        input.budget.work(
+            upper
+                .checked_mul(4)
+                .ok_or_else(|| refs::budget("resource validation work"))?,
+        )?;
+        input.budget.stage(
+            upper
+                .checked_mul(2)
+                .ok_or_else(|| refs::budget("resource validation stage"))?,
+        )?;
+        input.budget.resident(upper)?;
+        let bytes = copy.bytes.materialize(descriptor.max_body_bytes as usize)?;
+        adapter.validate_document(&bytes)?;
+        let references = adapter.referenced_assets(&bytes)?;
+        if !references.is_empty() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "resource lifecycle profile does not admit external domain references",
+            ));
+        }
+        let check = adapter.validate_relations(id, &bytes, &Default::default())?;
+        if !matches!(check, crate::ProjectDomainRelationCheck::Complete) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "resource relation source is outside registered no-dependency profile",
+            ));
+        }
+    }
+    let mut content_bytes = BTreeMap::new();
+    if let Some(package) = &copy {
+        let new_objects = package.proposal.new_objects();
+        for (state, row) in package
+            .source_contents
+            .iter()
+            .map(|row| (&input.source, row))
+            .chain(package.output_contents.iter().map(|row| (&candidate, row)))
+        {
+            if content_bytes.contains_key(&row.content.blob) {
+                continue;
+            }
+            input.budget.stage(row.content.len)?;
+            input.budget.resident(row.content.len)?;
+            let bytes = if row.revision.is_none() {
+                let copy = state
+                    .working_copies
+                    .get(&row.owner)
+                    .ok_or_else(|| refs::invalid("copy actual author source unavailable"))?;
+                copy.bytes.materialize(row.content.len as usize)?.to_vec()
+            } else if let Some(bytes) = new_objects.get(&row.content.blob) {
+                bytes.clone()
+            } else {
+                let reference = refs::ObjectRef {
+                    role: refs::Role::RawBody,
+                    version: refs::VERSION,
+                    project,
+                    digest: row.content.blob,
+                    length: row.content.len,
+                };
+                refs::read_mixed_raw(
+                    storage,
+                    &input.pending,
+                    &reference,
+                    project,
+                    &mut input.budget,
+                )
+                .await?
+            };
+            input.budget.work(bytes.len() as u64)?;
+            refs::require(
+                bytes.len() as u64 == row.content.len
+                    && db::BlobId::for_bytes(&bytes) == row.content.blob,
+                "copy original raw body bytes",
+            )?;
+            content_bytes.insert(row.content.blob, Arc::new(bytes));
+        }
+    }
+    Ok(ResourceProposalOutput {
+        proposal: Some(proposal),
+        verified_sources,
+        witness,
+        allocation,
+        copy,
+        content_bytes,
+    })
+}
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(crate) fn capture_reference_resource_task(
+        &self,
+        request: &ProjectSessionEditRequest,
+    ) -> Result<ReferenceResourceTask, ProjectCommandError> {
+        if let Some(expired) = self.reference_author_duplicate_status(request)? {
+            return Err(ProjectCommandError::new(
+                if expired {
+                    ProjectErrorCode::ResultDetailsExpired
+                } else {
+                    ProjectErrorCode::InvalidRequest
+                },
+                "original resource CID already settled; query original result",
+            ));
+        }
+        if self.accepted_edit_ids.contains(&request.command.command_id) {
+            return Err(refs::invalid("original resource CID already accepted"));
+        }
+        refs::require(
+            !request.command.dry_run && request.command.merge_key.is_none(),
+            "resource prepare flags",
+        )?;
+        let ticket = self.capture_reference_maintenance(request)?;
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| refs::invalid("resource authority missing"))?;
+        let (mut budget, history_budget) = refs::Budget::reference_preparation()?;
+        super::reference_folders::reserve_state(&self.state, 2, &mut budget)?;
+        super::reference_settings::reserve_catalog_copy(&self.state.catalog, 2, &mut budget)?;
+        let request_bytes = refs::encode(request, refs::DATA_BYTES, &mut budget)?;
+        let overhead = (request_bytes.len() as u64)
+            .checked_mul(4)
+            .and_then(|n| {
+                n.checked_add(std::mem::size_of::<ResourcePreparationInput>() as u64 + 4096)
+            })
+            .ok_or_else(|| refs::budget("resource task metadata"))?;
+        budget.work(overhead)?;
+        budget.stage(overhead)?;
+        budget.resident(overhead)?;
+        let mut pending = refs::ObjectBatch::default();
+        pending.merge_charged(&runtime.pending, &mut budget)?;
+        let rows = runtime.pending_reservations.ordered(&mut budget)?;
+        let change_id = super::reference_resources::resource_change_id(
+            runtime.project,
+            request,
+            &runtime.catalog,
+            &mut budget,
+        )?;
+        Ok(ReferenceResourceTask {
+            input: Box::new(ResourcePreparationInput {
+                ticket,
+                request: request.clone(),
+                source: self.state.clone(),
+                domains: self.domain_adapters.clone(),
+                at: if super::reference_resources::is_topology_command(&request.command.command) {
+                    chrono::Utc::now()
+                } else {
+                    self.state.catalog.updated_at
+                },
+                change_id,
+                pending,
+                rows,
+                prefix: Some(runtime.freeze_prefix_projection()?),
+                author: runtime.author.clone(),
+                saved: runtime.saved.clone(),
+                images: runtime.images.clone(),
+                owners: runtime.owners.clone(),
+                selections: runtime.selections.clone(),
+                roots_archive: runtime.archive_value.clone(),
+                roots: refs::ResourceMetadataRoots {
+                    catalog: runtime.catalog.clone(),
+                    folders: runtime.folders_ref.clone(),
+                    archive: runtime.archive.clone(),
+                    settings: runtime.settings.clone(),
+                },
+                budget,
+                history_budget,
+            }),
+        })
+    }
+}

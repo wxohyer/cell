@@ -124,10 +124,11 @@ Restore prepare/授权。2048总路径和1MiB合计预算同时覆盖活动与�
 ## 8. R4C 当前资产生命周期缺口与阶段
 
 本节重新核对基线为R4B3提交`9d823632`，2026-10-28。上方第1节继续保留初始基线，
-不能将较早旧reducer或DTO支持计为当前reference producer。当前六项资产命令都有
-公开参数与Checked Host接入；但资产目标仍没有完整reference effect、保存与冷开链。
+不能将较早旧reducer或DTO支持计为reference producer。下表记录该基线当时的缺口，
+本批C2–C5的实际进展以第9节及阶段记录为准。当时六项资产命令已有公开参数与
+Checked Host接入，资产目标尚缺完整reference effect、保存与冷开链。
 
-| 能力 | 当前真实缺口 | 分阶段边界 |
+| 能力 | R4B3基线缺口 | 分阶段边界 |
 | --- | --- | --- |
 | 已有资产改名/移动 | 被纯目录producer拒绝；缺路径元数据effect、逻辑保存选择及冷历史 | R4C1先接已有合法owner的Asset目标，含全Asset批次；不增owner、不改正文或版本身份 |
 | 含资产目录改名/移动 | 目录prefix同时改变资产路径，不能用Folders effect暗带Catalog修改 | R4C2在C1基础上联合目录与资产路径，保完整子树Diff与原子批次 |
@@ -150,3 +151,31 @@ R4C1的CLI/无界面核心门已通过。沿原Catalog持不可变路径端点�
 已维护的真实Published，逻辑SelectedSaved仍走独立根；SavedAssets、publication
 snapshot与Saved domain都有撤销后的独立回归。这是本片明确的来源收敛，旧实现不能
 冒称本来就是Published。C1不支持普通birth/death/restore/copy，完整R4C仍未完成。
+
+## 9. C2–C5 联合开发与一次集成验收
+
+基线为`c738307a`。按用户最新要求，C3/C4/C5并行实现，C2一并纳入共享基础和最终
+集成批次；开发不逐项执行功能验收或提交，整批源码冻结后统一验证。本批核心门已通过，
+Core 13、Native真实文件2、真实Chrome IndexedDB 2与Host/schema 3项功能门已通过；
+实际CLI已完成原项目的已保存进程中断恢复、两次新PID冷开及正式正常关闭。旧候选的
+unknown/forced退出单列，不抵正常close门。具体源码继承、首红与修复证据见阶段记录，不把编译、源码审计
+或诊断运行计为功能通过。
+
+本批当前领域为已注册reference canonical的Blueprint，保每层活动Author/Selected/
+Published最多2个owner。已接受身份与退休记录不复用，active加retired最多2048，
+仍受原Catalog/Archive/作业预算约束；不把2-owner误用于永久身份库存。UI/Scene、
+Library/Shared及真实跨资产依赖继续由R4D/E提供，不通过删除引用来满足profile。
+
+共享层统一ResourceTopology effect、完整真实Archive和原来源witness，Saved index稀疏
+表示真实不存在；每层最多2但旧Selected与新Author并集最多4条选择变化。首次保存不
+造假pin；新owner的Document单独保存明确要求SaveAll，不隐式发布父目录或其它资产。
+复制复用正式exact-source/remap，保正确版本库存，但新target仍为未保存作者状态。
+逻辑选择与实际Published分别推导，二者不同时即使没有逻辑变化边也允许真实发布，
+不制造空checkpoint或无变化正文版本。详细合同见
+[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+
+最终门聚合验证Create→目录联合路径→Delete/Restore→首次Save/UndoSave→Copy→保存与
+冷开，以及原ID/内层身份、main、原结果事实、取消/权限/冲突/预算与缺坏材料恢复。
+复用未受影响C1/R3收据，实际测试只在集成后由唯一QA执行，GUI/属性/渲染与Preview不动。
+本批闭合canonical Blueprint的C2–C5核心范围；其它领域、引用能力及后续R4D/E/F仍按
+第3节分片推进，normal_project_ready继续为false，不将本批称为完整R4/P3完成。

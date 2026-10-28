@@ -531,7 +531,7 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
         .ok_or_else(|| budget("decode pass overflow"))?;
     b.work(parse_and_compare)?;
     b.resident(bytes.len() as u64)?;
-    if role == Role::Folders {
+    if role == Role::Folders || role == Role::ResourceArchive {
         // scanner严格返回bytes+items；按实际语法项在serde分配前预留typed节点。
         let actual_items = lexical
             .checked_sub(bytes.len() as u64)
@@ -570,11 +570,12 @@ pub(crate) struct VerifiedBatch {
     source: std::sync::Weak<ObjectBatch>,
     project: ProjectId,
 }
-const BATCH_ROLES: [Role; 21] = [
+const BATCH_ROLES: [Role; 22] = [
     Role::RawBody,
     Role::Catalog,
     Role::Settings,
     Role::Folders,
+    Role::ResourceArchive,
     Role::PublishedCommit,
     Role::Image,
     Role::IndexNode,

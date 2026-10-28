@@ -9,13 +9,22 @@ use std::collections::BTreeMap;
 pub(crate) struct AssetPathsReplay {
     pub author: db::BlobId,
     pub selected: ObjectRef,
+    pub archive: ObjectRef,
+    pub selected_archive: ObjectRef,
     tokens: BTreeMap<db::BlobId, (ObjectRef, db::BlobId)>,
 }
 impl AssetPathsReplay {
-    pub(crate) fn new(author: db::BlobId, selected: ObjectRef) -> Self {
+    pub(crate) fn new(
+        author: db::BlobId,
+        selected: ObjectRef,
+        archive: ObjectRef,
+        selected_archive: ObjectRef,
+    ) -> Self {
         Self {
             author,
             selected,
+            archive,
+            selected_archive,
             tokens: BTreeMap::new(),
         }
     }
@@ -27,7 +36,7 @@ impl AssetPathsReplay {
     ) -> Result<()> {
         reference.check(catalog.project_id, Role::Catalog)?;
         codec::expected_reference(catalog.project_id, Role::Catalog, catalog, reference, b)?;
-        let token = crate::history::reference_asset_paths::path_token(catalog, b)?;
+        let token = crate::history::reference_resources::resource_projection_token(catalog, b)?;
         if let Some((old, old_token)) = self.tokens.get(&reference.digest) {
             return require(
                 old == reference && *old_token == token,
@@ -60,6 +69,9 @@ impl AssetPathsReplay {
         b: &mut Budget,
     ) -> Result<()> {
         let endpoints = match effect {
+            Effect::ResourceTopology { before, after, .. } => {
+                Some((&before.catalog, &after.catalog))
+            }
             Effect::AssetPaths {
                 before_catalog,
                 after_catalog,
@@ -72,7 +84,7 @@ impl AssetPathsReplay {
             } => Some((before_catalog, after_catalog)),
             Effect::Folders { before_catalog, .. } => Some((before_catalog, before_catalog)),
             Effect::SavedSelection {
-                asset_paths: Some(edge),
+                resource_catalog: Some(edge),
                 ..
             } => Some((&edge.before, &edge.after)),
             _ => None,
@@ -119,11 +131,60 @@ pub(crate) fn interpret_effect(
     paths: &mut AssetPathsReplay,
 ) -> Result<()> {
     match effect {
+        refs::Effect::ResourceTopology {
+            before,
+            after,
+            before_owners,
+            after_owners,
+            ..
+        } => {
+            let (source, target, old_owners, new_owners) = if undo {
+                (after, before, after_owners, before_owners)
+            } else {
+                (before, after, before_owners, after_owners)
+            };
+            require(
+                paths.author == paths.token(&source.catalog)?
+                    && *folders == source.folders
+                    && paths.archive == source.archive
+                    && *settings == source.settings,
+                "tail resource topology exact semantic source",
+            )?;
+            require(
+                owners.len() == old_owners.len()
+                    && old_owners.iter().all(|o| {
+                        owners.get(&o.owner).is_some_and(|a| {
+                            a.owner == o.owner && a.image == o.image && a.revision == o.revision
+                        })
+                    }),
+                "tail resource topology complete owner source",
+            )?;
+            *owners = new_owners
+                .iter()
+                .map(|owner| (owner.owner, owner.clone()))
+                .collect();
+            paths.author = paths.token(&target.catalog)?;
+            *folders = target.folders.clone();
+            paths.archive = target.archive.clone();
+            *settings = target.settings.clone();
+        }
         refs::Effect::AssetPaths {
             before_catalog,
             after_catalog,
+            before_folders,
+            after_folders,
+            before_archive,
             ..
         } => {
+            let (source_folders, target_folders) = if undo {
+                (after_folders, before_folders)
+            } else {
+                (before_folders, after_folders)
+            };
+            require(
+                *folders == *source_folders && paths.archive == *before_archive,
+                "tail asset path folder/archive source",
+            )?;
             let (source, target) = if undo {
                 (after_catalog, before_catalog)
             } else {
@@ -134,6 +195,7 @@ pub(crate) fn interpret_effect(
                 "tail asset paths exact semantic source",
             )?;
             paths.author = paths.token(target)?;
+            *folders = target_folders.clone();
         }
         refs::Effect::Folders { before, after, .. } => {
             let (source, target) = if undo {
@@ -180,10 +242,22 @@ pub(crate) fn interpret_effect(
             owners: selected,
             settings: settings_edge,
             folders: folders_edge,
-            asset_paths,
+            resource_catalog,
+            archive,
             ..
         } => {
-            if let Some(edge) = asset_paths {
+            if let Some(edge) = archive {
+                require(
+                    paths.archive == edge.after,
+                    "tail archive selection author endpoint",
+                )?;
+                paths.selected_archive = if undo {
+                    edge.before.clone()
+                } else {
+                    edge.after.clone()
+                };
+            }
+            if let Some(edge) = resource_catalog {
                 require(
                     paths.author == paths.token(&edge.after)?,
                     "tail path selection author endpoint",
@@ -217,22 +291,26 @@ pub(crate) fn interpret_effect(
                 };
             }
             for edge in selected {
-                let current = owners
-                    .get(&edge.owner)
-                    .ok_or_else(|| refs::invalid("tail selected owner missing"))?;
-                refs::require(
-                    current.image == edge.after.image
-                        && current.revision == edge.after.author_revision,
-                    "tail selection semantic image",
-                )?;
-                selections.insert(
-                    edge.owner,
-                    if undo {
-                        edge.before.clone()
+                if let Some(after) = &edge.after {
+                    if let Some(current) = owners.get(&edge.owner) {
+                        require(
+                            current.image == after.image
+                                && current.revision == after.author_revision,
+                            "tail selected author body endpoint",
+                        )?;
                     } else {
-                        edge.after.clone()
-                    },
-                );
+                        require(
+                            resource_catalog.is_some(),
+                            "tail absent author requires inventory selection",
+                        )?;
+                    }
+                }
+                let target = if undo { &edge.before } else { &edge.after };
+                if let Some(target) = target {
+                    selections.insert(edge.owner, target.clone());
+                } else {
+                    selections.remove(&edge.owner);
+                }
             }
         }
     }

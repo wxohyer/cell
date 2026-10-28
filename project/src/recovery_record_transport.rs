@@ -1,7 +1,7 @@
 //! Opaque transport of the formal RecoveryHistoryRecord projection only.
 //! No semantic/domain/auth validation, typed-state restoration, author install,
 //! WAL, capability or publication ACK. Body labels and object/permission maps
-//! remain declarations. All14 operations, including fault-hook data, are inert.
+//! remain declarations. All16 operations, including fault-hook data, are inert.
 #![allow(dead_code)]
 mod codec;
 // Shared mechanical native-value audit; no transport/author admission is conferred.
@@ -417,8 +417,30 @@ struct TransportTombstoneV1<'a> {
     working_copies: BTreeMap<AssetId, TransportCopyV1<'a>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransportResourceTopologyV1<'a> {
+    catalog: Cow<'a, db::ResourceCatalog>,
+    folders: Cow<'a, std::collections::BTreeSet<db::AssetPath>>,
+    tombstones: Vec<TransportTombstoneV1<'a>>,
+    entrypoints: Cow<'a, BTreeMap<String, AssetId>>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransportResourceBodyTransitionV1<'a> {
+    owner: AssetId,
+    #[serde(deserialize_with = "required_option")]
+    before: Option<TransportCopyV1<'a>>,
+    #[serde(deserialize_with = "required_option")]
+    after: Option<TransportCopyV1<'a>>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum TransportOperationV1<'a> {
+    ApplyResourceTopology {
+        before: TransportResourceTopologyV1<'a>,
+        after: TransportResourceTopologyV1<'a>,
+        bodies: Vec<TransportResourceBodyTransitionV1<'a>>,
+    },
     SetCheckpoint {
         id: db::ProjectCheckpointId,
         #[serde(deserialize_with = "required_option")]
@@ -438,6 +460,13 @@ enum TransportOperationV1<'a> {
         path: Cow<'a, db::AssetPath>,
         before: bool,
         after: bool,
+    },
+    SetFolderAssetPath {
+        id: AssetId,
+        before_root: Cow<'a, db::AssetPath>,
+        after_root: Cow<'a, db::AssetPath>,
+        before_path: Cow<'a, db::AssetPath>,
+        after_path: Cow<'a, db::AssetPath>,
     },
     SetAssetPath {
         id: AssetId,
@@ -691,12 +720,75 @@ impl Builder {
             working_copies: copies,
         })
     }
+    fn topology<'a>(
+        &mut self,
+        source: &'a crate::ProjectResourceTopologyState,
+    ) -> Result<TransportResourceTopologyV1<'a>> {
+        let mut tombstones = Vec::with_capacity(source.tombstones.len());
+        for entry in &source.tombstones {
+            tombstones.push(self.tombstone(entry)?);
+        }
+        Ok(TransportResourceTopologyV1 {
+            catalog: Cow::Borrowed(&source.catalog),
+            folders: Cow::Borrowed(&source.folders),
+            tombstones,
+            entrypoints: Cow::Borrowed(&source.entrypoints),
+        })
+    }
     fn op<'a>(&mut self, o: &'a ProjectResourceOperation) -> Result<TransportOperationV1<'a>> {
         self.b.operation()?;
         self.b.work(1)?;
         use ProjectResourceOperation as P;
         use TransportOperationV1 as W;
         Ok(match o {
+            P::ApplyResourceTopology {
+                before,
+                after,
+                bodies,
+            } => {
+                let metadata = add(
+                    mul(
+                        add(
+                            before.tombstones.len() as u64,
+                            after.tombstones.len() as u64,
+                        )?,
+                        std::mem::size_of::<TransportTombstoneV1<'_>>() as u64,
+                    )?,
+                    mul(
+                        bodies.len() as u64,
+                        std::mem::size_of::<TransportResourceBodyTransitionV1<'_>>() as u64,
+                    )?,
+                )?;
+                self.b.work(metadata)?;
+                self.b.staging(
+                    add(self.inv.u, metadata)?,
+                    self.inv.l.max(metadata),
+                    self.inv.j,
+                )?;
+                let before = self.topology(before)?;
+                let after = self.topology(after)?;
+                let mut transitions = Vec::with_capacity(bodies.len());
+                for body in bodies {
+                    transitions.push(TransportResourceBodyTransitionV1 {
+                        owner: body.owner,
+                        before: body
+                            .before
+                            .as_ref()
+                            .map(|copy| self.copy(copy))
+                            .transpose()?,
+                        after: body
+                            .after
+                            .as_ref()
+                            .map(|copy| self.copy(copy))
+                            .transpose()?,
+                    });
+                }
+                W::ApplyResourceTopology {
+                    before,
+                    after,
+                    bodies: transitions,
+                }
+            }
             P::SetCheckpoint { id, before, after } => W::SetCheckpoint {
                 id: *id,
                 before: before.as_deref().map(Cow::Borrowed),
@@ -721,6 +813,19 @@ impl Builder {
                 path: Cow::Borrowed(path),
                 before: *before,
                 after: *after,
+            },
+            P::SetFolderAssetPath {
+                id,
+                before_root,
+                after_root,
+                before_path,
+                after_path,
+            } => W::SetFolderAssetPath {
+                id: *id,
+                before_root: Cow::Borrowed(before_root),
+                after_root: Cow::Borrowed(after_root),
+                before_path: Cow::Borrowed(before_path),
+                after_path: Cow::Borrowed(after_path),
             },
             P::SetAssetPath {
                 id,
@@ -1064,6 +1169,24 @@ impl TransportTombstoneV1<'_> {
         })
     }
 }
+impl TransportResourceTopologyV1<'_> {
+    fn hydrate(
+        self,
+        bodies: &[ProjectDocumentBytes],
+        labels: &mut Vec<Option<String>>,
+    ) -> Result<crate::ProjectResourceTopologyState> {
+        let mut tombstones = Vec::with_capacity(self.tombstones.len());
+        for entry in self.tombstones {
+            tombstones.push(entry.hydrate(bodies, labels)?);
+        }
+        Ok(crate::ProjectResourceTopologyState {
+            catalog: self.catalog.into_owned(),
+            folders: self.folders.into_owned(),
+            tombstones,
+            entrypoints: self.entrypoints.into_owned(),
+        })
+    }
+}
 impl TransportOperationV1<'_> {
     fn hydrate(
         self,
@@ -1073,6 +1196,33 @@ impl TransportOperationV1<'_> {
         use ProjectResourceOperation as P;
         use TransportOperationV1 as W;
         Ok(match self {
+            W::ApplyResourceTopology {
+                before,
+                after,
+                bodies: transitions,
+            } => {
+                let before = Box::new(before.hydrate(bodies, labels)?);
+                let after = Box::new(after.hydrate(bodies, labels)?);
+                let mut hydrated = Vec::with_capacity(transitions.len());
+                for transition in transitions {
+                    hydrated.push(crate::ProjectResourceBodyTransition {
+                        owner: transition.owner,
+                        before: transition
+                            .before
+                            .map(|copy| copy.hydrate(bodies, labels))
+                            .transpose()?,
+                        after: transition
+                            .after
+                            .map(|copy| copy.hydrate(bodies, labels))
+                            .transpose()?,
+                    });
+                }
+                P::ApplyResourceTopology {
+                    before,
+                    after,
+                    bodies: hydrated,
+                }
+            }
             W::SetCheckpoint { id, before, after } => P::SetCheckpoint {
                 id,
                 before: before.map(|v| Box::new(v.into_owned())),
@@ -1097,6 +1247,19 @@ impl TransportOperationV1<'_> {
                 path: path.into_owned(),
                 before,
                 after,
+            },
+            W::SetFolderAssetPath {
+                id,
+                before_root,
+                after_root,
+                before_path,
+                after_path,
+            } => P::SetFolderAssetPath {
+                id,
+                before_root: before_root.into_owned(),
+                after_root: after_root.into_owned(),
+                before_path: before_path.into_owned(),
+                after_path: after_path.into_owned(),
             },
             W::SetAssetPath {
                 id,

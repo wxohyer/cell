@@ -107,6 +107,7 @@ impl LocalTransport {
                 | Request::Entrypoint { .. }
                 | Request::ProjectSettings { .. }
                 | Request::ProjectSettingsSource { .. }
+                | Request::ProjectResourceArchiveSource { .. }
                 | Request::ProjectAssetPathsSource { .. }
                 | Request::ProjectFoldersSource { .. }
         ) {
@@ -169,6 +170,9 @@ impl LocalTransport {
             },
             Request::ProjectSettingsSource { query } => settings_source(session, &context, query)?,
             Request::ProjectFoldersSource { query } => folders_source(session, &context, query)?,
+            Request::ProjectResourceArchiveSource { query } => {
+                resource_archive_source(session, &context, query)?
+            }
             Request::ProjectAssetPathsSource { query } => {
                 asset_paths_source(session, &context, query)?
             }
@@ -509,6 +513,43 @@ fn folders_source(
     serde_json::to_value(view).map_err(json_error)
 }
 
+fn resource_archive_source(
+    session: &ProjectSessionHandle,
+    context: &AuthorContext,
+    query: cell_project::ProjectResourceArchiveSourceQuery,
+) -> Reply {
+    if query.project != context.project
+        || query.expected_revision != context.published_revision
+        || Some(query.expected_cursor) != context.author_cursor
+    {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "resource archive source query differs from original context",
+        ));
+    }
+    let expected_source = query.source;
+    let view = pollster::block_on(session.query_project_resource_archive_source(query))?;
+    check_result_source(view.project, view.revision, context)?;
+    if Some(view.cursor) != context.author_cursor
+        || view.source != expected_source
+        || view.coverage != cell_project::ProjectResourceArchiveCoverage::MetadataOnly
+    {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "resource archive source result differs from original context or coverage",
+        ));
+    }
+    let assets = view
+        .entries
+        .iter()
+        .flat_map(|entry| entry.assets.iter().map(|row| row.asset))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    session.authorize_resource_archive_asset_views(view.project, &assets, view.revision)?;
+    serde_json::to_value(view).map_err(json_error)
+}
+
 fn asset_paths_source(
     session: &ProjectSessionHandle,
     context: &AuthorContext,
@@ -583,7 +624,7 @@ fn capabilities(
         "schema_id":"cell.automation_capabilities",
         "protocol":PROTOCOL_VERSION,
         "transport":"independent_read_only",
-        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source","project.folders_source","project.asset_paths_source"],
+        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source","project.folders_source","project.asset_paths_source","project.resource_archive_source"],
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
         "normal_project_ready":false,
@@ -595,6 +636,8 @@ fn capabilities(
         "legacy_asset_list_saved":"published",
         "project_asset_paths":{"method":"project_asset_paths_source","sources":["author","selected_saved","published"],"coverage":"asset_paths_only","complete_saved_explorer":false,"source_token":"path_projection_only","catalog_token":"exact_source_raw_catalog"},
         "project_asset_path_authoring":cell_editor::automation::schema::project_asset_path_authoring_profile(),
+        "project_asset_lifecycle_authoring":cell_editor::automation::schema::project_asset_lifecycle_authoring_profile(),
+        "project_resource_archive":{"method":"project_resource_archive_source","sources":["author","selected_saved","published"],"coverage":"metadata_only","complete_archive":true,"complete_saved_explorer":false,"authorization":"current policy, any archived asset.view denial rejects the complete result"},
         "project_settings":{"available":true,"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"saved_supported":true,"published":"explicit_project_settings_source_request_only"},
         "project_folders":{"source":if source==ProjectSource::Author {"author"}else{"selected_saved"},"coverage":"folders_only","complete_saved_explorer":false,"published":"explicit_project_folders_source_request_only"},
         "current_saved_publication":{

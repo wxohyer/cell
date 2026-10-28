@@ -399,6 +399,39 @@ impl<'a> Oracle<'a> {
             }
         }
     }
+    fn source(&mut self, source: &FrozenResourceSource) {
+        self.shallow(&source.source);
+        for value in [
+            &source.header.catalog,
+            &source.header.selected_resource_catalog,
+        ] {
+            self.witness_catalog(value);
+        }
+        self.shallow(&source.header.settings);
+        for value in [&source.header.archive, &source.header.selected_archive] {
+            self.object(value);
+        }
+        for value in [
+            source.header.folders.as_ref(),
+            source.header.selected_folders.as_ref(),
+            source.header.selected_settings.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.shallow(value);
+        }
+        for member in source
+            .author
+            .iter()
+            .chain(&source.saved)
+            .chain(&source.related_images)
+        {
+            for value in member.path.iter().chain(std::iter::once(&member.value)) {
+                self.shallow(value);
+            }
+        }
+    }
     fn object(&mut self, r: &ObjectRef) {
         self.shallow(r);
         if !self.full.insert((r.role, r.digest)) {
@@ -427,7 +460,39 @@ impl<'a> Oracle<'a> {
                 self.object(&e.effect);
             }
             Role::Effect => match self.read::<Effect>(r, r.role) {
+                Effect::ResourceTopology {
+                    before,
+                    after,
+                    source,
+                    images,
+                    source_content,
+                    output_content,
+                    forward_diff,
+                    reverse_diff,
+                    ..
+                } => {
+                    for roots in [before, after] {
+                        self.proof_leaf(&roots.catalog);
+                        for value in [roots.folders, roots.archive, roots.settings] {
+                            self.object(&value);
+                        }
+                    }
+                    self.source(&source);
+                    for proof in images {
+                        let image: Image = self.read(&proof.reference, Role::Image);
+                        assert_eq!(image.owner, proof.owner);
+                        assert_eq!(image.id, proof.image);
+                        self.object(&proof.reference);
+                    }
+                    for proof in source_content.into_iter().chain(output_content) {
+                        self.object(&proof.content);
+                    }
+                    self.object(&forward_diff);
+                    self.object(&reverse_diff);
+                }
                 Effect::Folders {
+                    before_settings,
+                    before_archive,
                     before_catalog,
                     before,
                     after,
@@ -435,11 +500,15 @@ impl<'a> Oracle<'a> {
                     reverse_diff,
                 } => {
                     self.proof_leaf(&before_catalog);
-                    for value in [before, after, forward_diff, reverse_diff] {
+                    self.object(&before_archive);
+                    for value in [before_settings, before, after, forward_diff, reverse_diff] {
                         self.shallow(&value);
                     }
                 }
                 Effect::AssetPaths {
+                    before_settings,
+                    before_archive,
+                    after_folders,
                     before_catalog,
                     after_catalog,
                     before_folders,
@@ -448,11 +517,19 @@ impl<'a> Oracle<'a> {
                 } => {
                     self.proof_leaf(&before_catalog);
                     self.proof_leaf(&after_catalog);
-                    for value in [before_folders, forward_diff, reverse_diff] {
+                    self.object(&before_archive);
+                    for value in [
+                        before_settings,
+                        before_folders,
+                        after_folders,
+                        forward_diff,
+                        reverse_diff,
+                    ] {
                         self.shallow(&value);
                     }
                 }
                 Effect::Settings {
+                    before_archive,
                     before_folders,
                     before_catalog,
                     after_catalog,
@@ -463,6 +540,7 @@ impl<'a> Oracle<'a> {
                 } => {
                     self.proof_leaf(&before_catalog);
                     self.proof_leaf(&after_catalog);
+                    self.object(&before_archive);
                     for r in [before_folders, before, after, forward_diff, reverse_diff] {
                         self.shallow(&r);
                     }
@@ -472,13 +550,20 @@ impl<'a> Oracle<'a> {
                     before,
                     after,
                     saved_image_at_creation,
+                    source,
                     delta,
                     forward_diff,
                     reverse_diff,
                     ..
                 } => {
-                    for id in [before, after, saved_image_at_creation] {
+                    for id in [Some(before), Some(after), saved_image_at_creation]
+                        .into_iter()
+                        .flatten()
+                    {
                         self.image(owner, id);
+                    }
+                    if let Some(source) = source {
+                        self.source(&source);
                     }
                     for r in [delta, forward_diff, reverse_diff] {
                         self.object(&r);
@@ -489,15 +574,28 @@ impl<'a> Oracle<'a> {
                     witness,
                     settings,
                     folders,
-                    asset_paths,
+                    resource_catalog,
+                    archive,
                     ..
                 } => {
-                    if let Some(change) = asset_paths {
+                    if let Some(change) = resource_catalog {
                         self.proof_leaf(&change.before);
                         self.proof_leaf(&change.after);
                     }
-                    if let Some(value) = &witness.header.selected_asset_catalog {
-                        self.witness_catalog(value);
+                    self.witness_catalog(&witness.header.selected_resource_catalog);
+                    for value in [&witness.header.archive, &witness.header.selected_archive] {
+                        self.object(value);
+                    }
+                    if let Some(change) = archive {
+                        self.object(&change.before);
+                        self.object(&change.after);
+                    }
+                    self.shallow(&witness.header.history);
+                    self.shallow(&witness.physical.publication);
+                    self.witness_catalog(&witness.physical.catalog);
+                    for proof in &witness.body_targets {
+                        self.object(&proof.target.reference);
+                        self.object(&proof.content.content);
                     }
                     if let Some(change) = folders {
                         self.shallow(&change.before);
@@ -522,8 +620,9 @@ impl<'a> Oracle<'a> {
                             .unwrap_or(&witness.header.settings),
                     );
                     for change in owners {
-                        self.image(change.owner, change.before.image);
-                        self.image(change.owner, change.after.image);
+                        for saved in change.before.into_iter().chain(change.after) {
+                            self.image(change.owner, saved.image);
+                        }
                     }
                     self.witness_catalog(&witness.header.catalog);
                     self.catalogs.insert(
@@ -535,6 +634,7 @@ impl<'a> Oracle<'a> {
                         .into_iter()
                         .chain(witness.saved)
                         .chain(witness.images)
+                        .chain(witness.physical.owners)
                     {
                         for path in m.path {
                             self.shallow(&path);
@@ -543,7 +643,31 @@ impl<'a> Oracle<'a> {
                     }
                 }
             },
-            Role::RawBody | Role::Request | Role::Delta | Role::Diff => {}
+            Role::ResourceArchive => {
+                let archive: ResourceArchive = self.read(r, r.role);
+                for entry in archive.entries {
+                    for owner in entry.owners {
+                        let image: Image = self.read(&owner.image, Role::Image);
+                        assert_eq!(image.owner, owner.author.owner);
+                        assert_eq!(image.id, owner.author.image);
+                        assert_eq!(image.author_revision, owner.author.revision);
+                        assert_eq!(image.codec, owner.codec);
+                        assert_eq!(self.images[&image.id.to_string()], owner.image);
+                        self.image(image.owner, image.id);
+                    }
+                }
+            }
+            Role::Image => {
+                let image: Image = self.read(r, r.role);
+                self.image(image.owner, image.id);
+            }
+            Role::Catalog
+            | Role::Folders
+            | Role::Settings
+            | Role::RawBody
+            | Role::Request
+            | Role::Delta
+            | Role::Diff => {}
             other => panic!("unexpected strong history role {other:?}"),
         }
     }

@@ -317,7 +317,7 @@ fn unknown_original_plan_preserves_recovery_required_after_actual_lease_release(
             .prepare()
             .unwrap();
         let storage = FenceFs {
-            inner: f.session.storage.clone(),
+            inner: f.session.storage.as_inner().clone(),
             attempts: AtomicU64::new(0),
             delegates: AtomicU64::new(0),
             fail_at: 1,
@@ -507,7 +507,7 @@ fn original_unknown_plan_rejects_formal_foreign_head_then_recovers_same_intent_a
             .unwrap()
             .prepare()
             .unwrap();
-        let storage = query_storage(f.session.storage.clone());
+        let storage = query_storage(f.session.storage.as_inner().clone());
         let error = original_reference_error(prepared.persist(&storage).await.unwrap_err());
         assert_eq!(error.code, ProjectErrorCode::RecoveryRequired);
         let original = fence_probe!(prepared);
@@ -642,7 +642,7 @@ fn original_unknown_query_budget_exhaustion_keeps_same_job_plan_and_accepted_roo
             .unwrap()
             .prepare()
             .unwrap();
-        let storage = query_storage(f.session.storage.clone());
+        let storage = query_storage(f.session.storage.as_inner().clone());
         assert_eq!(
             original_reference_error(prepared.persist(&storage).await.unwrap_err()).code,
             ProjectErrorCode::RecoveryRequired
@@ -801,7 +801,7 @@ fn initial_pending_actual_lease_release_stays_known_failed_without_publication_p
             .unwrap()
             .prepare()
             .unwrap();
-        let storage = query_storage(f.session.storage.clone());
+        let storage = query_storage(f.session.storage.as_inner().clone());
         let initial = fence_probe!(prepared);
         assert_eq!(initial.phase, "Pending");
         assert!(initial.plan.is_none());

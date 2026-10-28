@@ -537,12 +537,25 @@ impl Runtime {
             .checked_sub(removed)
             .ok_or_else(|| invalid("flush pending accounting"))?;
         let pending_objects = &self.pending.objects;
-        self.pending.ledger_facts.retain(|(_, fact)| {
+        self.pending.ledger_facts.retain(|(key, fact)| {
+            // 派生组没有独立CAS对象；由仍待写的原Archive对象拥有。
+            // 其Image已在确认前缀也必须保组，不能只按child的新字节裁剪。
+            // 已确认Archive的旧完整事实留在原history ledger/CP基账，不永久留pending。
+            let pending_archive_group = match key {
+                history_ledger::Key::ArchivePart(digest, _) => pending_objects.contains_key(digest),
+                history_ledger::Key::Object(_, _) | history_ledger::Key::Image(_, _) => false,
+            };
+            if pending_archive_group {
+                return true;
+            }
             if let Some(reference) = &fact.reference {
                 pending_objects.contains_key(&reference.digest)
             } else {
                 fact.edges.iter().any(|edge| match edge.key {
                     history_ledger::Key::Object(_, digest) => pending_objects.contains_key(&digest),
+                    history_ledger::Key::ArchivePart(digest, _) => {
+                        pending_objects.contains_key(&digest)
+                    }
                     history_ledger::Key::Image(_, _) => false,
                 })
             }

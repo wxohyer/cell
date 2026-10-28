@@ -150,13 +150,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "Save selected owner missing",
             )?;
         }
+        let physical = self
+            .published_state
+            .as_ref()
+            .ok_or_else(|| refs::invalid("actual Published state absent"))?;
+        super::reference_resource_save::require_partial_target(
+            &request.command,
+            &self.state,
+            runtime.selected_resource_catalog_value.as_ref(),
+            physical,
+        )?;
         let settings_scope = matches!(
             request.command,
             ProjectCommand::SaveAll | ProjectCommand::SaveSettings
         );
         if settings_scope
             && (matches!(request.command, ProjectCommand::SaveSettings)
-                || runtime.settings != runtime.selected_settings)
+                || runtime.settings != runtime.selected_settings
+                || runtime.settings != runtime.physical_settings)
         {
             self.authorize(&request.principal, "project.settings.edit")?;
             self.authorize_settings_main(
@@ -171,10 +182,38 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let paths_dirty = !super::reference_asset_paths::same_paths(
             runtime.catalog_value.as_ref(),
-            runtime.selected_asset_catalog_value.as_ref(),
+            runtime.selected_resource_catalog_value.as_ref(),
         );
         if folders_scope && paths_dirty {
             self.authorize(&request.principal, "project.domain.commit")?;
+        }
+        if folders_scope
+            && (runtime.archive != runtime.selected_archive
+                || runtime.archive != runtime.physical_archive
+                || runtime.folders_ref != runtime.physical_folders
+                || !super::reference_resource_save::same_resource_business(
+                    &self.state.catalog,
+                    &physical.catalog,
+                ))
+        {
+            self.authorize(&request.principal, "project.domain.commit")?;
+        }
+        for id in super::reference_resource_save::physical_changed_owners(
+            &request.command,
+            &runtime.owners,
+            &runtime.selections,
+            &runtime.physical_selections,
+        ) {
+            // 仍在Author的原body targets会由下面原gate核；此处补真实P中已退休/已逻辑撤销的owner。
+            if runtime.owners.contains_key(&id) {
+                continue;
+            }
+            for capability in ["asset.view", "project.domain.commit"] {
+                self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(&physical.catalog, capability, id),
+                )?;
+            }
         }
         let mut noop = (!folders_scope || !paths_dirty)
             && (!settings_scope || runtime.settings == runtime.selected_settings)
@@ -191,17 +230,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     &crate::AuthorizationRequirement::asset(&self.state.catalog, capability, *id),
                 )?;
             }
-            let saved = runtime
-                .selections
-                .get(id)
-                .ok_or_else(|| refs::invalid("saved selection missing"))?;
+            let saved = runtime.selections.get(id);
             let copy = self
                 .state
                 .working_copies
                 .get(id)
                 .ok_or_else(|| refs::invalid("selected author copy missing"))?;
             refs::require(
-                copy.revision == author.revision && copy.dirty == (author.image != saved.image),
+                copy.revision == author.revision
+                    && copy.dirty == saved.is_none_or(|s| author.image != s.image),
                 "selected author source metadata",
             )?;
             let domain = self.adapter_for(*id)?;
@@ -212,7 +249,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 copy.bytes.size_upper_bound() as u64 <= descriptor.max_body_bytes,
                 "selected body bound before materialization",
             )?;
-            noop &= saved.image == author.image;
+            noop &= saved
+                .is_some_and(|s| s.image == author.image && s.author_revision == author.revision)
+                && super::reference_resource_save::same_optional_saved(
+                    saved,
+                    runtime.physical_selections.get(id),
+                );
+        }
+        if matches!(request.command, ProjectCommand::SaveAll) {
+            noop &= super::reference_resource_save::same_resource_business(
+                &self.state.catalog,
+                &physical.catalog,
+            ) && self.state.folders == physical.folders
+                && runtime.archive_value.as_ref() == runtime.selected_archive_value.as_ref()
+                && runtime.archive == runtime.physical_archive
+                && self.state.catalog.project_name == physical.catalog.project_name
+                && self.state.catalog.project_metadata == physical.catalog.project_metadata
+                && self.state.entrypoints == physical.entrypoints;
+        } else if matches!(request.command, ProjectCommand::SaveSettings) {
+            noop &= self.state.catalog.project_name == physical.catalog.project_name
+                && self.state.catalog.project_metadata == physical.catalog.project_metadata
+                && self.state.entrypoints == physical.entrypoints;
         }
         Ok(noop)
     }
@@ -229,7 +286,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 pub(super) struct SaveSelection {
     pub owner: db::AssetId,
     pub author: refs::AuthorOwner,
-    pub before: refs::SavedOwner,
+    pub before: Option<refs::SavedOwner>,
+    pub reuse: Option<refs::SavedOwner>,
+    pub acted: bool,
     pub body: crate::ProjectDocumentBytes,
     pub domain: Arc<dyn ProjectDomainAdapter>,
     pub revision: db::AssetRevisionId,
@@ -253,7 +312,9 @@ pub(super) struct SaveBinding {
     pub selected: Vec<SaveSelection>,
     pub settings: Option<refs::SettingsSelectionChange>,
     pub folders: Option<refs::FoldersSelectionChange>,
-    pub asset_paths: Option<refs::AssetPathsSelectionChange>,
+    pub resource_catalog: Option<refs::ResourceSelectionChange>,
+    pub archive: Option<refs::ArchiveSelectionChange>,
+    pub physical_changed: bool,
     pub at: chrono::DateTime<chrono::Utc>,
     pub checkpoint_id: Option<db::ChangeSetId>,
     pub preview: crate::ProjectCommandPreview,
@@ -293,6 +354,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "Save selected owner missing",
             )?;
         }
+        let physical = self
+            .published_state
+            .as_ref()
+            .ok_or_else(|| refs::invalid("actual Published state absent"))?;
+        super::reference_resource_save::require_partial_target(
+            &request.command,
+            &self.state,
+            reference.selected_resource_catalog_value.as_ref(),
+            physical,
+        )?;
         let history_name = match policy {
             crate::ProjectSessionSaveHistory::Checkpoint => "checkpoint",
             crate::ProjectSessionSaveHistory::Preserve => "preserve",
@@ -301,16 +372,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let digest = refs::save_binding(request, expected, policy.into(), &mut budget)?;
         let selected_ids: Vec<_> = reference
             .owners
-            .iter()
-            .filter_map(|(id, author)| {
-                (!matches!(request.command, ProjectCommand::SaveSettings)
-                    && profile.is_none_or(|target| target == *id)
-                    && reference
-                        .selections
-                        .get(id)
-                        .is_some_and(|saved| saved.image != author.image))
-                .then_some(*id)
+            .keys()
+            .filter(|id| {
+                !matches!(request.command, ProjectCommand::SaveSettings)
+                    && profile.is_none_or(|target| target == **id)
             })
+            .copied()
             .collect();
         let source = reference
             .projection_source()
@@ -381,11 +448,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 after: edge.after.digest,
             });
         }
-        let asset_paths = if matches!(request.command, ProjectCommand::SaveAll)
-            && !super::reference_asset_paths::same_paths(
+        let resource_catalog = if matches!(request.command, ProjectCommand::SaveAll)
+            && super::reference_resources::resource_projection_token(
                 reference.catalog_value.as_ref(),
-                reference.selected_asset_catalog_value.as_ref(),
-            ) {
+                &mut budget,
+            )? != super::reference_resources::resource_projection_token(
+                reference.selected_resource_catalog_value.as_ref(),
+                &mut budget,
+            )? {
             let required = crate::AuthorizationRequirement::project(
                 &self.state.catalog,
                 "project.domain.commit",
@@ -396,18 +466,38 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 &self.state.catalog,
                 "project.view",
             ));
-            let before = super::reference_asset_paths::path_token(
-                reference.selected_asset_catalog_value.as_ref(),
+            let before = super::reference_resources::resource_projection_token(
+                reference.selected_resource_catalog_value.as_ref(),
                 &mut budget,
             )?;
-            let after = super::reference_asset_paths::path_token(
+            let after = super::reference_resources::resource_projection_token(
                 reference.catalog_value.as_ref(),
                 &mut budget,
             )?;
-            changes.push(ProjectChange::AssetPathsSavedSelectionChanged { before, after });
-            Some(refs::AssetPathsSelectionChange {
-                before: reference.selected_asset_catalog_ref.clone(),
+            changes.push(ProjectChange::ResourceSavedSelectionChanged { before, after });
+            Some(refs::ResourceSelectionChange {
+                before: reference.selected_resource_catalog.clone(),
                 after: reference.catalog.clone(),
+            })
+        } else {
+            None
+        };
+        let archive = if matches!(request.command, ProjectCommand::SaveAll)
+            && reference.archive != reference.selected_archive
+        {
+            let required = crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.domain.commit",
+            );
+            self.authorize_requirement(&request.principal, &required)?;
+            requirements.insert(required);
+            changes.push(ProjectChange::ResourceArchiveSavedSelectionChanged {
+                before: reference.selected_archive.digest,
+                after: reference.archive.digest,
+            });
+            Some(refs::ArchiveSelectionChange {
+                before: reference.selected_archive.clone(),
+                after: reference.archive.clone(),
             })
         } else {
             None
@@ -418,17 +508,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             {
                 continue;
             }
-            let before = reference
-                .selections
-                .get(&owner)
-                .ok_or_else(|| refs::invalid("saved selection missing"))?;
+            let before = reference.selections.get(&owner);
+            let reuse = super::reference_resource_save::reusable_candidate(
+                author,
+                before,
+                reference.physical_selections.get(&owner),
+            );
             let copy = self
                 .state
                 .working_copies
                 .get(&owner)
                 .ok_or_else(|| refs::invalid("selected author copy missing"))?;
             refs::require(
-                copy.revision == author.revision && copy.dirty == (author.image != before.image),
+                copy.revision == author.revision
+                    && copy.dirty == before.is_none_or(|s| author.image != s.image),
                 "selected author source metadata",
             )?;
             let domain = self.adapter_for(owner)?;
@@ -445,72 +538,166 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 self.authorize_requirement(&request.principal, &required)?;
                 requirements.insert(required);
             }
-            // A true no-op still passed the exact selected-owner permissions.
-            // It does not materialize, allocate IDs or write a result/WAL.
-            if author.image == before.image {
-                continue;
+            let revision = if let Some(reuse) = &reuse {
+                reuse.revision
+            } else {
+                let value = namespace.derive::<db::AssetRevisionId>(format!(
+                    "reference-saved-revision/1/{}/{frozen_digest}/{owner}/{}",
+                    request.command_id, author.image
+                ));
+                refs::require(
+                    !self.state.catalog.revisions.contains_key(&value),
+                    "saved revision key already bound",
+                )?;
+                value
+            };
+            if before.map(|s| s.revision) != Some(revision) {
+                changes.push(ProjectChange::AssetRevisionChanged {
+                    asset: owner,
+                    before: before.map(|s| s.revision),
+                    after: Some(revision),
+                });
             }
-            let revision = namespace.derive::<db::AssetRevisionId>(format!(
-                "reference-saved-revision/1/{}/{frozen_digest}/{owner}/{}",
-                request.command_id, author.image
-            ));
-            refs::require(
-                !self.state.catalog.revisions.contains_key(&revision),
-                "saved revision key already bound",
-            )?;
-            changes.push(ProjectChange::AssetRevisionChanged {
-                asset: owner,
-                before: Some(before.revision),
-                after: Some(revision),
-            });
-            changes.push(ProjectChange::WorkingCopyChanged {
-                asset: owner,
-                dirty: false,
+            if copy.dirty {
+                changes.push(ProjectChange::WorkingCopyChanged {
+                    asset: owner,
+                    dirty: false,
+                });
+            }
+            let acted = reuse.as_ref().is_none_or(|target| {
+                !super::reference_resource_save::same_optional_saved(before, Some(target))
+                    || !super::reference_resource_save::same_optional_saved(
+                        reference.physical_selections.get(&owner),
+                        Some(target),
+                    )
             });
             selected.push(SaveSelection {
                 owner,
                 author: author.clone(),
-                before: before.clone(),
+                before: before.cloned(),
+                reuse,
+                acted,
                 body: copy.bytes.clone(),
                 domain,
                 revision,
             });
         }
+        if matches!(request.command, ProjectCommand::SaveAll) {
+            for owner in reference
+                .selections
+                .keys()
+                .filter(|id| !reference.owners.contains_key(id))
+            {
+                for capability in ["asset.view", "project.domain.commit"] {
+                    let required = crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        capability,
+                        *owner,
+                    );
+                    self.authorize_requirement(&request.principal, &required)?;
+                    requirements.insert(required);
+                }
+            }
+        }
+        let all_scope = matches!(request.command, ProjectCommand::SaveAll);
+        let physical_metadata_changed = all_scope
+            && (!super::reference_resource_save::same_resource_business(
+                &self.state.catalog,
+                &physical.catalog,
+            ) || reference.folders_ref != reference.physical_folders
+                || reference.archive != reference.physical_archive);
+        if physical_metadata_changed {
+            let required = crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.domain.commit",
+            );
+            self.authorize_requirement(&request.principal, &required)?;
+            requirements.insert(required);
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.view",
+            ));
+        }
+        if matches!(
+            request.command,
+            ProjectCommand::SaveAll | ProjectCommand::SaveSettings
+        ) && reference.settings != reference.physical_settings
+        {
+            let required = crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.settings.edit",
+            );
+            self.authorize_requirement(&request.principal, &required)?;
+            requirements.insert(required);
+            self.authorize_settings_main(&request.principal, settings_main)?;
+            if let Some(id) = settings_main {
+                requirements.insert(crate::AuthorizationRequirement::asset(
+                    &self.state.catalog,
+                    "asset.view",
+                    id,
+                ));
+            }
+        }
+        for id in super::reference_resource_save::physical_changed_owners(
+            &request.command,
+            &reference.owners,
+            &reference.selections,
+            &reference.physical_selections,
+        ) {
+            for capability in ["asset.view", "project.domain.commit"] {
+                let required =
+                    crate::AuthorizationRequirement::asset(&physical.catalog, capability, id);
+                self.authorize_requirement(&request.principal, &required)?;
+                requirements.insert(required);
+            }
+        }
         refs::require(selected.len() <= 2, "Save K bound")?;
-        let checkpoint_id = if (!selected.is_empty()
+        let logical_body_changed = selected.iter().any(|s| {
+            s.before
+                .as_ref()
+                .is_none_or(|old| old.revision != s.revision)
+        });
+        let removed = matches!(request.command, ProjectCommand::SaveAll)
+            && reference
+                .selections
+                .keys()
+                .any(|id| !reference.owners.contains_key(id));
+        let logical_changed = logical_body_changed
+            || removed
             || settings.is_some()
             || folders.is_some()
-            || asset_paths.is_some())
-            && policy == crate::ProjectSessionSaveHistory::Checkpoint
-        {
-            Some(namespace.derive::<db::ChangeSetId>(format!(
-                "reference-save-checkpoint/1/{}/{frozen_digest}",
-                request.command_id
-            )))
-        } else {
-            None
-        };
-        let unsaved_paths_outside_scope = !matches!(request.command, ProjectCommand::SaveAll)
-            && !super::reference_asset_paths::same_paths(
+            || resource_catalog.is_some()
+            || archive.is_some();
+        let checkpoint_id =
+            if logical_changed && policy == crate::ProjectSessionSaveHistory::Checkpoint {
+                Some(namespace.derive::<db::ChangeSetId>(format!(
+                    "reference-save-checkpoint/1/{}/{frozen_digest}",
+                    request.command_id
+                )))
+            } else {
+                None
+            };
+        let metadata_dirty = reference.folders_ref != reference.selected_folders_ref
+            || reference.archive != reference.selected_archive
+            || super::reference_resources::resource_projection_token(
                 reference.catalog_value.as_ref(),
-                reference.selected_asset_catalog_value.as_ref(),
-            );
-        let saved_through = if unsaved_paths_outside_scope
-            || matches!(request.command, ProjectCommand::SaveSettings)
-                && (!super::reference_asset_paths::same_paths(
-                    reference.catalog_value.as_ref(),
-                    reference.selected_asset_catalog_value.as_ref(),
-                ) || reference.folders_ref != reference.selected_folders_ref
-                    || reference.owners.iter().any(|(owner, author)| {
-                        reference
-                            .selections
-                            .get(owner)
-                            .is_none_or(|saved| saved.image != author.image)
-                    })) {
-            reference.saved_through
-        } else {
+                &mut budget,
+            )? != super::reference_resources::resource_projection_token(
+                reference.selected_resource_catalog_value.as_ref(),
+                &mut budget,
+            )?;
+        let saved_through = if super::reference_resource_save::covers_frozen_author(
+            &request.command,
+            &reference.owners,
+            &reference.selections,
+            metadata_dirty,
+            reference.settings != reference.selected_settings,
+        ) {
             expected
+        } else {
+            reference.saved_through
         };
+        let physical_changed = !self.reference_save_preflight(request, expected)?;
         let preview = crate::ProjectCommandPreview {
             command_id: request.command_id,
             expected_revision: request.expected_revision,
@@ -536,7 +723,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             selected,
             settings,
             folders,
-            asset_paths,
+            resource_catalog,
+            archive,
+            physical_changed,
             at: chrono::Utc::now(),
             checkpoint_id,
             preview,
@@ -565,9 +754,16 @@ struct RuntimeCapture {
     catalog_value: Arc<db::ResourceCatalog>,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
-    selected_asset_catalog: Option<refs::ObjectRef>,
-    selected_asset_catalog_ref: refs::ObjectRef,
-    selected_asset_catalog_value: Arc<db::ResourceCatalog>,
+    selected_settings_value: Arc<db::ProjectSettings>,
+    archive: refs::ObjectRef,
+    selected_archive: refs::ObjectRef,
+    archive_value: Arc<refs::ResourceArchive>,
+    selected_archive_value: Arc<refs::ResourceArchive>,
+    folders_value: Arc<refs::Folders>,
+    selected_folders_value: Arc<refs::Folders>,
+    selected_resource_catalog: refs::ObjectRef,
+    selected_resource_catalog_ref: refs::ObjectRef,
+    selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     folders: Option<refs::ObjectRef>,
     selected_folders: Option<refs::ObjectRef>,
     folders_ref: refs::ObjectRef,
@@ -605,9 +801,16 @@ impl RuntimeCapture {
             catalog_value: value.catalog_value.clone(),
             settings: value.settings.clone(),
             selected_settings: value.selected_settings.clone(),
-            selected_asset_catalog: value.selected_asset_catalog.clone(),
-            selected_asset_catalog_ref: value.selected_asset_catalog_ref.clone(),
-            selected_asset_catalog_value: value.selected_asset_catalog_value.clone(),
+            selected_settings_value: value.selected_settings_value.clone(),
+            archive: value.archive.clone(),
+            selected_archive: value.selected_archive.clone(),
+            archive_value: value.archive_value.clone(),
+            selected_archive_value: value.selected_archive_value.clone(),
+            folders_value: value.folders_value.clone(),
+            selected_folders_value: value.selected_folders_value.clone(),
+            selected_resource_catalog: value.selected_resource_catalog.clone(),
+            selected_resource_catalog_ref: value.selected_resource_catalog.clone(),
+            selected_resource_catalog_value: value.selected_resource_catalog_value.clone(),
             folders: value.folders.clone(),
             selected_folders: value.selected_folders.clone(),
             folders_ref: value.folders_ref.clone(),
@@ -627,6 +830,7 @@ impl RuntimeCapture {
 struct LiveSnapshot {
     runtime: RuntimeCapture,
     copies: BTreeMap<AssetId, crate::ProjectWorkingCopy>,
+    tombstones: Vec<crate::ProjectResourceTombstone>,
     asset_publication:
         BTreeMap<AssetId, (Option<db::AssetRevisionId>, chrono::DateTime<chrono::Utc>)>,
     catalog_time: chrono::DateTime<chrono::Utc>,
@@ -649,14 +853,20 @@ impl LiveSnapshot {
         )?;
         refs::require(
             session.state.catalog.assets.len() <= 2
-                && super::reference_folders::pure_folder_trash(&session.state)
-                && session.state.catalog.retired_assets.is_empty()
+                && session
+                    .state
+                    .catalog
+                    .assets
+                    .len()
+                    .checked_add(session.state.catalog.retired_assets.len())
+                    .is_some_and(|n| n <= 2048)
                 && session.state.working_copies.len() == runtime.owners.len(),
             "Save live owner scope",
         )?;
         Ok(Self {
             runtime,
             copies: session.state.working_copies.clone(),
+            tombstones: session.state.tombstones.clone(),
             asset_publication: session
                 .state
                 .catalog
@@ -782,9 +992,16 @@ struct SaveCandidate {
     catalog: refs::ObjectRef,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
-    selected_asset_catalog: Option<refs::ObjectRef>,
-    selected_asset_catalog_ref: refs::ObjectRef,
-    selected_asset_catalog_value: Arc<db::ResourceCatalog>,
+    selected_settings_value: Arc<db::ProjectSettings>,
+    archive: refs::ObjectRef,
+    selected_archive: refs::ObjectRef,
+    archive_value: Arc<refs::ResourceArchive>,
+    selected_archive_value: Arc<refs::ResourceArchive>,
+    folders_value: Arc<refs::Folders>,
+    selected_folders_value: Arc<refs::Folders>,
+    selected_resource_catalog: refs::ObjectRef,
+    selected_resource_catalog_ref: refs::ObjectRef,
+    selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     folders: Option<refs::ObjectRef>,
     selected_folders: Option<refs::ObjectRef>,
     folders_ref: refs::ObjectRef,
@@ -796,6 +1013,9 @@ struct SaveCandidate {
     sequence: u64,
     next_revision: ProjectRevision,
     physical: ProjectResourceState,
+    physical_archive: refs::ObjectRef,
+    physical_folders: refs::ObjectRef,
+    physical_settings: refs::ObjectRef,
     records: Vec<db::AssetRevision>,
     changes: Vec<ProjectChange>,
     terminal_fact: Arc<refs::TerminalResult>,
@@ -964,28 +1184,25 @@ fn actual_selection_changes(
     selections: &BTreeMap<AssetId, refs::SavedOwner>,
 ) -> Result<Vec<ProjectChange>, ProjectCommandError> {
     let mut changes = Vec::new();
-    for (owner, after) in selections {
+    for (owner, image) in &live.runtime.owners {
         let before = live
             .asset_publication
             .get(owner)
-            .ok_or_else(|| refs::invalid("completion current asset metadata"))?;
-        if before.0 != Some(after.revision) {
+            .ok_or_else(|| refs::invalid("completion active publication source missing"))?;
+        let after = selections.get(owner);
+        let pin = after.map(|s| s.revision);
+        if before.0 != pin {
             changes.push(ProjectChange::AssetRevisionChanged {
                 asset: *owner,
                 before: before.0,
-                after: Some(after.revision),
+                after: pin,
             });
         }
-        let image = live
-            .runtime
-            .owners
-            .get(owner)
-            .ok_or_else(|| refs::invalid("completion semantic owner"))?;
-        let dirty = image.image != after.image;
+        let dirty = after.is_none_or(|s| image.image != s.image);
         if live
             .copies
             .get(owner)
-            .ok_or_else(|| refs::invalid("completion actual body missing"))?
+            .ok_or_else(|| refs::invalid("completion active body missing"))?
             .dirty
             != dirty
         {
@@ -1048,7 +1265,10 @@ fn replay_history(
         history.commit_prepared::<ProjectResourceState>(plan);
     }
     if checkpoint.is_none() {
-        if let Some(edge) = &capture.binding.asset_paths {
+        if let Some(edge) = &capture.binding.archive {
+            paths.selected_archive = edge.after.clone();
+        }
+        if let Some(edge) = &capture.binding.resource_catalog {
             paths.selected = edge.after.clone();
         }
         if let Some(edge) = &capture.binding.folders {
@@ -1058,7 +1278,11 @@ fn replay_history(
             selected_settings = edge.after.clone();
         }
         for edge in published {
-            selections.insert(edge.owner, edge.after.clone());
+            if let Some(after) = &edge.after {
+                selections.insert(edge.owner, after.clone());
+            } else {
+                selections.remove(&edge.owner);
+            }
         }
     }
     for accepted in tail {
@@ -1123,7 +1347,7 @@ fn replay_history(
         "Save changed actual accepted semantic endpoints",
     )?;
     for (owner, selection) in &live.runtime.selections {
-        if !capture.binding.selected.iter().any(|s| s.owner == *owner) {
+        if !published.iter().any(|s| s.owner == *owner) {
             refs::require(
                 selections
                     .get(owner)
@@ -1168,6 +1392,7 @@ struct PreparedSelection {
     image_refs: Vec<(refs::ImageId, refs::ObjectRef)>,
     records: Vec<db::AssetRevision>,
     selected: Vec<refs::SelectionChange>,
+    body_targets: Vec<refs::SavedBodyProof>,
     physical: ProjectResourceState,
     physical_selections: BTreeMap<AssetId, refs::SavedOwner>,
 }
@@ -1202,144 +1427,217 @@ impl ReferenceSaveFlight {
                 &mut objects,
                 b,
             )?);
+            let key = author.image.to_string();
+            if !image_paths.contains_key(&key) {
+                image_paths.insert(
+                    key.clone(),
+                    capture
+                        .live
+                        .runtime
+                        .images
+                        .membership(&key, project, &mut objects, b)?,
+                );
+            }
+        }
+        for (owner, saved) in &capture.live.runtime.selections {
             saved_paths.push(capture.live.runtime.saved.membership(
                 &owner.to_string(),
                 project,
                 &mut objects,
                 b,
             )?);
-            let saved = capture
-                .live
-                .runtime
-                .selections
-                .get(owner)
-                .ok_or_else(|| refs::invalid("frozen Saved owner"))?;
-            for image in [author.image, saved.image] {
-                let key = image.to_string();
-                if !image_paths.contains_key(&key) {
-                    image_paths.insert(
-                        key.clone(),
-                        capture
-                            .live
-                            .runtime
-                            .images
-                            .membership(&key, project, &mut objects, b)?,
-                    );
-                }
+            let key = saved.image.to_string();
+            if !image_paths.contains_key(&key) {
+                image_paths.insert(
+                    key.clone(),
+                    capture
+                        .live
+                        .runtime
+                        .images
+                        .membership(&key, project, &mut objects, b)?,
+                );
             }
         }
-        let witness = refs::FrozenSaveWitness {
-            source: binding.source.state.clone(),
-            header,
-            author: author_paths,
-            saved: saved_paths,
-            images: image_paths.into_values().collect(),
+        let actual_publication: refs::PublishedCommit = refs::read_mixed(
+            storage,
+            &objects,
+            &capture.live.runtime.head.head.root_view.published_commit,
+            project,
+            refs::Role::PublishedCommit,
+            b,
+        )
+        .await?;
+        let actual_index =
+            refs::Index::load(storage, &actual_publication.owners, project, b).await?;
+        let mut physical_paths = Vec::new();
+        for owner in capture.live.runtime.physical.keys() {
+            physical_paths.push(actual_index.membership(
+                &owner.to_string(),
+                project,
+                &mut objects,
+                b,
+            )?);
+        }
+        let physical_witness = refs::FrozenPhysicalWitness {
+            publication: capture
+                .live
+                .runtime
+                .head
+                .head
+                .root_view
+                .published_commit
+                .clone(),
+            catalog: actual_publication.catalog.clone(),
+            owners: physical_paths,
         };
-
         let mut image_refs = Vec::new();
         let mut baseline_updates = BTreeMap::new();
         let mut records = Vec::new();
         let mut selected = Vec::new();
+        let mut body_targets = Vec::new();
         super::reference_folders::reserve_state(&capture.physical, 1, b)?;
         let mut physical = capture.physical.clone();
-        if let Some(edge) = &binding.asset_paths {
-            let frozen_paths: db::ResourceCatalog = refs::read_mixed(
-                storage,
-                &objects,
-                &edge.after,
-                project,
-                refs::Role::Catalog,
-                b,
-            )
-            .await?;
-            physical.catalog = (*super::reference_asset_paths::project_catalog_paths(
-                &physical.catalog,
-                &frozen_paths,
-                b,
-            )?)
-            .clone();
+        let all = matches!(binding.request.command, ProjectCommand::SaveAll);
+        let settings_scope = all || matches!(binding.request.command, ProjectCommand::SaveSettings);
+        let business = if all {
+            &capture.author.catalog
+        } else {
+            &capture.physical.catalog
+        };
+        physical.catalog = (*super::reference_resources::project_resource_metadata(
+            &capture.author.catalog,
+            business,
+            b,
+        )?)
+        .clone();
+        let settings_source = if settings_scope {
+            &capture.author
+        } else {
+            &capture.physical
+        };
+        physical
+            .catalog
+            .project_name
+            .clone_from(&settings_source.catalog.project_name);
+        physical
+            .catalog
+            .project_metadata
+            .clone_from(&settings_source.catalog.project_metadata);
+        physical
+            .entrypoints
+            .clone_from(&settings_source.entrypoints);
+        if all {
+            super::reference_folders::reserve_state(&capture.author, 1, b)?;
+            physical.folders.clone_from(&capture.author.folders);
+            physical.tombstones.clone_from(&capture.author.tombstones);
         }
-        if let Some(edge) = &binding.folders {
-            let value: refs::Folders = refs::read_mixed(
-                storage,
-                &objects,
-                &edge.after,
-                project,
-                refs::Role::Folders,
-                b,
-            )
-            .await?;
-            let decoded = super::reference_folders::validate_state(&value, &physical.catalog, b)?;
-            physical.folders = decoded.folders;
-            physical.tombstones = decoded.tombstones;
-        }
-        if let Some(edge) = &binding.settings {
-            let frozen_settings: db::ProjectSettings = refs::read_mixed(
-                storage,
-                &objects,
-                &edge.after,
-                project,
-                refs::Role::Settings,
-                b,
-            )
-            .await?;
-            super::reference_folders::reserve_state(&physical, 1, b)?;
-            physical = crate::settings::settings_candidate(&physical, &frozen_settings)?;
-        }
+        physical
+            .working_copies
+            .retain(|id, _| physical.catalog.assets.contains_key(id));
         let mut physical_selections = capture.live.runtime.physical.clone();
+        if all {
+            physical_selections.retain(|id, _| capture.author.catalog.assets.contains_key(id));
+        }
+        let mut logical_after = capture.live.runtime.selections.clone();
+        if all {
+            logical_after.retain(|id, _| capture.author.catalog.assets.contains_key(id));
+        }
         for selection in &binding.selected {
-            let descriptor = selection
-                .domain
-                .persistence_descriptor()
-                .ok_or_else(|| refs::invalid("selected domain profile missing"))?;
-            let bound = selection.body.size_upper_bound() as u64;
-            refs::require(
-                bound <= descriptor.max_body_bytes,
-                "selected body before allocation",
-            )?;
-            // 先从原父预算锁定本次同步工作的完整峰值；结束只返还未使用部分。
-            // 原排版可比规范输出短，不能分配输出后才尝试取得驻留额度，也不能
-            // 对两个微小 owner 永久扣掉两份领域最大正文。
-            let output_bound = descriptor.max_body_bytes;
-            let upper = refs::BudgetAllowance {
-                visits: 0,
-                logical_io: 0,
-                work: bound
-                    .checked_mul(3)
-                    .and_then(|input| input.checked_add(output_bound.checked_mul(4)?))
-                    .and_then(|work| work.checked_add(512))
-                    .ok_or_else(|| refs::budget("selected canonical work upper"))?,
-                stage: bound
-                    .checked_add(
-                        output_bound
-                            .checked_mul(5)
-                            .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
-                    )
-                    .and_then(|stage| stage.checked_add(512))
-                    .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
-                resident: bound
-                    .checked_add(
-                        output_bound
-                            .checked_mul(3)
-                            .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
-                    )
-                    .and_then(|resident| resident.checked_add(512))
-                    .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
-            };
-            let (raw, saved_body) = b.with_escrow(upper, |scope| {
-                scope.stage(bound)?;
-                // materialize、原输入校验和canonical解码先收费；输出编码/校验
-                // 按已锁的领域上界保守收费，失败也不退款已执行的codec工作。
-                scope.work(
-                    bound
-                        .checked_mul(3)
-                        .and_then(|input| input.checked_add(output_bound.checked_mul(2)?))
-                        .ok_or_else(|| refs::budget("selected canonical domain passes"))?,
+            if !selection.acted {
+                let existing = selection.reuse.as_ref().ok_or_else(|| {
+                    refs::invalid("unchanged target cannot require a new revision")
+                })?;
+                logical_after.insert(selection.owner, existing.clone());
+                physical_selections.insert(selection.owner, existing.clone());
+                continue;
+            }
+            let (after, saved_body) = if let Some(reuse) = &selection.reuse {
+                let record = capture
+                    .author
+                    .catalog
+                    .revisions
+                    .get(&reuse.revision)
+                    .ok_or_else(|| {
+                        refs::invalid("reused immutable revision absent from known library")
+                    })?;
+                let raw = refs::saved_content_reference(project, reuse, record, b)?;
+                let image_ref = capture
+                    .live
+                    .runtime
+                    .images
+                    .get(&reuse.image.to_string(), b)?
+                    .ok_or_else(|| refs::invalid("reused Saved image absent"))?;
+                let image: refs::Image =
+                    refs::read_mixed(storage, &objects, image_ref, project, refs::Role::Image, b)
+                        .await?;
+                refs::verify_saved_image(
+                    project,
+                    reuse,
+                    &raw,
+                    &image,
+                    selection.domain.as_ref(),
+                    b,
                 )?;
-                let bytes = selection.body.materialize(output_bound as usize)?;
-                scope.resident(bytes.len() as u64)?;
-                let canonical =
-                    match refs::canonical_author_content(
+                let bytes = refs::read_mixed_raw(storage, &objects, &raw, project, b).await?;
+                baseline_updates.insert(selection.owner, raw);
+                let body = if let Some(state) = selection.body.working_state() {
+                    crate::ProjectDocumentBytes::with_baseline(state.clone(), bytes)
+                } else {
+                    bytes.into()
+                };
+                (reuse.clone(), body)
+            } else {
+                let descriptor = selection
+                    .domain
+                    .persistence_descriptor()
+                    .ok_or_else(|| refs::invalid("selected domain profile missing"))?;
+                let bound = selection.body.size_upper_bound() as u64;
+                refs::require(
+                    bound <= descriptor.max_body_bytes,
+                    "selected body before allocation",
+                )?;
+                // 先从原父预算锁定本次同步工作的完整峰值；结束只返还未使用部分。
+                // 原排版可比规范输出短，不能分配输出后才尝试取得驻留额度，也不能
+                // 对两个微小 owner 永久扣掉两份领域最大正文。
+                let output_bound = descriptor.max_body_bytes;
+                let upper = refs::BudgetAllowance {
+                    visits: 0,
+                    logical_io: 0,
+                    work: bound
+                        .checked_mul(3)
+                        .and_then(|input| input.checked_add(output_bound.checked_mul(4)?))
+                        .and_then(|work| work.checked_add(512))
+                        .ok_or_else(|| refs::budget("selected canonical work upper"))?,
+                    stage: bound
+                        .checked_add(
+                            output_bound
+                                .checked_mul(5)
+                                .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
+                        )
+                        .and_then(|stage| stage.checked_add(512))
+                        .ok_or_else(|| refs::budget("selected canonical stage upper"))?,
+                    resident: bound
+                        .checked_add(
+                            output_bound
+                                .checked_mul(3)
+                                .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
+                        )
+                        .and_then(|resident| resident.checked_add(512))
+                        .ok_or_else(|| refs::budget("selected canonical resident upper"))?,
+                };
+                let (raw, saved_body) = b.with_escrow(upper, |scope| {
+                    scope.stage(bound)?;
+                    // materialize、原输入校验和canonical解码先收费；输出编码/校验
+                    // 按已锁的领域上界保守收费，失败也不退款已执行的codec工作。
+                    scope.work(
+                        bound
+                            .checked_mul(3)
+                            .and_then(|input| input.checked_add(output_bound.checked_mul(2)?))
+                            .ok_or_else(|| refs::budget("selected canonical domain passes"))?,
+                    )?;
+                    let bytes = selection.body.materialize(output_bound as usize)?;
+                    scope.resident(bytes.len() as u64)?;
+                    let canonical = match refs::canonical_author_content(
                         selection.domain.as_ref(),
                         selection.owner,
                         bytes,
@@ -1355,106 +1653,130 @@ impl ReferenceSaveFlight {
                             return Err(error);
                         }
                     };
-                scope.stage(
-                    (canonical.capacity() as u64)
-                        .checked_mul(2)
-                        .ok_or_else(|| refs::budget("selected canonical vector staging"))?,
-                )?;
-                scope.resident(canonical.capacity() as u64)?;
-                let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
-                    + std::mem::size_of::<Vec<u8>>()
-                    + 12 * std::mem::size_of::<usize>()) as u64;
-                scope.work(metadata)?;
-                scope.stage(metadata)?;
-                // 在分配RawBody的Arc及Saved基线之前消费实际峰值。Vec在
-                // 不同字节分支直接move，不能再收一次同payload驻留。
-                scope.resident(
-                    (canonical.len() as u64)
-                        .checked_add(metadata)
-                        .ok_or_else(|| refs::budget("selected canonical RawBody resident"))?,
-                )?;
-                // 比较与raw哈希的费用也只来自本scope。
-                scope.work(canonical.len() as u64)?;
-                let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
-                let saved_body = if canonical.as_slice() == bytes {
-                    selection.body.clone()
-                } else {
-                    match selection.body.working_state() {
-                        Some(state) => {
-                            crate::ProjectDocumentBytes::with_baseline(state.clone(), canonical)
+                    scope.stage(
+                        (canonical.capacity() as u64)
+                            .checked_mul(2)
+                            .ok_or_else(|| refs::budget("selected canonical vector staging"))?,
+                    )?;
+                    scope.resident(canonical.capacity() as u64)?;
+                    let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
+                        + std::mem::size_of::<Vec<u8>>()
+                        + 12 * std::mem::size_of::<usize>())
+                        as u64;
+                    scope.work(metadata)?;
+                    scope.stage(metadata)?;
+                    // 在分配RawBody的Arc及Saved基线之前消费实际峰值。Vec在
+                    // 不同字节分支直接move，不能再收一次同payload驻留。
+                    scope.resident(
+                        (canonical.len() as u64)
+                            .checked_add(metadata)
+                            .ok_or_else(|| refs::budget("selected canonical RawBody resident"))?,
+                    )?;
+                    // 比较与raw哈希的费用也只来自本scope。
+                    scope.work(canonical.len() as u64)?;
+                    let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
+                    let saved_body = if canonical.as_slice() == bytes {
+                        selection.body.clone()
+                    } else {
+                        match selection.body.working_state() {
+                            Some(state) => {
+                                crate::ProjectDocumentBytes::with_baseline(state.clone(), canonical)
+                            }
+                            None => canonical.into(),
                         }
-                        None => canonical.into(),
-                    }
+                    };
+                    Ok((raw, saved_body))
+                })?;
+                baseline_updates.insert(selection.owner, raw.clone());
+                let old_image = capture
+                    .live
+                    .runtime
+                    .images
+                    .get(&selection.author.image.to_string(), b)?
+                    .ok_or_else(|| refs::invalid("frozen selected image missing"))?;
+                let mut image: refs::Image =
+                    refs::read_mixed(storage, &objects, old_image, project, refs::Role::Image, b)
+                        .await?;
+                refs::require(
+                    image.id == selection.author.image
+                        && image.owner == selection.owner
+                        && image.author_revision == selection.author.revision,
+                    "selected exact frozen image witness",
+                )?;
+                refs::descriptor_matches(
+                    &refs::descriptor(selection.domain.as_ref())?,
+                    &image.codec,
+                )?;
+                image.representation = refs::Representation::Full {
+                    body: raw.clone(),
+                    semantic_digest: raw.digest,
                 };
-                Ok((raw, saved_body))
-            })?;
-            baseline_updates.insert(selection.owner, raw.clone());
-            let old_image = capture
-                .live
-                .runtime
-                .images
-                .get(&selection.author.image.to_string(), b)?
-                .ok_or_else(|| refs::invalid("frozen selected image missing"))?;
-            let mut image: refs::Image =
-                refs::read_mixed(storage, &objects, old_image, project, refs::Role::Image, b)
-                    .await?;
-            refs::require(
-                image.id == selection.author.image
-                    && image.owner == selection.owner
-                    && image.author_revision == selection.author.revision,
-                "selected exact frozen image witness",
-            )?;
-            refs::descriptor_matches(&refs::descriptor(selection.domain.as_ref())?, &image.codec)?;
-            image.representation = refs::Representation::Full {
-                body: raw.clone(),
-                semantic_digest: raw.digest,
+                let image_ref = objects.put(project, refs::Role::Image, &image, b)?;
+                objects.ledger_image(&image_ref, &image);
+                image_refs.push((image.id, image_ref));
+                let message = match &binding.request.command {
+                    ProjectCommand::CommitWorkingCopy { message, .. } => message.clone(),
+                    _ => binding.request.label.clone(),
+                };
+                let record = db::AssetRevision {
+                    id: selection.revision,
+                    asset_id: selection.owner,
+                    parent: selection.before.as_ref().map(|s| s.revision),
+                    author: binding.request.principal.principal(),
+                    created_at: binding.at,
+                    message,
+                    blobs: vec![db::BlobReference {
+                        role: "content".into(),
+                        blob: raw.digest,
+                        len: raw.length,
+                    }],
+                };
+                refs::require(
+                    !physical.catalog.revisions.contains_key(&record.id),
+                    "immutable saved revision already bound",
+                )?;
+                physical.catalog.revisions.insert(record.id, record.clone());
+                records.push(record);
+                let after = refs::SavedOwner {
+                    owner: selection.owner,
+                    image: selection.author.image,
+                    author_revision: selection.author.revision,
+                    revision: selection.revision,
+                    updated_at: binding.at,
+                };
+                (after, saved_body)
             };
-            let image_ref = objects.put(project, refs::Role::Image, &image, b)?;
-            objects.ledger_image(&image_ref, &image);
-            image_refs.push((image.id, image_ref));
-            let message = match &binding.request.command {
-                ProjectCommand::CommitWorkingCopy { message, .. } => message.clone(),
-                _ => binding.request.label.clone(),
-            };
-            let record = db::AssetRevision {
-                id: selection.revision,
-                asset_id: selection.owner,
-                parent: Some(selection.before.revision),
-                author: binding.request.principal.principal(),
-                created_at: binding.at,
-                message,
-                blobs: vec![db::BlobReference {
-                    role: "content".into(),
-                    blob: raw.digest,
-                    len: raw.length,
-                }],
-            };
-            refs::require(
-                !physical.catalog.revisions.contains_key(&record.id),
-                "immutable saved revision already bound",
-            )?;
-            physical.catalog.revisions.insert(record.id, record.clone());
-            records.push(record);
-            let after = refs::SavedOwner {
-                owner: selection.owner,
-                image: selection.author.image,
-                author_revision: selection.author.revision,
-                revision: selection.revision,
-                updated_at: binding.at,
-            };
-            selected.push(refs::SelectionChange {
-                owner: selection.owner,
-                before: selection.before.clone(),
-                after: after.clone(),
+            let member = image_paths
+                .get(&selection.author.image.to_string())
+                .ok_or_else(|| refs::invalid("acted original target image membership missing"))?;
+            let record = physical
+                .catalog
+                .revisions
+                .get(&after.revision)
+                .ok_or_else(|| refs::invalid("acted target real revision missing"))?;
+            let content = refs::saved_content_reference(project, &after, record, b)?;
+            body_targets.push(refs::SavedBodyProof {
+                target: refs::ResourceImageProof {
+                    owner: selection.owner,
+                    image: selection.author.image,
+                    reference: member.value.clone(),
+                },
+                selection: after.clone(),
+                content: refs::ResourceContentProof {
+                    owner: selection.owner,
+                    revision: Some(after.revision),
+                    content,
+                },
             });
-            physical_selections.insert(selection.owner, after);
+            logical_after.insert(selection.owner, after.clone());
+            physical_selections.insert(selection.owner, after.clone());
             let asset = physical
                 .catalog
                 .assets
                 .get_mut(&selection.owner)
                 .ok_or_else(|| refs::invalid("physical selected asset missing"))?;
-            asset.current_revision = Some(selection.revision);
-            asset.updated_at = binding.at;
+            asset.current_revision = Some(after.revision);
+            asset.updated_at = asset.updated_at.max(after.updated_at);
             physical.working_copies.insert(
                 selection.owner,
                 crate::ProjectWorkingCopy {
@@ -1465,6 +1787,46 @@ impl ReferenceSaveFlight {
                 },
             );
         }
+        let keys: BTreeSet<_> = capture
+            .live
+            .runtime
+            .selections
+            .keys()
+            .chain(logical_after.keys())
+            .copied()
+            .collect();
+        for owner in keys {
+            let before = capture.live.runtime.selections.get(&owner);
+            let after = logical_after.get(&owner);
+            if !super::reference_resource_save::same_optional_saved(before, after) {
+                selected.push(refs::SelectionChange {
+                    owner,
+                    before: before.cloned(),
+                    after: after.cloned(),
+                });
+            }
+        }
+        refs::require(
+            selected.len() <= 4 && physical_selections.len() <= 2,
+            "saved sparse difference/physical bound",
+        )?;
+        for (&owner, slot) in &physical_selections {
+            let asset = physical.catalog.assets.get_mut(&owner).ok_or_else(|| {
+                refs::invalid("physical selected owner missing from target inventory")
+            })?;
+            asset.current_revision = Some(slot.revision);
+            asset.updated_at = asset.updated_at.max(slot.updated_at);
+        }
+        let witness = refs::FrozenSaveWitness {
+            physical: physical_witness,
+            body_targets: body_targets.clone(),
+            source: binding.source.state.clone(),
+            header,
+            author: author_paths,
+            saved: saved_paths,
+            images: image_paths.into_values().collect(),
+        };
+
         Ok(PreparedSelection {
             witness,
             baseline_updates,
@@ -1472,6 +1834,7 @@ impl ReferenceSaveFlight {
             image_refs,
             records,
             selected,
+            body_targets,
             physical,
             physical_selections,
         })
@@ -1500,6 +1863,7 @@ impl ReferenceSaveFlight {
             image_refs,
             records,
             selected,
+            body_targets,
             mut physical,
             physical_selections,
         } = prepared;
@@ -1519,7 +1883,13 @@ impl ReferenceSaveFlight {
         // Unselected physical slots and metadata are copied from the actual
         // previous publication, never from a whole logical Saved-root switch.
         for (owner, old) in &live.runtime.physical {
-            if !selected.iter().any(|edge| edge.owner == *owner) {
+            let owns_physical_slot = match &binding.request.command {
+                ProjectCommand::SaveAll => true,
+                ProjectCommand::CommitWorkingCopy { asset, .. } => asset == owner,
+                ProjectCommand::SaveSettings => false,
+                _ => return Err(refs::invalid("Save scope unsupported")),
+            };
+            if !owns_physical_slot {
                 refs::require(
                     physical_selections
                         .get(owner)
@@ -1556,19 +1926,13 @@ impl ReferenceSaveFlight {
             .validate()
             .map_err(|e| refs::invalid(e.to_string()))?;
         let physical_catalog = objects.put(project, refs::Role::Catalog, &physical.catalog, b)?;
-        let physical_settings = if let Some(edge) = &binding.settings {
-            edge.after.clone()
+        let physical_settings = if matches!(
+            binding.request.command,
+            ProjectCommand::SaveAll | ProjectCommand::SaveSettings
+        ) {
+            capture.live.runtime.settings.clone()
         } else {
-            let predecessor: refs::PublishedCommit = refs::read_mixed(
-                storage,
-                &objects,
-                &live.runtime.head.head.root_view.published_commit,
-                project,
-                refs::Role::PublishedCommit,
-                b,
-            )
-            .await?;
-            predecessor.settings
+            predecessor.settings.clone()
         };
         let mut physical_index = refs::Index::default();
         for (owner, selection) in &physical_selections {
@@ -1576,11 +1940,16 @@ impl ReferenceSaveFlight {
             physical_index = physical_index.put(owner.to_string(), r, b)?;
         }
         let published = refs::PublishedCommit {
-            folders: binding
-                .folders
-                .as_ref()
-                .map(|edge| edge.after.clone())
-                .or_else(|| predecessor.folders.clone()),
+            archive: if matches!(binding.request.command, ProjectCommand::SaveAll) {
+                capture.live.runtime.archive.clone()
+            } else {
+                predecessor.archive.clone()
+            },
+            folders: if matches!(binding.request.command, ProjectCommand::SaveAll) {
+                capture.live.runtime.folders.clone()
+            } else {
+                predecessor.folders.clone()
+            },
             parent: Some(live.runtime.head.head.root_view.published_commit.clone()),
             publication_generation: next_revision.value(),
             catalog: physical_catalog.clone(),
@@ -1600,10 +1969,11 @@ impl ReferenceSaveFlight {
             },
             b,
         )?;
-        let checkpoint_change = if binding.policy == crate::ProjectSessionSaveHistory::Checkpoint {
+        let checkpoint_change = if binding.checkpoint_id.is_some() {
             let effect = refs::Effect::SavedSelection {
                 folders: binding.folders.clone(),
-                asset_paths: binding.asset_paths.clone(),
+                resource_catalog: binding.resource_catalog.clone(),
+                archive: binding.archive.clone(),
                 settings: binding.settings.clone(),
                 owners: selected.clone(),
                 frozen_owners: capture.live.runtime.owners.values().cloned().collect(),
@@ -1611,39 +1981,34 @@ impl ReferenceSaveFlight {
                 witness,
             };
             let effect_ref = objects.put(project, refs::Role::Effect, &effect, b)?;
-            let mut forward: Vec<ProjectChange> = selected
-                .iter()
-                .flat_map(|edge| {
-                    [
-                        ProjectChange::AssetRevisionChanged {
-                            asset: edge.owner,
-                            before: Some(edge.before.revision),
-                            after: Some(edge.after.revision),
-                        },
-                        ProjectChange::WorkingCopyChanged {
-                            asset: edge.owner,
-                            dirty: false,
-                        },
-                    ]
-                })
-                .collect();
-            let mut reverse: Vec<ProjectChange> = selected
-                .iter()
-                .rev()
-                .flat_map(|edge| {
-                    [
-                        ProjectChange::AssetRevisionChanged {
-                            asset: edge.owner,
-                            before: Some(edge.after.revision),
-                            after: Some(edge.before.revision),
-                        },
-                        ProjectChange::WorkingCopyChanged {
-                            asset: edge.owner,
-                            dirty: edge.after.image != edge.before.image,
-                        },
-                    ]
-                })
-                .collect();
+            let mut forward = Vec::new();
+            let mut reverse = Vec::new();
+            for edge in &selected {
+                if let Some(author) = capture.live.runtime.owners.get(&edge.owner) {
+                    forward.push(ProjectChange::AssetRevisionChanged {
+                        asset: edge.owner,
+                        before: edge.before.as_ref().map(|s| s.revision),
+                        after: edge.after.as_ref().map(|s| s.revision),
+                    });
+                    forward.push(ProjectChange::WorkingCopyChanged {
+                        asset: edge.owner,
+                        dirty: edge.after.as_ref().is_none_or(|s| s.image != author.image),
+                    });
+                }
+            }
+            for edge in selected.iter().rev() {
+                if let Some(author) = capture.live.runtime.owners.get(&edge.owner) {
+                    reverse.push(ProjectChange::AssetRevisionChanged {
+                        asset: edge.owner,
+                        before: edge.after.as_ref().map(|s| s.revision),
+                        after: edge.before.as_ref().map(|s| s.revision),
+                    });
+                    reverse.push(ProjectChange::WorkingCopyChanged {
+                        asset: edge.owner,
+                        dirty: edge.before.as_ref().is_none_or(|s| s.image != author.image),
+                    });
+                }
+            }
             if let Some(edge) = &binding.settings {
                 forward.push(ProjectChange::SettingsSavedSelectionChanged {
                     before: edge.before.digest,
@@ -1664,19 +2029,33 @@ impl ReferenceSaveFlight {
                     after: edge.before.digest,
                 });
             }
-            if binding.asset_paths.is_some() {
-                let before = super::reference_asset_paths::path_token(
-                    capture.live.runtime.selected_asset_catalog_value.as_ref(),
+            if binding.resource_catalog.is_some() {
+                let before = super::reference_resources::resource_projection_token(
+                    capture
+                        .live
+                        .runtime
+                        .selected_resource_catalog_value
+                        .as_ref(),
                     b,
                 )?;
-                let after = super::reference_asset_paths::path_token(
+                let after = super::reference_resources::resource_projection_token(
                     capture.live.runtime.catalog_value.as_ref(),
                     b,
                 )?;
-                forward.push(ProjectChange::AssetPathsSavedSelectionChanged { before, after });
-                reverse.push(ProjectChange::AssetPathsSavedSelectionChanged {
+                forward.push(ProjectChange::ResourceSavedSelectionChanged { before, after });
+                reverse.push(ProjectChange::ResourceSavedSelectionChanged {
                     before: after,
                     after: before,
+                });
+            }
+            if let Some(edge) = &binding.archive {
+                forward.push(ProjectChange::ResourceArchiveSavedSelectionChanged {
+                    before: edge.before.digest,
+                    after: edge.after.digest,
+                });
+                reverse.push(ProjectChange::ResourceArchiveSavedSelectionChanged {
+                    before: edge.after.digest,
+                    after: edge.before.digest,
                 });
             }
             let producer = crate::entry_origin::EntryProducer::from_validated_request(
@@ -1714,11 +2093,11 @@ impl ReferenceSaveFlight {
                 effect,
                 request: original.clone(),
             });
-            let change = if let Some(edge) = &binding.asset_paths {
+            let change = if let Some(edge) = &binding.resource_catalog {
                 change.with_asset_path_catalogs(
                     (
                         edge.before.clone(),
-                        capture.live.runtime.selected_asset_catalog_value.clone(),
+                        capture.live.runtime.selected_resource_catalog_value.clone(),
                     ),
                     (
                         edge.after.clone(),
@@ -1729,16 +2108,75 @@ impl ReferenceSaveFlight {
             } else {
                 change
             };
+            let change = if let Some(edge) = &binding.folders {
+                change.with_resource_folders(
+                    (
+                        edge.before.clone(),
+                        capture.live.runtime.selected_folders_value.clone(),
+                    ),
+                    (
+                        edge.after.clone(),
+                        capture.live.runtime.folders_value.clone(),
+                    ),
+                    b,
+                )?
+            } else {
+                change
+            };
+            let change = if let Some(edge) = &binding.archive {
+                change.with_resource_archives(
+                    (
+                        edge.before.clone(),
+                        capture.live.runtime.selected_archive_value.clone(),
+                    ),
+                    (
+                        edge.after.clone(),
+                        capture.live.runtime.archive_value.clone(),
+                    ),
+                    b,
+                )?
+            } else {
+                change
+            };
+            let change = if let Some(edge) = &binding.settings {
+                let before: db::ProjectSettings = refs::read_mixed(
+                    storage,
+                    &objects,
+                    &edge.before,
+                    project,
+                    refs::Role::Settings,
+                    b,
+                )
+                .await?;
+                let after: db::ProjectSettings = refs::read_mixed(
+                    storage,
+                    &objects,
+                    &edge.after,
+                    project,
+                    refs::Role::Settings,
+                    b,
+                )
+                .await?;
+                change.with_resource_settings(
+                    (edge.before.clone(), Arc::new(before)),
+                    (edge.after.clone(), Arc::new(after)),
+                    b,
+                )?
+            } else {
+                change
+            };
             Some(change)
         } else {
             None
         };
         let mut paths = refs::AssetPathsReplay::new(
-            super::reference_asset_paths::path_token(
+            super::reference_resources::resource_projection_token(
                 capture.live.runtime.catalog_value.as_ref(),
                 b,
             )?,
-            capture.live.runtime.selected_asset_catalog_ref.clone(),
+            capture.live.runtime.selected_resource_catalog_ref.clone(),
+            capture.live.runtime.archive.clone(),
+            capture.live.runtime.selected_archive.clone(),
         );
         paths.register(
             &capture.live.runtime.catalog,
@@ -1746,8 +2184,12 @@ impl ReferenceSaveFlight {
             b,
         )?;
         paths.register(
-            &capture.live.runtime.selected_asset_catalog_ref,
-            capture.live.runtime.selected_asset_catalog_value.as_ref(),
+            &capture.live.runtime.selected_resource_catalog_ref,
+            capture
+                .live
+                .runtime
+                .selected_resource_catalog_value
+                .as_ref(),
             b,
         )?;
         paths.register(
@@ -1756,8 +2198,8 @@ impl ReferenceSaveFlight {
             b,
         )?;
         paths.register(
-            &live.runtime.selected_asset_catalog_ref,
-            live.runtime.selected_asset_catalog_value.as_ref(),
+            &live.runtime.selected_resource_catalog_ref,
+            live.runtime.selected_resource_catalog_value.as_ref(),
             b,
         )?;
         if let Some(change) = &checkpoint_change {
@@ -1801,30 +2243,39 @@ impl ReferenceSaveFlight {
         )?;
         refs::require(
             paths.author
-                == super::reference_asset_paths::path_token(
+                == super::reference_resources::resource_projection_token(
                     live.runtime.catalog_value.as_ref(),
                     b,
                 )?,
             "Save tail preserves M paths",
         )?;
-        let mut selected_asset_catalog_ref = paths.selected.clone();
-        let selected_asset_catalog =
-            if live.runtime.selected_asset_catalog.is_some() || binding.asset_paths.is_some() {
-                Some(selected_asset_catalog_ref.clone())
-            } else {
-                None
-            };
-        let selected_asset_catalog_value: db::ResourceCatalog = refs::read_mixed(
+        let selected_resource_catalog_ref = paths.selected.clone();
+        let selected_resource_catalog = selected_resource_catalog_ref.clone();
+        let selected_resource_catalog_value: db::ResourceCatalog = refs::read_mixed(
             storage,
             &objects,
-            &selected_asset_catalog_ref,
+            &selected_resource_catalog,
             project,
             refs::Role::Catalog,
             b,
         )
         .await?;
-        let mut selected_asset_catalog_value = Arc::new(selected_asset_catalog_value);
-        let mut saved = live.runtime.saved.clone();
+        let selected_resource_catalog_value = Arc::new(selected_resource_catalog_value);
+        let selected_archive = paths.selected_archive.clone();
+        let selected_archive_value: refs::ResourceArchive = refs::read_mixed(
+            storage,
+            &objects,
+            &selected_archive,
+            project,
+            refs::Role::ResourceArchive,
+            b,
+        )
+        .await?;
+        let selected_archive_value = Arc::new(selected_archive_value);
+        let archive = live.runtime.archive.clone();
+        let archive_value = live.runtime.archive_value.clone();
+        refs::require(paths.archive == archive, "Save tail exact author Archive M")?;
+        let mut saved = refs::Index::default();
         for (owner, selection) in &selections {
             let r = objects.put(project, refs::Role::SavedOwner, selection, b)?;
             saved = saved.put(owner.to_string(), r, b)?;
@@ -1842,6 +2293,7 @@ impl ReferenceSaveFlight {
         )?;
         objects.merge_charged(&history_objects, b)?;
         let mut history_baseline = live.runtime.history_baseline.clone();
+        history_baseline.retain(|id, _| physical_selections.contains_key(id));
         history_baseline.extend(baseline_updates);
         let history_ledger = live.runtime.history_ledger.transition(
             project,
@@ -1861,29 +2313,44 @@ impl ReferenceSaveFlight {
             b,
         )
         .await?;
-        super::reference_settings::reserve_catalog_copy(&physical.catalog, 1, b)?;
-        let mut author_catalog = (*super::reference_asset_paths::project_catalog_paths(
-            &physical.catalog,
-            live.runtime.catalog_value.as_ref(),
-            b,
-        )?)
-        .clone();
+        super::reference_settings::reserve_catalog_copy(live.runtime.catalog_value.as_ref(), 1, b)?;
+        let mut author_catalog = live.runtime.catalog_value.as_ref().clone();
+        for (id, record) in &physical.catalog.revisions {
+            if let Some(old) = author_catalog.revisions.get(id) {
+                refs::require(old == record, "Save immutable record rebound")?;
+            } else {
+                author_catalog.revisions.insert(*id, record.clone());
+            }
+        }
         author_catalog.project_metadata = Some(author_settings.metadata());
         author_catalog.project_name = author_settings.name;
-        for (owner, selection) in &selections {
-            let asset = author_catalog
+        author_catalog.updated_at = author_catalog.updated_at.max(physical.catalog.updated_at);
+        for (owner, asset) in &mut author_catalog.assets {
+            if let Some(selection) = selections.get(owner) {
+                asset.current_revision = Some(selection.revision);
+                asset.updated_at = asset.updated_at.max(selection.updated_at);
+            } else {
+                asset.current_revision = None;
+            }
+            if let Some(published) = physical
+                .catalog
                 .assets
-                .get_mut(owner)
-                .ok_or_else(|| refs::invalid("author selected asset missing"))?;
-            asset.current_revision = Some(selection.revision);
-            asset.updated_at = selection.updated_at;
+                .get(owner)
+                .or_else(|| physical.catalog.retired_assets.get(owner))
+            {
+                asset.updated_at = asset.updated_at.max(published.updated_at);
+            }
         }
+        super::reference_resource_save::retain_publication_times(
+            &mut author_catalog,
+            &physical.catalog,
+        )?;
+        super::reference_resources::normalize_known_pins_from_sparse(
+            &mut author_catalog,
+            &selections,
+        )?;
         let catalog = objects.put(project, refs::Role::Catalog, &author_catalog, b)?;
         let author_catalog = Arc::new(author_catalog);
-        if selected_asset_catalog.is_none() {
-            selected_asset_catalog_ref = catalog.clone();
-            selected_asset_catalog_value = author_catalog.clone();
-        }
         let settings = live.runtime.settings.clone();
         let mut changes = actual_selection_changes(&live, &selections)?;
         if selected_settings != live.runtime.selected_settings {
@@ -1898,14 +2365,16 @@ impl ReferenceSaveFlight {
                 after: selected_folders_ref.digest,
             });
         }
-        let before_paths = super::reference_asset_paths::path_token(
-            live.runtime.selected_asset_catalog_value.as_ref(),
+        let before_paths = super::reference_resources::resource_projection_token(
+            live.runtime.selected_resource_catalog_value.as_ref(),
             b,
         )?;
-        let after_paths =
-            super::reference_asset_paths::path_token(selected_asset_catalog_value.as_ref(), b)?;
+        let after_paths = super::reference_resources::resource_projection_token(
+            selected_resource_catalog_value.as_ref(),
+            b,
+        )?;
         if before_paths != after_paths {
-            changes.push(ProjectChange::AssetPathsSavedSelectionChanged {
+            changes.push(ProjectChange::ResourceSavedSelectionChanged {
                 before: before_paths,
                 after: after_paths,
             });
@@ -1938,14 +2407,14 @@ impl ReferenceSaveFlight {
             b,
         )?;
         let author_folders = author_directories.folders;
-        let author_tombstones = author_directories.tombstones;
+        let author_tombstones = live.tombstones.clone();
         let selected_directories = super::reference_folders::resolve_folders(
             storage,
             &objects,
             project,
             selected_folders.as_ref(),
-            &selected_asset_catalog_ref,
-            selected_asset_catalog_value.as_ref(),
+            &selected_resource_catalog_ref,
+            selected_resource_catalog_value.as_ref(),
             b,
         )
         .await?;
@@ -1953,6 +2422,49 @@ impl ReferenceSaveFlight {
             selected_directories.reference == selected_folders_ref,
             "Save selected folders exact selected paths source",
         )?;
+        let selected_folders_value: refs::Folders = refs::read_mixed(
+            storage,
+            &objects,
+            &selected_folders_ref,
+            project,
+            refs::Role::Folders,
+            b,
+        )
+        .await?;
+        let selected_folders_value = Arc::new(selected_folders_value);
+        let folders_value = live.runtime.folders_value.clone();
+        let selected_settings_value: db::ProjectSettings = refs::read_mixed(
+            storage,
+            &objects,
+            &selected_settings,
+            project,
+            refs::Role::Settings,
+            b,
+        )
+        .await?;
+        let selected_settings_value = Arc::new(selected_settings_value);
+        let selected_layer = super::reference_resources::project_resource_metadata(
+            author_catalog.as_ref(),
+            selected_resource_catalog_value.as_ref(),
+            b,
+        )?;
+        super::reference_resource_save::validate_archive_layer(
+            selected_archive_value.as_ref(),
+            selected_layer.as_ref(),
+            b,
+        )?;
+        refs::require(
+            selected_settings_value
+                .main
+                .is_none_or(|id| selected_layer.assets.contains_key(&id)),
+            "Save selected main membership",
+        )?;
+        if selected_archive != live.runtime.selected_archive {
+            changes.push(ProjectChange::ResourceArchiveSavedSelectionChanged {
+                before: live.runtime.selected_archive.digest,
+                after: selected_archive.digest,
+            });
+        }
         let actual_diff = objects.put(project, refs::Role::Diff, &changes, b)?;
         let sequence = live
             .runtime
@@ -1962,7 +2474,9 @@ impl ReferenceSaveFlight {
         let terminal = refs::TerminalResult {
             snapshot_folders: folders.clone(),
             snapshot_selected_folders: selected_folders.clone(),
-            snapshot_selected_asset_catalog: selected_asset_catalog.clone(),
+            snapshot_selected_resource_catalog: selected_resource_catalog.clone(),
+            snapshot_archive: archive.clone(),
+            snapshot_selected_archive: selected_archive.clone(),
             wal_sequence: sequence,
             snapshot_owners: Vec::new(),
             snapshot_saved: Vec::new(),
@@ -2020,7 +2534,9 @@ impl ReferenceSaveFlight {
             folders: folders.clone(),
             selected_folders: selected_folders.clone(),
             selected_settings: Some(selected_settings.clone()),
-            selected_asset_catalog: selected_asset_catalog.clone(),
+            selected_resource_catalog: selected_resource_catalog.clone(),
+            archive: archive.clone(),
+            selected_archive: selected_archive.clone(),
             expired_result_snapshots_through: sequence,
             author: live.runtime.author.project(project, &mut objects, b)?,
             saved: saved.project(project, &mut objects, b)?,
@@ -2034,8 +2550,12 @@ impl ReferenceSaveFlight {
         };
         let state = objects.put(project, refs::Role::StateRoot, &root, b)?;
         let save = refs::SaveCompletion {
-            asset_paths: binding.asset_paths.clone(),
-            asset_paths_at: binding.asset_paths.as_ref().map(|_| binding.at),
+            body_targets: body_targets.clone(),
+            at: binding.at,
+            archive: binding.archive.clone(),
+            archive_at: binding.archive.as_ref().map(|_| binding.at),
+            resource_catalog: binding.resource_catalog.clone(),
+            resource_catalog_at: binding.resource_catalog.as_ref().map(|_| binding.at),
             folders: binding.folders.clone(),
             folders_at: binding.folders.as_ref().map(|_| binding.at),
             original,
@@ -2154,9 +2674,16 @@ impl ReferenceSaveFlight {
             catalog,
             settings,
             selected_settings,
-            selected_asset_catalog,
-            selected_asset_catalog_ref,
-            selected_asset_catalog_value,
+            selected_settings_value,
+            archive,
+            selected_archive,
+            archive_value,
+            selected_archive_value,
+            folders_value,
+            selected_folders_value,
+            selected_resource_catalog,
+            selected_resource_catalog_ref,
+            selected_resource_catalog_value,
             folders,
             selected_folders,
             folders_ref,
@@ -2168,6 +2695,12 @@ impl ReferenceSaveFlight {
             sequence,
             next_revision,
             physical,
+            physical_archive: published.archive.clone(),
+            physical_folders: published
+                .folders
+                .clone()
+                .ok_or_else(|| refs::invalid("new Published Folders missing"))?,
+            physical_settings: published.settings.clone(),
             records,
             changes,
             terminal_fact,
@@ -2570,7 +3103,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             !binding.selected.is_empty()
                 || binding.settings.is_some()
                 || binding.folders.is_some()
-                || binding.asset_paths.is_some(),
+                || binding.resource_catalog.is_some()
+                || binding.archive.is_some()
+                || binding.physical_changed,
             "no-op Save must return Validated without a publication flight",
         )?;
         for selected in &binding.selected {
@@ -2748,8 +3283,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             refs::require(
                 self.state.catalog.assets.len() == candidate.live.copies.len()
                     && self.state.working_copies.len() == candidate.live.copies.len()
-                    && super::reference_folders::pure_folder_trash(&self.state)
-                    && self.state.catalog.retired_assets.is_empty(),
+                    && self
+                        .state
+                        .catalog
+                        .assets
+                        .len()
+                        .checked_add(self.state.catalog.retired_assets.len())
+                        .is_some_and(|n| n <= 2048),
                 "Save completion owner set changed",
             )?;
             for (owner, copy) in &candidate.live.copies {
@@ -2813,36 +3353,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .revisions
                 .insert(record.id, record.clone());
         }
-        for (owner, selection) in &candidate.selections {
-            if candidate
-                .live
-                .runtime
-                .selections
-                .get(owner)
-                .is_some_and(|old| same_selection(old, selection))
-            {
-                continue;
-            }
-            let asset = self
-                .state
-                .catalog
-                .assets
-                .get_mut(owner)
-                .expect("checked selected asset");
-            asset.current_revision = Some(selection.revision);
-            asset.updated_at = selection.updated_at;
-            let image = candidate
-                .live
-                .runtime
-                .owners
-                .get(owner)
-                .expect("checked semantic owner");
-            self.state
-                .working_copies
-                .get_mut(owner)
-                .expect("checked actual author")
-                .dirty = image.image != selection.image;
+        if let Err(error) = super::reference_resources::normalize_active_from_sparse(
+            &mut self.state,
+            &candidate.live.runtime.owners,
+            &candidate.selections,
+        ) {
+            self.recovery_required = true;
+            return self.reference_save_failure(&binding.request, error);
         }
+
         self.state.catalog = candidate.author_catalog.as_ref().clone();
         self.history = candidate.history.clone();
         self.revision = candidate.next_revision;
@@ -2881,13 +3400,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         runtime.history_baseline = candidate.history_baseline.clone();
         runtime.selections = candidate.selections.clone();
         runtime.physical_selections = candidate.physical_selections.clone();
+        runtime.physical_archive = candidate.physical_archive.clone();
+        runtime.physical_folders = candidate.physical_folders.clone();
+        runtime.physical_settings = candidate.physical_settings.clone();
         runtime.catalog = candidate.catalog.clone();
         runtime.catalog_value = candidate.author_catalog.clone();
         runtime.settings = candidate.settings.clone();
         runtime.selected_settings = candidate.selected_settings.clone();
-        runtime.selected_asset_catalog = candidate.selected_asset_catalog.clone();
-        runtime.selected_asset_catalog_ref = candidate.selected_asset_catalog_ref.clone();
-        runtime.selected_asset_catalog_value = candidate.selected_asset_catalog_value.clone();
+        runtime.selected_settings_value = candidate.selected_settings_value.clone();
+        runtime.archive = candidate.archive.clone();
+        runtime.selected_archive = candidate.selected_archive.clone();
+        runtime.archive_value = candidate.archive_value.clone();
+        runtime.selected_archive_value = candidate.selected_archive_value.clone();
+        runtime.folders_value = candidate.folders_value.clone();
+        runtime.selected_folders_value = candidate.selected_folders_value.clone();
+        runtime.selected_resource_catalog = candidate.selected_resource_catalog.clone();
+
+        runtime.selected_resource_catalog_value = candidate.selected_resource_catalog_value.clone();
         runtime.folders = candidate.folders.clone();
         runtime.selected_folders = candidate.selected_folders.clone();
         runtime.folders_ref = candidate.folders_ref.clone();
@@ -3047,9 +3576,16 @@ impl ReferenceSaveFlight {
             catalog_value: event.catalog_value.clone(),
             settings: event.facts.settings.clone(),
             selected_settings: event.facts.selected_settings.clone(),
-            selected_asset_catalog: event.facts.selected_asset_catalog.clone(),
-            selected_asset_catalog_ref: event.selected_asset_catalog_ref.clone(),
-            selected_asset_catalog_value: event.selected_asset_catalog_value.clone(),
+            selected_settings_value: event.selected_settings_value.clone(),
+            archive: event.facts.archive.clone(),
+            selected_archive: event.facts.selected_archive.clone(),
+            archive_value: event.archive_value.clone(),
+            selected_archive_value: event.selected_archive_value.clone(),
+            folders_value: event.folders_value.clone(),
+            selected_folders_value: event.selected_folders_value.clone(),
+            selected_resource_catalog: event.facts.selected_resource_catalog.clone(),
+            selected_resource_catalog_ref: event.facts.selected_resource_catalog.clone(),
+            selected_resource_catalog_value: event.selected_resource_catalog_value.clone(),
             folders: event.facts.folders.clone(),
             selected_folders: event.facts.selected_folders.clone(),
             folders_ref: event.folders_ref.clone(),
@@ -3066,6 +3602,7 @@ impl ReferenceSaveFlight {
         let next = LiveSnapshot {
             runtime: metadata,
             copies: after.working_copies.clone(),
+            tombstones: after.tombstones.clone(),
             asset_publication: after
                 .catalog
                 .assets

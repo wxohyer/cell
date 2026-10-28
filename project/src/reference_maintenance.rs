@@ -18,6 +18,9 @@ pub(crate) struct ReferenceMaintenanceTicket {
     history: OperationHistory<ProjectChangeSet>,
 }
 pub(crate) enum ReferencePrepareStep<G> {
+    Resource {
+        task: super::reference_resource_prepare::ReferenceResourceTask,
+    },
     Ready(crate::ProjectPreparedSessionEdit<G>),
     History {
         candidate: super::reference_session::ReferenceSemanticCandidate<G>,
@@ -32,6 +35,12 @@ pub(crate) enum ReferencePrepareStep<G> {
         prepared: Option<crate::ProjectPreparedSessionEdit<G>>,
     },
 }
+impl ReferenceMaintenanceTicket {
+    pub(crate) fn live_source(&self) -> &refs::LiveSource {
+        &self.live_source
+    }
+}
+
 // 每轮 History drive 内部逐步让出；此界仅统计完成后的 trim/维护续接。
 // 最多淘汰原历史的 1000 项，另保原 pending 维护与精确投影的有限轮次。
 pub(crate) const MAX_REFERENCE_PREPARE_CONTINUATIONS: u64 = refs::HISTORY_COUNT + 514;

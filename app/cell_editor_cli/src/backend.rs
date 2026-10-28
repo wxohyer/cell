@@ -36,6 +36,7 @@ impl CheckedRequest {
             | Request::Entrypoint { .. }
             | Request::ProjectSettings { .. }
             | Request::ProjectSettingsSource { .. }
+            | Request::ProjectResourceArchiveSource { .. }
             | Request::ProjectAssetPathsSource { .. }
             | Request::ProjectFoldersSource { .. } => Ok(()),
             _ => Err(BridgeError::unsupported(
@@ -76,6 +77,7 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::RecoveryCandidates
             | Request::ProjectSettings { .. }
             | Request::ProjectSettingsSource { .. }
+            | Request::ProjectResourceArchiveSource { .. }
             | Request::ProjectAssetPathsSource { .. }
             | Request::ProjectFoldersSource { .. }
             | Request::FunctionPackageCatalog { .. }

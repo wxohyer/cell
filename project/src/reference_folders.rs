@@ -23,7 +23,6 @@ pub struct ProjectFolderTombstone {
 
 pub(crate) struct DecodedFolderState {
     pub folders: BTreeSet<AssetPath>,
-    pub tombstones: Vec<crate::ProjectResourceTombstone>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +53,8 @@ pub struct ProjectFoldersSourceView {
     pub cursor: ProjectEditCursor,
     pub source: ProjectFoldersSource,
     pub source_token: db::BlobId,
+    pub folders_token: db::BlobId,
+    pub archive_token: db::BlobId,
     /// Some root可以仍在pending；此字段不宣称耐久。
     pub explicit_root: bool,
     pub seed_catalog_token: Option<db::BlobId>,
@@ -73,7 +74,7 @@ pub(crate) fn reserve_decode_nodes(
 ) -> Result<(), ProjectCommandError> {
     let bytes = items
         .checked_mul(64)
-        .ok_or_else(|| refs::budget("folder decode nodes"))?;
+        .ok_or_else(|| refs::budget("resource metadata decode nodes"))?;
     b.work(bytes)?;
     b.stage(bytes)?;
     b.resident(bytes)
@@ -84,31 +85,17 @@ pub(crate) fn reserve_folder_copy(
     copies: u64,
     b: &mut refs::Budget,
 ) -> Result<(), ProjectCommandError> {
-    let count = value.trash.iter().try_fold(value.paths.len(), |n, t| {
-        n.checked_add(t.folders.len())
-            .ok_or_else(|| refs::budget("folder count overflow"))
-    })?;
-    if count > PROJECT_FOLDERS_MAX_COUNT || value.trash.len() > PROJECT_FOLDERS_MAX_COUNT {
-        return Err(refs::budget("folder count limit"));
+    if value.paths.len() > PROJECT_FOLDERS_MAX_COUNT {
+        return Err(refs::budget("folder count"));
     }
     let mut raw = 0u64;
-    for path in value.paths.iter().chain(
-        value
-            .trash
-            .iter()
-            .flat_map(|t| std::iter::once(&t.root).chain(t.folders.iter())),
-    ) {
+    for path in &value.paths {
         raw = raw
-            .checked_add(path.as_str().len() as u64)
-            .ok_or_else(|| refs::budget("folder clone path bytes"))?;
+            .checked_add(path.as_str().len() as u64 + 256)
+            .ok_or_else(|| refs::budget("folder clone bytes"))?;
     }
     let upper = raw
-        .checked_add(
-            (count as u64)
-                .checked_mul(512)
-                .ok_or_else(|| refs::budget("folder clone nodes"))?,
-        )
-        .and_then(|n| n.checked_add(512))
+        .checked_add(512)
         .and_then(|n| n.checked_mul(copies))
         .ok_or_else(|| refs::budget("folder clone upper"))?;
     b.work(upper)?;
@@ -123,81 +110,73 @@ pub(crate) fn reserve_state(
     b: &mut refs::Budget,
 ) -> Result<(), ProjectCommandError> {
     reserve_state_folder_copy(&state.folders, copies, b)?;
-    let count = state.tombstones.iter().try_fold(0u64, |n, t| {
-        n.checked_add(t.folders.len() as u64)
-            .ok_or_else(|| refs::budget("trash copy count"))
-    })?;
-    if count
-        .checked_add(state.folders.len() as u64)
-        .is_none_or(|n| n > PROJECT_FOLDERS_MAX_COUNT as u64)
+    let mut count = state.folders.len() as u64;
+    let mut bytes = 512u64;
+    let mut add = |n: u64| -> Result<(), ProjectCommandError> {
+        bytes = bytes
+            .checked_add(n)
+            .ok_or_else(|| refs::budget("resource state metadata bytes"))?;
+        Ok(())
+    };
+    for (asset, copy) in &state.working_copies {
+        let _ = asset;
+        add((std::mem::size_of::<crate::ProjectWorkingCopy>() + 128 + copy.domain.len()) as u64)?;
+    }
+    for tomb in &state.tombstones {
+        count = count
+            .checked_add(tomb.folders.len() as u64)
+            .ok_or_else(|| refs::budget("archive folder count"))?;
+        add((std::mem::size_of::<crate::ProjectResourceTombstone>() + 256) as u64)?;
+        if let ProjectEntryRef::Folder { path } = &tomb.target {
+            add(path.as_str().len() as u64)?;
+        }
+        for path in &tomb.folders {
+            add((path.as_str().len() + 128) as u64)?;
+        }
+        add((tomb.assets.len() * 128) as u64)?;
+        for edge in &tomb.dependencies {
+            add((std::mem::size_of::<db::DependencyEdge>() + edge.role.len() + 64) as u64)?;
+        }
+        for role in tomb.entrypoints.keys() {
+            add((role.len() + 128) as u64)?;
+        }
+        // 正文是同一Arc作者root；计容器/domain元数据，不序列化或物化完整作者JSON。
+        for copy in tomb.working_copies.values() {
+            add(
+                (std::mem::size_of::<crate::ProjectWorkingCopy>() + copy.domain.len() + 128) as u64,
+            )?;
+        }
+    }
+    if count > PROJECT_FOLDERS_MAX_COUNT as u64
         || state.tombstones.len() > PROJECT_FOLDERS_MAX_COUNT
     {
-        return Err(refs::budget("folder/trash count limit"));
+        return Err(refs::budget("resource archive metadata count"));
     }
-    let raw = state.tombstones.iter().try_fold(0u64, |n, t| {
-        let ProjectEntryRef::Folder { path } = &t.target else {
-            return Err(refs::invalid("folder trash target"));
-        };
-        t.folders.iter().try_fold(
-            n.checked_add(path.as_str().len() as u64)
-                .ok_or_else(|| refs::budget("trash root bytes"))?,
-            |n, p| {
-                n.checked_add(p.as_str().len() as u64)
-                    .ok_or_else(|| refs::budget("trash path bytes"))
-            },
-        )
-    })?;
-    let upper = raw
-        .checked_add(
-            count
-                .checked_mul(512)
-                .ok_or_else(|| refs::budget("trash copy nodes"))?,
-        )
-        .and_then(|n| n.checked_add((state.tombstones.len() as u64).checked_mul(512)?))
-        .and_then(|n| n.checked_mul(copies))
-        .ok_or_else(|| refs::budget("trash copy upper"))?;
+    let upper = bytes
+        .checked_mul(copies)
+        .ok_or_else(|| refs::budget("resource state clone upper"))?;
     b.work(upper)?;
     b.stage(upper)?;
     b.resident(upper)
 }
 
 pub(crate) fn pure_folder_trash(state: &ProjectResourceState) -> bool {
-    state.catalog.retired_assets.is_empty()
-        && state.tombstones.iter().all(|t| {
-            matches!(t.target, ProjectEntryRef::Folder { .. })
-                && t.assets.is_empty()
-                && t.dependencies.is_empty()
-                && t.entrypoints.is_empty()
-                && t.working_copies.is_empty()
-        })
+    state.tombstones.iter().all(|t| {
+        matches!(t.target, ProjectEntryRef::Folder { .. })
+            && t.assets.is_empty()
+            && t.dependencies.is_empty()
+            && t.entrypoints.is_empty()
+            && t.working_copies.is_empty()
+    })
 }
 
 pub(crate) fn from_state(
     state: &ProjectResourceState,
     b: &mut refs::Budget,
 ) -> Result<refs::Folders, ProjectCommandError> {
-    if !pure_folder_trash(state) {
-        return Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "folder bundle cannot contain asset/retired tombstones",
-        ));
-    }
-    reserve_state(state, 1, b)?;
+    reserve_state_folder_copy(&state.folders, 1, b)?;
     let value = refs::Folders {
         paths: state.folders.iter().cloned().collect(),
-        trash: state
-            .tombstones
-            .iter()
-            .map(|t| {
-                let ProjectEntryRef::Folder { path } = &t.target else {
-                    unreachable!("profile checked");
-                };
-                ProjectFolderTombstone {
-                    root: path.clone(),
-                    folders: t.folders.clone(),
-                }
-            })
-            .collect(),
     };
     validate(&value, &state.catalog, b)?;
     Ok(value)
@@ -237,7 +216,6 @@ pub(crate) fn from_state_folders(
     reserve_state_folder_copy(paths, 1, b)?;
     Ok(refs::Folders {
         paths: paths.iter().cloned().collect(),
-        trash: Vec::new(),
     })
 }
 
@@ -254,72 +232,8 @@ pub(crate) fn validate_state(
     catalog: &db::ResourceCatalog,
     b: &mut refs::Budget,
 ) -> Result<DecodedFolderState, ProjectCommandError> {
-    reserve_folder_copy(value, 1, b)?;
-    let mut total = 0usize;
-    for path in value.paths.iter().chain(
-        value
-            .trash
-            .iter()
-            .flat_map(|t| std::iter::once(&t.root).chain(t.folders.iter())),
-    ) {
-        let text = path.as_str();
-        b.work(text.len() as u64)?;
-        total = total
-            .checked_add(text.len())
-            .ok_or_else(|| refs::budget("folder/trash bytes"))?;
-        if text.len() > PROJECT_FOLDERS_MAX_PATH_BYTES
-            || total > PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES
-            || text.bytes().filter(|c| *c == b'/').count() + 1 > PROJECT_FOLDERS_MAX_DEPTH
-        {
-            return Err(refs::budget("folder/trash path profile"));
-        }
-    }
-    refs::require(
-        value.trash.windows(2).all(|p| p[0].root < p[1].root),
-        "trash roots sorted unique",
-    )?;
-    for t in &value.trash {
-        refs::require(
-            t.folders.first() == Some(&t.root) && t.folders.windows(2).all(|p| p[0] < p[1]),
-            "trash nonempty sorted complete root",
-        )?;
-        for path in t.folders.iter().skip(1) {
-            let suffix = path.as_str().strip_prefix(t.root.as_str());
-            refs::require(
-                suffix.is_some_and(|s| s.starts_with('/')),
-                "trash path outside root",
-            )?;
-            let (parent, _) = path
-                .as_str()
-                .rsplit_once('/')
-                .ok_or_else(|| refs::invalid("trash child parent"))?;
-            b.work(path.as_str().len() as u64 * 16)?;
-            refs::require(
-                t.folders
-                    .binary_search_by(|p| p.as_str().cmp(parent))
-                    .is_ok(),
-                "trash internal parent missing",
-            )?;
-        }
-    }
-    let folders = validate_active(value, catalog, b)?;
-    let tombstones = value
-        .trash
-        .iter()
-        .map(|t| crate::ProjectResourceTombstone {
-            target: ProjectEntryRef::Folder {
-                path: t.root.clone(),
-            },
-            folders: t.folders.clone(),
-            assets: Vec::new(),
-            dependencies: Vec::new(),
-            entrypoints: Default::default(),
-            working_copies: Default::default(),
-        })
-        .collect();
     Ok(DecodedFolderState {
-        folders,
-        tombstones,
+        folders: validate_active(value, catalog, b)?,
     })
 }
 
@@ -425,10 +339,7 @@ pub(crate) fn seed(
         .map_err(operation_error)?
         .into_iter()
         .collect();
-    let value = refs::Folders {
-        paths,
-        trash: Vec::new(),
-    };
+    let value = refs::Folders { paths };
     validate(&value, catalog, b)?;
     Ok(value)
 }
@@ -558,9 +469,6 @@ fn require_empty_subtrees(
             "folder command requires pure empty folder subtrees without asset/retired tombstones",
         )
     };
-    if !pure_folder_trash(state) {
-        return Err(unsupported());
-    }
     let targets = match command {
         ProjectCommand::RenameEntry { target, .. } => std::slice::from_ref(target),
         ProjectCommand::MoveEntries {
@@ -793,6 +701,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             "folder effect raw Catalog source mismatch",
         )?;
         let effect = refs::Effect::Folders {
+            before_archive: runtime.archive.clone(),
+            before_settings: runtime.settings.clone(),
             before_catalog,
             before: before_ref,
             after: after_ref.clone(),
@@ -879,12 +789,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     if query.source == ProjectFoldersSource::Author {
                         &runtime.catalog
                     } else {
-                        &runtime.selected_asset_catalog_ref
+                        &runtime.selected_resource_catalog
                     },
                     if query.source == ProjectFoldersSource::Author {
                         runtime.catalog_value.as_ref()
                     } else {
-                        runtime.selected_asset_catalog_value.as_ref()
+                        runtime.selected_resource_catalog_value.as_ref()
                     },
                     &mut b,
                 )
@@ -921,20 +831,68 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .await?
             }
         };
+        let archive_ref = match query.source {
+            ProjectFoldersSource::Author => runtime.archive.clone(),
+            ProjectFoldersSource::SelectedSaved => runtime.selected_archive.clone(),
+            ProjectFoldersSource::Published => {
+                let p: refs::PublishedCommit = refs::read_mixed(
+                    &self.storage,
+                    &runtime.pending,
+                    &runtime.head.head.root_view.published_commit,
+                    runtime.project,
+                    refs::Role::PublishedCommit,
+                    &mut b,
+                )
+                .await?;
+                p.archive
+            }
+        };
+        let archive: refs::ResourceArchive = refs::read_mixed(
+            &self.storage,
+            &runtime.pending,
+            &archive_ref,
+            runtime.project,
+            refs::Role::ResourceArchive,
+            &mut b,
+        )
+        .await?;
+        let deleted_subtrees: Vec<_> = archive
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                if let ProjectEntryRef::Folder { path } = &entry.target {
+                    Some(ProjectFolderTombstone {
+                        root: path.clone(),
+                        folders: entry.folders.clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let projection = refs::encode(
+            &(&resolved.value.paths, &deleted_subtrees),
+            PROJECT_FOLDERS_QUERY_MAX_BYTES,
+            &mut b,
+        )?;
+        b.work(projection.len() as u64)?;
         let view = ProjectFoldersSourceView {
             project: query.project,
             revision: self.revision,
             cursor: self.edit_cursor(),
             source: query.source,
-            source_token: resolved.reference.digest,
+            source_token: db::BlobId::for_bytes(&projection),
+            folders_token: resolved.reference.digest,
+            archive_token: archive_ref.digest,
             explicit_root: resolved.explicit_root,
             seed_catalog_token: resolved.seed_catalog_token,
             folders: resolved.value.paths,
-            deleted_subtrees: resolved.value.trash,
+            deleted_subtrees,
             coverage: ProjectFoldersCoverage::FoldersOnly,
             read_only: query.source != ProjectFoldersSource::Author
                 || self.access_mode != ProjectAccessMode::Writable,
-            author_dirty_vs_selected: runtime.folders_ref != runtime.selected_folders_ref,
+            author_dirty_vs_selected: runtime.folders_ref != runtime.selected_folders_ref
+                || runtime.archive != runtime.selected_archive,
         };
         refs::encode(&view, PROJECT_FOLDERS_QUERY_MAX_BYTES, &mut b)?;
         self.read_authority_receipt().await.map_err(|e| {

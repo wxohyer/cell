@@ -1,12 +1,80 @@
 # P2 作者结构与 P3 共享历史实施记录
 
-2026-10-28 当前范围：P3热路径、保存恢复、发布/结果生命周期与正常项目接入继续分阶段
+2026-10-29 当前范围：P3热路径、保存恢复、发布/结果生命周期与正常项目接入继续分阶段
 推进；R2b已独立提交`4d0d85e5`。用户将UI属性面板按行更新移出本次计划，后续统一
 规划界面刷新，不在P3后自动接着实施。原作者canonical入库、每阶段测试/实际运行/文档
 同步后独立提交的要求保持，预览优化继续暂停。批准合同见
 [ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)，执行见
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
+
+## P3-R4C2–C5 联合批次（CLI/无界面核心验收通过，2026-10-29）
+
+按用户最新要求，将C3普通创建、C4删除/恢复、C5正式复制并行开发，C2含资产目录
+改名/移动一并接入共同基础。整批源码完成后统一执行去重验收，通过后一个独立提交；
+不再逐producer重复完整测试与提交。范围及持久格式决策见
+[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)与
+[能力矩阵](large-document-p3-r4-capability-matrix.md#9-c2c5-联合开发与一次集成验收)。
+
+producer、Core、保存/冷恢复、Native/Web Port与Host/CLI入口已汇合。四项生产
+检查、四类测试代码构建及最终CLI构建均已通过；后续修复按受影响目标重新构建，
+未变化的成功用例按源码分支复用，不将早期编译收据冒称最终功能通过。
+
+| 验证轴 | 当前结果与证据边界 |
+| --- | --- |
+| Core 13 | 联合目录/出生/删除的Checkpoint与Preserve、N/tailM及冷恢复；材料缺坏/权限/取消、FULL Archive真实闭包、四条稀疏选择边、物理发布权限；三项投影与三项Future门；旧路径与Settings链均通过。`closure-fix-r11/`复验受影响Future三门，其余按`review/source-scope-resume.md`精确索引继承原成功回执，不声称同一最终artifact全部重跑。 |
+| Native真实文件 2 | 普通创建、含资产目录、Archive、首次保存/身份保留；复制重映射、main、替换、物理重发布与冷开均通过。最终`closure-fix-r11/`两项补强并复验已发布dirty墓碑、空活动集发布、冷开Restore和当前发布/dirty状态；复制同时核dirty源与Saved源，不以内存fixture替代。 |
+| Host/schema 3 | Archive worker、交付与cached GET的当前授权、ACK/过期，以及完整命令schema及样例两门通过，见`functional-campaign/endpoints-r10/Host-exact-*`。 |
+| 真实Chrome IndexedDB 2 | 最终`closure-fix-r11/`两项均通过，原runner/harness、默认栈与预算、独立profile/cache，分别5.22s与5.43s；同公共逻辑核真实Web Provider/IndexedDB，不是GUI或渲染。诊断生成JS与旧C1环境对照均不计本批通过。 |
+| 实际CLI | 原项目仅创建一次，目录操作、Delete/Restore、Create/Undo/Redo、Copy、发布N/UndoSave及tail M、最终Save均已明确成功；最终冻结候选完成已保存原项目的进程中断恢复、两次不同PID冷开及正式关闭，各真实父wait exit0。原12个CID、history、三源及物理项目相等，见`cli-continuation-r4/`；原退出unknown与受控故障退出单列。 |
+| 格式与静态 | current format及依赖门通过；完整selftest首轮仅旧Role数量20与新21不符，已修正该测试并单项通过，其余30项及既有组复用原成功证据，不重复执行完整31。最终fmt、文档及diff命令与原始回执见`final-gates/final-static-r1/`与`final-gates/final-static-r2/`，完整汇总见`final-gates.json`。 |
+
+首项冷开曾触发原32KiB Future门，实际36104字节；现只将checkpoint图像子任务放入
+既有预算容器，保factory前计费，实际Native父Future降至16712字节，原32KiB不变。
+后续联合验收修正了退休身份的当前稀疏pin/单调发布时间、目录effect的真实after根、
+来源header对应原始Catalog、复制输入与输出proof角色，以及冷恢复的解释后冻结N基线。
+各首红原始日志均保留。保存Review展示顺序与实际Diff顺序不同的CLI oracle改为完整
+对象的多重集合比较，保重复次数及所有字段；作者结果仍按原精确序列核验。
+
+最终真实Web冷开首红通过原异常完整调用链收敛：71个实际Wasm帧累计1049216字节，
+超过默认1MiB栈，随后externref异常是二次失败。仅在历史树叶节点复用原有预算Future
+容器，walk单帧由35840降至2896字节，原1MiB、32KiB、AVL/身份/闭包检查均不变。
+`web-glue-r2/r3/`保留诊断，`review/web-fault-resume/`保留实际产物静态映射；诊断不计
+验收，最终两项必须在未修改的runner/harness下通过。
+
+CLI首红来自Archive历史`dirty_at_delete`混入当前作者dirty。reference Session现只
+检查活动working copy，Native/Web dirty查询共用此解释；旧非reference规则保留。
+Archive历史dirty及未选择/未发布的Archive根判断不改，恢复后仍按当前Saved归一dirty。
+最终双端回归同时验证保存后可完全发布、保留墓碑冷开、恢复同身份正文后重新dirty，
+没有通过清空历史标记或重复保存规避该问题。
+
+最终CLI冻结SHA为`32cfcfaecdf501f58deec6ca74fcd2312b3e6ad53ec46b1a1dfedcb80c2f2203`，
+构建到运行的3297项Rust/manifest指纹与r11一致。原PID65322因执行中断退出unknown；
+旧候选PID75465受旧dirty判定阻塞正式关闭，核全部成功原CID及已同步状态后，作为
+已保存项目故障验收受控SIGKILL，真实原父记录exit -9，明确不计正常关闭。新候选
+PID78488、78573分别正式冷开同一项目并正常close，各自真实父wait exit0；published
+revision4、author/saved_through/recovery_synced均为15、fully_published为true。两次
+冷开原12个CID事实、10条Undo/0条Redo、三源完整token与物理项目相等。全流程18个
+实际作者/保存/history CID唯一，442个完成纯read独立ACK，writer ACK为0；最终恢复
+新增作者写、Save、Undo、Discard及Create均为0。并发冻结N/tailM由独立Core门证明，
+不把顺序CLI观察冒称并发。原失败及原结果均保留，见`cli-continuation-r4/RECEIPTS.json`。
+
+本批生成物在
+`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4c-asset-lifecycle/r4c2-c5-integrated/`。
+上述相对生成物目录均以`/Volumes/App/codex/`为根。最终唯一20项功能账本为
+`final-gates/functional-ledger-20.json`：10项Core与3项Host按未受影响分支继承，r11实际
+执行3项Core、2项Native及2项Web；不声称20项均在同一最终二进制重跑。
+最终仅按rustfmt交换`reference_session.rs`两行import，精确逆转即回r11全文件hash；
+这项无语义差异单独记录，不重复构建或功能测试。未重跑1000次业务长链、workspace
+全目标或R3全部故障矩阵；本片冷开/累计容器费用结论限于所列实际用例，不承诺任意
+历史深度或实际RSS。
+`compile-only/run-r2/`保留四个生产检查原始日志与无源码漂移收据；
+`format-review/`记录人工审阅的Archive字段、格式登记与原保护函数字节比对。
+格式登记已更新并运行上述门；源码审阅、诊断与功能/实际运行分别记账，不相互替代。
+
+本批仍限定已注册canonical Blueprint、各层最多2个活动owner及2048个永久已接受身份。
+UI/Scene、Library/Shared与跨资产引用等后续R4D/E范围不由本批自动开放；
+normal_project_ready仍为false。GUI、属性面板、渲染验收后置，Preview不动。
 
 ## P3-R4C1 已有资产改名与移动（CLI/无界面核心验收通过，2026-10-28）
 

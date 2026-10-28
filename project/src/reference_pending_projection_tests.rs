@@ -1048,13 +1048,30 @@ fn real_frozen_prefix_ack_preserves_same_cursor_noop_tail_and_failed_original_jo
     });
 }
 
+// 原Resource任务由同一个StorageHost驱动；只交回原completion，不新开backend/Session。
+async fn finish_owned_resource_steps(
+    session: &mut Session,
+    mut step: super::ReferencePrepareStep<SystemIdGenerator>,
+) -> super::ReferencePrepareStep<SystemIdGenerator> {
+    loop {
+        match step {
+            super::ReferencePrepareStep::Resource { task } => {
+                let storage = session.storage.clone();
+                let completion = task.run(&storage).await;
+                step = session.continue_reference_resource(completion).unwrap();
+            }
+            other => return other,
+        }
+    }
+}
+
 // 历史精确准入仍在接受前完成；只续接同一份语义候选。
 async fn finish_owned_history_steps(
     session: &mut Session,
     mut step: super::ReferencePrepareStep<SystemIdGenerator>,
 ) -> super::ReferencePrepareStep<SystemIdGenerator> {
     loop {
-        match step {
+        match finish_owned_resource_steps(session, step).await {
             super::ReferencePrepareStep::History { candidate, task } => {
                 let calls = reducer_invocations();
                 task.drive().await.unwrap();
@@ -1106,8 +1123,10 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
             let cursor = f.session.edit_cursor();
             let step = f.session.reference_prepare_step(&original).unwrap();
             match finish_owned_projection_steps(&mut f.session, step).await {
-                ReferencePrepareStep::History { .. } | ReferencePrepareStep::Project { .. } => {
-                    unreachable!("owned projection was resolved")
+                ReferencePrepareStep::Resource { .. }
+                | ReferencePrepareStep::History { .. }
+                | ReferencePrepareStep::Project { .. } => {
+                    unreachable!("owned resource/history/projection was resolved")
                 }
                 ReferencePrepareStep::Ready(plan) => {
                     assert_eq!(plan.reference_request(), Some(&original));
@@ -1220,9 +1239,10 @@ fn maintenance_is_preterminal_and_revalidates_original_cid_expected_and_source()
                     assert!(f.session.reference_cached_edit(&original).is_none());
                     let step = f.session.reference_prepare_step(&original).unwrap();
                     match finish_owned_projection_steps(&mut f.session, step).await {
-                        ReferencePrepareStep::History { .. }
+                        ReferencePrepareStep::Resource { .. }
+                        | ReferencePrepareStep::History { .. }
                         | ReferencePrepareStep::Project { .. } => {
-                            unreachable!("owned projection was resolved")
+                            unreachable!("owned resource/history/projection was resolved")
                         }
                         ReferencePrepareStep::Ready(plan) => {
                             ready = Some(plan);
@@ -2115,3 +2135,7 @@ mod reference_folder_trash_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "reference_asset_paths_tests.rs"]
 mod reference_asset_paths_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "reference_resource_lifecycle_tests.rs"]
+mod reference_resource_lifecycle_tests;

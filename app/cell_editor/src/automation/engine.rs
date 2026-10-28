@@ -22,6 +22,9 @@ mod import_engine;
 mod lifecycle_engine;
 #[path = "publication_engine.rs"]
 mod publication_engine;
+#[cfg(test)]
+#[path = "resource_archive_tests.rs"]
+mod resource_archive_tests;
 #[path = "resource_package_engine.rs"]
 mod resource_package_engine;
 #[path = "result_engine.rs"]
@@ -119,6 +122,7 @@ fn operation_class(operation: &str) -> OperationClass {
         | "project.entrypoint"
         | "project.settings"
         | "project.folders_source"
+        | "project.resource_archive_source"
         | "project.asset_paths_source"
         | "function_package.catalog"
         | "session.status"
@@ -162,6 +166,7 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::ProjectSettings { .. }
         | Request::ProjectSettingsSource { .. }
         | Request::ProjectFoldersSource { .. }
+        | Request::ProjectResourceArchiveSource { .. }
         | Request::ProjectAssetPathsSource { .. }
         | Request::Import3dPrepare { .. }
         | Request::Import3dCancel { .. }
@@ -740,6 +745,8 @@ pub struct Automation {
     grant: String,
     generation: u64,
     receipts: HashMap<String, Receipt>,
+    // 与原receipt同寿命/容量的server-owned kind+project标记；不另存资产清单或旧授权。
+    archive_query_receipts: HashMap<String, db::ProjectId>,
     private_debug_receipts: HashMap<String, PrivateDebugReceipt>,
     private_editor_ui_receipts: HashMap<String, editor_ui_engine::EditorUiPrivateReceipt>,
     editor_ui_lane: Option<editor_ui_engine::EditorUiLane>,
@@ -803,6 +810,7 @@ impl Automation {
             grant: uuid::Uuid::new_v4().to_string(),
             generation: 0,
             receipts: HashMap::new(),
+            archive_query_receipts: HashMap::new(),
             private_debug_receipts: HashMap::new(),
             private_editor_ui_receipts: HashMap::new(),
             editor_ui_lane: None,
@@ -914,6 +922,8 @@ impl Automation {
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
         self.expire_result_bodies();
+        self.archive_query_receipts
+            .retain(|id, _| self.receipts.contains_key(id));
         self.private_debug_receipts
             .retain(|id, _| self.receipts.contains_key(id));
         if let Some((source, context)) = &self.publication_active {
@@ -1138,6 +1148,9 @@ impl Automation {
                         .map_err(|error| query_source_error("delivery source check", error))?;
                     if !(ctx.authorize)(&completion.operation, &[]) {
                         return denied();
+                    }
+                    if completion.operation == "project.resource_archive_source" {
+                        authorize_archive_delivery(&source, &value)?;
                     }
                     with_host_domain_capabilities(value, &ctx)
                 })),
@@ -1691,6 +1704,7 @@ impl Automation {
                 self.authorize_cached_result(&operation, ctx)?;
                 Ok(match self.receipts.get(&operation) {
                     Some(receipt) if receipt.generation == ctx.session_generation => {
+                        self.authorize_cached_archive_read(&operation, receipt, ctx)?;
                         json!({"operation":operation,"session_generation":receipt.generation,"receipt":receipt.state,"runtime_preparation":self.runtime_pending.get(&operation).map(|(_,sequence)|json!({"sequence":sequence}))})
                     }
                     Some(_) => {
@@ -1771,6 +1785,43 @@ impl Automation {
             request => self.start_project(request, request_id, ctx, checked_context),
         }
     }
+    /// 仅原归档query的完整Completed body在GET时重验当前授权；拒绝不改原事实。
+    fn authorize_cached_archive_read(
+        &self,
+        operation: &str,
+        receipt: &Receipt,
+        ctx: &HostContext<'_>,
+    ) -> Result<(), BridgeError> {
+        let Some(project) = self.archive_query_receipts.get(operation).copied() else {
+            return Ok(());
+        };
+        let OperationState::Completed { result } = &receipt.state else {
+            return Ok(());
+        };
+        if !(ctx.authorize)("project.resource_archive_source", &[]) {
+            return denied().map(|_| ());
+        }
+        let session = ctx.session.as_ref().ok_or_else(|| {
+            BridgeError::new(
+                "instance_changed",
+                "archive receipt project is no longer bound",
+            )
+        })?;
+        if session.manifest().project_id != project {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "archive receipt belongs to another project",
+            ));
+        }
+        // 不要求原snapshot cursor/PR等于当前作者；旧body保持原来源，权限以当前Session核验。
+        let current_revision = session
+            .current_project_revision()
+            .map_err(BridgeError::from)?;
+        let assets = archive_delivery_assets(result)?;
+        session
+            .authorize_resource_archive_asset_views(project, &assets, current_revision)
+            .map_err(BridgeError::from)
+    }
     fn acknowledge(&mut self, operation: &str, generation: u64) -> Reply {
         if let Some(tomb) = self.tombstones.get_mut(operation) {
             if tomb.generation != generation {
@@ -1808,6 +1859,7 @@ impl Automation {
             .receipts
             .remove(operation)
             .expect("checked original receipt");
+        self.archive_query_receipts.remove(operation);
         self.private_debug_receipts.remove(operation);
         self.private_editor_ui_receipts.remove(operation);
         let summary = terminal_summary(&receipt.state);
@@ -2054,6 +2106,9 @@ impl Automation {
             }
             Request::ProjectFoldersSource { .. } => ("project.folders_source", false),
             Request::ProjectAssetPathsSource { .. } => ("project.asset_paths_source", false),
+            Request::ProjectResourceArchiveSource { .. } => {
+                ("project.resource_archive_source", false)
+            }
             Request::ResourcePackageExport { .. } => ("resource.package.export", false),
             Request::Catalog { .. } => ("project.catalog", false),
             Request::SessionStatus => ("session.status", false),
@@ -2226,6 +2281,10 @@ impl Automation {
                 .expect("source captured")
                 .context(&self.instance().instance)
         });
+        if matches!(&request, Request::ProjectResourceArchiveSource { .. }) {
+            // 复用原operation准入：上方已保留MAX_OPERATIONS/MAX_TOMBSTONES/body额度。
+            self.archive_query_receipts.insert(id.clone(), project);
+        }
         self.receipts.insert(
             id.clone(),
             Receipt {
@@ -2542,6 +2601,8 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         json!((ctx.authorize)("command.cancel", &[]));
     capabilities["operation_grants"]["project.folders_source"] =
         json!((ctx.authorize)("project.folders_source", &[]));
+    capabilities["operation_grants"]["project.resource_archive_source"] =
+        json!((ctx.authorize)("project.resource_archive_source", &[]));
     capabilities["operation_grants"]["project.asset_paths_source"] =
         json!((ctx.authorize)("project.asset_paths_source", &[]));
     capabilities["prepared_cancellation"] = json!({
@@ -2573,6 +2634,35 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         "reconciliation_uses_original_context": true,
     });
     capabilities
+}
+
+/// 原完整查询结果交付前再核当前known-owner权限；绝不将删去未授权行的集合宣称完整。
+fn archive_delivery_assets(value: &Value) -> Result<Vec<db::AssetId>, BridgeError> {
+    let invalid = || BridgeError::new("internal", "invalid complete resource archive result");
+    let entries = value["entries"].as_array().ok_or_else(invalid)?;
+    let mut assets = std::collections::BTreeSet::new();
+    for entry in entries {
+        for row in entry["assets"].as_array().ok_or_else(invalid)? {
+            let asset = serde_json::from_value::<db::AssetId>(row["asset"].clone())
+                .map_err(|_| invalid())?;
+            if assets.len() >= 2048 && !assets.contains(&asset) {
+                return Err(BridgeError::new(
+                    "budget_exceeded",
+                    "archive delivery owner bound",
+                ));
+            }
+            assets.insert(asset);
+        }
+    }
+    Ok(assets.into_iter().collect())
+}
+
+fn authorize_archive_delivery(source: &SourceLease, value: &Value) -> Result<(), BridgeError> {
+    let assets = archive_delivery_assets(value)?;
+    source
+        .session
+        .authorize_resource_archive_asset_views(source.project, &assets, source.published_revision)
+        .map_err(BridgeError::from)
 }
 
 fn query_effective_capabilities(
@@ -2907,6 +2997,26 @@ fn run(
                             || Some(view.cursor) != original.author_cursor || view.source != expected_source
                             || view.coverage != cell_project::ProjectFoldersCoverage::FoldersOnly {
                             return Err(BridgeError::new("revision_conflict", "folders source result differs from original source or coverage"));
+                        }
+                        serde_json::to_value(view).map_err(|error| BridgeError::new("internal", error.to_string()))
+                    })
+            }
+        }
+        Request::ProjectResourceArchiveSource { query } => {
+            let original = source.as_ref().expect("resource archive source query captures source");
+            if query.project != original.project || query.expected_revision != original.published_revision
+                || Some(query.expected_cursor) != original.author_cursor {
+                Err(BridgeError::new("revision_conflict", "resource archive source query differs from original source"))
+            } else {
+                let expected_source = query.source;
+                pollster::block_on(session.query_project_resource_archive_source(query))
+                    .map_err(BridgeError::from)
+                    .and_then(|view| {
+                        original.check_state()?;
+                        if view.project != original.project || view.revision != original.published_revision
+                            || Some(view.cursor) != original.author_cursor || view.source != expected_source
+                            || view.coverage != cell_project::ProjectResourceArchiveCoverage::MetadataOnly {
+                            return Err(BridgeError::new("revision_conflict", "resource archive source result differs from original source or coverage"));
                         }
                         serde_json::to_value(view).map_err(|error| BridgeError::new("internal", error.to_string()))
                     })

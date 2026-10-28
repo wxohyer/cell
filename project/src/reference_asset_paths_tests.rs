@@ -221,6 +221,28 @@ fn asset_paths_frozen_n_tail_m_checkpoint_preserve_exact_cold() {
                 ProjectCommandStatus::Applied,
                 "{result:?}"
             );
+            let saved_resource_changes: Vec<_> = result
+                .command
+                .diff
+                .changes
+                .iter()
+                .filter_map(|change| match change {
+                    ProjectChange::ResourceSavedSelectionChanged { before, after } => {
+                        Some((*before, *after))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                saved_resource_changes.len(),
+                1,
+                "one exact resource Saved selection change"
+            );
+            let (saved_before, saved_after) = saved_resource_changes[0];
+            assert_ne!(
+                saved_before, saved_after,
+                "Save selects a distinct business resource projection"
+            );
             assert_eq!(
                 path_source(&f, ProjectAssetPathsSource::Author)
                     .await
@@ -259,7 +281,28 @@ fn asset_paths_frozen_n_tail_m_checkpoint_preserve_exact_cold() {
             );
             if policy == ProjectSessionSaveHistory::Checkpoint {
                 let undo_save = history_move(&mut f, true).await;
-                assert!(undo_save.changes.iter().any(|c|matches!(c,ProjectChange::AssetPathsSavedSelectionChanged {before,after} if *before==n.source_token && *after==initial.source_token)));
+                let undo_resource_changes: Vec<_> = undo_save
+                    .changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        ProjectChange::ResourceSavedSelectionChanged { before, after } => {
+                            Some((*before, *after))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    undo_resource_changes,
+                    vec![(saved_after, saved_before)],
+                    "UndoSave reports the exact inverse of the applied Save resource Diff"
+                );
+                assert_eq!(
+                    path_source(&f, ProjectAssetPathsSource::SelectedSaved)
+                        .await
+                        .source_token,
+                    initial.source_token,
+                    "SelectedSaved paths return to the initial path projection",
+                );
                 assert_eq!(
                     path_source(&f, ProjectAssetPathsSource::Published)
                         .await
@@ -493,9 +536,24 @@ fn asset_paths_checkpoint_actual_catalog_diff_missing_corrupt_and_restored_cold(
                 forward_diff,
                 reverse_diff,
                 before_folders,
+                after_folders,
+                before_settings,
+                before_archive,
             } = &entry.reference_entry().unwrap().effect
             {
                 assert!(proof.is_none(), "one original path effect");
+                assert_eq!(
+                    before_folders, after_folders,
+                    "asset-only rename keeps folders"
+                );
+                assert_eq!(
+                    before_settings,
+                    &f.session.reference.as_ref().unwrap().settings
+                );
+                assert_eq!(
+                    before_archive,
+                    &f.session.reference.as_ref().unwrap().archive
+                );
                 proof = Some([
                     before_catalog.clone(),
                     after_catalog.clone(),
@@ -561,7 +619,18 @@ fn asset_paths_checkpoint_actual_catalog_diff_missing_corrupt_and_restored_cold(
                     wire.payload.paths,
                     f.session.state.folders.iter().cloned().collect::<Vec<_>>()
                 );
-                assert!(wire.payload.trash.is_empty());
+                let archive: crate::reference_format::ResourceArchive =
+                    crate::reference_format::read_mixed(
+                        &f.session.storage,
+                        &f.session.reference.as_ref().unwrap().pending,
+                        &f.session.reference.as_ref().unwrap().archive,
+                        r.project,
+                        crate::reference_format::Role::ResourceArchive,
+                        &mut crate::reference_format::Budget::cold(),
+                    )
+                    .await
+                    .unwrap();
+                assert!(archive.entries.is_empty());
             } else {
                 let wire: crate::reference_format::Envelope<Vec<ProjectChange>> =
                     crate::reference_format::decode(

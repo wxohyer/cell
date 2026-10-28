@@ -259,7 +259,7 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                 DesktopProjectCommandError::Poisoned,
             ),
         })?;
-        Ok(resource.state().has_dirty_author_copies())
+        Ok(resource.has_dirty_author_copies())
     }
 
     fn query_project_settings(
@@ -332,6 +332,30 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                 })
         })
     }
+    fn query_project_resource_archive_source(
+        &self,
+        query: crate::ProjectResourceArchiveSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceArchiveSourceView> {
+        Box::pin(async move {
+            let operation = "query project resource archive source";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            resource
+                .query_project_resource_archive_source(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })
+        })
+    }
     fn query_project_asset_paths_source(
         &self,
         query: crate::ProjectAssetPathsSourceQuery,
@@ -374,6 +398,30 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             ),
         })?;
         resource.authorize_asset_views(&self.principal, project, assets, expected_revision)
+    }
+    fn authorize_resource_archive_asset_views(
+        &self,
+        project: db::ProjectId,
+        assets: &[db::AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "authorize resource archive asset views",
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "authorize resource archive asset views",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
+        resource.authorize_resource_archive_asset_views(
+            &self.principal,
+            project,
+            assets,
+            expected_revision,
+        )
     }
     fn authorize_saved_publication_asset_views(
         &self,
@@ -3172,21 +3220,35 @@ impl DesktopProjectSession {
     ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
         let mut prepared = None;
         let mut history_candidate = None;
+        let mut resource_completion = None;
         for _ in 0..=crate::history::reference_maintenance::MAX_REFERENCE_PREPARE_CONTINUATIONS {
             let step = {
                 // 每次让出后先重验 Host 外改，再续接同一候选；只有 None 才首次准备。
                 let mut resource = self.import_resource(operation, true)?;
-                match history_candidate.take() {
-                    Some(candidate) => resource.continue_reference_candidate(candidate),
-                    None => match prepared.take() {
-                        Some(plan) => resource.continue_reference_prepared(plan),
-                        None => resource.reference_prepare_step(request),
-                    },
+                if let Some(completion) = resource_completion.take() {
+                    resource.continue_reference_resource(completion)
+                } else {
+                    match history_candidate.take() {
+                        Some(candidate) => resource.continue_reference_candidate(candidate),
+                        None => match prepared.take() {
+                            Some(plan) => resource.continue_reference_prepared(plan),
+                            None => resource.reference_prepare_step(request),
+                        },
+                    }
                 }
                 .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))?
             };
             match step {
                 crate::history::ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                crate::history::ReferencePrepareStep::Resource { task } => {
+                    // 只克隆原Session的backend句柄；离开live锁/borrow后才读取源正文。
+                    let storage = {
+                        let resource = self.import_resource(operation, true)?;
+                        resource.storage_host()
+                    };
+                    resource_completion = Some(task.run(&storage).await);
+                    // 下一轮回到同一Core核验原source/policy，失败completion也消费原结果。
+                }
                 crate::history::ReferencePrepareStep::History { candidate, task } => {
                     // 历史派生准入在 Host 锁/owned Resource 归还后推进原候选。
                     task.drive().await.map_err(|e| {
@@ -3227,21 +3289,26 @@ impl DesktopProjectSession {
     ) -> Result<crate::ProjectSessionEditResult, ProjectSessionPortError> {
         let mut prepared = None;
         let mut history_candidate = None;
+        let mut resource_completion = None;
         for _ in 0..=crate::history::reference_maintenance::MAX_REFERENCE_PREPARE_CONTINUATIONS {
             let step = {
                 // 同一原请求与候选跨等待保留；重取原 Session 后才验证并继续。
                 let mut resource = self.import_resource(operation, true)?;
-                let step = match history_candidate.take() {
-                    Some(candidate) => resource.continue_reference_candidate(candidate),
-                    None => match prepared.take() {
-                        Some(plan) => resource.continue_reference_prepared(plan),
-                        None => {
-                            if let Some(result) = resource.reference_cached_edit(request) {
-                                return Ok(result);
+                let step = if let Some(completion) = resource_completion.take() {
+                    resource.continue_reference_resource(completion)
+                } else {
+                    match history_candidate.take() {
+                        Some(candidate) => resource.continue_reference_candidate(candidate),
+                        None => match prepared.take() {
+                            Some(plan) => resource.continue_reference_prepared(plan),
+                            None => {
+                                if let Some(result) = resource.reference_cached_edit(request) {
+                                    return Ok(result);
+                                }
+                                resource.reference_prepare_step(request)
                             }
-                            resource.reference_prepare_step(request)
-                        }
-                    },
+                        },
+                    }
                 };
                 match step {
                     Ok(step) => step,
@@ -3257,6 +3324,15 @@ impl DesktopProjectSession {
                     return Ok(pollster::block_on(
                         resource.apply_prepared_session_edit(plan),
                     ));
+                }
+                crate::history::ReferencePrepareStep::Resource { task } => {
+                    // 只克隆原Session的backend句柄；离开live锁/borrow后才读取源正文。
+                    let storage = {
+                        let resource = self.import_resource(operation, true)?;
+                        resource.storage_host()
+                    };
+                    resource_completion = Some(task.run(&storage).await);
+                    // 下一轮回到同一Core核验原source/policy，失败completion也消费原结果。
                 }
                 crate::history::ReferencePrepareStep::History { candidate, task } => {
                     if let Err(error) = task.drive().await {

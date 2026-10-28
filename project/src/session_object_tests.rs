@@ -310,7 +310,12 @@ fn cas_large_frame_uses_verified_payload_and_corrupt_object_cannot_restore_or_cl
             .unwrap();
         let root = f.session.state.clone();
         let source_history = histories(&f.session);
-        let storage = std::mem::take(&mut f.session.storage);
+        let storage = std::mem::replace(
+            &mut f.session.storage,
+            crate::project_storage_host::ProjectStorageHost::new(MemoryStorage::default()),
+        )
+        .try_into_inner()
+        .unwrap_or_else(|_| panic!("reopen fixture must exclusively own its original storage"));
         let mut restored = ProjectResourceSession::open(
             storage,
             ProjectAccessMode::Writable,

@@ -466,6 +466,11 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// Stable semantic namespace for this domain adapter.
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
+    /// 确定性初始正文与其canonical编码的保守上界；默认不准入普通reference创建。
+    /// 两次受控输出均须len<=bound、capacity<=2*bound+128，且只由AssetId决定身份。
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        None
+    }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;
     fn apply_action(
         &self,
@@ -512,6 +517,12 @@ pub trait ProjectDomainAdapter: Send + Sync {
             crate::ProjectErrorCode::Unsupported,
             "domain does not support author-resource extraction",
         ))
+    }
+
+    /// reference复制回调的受控输出上界；默认None不准入该新路径，legacy合同不变。
+    /// 返回Vec须len<=bound、capacity<=2*bound+128；调用方在回调前按原预算收费。
+    fn duplicate_document_size_upper_bound(&self, _input_len: usize) -> Option<usize> {
+        None
     }
 
     /// Copies a document with the complete asset and exact-version map.

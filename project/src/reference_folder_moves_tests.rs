@@ -684,6 +684,8 @@ fn fresh_history_projection_maximum_entry_metadata_fits_original_budget() {
             reference: entry.clone(),
             request: request.clone(),
             effect: refs::Effect::Folders {
+                before_settings: fixture.session.reference.as_ref().unwrap().settings.clone(),
+                before_archive: fixture.session.reference.as_ref().unwrap().archive.clone(),
                 before_catalog: before_catalog.clone(),
                 before: folders.clone(),
                 after: folders.clone(),

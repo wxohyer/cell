@@ -104,10 +104,18 @@ pub(crate) struct ReferenceSemanticCandidate<G> {
     catalog: refs::ObjectRef,
     catalog_value: Arc<db::ResourceCatalog>,
     settings: refs::ObjectRef,
+    settings_value: Arc<db::ProjectSettings>,
+    selected_settings_value: Arc<db::ProjectSettings>,
+    archive: refs::ObjectRef,
+    selected_archive: refs::ObjectRef,
+    archive_value: Arc<refs::ResourceArchive>,
+    selected_archive_value: Arc<refs::ResourceArchive>,
+    folders_value: Arc<refs::Folders>,
+    selected_folders_value: Arc<refs::Folders>,
     selected_settings: refs::ObjectRef,
-    selected_asset_catalog: Option<refs::ObjectRef>,
-    selected_asset_catalog_ref: refs::ObjectRef,
-    selected_asset_catalog_value: Arc<db::ResourceCatalog>,
+
+    selected_resource_catalog: refs::ObjectRef,
+    selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     folders: Option<refs::ObjectRef>,
     selected_folders: Option<refs::ObjectRef>,
     folders_ref: refs::ObjectRef,
@@ -160,11 +168,47 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
         }
     }
+    pub(crate) fn needs_reference_resource_materialization(
+        &self,
+        command: &ProjectCommand,
+    ) -> bool {
+        super::reference_resources::is_topology_command(command)
+            || matches!(command,ProjectCommand::ApplySemanticAction{asset,..} if self.reference.as_ref().is_some_and(|r|!r.selections.contains_key(asset)))
+    }
     pub(crate) fn prepare_reference_candidate(
         &self,
         request: &ProjectSessionEditRequest,
     ) -> Result<ReferenceSemanticCandidate<G>, ProjectCommandError> {
-        let (mut budget, history_budget) = refs::Budget::reference_preparation()?;
+        self.prepare_reference_candidate_inner(request, None)
+    }
+    pub(crate) fn continue_reference_resource(
+        &mut self,
+        completion: super::reference_resource_prepare::ReferenceResourceCompletion,
+    ) -> Result<super::ReferencePrepareStep<G>, ProjectCommandError> {
+        self.validate_reference_maintenance(&completion.input.ticket, &completion.input.request)?;
+        let request = completion.input.request.clone();
+        let output = completion.result?;
+        let candidate =
+            self.prepare_reference_candidate_inner(&request, Some((completion.input, output)))?;
+        let task = candidate.history_task();
+        Ok(super::ReferencePrepareStep::History { candidate, task })
+    }
+    pub(super) fn prepare_reference_candidate_inner(
+        &self,
+        request: &ProjectSessionEditRequest,
+        mut resource: Option<(
+            Box<super::reference_resource_prepare::ResourcePreparationInput>,
+            super::reference_resource_prepare::ResourceProposalOutput,
+        )>,
+    ) -> Result<ReferenceSemanticCandidate<G>, ProjectCommandError> {
+        let (mut budget, history_budget) = if let Some((input, _)) = resource.as_mut() {
+            (
+                input.budget.take_remaining(),
+                input.history_budget.take_remaining(),
+            )
+        } else {
+            refs::Budget::reference_preparation()?
+        };
         let mut b = &mut budget;
         if let Some(expired) = self.reference_author_duplicate_status(request)? {
             return Err(ProjectCommandError::new(
@@ -216,10 +260,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut catalog = reference.catalog.clone();
         let mut catalog_value = reference.catalog_value.clone();
         let mut settings = reference.settings.clone();
+        let mut settings_value = reference.settings_value.clone();
+        let mut selected_settings_value = reference.selected_settings_value.clone();
+        let mut archive = reference.archive.clone();
+        let mut selected_archive = reference.selected_archive.clone();
+        let mut archive_value = reference.archive_value.clone();
+        let mut selected_archive_value = reference.selected_archive_value.clone();
+        let mut folders_value = reference.folders_value.clone();
+        let mut selected_folders_value = reference.selected_folders_value.clone();
         let mut selected_settings = reference.selected_settings.clone();
-        let mut selected_asset_catalog = reference.selected_asset_catalog.clone();
-        let mut selected_asset_catalog_ref = reference.selected_asset_catalog_ref.clone();
-        let mut selected_asset_catalog_value = reference.selected_asset_catalog_value.clone();
+        let mut selected_resource_catalog = reference.selected_resource_catalog.clone();
+        let mut selected_resource_catalog_value = reference.selected_resource_catalog_value.clone();
         let mut folders = reference.folders.clone();
         let mut selected_folders = reference.selected_folders.clone();
         let mut folders_ref = reference.folders_ref.clone();
@@ -237,7 +288,56 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             next_seq,
         ) = match &command.command {
-            command if super::reference_asset_paths::is_asset_path_command(command) => {
+            cmd if super::reference_resources::is_topology_command(cmd) => {
+                let (input, output) = resource.take().ok_or_else(|| {
+                    refs::invalid("resource topology requires original async materialization")
+                })?;
+                let stage = self.stage_reference_resource(&input, output, &mut b)?;
+                catalog = stage.catalog;
+                catalog_value = stage.catalog_value;
+                settings = stage.settings;
+                settings_value = stage.settings_value;
+                archive = stage.archive;
+                archive_value = stage.archive_value;
+                folders_ref = stage.folders;
+                folders = Some(folders_ref.clone());
+                folders_value = stage.folders_value;
+                let changes = stage.change.forward_changes().to_vec();
+                let requirements = stage.change.authorization_requirements(false).to_vec();
+                let mut candidate = self.state.clone();
+                let plan = self
+                    .history
+                    .prepare_execute(&mut candidate, stage.change)
+                    .map_err(history_error)?;
+                super::reference_resources::normalize_active_from_sparse(
+                    &mut candidate,
+                    &stage.owners,
+                    &reference.selections,
+                )?;
+                (
+                    Some(candidate),
+                    Next::Execute(plan),
+                    stage.author,
+                    stage.images,
+                    stage.owners,
+                    stage.objects,
+                    changes,
+                    requirements,
+                    refs::WalKind::Execute,
+                    Some(
+                        self.state_epoch
+                            .checked_add(1)
+                            .ok_or_else(|| refs::budget("resource state epoch"))?,
+                    ),
+                    self.edit_seq
+                        .checked_add(1)
+                        .ok_or_else(|| refs::budget("resource edit sequence"))?,
+                )
+            }
+
+            command
+                if super::reference_asset_paths::is_joint_path_command(&self.state, command) =>
+            {
                 let stage = self.stage_reference_asset_paths(request, &mut b)?;
                 if stage.noop {
                     (
@@ -254,11 +354,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         self.edit_seq,
                     )
                 } else {
+                    folders_ref = stage.folders;
+                    folders = Some(folders_ref.clone());
+                    folders_value = stage.folders_value;
                     catalog = stage.catalog;
                     catalog_value = stage.catalog_value;
-                    selected_asset_catalog = stage.selected_asset_catalog;
-                    selected_asset_catalog_ref = stage.selected_asset_catalog_ref;
-                    selected_asset_catalog_value = stage.selected_asset_catalog_value;
+                    selected_resource_catalog = stage.selected_resource_catalog;
+                    selected_resource_catalog_value = stage.selected_resource_catalog_value;
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
                     super::reference_folders::reserve_state(&self.state, 1, &mut b)?;
@@ -267,6 +369,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .history
                         .prepare_execute(&mut candidate, stage.change)
                         .map_err(history_error)?;
+                    folders_value =
+                        Arc::new(super::reference_folders::from_state(&candidate, &mut b)?);
                     (
                         Some(candidate),
                         Next::Execute(plan),
@@ -321,6 +425,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .history
                         .prepare_execute(&mut candidate, stage.change)
                         .map_err(history_error)?;
+                    folders_value =
+                        Arc::new(super::reference_folders::from_state(&candidate, &mut b)?);
                     (
                         Some(candidate),
                         Next::Execute(plan),
@@ -362,6 +468,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     catalog = stage.catalog;
                     catalog_value = stage.catalog_value;
                     settings = stage.settings;
+                    if let ProjectCommand::UpdateProjectSettings {
+                        settings: target, ..
+                    } = &command.command
+                    {
+                        settings_value = Arc::new(target.clone());
+                    }
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
                     let mut candidate = self.state.clone();
@@ -369,6 +481,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .history
                         .prepare_execute(&mut candidate, stage.change)
                         .map_err(history_error)?;
+                    folders_value =
+                        Arc::new(super::reference_folders::from_state(&candidate, &mut b)?);
                     (
                         Some(candidate),
                         Next::Execute(plan),
@@ -532,6 +646,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         adapter.as_ref(),
                         &mut ids,
                         &mut b,
+                        resource
+                            .as_ref()
+                            .map(|(_, output)| (&output.witness, &output.verified_sources)),
                     )?;
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
@@ -543,6 +660,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .history
                         .prepare_execute(&mut candidate, stage.change)
                         .map_err(history_error)?;
+                    folders_value =
+                        Arc::new(super::reference_folders::from_state(&candidate, &mut b)?);
                     (
                         Some(candidate),
                         Next::Execute(plan),
@@ -576,11 +695,127 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let mut author = reference.author.clone();
                 let mut objects = refs::ObjectBatch::default();
                 let changes = match &stored.effect {
+                    refs::Effect::ResourceTopology {
+                        before,
+                        after,
+                        before_owners,
+                        after_owners,
+                        ..
+                    } => {
+                        let (source, target, source_owners, target_owners) = if undo {
+                            (after, before, after_owners, before_owners)
+                        } else {
+                            (before, after, before_owners, after_owners)
+                        };
+                        let expected: BTreeMap<_, _> =
+                            source_owners.iter().map(|v| (v.owner, v.clone())).collect();
+                        refs::require(
+                            expected == reference.owners,
+                            "topology history exact current author images",
+                        )?;
+                        let source_catalog = step
+                            .asset_path_catalog(&source.catalog)
+                            .ok_or_else(|| refs::invalid("topology source Catalog cache"))?;
+                        refs::require(
+                            super::reference_resources::same_resource_metadata(
+                                &self.state.catalog,
+                                source_catalog.as_ref(),
+                            ),
+                            "topology history original business endpoint",
+                        )?;
+                        for required in step.authorization_requirements(undo) {
+                            self.authorize_requirement(&command.principal, required)?;
+                        }
+                        use db::ReversibleOperation;
+                        let mut replay = step.clone();
+                        if undo {
+                            replay.revert(&mut candidate).map_err(operation_error)?;
+                        } else {
+                            replay.apply(&mut candidate).map_err(operation_error)?;
+                        }
+                        owners = target_owners.iter().map(|v| (v.owner, v.clone())).collect();
+                        super::reference_resources::normalize_active_from_sparse(
+                            &mut candidate,
+                            &owners,
+                            &reference.selections,
+                        )?;
+                        author = refs::Index::default();
+                        for slot in owners.values() {
+                            let reference = objects.put(
+                                reference.project,
+                                refs::Role::AuthorOwner,
+                                slot,
+                                &mut b,
+                            )?;
+                            author = author.put(slot.owner.to_string(), reference, &mut b)?;
+                        }
+                        catalog_value = super::reference_resources::project_resource_metadata(
+                            reference.catalog_value.as_ref(),
+                            &candidate.catalog,
+                            &mut b,
+                        )?;
+                        let mut raw = catalog_value.as_ref().clone();
+                        for (id, record) in &candidate.catalog.revisions {
+                            if raw.revisions.get(id).is_some_and(|old| old != record) {
+                                return Err(refs::invalid("topology history immutable revision"));
+                            }
+                            raw.revisions.entry(*id).or_insert_with(|| record.clone());
+                        }
+                        catalog_value = Arc::new(raw);
+                        catalog = objects.put(
+                            reference.project,
+                            refs::Role::Catalog,
+                            catalog_value.as_ref(),
+                            &mut b,
+                        )?;
+                        folders_ref = target.folders.clone();
+                        folders = Some(folders_ref.clone());
+                        folders_value = step
+                            .resource_folders(&target.folders)
+                            .ok_or_else(|| refs::invalid("topology target Folder cache"))?
+                            .clone();
+                        archive = target.archive.clone();
+                        archive_value = step
+                            .resource_archive(&target.archive)
+                            .ok_or_else(|| refs::invalid("topology target Archive cache"))?
+                            .clone();
+                        settings_value = Arc::new(crate::settings::current_settings(&candidate));
+                        settings = objects.put(
+                            reference.project,
+                            refs::Role::Settings,
+                            settings_value.as_ref(),
+                            &mut b,
+                        )?;
+                        let original_changes = if undo {
+                            step.reverse_changes()
+                        } else {
+                            step.forward_changes()
+                        };
+                        super::reference_resources::resource_transition_changes(
+                            original_changes,
+                            &reference.owners,
+                            &owners,
+                            &reference.selections,
+                            &mut b,
+                        )?
+                    }
+
                     refs::Effect::AssetPaths {
                         before_catalog,
                         after_catalog,
+                        before_folders,
+                        after_folders,
                         ..
                     } => {
+                        let (source_folder, target_folder) = if undo {
+                            (after_folders, before_folders)
+                        } else {
+                            (before_folders, after_folders)
+                        };
+                        refs::require(
+                            reference.folders_ref == *source_folder,
+                            "joint path history original Folder source",
+                        )?;
                         let (source, target) = if undo {
                             (after_catalog, before_catalog)
                         } else {
@@ -616,6 +851,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             ),
                             "asset path history full target projection",
                         )?;
+                        let actual_folders =
+                            super::reference_folders::from_state(&candidate, &mut b)?;
+                        let folder_ref = objects.put(
+                            reference.project,
+                            refs::Role::Folders,
+                            &actual_folders,
+                            &mut b,
+                        )?;
+                        refs::require(
+                            folder_ref == *target_folder,
+                            "joint path exact Folder endpoint",
+                        )?;
+                        folders_ref = target_folder.clone();
+                        folders = Some(folders_ref.clone());
+                        folders_value = Arc::new(actual_folders);
                         catalog_value = super::reference_asset_paths::project_catalog_paths(
                             reference.catalog_value.as_ref(),
                             &candidate.catalog,
@@ -659,6 +909,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         refs::require(actual == *target, "folder replay full endpoint")?;
                         folders_ref = target.clone();
                         folders = Some(target.clone());
+                        folders_value = Arc::new(value);
                         if undo {
                             step.reverse_changes().to_vec()
                         } else {
@@ -686,6 +937,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             replay.apply(&mut candidate).map_err(operation_error)?;
                         }
                         settings = target.clone();
+                        settings_value = Arc::new(crate::settings::current_settings(&candidate));
                         catalog_value = super::reference_settings::project_catalog_metadata(
                             reference.catalog_value.as_ref(),
                             &candidate,
@@ -742,12 +994,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         refs::descriptor_matches(&refs::descriptor(adapter.as_ref())?, codec)?;
                         adapter.validate_persisted_delta(*owner, &codec.working_schema, delta)?;
                         let next = body.transition(delta, undo)?;
-                        let dirty = *target
-                            != reference
-                                .selections
-                                .get(owner)
-                                .ok_or_else(|| refs::invalid("saved selection missing"))?
-                                .image;
+                        let dirty = reference
+                            .selections
+                            .get(owner)
+                            .is_none_or(|saved| *target != saved.image);
                         copy.bytes = crate::ProjectDocumentBytes::from_working_state(next);
                         copy.revision = *target_revision;
                         copy.dirty = dirty;
@@ -795,14 +1045,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             "selection prepare actual source",
                         )?;
                         selected_settings = patch.selected_settings.clone();
-                        selected_asset_catalog = patch.selected_asset_catalog.clone();
-                        selected_asset_catalog_ref = patch.selected_asset_catalog_ref.clone();
-                        selected_asset_catalog_value = patch.selected_asset_catalog_value.clone();
+                        selected_settings_value = patch.selected_settings_value.clone();
+                        selected_archive = patch.selected_archive.clone();
+                        selected_archive_value = patch.selected_archive_value.clone();
+                        selected_folders_value = patch.selected_folders_value.clone();
+                        selected_resource_catalog = patch.selected_resource_catalog.clone();
+                        selected_resource_catalog_value =
+                            patch.selected_resource_catalog_value.clone();
                         selected_folders_ref = patch.selected_folders_ref.clone();
                         selected_folders = patch.selected_folders.clone();
                         interpretation = Some((patch.saved.clone(), patch.selections.clone()));
                         let changes = patch.changes.clone();
-                        patch.install(&mut candidate);
+                        patch.install(&mut candidate)?;
                         changes
                     }
                 };
@@ -898,9 +1152,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             catalog_value,
             settings,
             selected_settings,
-            selected_asset_catalog,
-            selected_asset_catalog_ref,
-            selected_asset_catalog_value,
+            selected_resource_catalog,
+            selected_resource_catalog_value,
+            settings_value,
+            selected_settings_value,
+            archive,
+            selected_archive,
+            archive_value,
+            selected_archive_value,
+            folders_value,
+            selected_folders_value,
             folders,
             selected_folders,
             folders_ref,
@@ -977,13 +1238,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             value.catalog_value.clone(),
             value.settings.clone(),
             value.selected_settings.clone(),
-            value.selected_asset_catalog.clone(),
-            value.selected_asset_catalog_ref.clone(),
-            value.selected_asset_catalog_value.clone(),
+            value.selected_resource_catalog.clone(),
+            value.selected_resource_catalog_value.clone(),
+            value.archive.clone(),
+            value.selected_archive.clone(),
+            value.archive_value.clone(),
+            value.selected_archive_value.clone(),
+            value.settings_value.clone(),
+            value.selected_settings_value.clone(),
             value.folders.clone(),
             value.selected_folders.clone(),
             value.folders_ref.clone(),
             value.selected_folders_ref.clone(),
+            value.folders_value.clone(),
+            value.selected_folders_value.clone(),
             history_ref,
             history_ledger,
             &mut value.hot,

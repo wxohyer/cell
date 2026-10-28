@@ -8,6 +8,25 @@ R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
 这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
 继续约束后续工作。
 
+## R4C2–C5：联合资源生命周期候选
+
+本批并行开发、整体冻结后统一测试，Core、Native真实文件、真实IndexedDB、Host及
+实际CLI原项目恢复/冷开/正常关闭均已通过，独立提交与旧候选退出边界见阶段记录。原Command与
+ProjectSession继续独占作者、历史、保存与恢复；producer只准备候选。Archive取代
+Folders中的trash，Author/SelectedSaved/Published各有真实根。Saved index可稀疏，
+同层活动最多2项，旧Selected与新Author之间最多4条变化；创建首次无pin且parent=None。
+
+资源来源witness实际读取原StateRoot及完整库存，正文强proof仅覆盖操作真实所需材料；
+历史Archive选择FULL hydration与真实闭包，完整Catalog表不隐式提升无关活动正文。
+原job/History/CAS等限额保持，材料缺坏、冲突或超额拒绝不装半状态。已接受永久身份
+不复用，Undo未发布birth留下的防复用身份不开放公共Restore。
+
+逻辑选择与物理发布分别校验。即使Author等于Selected，实际Published不同仍须真实
+保存及当前权限；无逻辑变化边不制造空checkpoint。恢复独立重算原CID对应历史身份，
+不再次分配Create/Copy身份，不改原Entry。详细字段、scope与平台任务合同见
+[ADR-0044](../../docs/adr/0044-resource-lifecycle-and-sparse-saved.md)，
+分层验收见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
 ## 范围
 
 同一 ProjectSession/Command/OperationHistory 拥有作者、历史与保存解释。当前正式验证

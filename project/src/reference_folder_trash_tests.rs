@@ -459,7 +459,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
             .await
             .source_token;
         for entry in undo {
-            if let crate::reference_format::Effect::Folders {
+            if let crate::reference_format::Effect::ResourceTopology {
                 before,
                 after,
                 forward_diff,
@@ -467,19 +467,26 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 ..
             } = &entry.reference_entry().unwrap().effect
             {
-                if after.digest != deleted_token {
+                if after.folders.digest != deleted_token {
                     continue;
                 }
                 assert!(refs.is_none(), "one exact delete effect");
-                assert_ne!(before.digest, after.digest);
+                assert_ne!(before.folders.digest, after.folders.digest);
+                assert_ne!(before.archive.digest, after.archive.digest);
                 assert_ne!(forward_diff.digest, reverse_diff.digest);
-                refs = Some([after.clone(), forward_diff.clone(), reverse_diff.clone()]);
+                refs = Some([
+                    after.folders.clone(),
+                    forward_diff.clone(),
+                    reverse_diff.clone(),
+                    after.archive.clone(),
+                ]);
             }
         }
-        let refs = refs.expect("real retained Folder effect");
+        let refs = refs.expect("real retained resource delete effect");
         assert_eq!(refs[0].role, crate::reference_format::Role::Folders);
         assert_eq!(refs[1].role, crate::reference_format::Role::Diff);
         assert_eq!(refs[2].role, crate::reference_format::Role::Diff);
+        assert_eq!(refs[3].role, crate::reference_format::Role::ResourceArchive);
         for (material, r) in refs.into_iter().enumerate() {
             assert_eq!(r.project, f.session.state.catalog.project_id);
             let hex = r.digest.hex();
@@ -504,12 +511,63 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                         envelope.payload.paths,
                         f.session.state.folders.iter().cloned().collect::<Vec<_>>()
                     );
+                    let archive: crate::reference_format::ResourceArchive =
+                        crate::reference_format::read_mixed(
+                            &f.session.storage,
+                            &f.session.reference.as_ref().unwrap().pending,
+                            &f.session.reference.as_ref().unwrap().archive,
+                            r.project,
+                            crate::reference_format::Role::ResourceArchive,
+                            &mut crate::reference_format::Budget::cold(),
+                        )
+                        .await
+                        .unwrap();
+                    let tombstones: Vec<_> = archive
+                        .entries
+                        .into_iter()
+                        .map(|entry| {
+                            let ProjectEntryRef::Folder { path } = entry.target else {
+                                panic!("pure folder archive target")
+                            };
+                            assert!(entry.assets.is_empty());
+                            assert!(entry.owners.is_empty());
+                            ProjectFolderTombstone {
+                                root: path,
+                                folders: entry.folders,
+                            }
+                        })
+                        .collect();
                     assert_eq!(
-                        envelope.payload.trash,
+                        tombstones,
                         folder_source(&f, ProjectFoldersSource::Author)
                             .await
                             .deleted_subtrees
                     );
+                }
+                crate::reference_format::Role::ResourceArchive => {
+                    let envelope: crate::reference_format::Envelope<
+                        crate::reference_format::ResourceArchive,
+                    > = crate::reference_format::decode(
+                        &bytes,
+                        r.role,
+                        &mut crate::reference_format::Budget::cold(),
+                    )
+                    .unwrap();
+                    assert_eq!(envelope.project, r.project);
+                    assert_eq!(envelope.role, r.role);
+                    assert_eq!(envelope.version, r.version);
+                    assert_eq!(
+                        envelope.payload,
+                        *f.session.reference.as_ref().unwrap().archive_value
+                    );
+                    assert_eq!(envelope.payload.entries.len(), 1);
+                    assert_eq!(envelope.payload.entries[0].target, folder("Parent"));
+                    assert_eq!(
+                        envelope.payload.entries[0].folders,
+                        ["Parent", "Parent/Empty"].map(|p| AssetPath::new(p).unwrap())
+                    );
+                    assert!(envelope.payload.entries[0].assets.is_empty());
+                    assert!(envelope.payload.entries[0].owners.is_empty());
                 }
                 crate::reference_format::Role::Diff => {
                     let envelope: crate::reference_format::Envelope<Vec<ProjectChange>> =

@@ -1,0 +1,96 @@
+{
+  "evidence_kind": "tooltip-refactor-validation",
+  "date": "2026-10-28",
+  "baseline": "15afcced10321990ba92984d81ffdb2739b0f239",
+  "artifact_root": "/Volumes/App/codex/tooltip-refactor-2026-10-28",
+  "models": {
+    "automated": "gpt-6.1-sol low",
+    "computer_use": "gpt-6.1-terra high"
+  },
+  "automated": {
+    "tooltip": 16,
+    "dropdown": 9,
+    "overlay_trigger": 5,
+    "conformance_overlays": 8,
+    "eui_default_lib": {
+      "passed": 889,
+      "ignored": 7,
+      "failed": 0
+    },
+    "eui_all_lib": {
+      "passed": 1018,
+      "ignored": 7,
+      "failed": 0
+    },
+    "showcase_pages": 1,
+    "showcase_existing_overlays": 1,
+    "registry_count": 61,
+    "semantic_fix_followup": {
+      "activation": 10,
+      "semantics_actions": 8,
+      "button_keyboard": 1,
+      "routing": 4,
+      "lossless_semantic_input": 1
+    }
+  },
+  "builds_passed": [
+    "showcase native",
+    "widgets radio_tooltip native example",
+    "eui_components check",
+    "eui wasm",
+    "showcase wasm",
+    "trunk release"
+  ],
+  "corrected_defects": [
+    "timer transition missing first overlay registration",
+    "explicit Unicode multiline height measurement",
+    "click Tooltip omitted routed Button accessibility and keyboard activation"
+  ],
+  "runtime_status": "Native focused and Web real interaction verified within recorded scope; full Native Showcase and foreground CUA element click remain separate limitations",
+  "web_wasm": {
+    "path": "/Volumes/App/codex/tooltip-refactor-2026-10-28/web/ui_showcase-3819ef5917865e8d_bg.wasm",
+    "sha256": "91a677a344bae94549ae2d07d5b0c427e82653570fe13548d0fa6eb9eb41b26a"
+  },
+  "native_signed": {
+    "path": "/Volumes/App/codex/tooltip-refactor-2026-10-28/native/Cell Tooltip QA.app/Contents/MacOS/ui_showcase",
+    "sha256": "4065581d75d07175e19591fea8abb9caded8b508f3a9fcae29347853293cee5a"
+  },
+  "focused_native_signed": {
+    "path": "/Volumes/App/codex/tooltip-refactor-2026-10-28/native-focused-final/Cell Component Acceptance.app/Contents/MacOS/radio_tooltip",
+    "sha256": "f7bec8297ba14f1e2b2ac9fcf75db0ce1572fddff22d0bf5dce75a7e49d20f95"
+  },
+  "source_sha256": "482b48af44ef2629f38ec4a2abaa91916a0a96f9dbf5f75156e524643b85844e",
+  "runtime": {
+    "report": "/Volumes/App/codex/radio-ui-acceptance-2026-10-28/report.md",
+    "native_focused": {
+      "focus_and_escape": "passed",
+      "child_click_passthrough": "passed",
+      "click_mode_space_toggle": "passed on repaired candidate",
+      "tool_element_click": "trace confirmed background Enter activation; foreground second tool click unverified"
+    },
+    "web_showcase": {
+      "url": "http://127.0.0.1:55129/",
+      "loaded_wasm": "ui_showcase-3819ef5917865e8d_bg.wasm",
+      "focus_and_escape": "passed",
+      "pointer_click_toggle": "passed",
+      "empty_title": "passed",
+      "arrow_hidden": "passed",
+      "leave_close": "passed",
+      "light_top_left_and_dark_bottom": "observed"
+    },
+    "unverified": [
+      "all twelve placements manually",
+      "full Native Showcase keyboard/theme product-page gate",
+      "foreground second CUA element click",
+      "official Ant Design hover demo interaction"
+    ]
+  },
+  "trace_policy": {
+    "path": "/Volumes/App/codex/tooltip-refactor-2026-10-28/native-trace/events.log",
+    "background_activate_child_action": 1,
+    "background_tooltip_open": false,
+    "following_frame_window_focus": true,
+    "automatic_regression": "passed: background activation, no replay on focus, explicit foreground activation"
+  },
+  "full_lib_window_note": "default/all lib passed before final semantic bridge; final bridge reverified by targeted activation/routing and final 16 tooltip tests"
+}

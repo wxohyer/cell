@@ -366,6 +366,7 @@ pub(super) fn dispatch_capture_phase(
         frame.motion_theme,
     );
     ctx.set_window_focused(frame.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(frame.semantic_activation_target);
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
@@ -442,6 +443,7 @@ pub(super) fn dispatch_target_phase(
         frame.motion_theme,
     );
     ctx.set_window_focused(frame.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(frame.semantic_activation_target);
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
@@ -502,6 +504,7 @@ pub(super) fn dispatch_bubble_phase(
         frame.motion_theme,
     );
     ctx.set_window_focused(frame.window_focused.unwrap_or(true));
+    ctx.set_semantic_activation_target(frame.semantic_activation_target);
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve

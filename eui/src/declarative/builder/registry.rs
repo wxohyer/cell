@@ -1049,6 +1049,27 @@ impl WidgetFactoryRegistry {
             KeyedMultiple
         );
         builtin!(
+            "Tooltip",
+            None,
+            None,
+            build_tooltip,
+            &[
+                "title",
+                "content",
+                "placement",
+                "trigger",
+                "enter-delay",
+                "leave-delay",
+                "arrow",
+                "arrow-point-at-center",
+                "auto-adjust-overflow",
+                "open",
+                "disabled"
+            ],
+            &[Opened, Closed],
+            Single
+        );
+        builtin!(
             "Badge",
             Some(Value),
             Some(badge_binding()),

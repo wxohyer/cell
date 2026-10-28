@@ -42,6 +42,7 @@ pub struct EventContext<'a> {
     propagation_stopped: bool,
     preserve_activation_focus: bool,
     semantic_activation: bool,
+    semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: bool,
     window_focused: bool,
     output: EventOutput,
@@ -86,6 +87,7 @@ impl<'a> EventContext<'a> {
             propagation_stopped: false,
             preserve_activation_focus: false,
             semantic_activation: false,
+            semantic_activation_target: None,
             overlay_keyboard_target: false,
             window_focused: true,
             output: EventOutput::default(),
@@ -116,6 +118,15 @@ impl<'a> EventContext<'a> {
     /// 目标收到显式辅助技术激活，与键盘焦点相互独立。
     pub fn is_semantic_activation(&self) -> bool {
         self.semantic_activation
+    }
+
+    /// 本次统一路由正在执行的辅助技术 Activate 目标；所有传播阶段读取相同身份。
+    /// 不改变 is_semantic_activation 对“当前节点正被激活”的既有含义。
+    pub fn semantic_activation_target(&self) -> Option<WidgetId> {
+        self.semantic_activation_target
+    }
+    pub(crate) fn set_semantic_activation_target(&mut self, target: Option<WidgetId>) {
+        self.semantic_activation_target = target;
     }
 
     /// 当前事件所处的传播阶段。

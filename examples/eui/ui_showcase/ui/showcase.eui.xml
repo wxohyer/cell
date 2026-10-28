@@ -566,6 +566,42 @@
                 <Button class="demo-button" text="Bottom" on-click="drawer-bottom"/>
               </HBox>
             </VBox></Frame>
+            <Frame id="tooltip-demo-card" class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Tooltip · 文字提示</Label>
+              <Label class="value">悬停或 Tab 聚焦显示；Escape 关闭且驻留时不立即重开，离开后可重新触发。提示不抢焦点、不拦截按钮。</Label>
+              <WrapBox class="demo-row">
+                <Tooltip id="tooltip-demo-basic" title="保存当前修改，不离开此页面。"><Button id="tooltip-demo-basic-button" class="demo-button" text="Hover / Focus"/></Tooltip>
+                <Tooltip id="tooltip-demo-focus" trigger="focus" title="仅键盘／焦点触发"><Button class="demo-button" text="Focus only"/></Tooltip>
+                <Tooltip id="tooltip-demo-click" trigger="click" title="点击切换，外部点击或 Escape 关闭"><Button class="demo-button" text="Click"/></Tooltip>
+                <Tooltip id="tooltip-demo-empty" title=""><Button class="demo-button" text="Empty title · 无提示"/></Tooltip>
+                <Tooltip id="tooltip-demo-disabled" title="此提示和子项均禁用" disabled="true"><Button class="demo-button" text="Disabled"/></Tooltip>
+              </WrapBox>
+              <Label class="value">12 个位置 · 靠边自动调整</Label>
+              <WrapBox class="demo-row">
+                <Tooltip id="tooltip-demo-top-left" placement="top-left" title="top-left · 位置与箭头"><Button class="demo-button" text="top-left"/></Tooltip>
+                <Tooltip id="tooltip-demo-top" placement="top" title="top · 位置与箭头"><Button class="demo-button" text="top"/></Tooltip>
+                <Tooltip id="tooltip-demo-top-right" placement="top-right" title="top-right · 位置与箭头"><Button class="demo-button" text="top-right"/></Tooltip>
+                <Tooltip id="tooltip-demo-bottom-left" placement="bottom-left" title="bottom-left · 位置与箭头"><Button class="demo-button" text="bottom-left"/></Tooltip>
+                <Tooltip id="tooltip-demo-bottom" placement="bottom" title="bottom · 位置与箭头"><Button class="demo-button" text="bottom"/></Tooltip>
+                <Tooltip id="tooltip-demo-bottom-right" placement="bottom-right" title="bottom-right · 位置与箭头"><Button class="demo-button" text="bottom-right"/></Tooltip>
+              </WrapBox>
+              <WrapBox class="demo-row">
+                <Tooltip id="tooltip-demo-left-top" placement="left-top" title="left-top · 位置与箭头"><Button class="demo-button" text="left-top"/></Tooltip>
+                <Tooltip id="tooltip-demo-left" placement="left" title="left · 位置与箭头"><Button class="demo-button" text="left"/></Tooltip>
+                <Tooltip id="tooltip-demo-left-bottom" placement="left-bottom" title="left-bottom · 位置与箭头"><Button class="demo-button" text="left-bottom"/></Tooltip>
+                <Tooltip id="tooltip-demo-right-top" placement="right-top" title="right-top · 位置与箭头"><Button class="demo-button" text="right-top"/></Tooltip>
+                <Tooltip id="tooltip-demo-right" placement="right" title="right · 位置与箭头"><Button class="demo-button" text="right"/></Tooltip>
+                <Tooltip id="tooltip-demo-right-bottom" placement="right-bottom" title="right-bottom · 位置与箭头"><Button class="demo-button" text="right-bottom"/></Tooltip>
+              </WrapBox>
+              <Label class="value">箭头／长文本／宿主状态</Label>
+              <WrapBox class="demo-row">
+                <Tooltip id="tooltip-demo-no-arrow" arrow="false" title="隐藏箭头的提示"><Button class="demo-button" text="No arrow"/></Tooltip>
+                <Tooltip id="tooltip-demo-center" placement="top-left" arrow-point-at-center="true" title="箭头指向触发器中心"><Button class="demo-button" text="Point at center"/></Tooltip>
+                <Tooltip id="tooltip-demo-long" title="这是一段包含中文和 English 的较长说明，提示会在最大宽度内换行，仍保留实际按钮的焦点与点击行为。"><Button class="demo-button" text="Long text"/></Tooltip>
+                <Tooltip id="tooltip-demo-host" trigger="manual" title="宿主静默控制 open，切换主题保留状态。"><Button class="demo-button" text="Manual target"/></Tooltip>
+              </WrapBox>
+              <WrapBox class="demo-row"><Button class="demo-button" text="Host 开／关" on-click="tooltip-toggle-open"/><Button class="demo-button" text="Host 清空／恢复内容" on-click="tooltip-toggle-title"/></WrapBox>
+            </VBox></Frame>
           </VBox></Panel></Tab>
 
           <Tab title="Layout"><Panel class="page-scroll"><VBox class="page">

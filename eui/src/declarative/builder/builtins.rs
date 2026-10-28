@@ -2307,6 +2307,76 @@ impl Builder<'_> {
     }
 
     /// 创建计数、圆点或状态徽标；按模式校验可选内容数量，不复制内容 Widget。
+    /// 创建包裹恰一个子控件的纯文字提示，严格校验延时和枚举。
+    pub(super) fn build_tooltip(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Tooltip, DeclarativeError> {
+        if element.children.len() != 1 {
+            return Err(build_error(element, "Tooltip requires exactly one child"));
+        }
+        let title = property(element, style, "title")
+            .or_else(|| property(element, style, "content"))
+            .unwrap_or("");
+        if title.len() > Tooltip::MAX_TITLE_BYTES {
+            return Err(build_error(element, "Tooltip title exceeds 4096 bytes"));
+        }
+        let mut tooltip = Tooltip::new(self.build_element(&element.children[0])?, title);
+        tooltip.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        if let Some(value) = property(element, style, "placement") {
+            tooltip.set_placement(
+                parse_tooltip_placement(value)
+                    .ok_or_else(|| build_error(element, "invalid Tooltip placement"))?,
+            );
+        }
+        if let Some(value) = property(element, style, "trigger") {
+            let mut trigger = crate::TooltipTrigger::MANUAL;
+            if value != "manual" {
+                if value.trim().is_empty() {
+                    return Err(build_error(element, "Tooltip trigger cannot be empty"));
+                }
+                for name in value
+                    .split(|c: char| c.is_whitespace() || c == ',')
+                    .filter(|s| !s.is_empty())
+                {
+                    match name {
+                        "hover" => trigger.hover = true,
+                        "focus" => trigger.focus = true,
+                        "click" => trigger.click = true,
+                        _ => {
+                            return Err(build_error(
+                                element,
+                                "Tooltip trigger must contain hover, focus or click, or be manual",
+                            ));
+                        }
+                    }
+                }
+            }
+            tooltip.set_trigger(trigger);
+        }
+        let enter = number(element, style, "enter-delay")?.unwrap_or(0.1);
+        let leave = number(element, style, "leave-delay")?.unwrap_or(0.1);
+        if !tooltip.set_delays(enter, leave) {
+            return Err(build_error(
+                element,
+                "Tooltip delays must be finite seconds in 0..60",
+            ));
+        }
+        tooltip.set_arrow(bool_property(element, style, "arrow")?.unwrap_or(true));
+        tooltip.set_point_at_center(
+            bool_property(element, style, "arrow-point-at-center")?.unwrap_or(false),
+        );
+        tooltip.set_auto_adjust_overflow(
+            bool_property(element, style, "auto-adjust-overflow")?.unwrap_or(true),
+        );
+        tooltip.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        let mut visual = crate::TooltipStyle::default();
+        styles::apply_tooltip_style(element, style, &mut visual)?;
+        tooltip.set_declarative_style(visual);
+        Ok(tooltip)
+    }
+
     pub(super) fn build_badge(
         &mut self,
         element: &UiElement,
@@ -5049,4 +5119,24 @@ mod author_parameter_tests {
         );
         assert!(registry.supported_style_fields("Unknown").is_none());
     }
+}
+
+/// 将声明式十二方位解析到共享浮层定位枚举。
+fn parse_tooltip_placement(value: &str) -> Option<crate::TooltipPlacement> {
+    use crate::TooltipPlacement::*;
+    Some(match value {
+        "top" => Top,
+        "topLeft" | "top-left" => TopLeft,
+        "topRight" | "top-right" => TopRight,
+        "bottom" => Bottom,
+        "bottomLeft" | "bottom-left" => BottomLeft,
+        "bottomRight" | "bottom-right" => BottomRight,
+        "left" => Left,
+        "leftTop" | "left-top" => LeftTop,
+        "leftBottom" | "left-bottom" => LeftBottom,
+        "right" => Right,
+        "rightTop" | "right-top" => RightTop,
+        "rightBottom" | "right-bottom" => RightBottom,
+        _ => return None,
+    })
 }

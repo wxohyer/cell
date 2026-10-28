@@ -424,3 +424,9 @@ Data Entry 页的 `radio-demo-card` 使用正式 RadioGroup 工厂和双向值�
 禁用选项、outline/solid、按钮三尺寸与 block。独立 RadioButton 保留 Checked 布尔绑定。
 方向键在组内循环并跳过禁用项；重复选择不产生业务变化，主题切换保留选择。
 合同与独立验证入口见 [Radio](../../../eui/docs/radio.md)。
+
+## Tooltip 验证卡
+
+Feedback & Overlay 页尾新增正式 Tooltip：默认 hover/focus、仅 focus、click、空内容、
+disabled、十二位置、箭头与长文本，以及宿主显隐／清空内容。提示不抢焦点或阻断子按钮。
+接口、专用提示兼容边界与验收口径见 [Tooltip](../../../eui/docs/tooltip.md)。

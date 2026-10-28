@@ -31,7 +31,7 @@ use crate::{
         MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
         ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
         Popover, ProgressBar, RadioButton, RadioGroup, ScrollView, SegmentedControl, Select,
-        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
+        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput, Tooltip,
         TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
         TypographyEditable, TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind,
         UiFrame, UiScene, Widget, WidgetId, WidgetRef,

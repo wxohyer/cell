@@ -44,14 +44,15 @@ pub use crate::widgets::{
     SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize, SplitterStyle, Switch,
     SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId, TabPage, TabStyle,
     TabView, Text, TextEditState, TextInput, TextInputCountMode, TextInputEvent, TextInputSize,
-    TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, TreeNode, TreeNodeIcon,
-    TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle, Typography,
-    TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
-    TypographyStyle, TypographyTone, TypographyVariant, UiAction, UiActionKind, UiActionValue,
-    UiCommand, UiCommandEvent, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
-    UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey, UiKeyEvent, UiScene, UiSelectionKey,
-    UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetId, WidgetInvalidation,
-    WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility, WrapBox,
+    TextInputStatus, TextInputStyle, TextInputVariant, TextStyle, Tooltip, TooltipPlacement,
+    TooltipStyle, TooltipTrigger, TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent,
+    TreeViewState, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
+    TypographyEditable, TypographyEllipsis, TypographyStyle, TypographyTone, TypographyVariant,
+    UiAction, UiActionKind, UiActionValue, UiCommand, UiCommandEvent, UiDockRegion, UiEvent,
+    UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey,
+    UiKeyEvent, UiScene, UiSelectionKey, UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget,
+    WidgetId, WidgetInvalidation, WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate,
+    WidgetVisibility, WrapBox,
 };
 
 #[cfg(feature = "math-formula")]

@@ -778,8 +778,36 @@ impl UiShowcase {
         true
     }
 
+    fn update_tooltip_demo(&mut self, clear_title: bool) -> bool {
+        let Some(id) = self.declarative.output().id("tooltip-demo-host") else {
+            return false;
+        };
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                let tooltip = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Tooltip>()
+                    .expect("Tooltip demo");
+                if clear_title {
+                    let title = if tooltip.title().is_empty() {
+                        "宿主静默控制 open，切换主题保留状态。"
+                    } else {
+                        ""
+                    };
+                    tooltip.set_title(title);
+                } else {
+                    tooltip.set_open(!tooltip.is_open());
+                }
+            });
+        true
+    }
+
     fn execute(&mut self, command: &str) -> bool {
         match command {
+            "tooltip-toggle-open" => self.update_tooltip_demo(false),
+            "tooltip-toggle-title" => self.update_tooltip_demo(true),
             "toggle-console" => self.toggle_console(),
             "nav-overview" => self.navigate(0, "Overview"),
             "nav-foundations" => self.navigate(1, "Foundations"),
@@ -1045,7 +1073,7 @@ impl EuiApplication for UiShowcase {
                 "navigation" => Some((3, "Navigation")),
                 "data-entry" => Some((4, "Data Entry")),
                 "data-display" => Some((5, "Data Display")),
-                "feedback" | "progress" => Some((6, "Feedback & Overlay")),
+                "feedback" | "progress" | "tooltip" => Some((6, "Feedback & Overlay")),
                 "layout" => Some((7, "Layout & Container")),
                 "composites" => Some((8, "eui_components")),
                 "diagnostics" => Some((9, "Diagnostics")),
@@ -1539,6 +1567,8 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
             "Feedback & Overlay",
             &[
                 "feedback",
+                "tooltip",
+                "文字提示",
                 "progress",
                 "circle",
                 "dashboard",

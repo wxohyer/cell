@@ -7,18 +7,18 @@
 
 ## 盘点口径
 
-维护基线为 `ae294299` 加 RadioGroup 重构（2026-10-28），交叉核对
+维护基线为 `15afcced` 加 Tooltip 重构（2026-10-28），交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
 [`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry.rs)。
 
 | 口径 | 数量 | 说明 |
 | --- | ---: | --- |
-| 公开控件／布局入口 | **59** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
-| 对应公开 Widget 实现块 | **58** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
-| 默认公开控件／布局入口 | **51** | 全集 59 项中有 8 项可选；不包含其关闭的实现 |
-| 内置声明式注册标签 | 默认 **50**；全开 **60** | 全集含 57 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
+| 公开控件／布局入口 | **60** | 下文五类逐项列出；每项均实现 Widget。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
+| 对应公开 Widget 实现块 | **59** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
+| 默认公开控件／布局入口 | **52** | 全集 60 项中有 8 项可选；不包含其关闭的实现 |
+| 内置声明式注册标签 | 默认 **51**；全开 **61** | 全集含 58 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
 | 未作为独立工厂注册的公开入口 | **2** | ExternalImage 为 Rust-only；SplitterPanel 在 XML 中由 Splitter 专用解析 |
-| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 59 项 |
+| 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 60 项 |
 
 `Frame` 是绘制装饰数据；XML `<Frame>` 构建 FrameContainer，不能再算一个 Widget。
 DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel 的标签别名。
@@ -110,7 +110,7 @@ Inspector 组合真实基础 Widget，不拥有项目对象、权限、作者事
 本类均未注册标准值绑定。Slot 的主题 token 绑定属于布局／样式合同，不能据此推断
 `bind` 可改写任意尺寸或子节点。布局负责测量和放置；外观由 Frame / FrameContainer 组合。
 
-## 容器、浮层与反馈（11）
+## 容器、浮层与反馈（12）
 
 | 功能与边界 | 核心 Rust 类型／源码 | XML 标签／结构 | 相关文档 |
 | --- | --- | --- | --- |
@@ -119,6 +119,7 @@ Inspector 组合真实基础 Widget，不拥有项目对象、权限、作者事
 | 单内容滚动视口、滚动条、捕获／取消和背景 | [ScrollView](../src/widgets/scroll_view.rs) | `ScrollView`；单子节点 | [事件](event-system.md)、[性能](performance.md) |
 | 根内容与应用全局浮层 owner | [ApplicationLayerHost](../src/widgets/application_layer_host.rs) | `ApplicationLayerHost`；Content 和可选 GlobalOverlays | [根级图层](layer-management.md#应用根级图层宿主) |
 | 保留内容的折叠组、手风琴、标题附加区 | [Collapse](../src/widgets/collapse.rs)、CollapseItem | `Collapse`；CollapseItem 为包装器 | [Collapse](components.md#collapse) |
+| 真实子控件的短文本提示；hover/focus、延迟、十二方位 | [Tooltip](../src/widgets/tooltip.rs) | `Tooltip`；—；恰一 child | [Tooltip](tooltip.md) |
 | 文字提示弹层与关闭 | [Popover](../src/widgets/popover.rs) | `Popover`；无 Widget 子内容 | [浮层](components.md#modalpopover-与-popconfirm) |
 | 确认／取消提示；业务执行由应用决定 | [Popconfirm](../src/widgets/popconfirm.rs) | `Popconfirm`；无 Widget 子内容 | [浮层](components.md#modalpopover-与-popconfirm) |
 | 单内容模态浮层、遮罩和焦点作用域 | [Modal](../src/widgets/modal.rs) | `Modal`；单子节点 | [图层](layer-management.md) |
@@ -144,7 +145,7 @@ Scene 统一负责浮层次序、命中、关闭与焦点；应用消费 Action 
 | TabView | `Tab` | TabPage 数据及一个内容 Widget |
 | Collapse | `CollapseItem`、`HeaderExtra`、`Content` | 正文与标题附加内容；HeaderExtra 的 start 为必填预留宽度 |
 | DockPanel | `Top`、`Bottom`、`Left`、`Right`、`Center` | 停靠区域及一个内容 Widget |
-| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 59 项计一次 |
+| Splitter | `SplitterPanel` | 配置和一个内容；Rust SplitterPanel 已在 60 项计一次 |
 | ApplicationLayerHost | `Content`、`GlobalOverlays` | 根内容与浮层区域；Content 恰好一个 Widget |
 
 内部 [ColorField](../src/widgets/color_picker/fields.rs)、

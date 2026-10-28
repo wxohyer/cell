@@ -785,7 +785,12 @@ impl Default for DropdownStyle {
     }
 }
 
-fn placement_origin(trigger: Rect, popup: Vec2, placement: DropdownPlacement, gap: f32) -> Vec2 {
+pub(crate) fn placement_origin(
+    trigger: Rect,
+    popup: Vec2,
+    placement: DropdownPlacement,
+    gap: f32,
+) -> Vec2 {
     let center_x = (trigger.min.x + trigger.max.x - popup.x) * 0.5;
     let center_y = (trigger.min.y + trigger.max.y - popup.y) * 0.5;
     match placement {
@@ -830,7 +835,7 @@ fn draw_trigger_chevron(
     );
 }
 
-fn draw_popup_arrow(
+pub(crate) fn draw_popup_arrow(
     renderer: &mut Renderer,
     trigger: Rect,
     popup: Rect,
@@ -838,6 +843,13 @@ fn draw_popup_arrow(
     color: Color32,
     size: f32,
 ) {
+    let size = size
+        .max(0.0)
+        .min(popup.width().max(0.0) * 0.5)
+        .min(popup.height().max(0.0) * 0.5);
+    if !size.is_finite() || size <= 0.0 {
+        return;
+    }
     let trigger_center = Vec2::new(
         (trigger.min.x + trigger.max.x) * 0.5,
         (trigger.min.y + trigger.max.y) * 0.5,

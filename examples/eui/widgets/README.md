@@ -335,3 +335,18 @@ cargo check -p widgets
 - UI 默认使用声明模式；除非 EUI 声明式构建器尚不支持某类叶子控件，否则不在示例中
   手写 Widget 树。
 - 示例只依赖 `eui`、`math`、`input` 和 `render`，不引入 `blueprint` 或 `blueprint_editor`。
+
+## Radio / Tooltip 窄界面验收
+
+```bash
+cargo run --locked -p widgets --example radio_tooltip
+```
+
+此示例直接复用正式声明式工厂、双向绑定、Input、Overlay 和窗口 Host，集中显示横纵
+Radio、outline/solid、disabled/block、Tooltip 及 Dark/Light 切换。用于独立核对键盘与
+主题，或诊断完整 Showcase 的状态读取开销；其通过不能替代完整 Showcase 产品页验收。
+源码见 [radio_tooltip](examples/radio_tooltip.rs)。
+
+窄验收示例可通过 `CELL_COMPONENT_QA_LOG` 显式启用归一输入／Action 追加日志；
+默认不写日志。本机验收路径使用 `/Volumes/App/codex`，日志用于区分窗口焦点、真实
+指针和辅助技术路径，不把工具元素点击直接等同于库的语义 Activate。

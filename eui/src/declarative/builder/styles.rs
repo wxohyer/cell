@@ -337,6 +337,13 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_checkbox_style(&element("Checkbox"), style, target),
             Checkbox::declarative_style_owned,
         )),
+        "Tooltip" => Some(WidgetStyleAdapter::typed_with_setter(
+            Tooltip::style,
+            Tooltip::set_declarative_style,
+            |_, theme| crate::TooltipStyle::from_theme(theme),
+            |style, target| apply_tooltip_style(&element("Tooltip"), style, target),
+            Tooltip::declarative_style_owned,
+        )),
         "RadioButton" => Some(WidgetStyleAdapter::typed_with_setter(
             RadioButton::style,
             RadioButton::set_declarative_style,
@@ -3098,6 +3105,16 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "focus-ring-offset",
             "check-stroke-width",
         ],
+        "Tooltip" => &[
+            "background",
+            "color",
+            "font-size",
+            "padding",
+            "max-width",
+            "corner-radius",
+            "gap",
+            "arrow-size",
+        ],
         "RadioButton" => &[
             "color",
             "font-size",
@@ -3787,6 +3804,50 @@ pub(super) fn apply_dropdown_menu_style(
     }
     if let Some(value) = number(element, style, "popup-font-size")? {
         target.font_size = value.max(1.0);
+    }
+    Ok(())
+}
+
+/// 解析提示的绘制样式；尺寸参数必须有限且非负，正文/触发配置由工厂负责。
+pub(super) fn apply_tooltip_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::TooltipStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    for (name, field) in [
+        ("font-size", &mut target.font_size),
+        ("max-width", &mut target.max_width),
+        ("corner-radius", &mut target.corner_radius),
+        ("gap", &mut target.gap),
+        ("arrow-size", &mut target.arrow_size),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if !value.is_finite()
+                || value < 0.
+                || ((name == "font-size" || name == "max-width") && value == 0.)
+            {
+                return Err(build_error(
+                    element,
+                    "Tooltip visual dimensions must be finite and valid",
+                ));
+            }
+            *field = value;
+        }
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        if !value.x.is_finite() || !value.y.is_finite() || value.x < 0. || value.y < 0. {
+            return Err(build_error(
+                element,
+                "Tooltip padding must be finite and nonnegative",
+            ));
+        }
+        target.padding = value;
     }
     Ok(())
 }

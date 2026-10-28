@@ -60,6 +60,7 @@ pub mod text;
 pub mod text_input;
 #[cfg(feature = "time-picker")]
 pub mod time_picker;
+pub mod tooltip;
 pub mod tree;
 pub mod typography;
 mod visual;
@@ -204,3 +205,5 @@ pub use widget::{
 };
 #[cfg(feature = "floating-window")]
 pub use window::{Window, WindowEvent, WindowStyle};
+
+pub use tooltip::{Tooltip, TooltipPlacement, TooltipStyle, TooltipTrigger};

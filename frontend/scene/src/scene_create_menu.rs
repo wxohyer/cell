@@ -15,7 +15,6 @@ pub struct SceneCreateMenu {
     available: Rect,
     menu: ContextMenu,
     items: BTreeMap<SceneCreateKind, MenuItemId>,
-    anchor: Vec2,
     dirty: bool,
 }
 
@@ -48,7 +47,6 @@ impl SceneCreateMenu {
             available: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             menu,
             items: ids,
-            anchor: Vec2::ZERO,
             dirty: true,
         }
     }
@@ -80,16 +78,17 @@ impl SceneCreateMenu {
     }
 
     pub fn open(&mut self, position: Vec2, available: Rect, writable: bool) {
-        for item in self.menu.items_mut() {
+        let mut items = self.menu.items().to_vec();
+        for item in &mut items {
             item.enabled = writable;
             for child in &mut item.children {
                 child.enabled = writable;
             }
         }
-        self.anchor = position;
         self.available = available;
-        self.menu.set_visible(true);
-        self.layout_menu();
+        if self.menu.set_items(items).is_err() || !self.menu.open_at(position, available) {
+            self.menu.set_visible(false);
+        }
         self.dirty = true;
     }
 
@@ -119,22 +118,9 @@ impl SceneCreateMenu {
     }
 
     fn layout_menu(&mut self) {
-        if !self.menu.is_visible() {
-            return;
+        if self.menu.is_visible() && !self.menu.fit_to_viewport(self.available) {
+            self.menu.set_visible(false);
         }
-        let size = self.menu.preferred_size();
-        let origin = Vec2::new(
-            self.anchor
-                .x
-                .min(self.available.max.x - size.x)
-                .max(self.available.min.x),
-            self.anchor
-                .y
-                .min(self.available.max.y - size.y)
-                .max(self.available.min.y),
-        );
-        self.menu
-            .arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
 }
 

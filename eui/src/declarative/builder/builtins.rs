@@ -3957,42 +3957,24 @@ impl Builder<'_> {
         Ok(dropdown)
     }
 
-    /// 解析直接 MenuItem 数据和初态；此 XML 工厂不递归解释 Rust 级联条目。
+    /// 构建经纯参数校验的有界级联菜单，条目保留业务key与稳定输出身份。
     pub(super) fn build_context_menu(
         &self,
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<ContextMenu, DeclarativeError> {
+        validate_context_menu_properties(element)?;
         let mut menu = ContextMenu::themed();
-        if has_any_property(
-            element,
-            style,
-            &[
-                "background",
-                "border-color",
-                "border-width",
-                "color",
-                "disabled-color",
-                "hover-background",
-                "font-size",
-                "item-height",
-                "padding",
-                "min-width",
-            ],
-        ) {
-            styles::apply_context_menu_style(element, style, menu.style_mut())?;
-        }
-        for child in &element.children {
-            if child.tag != "MenuItem" {
-                return Err(build_error(child, "ContextMenu children must use MenuItem"));
-            }
-            let label = child
-                .attribute("label")
-                .filter(|value| !value.is_empty())
-                .unwrap_or(child.text.as_str());
-            let mut item = ContextMenuItem::new(label);
-            item.enabled = !bool_attribute(child, "disabled")?.unwrap_or(false);
-            menu.add_item(item);
+        let items = context_menu_items(element, menu.id())?;
+        menu.set_items(items)
+            .map_err(|e| build_error(element, e.to_string()))?;
+        if has_any_property(element, style, styles::supported_fields("ContextMenu")) {
+            let mut target = *menu.style();
+            styles::apply_context_menu_style(element, style, &mut target)?;
+            target
+                .validate()
+                .map_err(|e| build_error(element, e.to_string()))?;
+            menu.set_declarative_style(target);
         }
         menu.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
         Ok(menu)
@@ -5378,4 +5360,99 @@ impl Builder<'_> {
         }
         Ok(control)
     }
+}
+
+/// 作者验证与运行构建共用数据解析，不创建Widget或加载图标资源。
+pub(super) fn validate_context_menu_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
+    strict_segmented_bool(element.attribute("open"), element, "ContextMenu open")?;
+    context_menu_items(element, uuid::Uuid::nil()).map(|_| ())
+}
+fn context_menu_items(
+    element: &UiElement,
+    owner: uuid::Uuid,
+) -> Result<Vec<ContextMenuItem>, DeclarativeError> {
+    fn parse(
+        children: &[UiElement],
+        owner: uuid::Uuid,
+        depth: usize,
+        path: &str,
+        count: &mut usize,
+        bytes: &mut usize,
+    ) -> Result<Vec<ContextMenuItem>, DeclarativeError> {
+        if depth > ContextMenu::MAX_DEPTH {
+            return Err(DeclarativeError::Build {
+                tag: "ContextMenu".into(),
+                message: "menu depth exceeds budget".into(),
+            });
+        }
+        let mut result = Vec::new();
+        for (index, element) in children.iter().enumerate() {
+            *count = count.saturating_add(1);
+            if *count > ContextMenu::MAX_ITEMS {
+                return Err(build_error(element, "menu item count exceeds budget"));
+            }
+            if element.tag != "MenuItem" {
+                return Err(build_error(
+                    element,
+                    "ContextMenu only accepts MenuItem data",
+                ));
+            }
+            for name in element.attributes.keys() {
+                if !matches!(name.as_str(), "key" | "label" | "disabled" | "icon-ref") {
+                    return Err(build_error(
+                        element,
+                        format!("unsupported MenuItem property {name}"),
+                    ));
+                }
+            }
+            reject_item_binding(element)?;
+            let label = element
+                .attribute("label")
+                .filter(|s| !s.is_empty())
+                .unwrap_or(element.text.as_str());
+            let key = element.attribute("key");
+            if key.is_some_and(|s| s.trim().is_empty() || s.len() > 4096) || label.len() > 4096 {
+                return Err(build_error(element, "invalid menu text/key budget"));
+            }
+            *bytes = bytes
+                .saturating_add(label.len())
+                .saturating_add(key.map_or(0, str::len));
+            if *bytes > ContextMenu::MAX_TEXT_BYTES {
+                return Err(build_error(element, "menu text exceeds budget"));
+            }
+            let item_path = format!("{path}/{index}");
+            let identity = key.map_or_else(|| format!("path:{item_path}"), |s| format!("key:{s}"));
+            let mut item = ContextMenuItem::new(label);
+            item.id = uuid::Uuid::new_v5(&owner, identity.as_bytes());
+            item.key = key.map(str::to_owned);
+            item.enabled = !strict_segmented_bool(
+                element.attribute("disabled"),
+                element,
+                "MenuItem disabled",
+            )?;
+            item.icon = match element.attribute("icon-ref") {
+                None | Some("" | "none") => None,
+                Some(value) => parse_icon_reference(value, element, "icon-ref")?,
+            };
+            if !element.children.is_empty() {
+                item.children = parse(
+                    &element.children,
+                    owner,
+                    depth + 1,
+                    &item_path,
+                    count,
+                    bytes,
+                )?;
+            }
+            result.push(item);
+        }
+        Ok(result)
+    }
+    let mut count = 0;
+    let mut bytes = 0;
+    let items = parse(&element.children, owner, 1, "", &mut count, &mut bytes)?;
+    ContextMenu::validate_item_tree(&items).map_err(|e| build_error(element, e.to_string()))?;
+    Ok(items)
 }

@@ -22,6 +22,9 @@ use crate::{
 mod model;
 pub use model::{ContextMenuItemsError, MenuItem, MenuItemId};
 use model::{find_item_mut, validate_items};
+#[path = "context_menu/style_patch.rs"]
+mod style_patch;
+pub use style_patch::{ContextMenuStyleError, ContextMenuStylePatch};
 
 /// 保留右键菜单及级联子面板的高亮、展开与命中状态，按条目稳定身份报告选择。
 #[derive(Clone, Debug)]
@@ -29,6 +32,10 @@ pub struct ContextMenu {
     id: WidgetId,
     items: Vec<MenuItem>,
     style: ContextMenuStyle,
+    style_base: ContextMenuStyle,
+    style_patch: ContextMenuStylePatch,
+    style_mut_pending: bool,
+    anchor: Option<Vec2>,
     bounds: Rect,
     item_bounds: Vec<Rect>,
     visible: bool,
@@ -61,6 +68,10 @@ impl ContextMenu {
             id: Uuid::new_v4(),
             items: Vec::new(),
             style,
+            style_base: style,
+            style_patch: ContextMenuStylePatch::default(),
+            style_mut_pending: false,
+            anchor: None,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             item_bounds: Vec::new(),
             visible: false,
@@ -110,14 +121,33 @@ impl ContextMenu {
         if self.items == items {
             return Ok(());
         }
+        let highlighted = self
+            .highlighted
+            .and_then(|i| self.items.get(i))
+            .map(|i| i.id);
+        let expanded = self
+            .submenu
+            .take()
+            .and_then(|(index, child)| self.items.get(index).map(|item| (item.id, child)));
         self.items = items;
         self.item_bounds
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
-        self.highlighted = None;
-        self.submenu = None;
+        self.highlighted = highlighted.and_then(|id| {
+            self.items
+                .iter()
+                .position(|item| item.id == id && item.enabled)
+        });
+        if let Some((id, mut child)) = expanded
+            && let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.id == id && item.enabled && !item.children.is_empty())
+        {
+            // 子面板只是根数据的派生投影；保留仍存在的稳定ID路径。
+            let _ = child.set_items(self.items[index].children.clone());
+            self.submenu = Some((index, child));
+        }
         self.pointer_armed = false;
-        self.scroll_offset = 0.;
-        self.semantic_epoch = Uuid::new_v4();
         self.dirty = true;
         self.layout_dirty = true;
         Ok(())
@@ -148,6 +178,96 @@ impl ContextMenu {
     }
     pub fn last_items_error(&self) -> Option<&ContextMenuItemsError> {
         self.last_items_error.as_ref()
+    }
+
+    pub fn validate_item_tree(items: &[MenuItem]) -> Result<(), ContextMenuItemsError> {
+        validate_items(items)
+    }
+    pub fn key_for(&self, id: MenuItemId) -> Option<&str> {
+        fn find(items: &[MenuItem], id: MenuItemId) -> Option<&str> {
+            for item in items {
+                if item.id == id {
+                    return item.key.as_deref();
+                }
+                if let Some(key) = find(&item.children, id) {
+                    return Some(key);
+                }
+            }
+            None
+        }
+        find(&self.items, id)
+    }
+    /// 显式打开一个新业务会话；同一实例重新定位也更新语义代际。
+    pub fn open_at(&mut self, position: Vec2, viewport: Rect) -> bool {
+        if !position.x.is_finite() || !position.y.is_finite() || !valid_viewport(viewport) {
+            self.set_visible(false);
+            return false;
+        }
+        self.set_visible(false);
+        self.set_visible(true);
+        self.anchor = Some(position);
+        if !self.fit_to_viewport(viewport) {
+            self.set_visible(false);
+            return false;
+        }
+        self.visible
+    }
+    /// 周期布局使用此入口；只更新几何，不改变可见性与语义会话。
+    pub fn fit_to_viewport(&mut self, viewport: Rect) -> bool {
+        if !valid_viewport(viewport) || self.style.validate().is_err() {
+            return false;
+        }
+        if let Err(error) = validate_items(&self.items) {
+            self.last_items_error = Some(error);
+            return false;
+        }
+        self.viewport = Some(viewport);
+        let preferred = self.preferred_size();
+        let size = Vec2::new(
+            extent(preferred.x).min(viewport.width()),
+            extent(preferred.y).min(viewport.height()),
+        );
+        let anchor = self.anchor.unwrap_or(self.bounds.min);
+        let origin = Vec2::new(
+            anchor.x.clamp(
+                viewport.min.x,
+                (viewport.max.x - size.x).max(viewport.min.x),
+            ),
+            anchor.y.clamp(
+                viewport.min.y,
+                (viewport.max.y - size.y).max(viewport.min.y),
+            ),
+        );
+        if self.bounds != Rect::from_min_max(origin, origin + size) || self.layout_dirty {
+            self.layout(origin, size);
+        }
+        validate_items(&self.items).is_ok()
+    }
+    /// 完整接管样式，所有展开层沿同一个解析入口同步。
+    pub fn set_style(&mut self, style: ContextMenuStyle) -> Result<(), ContextMenuStyleError> {
+        style.validate()?;
+        self.theme_managed = false;
+        self.declarative_managed = false;
+        self.style_mut_pending = false;
+        self.style_patch = ContextMenuStylePatch::default();
+        self.apply_resolved_style(style);
+        Ok(())
+    }
+    /// 替换稀疏覆盖；Inherited字段继续由原Theme/CSS基线决定。
+    pub fn set_style_patch(
+        &mut self,
+        patch: ContextMenuStylePatch,
+    ) -> Result<(), ContextMenuStyleError> {
+        let base = if self.style_mut_pending {
+            self.style
+        } else {
+            self.style_base
+        };
+        patch.apply(base).validate()?;
+        self.style_mut_pending = false;
+        self.style_patch = patch;
+        self.apply_resolved_style(base);
+        Ok(())
     }
 
     /// 移除全部条目、条目几何、高亮与级联子菜单，并请求布局。
@@ -187,6 +307,8 @@ impl ContextMenu {
     pub fn style_mut(&mut self) -> &mut ContextMenuStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
+        self.style_patch = ContextMenuStylePatch::default();
+        self.style_mut_pending = true;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -202,6 +324,9 @@ impl ContextMenu {
             self.scroll_offset = 0.;
         }
         self.pointer_armed = false;
+        if !visible {
+            self.anchor = None;
+        }
         if !visible {
             self.highlighted = None;
             self.submenu = None;
@@ -861,6 +986,14 @@ impl Widget for ContextMenu {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        if self.style_mut_pending {
+            self.style_mut_pending = false;
+            if self.style.validate().is_err() {
+                self.set_visible(false);
+                return;
+            }
+            self.apply_resolved_style(self.style);
+        }
         if let Err(error) = validate_items(&self.items) {
             self.last_items_error = Some(error);
             self.set_visible(false);
@@ -957,23 +1090,9 @@ impl Widget for ContextMenu {
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {
-        self.viewport = Some(viewport);
-        let size = Vec2::new(
-            self.bounds.width().min(extent(viewport.width())),
-            self.bounds.height().min(extent(viewport.height())),
-        );
-        let origin = Vec2::new(
-            self.bounds.min.x.clamp(
-                viewport.min.x,
-                (viewport.max.x - size.x).max(viewport.min.x),
-            ),
-            self.bounds.min.y.clamp(
-                viewport.min.y,
-                (viewport.max.y - size.y).max(viewport.min.y),
-            ),
-        );
-        if self.bounds != Rect::from_min_max(origin, origin + size) {
-            self.layout(origin, size);
+        if !self.fit_to_viewport(viewport) {
+            self.set_visible(false);
+            return;
         }
         self.place_submenu();
         if let Some((_, child)) = &mut self.submenu {
@@ -1109,16 +1228,20 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl ContextMenu {
-    fn apply_resolved_style(&mut self, style: ContextMenuStyle) {
-        if self.style == style {
-            return;
+    fn apply_resolved_style(&mut self, base: ContextMenuStyle) {
+        self.style_base = base;
+        let style = self.style_patch.apply(base);
+        if self.style != style {
+            self.layout_dirty |= !self.style.same_layout(&style);
+            self.style = style;
+            self.dirty = true;
         }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
+        // 即使完整可变访问已先写入根style，子面板也必须核对新快照。
         if let Some((_, child)) = &mut self.submenu {
             child.apply_resolved_style(style);
+            self.dirty |= child.dirty;
+            self.layout_dirty |= child.layout_dirty;
         }
-        self.dirty = true;
     }
     /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
     pub(crate) fn set_declarative_style(&mut self, style: ContextMenuStyle) {
@@ -1282,4 +1405,13 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
     let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
     (max.x > min.x && max.y > min.y).then(|| Rect::from_min_max(min, max))
+}
+
+fn valid_viewport(viewport: Rect) -> bool {
+    viewport.min.x.is_finite()
+        && viewport.min.y.is_finite()
+        && viewport.max.x.is_finite()
+        && viewport.max.y.is_finite()
+        && viewport.width() > 0.
+        && viewport.height() > 0.
 }

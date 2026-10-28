@@ -108,7 +108,8 @@ pub use color_picker::{
     ColorPresetGroup, ColorStop,
 };
 pub use context_menu::{
-    ContextMenu, ContextMenuEvent, ContextMenuItemsError, ContextMenuStyle, MenuItem, MenuItemId,
+    ContextMenu, ContextMenuEvent, ContextMenuItemsError, ContextMenuStyle, ContextMenuStyleError,
+    ContextMenuStylePatch, MenuItem, MenuItemId,
 };
 pub use cursor::CursorIcon;
 #[cfg(feature = "date-picker")]

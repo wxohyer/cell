@@ -428,7 +428,7 @@ impl ProjectBrowser {
         rename_item.id = self.context_rename;
         let mut delete_item = ContextMenuItem::new("删除");
         delete_item.id = self.context_delete;
-        self.context_menu.clear_items();
+        let mut menu_items = Vec::new();
         let children = ["创建蓝图", "创建 UI", "创建场景", "创建预构建"]
             .into_iter()
             .zip(self.context_create_items)
@@ -441,45 +441,38 @@ impl ProjectBrowser {
         let mut create = ContextMenuItem::new("创建").with_children(children);
         create.id = self.context_create;
         create.enabled = create_enabled;
-        self.context_menu.add_item(create);
+        menu_items.push(create);
         if import_enabled {
-            self.context_menu.add_item(import_item);
+            menu_items.push(import_item);
         }
-        self.context_menu.add_item(package_import_item);
-        self.context_menu.add_item(package_export_item);
+        menu_items.push(package_import_item);
+        menu_items.push(package_export_item);
         if self.file_manager_action(&target).is_some() {
             let (label, _) = &self.file_manager_hosts[&target.source_id];
             let mut reveal = ContextMenuItem::new(label.clone());
             reveal.id = self.context_reveal;
-            self.context_menu.add_item(reveal);
+            menu_items.push(reveal);
         }
-        self.context_menu.add_item(rename_item);
-        self.context_menu.add_item(delete_item);
-        for item in self.context_menu.items_mut() {
+        menu_items.push(rename_item);
+        menu_items.push(delete_item);
+        for item in &mut menu_items {
             if item.id == self.context_import_3d {
                 item.enabled = import_enabled;
             } else if item.id == self.context_rename {
                 item.enabled = rename_enabled;
-                item.label = "重命名".into();
             } else if item.id == self.context_delete {
                 item.enabled = delete_enabled;
-                item.label = "删除".into();
             }
         }
-        self.context_target = Some(target);
-        let preferred = self.context_menu.preferred_size();
-        let origin = Vec2::new(
-            position.x.clamp(
-                self.bounds.min.x,
-                (self.bounds.max.x - preferred.x).max(self.bounds.min.x),
-            ),
-            position.y.clamp(
-                self.bounds.min.y,
-                (self.bounds.max.y - preferred.y).max(self.bounds.min.y),
-            ),
-        );
-        self.context_menu.layout(origin, preferred);
-        self.context_menu.set_visible(true);
+        // 先验证同一棵候选树，再开启新的菜单会话；失败不保留可执行的旧目标。
+        let valid = self.context_menu.set_items(menu_items).is_ok();
+        if valid && self.context_menu.open_at(position, self.bounds) {
+            self.context_target = Some(target);
+        } else {
+            self.context_menu.set_visible(false);
+            self.context_target = None;
+            self.context_entries.clear();
+        }
         self.dirty = true;
     }
 }

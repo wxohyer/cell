@@ -1216,19 +1216,12 @@ impl View {
             add("返回上层", true, OrganizationIntent::Leave);
         }
         drop(add);
-        let size = self.organization_menu.preferred_size();
-        let origin = Vec2::new(
-            position
-                .x
-                .min(self.bounds.max.x - size.x)
-                .max(self.bounds.min.x),
-            position
-                .y
-                .min(self.bounds.max.y - size.y)
-                .max(self.bounds.min.y),
-        );
-        self.organization_menu.layout(origin, size);
-        self.organization_menu.set_visible(true);
+        if !self.organization_menu.open_at(position, self.bounds) {
+            drop(state);
+            self.state.borrow_mut().organization_menu = None;
+            self.dirty = true;
+            return false;
+        }
         let scope = state.group_scope;
         drop(state);
         self.state.borrow_mut().organization_menu = Some(OrganizationMenuLease {

@@ -15,6 +15,8 @@ pub struct MenuItem {
     pub enabled: bool,
     pub children: Vec<MenuItem>,
     pub icon: Option<IconRef>,
+    /// 业务命令键，与稳定条目ID分开；声明式可据此查找行为。
+    pub key: Option<String>,
 }
 
 impl MenuItem {
@@ -26,7 +28,13 @@ impl MenuItem {
             enabled: true,
             children: Vec::new(),
             icon: None,
+            key: None,
         }
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// 附加子条目，将当前项配置为级联菜单入口。
@@ -46,6 +54,8 @@ impl MenuItem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextMenuItemsError {
     DuplicateId(MenuItemId),
+    InvalidKey,
+    DuplicateKey(String),
     TooManyItems,
     TooDeep,
     TextBudget,
@@ -62,6 +72,7 @@ impl std::error::Error for ContextMenuItemsError {}
 pub(super) fn validate_items(items: &[MenuItem]) -> Result<(), ContextMenuItemsError> {
     let mut stack = vec![(items, 1usize)];
     let mut ids = HashSet::new();
+    let mut keys = HashSet::new();
     let mut count = 0usize;
     let mut bytes = 0usize;
     while let Some((items, depth)) = stack.pop() {
@@ -75,6 +86,15 @@ pub(super) fn validate_items(items: &[MenuItem]) -> Result<(), ContextMenuItemsE
             }
             if !ids.insert(item.id) {
                 return Err(ContextMenuItemsError::DuplicateId(item.id));
+            }
+            if let Some(key) = &item.key {
+                if key.trim().is_empty() || key.len() > 4096 {
+                    return Err(ContextMenuItemsError::InvalidKey);
+                }
+                if !keys.insert(key.as_str()) {
+                    return Err(ContextMenuItemsError::DuplicateKey(key.clone()));
+                }
+                bytes = bytes.saturating_add(key.len());
             }
             bytes = bytes.saturating_add(item.label.len());
             if item.label.len() > 4096 || bytes > ContextMenu::MAX_TEXT_BYTES {

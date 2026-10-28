@@ -3351,19 +3351,14 @@ impl View {
                 scale,
             }
         });
-        let size = self.event_once_menu.preferred_size();
-        let menu_origin = Vec2::new(
-            position
-                .x
-                .min(self.bounds.max.x - size.x)
-                .max(self.bounds.min.x),
-            position
-                .y
-                .min(self.bounds.max.y - size.y)
-                .max(self.bounds.min.y),
-        );
-        self.event_once_menu.layout(menu_origin, size);
-        self.event_once_menu.set_visible(true);
+        if !self.event_once_menu.open_at(position, self.bounds) {
+            let mut state = self.state.borrow_mut();
+            state.debug_menu = None;
+            state.event_once_menu = None;
+            state.epoch = state.epoch.wrapping_add(1);
+            self.dirty = true;
+            return false;
+        }
         let mut state = self.state.borrow_mut();
         state.debug_menu = debug_menu;
         state.event_once_menu = geometry.map(|geometry| EventOnceMenuLease {

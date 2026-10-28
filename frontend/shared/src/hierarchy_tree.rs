@@ -745,7 +745,6 @@ struct Hierarchy {
     context_menu_context: Option<HierarchyContext>,
     context_key: Option<String>,
     context_keys: Vec<String>,
-    context_position: Vec2,
     drag: Option<Drag>,
     target: Option<Target>,
     release_pending: bool,
@@ -808,7 +807,6 @@ impl Hierarchy {
             context_menu_context: None,
             context_key: None,
             context_keys: Vec::new(),
-            context_position: Vec2::ZERO,
             drag: None,
             target: None,
             release_pending: false,
@@ -1054,22 +1052,12 @@ impl Hierarchy {
         point + self.scroll.scroll_offset()
     }
     fn layout_context_menu(&mut self) {
-        if !self.context_menu.is_visible() {
-            return;
+        if self.context_menu.is_visible() && !self.context_menu.fit_to_viewport(self.bounds) {
+            self.context_menu.set_visible(false);
+            self.context_menu_context = None;
+            self.context_keys.clear();
+            self.context_key = None;
         }
-        let size = self.context_menu.preferred_size();
-        let min = Vec2::new(
-            self.context_position
-                .x
-                .min(self.bounds.max.x - size.x)
-                .max(self.bounds.min.x),
-            self.context_position
-                .y
-                .min(self.bounds.max.y - size.y)
-                .max(self.bounds.min.y),
-        );
-        self.context_menu
-            .arrange_in_slot(Rect::from_min_max(min, min + size));
     }
     fn target_at(&self, point: Vec2, source: &str) -> Option<Target> {
         if !contains(self.scroll.viewport_rect(), point) {
@@ -1399,13 +1387,15 @@ impl Widget for Hierarchy {
                 .as_ref()
                 .map_or_else(Vec::new, |_| self.tree().selected_keys());
             self.context_key = Some(key.unwrap_or_default());
-            self.context_position = pointer.position;
             self.rebuild_context_menu(
                 self.paste_targets
                     .contains(self.context_key.as_deref().unwrap()),
             );
-            self.context_menu.set_visible(true);
-            self.layout_context_menu();
+            if !self.context_menu.open_at(pointer.position, self.bounds) {
+                self.context_menu_context = None;
+                self.context_keys.clear();
+                self.context_key = None;
+            }
             self.dirty = true;
             ctx.request_focus_for(self.tree().id());
             ctx.request_layout();

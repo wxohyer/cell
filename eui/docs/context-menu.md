@@ -27,8 +27,19 @@ items_mut 保留粗粒度兼容，下次布局会验证，非法状态不发布�
 
 ## 版本二：契约统一
 
-实现目标：保留有效展开路径的动态条目更新、统一样式应用、共享根／级联面板定位，以及
-Rust / XML 级联、稳定业务 key 和图标接入；纯作者验证与真实构建消费同一合同。
+本版采用明确的打开／重排契约：open_at(position, viewport) 表示新一轮用户打开，
+更新会话代际；fit_to_viewport(viewport) 只静默重排，保持可见性与语义身份。
+set_items/update_item 按稳定ID协调仍有效的高亮和展开路径。
+
+set_style 验证完整样式，ContextMenuStylePatch 以 StyleOverride 表达字段覆盖及恢复继承；
+样式更新同步派生子面板，兼容 style_mut 写入在布局阶段同步，不把子菜单永久留在旧样式。
+
+XML 递归MenuItem消费key、label、disabled和icon-ref，拒绝未知属性/子结构；同一纯参数
+解析供作者验证与真实构建使用。事件继续输出 StableId；key_for(id) 提供业务key查询。
+菜单没有标准ViewModel值绑定，操作及选择后的关闭仍由Host处理。
+
+ProjectBrowser/Explorer、Hierarchy、Scene创建和蓝图菜单入口迁移到上述定位API。
+周期布局不重新打开菜单，业务目标租约和授权判断仍由原Host持有。
 
 ## 版本三：视觉与菜单能力
 

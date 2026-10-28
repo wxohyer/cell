@@ -931,34 +931,31 @@ impl ProjectExplorer {
         let item = self.items.get(&key);
         let rename_enabled = item.is_some_and(|item| item.capabilities.rename);
         let delete_enabled = item.is_some_and(|item| item.capabilities.delete);
-        for menu_item in self.context_menu.items_mut() {
-            if menu_item.id == self.context_rename {
-                menu_item.enabled = rename_enabled;
-                menu_item.label = "重命名".into();
-            } else if menu_item.id == self.context_delete {
-                menu_item.enabled = delete_enabled;
-                menu_item.label = if self.pending_delete.as_deref() == Some(key.as_str()) {
-                    "确认删除"
-                } else {
-                    "删除"
-                }
-                .into();
+        let rename = self.context_rename;
+        let delete = self.context_delete;
+        let pending_delete = self.pending_delete.as_deref() == Some(key.as_str());
+        let rename_result = self.context_menu.update_item(rename, |item| {
+            item.enabled = rename_enabled;
+            item.label = "重命名".into();
+        });
+        let delete_result = self.context_menu.update_item(delete, |item| {
+            item.enabled = delete_enabled;
+            item.label = if pending_delete {
+                "确认删除"
+            } else {
+                "删除"
             }
+            .into();
+        });
+        if rename_result.is_ok()
+            && delete_result.is_ok()
+            && self.context_menu.open_at(position, self.bounds)
+        {
+            self.context_target = Some(key);
+        } else {
+            self.context_menu.set_visible(false);
+            self.context_target = None;
         }
-        self.context_target = Some(key);
-        let preferred = self.context_menu.preferred_size();
-        let origin = Vec2::new(
-            position.x.clamp(
-                self.bounds.min.x,
-                (self.bounds.max.x - preferred.x).max(self.bounds.min.x),
-            ),
-            position.y.clamp(
-                self.bounds.min.y,
-                (self.bounds.max.y - preferred.y).max(self.bounds.min.y),
-            ),
-        );
-        self.context_menu.layout(origin, preferred);
-        self.context_menu.set_visible(true);
         self.dirty = true;
     }
 

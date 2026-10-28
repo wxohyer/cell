@@ -524,6 +524,10 @@ impl WidgetFactoryRegistry {
             return validate(element);
         }
         if entry.descriptor.builtin {
+            if element.tag == "ContextMenu" {
+                builtins::validate_context_menu_properties(element)?;
+            }
+
             #[cfg(feature = "descriptions")]
             if element.tag == "Descriptions" {
                 builtins::descriptions_parameters(element, &ResolvedStyle::default())?;

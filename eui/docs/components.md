@@ -56,9 +56,10 @@ Rust `ImageStyle` 的 Tiled 平铺使用有界整数格子索引，不通过 f32
 字符串 key 读取选择、展开和点击事件。临时右键菜单使用 `ContextMenu`。
 
 Menu / Dropdown 的 XML 条目使用 MenuItem、SubMenu、MenuGroup 和 MenuDivider 数据节点。
-ContextMenu 的 Rust `MenuItem::with_children` 支持级联；当前 XML 工厂只读取直接 MenuItem，
-不能据此声称 XML 已覆盖级联配置。菜单数据与选择状态没有标准 ViewModel 值绑定，
-应用通过稳定 key Action 与 Rust API 管理。Menu 可按 key 更新叶子项 enabled / extra。
+ContextMenu 的 Rust `MenuItem::with_children` 与 XML 嵌套 `MenuItem` 均支持级联；
+XML 消费 key、label、disabled、icon-ref，未知字段或子结构明确拒绝。ContextMenu 选择
+仍输出稳定 MenuItemId，可通过 key_for 查询业务 key；数据没有标准 ViewModel 值绑定。
+Menu 可按 key 更新叶子项 enabled / extra。定位、样式与阶段状态见 [ContextMenu](context-menu.md)。
 
 ## Breadcrumb
 

@@ -473,7 +473,8 @@ impl View {
         }
     }
     pub(crate) fn organization_comment_preview(&self, comment: &CommentBox) -> CommentBox {
-        self.state
+        let mut preview = self
+            .state
             .borrow()
             .organization_properties
             .as_ref()
@@ -483,7 +484,11 @@ impl View {
                 PropertyObject::Comment(comment) => Some(comment),
                 _ => None,
             })
-            .unwrap_or_else(|| comment.clone())
+            .unwrap_or_else(|| comment.clone());
+        if let Some(size) = self.presented_comment_size(comment) {
+            preview.size = size;
+        }
+        preview
     }
     pub(crate) fn organization_group_preview(&self, group: &CollapsedGroup) -> CollapsedGroup {
         self.state

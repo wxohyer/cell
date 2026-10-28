@@ -27,6 +27,9 @@ pub(crate) struct OrganizationRegionDraft {
     target_origin: [f32; 2],
     groups: BTreeMap<PresentationId, [f32; 2]>,
     final_target: Option<[f32; 2]>,
+    // 缩放保留完整原注释，尺寸修改不会移动成员或创建新身份。
+    resize: Option<(projection::CommentResizeEdges, CommentBox)>,
+    final_size: Option<[f32; 2]>,
     final_groups: Option<BTreeMap<PresentationId, [f32; 2]>>,
     action: Option<BlueprintEditAction>,
     accepted: bool,
@@ -206,12 +209,32 @@ impl View {
         if let Some(draft) = &self.organization_region_draft
             && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
         {
-            return draft.final_target.unwrap_or([
-                draft.target_origin[0] + draft.delta.x,
-                draft.target_origin[1] + draft.delta.y,
-            ]);
+            return draft.final_target.unwrap_or_else(|| {
+                if let Some((edges, original)) = &draft.resize {
+                    edges
+                        .resized(original.position, original.size, draft.delta)
+                        .map_or(original.position, |(position, _)| position)
+                } else {
+                    [
+                        draft.target_origin[0] + draft.delta.x,
+                        draft.target_origin[1] + draft.delta.y,
+                    ]
+                }
+            });
         }
         comment.position
+    }
+    pub(crate) fn presented_comment_size(&self, comment: &CommentBox) -> Option<[f32; 2]> {
+        let draft = self.organization_region_draft.as_ref()?;
+        if !matches!(draft.target, RegionTarget::Comment(id) if id == comment.id) {
+            return None;
+        }
+        let (edges, original) = draft.resize.as_ref()?;
+        draft.final_size.or_else(|| {
+            edges
+                .resized(original.position, original.size, draft.delta)
+                .map(|(_, size)| size)
+        })
     }
     pub(crate) fn cancel_organization_region(&mut self, including_submitted: bool) {
         if self
@@ -280,6 +303,14 @@ impl View {
                     .author_context
                     .is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
                     && Some(target) == draft.final_target
+                    && draft.final_size.is_none_or(|size| match draft.target {
+                        RegionTarget::Comment(id) => document
+                            .presentation
+                            .comments
+                            .get(&id)
+                            .is_some_and(|comment| comment.size == size),
+                        RegionTarget::Group(_) => true,
+                    })
                     && draft.members.iter().all(|(id, p)| {
                         document
                             .node(*id)
@@ -353,6 +384,8 @@ impl View {
             target_origin,
             groups,
             final_target: None,
+            resize: None,
+            final_size: None,
             final_groups: None,
             action: None,
             accepted: false,
@@ -361,6 +394,7 @@ impl View {
             rejected_generation,
         });
         self.state.borrow_mut().organization_region_active = true;
+        self.organization_secondary_start = None;
         self.clear_hover();
     }
     pub(crate) fn begin_group_region(
@@ -386,6 +420,21 @@ impl View {
             document,
         );
     }
+    pub(crate) fn begin_comment_resize(
+        &mut self,
+        comment: &CommentBox,
+        edges: projection::CommentResizeEdges,
+        point: Vec2,
+        document: &BlueprintEditor,
+    ) {
+        self.begin_region(RegionTarget::Comment(comment.id), &[], point, document);
+        if let Some(draft) = self.organization_region_draft.as_mut().filter(|draft| {
+            !draft.submitted
+                && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
+        }) {
+            draft.resize = Some((edges, comment.clone()));
+        }
+    }
     pub(crate) fn handle_organization_region(
         &mut self,
         ctx: &mut EventContext<'_>,
@@ -397,6 +446,13 @@ impl View {
             .as_ref()
             .is_some_and(|draft| !draft.submitted)
         {
+            // 只有开始拖动的主按钮松开才确认；混合按钮不提前提交或释放主指针捕获。
+            if pointer.phase == editor_input::PointerPhase::End
+                && pointer.button != eui::PointerButton::Primary
+            {
+                ctx.stop_propagation();
+                return true;
+            }
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
                     let draft = self.organization_region_draft.as_mut().unwrap();
@@ -404,6 +460,12 @@ impl View {
                         draft.delta = (pointer.position - draft.down) / draft.geometry.scale;
                         self.dirty = true;
                     }
+                    ctx.set_cursor_icon(
+                        draft
+                            .resize
+                            .as_ref()
+                            .map_or(eui::CursorIcon::Grabbing, |(edges, _)| edges.cursor()),
+                    );
                     ctx.request_paint();
                     ctx.stop_propagation();
                     return true;
@@ -419,6 +481,13 @@ impl View {
                         && !state.busy
                         && draft.delta.x.is_finite()
                         && draft.delta.y.is_finite()
+                        && draft.resize.as_ref().is_none_or(|(edges, original)| {
+                            edges
+                                .resized(original.position, original.size, draft.delta)
+                                .is_some_and(|(position, size)| {
+                                    position != original.position || size != original.size
+                                })
+                        })
                     {
                         let kind = match draft.target {
                             RegionTarget::Group(_) => BlueprintEditKind::MoveMany {
@@ -429,10 +498,29 @@ impl View {
                                     .collect(),
                             },
                             RegionTarget::Comment(id) => BlueprintEditKind::Organize {
-                                operation: OrganizationOperation::TranslateComment {
-                                    id,
-                                    delta: [draft.delta.x, draft.delta.y],
-                                    move_members: true,
+                                operation: if let Some((edges, original)) = &draft.resize {
+                                    let Some((position, size)) = edges.resized(
+                                        original.position,
+                                        original.size,
+                                        draft.delta,
+                                    ) else {
+                                        self.dirty = true;
+                                        ctx.set_cursor_icon(eui::CursorIcon::Default);
+                                        ctx.release_pointer();
+                                        ctx.request_paint();
+                                        ctx.stop_propagation();
+                                        return true;
+                                    };
+                                    let mut comment = original.clone();
+                                    comment.position = position;
+                                    comment.size = size;
+                                    OrganizationOperation::PutComment { comment }
+                                } else {
+                                    OrganizationOperation::TranslateComment {
+                                        id,
+                                        delta: [draft.delta.x, draft.delta.y],
+                                        move_members: true,
+                                    }
                                 },
                             },
                         };
@@ -466,6 +554,14 @@ impl View {
                             RegionTarget::Comment(id) => {
                                 projected.presentation.comments.get(&id).map(|c| c.position)
                             }
+                        };
+                        draft.final_size = match draft.target {
+                            RegionTarget::Comment(id) if draft.resize.is_some() => projected
+                                .presentation
+                                .comments
+                                .get(&id)
+                                .map(|comment| comment.size),
+                            _ => None,
                         };
                         draft.final_groups = Some(
                             draft
@@ -503,6 +599,7 @@ impl View {
                         self.organization_region_draft = Some(draft);
                     }
                     self.dirty = true;
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -510,6 +607,7 @@ impl View {
                 }
                 editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
                     self.cancel_organization_region(false);
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();

@@ -239,8 +239,10 @@ pub fn interface_rect(
     }
     let p = Vec2::new(if output { max.x + 100. } else { min.x - 340. }, min.y);
     let size = Vec2::new(
-        240.,
-        (78. + group_pins(document, group, output).len() as f32 * 28.).max(100.),
+        252.,
+        (104.
+            + group_pins(document, group, output).len() as f32 * BlueprintPaint::INTERFACE_PIN_GAP)
+            .max(124.),
     );
     Rect::from_min_max(origin + p * scale, origin + (p + size) * scale)
 }
@@ -259,7 +261,8 @@ pub fn interface_socket(
     let rect = interface_rect(document, group, output, origin, scale);
     Some(Vec2::new(
         if output { rect.min.x } else { rect.max.x },
-        rect.min.y + (64. + index as f32 * 28.) * scale,
+        rect.min.y
+            + BlueprintPaint::interface_pin_y(rect.height() / scale, pins.len(), index) * scale,
     ))
 }
 
@@ -492,4 +495,114 @@ pub fn insert_route_point(route: &WireRoute, start: Vec2, end: Vec2, point: Vec2
     let mut points = route.points.clone();
     points.insert(index, [point.x, point.y]);
     points
+}
+
+/// 注释标题的展示高度；命中与绘制共用，不改变作者数据格式。
+pub(crate) const COMMENT_HEADER_HEIGHT: f32 = 42.0;
+
+/// 注释在当前作用域是否可见，边缘命中不能选中绘制阶段隐藏的对象。
+pub(crate) fn comment_visible(
+    document: &BlueprintEditor,
+    scope: Option<PresentationId>,
+    comment: &blueprint_editor::CommentBox,
+) -> bool {
+    (comment.members.is_empty()
+        || comment
+            .members
+            .iter()
+            .any(|id| node_visible(document, scope, *id)))
+        && scope.is_none_or(|id| {
+            document.presentation.groups.get(&id).is_some_and(|group| {
+                comment
+                    .members
+                    .iter()
+                    .any(|node| group.members.contains(node))
+            })
+        })
+}
+
+pub(crate) fn comment_header_rect(rect: Rect, scale: f32) -> Rect {
+    Rect::from_min_max(
+        rect.min,
+        Vec2::new(
+            rect.max.x,
+            (rect.min.y + COMMENT_HEADER_HEIGHT * scale).min(rect.max.y),
+        ),
+    )
+}
+
+/// 纯展示的窗口式缩放边；不创建八个 handle Widget 或作者对象。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CommentResizeEdges {
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+impl CommentResizeEdges {
+    pub(crate) fn hit(rect: Rect, point: Vec2) -> Option<Self> {
+        // 感应带按屏幕逻辑像素保持可用，缩放画布时不扩大成整片命中区域。
+        let band = 5.0;
+        if point.x < rect.min.x - band
+            || point.x > rect.max.x + band
+            || point.y < rect.min.y - band
+            || point.y > rect.max.y + band
+        {
+            return None;
+        }
+        let mut edges = Self {
+            left: (point.x - rect.min.x).abs() <= band,
+            right: (point.x - rect.max.x).abs() <= band,
+            top: (point.y - rect.min.y).abs() <= band,
+            bottom: (point.y - rect.max.y).abs() <= band,
+        };
+        if edges.left && edges.right {
+            edges.right = point.x > (rect.min.x + rect.max.x) * 0.5;
+            edges.left = !edges.right;
+        }
+        if edges.top && edges.bottom {
+            edges.bottom = point.y > (rect.min.y + rect.max.y) * 0.5;
+            edges.top = !edges.bottom;
+        }
+        (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
+    }
+    pub(crate) fn cursor(self) -> eui::CursorIcon {
+        match (self.left || self.right, self.top || self.bottom) {
+            (true, true) if (self.left && self.top) || (self.right && self.bottom) => {
+                eui::CursorIcon::NwseResize
+            }
+            (true, true) => eui::CursorIcon::NeswResize,
+            (true, false) => eui::CursorIcon::EwResize,
+            _ => eui::CursorIcon::NsResize,
+        }
+    }
+    /// 只计算 Draft 的位置和尺寸；相对边固定，越过最小尺寸时停止，不翻转方向。
+    pub(crate) fn resized(
+        self,
+        position: [f32; 2],
+        size: [f32; 2],
+        delta: Vec2,
+    ) -> Option<([f32; 2], [f32; 2])> {
+        if !delta.x.is_finite() || !delta.y.is_finite() {
+            return None;
+        }
+        let mut min = Vec2::new(position[0], position[1]);
+        let mut max = min + Vec2::new(size[0], size[1]);
+        let minimum = Vec2::new(size[0].min(160.0), size[1].min(96.0));
+        if self.left {
+            min.x = (min.x + delta.x).min(max.x - minimum.x);
+        }
+        if self.right {
+            max.x = (max.x + delta.x).max(min.x + minimum.x);
+        }
+        if self.top {
+            min.y = (min.y + delta.y).min(max.y - minimum.y);
+        }
+        if self.bottom {
+            max.y = (max.y + delta.y).max(min.y + minimum.y);
+        }
+        let extent = max - min;
+        (min.x.is_finite() && min.y.is_finite() && extent.x.is_finite() && extent.y.is_finite())
+            .then_some(([min.x, min.y], [extent.x, extent.y]))
+    }
 }

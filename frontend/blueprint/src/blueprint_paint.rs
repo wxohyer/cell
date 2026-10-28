@@ -55,6 +55,246 @@ impl WireFusion {
 pub struct BlueprintPaint;
 
 impl BlueprintPaint {
+    /// 方法边界卡片的标题与端口行几何；绘制、命中和跨边界连线共用。
+    pub(crate) const INTERFACE_HEADER_HEIGHT: f32 = 54.0;
+    pub(crate) const INTERFACE_PIN_TOP: f32 = 76.0;
+    pub(crate) const INTERFACE_PIN_GAP: f32 = 28.0;
+
+    pub(crate) fn is_method_boundary(template: NodeTemplate) -> bool {
+        matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
+    }
+
+    /// 小尺寸历史卡片保留原作者尺寸，只收敛展示标题与端口行距。
+    pub(crate) fn interface_header_height(height: f32) -> f32 {
+        Self::INTERFACE_HEADER_HEIGHT.min((height.max(0.0) - 36.0).max(0.0))
+    }
+
+    pub(crate) fn interface_pin_y(height: f32, count: usize, index: usize) -> f32 {
+        let top = (Self::interface_header_height(height)
+            + (Self::INTERFACE_PIN_TOP - Self::INTERFACE_HEADER_HEIGHT))
+            .min((height.max(0.0) - 12.0).max(0.0));
+        let gap = if count > 1 {
+            Self::INTERFACE_PIN_GAP.min(((height - 12.0 - top) / (count - 1) as f32).max(0.0))
+        } else {
+            0.0
+        };
+        top + index as f32 * gap
+    }
+
+    /// 折叠区块接口使用同一边界表面；它只是原图 Pin 的展示，不创建方法或运行节点。
+    pub(crate) fn draw_interface_card(
+        renderer: &mut Renderer<'_>,
+        rect: Rect,
+        output: bool,
+        title: &str,
+        scale: f32,
+    ) {
+        Self::draw_boundary_card(
+            renderer,
+            rect,
+            output,
+            if output { "输出" } else { "输入" },
+            title,
+            false,
+            true,
+            scale,
+        );
+    }
+
+    /// 单个接口端口沿用规范类型颜色和执行端口形状。
+    pub(crate) fn draw_interface_pin(
+        renderer: &mut Renderer<'_>,
+        center: Vec2,
+        data_type: PinType,
+        connected: bool,
+        scale: f32,
+    ) {
+        let color = pin_color(data_type);
+        if data_type == PinType::Flow {
+            draw_flow_pin(renderer, center, scale, color, connected);
+        } else {
+            let radius = 5.5 * scale;
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
+                radius,
+                Some(if connected {
+                    color
+                } else {
+                    Color32::from_rgb(18, 21, 26)
+                }),
+                Some(StrokeStyle::new(color, 2.0 * scale)),
+            );
+        }
+    }
+
+    /// 名称、类型和端口分列；单行裁剪防止长名称覆盖下一行或另一列。
+    pub(crate) fn draw_interface_pin_label(
+        renderer: &mut Renderer<'_>,
+        rect: Rect,
+        center: Vec2,
+        label: &str,
+        data_type: PinType,
+        scale: f32,
+    ) {
+        if data_type == PinType::Flow {
+            return;
+        }
+        let left = rect.min.x + 14.0 * scale;
+        let right = rect.max.x - 14.0 * scale;
+        let type_width = (64.0 * scale).min(((right - left) * 0.45).max(0.0));
+        let type_left = right - type_width;
+        let label_right = (type_left - 8.0 * scale).max(left);
+        let y = center.y - 7.0 * scale;
+        let row = Rect::from_min_max(
+            Vec2::new(left, y),
+            Vec2::new(right.max(left), y + 20.0 * scale),
+        );
+        renderer.push_clip(rect);
+        renderer.push_clip(Rect::from_min_max(
+            row.min,
+            Vec2::new(label_right, row.max.y),
+        ));
+        draw_zoomed_text(
+            renderer,
+            row.min,
+            label,
+            Color32::from_rgb(214, 222, 234),
+            12.0,
+            scale,
+            None,
+        );
+        renderer.pop_clip();
+        renderer.push_clip(Rect::from_min_max(Vec2::new(type_left, y), row.max));
+        draw_zoomed_text(
+            renderer,
+            Vec2::new(type_left, y + 1.0 * scale),
+            data_type.label(),
+            Color32::from_rgb(145, 159, 179),
+            10.5,
+            scale,
+            None,
+        );
+        renderer.pop_clip();
+        renderer.pop_clip();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_boundary_card(
+        renderer: &mut Renderer<'_>,
+        rect: Rect,
+        output: bool,
+        role: &str,
+        title: &str,
+        selected: bool,
+        enabled: bool,
+        scale: f32,
+    ) {
+        if !scale.is_finite() || scale <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let template = if output {
+            NodeTemplate::Return
+        } else {
+            NodeTemplate::FunctionEntry
+        };
+        renderer.draw_rounded_rect_with_shadow(
+            rect,
+            6.0 * scale,
+            Some(if enabled {
+                Color32::from_rgb(25, 29, 37)
+            } else {
+                Color32::from_rgb(29, 30, 34)
+            }),
+            Some(StrokeStyle::new(
+                if selected {
+                    Color32::from_rgb(91, 190, 241)
+                } else {
+                    Color32::from_rgb(66, 73, 86)
+                },
+                (if selected { 1.5 } else { 1.0 }) * scale,
+            )),
+            Some(Shadow {
+                offset: Vec2::new(0.0, 3.0) * scale,
+                spread: 0.0,
+                blur: 6.0 * scale,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 85),
+            }),
+        );
+        let header_height = Self::interface_header_height(rect.height() / scale) * scale;
+        let header =
+            Rect::from_min_max(rect.min, Vec2::new(rect.max.x, rect.min.y + header_height));
+        renderer.push_clip(rect);
+        renderer.draw_rounded_rect(
+            header,
+            6.0 * scale,
+            Some(template_color(template, enabled)),
+            None,
+        );
+        if header_height >= 6.0 * scale {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(header.min.x, header.max.y - 6.0 * scale),
+                    header.max,
+                ),
+                Some(template_color(template, enabled)),
+                None,
+            );
+        }
+        // 历史极小尺寸仅保留表面和真实端口，不以反向裁剪矩形绘制标题。
+        if header_height < 24.0 * scale || rect.width() < 64.0 * scale {
+            renderer.pop_clip();
+            return;
+        }
+        renderer.push_clip(header);
+        let foreground = if enabled {
+            Color32::from_rgb(241, 237, 248)
+        } else {
+            Color32::from_rgb(151, 151, 164)
+        };
+        let icon_min = rect.min + Vec2::new(12.0, 11.0) * scale;
+        renderer.draw_icon(
+            if output {
+                &cell_icons::builtin::editor::OUTPUT
+            } else {
+                &cell_icons::builtin::editor::FUNCTION
+            },
+            Rect::from_min_max(icon_min, icon_min + Vec2::splat(18.0 * scale)),
+            foreground,
+        );
+        let text_left = rect.min.x + 40.0 * scale;
+        let text_right = (rect.max.x - 12.0 * scale).max(text_left);
+        renderer.push_clip(Rect::from_min_max(
+            Vec2::new(text_left, rect.min.y + 5.0 * scale),
+            Vec2::new(text_right, (rect.min.y + 29.0 * scale).min(header.max.y)),
+        ));
+        draw_zoomed_text(
+            renderer,
+            Vec2::new(text_left, rect.min.y + 8.0 * scale),
+            role,
+            foreground,
+            14.5,
+            scale,
+            None,
+        );
+        renderer.pop_clip();
+        renderer.push_clip(Rect::from_min_max(
+            Vec2::new(text_left, (rect.min.y + 29.0 * scale).min(header.max.y)),
+            Vec2::new(text_right, header.max.y),
+        ));
+        draw_zoomed_text(
+            renderer,
+            Vec2::new(text_left, rect.min.y + 31.0 * scale),
+            title,
+            Color32::from_rgb(184, 173, 207),
+            11.0,
+            scale,
+            None,
+        );
+        renderer.pop_clip();
+        renderer.pop_clip();
+        renderer.pop_clip();
+    }
+
     /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
     pub(super) fn draw_value_label(
         renderer: &mut Renderer,
@@ -120,7 +360,16 @@ impl BlueprintPaint {
             PinDirection::Input => 0.0,
             PinDirection::Output => node.size.x,
         };
-        Some(Vec2::new(x, PIN_TOP + directional_index * PIN_GAP))
+        let y = if Self::is_method_boundary(node.template) {
+            let count = (0..node.pin_count())
+                .filter_map(|index| node.pin(index))
+                .filter(|candidate| candidate.direction == pin.direction)
+                .count();
+            Self::interface_pin_y(node.size.y, count, directional_index as usize)
+        } else {
+            PIN_TOP + directional_index * PIN_GAP
+        };
+        Some(Vec2::new(x, y))
     }
 
     pub fn pin_screen_position(
@@ -431,6 +680,39 @@ impl BlueprintPaint {
             return;
         }
 
+        if Self::is_method_boundary(node.template) {
+            let output = node.template == NodeTemplate::Return;
+            let title = node
+                .title
+                .strip_prefix("函数入口：")
+                .or_else(|| node.title.strip_prefix("函数返回："))
+                .unwrap_or(&node.title);
+            Self::draw_boundary_card(
+                renderer,
+                rect,
+                output,
+                if output {
+                    "方法输出"
+                } else {
+                    "方法输入"
+                },
+                title,
+                selected,
+                node.enabled,
+                scale,
+            );
+            Self::draw_pins_with_connectivity(
+                renderer,
+                is_connected,
+                viewport,
+                node,
+                position,
+                (origin, scale),
+                true,
+            );
+            return;
+        }
+
         let stroke_color = if selected {
             Color32::from_rgb(124, 211, 255)
         } else if !node.enabled {
@@ -633,7 +915,16 @@ impl BlueprintPaint {
             );
         }
 
-        if draw_label {
+        if draw_label && Self::is_method_boundary(node.template) {
+            Self::draw_interface_pin_label(
+                renderer,
+                rect,
+                center,
+                pin.label.as_ref(),
+                pin.data_type,
+                scale,
+            );
+        } else if draw_label {
             let font_size = 12.0 * scale;
             let label_y = center.y - font_size * 0.52;
             match pin.direction {
@@ -667,7 +958,7 @@ impl BlueprintPaint {
 
 /// 画布文字只按少量二次幂 LOD 光栅化，再将几何变换到精确画布比例。
 /// 连续捏合若每帧创建新字号会使共享图集无界增长；行内值编辑的动态重绘会将其放大为进程级内存峰值。
-fn draw_zoomed_text(
+pub(crate) fn draw_zoomed_text(
     renderer: &mut Renderer<'_>,
     origin: Vec2,
     text: &str,
@@ -821,9 +1112,8 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         }
         NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(142, 40, 49),
         NodeTemplate::WaitEvent => Color32::from_rgb(118, 82, 37),
-        NodeTemplate::FunctionEntry | NodeTemplate::Yield | NodeTemplate::Return => {
-            Color32::from_rgb(52, 71, 94)
-        }
+        NodeTemplate::FunctionEntry | NodeTemplate::Return => Color32::from_rgb(84, 57, 116),
+        NodeTemplate::Yield => Color32::from_rgb(52, 71, 94),
         NodeTemplate::Convert
         | NodeTemplate::Compare
         | NodeTemplate::Subtract

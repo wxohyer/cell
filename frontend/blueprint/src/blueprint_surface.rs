@@ -5306,6 +5306,7 @@ impl Widget for View {
         self.apply_requested_zoom();
         if self.release_pointer_pending {
             self.release_pointer_pending = false;
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
         }
         let was_gesture = self.gesture.is_some();
@@ -5556,6 +5557,10 @@ impl Widget for View {
             return;
         };
         if matches!(self.kind, Kind::Canvas)
+            && self
+                .organization_region_draft
+                .as_ref()
+                .is_none_or(|draft| draft.submitted)
             && let Some(position) = editor_input::context_request_position(&pointer)
         {
             let (origin, scale) = self.transform(&document);
@@ -5666,6 +5671,15 @@ impl Widget for View {
                         ctx.stop_propagation();
                     } else if self.field.is_none() {
                         let (origin, scale) = self.transform(&document);
+                        if self.gesture.is_none() {
+                            self.update_organization_cursor(
+                                ctx,
+                                &document,
+                                pointer.position,
+                                origin,
+                                scale,
+                            );
+                        }
                         if self.update_hover(&document, pointer.position, origin, scale) {
                             ctx.request_paint();
                         }

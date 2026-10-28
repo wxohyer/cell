@@ -853,10 +853,19 @@ impl View {
                     .comments
                     .values()
                     .rev()
+                    .filter(|c| {
+                        projection::comment_visible(document, self.state.borrow().group_scope, c)
+                    })
                     .find(|c| {
                         let p = origin + Vec2::new(c.position[0], c.position[1]) * scale;
                         contains(
-                            Rect::from_min_max(p, p + Vec2::new(c.size[0], 30.) * scale),
+                            Rect::from_min_max(
+                                p,
+                                p + Vec2::new(
+                                    c.size[0],
+                                    projection::COMMENT_HEADER_HEIGHT.min(c.size[1]),
+                                ) * scale,
+                            ),
                             start,
                         )
                     })
@@ -1232,6 +1241,83 @@ impl View {
         self.dirty = true;
         true
     }
+    /// 注释只在标题和边缘接收窗口式操作，内容区仍可框选、连接或编辑节点。
+    fn comment_chrome_hit(
+        &self,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(PresentationId, Option<projection::CommentResizeEdges>)> {
+        let scope = self.state.borrow().group_scope;
+        document
+            .presentation
+            .comments
+            .values()
+            .rev()
+            .filter(|comment| projection::comment_visible(document, scope, comment))
+            .find_map(|comment| {
+                let size = self.presented_comment_size(comment).unwrap_or(comment.size);
+                let position = self.presented_comment(comment);
+                let min = origin + Vec2::new(position[0], position[1]) * scale;
+                let rect = Rect::from_min_max(min, min + Vec2::new(size[0], size[1]) * scale);
+                if let Some(edges) = projection::CommentResizeEdges::hit(rect, point) {
+                    Some((comment.id, Some(edges)))
+                } else {
+                    contains(projection::comment_header_rect(rect, scale), point)
+                        .then_some((comment.id, None))
+                }
+            })
+    }
+    pub(super) fn update_organization_cursor(
+        &self,
+        ctx: &mut EventContext<'_>,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        if self.state.borrow().disconnect_cursor.is_some() {
+            ctx.set_cursor_icon(eui::CursorIcon::Hidden);
+            return;
+        }
+        let can_edit = {
+            let state = self.state.borrow();
+            state.organization_layout.is_none()
+                && !state.organization_point_draft
+                && state.organization_properties.is_none()
+                && state.context.is_some_and(|context| self.editable(context))
+        };
+        let scope = self.state.borrow().group_scope;
+        let foreground = self.hit_pin(document, point, origin, scale).is_some()
+            || document.nodes.iter().any(|node| {
+                projection::node_visible(document, scope, node.id)
+                    && contains(self.node_rect(node, origin, scale), point)
+            })
+            || document.presentation.groups.values().any(|group| {
+                group.parent == scope
+                    && contains(projection::group_rect(group, origin, scale), point)
+            })
+            || scope
+                .and_then(|id| document.presentation.groups.get(&id))
+                .is_some_and(|group| {
+                    [false, true].into_iter().any(|output| {
+                        contains(
+                            projection::interface_rect(document, group, output, origin, scale),
+                            point,
+                        )
+                    })
+                });
+        let cursor = if can_edit && !foreground {
+            self.comment_chrome_hit(document, point, origin, scale)
+                .map_or(eui::CursorIcon::Default, |(_, edges)| {
+                    edges.map_or(eui::CursorIcon::Pointer, |edges| edges.cursor())
+                })
+        } else {
+            eui::CursorIcon::Default
+        };
+        ctx.set_cursor_icon(cursor);
+    }
     pub(super) fn organization_pointer_begin(
         &mut self,
         ctx: &mut EventContext<'_>,
@@ -1311,10 +1397,48 @@ impl View {
             ctx.stop_propagation();
             return true;
         }
-        let on_node = document
-            .nodes
-            .iter()
-            .any(|n| contains(self.node_rect(n, origin, scale), pointer.position));
+        let on_node = document.nodes.iter().any(|n| {
+            projection::node_visible(document, scope, n.id)
+                && contains(self.node_rect(n, origin, scale), pointer.position)
+        });
+        if !on_node
+            && !editor_input::disconnect_requested(
+                self.state.borrow().input_actions.disconnect,
+                pointer,
+            )
+            && let Some((id, edges)) =
+                self.comment_chrome_hit(document, pointer.position, origin, scale)
+        {
+            self.last_organization_click = None;
+            let comment = document
+                .presentation
+                .comments
+                .get(&id)
+                .expect("comment hit belongs to this document");
+            let mut state = self.state.borrow_mut();
+            state.select_target(None, editor_input::SelectionIntent::Replace);
+            state.selected_presentation = Some(id);
+            state.epoch = state.epoch.wrapping_add(1);
+            drop(state);
+            if let Some(edges) = edges {
+                self.begin_comment_resize(comment, edges, pointer.position, document);
+            } else {
+                self.begin_comment_region(comment, pointer.position, document);
+            }
+            if self
+                .organization_region_draft
+                .as_ref()
+                .is_some_and(|draft| !draft.submitted)
+            {
+                ctx.capture_pointer();
+                ctx.set_cursor_icon(edges.map_or(eui::CursorIcon::Grabbing, |edge| edge.cursor()));
+            }
+            self.sync_organization_controls();
+            ctx.request_focus();
+            ctx.request_paint();
+            ctx.stop_propagation();
+            return true;
+        }
         if !on_node
             && let Some((node, pin)) = self.hit_wire(document, pointer.position, origin, scale)
         {
@@ -1370,38 +1494,6 @@ impl View {
             }
         } else {
             self.last_organization_click = None;
-            let comment = document
-                .presentation
-                .comments
-                .values()
-                .rev()
-                .find(|comment| {
-                    let p = origin + Vec2::new(comment.position[0], comment.position[1]) * scale;
-                    contains(
-                        Rect::from_min_max(p, p + Vec2::new(comment.size[0], 30.) * scale),
-                        pointer.position,
-                    )
-                });
-            if !on_node && let Some(comment) = comment {
-                let mut state = self.state.borrow_mut();
-                state.selected_presentation = Some(comment.id);
-                state.select_target(None, editor_input::SelectionIntent::Replace);
-                state.epoch = state.epoch.wrapping_add(1);
-                drop(state);
-                self.begin_comment_region(comment, pointer.position, document);
-                if self
-                    .organization_region_draft
-                    .as_ref()
-                    .is_some_and(|draft| !draft.submitted)
-                {
-                    ctx.capture_pointer();
-                }
-                self.sync_organization_controls();
-                ctx.request_focus();
-                ctx.request_paint();
-                ctx.stop_propagation();
-                return true;
-            }
             self.state.borrow_mut().selected_presentation = None;
         }
         false
@@ -1414,27 +1506,12 @@ impl View {
         scale: f32,
     ) {
         let state = self.state.borrow();
-        for comment in document.presentation.comments.values() {
-            let preview = self.organization_comment_preview(comment);
-            let comment = &preview;
-            if !comment.members.is_empty()
-                && !comment
-                    .members
-                    .iter()
-                    .any(|id| projection::node_visible(document, state.group_scope, *id))
-            {
+        for original in document.presentation.comments.values() {
+            if !projection::comment_visible(document, state.group_scope, original) {
                 continue;
             }
-            if state.group_scope.is_some_and(|id| {
-                !document
-                    .presentation
-                    .groups
-                    .get(&id)
-                    .is_some_and(|g| comment.members.iter().any(|n| g.members.contains(n)))
-            }) {
-                continue;
-            }
-            let position = self.presented_comment(comment);
+            let comment = self.organization_comment_preview(original);
+            let position = self.presented_comment(original);
             let p = origin + Vec2::new(position[0], position[1]) * scale;
             let rect =
                 Rect::from_min_max(p, p + Vec2::new(comment.size[0], comment.size[1]) * scale);
@@ -1444,27 +1521,101 @@ impl View {
             let c = comment
                 .color
                 .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
+            let selected = state.selected_presentation == Some(comment.id);
+            let header_alpha = c[3].saturating_add(45);
+            let luminance =
+                (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.;
+            let header_light = luminance * (header_alpha as f32 / 255.)
+                + 0.16 * (1. - header_alpha as f32 / 255.)
+                > 0.6;
+            let foreground = if header_light {
+                Color32::from_rgb(25, 34, 46)
+            } else {
+                Color32::from_rgb(235, 242, 250)
+            };
+            // 正文保持轻量透明着色，独立标题带提供层次；选中只有细边框，不绘制handle或角部抓手。
             renderer.draw_rounded_rect(
                 rect,
                 6. * scale,
                 Some(Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])),
-                Some(stroke(
-                    if state.selected_presentation == Some(comment.id) {
-                        Color32::white()
+                None,
+            );
+            let header = projection::comment_header_rect(rect, scale);
+            renderer.push_clip(rect);
+            renderer.draw_rounded_rect(
+                header,
+                math::CornerRadii::new(6. * scale, 6. * scale, 0., 0.),
+                Some(Color32::from_rgba_unmultiplied(
+                    c[0],
+                    c[1],
+                    c[2],
+                    header_alpha,
+                )),
+                None,
+            );
+            let icon_min = header.min + Vec2::new(13., 12.) * scale;
+            renderer.draw_icon(
+                &icons::COMMENT,
+                Rect::from_min_max(icon_min, icon_min + Vec2::splat(18. * scale)),
+                foreground,
+            );
+            // 多行注释沿用原title字段：第一行作标题，其余为说明，不增加作者字段或变更作品格式。
+            let (title, description) = comment
+                .title
+                .split_once('\n')
+                .unwrap_or((&comment.title, ""));
+            let title_min = header.min + Vec2::new(42., 10.) * scale;
+            renderer.push_clip(Rect::from_min_max(
+                title_min,
+                Vec2::new(
+                    (header.max.x - 14. * scale).max(title_min.x),
+                    header.max.y.max(title_min.y),
+                ),
+            ));
+            crate::blueprint_paint::draw_zoomed_text(
+                renderer,
+                title_min,
+                title.trim_end_matches('\r'),
+                foreground,
+                18.,
+                scale,
+                None,
+            );
+            renderer.pop_clip();
+            if !description.is_empty() {
+                renderer.push_clip(Rect::from_min_max(
+                    Vec2::new(rect.min.x, header.max.y),
+                    rect.max,
+                ));
+                crate::blueprint_paint::draw_zoomed_text(
+                    renderer,
+                    Vec2::new(rect.min.x + 14. * scale, header.max.y + 10. * scale),
+                    description,
+                    if luminance * (c[3] as f32 / 255.) > 0.6 {
+                        Color32::from_rgb(51, 62, 78)
                     } else {
-                        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 180)
+                        Color32::from_rgb(170, 188, 208)
+                    },
+                    13.,
+                    scale,
+                    Some((rect.width() - 28. * scale).max(0.)),
+                );
+                renderer.pop_clip();
+            }
+            renderer.pop_clip();
+            renderer.draw_rounded_rect(
+                rect,
+                6. * scale,
+                None,
+                Some(stroke(
+                    if selected {
+                        Color32::from_rgb(88, 190, 245)
+                    } else {
+                        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 130)
                     },
                     1.,
                 )),
             );
-            renderer.push_clip(rect);
-            text(
-                renderer,
-                p + Vec2::new(10., 8.) * scale,
-                &comment.title,
-                13. * scale,
-            );
-            renderer.pop_clip();
         }
     }
     pub(super) fn draw_organization_groups(
@@ -1562,26 +1713,13 @@ impl View {
                 for output in [false, true] {
                     let rect = projection::interface_rect(document, group, output, origin, scale);
                     let pins = projection::group_pins(document, group, output);
-                    renderer.draw_rounded_rect(
+                    BlueprintPaint::draw_interface_card(
+                        renderer,
                         rect,
-                        7. * scale,
-                        Some(Color32::from_rgb(37, 52, 64)),
-                        Some(stroke(Color32::from_rgb(102, 164, 184), 1.5)),
+                        output,
+                        &group.title,
+                        scale,
                     );
-                    renderer.push_clip(rect);
-                    text(
-                        renderer,
-                        rect.min + Vec2::new(12., 12.) * scale,
-                        if output { "输出" } else { "输入" },
-                        14. * scale,
-                    );
-                    text(
-                        renderer,
-                        rect.min + Vec2::new(12., 36.) * scale,
-                        &format!("{} 个引脚", pins.len()),
-                        11. * scale,
-                    );
-                    renderer.pop_clip();
                     for (node_id, index) in pins {
                         let Some(node) = document.node(node_id) else {
                             continue;
@@ -1623,20 +1761,21 @@ impl View {
                                 false,
                             );
                         }
-                        renderer.draw_circle(
-                            point,
-                            (4. * scale).max(2.),
-                            Some(crate::blueprint_paint::pin_color(pin.data_type)),
-                            None,
-                        );
-                        renderer.push_clip(rect);
-                        text(
+                        BlueprintPaint::draw_interface_pin(
                             renderer,
-                            Vec2::new(rect.min.x + 12. * scale, point.y - 7. * scale),
-                            &format!("{} / {}", node.title, pin.label),
-                            11. * scale,
+                            point,
+                            pin.data_type,
+                            true,
+                            scale,
                         );
-                        renderer.pop_clip();
+                        BlueprintPaint::draw_interface_pin_label(
+                            renderer,
+                            rect,
+                            point,
+                            &format!("{} / {}", node.title, pin.label),
+                            pin.data_type,
+                            scale,
+                        );
                     }
                 }
             }

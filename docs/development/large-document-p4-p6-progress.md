@@ -32,7 +32,7 @@ P5-B/C reader/维护与真实删除门不因准备提前而开放。P6-core 与 
 | 首片 | 实施边界与产物 | 后续片 / 明确不计入 | 当前状态 |
 | --- | --- | --- | --- |
 | P4-A0-1 ConfirmedAuthor Full read job | 仅原 author_root_lease 当前已有 working_copy；复用原 Session 和权限，每次核旧根授权/lifecycle；单调累计请求/逻辑字节/max_full_bound，同步 materialize 前后观察取消；受限API且未接生产消费者 | A0-2 再做精确 Saved 与更多来源/消费者；首片不新建 Saved 凭证/wire，不宣称物理分页、同步中途取消、精确实际 encode、生产页、容量或 GC reader 保护 | PASS（A0-1接口片）；Core6去重门、Native与真实IDB同case及wasm编译通过；生命周期替换按实际能力分账 |
-| P5-A-prep1 当前 inventory / 只读规格 | 当前 22 Role / 21 typed、边与 holder 静态 inventory；可选真实 Native CAS 单 ObjectRef 字节探针；列 retained union/oracle 正负例规格与报告字段 | root_coverage=BLOCKED、deletion_authorized=false；单对象 hash/type 探针不等于闭包展开、全根覆盖或 P5-A 完整退出；P5-B/C 与真实删除继续关闭 | 待独立提交；本提交不含P5工具，验证收据与产物随其阶段提交登记 |
+| P5-A-prep1 当前 inventory / 只读规格 | 当前 22 Role / 21 typed、边与 holder 静态 inventory；可选真实 Native CAS 单 ObjectRef 字节探针；列 retained union/oracle 正负例规格与报告字段 | root_coverage=BLOCKED、deletion_authorized=false；单对象 hash/type 探针不等于闭包展开、全根覆盖或 P5-A 完整退出；P5-B/C 与真实删除继续关闭 | PASS（只读准备）；11回归、登记及两Ref Native探针通过；全根walker/oracle仅规格，覆盖仍BLOCKED |
 | P6-prep1 外围证据账本与 validator | 定义 gate/候选/输入/构建/artifact/测试/执行/后端收据、继承/影响分析与状态；只读验证结构/关联和明确请求的现有字节 | 不执行命令、不认证构建来源；历史 binary 只有 recorded hash 无 actual file 时 artifactBytesVerified=false；不改旧 verifier、不把账本准备称 core/gui/final 通过 | PASS（准备工具）；13项定向回归及合成/历史样本CLI通过，非P6-core/gui/final |
 
 OperationContext 当前为 cancel/priority/byte_budget，没有 deadline；deadline 是目标能力，
@@ -109,6 +109,19 @@ Undo保旧根、Redo、保存、释放Session/Provider后新Provider冷开；不
 真正reference Discard/恢复安装仍归R4F，不能把拒绝调用记为生命周期替换通过。两次测试
 编译错误与该oracle首红均保留；原Port Conflict传播由受控Core fixture证明，不冒真实替换。
 证据目录为本批根`qa/p4-r1/`至`qa/p4-r4/`；最后`p4-r4/complete.json`为true。
+
+## 7. P5-A-prep1：登记与只读探针已验
+
+[只读准备工具](p5-typed-retention-preparation.md)交付当前22Role/21typed、27份源码
+绑定和15类已知/未知holder登记。P4仅新增lease只读getter及cfg(test)构造，主代理审
+精确差分后只重绑定session_edit.rs，另26项原SHA不变，非自动接受源漂移。
+
+Sol低档QA的11项定向回归、实际源码inventory及两条真实ObjectRef Native探针均通过；
+读取published_commit/checkpoint共2252字节，原隔离QA项目275文件含HEAD的内容hash前后
+相等。证据在`qa/p5-r1/`，不启动writer、不沿JSON猜图、不跟随发现边。
+root_coverage始终BLOCKED、deletion_authorized始终false；payload语义/canonical及全根
+覆盖未验证。独立retained union图oracle尚仅正负规格，不能从字节probe或静态PASS推成
+P5-A全图、真实IDB、GC或删除通过。该registry依赖已审P4源码，P4接口片先提交后再提交本片。
 
 ## 8. R4D 格式审计补登记
 

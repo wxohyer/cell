@@ -1,0 +1,968 @@
+{
+  "inventory_version": 1,
+  "purpose": "P5-A-prep1 source inventory and explicit Native ObjectRef byte probe; not a full typed walker",
+  "reviewed_commit": "9f878a8448eb8755bf2edcdb68d26f6995cced71",
+  "root_coverage": "BLOCKED",
+  "deletion_authorized": false,
+  "binding_policy": "Full reviewed source bytes are SHA256-bound. Any shape/Role/context/source change requires manual review; never auto-refresh expected hashes.",
+  "source_bindings": [
+    {
+      "id": "schema",
+      "path": "project/src/reference_format/schema.rs",
+      "sha256": "4ad5d54d3f18bbfba05cc8b9137f0ab1f651ec20fb8212d6c73a88f13729a282",
+      "anchors": [
+        "pub(crate) enum Role {",
+        "pub(crate) struct ObjectRef {",
+        "pub(crate) struct StateRoot {",
+        "pub(crate) enum Effect {",
+        "pub(crate) struct FrozenSaveWitness {"
+      ]
+    },
+    {
+      "id": "codec",
+      "path": "project/src/reference_format/codec.rs",
+      "sha256": "1e453b23391cf1fc09858151b07f85c4e75bb7b403141ddc2a0604ad561b2c60",
+      "anchors": [
+        "pub(crate) async fn read_raw",
+        "pub(crate) async fn read<",
+        "CAS original byte identity",
+        "object envelope identity"
+      ]
+    },
+    {
+      "id": "cas_path",
+      "path": "project/src/publication.rs",
+      "sha256": "685556fe9818a103f9cb5adce3153660714a5bb9ace3e4a28271fb4242ecb1f3",
+      "anchors": [
+        "pub(crate) fn resource_object_path",
+        "path(&format!(\".cell/objects/{}/{}\", &hex[..2], hex))"
+      ]
+    },
+    {
+      "id": "blob_id",
+      "path": "db/src/resource_id.rs",
+      "sha256": "681cf97c8ea4d98db8875d4f42c036b3f5a9221a659782c5ce25b61ef911c553",
+      "anchors": [
+        "Self(Sha256::digest(bytes).into())"
+      ]
+    },
+    {
+      "id": "folders_cap",
+      "path": "project/src/reference_folders.rs",
+      "sha256": "b0328ea2b8cb2d819d49cb408e5c82815d39c6235a284b186d11516fd2b02232",
+      "anchors": [
+        "pub const PROJECT_FOLDERS_OBJECT_BYTES: u64 = 8 * 1024 * 1024;"
+      ]
+    },
+    {
+      "id": "catalog",
+      "path": "db/src/resource.rs",
+      "sha256": "e6fcb3fed8132ca156cd38eae968ac90116e0fe721950007f897f69634727bc8",
+      "anchors": [
+        "pub struct ResourceCatalog {",
+        "pub struct AssetRevision {"
+      ]
+    },
+    {
+      "id": "settings",
+      "path": "db/src/project_settings.rs",
+      "sha256": "16a15215b3bf870b19cc4b0dd97d37807b95193d1073d5fb89b655eaed8bc910",
+      "anchors": [
+        "pub struct ProjectSettings {"
+      ]
+    },
+    {
+      "id": "load",
+      "path": "project/src/reference_format/load.rs",
+      "sha256": "eb47ec62d9a0c354db33ba24ef08ce0858c3067bea06048abaa21c5ea7c19e52",
+      "anchors": [
+        "async fn hydrate_archive",
+        "if terminal.wal_sequence < root.expired_result_snapshots_through {"
+      ]
+    },
+    {
+      "id": "saved_anchor",
+      "path": "project/src/reference_format/saved_anchor.rs",
+      "sha256": "7a033eeda2ca9e0edda6af62005fba2fe225c10fc1d6d5203d318ab252f4f01d",
+      "anchors": [
+        "pub(crate) fn saved_content_reference",
+        "record.id == selection.revision && record.asset_id == selection.owner"
+      ]
+    },
+    {
+      "id": "load_save",
+      "path": "project/src/reference_format/load_save.rs",
+      "sha256": "5fb7159a6e14d575a24dd2faf4bee4f1e4641d08000d58fdc38d8b1fb76763cc",
+      "anchors": [
+        "pub(super) async fn verify",
+        "&proof.frozen_state",
+        "&proof.original",
+        "let parent = published"
+      ]
+    },
+    {
+      "id": "save_witness",
+      "path": "project/src/reference_format/save_witness.rs",
+      "sha256": "728ea8ca41023bc66a97f87ab7b9c8c183971ce72ec18961474d05ce3587fb54",
+      "anchors": [
+        "pub(crate) struct VerifiedResourceSource",
+        "pub(crate) async fn verify_resource_source"
+      ]
+    },
+    {
+      "id": "archive",
+      "path": "project/src/reference_format/resource_archive.rs",
+      "sha256": "72f3956839de4319a5feda34eb01c1e789681da4d44c984e5fed01c3e04ac9ed",
+      "anchors": [
+        "pub(crate) struct PendingObjects",
+        "pub(crate) async fn read_mixed_raw"
+      ]
+    },
+    {
+      "id": "history_ledger",
+      "path": "project/src/reference_format/history_ledger.rs",
+      "sha256": "1b0fa700d84f1dfa22ee9d14ea8c3083dbb5d53a61be1b5f84c609bc5f9c841e",
+      "anchors": [
+        "pub(crate) struct HistoryLedger",
+        "ArchivePart"
+      ]
+    },
+    {
+      "id": "closure",
+      "path": "project/src/reference_format/closure.rs",
+      "sha256": "e727c5f7d5703f5d9f5dc26736ec28eb6a2429b924d29c6f37b9e6802e84ce4e",
+      "anchors": [
+        "pub(crate) struct VerifiedRefs",
+        "pub(crate) struct VerifiedCoverage"
+      ]
+    },
+    {
+      "id": "runtime",
+      "path": "project/src/reference_format/runtime.rs",
+      "sha256": "d11e8b43f429da99ba97152835f85cacd4973125a36893027141e319c07f3dc6",
+      "anchors": [
+        "pub(crate) struct Runtime {",
+        "pub pending_reservations: PendingReservations,",
+        "pub unknown: Option<Arc<publication::PreparedPublication>>,"
+      ]
+    },
+    {
+      "id": "pending",
+      "path": "project/src/reference_format/wal_reservation.rs",
+      "sha256": "f977fd3131cd8345a030d212ea7696a98676de528540306c1196029453f385c5",
+      "anchors": [
+        "pub(crate) struct PendingReservations {",
+        "reservation sequence continuity"
+      ]
+    },
+    {
+      "id": "projection",
+      "path": "project/src/reference_format/wal_projection.rs",
+      "sha256": "cb8ed712e1353bf29b8a5222e3c42378a8835654a6021e68210bed0118e44a9e",
+      "anchors": [
+        "pub(crate) struct PrefixProjectionCarrier {",
+        "enum ProjectionClaim {"
+      ]
+    },
+    {
+      "id": "flush",
+      "path": "project/src/reference_format/flush.rs",
+      "sha256": "40b5421d6090a565b88d0ea2068cd856e4c71207ce09e3243ed96af4bc2111a5",
+      "anchors": [
+        "pub(crate) struct Lane {",
+        "struct Flight {",
+        "struct Snapshot {",
+        "enum Status {"
+      ]
+    },
+    {
+      "id": "save",
+      "path": "project/src/reference_save.rs",
+      "sha256": "8ad2626204f01f12180b03c2bd1312b5bc991a25f6ed50efe3c9e2ffbea82f7d",
+      "anchors": [
+        "struct RuntimeCapture {",
+        "enum ReferenceSavePhase {",
+        "struct SaveFlightData {",
+        "pub(crate) struct ReferenceSaveFlight {"
+      ]
+    },
+    {
+      "id": "publication",
+      "path": "project/src/reference_format/publication.rs",
+      "sha256": "f8d1c74c2a0a17b3168c847eae8ec47fcca78787a7cdaa0c340779e04726ae67",
+      "anchors": [
+        "pub(crate) struct PreparedPublication {",
+        "pub(crate) struct CreationPublicationPlan {",
+        "pub(crate) struct RestartIntent {",
+        "pub struct ProjectReferenceWriterGuard"
+      ]
+    },
+    {
+      "id": "resident_lease",
+      "path": "project/src/session_edit.rs",
+      "sha256": "7ff2b4b85f3a420bcfddb8d8e1c97ab8172d42cacdc659ec1eb173d941fc7850",
+      "anchors": [
+        "pub struct ProjectAuthorRootLease {"
+      ]
+    },
+    {
+      "id": "old_report",
+      "path": "project/src/history.rs",
+      "sha256": "e2bf8ed0c108241cdfd1eb7a7b5c07abf1518f23ff14ce39781879d8ebcc585f",
+      "anchors": [
+        "pub async fn retention_report",
+        "roots.extend(self.save_flight_retention_roots()?);"
+      ]
+    },
+    {
+      "id": "old_flights",
+      "path": "project/src/session_save.rs",
+      "sha256": "e58fa8de2e9e984a1df50893a7d8045b2ac8789aebd69b9a54d2dda4e2855728",
+      "anchors": [
+        "fn save_flight_retention_roots"
+      ]
+    },
+    {
+      "id": "old_retention",
+      "path": "project/src/retention.rs",
+      "sha256": "b04fb81ea48eb56a3c05fa107b31448326422962ecb6d26d8d934641a4eb60af",
+      "anchors": [
+        "deletion_authorized:false",
+        "pub async fn project_retention_report"
+      ]
+    },
+    {
+      "id": "package",
+      "path": "project/src/resource_package.rs",
+      "sha256": "69060d9a118c126b12ef18937e5be0a4ca5bc74df2b9dbef5c4309d0f1aaa0de",
+      "anchors": [
+        "pub async fn export_saved_resource_package",
+        "pub async fn prepare_resource_package_import"
+      ]
+    },
+    {
+      "id": "lifecycle",
+      "path": "project/src/reference_lifecycle.rs",
+      "sha256": "a37994bce301fbca53fef3dee32c864fd6d0a98cead67220efca231d4cddd97e",
+      "anchors": [
+        "pub(crate) struct ReferenceReadAuthority {",
+        "pub(crate) async fn open_confirmed_creation"
+      ]
+    },
+    {
+      "id": "results",
+      "path": "project/src/reference_result.rs",
+      "sha256": "9bcd0b624a69fd63f167540755510ed353706a423446a22e34700e9cc1314ff7",
+      "anchors": [
+        "ResultDetailsExpired",
+        "pub struct ProjectSettledCommandFact"
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "role": "raw_body",
+      "rust_variant": "RawBody",
+      "typed": false,
+      "cap_bytes": 536870912,
+      "payload": "exact_byte_leaf",
+      "edge_contexts": [
+        "Full Image.body and immutable Saved revision.content retain exact bytes; external source originals require their own policy."
+      ],
+      "evidence": [
+        "schema",
+        "codec",
+        "saved_anchor"
+      ]
+    },
+    {
+      "role": "catalog",
+      "rust_variant": "Catalog",
+      "typed": true,
+      "cap_bytes": 67108864,
+      "payload": "db::ResourceCatalog",
+      "edge_contexts": [
+        "Current/selected/physical catalog roots; witness header catalog may be shallow.",
+        "Revision content and exact dependency/user pins require usage context; do not retain every revision body or discard pins implicitly."
+      ],
+      "evidence": [
+        "schema",
+        "catalog",
+        "load",
+        "saved_anchor",
+        "save_witness"
+      ]
+    },
+    {
+      "role": "settings",
+      "rust_variant": "Settings",
+      "typed": true,
+      "cap_bytes": 262144,
+      "payload": "db::ProjectSettings",
+      "edge_contexts": [
+        "Current/selected/physical settings and effect endpoints; main AssetId requires catalog/domain interpretation."
+      ],
+      "evidence": [
+        "schema",
+        "settings",
+        "load"
+      ]
+    },
+    {
+      "role": "folders",
+      "rust_variant": "Folders",
+      "typed": true,
+      "cap_bytes": 8388608,
+      "payload": "Folders",
+      "edge_contexts": [
+        "Current/selected/physical paths and effect endpoints are CAS metadata leaves; cross-root consistency is still domain validation."
+      ],
+      "evidence": [
+        "schema",
+        "folders_cap",
+        "load"
+      ]
+    },
+    {
+      "role": "resource_archive",
+      "rust_variant": "ResourceArchive",
+      "typed": true,
+      "cap_bytes": 8388608,
+      "payload": "ResourceArchive",
+      "edge_contexts": [
+        "Current/selected/history/chooser/archive recovery roots retain each archived owner exact ImageRef.",
+        "Dependencies and retained revision policies remain blocked; active owner absence does not retire archive."
+      ],
+      "evidence": [
+        "schema",
+        "archive",
+        "load"
+      ]
+    },
+    {
+      "role": "published_commit",
+      "rust_variant": "PublishedCommit",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "PublishedCommit",
+      "edge_contexts": [
+        "HEAD publication retains metadata and physical owners.",
+        "Latest Save proof reads the direct parent; parent is not an unbounded permanent strong chain."
+      ],
+      "evidence": [
+        "schema",
+        "load_save",
+        "load"
+      ]
+    },
+    {
+      "role": "image",
+      "rust_variant": "Image",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "Image",
+      "edge_contexts": [
+        "Full body is a strong raw leaf; Delta resolves base ImageId in the owning index context plus delta.",
+        "Archive exact ImageRef cannot be replaced by the current ImageId alias; verify owner/codec/revision."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "archive"
+      ]
+    },
+    {
+      "role": "index_node",
+      "rust_variant": "IndexNode",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "IndexNode",
+      "edge_contexts": [
+        "Whole author/saved/images/results/physical trees expand typed values in their own context.",
+        "Membership proof paths/value are shallow reads; sibling refs are weak only for that proof use."
+      ],
+      "evidence": [
+        "schema",
+        "save_witness",
+        "load"
+      ]
+    },
+    {
+      "role": "author_owner",
+      "rust_variant": "AuthorOwner",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "AuthorOwner",
+      "edge_contexts": [
+        "Current owner resolves logical ImageId through its own ImageIndex.",
+        "Witness value alone does not turn all witness header owners into strong roots."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "save_witness"
+      ]
+    },
+    {
+      "role": "saved_owner",
+      "rust_variant": "SavedOwner",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "SavedOwner",
+      "edge_contexts": [
+        "Logical/physical/chooser selections retain exact revision.content plus semantic Image proof.",
+        "Sparse missing Saved is legal; Image does not select historical Saved bytes."
+      ],
+      "evidence": [
+        "schema",
+        "saved_anchor",
+        "load"
+      ]
+    },
+    {
+      "role": "history_entry",
+      "rust_variant": "HistoryEntry",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "Entry",
+      "edge_contexts": [
+        "Retained undo/redo entries retain effect and Single origin request.",
+        "charge and label do not authorize retirement."
+      ],
+      "evidence": [
+        "schema",
+        "load"
+      ]
+    },
+    {
+      "role": "effect",
+      "rust_variant": "Effect",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "Effect",
+      "edge_contexts": [
+        "Register Domain, SavedSelection, ResourceTopology, AssetPaths, Folders and Settings independently.",
+        "Retain required metadata endpoints, exact archive images, delta/diffs and selected proof targets.",
+        "Frozen witness header/source and membership siblings use proof context, not full recursive StateRoot expansion."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "save_witness",
+        "archive"
+      ]
+    },
+    {
+      "role": "delta",
+      "rust_variant": "Delta",
+      "typed": true,
+      "cap_bytes": 67108864,
+      "payload": "domain delta payload",
+      "edge_contexts": [
+        "Image/Domain retains delta bytes; CAS layer does not infer embedded domain references.",
+        "Future domain or P4 reference shape requires manual registration."
+      ],
+      "evidence": [
+        "schema",
+        "runtime",
+        "load"
+      ]
+    },
+    {
+      "role": "diff",
+      "rust_variant": "Diff",
+      "typed": true,
+      "cap_bytes": 67108864,
+      "payload": "Vec<ProjectChange>",
+      "edge_contexts": [
+        "History forward/reverse diffs, live result detail, uncovered WAL and latest proof are independent retention reasons.",
+        "Expired result use alone releases no other reason."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "load_save",
+        "results"
+      ]
+    },
+    {
+      "role": "request",
+      "rust_variant": "Request",
+      "typed": true,
+      "cap_bytes": 67108864,
+      "payload": "RequestData",
+      "edge_contexts": [
+        "Single origin, unretired result detail, Save original and actual WAL/proof reads retain exact request.",
+        "CID/binding fact does not imply permanent full Request retention."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "load_save",
+        "results"
+      ]
+    },
+    {
+      "role": "history_node",
+      "rust_variant": "HistoryNode",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "HistoryNode",
+      "edge_contexts": [
+        "Retained undo/redo branches retain child nodes; leaves retain entries.",
+        "count/charge alone do not establish liveness."
+      ],
+      "evidence": [
+        "schema",
+        "load"
+      ]
+    },
+    {
+      "role": "history_root",
+      "rust_variant": "HistoryRoot",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "HistoryRoot",
+      "edge_contexts": [
+        "State retains undo/redo; publication_context must be interpreted by actual cold validation.",
+        "History billing omits some dependencies and is not the whole-project liveness graph."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "history_ledger"
+      ]
+    },
+    {
+      "role": "terminal_result",
+      "rust_variant": "TerminalResult",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "TerminalResult",
+      "edge_contexts": [
+        "Retained results and WAL read Terminal fact, validate CID/binding/outcome.",
+        "wal_sequence < expired_result_snapshots_through retires only this result detail use of Request/Diff.",
+        "Fact retirement is not authorized; history/WAL/latest proof can still retain detail objects."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "results"
+      ]
+    },
+    {
+      "role": "state_root",
+      "rust_variant": "StateRoot",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "StateRoot",
+      "edge_contexts": [
+        "Current CP/WAL/frozen candidate/latest proof N-tail-M roots retain exact indexes/history/metadata per use.",
+        "Embedded witness header is interpreted only in its witness context."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "load_save",
+        "save_witness"
+      ]
+    },
+    {
+      "role": "wal_frame",
+      "rust_variant": "WalFrame",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "WalFrame",
+      "edge_contexts": [
+        "Uncovered tip walks to CP boundary; active tail and latest proof protect actual source/state/terminal/entry reads.",
+        "new_objects are declarations, not a complete live set; covered previous digest can be a commitment."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "load_save",
+        "closure"
+      ]
+    },
+    {
+      "role": "checkpoint",
+      "rust_variant": "Checkpoint",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "Checkpoint",
+      "edge_contexts": [
+        "HEAD state and latest save_proof retain their finite verification dependencies.",
+        "source_state_digest/covered_frame_id are audit or boundary commitments, not proof all bodies retired."
+      ],
+      "evidence": [
+        "schema",
+        "load",
+        "load_save"
+      ]
+    },
+    {
+      "role": "publication_plan",
+      "rust_variant": "PublicationPlan",
+      "typed": true,
+      "cap_bytes": 1048576,
+      "payload": "PublicationPlan",
+      "edge_contexts": [
+        "Intent, live publisher and Unknown retain original source/final HEAD, roots and prepared candidate objects.",
+        "Pre-journal objects remain valid held work; source/final digest bind bytes rather than filesystem paths."
+      ],
+      "evidence": [
+        "schema",
+        "publication",
+        "flush",
+        "save"
+      ]
+    }
+  ],
+  "root_holders": [
+    {
+      "id": "disk_roots",
+      "owner": "Session confirmed HEAD / Intent recovery",
+      "states": [
+        "Ready",
+        "Intent"
+      ],
+      "generation": "storage_generation; WAL epoch/ordinal",
+      "acquisition": "Formal load validates selected HEAD roots",
+      "handoff": "Same original plan/confirmed HEAD; not a maintenance epoch",
+      "storage": "persistent",
+      "future_cas_reads": "Yes: CP/WAL/publication/plan",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "schema",
+        "load",
+        "publication"
+      ],
+      "blockers": [
+        "No atomic root-reader snapshot or maintenance barrier"
+      ]
+    },
+    {
+      "id": "runtime",
+      "owner": "reference_format::Runtime",
+      "states": [
+        "accepted",
+        "unknown"
+      ],
+      "generation": "sequence/state_root/live_source; original pending ordinal",
+      "acquisition": "Owning Session accepted state",
+      "handoff": "Original lane owns ACK and installs completed prefix",
+      "storage": "volatile plus persistent confirmed roots",
+      "future_cas_reads": "Yes; indexes, state, unknown and metadata",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "runtime",
+        "pending",
+        "flush"
+      ],
+      "blockers": [
+        "No unified retention root enumeration"
+      ]
+    },
+    {
+      "id": "pending",
+      "owner": "PendingReservations / WalReservation",
+      "states": [
+        "reserved",
+        "projected",
+        "accepted"
+      ],
+      "generation": "original WAL sequence, not only edit cursor",
+      "acquisition": "Accepted original fact/objects under original reservation",
+      "handoff": "ACK moves only original prefix; later tail remains held",
+      "storage": "volatile",
+      "future_cas_reads": "Yes, mixed pending and original CAS",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "pending",
+        "runtime",
+        "projection"
+      ],
+      "blockers": [
+        "Runtime enumerator and no-gap handoff unimplemented"
+      ]
+    },
+    {
+      "id": "projection",
+      "owner": "PublicationLane / PrefixProjectionCarrier",
+      "states": [
+        "Available",
+        "Recovery",
+        "Save",
+        "Extended",
+        "Retired"
+      ],
+      "generation": "LiveSource ordinal; frozen rows; ProjectionSource",
+      "acquisition": "Owning lane claims original job",
+      "handoff": "Original task/claim transition, not observer drop",
+      "storage": "volatile",
+      "future_cas_reads": "Yes: prefix source, projected state and job",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "projection",
+        "flush"
+      ],
+      "blockers": [
+        "Retired name alone is not root retirement"
+      ]
+    },
+    {
+      "id": "flush",
+      "owner": "FrozenFlush / Flight / Snapshot",
+      "states": [
+        "Pending",
+        "Projecting",
+        "Writing",
+        "KnownFailed",
+        "Unknown",
+        "Confirmed"
+      ],
+      "generation": "through_sequence, original HEAD/state/tip",
+      "acquisition": "Freeze original source/pending prefix and writer fence",
+      "handoff": "Confirmed original outcome consumed before ACK",
+      "storage": "volatile plus pre-journal immutable objects",
+      "future_cas_reads": "Yes: original source/projection/job/plan",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "flush",
+        "publication"
+      ],
+      "blockers": [
+        "No GC-visible root registration before object writes"
+      ]
+    },
+    {
+      "id": "save",
+      "owner": "ReferenceSaveFlight / RuntimeCapture",
+      "states": [
+        "Preparing",
+        "Sealed",
+        "Writing",
+        "KnownFailed",
+        "Unknown",
+        "Confirmed",
+        "Complete"
+      ],
+      "generation": "frozen N, original tail M and final publication",
+      "acquisition": "Capture author, logical/physical Saved, indexes and original plan",
+      "handoff": "Owning flight consumes original outcome and hands off exact prefix",
+      "storage": "volatile plus publication plan",
+      "future_cas_reads": "Yes: source/candidate/proof, pending and tail",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "save",
+        "publication",
+        "projection"
+      ],
+      "blockers": [
+        "No unified current/flight/root snapshot"
+      ]
+    },
+    {
+      "id": "unknown",
+      "owner": "PreparedPublication / Intent / late completion",
+      "states": [
+        "pre-journal",
+        "Intent",
+        "Unknown",
+        "Confirmed-unconsumed"
+      ],
+      "generation": "original operation/plan/source/final HEAD",
+      "acquisition": "Original plan retains immutable writes before Intent",
+      "handoff": "Reconcile same original plan; late Applied must be consumed",
+      "storage": "volatile and persistent",
+      "future_cas_reads": "Yes: original source/candidate and plan roots",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "publication",
+        "flush",
+        "save"
+      ],
+      "blockers": [
+        "No maintenance generation or Unknown retirement authority"
+      ]
+    },
+    {
+      "id": "creation",
+      "owner": "CreationPublicationPlan / RestartIntent",
+      "states": [
+        "original creation",
+        "recovering",
+        "confirmed"
+      ],
+      "generation": "exact original creation context/source/final digests",
+      "acquisition": "Original creation recovery receipt",
+      "handoff": "Verify and acknowledge original creation handoff",
+      "storage": "persistent plus owning Session",
+      "future_cas_reads": "Yes: original plan and candidate roots",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "publication",
+        "lifecycle"
+      ],
+      "blockers": [
+        "No GC maintenance registration for original creation"
+      ]
+    },
+    {
+      "id": "import",
+      "owner": "Resource package prepare / staging",
+      "states": [
+        "prepared",
+        "importing",
+        "unknown"
+      ],
+      "generation": "exact input versions and original prepared plan",
+      "acquisition": "Prepared import and authorized package input",
+      "handoff": "Confirmed command/publish or proved abandonment only",
+      "storage": "volatile staging plus immutable objects",
+      "future_cas_reads": "Unproven; exact input revision pins must be tracked",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "package",
+        "publication"
+      ],
+      "blockers": [
+        "Complete staging holders and handoff paths unproven"
+      ]
+    },
+    {
+      "id": "saved_history_archive",
+      "owner": "Current author / logical Saved / physical Saved / Undo / Archive",
+      "states": [
+        "current",
+        "retained",
+        "selected",
+        "archived"
+      ],
+      "generation": "owner, revision, exact image and selection context",
+      "acquisition": "Session state and retained history/load paths",
+      "handoff": "Only explicit policy and validated transition can retire a reason",
+      "storage": "persistent and volatile",
+      "future_cas_reads": "Yes: exact revision content and proof/image roots",
+      "coverage": "DOCUMENTED_ONLY",
+      "evidence": [
+        "schema",
+        "saved_anchor",
+        "load",
+        "load_save",
+        "save_witness"
+      ],
+      "blockers": [
+        "All retained version and dependency policies not enumerated"
+      ]
+    },
+    {
+      "id": "pins",
+      "owner": "User pins / retained versions / dependency pins",
+      "states": [
+        "retained",
+        "exact pinned"
+      ],
+      "generation": "exact asset revision and catalog provenance",
+      "acquisition": "Domain pin/version ownership contract",
+      "handoff": "Explicit permitted release; never budget eviction",
+      "storage": "persistent and volatile sources unknown",
+      "future_cas_reads": "Unproven: exact version closure may read CAS",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "catalog",
+        "saved_anchor",
+        "package"
+      ],
+      "blockers": [
+        "Full pin inventory, policy and retirement contract incomplete"
+      ]
+    },
+    {
+      "id": "resident_lease",
+      "owner": "ProjectAuthorRootLease",
+      "states": [
+        "resident read",
+        "session alive",
+        "expired lifecycle"
+      ],
+      "generation": "exact resident root and Session weak lifecycle",
+      "acquisition": "Existing author root lease plus current permission",
+      "handoff": "Session lifecycle/authorization checks; not persistent CAS reader registration",
+      "storage": "volatile",
+      "future_cas_reads": "Resident body read; must not infer future CAS protection",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "resident_lease"
+      ],
+      "blockers": [
+        "No cross-process or Web Tab GC-visible lease"
+      ]
+    },
+    {
+      "id": "external_readers",
+      "owner": "Native / Web Tab / Run / Export / CLI",
+      "states": [
+        "reading",
+        "cancelled",
+        "closed",
+        "disconnected"
+      ],
+      "generation": "No unified GC root/reader generation",
+      "acquisition": "Root acquisition and visible registration protocol is missing",
+      "handoff": "Window close, TTL or Arc drop alone cannot retire reader",
+      "storage": "process/Tab/host holders incompletely enumerated",
+      "future_cas_reads": "Unproven: lazy readers and exact pins require audit",
+      "coverage": "UNKNOWN",
+      "evidence": [
+        "package",
+        "lifecycle",
+        "resident_lease"
+      ],
+      "blockers": [
+        "Consumer inventory, no-gap registration and renewal missing"
+      ]
+    },
+    {
+      "id": "old_report",
+      "owner": "ProjectSession::retention_report / old saves registry",
+      "states": [
+        "diagnostic"
+      ],
+      "generation": "HEAD before/after only",
+      "acquisition": "Legacy state/history/published roots and saves() flights",
+      "handoff": "No new reference lane enumeration or release authority",
+      "storage": "diagnostic only",
+      "future_cas_reads": "Conservative generic scanner may inspect bytes",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "old_report",
+        "old_flights",
+        "old_retention"
+      ],
+      "blockers": [
+        "Generic scanner/old save roots do not cover reference lane"
+      ]
+    },
+    {
+      "id": "future_roots",
+      "owner": "Future P4 manifests/pages/chunks and unclassified holders",
+      "states": [
+        "not registered"
+      ],
+      "generation": "Unknown schema/root/lease generation",
+      "acquisition": "Manual source and role review required",
+      "handoff": "Never infer handoff from missing current roots",
+      "storage": "unknown",
+      "future_cas_reads": "Unknown",
+      "coverage": "UNKNOWN",
+      "evidence": [
+        "schema",
+        "codec"
+      ],
+      "blockers": [
+        "Any new schema, holder or reader blocks progression"
+      ]
+    }
+  ]
+}

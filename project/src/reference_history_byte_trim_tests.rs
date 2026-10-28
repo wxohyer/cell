@@ -437,6 +437,11 @@ fn real_history_byte_trim_resumes_original_b_candidate_without_deleting_author_a
             rounds += 1;
             assert!(rounds < 32);
             step = match step {
+                ReferencePrepareStep::Resource { task } => {
+                    let storage = f.session.storage.clone();
+                    let completion = task.run(&storage).await;
+                    f.session.continue_reference_resource(completion).unwrap()
+                }
                 ReferencePrepareStep::History { candidate, task } => {
                     assert_eq!(candidate.request, original);
                     assert_eq!(candidate.entry_reference_for_test(), Some(entry.clone()));

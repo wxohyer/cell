@@ -28,6 +28,14 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 当前决策
 
+- [ADR-0044：联合资源生命周期与稀疏 Saved](0044-resource-lifecycle-and-sparse-saved.md)
+
+- [ADR-0043：已有资产路径与逻辑保存选择](0043-reference-asset-paths-and-saved-selection.md)
+
+- [ADR-0042：纯目录删除记录与原路径恢复](0042-folder-trash-bundle-and-restore.md)
+
+- [ADR-0041：纯空目录子树改名、移动与默认目录策略](0041-empty-folder-subtree-rename-and-move.md)
+
 - [ADR-0040：目录三层持久根与正式创建命令](0040-reference-project-folders-and-creation.md)
 
 - [ADR-0039：正常项目分片、设置事务与有效能力](0039-reference-project-settings-and-effective-capabilities.md)

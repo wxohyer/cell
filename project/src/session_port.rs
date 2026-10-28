@@ -224,6 +224,21 @@ pub trait ProjectSessionQueryPort {
             "provider has no synchronous bound asset authorization",
         ))
     }
+    /// 归档元数据延迟交付前的当前授权：project.view与所有known owner的asset.view。
+    /// 不读取存储；身份来自active union retired，空集合仍校验project.view。
+    fn authorize_resource_archive_asset_views(
+        &self,
+        _project: db::ProjectId,
+        _assets: &[db::AssetId],
+        _expected_revision: crate::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "authorize resource archive asset views",
+            "provider has no synchronous archive asset authorization",
+        ))
+    }
+
     /// Current Principal/policy project.view and asset.view, with asset existence
     /// from the last Published root. Project permission precedes existence checks.
     /// Dirty author deletion does not retire an otherwise authorized Saved source.
@@ -670,6 +685,34 @@ pub trait ProjectSessionQueryPort {
                 ProjectSessionErrorCode::Unsupported,
                 "query project folders source",
                 "provider does not support explicit project folder sources",
+            ))
+        })
+    }
+
+    /// 完整有界的只读归档元数据；任一当前asset.view拒绝则整体拒绝，不过滤完整集合。
+    fn query_project_resource_archive_source(
+        &self,
+        _query: crate::ProjectResourceArchiveSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceArchiveSourceView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project resource archive source",
+                "provider does not support explicit project resource archive sources",
+            ))
+        })
+    }
+
+    /// 仅资产路径投影，不代表正文或完整Saved Explorer。
+    fn query_project_asset_paths_source(
+        &self,
+        _query: crate::ProjectAssetPathsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPathsSourceView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project asset paths source",
+                "provider does not support explicit project asset path sources",
             ))
         })
     }

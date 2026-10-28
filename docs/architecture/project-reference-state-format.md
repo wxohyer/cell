@@ -1,5 +1,10 @@
 # 项目引用状态格式
 
+2026-10-28当前补充：C2–C5联合资源生命周期候选已统一ResourceArchive与稀疏Saved；
+具体字段、原预算及兼容拒绝边界见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+下文保留早期纵切片设计，不能以旧owner等集或Folders trash约定解释当前候选；
+本批实施与实际验收状态以[阶段记录](../development/large-document-p2-p3-progress.md)为准。
+
 2026-10-26 重审说明：本文记录实现候选所依据的阶段格式设计。用户已完成 P2–P6
 整体方案审阅并批准恢复实施；新的[总体设计修订稿](large-document-authoring-and-storage-design.md)与
 [实施计划](../development/large-document-authoring-implementation-plan.md)已批准。

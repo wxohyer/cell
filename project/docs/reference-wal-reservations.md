@@ -1,11 +1,31 @@
 # 受限引用项目与 WAL 预留（P3-R1/R2）
 
-状态：2026-10-27，R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
+状态：2026-10-28，R4C1已有资产路径的CLI/无界面核心门已通过，R4C其余能力仍按矩阵推进；
+R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
 真实Blueprint/Fs、NativePort健康事件及Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
 [阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
 这不是整个 P3、normal-project 或 P4 容量完成；[批准计划](../../docs/development/large-document-authoring-implementation-plan.md)
 继续约束后续工作。
+
+## R4C2–C5：联合资源生命周期候选
+
+本批并行开发、整体冻结后统一测试，Core、Native真实文件、真实IndexedDB、Host及
+实际CLI原项目恢复/冷开/正常关闭均已通过，独立提交与旧候选退出边界见阶段记录。原Command与
+ProjectSession继续独占作者、历史、保存与恢复；producer只准备候选。Archive取代
+Folders中的trash，Author/SelectedSaved/Published各有真实根。Saved index可稀疏，
+同层活动最多2项，旧Selected与新Author之间最多4条变化；创建首次无pin且parent=None。
+
+资源来源witness实际读取原StateRoot及完整库存，正文强proof仅覆盖操作真实所需材料；
+历史Archive选择FULL hydration与真实闭包，完整Catalog表不隐式提升无关活动正文。
+原job/History/CAS等限额保持，材料缺坏、冲突或超额拒绝不装半状态。已接受永久身份
+不复用，Undo未发布birth留下的防复用身份不开放公共Restore。
+
+逻辑选择与物理发布分别校验。即使Author等于Selected，实际Published不同仍须真实
+保存及当前权限；无逻辑变化边不制造空checkpoint。恢复独立重算原CID对应历史身份，
+不再次分配Create/Copy身份，不改原Entry。详细字段、scope与平台任务合同见
+[ADR-0044](../../docs/adr/0044-resource-lifecycle-and-sparse-saved.md)，
+分层验收见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
 ## 范围
 
@@ -77,6 +97,73 @@ Future+PinBox大小（≤32KiB）收work/stage/resident，再构造/分配；后
 费用。所有平台同样保原读取/validator，未抬wasm stack/timeout。该边界针对本片已复现
 的mixed cold-open栈布局风险；实际原候选、诊断及最终clean的证据分别登记，不扩成
 全浏览器/深度容量证明。
+
+## R4B2：纯空子树改名和移动
+
+默认目录仅初始化/旧None作seed。显式作者folders投影严格从集合出发，空标准目录也
+可改名/移动，不按默认表补回旧路径。Folder-only原targets整批先验，循环/重叠/冲突/
+含资产拒绝后再构候选；原Clock策略留在旧wrapper，reference/cold共用纯候选。
+每个实际变化根使用原EntryRenamed/EntryMoved表示整棵子树prefix；完整SetFolder与
+before/after roots核所有后代，反向事件用新路径。未变化根不产生事件，整批No-op用
+ResultOnly且旧None不升级，不改作者cursor/history；结果事实仍按原CID合同保留。
+
+Save不能把warm durable-history cache当frozen N库存。最终Save对完整可达历史节点
+metadata作有界fresh投影（最多1999节点），独立batch经merge_charged组装且最终D
+显式保本次history实际keys，避免pending prefix差集抹掉重新需要的节点；实际编码、
+ledger、D声明、CAS及读回验证
+沿原预算；不放宽reader/ByteVerifiedCache或借全CAS存在抹漏项。普通接受保原缓存。
+有限代价与后续优化边界见[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
+GUI/属性/渲染和Preview仍不在本片；目录Delete/Restore、含资产子树后续收口。
+
+## R4B3：纯目录删除记录与原路径恢复
+
+现有Role::Folders将活动paths与可选trash作为同一快照；空trash省略保旧规范字节。
+每条记录为原root和完整folders，内部排序/唯一/root闭包严格验证，跨记录及活动集合
+允许路径复用。权威仍在ProjectResourceState，三来源的source token覆盖完整bundle；
+正式查询增加deleted_subtrees，不能作为资产墓碑或完整Saved Explorer。
+
+Delete/Restore复用共同纯候选与原Folder effect、Single cause、CID/Entry及正反Diff，
+仅无资产Folder子树。13个标准逻辑目录继续seed-only普通策略，显式快照不重生旧路径。
+Restore不覆盖占用、不补缺父，先删子后删父的记录按父先子恢复；旧trash不随活动祖先
+rename/move重写，同root记录未恢复前不能重复删除。Host独立Restore路由及当前授权
+与Core一致，prepare/cancel保持原权威和历史。
+
+所有clone/encode/read/replay/Save检查均包含trash。总2048按活动加每条记录的路径
+出现次数计，原root重复元数据计入1MiB，单path1024/深度512与8MiB编码上限保持。
+Folders lexical depth5/items24602/string6144；serde前按实际词法项数乘64预留typed
+开销，checked算术和原三轴预算不变，不为小对象固定收最大profile费用。
+
+SaveAll、Checkpoint/Preserve、N/tailM与UndoSave保整个bundle；即使活动集合已相同，
+trash不同仍dirty。部分scope不选目录；冷恢复hydrate完整活动集合与记录，不能用
+Catalog或缓存补全。保B1有界future与B2 fresh History metadata/final D carry，原闭包
+与字节校验不放宽。合同见[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)，
+动态结果、证据继承和本轮未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
+## R4C1：已有资产路径与保存选择
+
+R4C当前矩阵重新区分Asset路径元数据与owner birth/death、墓碑和完整copy/remap。
+首片只支持已有合法owner Asset Rename与全Asset Move，不增加2-owner/no-deps范围。
+共同纯路径reducer生成完整候选；reference使用SetAssetPath窄可逆操作，不把后来保存
+的revision pin、时间或Settings替换成旧整记录。原目标批次、权限、No-op与原CID保留。
+
+AssetPaths effect复用Role::Catalog的before/after证明，StateRoot的可选
+selected_asset_catalog只解释路径/名称选择；dirty按typed有序投影比较，不按整个
+Catalog hash。Author/SelectedSaved/Published查询区分path token与raw Catalog token，
+不能当完整Saved Explorer。仅SaveAll选择路径，局部保存隔离，path-only保存不造
+无变化的内容revision。N物理路径、M作者尾部与UndoSave逻辑选择分别核验。
+
+本片三个原source proofs必填：Folders.before_catalog、Settings.before_folders、
+AssetPaths.before_folders。它们由原producer实际put声明并在cold实读，不以当前状态
+猜旧源；leaf继续完整source候选与双Diff/requirements/原身份验证。两栈与WAL交叉核
+路径投影、目录和设置维度，Execute更核raw来源；Undo/Redo保后发布元数据，不放宽
+父闭包或empty-subtree。缺字段旧effect明确拒绝，不补猜/改写旧Entry，Role与全局
+VERSION不新增。所有proof进入原RequiredCollector/ledger/Source C/D与三轴预算。
+
+同步Undo/SavedSelection所需Catalog缓存绑定原完整ObjectRef并typed重编码核对，只
+共享已验证Arc；尾重放token carrier有界并先预算，不提供CAS存在信用。保原有界
+cold future、fresh History metadata与final D carry。设计见
+[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，实际测试、
+CLI/Native/真实IDB与未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
 ## 接受与预留
 

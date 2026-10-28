@@ -74,6 +74,7 @@ async fn verify_payload<S: AsyncStorage>(
         }
         Role::Catalog => typed::<S, db::ResourceCatalog>(storage, project, reference, b).await,
         Role::Folders => typed::<S, Folders>(storage, project, reference, b).await,
+        Role::ResourceArchive => typed::<S, ResourceArchive>(storage, project, reference, b).await,
         Role::Settings => typed::<S, db::ProjectSettings>(storage, project, reference, b).await,
         Role::PublishedCommit => typed::<S, PublishedCommit>(storage, project, reference, b).await,
         Role::Image => typed::<S, Image>(storage, project, reference, b).await,

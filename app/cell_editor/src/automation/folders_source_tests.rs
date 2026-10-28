@@ -440,3 +440,218 @@ fn production_folder_delegation_accepts_exact_project_view_and_prepare_cancel_is
     .unwrap();
     assert!(!folders.folders.iter().any(|p| p.as_str() == "ReviewedOnly"));
 }
+
+#[cfg(unix)]
+#[test]
+fn production_restore_grant_prepares_opaque_plan_and_cancel_preserves_full_trash_bundle() {
+    use crate::automation::authorization::{authorize_delegation, authorize_host_operation};
+    let (_provider, session, mut app) = fixture();
+    create_folder(&session, "HostTrash");
+    let target = ProjectEntryRef::Folder {
+        path: db::AssetPath::new("HostTrash").unwrap(),
+    };
+    for command in [
+        ProjectCommand::CreateFolder {
+            parent: target.clone(),
+            name: "Empty".into(),
+        },
+        ProjectCommand::DeleteEntries {
+            targets: vec![target.clone()],
+        },
+    ] {
+        let plan = pollster::block_on(session.prepare_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            "formal Host restore fixture".into(),
+            session.current_project_revision().unwrap(),
+            session.edit_cursor().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            pollster::block_on(session.apply_prepared_session_edit(plan))
+                .unwrap()
+                .status,
+            ProjectSessionEditStatus::AcceptedInSession
+        );
+    }
+    let expected: Vec<_> = [
+        ProjectFoldersSource::Author,
+        ProjectFoldersSource::SelectedSaved,
+        ProjectFoldersSource::Published,
+    ]
+    .into_iter()
+    .map(|source| {
+        pollster::block_on(session.query_project_folders_source(query(&session, source))).unwrap()
+    })
+    .collect();
+    assert_eq!(
+        expected[0].deleted_subtrees,
+        vec![ProjectFolderTombstone {
+            root: db::AssetPath::new("HostTrash").unwrap(),
+            folders: vec![
+                db::AssetPath::new("HostTrash").unwrap(),
+                db::AssetPath::new("HostTrash/Empty").unwrap()
+            ],
+        }]
+    );
+    assert!(expected[1..].iter().all(|v| v.deleted_subtrees.is_empty()));
+    let cursor = session.edit_cursor().unwrap();
+    let history = session.history_state().unwrap();
+    let catalog = session.current_catalog().unwrap();
+    let scope = db::project_scope(&catalog).unwrap();
+    let command = ProjectCommand::RestoreEntries {
+        targets: vec![target],
+    };
+    assert_eq!(command_operation(&command), "command.prepare.restore");
+    let plan = pollster::block_on(session.prepare_session_edit(
+        cell_id::SystemIdGenerator.generate(),
+        command.clone(),
+        "real restore requirements".into(),
+        session.current_project_revision().unwrap(),
+        cursor,
+    ))
+    .unwrap();
+    let requirements = plan.authorization_requirements();
+    assert!(
+        requirements
+            .iter()
+            .any(|r| r.capability.as_str() == "project.resource.restore")
+    );
+    assert!(
+        !requirements
+            .iter()
+            .any(|r| r.capability.as_str() == "project.resource.delete")
+    );
+    assert!(authorize_delegation(
+        "command.prepare.restore",
+        requirements,
+        Some(&scope),
+        true
+    ));
+    assert!(!authorize_delegation(
+        "command.prepare.restore",
+        requirements,
+        Some(&scope),
+        false
+    ));
+    let foreign: cell_permission::ScopePath = "project/foreign-restore-project".parse().unwrap();
+    assert!(!authorize_host_operation(
+        "command.prepare.restore",
+        requirements,
+        Some(&foreign),
+        true,
+        true
+    ));
+    drop(plan);
+    let authorize = |operation: &str, requirements: &[AuthorizationRequirement]| {
+        authorize_host_operation(operation, requirements, Some(&scope), true, true)
+    };
+    let readonly = |operation: &str, requirements: &[AuthorizationRequirement]| {
+        authorize_host_operation(operation, requirements, Some(&scope), false, true)
+    };
+    let deny_restore = |operation: &str, requirements: &[AuthorizationRequirement]| {
+        operation != "command.prepare.restore"
+            && authorize_host_operation(operation, requirements, Some(&scope), true, true)
+    };
+    assert!(
+        deny_restore("command.prepare.delete", &[]),
+        "the negative grant still permits Delete and must specifically deny Restore"
+    );
+    let current = || HostContext {
+        session: Some(session.clone()),
+        session_generation: 0,
+        state: json!({}),
+        busy: false,
+        admission: HostAdmission::default(),
+        runtime_access: None,
+        authorize: &authorize,
+    };
+    let profile = super::super::schema::project_folder_authoring_profile();
+    assert_eq!(profile["pure_folder_tombstones_supported"], true);
+    assert_eq!(profile["asset_tombstones_supported"], false);
+    assert_eq!(profile["producer_scope"], "asset_free_folder_subtrees");
+    for check in [
+        HostContext {
+            authorize: &readonly,
+            ..current()
+        },
+        HostContext {
+            authorize: &deny_restore,
+            ..current()
+        },
+    ] {
+        let checked = checked_test_request(
+            &app,
+            &session,
+            0,
+            Request::Prepare {
+                command: command.clone(),
+                label: "restore denied by current Host grant".into(),
+                expected_revision: session.current_project_revision().unwrap(),
+            },
+        );
+        assert_eq!(
+            dispatch(&mut app, checked, &check).unwrap_err().code,
+            "permission_denied"
+        );
+    }
+    let caps = host_capabilities(&current());
+    let restore_cap = caps["effective_authoring"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["tag"] == "restore_entries")
+        .unwrap();
+    assert_eq!(restore_cap["implemented"], true);
+    assert_eq!(restore_cap["supported"], true);
+    let checked = checked_test_request(
+        &app,
+        &session,
+        0,
+        Request::Prepare {
+            command,
+            label: "production restore review".into(),
+            expected_revision: session.current_project_revision().unwrap(),
+        },
+    );
+    let started = dispatch(&mut app, checked, &current()).unwrap();
+    let id = started["operation"].as_str().unwrap();
+    let done = app.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(done.id, id);
+    assert!(matches!(
+        &done.result,
+        Finished::Prepared { plan: Ok(_), .. }
+    ));
+    app.tx.send(done).unwrap();
+    app.pump(current(), &mut |_| Ok(json!({})));
+    let OperationState::Completed { result } = &app.receipts[id].state else {
+        panic!("real Restore delegation must deliver original opaque plan")
+    };
+    let prepared = result["prepared"].as_str().unwrap().to_owned();
+    assert!(app.prepared.contains_key(&prepared));
+    assert_eq!(
+        dispatch(
+            &mut app,
+            Request::CancelPrepared {
+                prepared: prepared.clone()
+            },
+            &current()
+        )
+        .unwrap()["cancelled"],
+        true
+    );
+    assert!(!app.prepared.contains_key(&prepared));
+    assert_eq!(session.edit_cursor().unwrap(), cursor);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.current_catalog().unwrap(), catalog);
+    for before in expected {
+        let after = pollster::block_on(
+            session.query_project_folders_source(query(&session, before.source)),
+        )
+        .unwrap();
+        assert_eq!(
+            after, before,
+            "prepare/cancel preserves the independent complete Core bundle"
+        );
+    }
+}

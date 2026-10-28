@@ -29,16 +29,27 @@ mod explorer_projection;
 mod external;
 mod external_plan;
 mod history;
+mod project_storage_host;
 pub(crate) use history::settings;
 pub use history::{
     PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
     PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
-    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFoldersCoverage,
-    ProjectFoldersSource, ProjectFoldersSourceQuery, ProjectFoldersSourceView,
+    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFolderTombstone,
+    ProjectFoldersCoverage, ProjectFoldersSource, ProjectFoldersSourceQuery,
+    ProjectFoldersSourceView,
+};
+pub use history::{
+    ProjectAssetPathRecord, ProjectAssetPathsCoverage, ProjectAssetPathsSource,
+    ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
 };
 pub use history::{
     ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
     ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
+};
+pub use history::{
+    ProjectResourceArchiveCoverage, ProjectResourceArchiveEntrySummary,
+    ProjectResourceArchiveSource, ProjectResourceArchiveSourceQuery,
+    ProjectResourceArchiveSourceView,
 };
 pub use history::{ProjectSettingsSource, ProjectSettingsSourceQuery, ProjectSettingsSourceView};
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
@@ -123,6 +134,7 @@ mod recovery_record_transport;
 mod registry;
 mod remote_http;
 mod resource_operation;
+pub use resource_operation::{ProjectResourceBodyTransition, ProjectResourceTopologyState};
 mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;

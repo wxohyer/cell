@@ -307,7 +307,7 @@ fn known_failed_lost_completion_redelivers_original_failure_without_publication(
             "real maintenance consumer must await the Preparing Save lane"
         );
         let source = f.session.reference.as_ref().unwrap().state_root.clone();
-        let storage = ReadFaultFs::new(f.session.storage.clone());
+        let storage = ReadFaultFs::new(f.session.storage.as_inner().clone());
         storage.arm_state_read(&source);
         let completed = frozen.publish(&storage).await;
         evidence(
@@ -396,7 +396,7 @@ fn foreign_success_and_error_save_completion_do_not_poison_receiver_or_owner_lan
                 .await
                 .unwrap();
             let frozen = owner.session.freeze_prepared_session_save(plan).unwrap();
-            let storage = ReadFaultFs::new(owner.session.storage.clone());
+            let storage = ReadFaultFs::new(owner.session.storage.as_inner().clone());
             if fail {
                 storage.arm_state_read(&owner.session.reference.as_ref().unwrap().state_root);
             }
@@ -651,7 +651,7 @@ fn actual_publisher_projecting_cancel_returns_original_job_and_resumes_natural_c
         .unwrap();
         let gate = Arc::new(Mutex::new(CheckpointGateState::default()));
         let storage = CheckpointReadGate {
-            inner: f.session.storage.clone(),
+            inner: f.session.storage.as_inner().clone(),
             path: crate::publication::resource_object_path(initial.source_checkpoint.digest)
                 .unwrap(),
             gate: gate.clone(),
@@ -835,7 +835,7 @@ fn original_flush_source_intent_and_final_ack_errors_reconcile_same_plan_and_pre
                 .prepare()
                 .unwrap();
             let storage = HeadBoundaryFs {
-                inner: f.session.storage.clone(),
+                inner: f.session.storage.as_inner().clone(),
                 attempts: AtomicU64::new(0),
                 delegates: AtomicU64::new(0),
                 fail_at,
@@ -909,7 +909,7 @@ fn same_project_readonly_foreign_completion_preserves_exact_owner_lane() {
             .await
             .unwrap();
         let frozen = owner.session.freeze_prepared_session_save(plan).unwrap();
-        let storage = ReadFaultFs::new(owner.session.storage.clone());
+        let storage = ReadFaultFs::new(owner.session.storage.as_inner().clone());
         let completed = frozen.publish(&storage).await;
         let original = owner
             .session

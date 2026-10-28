@@ -100,7 +100,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> ProjectResourceSession<crate::staging::BorrowedStorage<'_, S>, G> {
         ProjectResourceSession {
             reference: None,
-            storage: crate::staging::BorrowedStorage(&self.storage),
+            storage: crate::project_storage_host::ProjectStorageHost::new(
+                crate::staging::BorrowedStorage(self.storage.as_inner()),
+            ),
             ids: self.ids.clone(),
             state: self.state.clone(),
             revision: self.revision,
@@ -170,7 +172,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectSessionEditRequest,
     ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
         if self.reference.is_some() {
-            let mut candidate = self.prepare_reference_candidate(request)?;
+            let mut candidate = if self
+                .needs_reference_resource_materialization(&request.command.command)
+            {
+                self.verify_read_authority(&OperationContext::default())
+                    .await
+                    .map_err(|e| {
+                        ProjectCommandError::new(ProjectErrorCode::RevisionConflict, e.to_string())
+                    })?;
+                let completion = self
+                    .capture_reference_resource_task(request)?
+                    .run(&self.storage)
+                    .await;
+                self.validate_reference_maintenance(&completion.input.ticket, request)?;
+                let output = completion.result?;
+                self.prepare_reference_candidate_inner(request, Some((completion.input, output)))?
+            } else {
+                self.prepare_reference_candidate(request)?
+            };
             let mut continuations = 0u64;
             let mut prepared = loop {
                 if continuations > super::reference_maintenance::MAX_REFERENCE_PREPARE_CONTINUATIONS
@@ -252,7 +271,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // session. The original allocator is cloned, never advanced by preparation.
         let mut snapshot = ProjectResourceSession {
             reference: None,
-            storage: crate::staging::BorrowedStorage(&self.storage),
+            storage: crate::project_storage_host::ProjectStorageHost::new(
+                crate::staging::BorrowedStorage(self.storage.as_inner()),
+            ),
             ids: self.ids.clone(),
             state: self.state.clone(),
             revision: self.revision,
@@ -622,6 +643,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             continuations += 1;
             match step? {
                 ReferencePrepareStep::Ready(plan) => return Ok(plan),
+                ReferencePrepareStep::Resource { task } => {
+                    let completion = task.run(&self.storage).await;
+                    step = self.continue_reference_resource(completion);
+                }
                 ReferencePrepareStep::History { candidate, task } => {
                     task.drive().await?;
                     step = self.continue_reference_candidate(candidate);
@@ -678,6 +703,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             return Ok(ReferencePrepareStep::Maintenance {
                 ticket: self.capture_reference_maintenance(request)?,
                 prepared: None,
+            });
+        }
+        if self.needs_reference_resource_materialization(&request.command.command) {
+            return Ok(ReferencePrepareStep::Resource {
+                task: self.capture_reference_resource_task(request)?,
             });
         }
         let candidate = self.prepare_reference_candidate(request)?;

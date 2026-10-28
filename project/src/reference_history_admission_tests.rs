@@ -32,6 +32,11 @@ async fn finish_original(
     let mut previous_remaining: Option<refs::BudgetAllowance> = None;
     for _ in 0..1024 {
         step = match step {
+            ReferencePrepareStep::Resource { task } => {
+                let storage = f.session.storage.clone();
+                let completion = task.run(&storage).await;
+                f.session.continue_reference_resource(completion).unwrap()
+            }
             ReferencePrepareStep::History { candidate, task } => {
                 assert_eq!(&candidate.request, request);
                 let before = task.probe_for_test().unwrap();

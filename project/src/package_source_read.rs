@@ -46,8 +46,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 context,
             )
             .await?;
-        let kind = self.state().catalog.assets[&request.asset].kind.clone();
-        let adapter = self.adapter_for(request.asset).map_err(|e| {
+        // 明确immutable revision已由下层按当前权限核验；退休只改变可见性，不删除身份。
+        let kind = self
+            .state()
+            .catalog
+            .assets
+            .get(&request.asset)
+            .or_else(|| self.state().catalog.retired_assets.get(&request.asset))
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::NotFound,
+                    "read saved author document",
+                    "resource identity is no longer known",
+                )
+            })?
+            .kind
+            .clone();
+        let adapter = self.known_adapter_for(request.asset).map_err(|e| {
             ProjectSessionPortError::from_command("read saved author document", e.code, e.message)
         })?;
         adapter.validate_commit(&read.bytes).map_err(|e| {

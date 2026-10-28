@@ -157,9 +157,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
     }
 
-    #[cfg(feature = "memory-first-authoring")]
-    pub(super) fn has_dirty_author_copies(&self) -> bool {
-        self.state.has_dirty_author_copies()
+    pub(crate) fn has_dirty_author_copies(&self) -> bool {
+        if self.reference.is_some() {
+            // Archive保留删除时的dirty事实；当前作者正文只属于活动working copy。
+            // 墓碑本身未选择或未发布，由资源/Archive根比较继续判定。
+            self.state.working_copies.values().any(|copy| copy.dirty)
+        } else {
+            self.state.has_dirty_author_copies()
+        }
     }
 
     /// 原作者Settings相对logical Saved选择的dirty；不把物理发布回滚成作者。
@@ -177,14 +182,45 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     pub fn has_unpublished_edits(&self) -> bool {
         if let Some(reference) = &self.reference {
-            return reference.folders_ref != reference.selected_folders_ref
+            let logical = !super::reference_resources::same_resource_metadata(
+                &self.state.catalog,
+                reference.selected_resource_catalog_value.as_ref(),
+            ) || reference.folders_ref != reference.selected_folders_ref
+                || reference.archive != reference.selected_archive
                 || reference.settings != reference.selected_settings
-                || reference.owners.iter().any(|(owner, current)| {
-                    reference
-                        .selections
-                        .get(owner)
-                        .is_none_or(|saved| saved.image != current.image)
+                || !reference.owners.keys().eq(reference.selections.keys())
+                || reference.owners.iter().any(|(id, owner)| {
+                    reference.selections.get(id).is_none_or(|saved| {
+                        saved.image != owner.image || saved.author_revision != owner.revision
+                    })
                 });
+            let physical = self.published_state.as_ref().is_none_or(|published| {
+                !super::reference_resources::same_resource_metadata(
+                    &self.state.catalog,
+                    &published.catalog,
+                )
+            }) || reference.folders_ref != reference.physical_folders
+                || reference.archive != reference.physical_archive
+                || reference.settings != reference.physical_settings
+                || !reference
+                    .owners
+                    .keys()
+                    .eq(reference.physical_selections.keys())
+                || reference.owners.iter().any(|(id, owner)| {
+                    reference
+                        .physical_selections
+                        .get(id)
+                        .is_none_or(|physical| {
+                            physical.image != owner.image
+                                || physical.author_revision != owner.revision
+                                || reference.selections.get(id).is_some_and(|logical| {
+                                    logical.image == owner.image
+                                        && logical.author_revision == owner.revision
+                                        && logical.revision != physical.revision
+                                })
+                        })
+                });
+            return logical || physical;
         }
         self.published_state.is_some()
     }

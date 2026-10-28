@@ -151,6 +151,55 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.authorize(principal, "project.resource.create").is_ok(),
             false,
         );
+        for (tag, capability) in [
+            ("rename_entry", "project.resource.rename"),
+            ("move_entries", "project.resource.move"),
+            ("delete_entries", "project.resource.delete"),
+            ("restore_entries", "project.resource.restore"),
+        ] {
+            push(
+                &mut commands,
+                tag,
+                true,
+                self.authorize(principal, capability).is_ok(),
+                false,
+            );
+        }
+        let save_authorized = save_authorized
+            && (super::reference_asset_paths::same_paths(
+                &self.state.catalog,
+                reference.selected_resource_catalog_value.as_ref(),
+            ) || self.authorize(principal, "project.domain.commit").is_ok());
+        let save_authorized = save_authorized
+            && (reference.archive == reference.selected_archive
+                || self.authorize(principal, "project.domain.commit").is_ok());
+        push(
+            &mut commands,
+            "create_asset",
+            self.domain_adapters.iter().any(|a| {
+                a.persistence_descriptor().is_some()
+                    && a.initial_document_size_upper_bound().is_some()
+            }),
+            self.authorize(principal, "project.resource.create").is_ok(),
+            false,
+        );
+        push(
+            &mut commands,
+            "duplicate_assets",
+            true,
+            self.authorize(principal, "project.resource.duplicate")
+                .is_ok()
+                && self.authorize(principal, "project.resource.create").is_ok(),
+            query.asset.is_none(),
+        );
+        push(
+            &mut commands,
+            "set_entrypoint",
+            true,
+            self.authorize(principal, "project.resource.set_entrypoint")
+                .is_ok(),
+            false,
+        );
         push(&mut commands, "save_all", true, save_authorized, false);
         push(
             &mut commands,
@@ -266,16 +315,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         for tag in [
             "refresh_project_settings",
-            "create_asset",
-            "rename_entry",
-            "move_entries",
-            "duplicate_assets",
-            "delete_entries",
-            "restore_entries",
             "import_resource_graph",
             "import_files",
             "replace_asset_content",
-            "set_entrypoint",
             "extract_domain_artifact",
             "create_checkpoint",
             "restore_checkpoint",
@@ -289,7 +331,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             project: query.project,
             revision: self.revision,
             cursor: self.edit_cursor(),
-            authority_profile: "reference_scalar_settings_folders_v1".into(),
+            authority_profile: "reference_canonical_resources_v1".into(),
             query_scope: if query.asset.is_some() {
                 "asset"
             } else {
@@ -312,9 +354,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .collect(),
             unchanged_settings_fields: vec!["main".into(), "icon".into()],
             limitations: vec![
-                "two_owner_no_dependencies".into(),
+                "two_active_two_selected_no_dependencies".into(),
+                "asset_or_folder_homogeneous_path_targets".into(),
+                "asset_paths_save_all_only".into(),
+                "mixed_asset_folder_move_unsupported".into(),
                 "request_admission_required".into(),
-                "folders_create_only".into(),
+                "known_identities_2048".into(),
+                "born_or_physical_absent_document_requires_save_all".into(),
+                "original_identity_resource_lifecycle".into(),
+                "folder_identity_is_path".into(),
+                "standard_folders_seed_only".into(),
             ],
         })
     }

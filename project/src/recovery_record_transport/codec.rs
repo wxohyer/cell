@@ -397,6 +397,10 @@ enum Mode {
     Copy,
     Tombstone,
     CopyMap,
+    Topology,
+    TombstoneList,
+    BodyTransitions,
+    BodyTransition,
 }
 struct Check<'a> {
     mode: Mode,
@@ -432,7 +436,10 @@ impl<'de> Visitor<'de> for Check<'_> {
         f.write_str("canonical bounded recovery transport")
     }
     fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> std::result::Result<(), A::Error> {
-        if self.mode == Mode::Operations || self.mode == Mode::BodyTable {
+        if matches!(
+            self.mode,
+            Mode::Operations | Mode::BodyTable | Mode::TombstoneList | Mode::BodyTransitions
+        ) {
             return Err(A::Error::custom("array required"));
         }
         if self.mode == Mode::Copy {
@@ -480,6 +487,16 @@ impl<'de> Visitor<'de> for Check<'_> {
                 (Mode::Op, "before" | "after") if tag.as_deref() == Some("set_tombstone") => {
                     Mode::Tombstone
                 }
+                (Mode::Op, "before" | "after")
+                    if tag.as_deref() == Some("apply_resource_topology") =>
+                {
+                    Mode::Topology
+                }
+                (Mode::Op, "bodies") if tag.as_deref() == Some("apply_resource_topology") => {
+                    Mode::BodyTransitions
+                }
+                (Mode::Topology, "tombstones") => Mode::TombstoneList,
+                (Mode::BodyTransition, "before" | "after") => Mode::Copy,
                 (Mode::Tombstone, "working_copies") => Mode::CopyMap,
                 (Mode::CopyMap, _) => Mode::Copy,
                 _ => Mode::Any,
@@ -495,7 +512,14 @@ impl<'de> Visitor<'de> for Check<'_> {
         Ok(())
     }
     fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> std::result::Result<(), A::Error> {
-        if !matches!(self.mode, Mode::Any | Mode::BodyTable | Mode::Operations) {
+        if !matches!(
+            self.mode,
+            Mode::Any
+                | Mode::BodyTable
+                | Mode::Operations
+                | Mode::TombstoneList
+                | Mode::BodyTransitions
+        ) {
             return Err(A::Error::custom("object required"));
         }
         let mut n = 0u64;
@@ -517,10 +541,11 @@ impl<'de> Visitor<'de> for Check<'_> {
                 }
                 break;
             }
-            let mode = if self.mode == Mode::Operations {
-                Mode::Op
-            } else {
-                Mode::Any
+            let mode = match self.mode {
+                Mode::Operations => Mode::Op,
+                Mode::TombstoneList => Mode::Tombstone,
+                Mode::BodyTransitions => Mode::BodyTransition,
+                _ => Mode::Any,
             };
             if seq
                 .next_element_seed(Check {

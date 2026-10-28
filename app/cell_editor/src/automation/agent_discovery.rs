@@ -15,6 +15,7 @@ pub fn command_host_operation(tag: &str) -> Option<&'static str> {
         "move_entries" => "command.prepare.move",
         "duplicate_assets" => "command.prepare.duplicate",
         "delete_entries" => "command.prepare.delete",
+        "restore_entries" => "command.prepare.restore",
         "set_entrypoint" => "command.prepare.set_entrypoint",
         "update_project_settings" => "command.prepare.settings",
         "save_all" => "project.save_all",
@@ -53,6 +54,10 @@ pub fn effective_capabilities(
     value["observation_only"] = json!(true);
     value["request_admission_required"] = json!(true);
     value["supported_prepare_commands"] = json!(supported_prepare_commands(&value));
+    value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();
+    value["project_asset_path_authoring"] = super::schema::project_asset_path_authoring_profile();
+    value["project_asset_lifecycle_authoring"] =
+        super::schema::project_asset_lifecycle_authoring_profile();
     value
 }
 

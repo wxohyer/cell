@@ -39,15 +39,29 @@ pub(crate) struct Runtime {
     pub owners: BTreeMap<AssetId, AuthorOwner>,
     pub selections: BTreeMap<AssetId, SavedOwner>,
     pub physical_selections: BTreeMap<AssetId, SavedOwner>,
+    pub physical_archive: ObjectRef,
+    pub physical_folders: ObjectRef,
+    pub physical_settings: ObjectRef,
     pub expired_result_snapshots_through: u64,
     pub lane: Arc<std::sync::Mutex<super::flush::Lane>>,
     pub catalog: ObjectRef,
     /// 绑定catalog确切typed身份的只读派生值；不跟随logical Saved解释改写pins。
     pub catalog_value: Arc<db::ResourceCatalog>,
+    pub settings_value: Arc<db::ProjectSettings>,
+    pub selected_settings_value: Arc<db::ProjectSettings>,
     pub settings: ObjectRef,
     pub selected_settings: ObjectRef,
+
+    pub selected_resource_catalog: ObjectRef,
+    pub selected_resource_catalog_value: Arc<db::ResourceCatalog>,
+    pub archive: ObjectRef,
+    pub selected_archive: ObjectRef,
+    pub archive_value: Arc<ResourceArchive>,
+    pub selected_archive_value: Arc<ResourceArchive>,
     pub folders: Option<ObjectRef>,
     pub selected_folders: Option<ObjectRef>,
+    pub folders_value: Arc<Folders>,
+    pub selected_folders_value: Arc<Folders>,
     pub folders_ref: ObjectRef,
     pub selected_folders_ref: ObjectRef,
     pub sequence: u64,
@@ -97,6 +111,7 @@ pub(crate) fn adapter<'a>(
         .catalog
         .assets
         .get(&owner)
+        .or_else(|| state.catalog.retired_assets.get(&owner))
         .ok_or_else(|| invalid("image owner missing"))?;
     let mut matching = domains.iter().filter(|d| d.supports(&record.kind));
     let found = matching
@@ -347,13 +362,23 @@ impl Runtime {
             selections.insert(owner, selection);
         }
         candidate.validate().map_err(io)?;
-        let folder_value =
-            crate::history::reference_folders::from_state_folders(&candidate.folders, &mut b)?;
+        let folder_value = crate::history::reference_folders::from_state(&candidate, &mut b)?;
         crate::history::reference_folders::validate(&folder_value, &candidate.catalog, &mut b)?;
         let folders_ref = objects.put(project, Role::Folders, &folder_value, &mut b)?;
         let catalog = objects.put(project, Role::Catalog, &candidate.catalog, &mut b)?;
         let settings_ref = objects.put(project, Role::Settings, settings, &mut b)?;
+        let archive_value = Arc::new(ResourceArchive {
+            entries: Vec::new(),
+        });
+        let archive = objects.put(
+            project,
+            Role::ResourceArchive,
+            archive_value.as_ref(),
+            &mut b,
+        )?;
+        objects.ledger_archive(&archive, archive_value.as_ref())?;
         let published = PublishedCommit {
+            archive: archive.clone(),
             folders: Some(folders_ref.clone()),
             parent: None,
             publication_generation: 1,
@@ -373,6 +398,9 @@ impl Runtime {
             &mut b,
         )?;
         let root = StateRoot {
+            selected_resource_catalog: catalog.clone(),
+            archive: archive.clone(),
+            selected_archive: archive.clone(),
             folders: Some(folders_ref.clone()),
             selected_folders: Some(folders_ref.clone()),
             selected_settings: Some(settings_ref.clone()),
@@ -493,16 +521,29 @@ impl Runtime {
             history_baseline,
             saved_results: BTreeMap::new(),
             owners,
+            physical_archive: archive.clone(),
+            physical_folders: folders_ref.clone(),
+            physical_settings: settings_ref.clone(),
             physical_selections: selections.clone(),
             expired_result_snapshots_through: 0,
             lane: Arc::new(std::sync::Mutex::new(super::flush::Lane::default())),
             selections,
+            archive: archive.clone(),
+            selected_archive: archive.clone(),
+            archive_value: archive_value.clone(),
+            selected_archive_value: archive_value,
+            selected_resource_catalog: catalog.clone(),
+            selected_resource_catalog_value: catalog_value.clone(),
             catalog,
             catalog_value,
             folders: Some(folders_ref.clone()),
             selected_folders: Some(folders_ref.clone()),
             selected_folders_ref: folders_ref.clone(),
+            folders_value: Arc::new(folder_value.clone()),
+            selected_folders_value: Arc::new(folder_value),
             folders_ref,
+            settings_value: Arc::new(settings.clone()),
+            selected_settings_value: Arc::new(settings.clone()),
             selected_settings: settings_ref.clone(),
             settings: settings_ref,
             sequence: 0,
@@ -668,10 +709,21 @@ impl Runtime {
         catalog_value: Arc<db::ResourceCatalog>,
         settings: ObjectRef,
         selected_settings: ObjectRef,
+
+        selected_resource_catalog: ObjectRef,
+        selected_resource_catalog_value: Arc<db::ResourceCatalog>,
+        archive: ObjectRef,
+        selected_archive: ObjectRef,
+        archive_value: Arc<ResourceArchive>,
+        selected_archive_value: Arc<ResourceArchive>,
+        settings_value: Arc<db::ProjectSettings>,
+        selected_settings_value: Arc<db::ProjectSettings>,
         folders: Option<ObjectRef>,
         selected_folders: Option<ObjectRef>,
         folders_ref: ObjectRef,
         selected_folders_ref: ObjectRef,
+        folders_value: Arc<Folders>,
+        selected_folders_value: Arc<Folders>,
         history_ref: ObjectRef,
         history_ledger: HistoryLedger,
         b: &mut Budget,
@@ -691,6 +743,9 @@ impl Runtime {
             b,
         )?;
         let terminal = TerminalResult {
+            snapshot_archive: archive.clone(),
+            snapshot_selected_archive: selected_archive.clone(),
+            snapshot_selected_resource_catalog: selected_resource_catalog.clone(),
             snapshot_folders: folders.clone(),
             snapshot_selected_folders: selected_folders.clone(),
             wal_sequence: sequence,
@@ -755,6 +810,9 @@ impl Runtime {
         let source = self.live_source();
         WalReservation::reserve_acceptance_metadata(&objects, b)?;
         let facts = Arc::new(AcceptedEventFacts {
+            archive,
+            selected_archive,
+            selected_resource_catalog,
             folders,
             selected_folders,
             project: self.project,
@@ -803,6 +861,13 @@ impl Runtime {
         b.resident(metadata)?;
         let compatibility_budget = b.take_remaining();
         Ok(PreparedEvent {
+            settings_value,
+            selected_settings_value,
+            folders_value,
+            selected_folders_value,
+            archive_value,
+            selected_archive_value,
+            selected_resource_catalog_value,
             folders_ref,
             selected_folders_ref,
             catalog_value,
@@ -827,12 +892,22 @@ impl Runtime {
         })
     }
     pub(crate) fn install(&mut self, event: PreparedEvent, pending_bytes: u64) {
+        self.archive = event.facts.archive.clone();
+        self.selected_archive = event.facts.selected_archive.clone();
+        self.archive_value = event.archive_value;
+        self.selected_archive_value = event.selected_archive_value;
+        self.selected_resource_catalog = event.facts.selected_resource_catalog.clone();
+        self.selected_resource_catalog_value = event.selected_resource_catalog_value;
         self.folders = event.facts.folders.clone();
         self.selected_folders = event.facts.selected_folders.clone();
+        self.folders_value = event.folders_value;
+        self.selected_folders_value = event.selected_folders_value;
         self.folders_ref = event.folders_ref;
         self.selected_folders_ref = event.selected_folders_ref;
         self.catalog = event.facts.catalog.clone();
         self.catalog_value = event.catalog_value;
+        self.settings_value = event.settings_value;
+        self.selected_settings_value = event.selected_settings_value;
         self.settings = event.facts.settings.clone();
         self.selected_settings = event.facts.selected_settings.clone();
         self.author = event.author;
@@ -876,6 +951,10 @@ impl Runtime {
 }
 /// 原接受事实与四个不可变索引根。projected只存派生成功结果，不是作者/发布权威。
 pub(crate) struct AcceptedEventFacts {
+    pub(crate) selected_resource_catalog: ObjectRef,
+    pub(crate) archive: ObjectRef,
+    pub(crate) selected_archive: ObjectRef,
+
     pub(crate) folders: Option<ObjectRef>,
     pub(crate) selected_folders: Option<ObjectRef>,
     pub(crate) selected_settings: ObjectRef,
@@ -900,6 +979,13 @@ pub(crate) struct AcceptedEventFacts {
     pub(crate) projected: OnceLock<Arc<ProjectedEvent>>,
 }
 pub(crate) struct PreparedEvent {
+    pub(crate) settings_value: Arc<db::ProjectSettings>,
+    pub(crate) selected_settings_value: Arc<db::ProjectSettings>,
+    pub(crate) folders_value: Arc<Folders>,
+    pub(crate) selected_folders_value: Arc<Folders>,
+    pub(crate) archive_value: Arc<ResourceArchive>,
+    pub(crate) selected_archive_value: Arc<ResourceArchive>,
+    pub(crate) selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     pub(crate) folders_ref: ObjectRef,
     pub(crate) selected_folders_ref: ObjectRef,
     pub(crate) catalog_value: Arc<db::ResourceCatalog>,
@@ -939,6 +1025,7 @@ impl Runtime {
         domain: &dyn ProjectDomainAdapter,
         _ids: &mut G,
         b: &mut Budget,
+        sparse_source: Option<(&FrozenResourceSource, &ObjectBatch)>,
     ) -> Result<DomainStage> {
         b.phase(VisitPhase::Domain);
         use db::ReversibleOperation;
@@ -984,15 +1071,25 @@ impl Runtime {
             .owners
             .get(asset)
             .ok_or_else(|| invalid("current image owner"))?;
-        let selection = self
-            .selections
-            .get(asset)
-            .ok_or_else(|| invalid("saved owner selection"))?;
+        let selection = self.selections.get(asset);
+        require(
+            selection.is_some() == sparse_source.is_none(),
+            "SavedAbsent domain requires its original sparse proof only",
+        )?;
+        if let Some((source, _)) = sparse_source {
+            require(
+                source.header.cursor == request.expected
+                    && source.header.catalog == self.catalog
+                    && source.header.archive == self.archive
+                    && source.saved.iter().all(|m| m.key != asset.to_string()),
+                "domain original sparse absence source",
+            )?;
+        }
         require(
             current.revision == before.revision
                 && state.working_copies.get(asset).is_some_and(|copy| {
                     copy.revision == before.revision
-                        && copy.dirty == (current.image != selection.image)
+                        && copy.dirty == selection.is_none_or(|s| current.image != s.image)
                 }),
             "domain source image metadata",
         )?;
@@ -1006,6 +1103,9 @@ impl Runtime {
         )?;
         domain.validate_persisted_delta(*asset, schema, delta)?;
         let mut objects = ObjectBatch::default();
+        if let Some((_, verified)) = sparse_source {
+            objects.merge_charged(verified, b)?;
+        }
         let delta_ref = objects.put(self.project, Role::Delta, delta, b)?;
         require(
             delta_ref.length <= limits.max_delta_bytes,
@@ -1078,7 +1178,8 @@ impl Runtime {
             after: image_id,
             before_revision: before.revision,
             after_revision: after.revision,
-            saved_image_at_creation: selection.image,
+            saved_image_at_creation: selection.map(|s| s.image),
+            source: sparse_source.map(|(s, _)| s.clone()),
             codec,
             delta: delta_ref,
             forward_diff: forward,
@@ -1148,10 +1249,10 @@ impl Runtime {
         domain: &dyn crate::ProjectDomainAdapter,
     ) -> Result<()> {
         require(record.asset_id == owner, "Saved read exact revision owner")?;
-        let selected = self
-            .selections
-            .get(&owner)
-            .ok_or_else(|| invalid("saved owner selection missing"))?;
+        let Some(selected) = self.selections.get(&owner) else {
+            // SparseSaved没有当前选择时仍是原精确版本读；底层owner/hash/domain校验保持。
+            return Ok(());
+        };
         // 历史精确版本仍由原reader按record作owner/hash/domain校验，不偷换成当前pin。
         if record.id != selected.revision {
             return Ok(());

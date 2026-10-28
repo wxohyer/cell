@@ -321,7 +321,12 @@ impl Fixture {
             .find(|c| c.base_matches_current_head)
             .unwrap()
             .paths;
-        let storage = std::mem::take(&mut self.session.storage);
+        let storage = std::mem::replace(
+            &mut self.session.storage,
+            crate::project_storage_host::ProjectStorageHost::new(MemoryStorage::default()),
+        )
+        .try_into_inner()
+        .unwrap_or_else(|_| panic!("reopen fixture must exclusively own its original storage"));
         let mut reopened = ProjectResourceSession::open(
             storage,
             ProjectAccessMode::Writable,
@@ -368,7 +373,12 @@ fn histories(
 fn checkpoint_only_accepted_root_is_dirty_and_cannot_be_lost_by_reload() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let storage = std::mem::take(&mut f.session.storage);
+        let storage = std::mem::replace(
+            &mut f.session.storage,
+            crate::project_storage_host::ProjectStorageHost::new(MemoryStorage::default()),
+        )
+        .try_into_inner()
+        .unwrap_or_else(|_| panic!("reopen fixture must exclusively own its original storage"));
         f.session = ProjectResourceSession::open(
             storage,
             ProjectAccessMode::Writable,

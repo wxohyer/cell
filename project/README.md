@@ -23,7 +23,18 @@ R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已
 [ADR-0039](../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)；尚未
 代表普通目录/资产/三域全部可用。R4B1目录三层根与正式CreateFolder的CLI/无界面核心门已通过，
 边界见[ADR-0040](../docs/adr/0040-reference-project-folders-and-creation.md)，
-分层测试、实际运行与source继承见阶段记录；目录改名/移动/删除/恢复仍后续推进。以下旧片段保留其当时
+分层测试、实际运行与source继承见阶段记录；R4B2纯空子树改名/移动与seed-only默认策略的核心门已通过，见
+[ADR-0041](../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。R4B3接入纯空子树删除/恢复与
+目录bundle删除记录，CLI/无界面核心门已通过，合同见[ADR-0042](../docs/adr/0042-folder-trash-bundle-and-restore.md)，
+分层验收状态以阶段记录为准。R4C已按当前源码重新核对资产生命周期矩阵；首片R4C1
+已有合法owner的Asset改名/移动、三来源路径选择及保存冷恢复的CLI/无界面核心门已通过，合同见
+[ADR-0043](../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，分层实际验收与复用见阶段记录。
+缺少本片原来源proof的旧effect明确拒绝，不猜测补齐历史；普通创建、资产删除/恢复和
+复制后续分片，normal_project_ready保持false。C2–C5现按用户要求联合开发、统一验收，设计见
+[ADR-0044](../docs/adr/0044-resource-lifecycle-and-sparse-saved.md)。共同能力包含含资产目录
+路径、普通Blueprint创建、一般Archive删除/恢复及正式复制；稀疏Saved和原身份恢复由
+同一Core负责。本批Core、Native真实文件、真实IndexedDB、Host及实际CLI原项目
+恢复/冷开/正常关闭均已通过，证据与独立提交见阶段记录，不能据此开放完整正常项目能力。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

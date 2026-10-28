@@ -108,7 +108,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let before = crate::settings::current_settings(&self.state);
         require_fields(&before, settings)?;
         self.authorize_settings_main(&request.command.principal, before.main)?;
-        super::reference_folders::reserve_state_folder_copy(&self.state.folders, 3, b)?;
+        super::reference_folders::reserve_state(&self.state, 3, b)?;
         reserve_catalog_copy(&self.state.catalog, 3, b)?;
         let candidate = crate::settings::settings_candidate(&self.state, settings)?;
         let mut change = crate::settings::settings_change(
@@ -161,7 +161,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &change.reverse_changes(),
             b,
         )?;
+        // 原目录Source独立保存，使历史Settings不受后来路径/目录迁移影响。
+        let before_folder_value = super::reference_folders::from_state(&self.state, b)?;
+        let before_folders = objects.put(
+            reference.project,
+            refs::Role::Folders,
+            &before_folder_value,
+            b,
+        )?;
+        refs::require(
+            before_folders == reference.folders_ref,
+            "Settings original folders source mismatch",
+        )?;
         let effect = refs::Effect::Settings {
+            before_archive: reference.archive.clone(),
+            before_folders,
             before_catalog: reference.catalog.clone(),
             after_catalog: catalog.clone(),
             before: reference.settings.clone(),

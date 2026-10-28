@@ -444,10 +444,11 @@ impl Write for Compare<'_> {
 }
 fn profile(role: Role) -> (u16, u64, usize) {
     if role == Role::Folders {
-        // Envelope<Folders>：最大2048项，路径1024 raw bytes允许最坏6倍JSON转义。
+        // active+trash内部路径合计2048；最坏每墓碑单路径为12项语法，外壳26项。
+        // trash对象/路径数组深5；路径1024 raw bytes允许最坏6倍JSON转义。
         return (
-            3,
-            2 * crate::PROJECT_FOLDERS_MAX_COUNT as u64 + 21,
+            5,
+            12 * crate::PROJECT_FOLDERS_MAX_COUNT as u64 + 26,
             6 * crate::PROJECT_FOLDERS_MAX_PATH_BYTES,
         );
     }
@@ -530,8 +531,12 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
         .ok_or_else(|| budget("decode pass overflow"))?;
     b.work(parse_and_compare)?;
     b.resident(bytes.len() as u64)?;
-    if role == Role::Folders {
-        crate::history::reference_folders::reserve_decode_nodes(b)?;
+    if role == Role::Folders || role == Role::ResourceArchive {
+        // scanner严格返回bytes+items；按实际语法项在serde分配前预留typed节点。
+        let actual_items = lexical
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| budget("folder lexical item count"))?;
+        crate::history::reference_folders::reserve_decode_nodes(actual_items, b)?;
     }
     let value: T = serde_json::from_slice(bytes).map_err(io)?;
     let mut compare = Compare { bytes, at: 0 };
@@ -565,11 +570,12 @@ pub(crate) struct VerifiedBatch {
     source: std::sync::Weak<ObjectBatch>,
     project: ProjectId,
 }
-const BATCH_ROLES: [Role; 21] = [
+const BATCH_ROLES: [Role; 22] = [
     Role::RawBody,
     Role::Catalog,
     Role::Settings,
     Role::Folders,
+    Role::ResourceArchive,
     Role::PublishedCommit,
     Role::Image,
     Role::IndexNode,

@@ -124,6 +124,9 @@ fn actual_event(
         selected_settings: Some(reference(project, Role::Settings, 104)),
         folders: Some(reference(project, Role::Folders, 105)),
         selected_folders: Some(reference(project, Role::Folders, 106)),
+        selected_resource_catalog: reference(project, Role::Catalog, 107),
+        archive: reference(project, Role::ResourceArchive, 108),
+        selected_archive: reference(project, Role::ResourceArchive, 109),
         cursor,
         saved_through: cursor,
     };

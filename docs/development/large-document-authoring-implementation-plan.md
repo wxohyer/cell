@@ -83,9 +83,32 @@
 R4E多owner/依赖、R4F导入/其余接入分片；具体依赖/退出门见矩阵，决策见
 [ADR-0039](../adr/0039-reference-project-settings-and-effective-capabilities.md)。R4A的CLI/无界面核心门已通过，
 R4B1已闭合目录三层持久根、正式CreateFolder与原Undo/Redo、保存和冷开核心门；
-R4B2/B3再接纯空子树改名/移动和删除/恢复。合同见
+R4B2已收口纯空子树改名/移动及seed-only默认目录策略的核心门，详见
+[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)；R4B3接纯空目录删除/恢复与
+完整目录bundle的三来源、Save/冷开，合同见[ADR-0042](../adr/0042-folder-trash-bundle-and-restore.md)，
+本片CLI/无界面核心门已通过，分层验收与未验范围见[阶段记录](large-document-p2-p3-progress.md)。目录创建根合同见
 [ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。整体仍不称
 normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
+
+R4C按`9d823632`重新核对生命周期矩阵，分为C1已有资产路径、C2含资产目录prefix、
+C3普通birth、C4删除/恢复、C5完整copy。C3须补R4D必要的领域创建/canonical及无Saved
+pin语义，C5结构/跨资产需R4D/E前置，不把同名DTO或trusted pair当普通资产创建。
+C1已沿现有owner的窄路径操作、原来源proof与逻辑保存选择闭合CLI/无界面核心门，合同见
+[ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)，当前退出门以
+[矩阵](large-document-p3-r4-capability-matrix.md#8-r4c-当前资产生命周期缺口与阶段)和阶段记录为准。
+
+2026-10-28用户调整后，C2–C5改为联合开发批次：C3创建、C4删除/恢复、C5复制并行，
+先统一owner生命周期、稀疏Saved、一般Archive、身份/版本保留与同一保存恢复接口，
+各producer只准备候选，不各建writer或保存模型。开发期间仅做必要编译/静态检查；
+全部代码集成冻结后统一执行一轮受影响功能、Native真实文件、真实Chrome IDB及CLI
+无界面验收，修复后只补受影响项，不按四个producer重复建矩阵或分别提交。
+领域仍遵当前canonical准入，产品Blueprint先行，UI/Scene/Library和引用基础不暗中强开；
+设计见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+
+该联合批次已完成限定Blueprint核心的20项唯一功能门与实际CLI原项目恢复、两次
+新PID冷开/正式关闭；修复后只重跑受影响7项，其余按源码分支继承，实际证据与
+旧unknown/forced退出边界见[阶段记录](large-document-p2-p3-progress.md)。本片按一个
+独立提交交付；后续R4D/E/F、GUI/属性/渲染与Preview保持原边界，不自动开放。
 
 ### R3 子片边界与当前进展
 

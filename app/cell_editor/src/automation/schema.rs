@@ -48,6 +48,7 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "move_entries",
         "duplicate_assets",
         "delete_entries",
+        "restore_entries",
         "set_entrypoint",
         "update_project_settings",
         "apply_semantic_action",
@@ -68,7 +69,91 @@ pub fn project_folders_limits() -> Value {
         "object_bytes":cell_project::PROJECT_FOLDERS_OBJECT_BYTES,
         "query_bytes":cell_project::PROJECT_FOLDERS_QUERY_MAX_BYTES,
         "coverage":"folders_only",
+        "coverage_semantics":"active folders and folder paths of all archived Folder targets; no asset bodies or complete Saved Explorer",
+        "count_scope":"active path occurrences plus all deleted subtree folder occurrences",
+        "path_bytes_scope":"active and deleted folder path occurrences plus repeated deleted root metadata",
         "complete_saved_explorer":false,
+    })
+}
+/// 协议识别范围不授予写权限；reference目录producer的参数限制由正式prepare重验。
+pub fn project_folder_authoring_profile() -> Value {
+    json!({
+        "producer_scope":"bounded_resource_topology",
+        "commands":["create_folder","rename_entry","move_entries","delete_entries","restore_entries"],
+        "rename_entry_target":"existing_folder_subtree",
+        "move_entries_targets":"existing_folder_subtrees",
+        "move_entries_selection":"nonempty_nonoverlapping_original_subtrees",
+        "move_entries_destination":"exact_project_root_or_existing_folder",
+        "subtree_assets":"registered_reference_canonical_owners_only",
+        "asset_targets_supported":true,
+        "pure_folder_tombstones_supported":true,
+        "asset_tombstones_supported":true,
+        "trash_with_asset_working_copies_supported":true,
+        "dependency_policy":"no_cross_asset_dependencies; unsupported relations reject atomically",
+        "entrypoint_policy":"same resource transaction; current set_entrypoint grant required",
+        "delete_entries_targets":"existing_assets_or_nonoverlapping_folder_subtree_roots",
+        "restore_entries_targets":"exact_typed_targets_from_original_project_resource_archive_source",
+        "restore_entries_selection":"nonempty_nonoverlapping_deleted_roots; nested trash must restore parent then child in separate commands",
+        "restore_conflicts":"occupied original path or missing original parent is rejected atomically",
+        "active_ancestor_rename_move":"does not rewrite original deleted subtree paths",
+        "project_root_target_supported":false,
+        "folder_identity":"project_relative_path",
+        "default_folder_policy":"seed_only",
+        "default_folder_semantics":"seeded at initialization; explicit active folder state and the single resource archive are authoritative",
+        "diff_semantics":"root EntryRenamed or EntryMoved denotes the complete active subtree prefix rewrite; Delete removes selected roots and Restore creates every restored folder; exact active/trash endpoints and all operations are verified by Core",
+        "no_op_semantics":"same name or same parent yields no author or history change; unchanged roots are omitted from mixed move batches",
+        "admission":"original_checked_prepare_apply_required",
+        "support_semantics":"recognized wire shapes include assets; current effective_authoring and formal prepare determine actual producer, current grants, scope, conflicts and budgets",
+        "observation_only":true
+    })
+}
+/// 路径producer与生命周期producer分开观察，正式准入仍走同一Core。
+pub fn project_asset_path_authoring_profile() -> Value {
+    json!({
+        "producer_scope":"asset_and_folder_prefix_paths",
+        "commands":["rename_entry","move_entries"],
+        "rename_entry_target":"one_existing_asset",
+        "move_entries_targets":"nonempty_original_nonoverlapping_asset_or_folder_selection",
+        "move_entries_destination":"exact_project_root_or_existing_folder",
+        "mixed_asset_folder_selection_supported":false,
+        "folder_with_assets_supported":true,
+        "lifecycle_support":"see project_asset_lifecycle_authoring and current effective_authoring",
+        "path_fields":["path","display_name"],
+        "identity":"original_asset_id_and_exact_entry_reference",
+        "no_op_semantics":"same name or same parent has no author or history change; mixed changed/unchanged asset moves retain only actual changes",
+        "save_selection":"SaveAll only; CommitWorkingCopy and SaveSettings retain asset path selection and physical paths",
+        "undo_save":"logical selected paths only; does not rewrite author or Published paths",
+        "source_method":"project_asset_paths_source",
+        "coverage":"asset_paths_only",
+        "admission":"original_checked_prepare_apply_required",
+        "support_semantics":"current effective_authoring and formal Core prepare determine producer, exact identity, grants, conflicts and budgets",
+        "observation_only":true
+    })
+}
+/// 本批整合的真实producer边界，不根据静态schema打开未注册领域。
+pub fn project_asset_lifecycle_authoring_profile() -> Value {
+    json!({
+        "commands":["create_asset","delete_entries","restore_entries","duplicate_assets"],
+        "domain_profile":"currently_registered_reference_canonical_domains_only",
+        "product_domains":["blueprint"],
+        "ui_scene_library_enabled":false,
+        "active_owner_limit":2,
+        "known_identity_limit":2048,
+        "known_identity_scope":"active_union_retired; accepted identities are permanent",
+        "dependency_policy":"no_cross_asset_dependencies; unsupported relations reject atomically",
+        "create":"registered deterministic empty document factory with conservative declared allocation bound",
+        "copy":"formal recorded-time copier with frozen original allocation and exact content proofs; outputs start unsaved",
+        "restore_discovery":"project_resource_archive_source; exact target from complete original metadata-only view",
+        "archive_sources":["author","selected_saved","published"],
+        "archive_identity_only_retired_orphans_public":false,
+        "resource_metadata_save":"SaveAll",
+        "first_document_save":"requires_SaveAll when owner is absent from selected or actual physical inventory",
+        "settings_main_save":"requires_SaveAll when target is absent from actual physical Published inventory",
+        "restore_after_saved_deletion":"active owner is unsaved when current selected Saved owner is absent",
+        "legacy_saved_reads":"real Published source with current policy",
+        "normal_project_ready":false,
+        "admission":"original checked prepare/apply; current grants, source, capacity and target constraints rechecked",
+        "observation_only":true
     })
 }
 /// The same strict view-intent shape is published through capabilities and MCP.
@@ -545,11 +630,61 @@ pub fn bundle() -> Value {
         }), &["project","expected_revision","expected_cursor","source"]),
         "coverage":"folders_only",
         "complete_saved_explorer":false,
-        "source_identity":"source_token identifies only the complete bounded folder set; explicit_root=false is computed from the exact seed_catalog_token and does not attest stored or durable CAS bytes",
+        "source_identity":"source_token identifies the typed folder projection; folders_token and archive_token bind the actual roots without asserting durable CAS bytes",
+        "deleted_subtrees":"all archived Folder targets projected to their original root and complete sorted folder paths, including entries containing assets; asset metadata is available through project_resource_archive_source",
+        "trash_scope":"folder path projection only; formal Restore discovery uses project_resource_archive_source",
         "named_command":"project folders accepts query without source; --project --source saved selects selected_saved; published requires an explicit typed request",
         "observation_only":true
     });
     bundle["project_folders_sources"]["limits"] = project_folders_limits();
+    bundle["project_folder_authoring"] = project_folder_authoring_profile();
+    bundle["project_asset_paths_sources"] = json!({
+        "method":"project_asset_paths_source",
+        "query":object(json!({
+            "project":typed_id::<db::ProjectId>(),
+            "expected_revision":{"type":"integer","minimum":0},
+            "expected_cursor":object(json!({
+                "session":typed_id::<cell_project::ProjectEditSessionId>(),
+                "seq":{"type":"integer","minimum":0}
+            }), &["session","seq"]),
+            "source":{"enum":["author","selected_saved","published"]}
+        }), &["project","expected_revision","expected_cursor","source"]),
+        "coverage":"asset_paths_only",
+        "complete_saved_explorer":false,
+        "complete_asset_lifecycle_inventory":false,
+        "records":"complete bounded AssetId-sorted projection of asset/path/display_name for the exact source owner set",
+        "source_identity":"source_token identifies only the typed sorted path projection; catalog_token binds the exact source raw Catalog and can differ while paths are equal",
+        "explicit_root":"all integrated source inventories have required original Catalog roots; no selected-to-author fallback",
+        "source_semantics":"selected_saved follows logical UndoSave selection; published follows the physical PublishedCommit; neither is inferred from legacy asset-list Saved",
+        "legacy_asset_list_saved":"published",
+        "named_command":"use the existing raw typed request command",
+        "observation_only":true
+    });
+    bundle["project_asset_path_authoring"] = project_asset_path_authoring_profile();
+    bundle["project_resource_archive_sources"] = json!({
+        "method":"project_resource_archive_source",
+        "query":object(json!({
+            "project":typed_id::<db::ProjectId>(),
+            "expected_revision":{"type":"integer","minimum":0},
+            "expected_cursor":object(json!({
+                "session":typed_id::<cell_project::ProjectEditSessionId>(),
+                "seq":{"type":"integer","minimum":0}
+            }), &["session","seq"]),
+            "source":{"enum":["author","selected_saved","published"]}
+        }), &["project","expected_revision","expected_cursor","source"]),
+        "coverage":"metadata_only",
+        "complete_archive":true,
+        "complete_saved_explorer":false,
+        "entries":"complete bounded typed targets, folder paths and AssetId/path/display_name summaries; no author body or revision pin",
+        "authorization":"current project.view and every archived asset.view; any denial rejects the complete result, never filters it",
+        "source_identity":"source_token identifies only the canonical typed projection; archive_token binds the actual Archive root",
+        "restore_discovery":"use exact target from this original source; never inspect disk or CAS to guess graveyard contents",
+        "retired_orphans":"identity-only retired records are excluded and cannot be restored through this query",
+        "context":"exact project, Published revision, author cursor and source; Host returns original AuthorContext and rechecks read window",
+        "named_command":"use the existing raw typed request command",
+        "observation_only":true
+    });
+    bundle["project_asset_lifecycle_authoring"] = project_asset_lifecycle_authoring_profile();
     bundle["project_settings_sources"] = json!({
         "method":"project_settings_source",
         "query":object(json!({

@@ -163,10 +163,14 @@ where
                 "resource snapshot project revision is stale",
             ));
         }
-        if !state.catalog.assets.contains_key(&request.asset) {
+        // 明确版本读取可访问已退休但身份仍保留的资源；Saved publication 的普通
+        // payload 入口仍只接受物理活动资产，不能据此复活 CurrentAuthor。
+        let known = state.catalog.assets.contains_key(&request.asset)
+            || (!saved && state.catalog.retired_assets.contains_key(&request.asset));
+        if !known {
             return Err(error(
                 ProjectSessionErrorCode::NotFound,
-                "resource asset is not active",
+                "resource asset is outside the requested identity scope",
             ));
         }
         let revision = state
@@ -219,9 +223,13 @@ where
         if request.role == "content"
             && let Some(runtime) = self.reference_runtime()
         {
-            let adapter = self
-                .adapter_for(request.asset)
-                .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+            // 当前活动资产保原解析路径；明确旧版本读还可用已知退休身份校验正文。
+            let adapter = if self.state().catalog.assets.contains_key(&request.asset) {
+                self.adapter_for(request.asset)
+            } else {
+                self.known_adapter_for(request.asset)
+            }
+            .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
             runtime
                 .validate_saved_binding(self.storage(), request.asset, revision, adapter.as_ref())
                 .await

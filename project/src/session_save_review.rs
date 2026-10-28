@@ -558,6 +558,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             if binding.selected.is_empty()
                 && binding.settings.is_none()
                 && binding.folders.is_none()
+                && binding.resource_catalog.is_none()
+                && binding.archive.is_none()
+                && !binding.physical_changed
             {
                 if self.reference.as_ref().is_none_or(|r| {
                     r.live_source() != binding.live_source

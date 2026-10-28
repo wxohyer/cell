@@ -68,6 +68,138 @@ pub(crate) fn requirements(
                     ));
                 }
             }
+            ProjectResourceOperation::ApplyResourceTopology { before, after, .. } => {
+                let (old, next) = if reverse {
+                    (after.as_ref(), before.as_ref())
+                } else {
+                    (before.as_ref(), after.as_ref())
+                };
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                for id in old
+                    .catalog
+                    .assets
+                    .keys()
+                    .chain(next.catalog.assets.keys())
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                {
+                    let before = old.catalog.assets.get(&id);
+                    let after = next.catalog.assets.get(&id);
+                    let cap = match (before, after) {
+                        (Some(_), None) => Some("project.resource.delete"),
+                        (None, Some(_)) => Some(
+                            if catalog.retired_assets.contains_key(&id)
+                                || old.catalog.retired_assets.contains_key(&id)
+                            {
+                                "project.resource.restore"
+                            } else {
+                                "project.resource.create"
+                            },
+                        ),
+                        _ => None,
+                    };
+                    if let Some(cap) = cap {
+                        required.insert(AuthorizationRequirement::project(catalog, cap));
+                        required.insert(AuthorizationRequirement::asset(catalog, cap, id));
+                        required.insert(AuthorizationRequirement::asset(catalog, "asset.view", id));
+                    }
+                }
+                for role in old
+                    .entrypoints
+                    .keys()
+                    .chain(next.entrypoints.keys())
+                    .collect::<BTreeSet<_>>()
+                {
+                    if old.entrypoints.get(role) != next.entrypoints.get(role) {
+                        required.insert(AuthorizationRequirement::project(
+                            catalog,
+                            "project.resource.set_entrypoint",
+                        ));
+                        for id in old
+                            .entrypoints
+                            .get(role)
+                            .into_iter()
+                            .chain(next.entrypoints.get(role))
+                        {
+                            required.insert(AuthorizationRequirement::asset(
+                                catalog,
+                                "project.resource.set_entrypoint",
+                                *id,
+                            ));
+                            required.insert(AuthorizationRequirement::asset(
+                                catalog,
+                                "asset.view",
+                                *id,
+                            ));
+                        }
+                    }
+                }
+            }
+            ProjectResourceOperation::SetFolderAssetPath {
+                id,
+                before_root,
+                after_root,
+                before_path,
+                after_path,
+            } => {
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *id));
+                let old_parent = before_root.as_str().rsplit_once('/').map(|(p, _)| p);
+                let new_parent = after_root.as_str().rsplit_once('/').map(|(p, _)| p);
+                let cap = if old_parent == new_parent {
+                    "project.resource.rename"
+                } else {
+                    "project.resource.move"
+                };
+                // prefix/suffix由窄操作及原Command候选共同验证，不信serialized capability。
+                let _ = (before_path, after_path, reverse);
+                required.insert(AuthorizationRequirement::project(catalog, cap));
+                required.insert(AuthorizationRequirement::asset(catalog, cap, *id));
+            }
+            ProjectResourceOperation::SetAssetPath {
+                id,
+                before_path,
+                after_path,
+                before_display_name,
+                after_display_name,
+            } => {
+                // 路径审阅携原路径；写权限不能代替当前读取授权，正反应用都重验。
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *id));
+                let (old_path, next_path, old_name, next_name) = if reverse {
+                    (
+                        after_path,
+                        before_path,
+                        after_display_name,
+                        before_display_name,
+                    )
+                } else {
+                    (
+                        before_path,
+                        after_path,
+                        before_display_name,
+                        after_display_name,
+                    )
+                };
+                let old_parent = old_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                let next_parent = next_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                for (changed, capability) in [
+                    (
+                        old_path != next_path,
+                        if old_parent == next_parent {
+                            "project.resource.rename"
+                        } else {
+                            "project.resource.move"
+                        },
+                    ),
+                    (old_name != next_name, "project.resource.rename"),
+                ] {
+                    if changed {
+                        required.insert(AuthorizationRequirement::project(catalog, capability));
+                        required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                    }
+                }
+            }
             ProjectResourceOperation::SetAsset { id, before, after } => {
                 let (before, after) = if reverse {
                     (after, before)
@@ -162,6 +294,44 @@ pub(crate) fn history_minimum_requirements(
                 required.insert(AuthorizationRequirement::project(catalog, "project.checkpoint"));
                 for asset in before.iter().chain(after).flat_map(|c| c.revisions.keys()) {
                     required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *asset));
+                }
+            }
+            ProjectResourceOperation::ApplyResourceTopology{before,after,..}=>{
+                let (old,next)=if reverse{(after.as_ref(),before.as_ref())}else{(before.as_ref(),after.as_ref())};
+                required.insert(AuthorizationRequirement::project(catalog,"project.view"));
+                for id in old.catalog.assets.keys().chain(next.catalog.assets.keys()).copied().collect::<BTreeSet<_>>(){
+                    let before=old.catalog.assets.get(&id);let after=next.catalog.assets.get(&id);
+                    let cap=match(before,after){(Some(_),None)=>Some("project.resource.delete"),(None,Some(_))=>Some(if catalog.retired_assets.contains_key(&id)||old.catalog.retired_assets.contains_key(&id){"project.resource.restore"}else{"project.resource.create"}),_=>None};
+                    if let Some(cap)=cap{required.insert(AuthorizationRequirement::project(catalog,cap));required.insert(AuthorizationRequirement::asset(catalog,cap,id));required.insert(AuthorizationRequirement::asset(catalog,"asset.view",id));}
+                }
+                for role in old.entrypoints.keys().chain(next.entrypoints.keys()).collect::<BTreeSet<_>>(){if old.entrypoints.get(role)!=next.entrypoints.get(role){required.insert(AuthorizationRequirement::project(catalog,"project.resource.set_entrypoint"));for id in old.entrypoints.get(role).into_iter().chain(next.entrypoints.get(role)){required.insert(AuthorizationRequirement::asset(catalog,"project.resource.set_entrypoint",*id));required.insert(AuthorizationRequirement::asset(catalog,"asset.view",*id));}}}
+            }
+            ProjectResourceOperation::SetFolderAssetPath{id,before_root,after_root,before_path,after_path}=>{
+                required.insert(AuthorizationRequirement::project(catalog,"project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog,"asset.view",*id));
+                let old_parent=before_root.as_str().rsplit_once('/').map(|(p,_)|p);
+                let new_parent=after_root.as_str().rsplit_once('/').map(|(p,_)|p);
+                let cap=if old_parent==new_parent{"project.resource.rename"}else{"project.resource.move"};
+                // prefix/suffix由窄操作及原Command候选共同验证，不信serialized capability。
+                let _=(before_path,after_path,reverse);
+                required.insert(AuthorizationRequirement::project(catalog,cap));
+                required.insert(AuthorizationRequirement::asset(catalog,cap,*id));
+            }
+            ProjectResourceOperation::SetAssetPath { id, before_path, after_path, before_display_name, after_display_name } => {
+                // 不信历史中自报的读能力；从实际窄操作重建最低读取要求。
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *id));
+                let (old_path, next_path, old_name, next_name) = if reverse { (after_path, before_path, after_display_name, before_display_name) } else { (before_path, after_path, before_display_name, after_display_name) };
+                let old_parent = old_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                let next_parent = next_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                for (changed, capability) in [
+                    (old_path != next_path, if old_parent == next_parent { "project.resource.rename" } else { "project.resource.move" }),
+                    (old_name != next_name, "project.resource.rename"),
+                ] {
+                    if changed {
+                        required.insert(AuthorizationRequirement::project(catalog, capability));
+                        required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                    }
                 }
             }
             ProjectResourceOperation::SetAsset { id, before, after } => {

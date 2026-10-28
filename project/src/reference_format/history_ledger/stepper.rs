@@ -312,7 +312,10 @@ impl HistoryLedgerStepper {
                 "ledger exact fact key",
             )?;
         } else {
-            require(matches!(key, Key::Image(_, _)), "ledger virtual image key")?;
+            require(
+                matches!(key, Key::Image(_, _) | Key::ArchivePart(_, _)),
+                "ledger virtual image/archive key",
+            )?;
         }
         require(fact.edges.len() <= 512, "ledger fact fanout")?;
         b.visit()?;
@@ -327,7 +330,9 @@ impl HistoryLedgerStepper {
             }
             require(
                 (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
-                    || (!old.fact.complete && old.full == 0),
+                    || (!matches!(key, Key::ArchivePart(_, _))
+                        && !old.fact.complete
+                        && old.full == 0),
                 "ledger immutable fact changed",
             )?;
         }

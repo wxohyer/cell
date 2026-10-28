@@ -44,9 +44,10 @@ class EnumParameterHeaderTests(unittest.TestCase):
         self.assertEqual(mutated[:start],original[:start])
         self.assertEqual(mutated[start+len(changed):],original[end:])
         (self.root/CODEC).write_text(mutated)
-    def test_01_real_envelope_and_all20_typed_roles(self):
-        self.assertEqual(len(ROWS),20);self.assertEqual(self.errors(),[])
+    def test_01_real_envelope_and_all21_typed_roles(self):
+        self.assertEqual(len(ROWS),21);self.assertEqual(self.errors(),[])
         self.assertEqual(sum(row['enum_parameter_header']['role_variant']=='Folders' for row in ROWS),1)
+        self.assertEqual(sum(row['enum_parameter_header']['role_variant']=='ResourceArchive' for row in ROWS),1)
         for row in ROWS:self.assertEqual(CHECKER.enum_parameter_header_errors(self.root,row),[])
     def test_02_header_role_and_constant_adversaries(self):
         cases=[

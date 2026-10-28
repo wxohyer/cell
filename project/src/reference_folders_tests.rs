@@ -331,6 +331,7 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
                 after,
                 forward_diff,
                 reverse_diff,
+                ..
             } = &entry.reference_entry().unwrap().effect
             {
                 assert!(refs.is_none());
@@ -466,6 +467,20 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let project = f.session.state.catalog.project_id;
+        // The widened grammar does not replace the original semantic active limit.
+        let active_overflow = crate::reference_format::Folders {
+            paths: (0..=PROJECT_FOLDERS_MAX_COUNT)
+                .map(|n| AssetPath::new(format!("F{n:04}")).unwrap())
+                .collect(),
+        };
+        assert!(
+            crate::history::reference_folders::validate_state(
+                &active_overflow,
+                &f.session.state.catalog,
+                &mut crate::reference_format::Budget::cold()
+            )
+            .is_err()
+        );
         // Serialize the actual typed envelope canonically; do not ask encode to
         // admit the over-limit input before the decode preflight under test.
         let too_many = crate::reference_format::Envelope {
@@ -473,8 +488,8 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             version: crate::reference_format::VERSION,
             project,
             payload: crate::reference_format::Folders {
-                paths: (0..=PROJECT_FOLDERS_MAX_COUNT)
-                    .map(|n| AssetPath::new(format!("F{n:04}")).unwrap())
+                paths: (0..(12 * PROJECT_FOLDERS_MAX_COUNT + 27))
+                    .map(|n| AssetPath::new(format!("T{n:06}")).unwrap())
                     .collect(),
             },
         };
@@ -545,6 +560,71 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
         )
         .unwrap();
         assert_eq!(validated, f.session.state.folders);
-        assert!(validated.contains(&AssetPath::new(escaped_name).unwrap()));
+        assert!(validated.contains(&AssetPath::new(escaped_name.clone()).unwrap()));
+        let tombstones = vec![
+            ProjectFolderTombstone {
+                root: AssetPath::new("Gone").unwrap(),
+                folders: vec![AssetPath::new("Gone").unwrap()],
+            },
+            ProjectFolderTombstone {
+                root: AssetPath::new("Gone/Child").unwrap(),
+                folders: vec![
+                    AssetPath::new("Gone/Child").unwrap(),
+                    AssetPath::new(format!("Gone/Child/{escaped_name}")).unwrap(),
+                ],
+            },
+        ];
+        let nested = crate::reference_format::ResourceArchive {
+            entries: tombstones
+                .iter()
+                .map(|t| crate::reference_format::ResourceArchiveEntry {
+                    target: ProjectEntryRef::Folder {
+                        path: t.root.clone(),
+                    },
+                    folders: t.folders.clone(),
+                    assets: Vec::new(),
+                    dependencies: Vec::new(),
+                    entrypoints: BTreeMap::new(),
+                    owners: Vec::new(),
+                })
+                .collect(),
+        };
+        let nested_envelope = crate::reference_format::Envelope {
+            role: crate::reference_format::Role::ResourceArchive,
+            version: crate::reference_format::VERSION,
+            project,
+            payload: nested,
+        };
+        let bytes = crate::reference_format::encode(
+            &nested_envelope,
+            PROJECT_FOLDERS_OBJECT_BYTES,
+            &mut crate::reference_format::Budget::cold(),
+        )
+        .unwrap();
+        let decoded: crate::reference_format::Envelope<crate::reference_format::ResourceArchive> =
+            crate::reference_format::decode(
+                &bytes,
+                crate::reference_format::Role::ResourceArchive,
+                &mut crate::reference_format::Budget::cold(),
+            )
+            .unwrap();
+        assert_eq!(decoded.payload, nested_envelope.payload);
+        super::super::reference_resource_archive::validate_archive_metadata(
+            &decoded.payload,
+            &f.session.state.catalog,
+            &mut crate::reference_format::Budget::cold(),
+        )
+        .unwrap();
+        assert_eq!(validated, f.session.state.folders);
+        assert_eq!(decoded.payload.entries.len(), 2);
+        for (actual, expected) in decoded.payload.entries.iter().zip(&tombstones) {
+            assert_eq!(
+                actual.target,
+                ProjectEntryRef::Folder {
+                    path: expected.root.clone()
+                }
+            );
+            assert_eq!(actual.folders, expected.folders);
+        }
     });
 }

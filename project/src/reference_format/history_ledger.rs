@@ -12,6 +12,8 @@ const FACTS: usize = 65_536;
 pub(crate) enum Key {
     Object(Role, db::BlobId),
     Image(db::AssetId, ImageId),
+    // Archive canonical条目顺序的固定512边分组；不是持久对象或Blob信用。
+    ArchivePart(db::BlobId, u32),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Edge {
@@ -119,7 +121,10 @@ impl HistoryLedger {
                 "ledger exact fact key",
             )?;
         } else {
-            require(matches!(key, Key::Image(_, _)), "ledger virtual image key")?;
+            require(
+                matches!(key, Key::Image(_, _) | Key::ArchivePart(_, _)),
+                "ledger virtual image/archive key",
+            )?;
         }
         require(fact.edges.len() <= 512, "ledger fact fanout")?;
         b.visit()?;
@@ -139,7 +144,9 @@ impl HistoryLedger {
             // an already semantically verified ImageId representation may rebind.
             require(
                 (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
-                    || (!old.fact.complete && old.full == 0),
+                    || (!matches!(key, Key::ArchivePart(_, _))
+                        && !old.fact.complete
+                        && old.full == 0),
                 "ledger immutable fact changed",
             )?;
         }
@@ -323,7 +330,8 @@ impl ObjectBatch {
             },
         ));
     }
-    pub(crate) fn ledger_image(&mut self, reference: &ObjectRef, image: &Image) {
+    /// 精确immutable对象及其真实谱系；旧Archive引用不重绑当前ImageId别名。
+    pub(crate) fn ledger_explicit_image_object(&mut self, reference: &ObjectRef, image: &Image) {
         let edges = match &image.representation {
             Representation::Full { body, .. } => {
                 self.ledger_leaf(body);
@@ -336,24 +344,208 @@ impl ObjectBatch {
         };
         self.ledger_facts
             .push(Fact::object(reference.clone(), edges));
+    }
+    pub(crate) fn ledger_image(&mut self, reference: &ObjectRef, image: &Image) {
+        self.ledger_explicit_image_object(reference, image);
         self.ledger_facts
             .push(Fact::image(image.owner, image.id, reference));
+    }
+    /// 真实Archive拥有完整Image谱系；仅按canonical entry/owner顺序分组，
+    /// 每组保持原512边门。Image的完整事实必须由原resolver实际读取后补齐。
+    pub(crate) fn ledger_archive(
+        &mut self,
+        reference: &ObjectRef,
+        archive: &ResourceArchive,
+    ) -> Result<()> {
+        reference.check(reference.project, Role::ResourceArchive)?;
+        let count = archive.entries.iter().try_fold(0usize, |n, entry| {
+            n.checked_add(entry.owners.len())
+                .ok_or_else(|| budget("archive ledger owner count"))
+        })?;
+        if count > 2048 {
+            return Err(budget("archive ledger owner bound"));
+        }
+        let mut groups = Vec::with_capacity(count.div_ceil(512));
+        let mut images = Vec::with_capacity(count.min(512));
+        let mut part = 0u32;
+        for entry in &archive.entries {
+            for owner in &entry.owners {
+                owner.image.check(reference.project, Role::Image)?;
+                self.ledger_shallow(&owner.image);
+                images.push(Edge::object(&owner.image));
+                if images.len() == 512 {
+                    let key = Key::ArchivePart(reference.digest, part);
+                    self.ledger_facts.push((
+                        key,
+                        Fact {
+                            reference: None,
+                            edges: std::mem::take(&mut images).into(),
+                            complete: true,
+                        },
+                    ));
+                    groups.push(Edge {
+                        key,
+                        shallow: false,
+                    });
+                    part += 1;
+                }
+            }
+        }
+        if !images.is_empty() {
+            let key = Key::ArchivePart(reference.digest, part);
+            self.ledger_facts.push((
+                key,
+                Fact {
+                    reference: None,
+                    edges: images.into(),
+                    complete: true,
+                },
+            ));
+            groups.push(Edge {
+                key,
+                shallow: false,
+            });
+        }
+        require(groups.len() <= 4, "archive ledger fixed group bound")?;
+        self.ledger_facts
+            .push(Fact::object(reference.clone(), groups));
+        Ok(())
+    }
+    // Archive/Image的强边只先登记不完整身份，真实谱系必须由原读取者补齐。
+    // Catalog等metadata叶不递归扩展内部领域引用，也不授body信用。
+    fn ledger_strong_ref(&mut self, reference: &ObjectRef, edges: &mut Vec<Edge>) {
+        if matches!(reference.role, Role::ResourceArchive | Role::Image) {
+            self.ledger_shallow(reference);
+        } else {
+            self.ledger_leaf(reference);
+        }
+        edges.push(Edge::object(reference));
+    }
+    fn ledger_shallow_ref(&mut self, reference: &ObjectRef, edges: &mut Vec<Edge>) {
+        self.ledger_shallow(reference);
+        edges.push(Edge::shallow(reference));
+    }
+    fn ledger_resource_source(&mut self, source: &FrozenResourceSource, edges: &mut Vec<Edge>) {
+        // 原StateRoot自身bytes是强浅proof；不能沿header的全部index展开ACTIVE B正文。
+        self.ledger_shallow_ref(&source.source, edges);
+        for value in [
+            &source.header.catalog,
+            &source.header.selected_resource_catalog,
+            &source.header.settings,
+        ] {
+            self.ledger_shallow_ref(value, edges);
+        }
+        for value in [&source.header.archive, &source.header.selected_archive] {
+            self.ledger_strong_ref(value, edges);
+        }
+        for value in [
+            source.header.folders.as_ref(),
+            source.header.selected_folders.as_ref(),
+            source.header.selected_settings.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.ledger_shallow_ref(value, edges);
+        }
+        for membership in source
+            .author
+            .iter()
+            .chain(&source.saved)
+            .chain(&source.related_images)
+        {
+            for value in membership
+                .path
+                .iter()
+                .chain(std::iter::once(&membership.value))
+            {
+                self.ledger_shallow_ref(value, edges);
+            }
+        }
     }
     pub(crate) fn ledger_entry(&mut self, reference: &ObjectRef, entry: &Entry, effect: &Effect) {
         let mut effect_edges = Vec::new();
         match effect {
+            Effect::ResourceTopology {
+                before,
+                after,
+                source,
+                images,
+                source_content,
+                output_content,
+                forward_diff,
+                reverse_diff,
+                ..
+            } => {
+                for roots in [before, after] {
+                    for value in [
+                        &roots.catalog,
+                        &roots.folders,
+                        &roots.archive,
+                        &roots.settings,
+                    ] {
+                        self.ledger_strong_ref(value, &mut effect_edges);
+                    }
+                }
+                self.ledger_resource_source(source, &mut effect_edges);
+                // 唯一body强边来自真实相关Image及copier实读/实产RawBody；完整owner表不隐含正文。
+                for proof in images {
+                    self.ledger_strong_ref(&proof.reference, &mut effect_edges);
+                }
+                for proof in source_content.iter().chain(output_content) {
+                    self.ledger_strong_ref(&proof.content, &mut effect_edges);
+                }
+                for value in [forward_diff, reverse_diff] {
+                    self.ledger_strong_ref(value, &mut effect_edges);
+                }
+            }
+            Effect::AssetPaths {
+                before_settings,
+                before_archive,
+                after_folders,
+                before_folders,
+                before_catalog,
+                after_catalog,
+                forward_diff,
+                reverse_diff,
+            } => {
+                for value in [
+                    before_settings,
+                    before_archive,
+                    after_folders,
+                    before_folders,
+                    before_catalog,
+                    after_catalog,
+                    forward_diff,
+                    reverse_diff,
+                ] {
+                    self.ledger_strong_ref(value, &mut effect_edges);
+                }
+            }
             Effect::Folders {
+                before_settings,
+                before_archive,
+                before_catalog,
                 before,
                 after,
                 forward_diff,
                 reverse_diff,
             } => {
-                for value in [before, after, forward_diff, reverse_diff] {
-                    self.ledger_leaf(value);
-                    effect_edges.push(Edge::object(value));
+                for value in [
+                    before_settings,
+                    before_archive,
+                    before_catalog,
+                    before,
+                    after,
+                    forward_diff,
+                    reverse_diff,
+                ] {
+                    self.ledger_strong_ref(value, &mut effect_edges);
                 }
             }
             Effect::Settings {
+                before_archive,
+                before_folders,
                 before_catalog,
                 after_catalog,
                 before,
@@ -362,6 +554,8 @@ impl ObjectBatch {
                 reverse_diff,
             } => {
                 for value in [
+                    before_archive,
+                    before_folders,
                     before_catalog,
                     after_catalog,
                     before,
@@ -369,8 +563,7 @@ impl ObjectBatch {
                     forward_diff,
                     reverse_diff,
                 ] {
-                    self.ledger_leaf(value);
-                    effect_edges.push(Edge::object(value));
+                    self.ledger_strong_ref(value, &mut effect_edges);
                 }
             }
             Effect::Domain {
@@ -378,17 +571,23 @@ impl ObjectBatch {
                 before,
                 after,
                 saved_image_at_creation,
+                source,
                 delta,
                 forward_diff,
                 reverse_diff,
                 ..
             } => {
-                for image in [before, after, saved_image_at_creation] {
+                for image in [before, after]
+                    .into_iter()
+                    .chain(saved_image_at_creation.iter())
+                {
                     effect_edges.push(Edge::image(*owner, *image));
                 }
+                if let Some(source) = source {
+                    self.ledger_resource_source(source, &mut effect_edges);
+                }
                 for value in [delta, forward_diff, reverse_diff] {
-                    self.ledger_leaf(value);
-                    effect_edges.push(Edge::object(value));
+                    self.ledger_strong_ref(value, &mut effect_edges);
                 }
             }
             Effect::SavedSelection {
@@ -396,12 +595,23 @@ impl ObjectBatch {
                 witness,
                 settings,
                 folders,
+                resource_catalog,
+                archive,
                 ..
             } => {
+                if let Some(edge) = resource_catalog {
+                    for value in [&edge.before, &edge.after] {
+                        self.ledger_strong_ref(value, &mut effect_edges);
+                    }
+                }
+                if let Some(edge) = archive {
+                    for value in [&edge.before, &edge.after] {
+                        self.ledger_strong_ref(value, &mut effect_edges);
+                    }
+                }
                 if let Some(edge) = folders {
                     for value in [&edge.before, &edge.after] {
-                        self.ledger_leaf(value);
-                        effect_edges.push(Edge::object(value));
+                        self.ledger_strong_ref(value, &mut effect_edges);
                     }
                 }
                 for value in [
@@ -411,21 +621,26 @@ impl ObjectBatch {
                 .into_iter()
                 .flatten()
                 {
-                    self.ledger_shallow(value);
-                    effect_edges.push(Edge::shallow(value));
+                    self.ledger_shallow_ref(value, &mut effect_edges);
                 }
                 if let Some(edge) = settings {
                     for value in [&edge.before, &edge.after] {
-                        self.ledger_leaf(value);
-                        effect_edges.push(Edge::object(value));
+                        self.ledger_strong_ref(value, &mut effect_edges);
                     }
                 }
-                // save_witness::verify reads this exact Catalog to prove the
-                // complete frozen owner set. Its bytes are a required shallow
-                // strong edge; references inside the Catalog remain outside
-                // this witness proof and receive no closure/ledger credit.
-                self.ledger_shallow(&witness.header.catalog);
-                effect_edges.push(Edge::shallow(&witness.header.catalog));
+                // Catalog proof只保自身metadata；Archive在本批明确拥有完整真实image谱系。
+                for value in [
+                    &witness.header.catalog,
+                    &witness.header.selected_resource_catalog,
+                    &witness.header.history,
+                    &witness.physical.publication,
+                    &witness.physical.catalog,
+                ] {
+                    self.ledger_shallow_ref(value, &mut effect_edges);
+                }
+                for value in [&witness.header.archive, &witness.header.selected_archive] {
+                    self.ledger_strong_ref(value, &mut effect_edges);
+                }
                 for value in [
                     &witness.header.settings,
                     witness
@@ -434,25 +649,29 @@ impl ObjectBatch {
                         .as_ref()
                         .unwrap_or(&witness.header.settings),
                 ] {
-                    self.ledger_shallow(value);
-                    effect_edges.push(Edge::shallow(value));
+                    self.ledger_shallow_ref(value, &mut effect_edges);
                 }
                 for edge in owners {
-                    effect_edges.push(Edge::image(edge.owner, edge.before.image));
-                    effect_edges.push(Edge::image(edge.owner, edge.after.image));
+                    for selection in edge.before.iter().chain(&edge.after) {
+                        effect_edges.push(Edge::image(edge.owner, selection.image));
+                    }
                 }
-                // Explicit members/path node bytes are strong shallow edges;
-                // their siblings, source StateRoot and remaining header refs are
-                // weak commitments, never historical closure/credit evidence.
+                // 只把chooser真实使用的≤2个目标Image和exact content列为正文强边。
+                // physical完整metadata表中未使用的B仍不因证明存在而获得body边。
+                for proof in &witness.body_targets {
+                    self.ledger_strong_ref(&proof.target.reference, &mut effect_edges);
+                    self.ledger_strong_ref(&proof.content.content, &mut effect_edges);
+                }
+                // membership节点的siblings仍是弱承诺，完整小table不提升未关联body。
                 for path in witness
                     .author
                     .iter()
                     .chain(&witness.saved)
                     .chain(&witness.images)
+                    .chain(&witness.physical.owners)
                 {
                     for value in path.path.iter().chain(std::iter::once(&path.value)) {
-                        self.ledger_shallow(value);
-                        effect_edges.push(Edge::shallow(value));
+                        self.ledger_shallow_ref(value, &mut effect_edges);
                     }
                 }
             }

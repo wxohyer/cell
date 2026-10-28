@@ -95,7 +95,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         asset: db::AssetId,
         bytes: &[u8],
     ) -> Result<(), ProjectCommandError> {
-        let Some(record) = state.catalog.assets.get(&asset) else {
+        // 本 helper 仅由确切版本读取调用；退休不免除原领域正文校验。
+        let Some(record) = state
+            .catalog
+            .assets
+            .get(&asset)
+            .or_else(|| state.catalog.retired_assets.get(&asset))
+        else {
             return Ok(());
         };
         let Some(adapter) = self

@@ -244,7 +244,9 @@ impl FrozenSessionSave {
         } else if let Some(author) = self.author.take() {
             let snapshot = ProjectResourceSession {
                 reference: None,
-                storage: crate::staging::BorrowedStorage(storage),
+                storage: crate::project_storage_host::ProjectStorageHost::new(
+                    crate::staging::BorrowedStorage(storage),
+                ),
                 ids: author.ids,
                 state: author.state,
                 revision: author.revision,

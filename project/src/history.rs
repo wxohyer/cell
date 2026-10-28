@@ -90,15 +90,44 @@ pub use session_receipt::{
     ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
     ProjectSessionResultBytePage,
 };
+#[path = "reference_asset_copy.rs"]
+pub(crate) mod reference_asset_copy;
+#[path = "reference_asset_creation.rs"]
+pub(crate) mod reference_asset_creation;
+#[path = "reference_asset_lifecycle.rs"]
+pub(crate) mod reference_asset_lifecycle;
+#[path = "reference_asset_paths.rs"]
+pub(crate) mod reference_asset_paths;
 #[path = "reference_capabilities.rs"]
 mod reference_capabilities;
+#[path = "reference_resource_archive.rs"]
+pub(crate) mod reference_resource_archive;
+#[path = "reference_resource_paths.rs"]
+pub(crate) mod reference_resource_paths;
+pub use reference_resource_archive::{
+    ProjectResourceArchiveCoverage, ProjectResourceArchiveEntrySummary,
+    ProjectResourceArchiveSource, ProjectResourceArchiveSourceQuery,
+    ProjectResourceArchiveSourceView,
+};
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_resource_prepare.rs"]
+pub(crate) mod reference_resource_prepare;
+#[path = "reference_resource_save.rs"]
+pub(crate) mod reference_resource_save;
+#[path = "reference_resources.rs"]
+pub(crate) mod reference_resources;
+pub use reference_asset_paths::{
+    ProjectAssetPathRecord, ProjectAssetPathsCoverage, ProjectAssetPathsSource,
+    ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
+};
 #[path = "reference_folders.rs"]
 pub(crate) mod reference_folders;
 pub use reference_folders::{
     PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
     PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
-    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFoldersCoverage,
-    ProjectFoldersSource, ProjectFoldersSourceQuery, ProjectFoldersSourceView,
+    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFolderTombstone,
+    ProjectFoldersCoverage, ProjectFoldersSource, ProjectFoldersSourceQuery,
+    ProjectFoldersSourceView,
 };
 
 #[path = "reference_settings.rs"]
@@ -187,7 +216,7 @@ struct DomainReferenceChange {
 
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     reference: Option<crate::reference_format::Runtime>,
-    storage: S,
+    storage: crate::project_storage_host::ProjectStorageHost<S>,
     ids: G,
     state: ProjectResourceState,
     revision: ProjectRevision,
@@ -288,7 +317,7 @@ where
     ) -> Self {
         Self {
             reference: None,
-            storage,
+            storage: crate::project_storage_host::ProjectStorageHost::new(storage),
             ids,
             state,
             revision: ProjectRevision::INITIAL,
@@ -453,15 +482,15 @@ where
 
     /// Last published resource metadata. Accepted author changes remain separate.
     pub(crate) fn saved_publication_state(&self) -> &ProjectResourceState {
-        if self.reference.is_some() {
-            &self.state
-        } else {
-            self.published_state.as_ref().unwrap_or(&self.state)
-        }
+        // 数据取真实Published；当前权限仍由调用方按作者state校验，逻辑Saved选择另走显式来源。
+        self.published_state.as_ref().unwrap_or(&self.state)
     }
 
     pub fn storage(&self) -> &S {
-        &self.storage
+        self.storage.as_inner()
+    }
+    pub(crate) fn storage_host(&self) -> crate::project_storage_host::ProjectStorageHost<S> {
+        self.storage.clone()
     }
 
     pub const fn revision(&self) -> ProjectRevision {
@@ -515,8 +544,24 @@ where
         self.recovery_required
     }
 
+    /// 消费原Session；在途资源I/O仍共享同一backend时完整返还Session，供调用者续接后重试。
+    /// 此操作不自动保存尚未发布的作者状态。
+    pub fn try_into_storage(self) -> Result<S, Self> {
+        if !self.storage.is_uniquely_owned() {
+            return Err(self);
+        }
+        // Self非Clone且已独占消费；无Weak/其它strong holder可在检查后创建新句柄。
+        let Self { storage, .. } = self;
+        Ok(storage.try_into_inner().unwrap_or_else(|_| {
+            unreachable!("unique original StorageHost lost ownership without a clone source")
+        }))
+    }
+    /// 兼容消费入口；前置条件是所有持有原StorageHost的任务已经结束。
+    /// 需要处理Busy的调用者使用try_into_storage，正式Close不调用本panic兼容入口。
     pub fn into_storage(self) -> S {
-        self.storage
+        self.try_into_storage().unwrap_or_else(|_| {
+            panic!("cannot consume storage while an original resource task owns the same host")
+        })
     }
 
     pub fn register_domain_adapter(
@@ -1542,6 +1587,14 @@ where
                 ids,
             ),
         }
+    }
+
+    /// 历史/归档/精确版本读共用已知身份解析；CurrentAuthor入口仍使用active-only adapter_for。
+    pub(crate) fn known_adapter_for(
+        &self,
+        asset: db::AssetId,
+    ) -> Result<Arc<dyn ProjectDomainAdapter>, ProjectCommandError> {
+        crate::reference_format::adapter(&self.state, asset, &self.domain_adapters).cloned()
     }
 
     pub(crate) fn adapter_for(

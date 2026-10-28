@@ -178,6 +178,9 @@ fn state_shape(indexes: [&Index; 4]) -> Result<JsonShapeBounds> {
     envelope(
         "state_root",
         object(&[
+            ("selected_resource_catalog", reference("catalog")?),
+            ("archive", reference("resource_archive")?),
+            ("selected_archive", reference("resource_archive")?),
             ("folders", reference("folders")?),
             ("selected_folders", reference("folders")?),
             ("selected_settings", reference("settings")?),
@@ -206,7 +209,7 @@ fn frame_shape(shape: &RegularWalShape, new_objects: u64) -> Result<JsonShapeBou
             ));
         }
     };
-    // publication_plan与published_commit是当前Role最长的16字节snake_case。
+    // publication_plan、published_commit与resource_archive是Role最长的16字节snake_case。
     // 仅长度上界，既不制造该角色对象，也不声称new_objects全是此角色。
     envelope(
         "wal_frame",

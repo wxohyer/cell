@@ -23,6 +23,7 @@ pub(crate) use history_ledger::HistoryLedger;
 pub(crate) use live_source::{LiveSource, ProjectionSource};
 mod index;
 mod load;
+pub(crate) use load::verify_resource_archive_context;
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;
@@ -43,11 +44,15 @@ pub(crate) use wal_projection::{
     ReferenceProjectionCompletion, WalProjectionJob,
 };
 pub(crate) use wal_reservation::{PendingReservations, ProjectedEvent, WalReservation};
+mod resource_archive;
 mod save_replay;
 mod save_witness;
+pub(crate) use resource_archive::read_mixed_raw;
+pub(crate) use save_witness::{VerifiedResourceSource, verify_resource_source};
 mod saved_anchor;
 pub(crate) use save_replay::{
-    SaveReplayKind, interpret_effect as interpret_save_effect, step as replay_save_step,
+    AssetPathsReplay, SaveReplayKind, interpret_effect as interpret_save_effect,
+    step as replay_save_step,
 };
 pub(crate) use saved_anchor::{
     canonical_author_content, saved_content_reference, verify_saved_image,

@@ -64,6 +64,7 @@ fn role_json_bytes(role: Role) -> u64 {
         Role::Catalog => "catalog",
         Role::Settings => "settings",
         Role::Folders => "folders",
+        Role::ResourceArchive => "resource_archive",
         Role::PublishedCommit => "published_commit",
         Role::Image => "image",
         Role::IndexNode => "index_node",

@@ -382,13 +382,42 @@ raw typed source request。结果保 source/token、explicit_root、旧seed的Ca
 `coverage:folders_only`，不能作为完整Saved Explorer或资源路径历史快照。explicit_root
 只表示显式引用，不能据此认定pending目录已耐久。
 
+R4B3响应增加`deleted_subtrees`（空时可省略），每项包含原`root`与完整`folders`。
+`source_token`同时覆盖活动路径和删除记录，`folders_only`仅代表这个目录域bundle，
+不提供资产墓碑或完整Saved Explorer。三种source继续独立，不能用当前活动路径猜Saved的trash。
+
 独立 `--project` 仍不提供长寿命 `session_result` 入口；原结果事实需连接正式活动会话
 查询，不能用独立只读模式的Unsupported推断原fact遗忘。
 
-目录写继续原CreateFolder Checked prepare/apply，parent明确为项目或已存在目录，name
-沿原规则；嵌套需先父后子。metadata-only SaveAll可保存空目录，Settings/Document scope
-不顺带保存目录。改名/移动/删除/恢复在后续片，不因Create的Undo存在而声明已经支持。
-具体范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)。
+R4C1增加raw typed request `project_asset_paths_source`，query含原project、
+expected_revision、expected_cursor和明确source（author/selected_saved/published）。
+返回asset_paths_only范围的AssetId、path、display_name；source_token只覆盖排序后的
+路径投影，catalog_token绑定该层实际原Catalog。路径逻辑SelectedSaved与物理Published
+可以不同，不能用Catalog hash判断路径dirty。旧资产列表saved继续表示Published；新
+路径查询不提供正文、资产墓碑或完整Saved Explorer。独立Local与连接Host共用原Port，
+原context、当前read grant与资产view校验仍生效。
+
+本片写入仅已有合法owner的Asset RenameEntry和全Asset MoveEntries，走原Checked
+prepare/apply；同名/同父需按真实path leaf和display_name判断，模板显示名不一定等于
+完整文件名。只改路径不改正文、AssetId或内容revision。仅SaveAll保存路径选择，
+SaveSettings/CommitWorkingCopy保持隔离，UndoSave不回滚实际Published路径。
+普通创建、删除/恢复、复制、混合Folder/Asset及含资产目录子树后续分片。新记录采用
+必填原来源proof，缺字段旧effect拒绝加载；范围和实际结果见
+[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)及阶段记录。
+
+目录写沿原CreateFolder、RenameEntry、MoveEntries Checked prepare/apply；Create parent
+明确为项目或已有目录，嵌套需先父后子。R4B2 Rename/Move仅Folder目标和无资产整子树，
+可含空后代；标准目录只在初始化seed，纯空时可改名/移动，旧路径不被正式投影补回。
+同名/同父返回原ResultOnly空Diff、不推进作者cursor/history，仍保原结果事实和权限检查。
+批次先验所有原targets，空/重复/重叠/循环/冲突/含资产与Asset目标拒绝。metadata-only
+SaveAll可保存空目录，Settings/Document scope不顺带保存目录。
+R4B3 DeleteEntries/RestoreEntries仅支持无资产Folder子树，复用原Checked prepare/apply与
+Undo/Redo；Restore有独立`command.prepare.restore`路由和`project.resource.restore`授权。
+prepare/cancel不改作者bundle。恢复保原路径，已占用或缺外部父目录明确拒绝；嵌套删除
+记录先父后子恢复。纯空标准目录同样可删恢复，显式快照不补默认路径。
+范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)和
+[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)及
+[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)。
 
 长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
 prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式
@@ -1058,3 +1087,8 @@ CLI 4 MiB 输入和既有结果预算继续生效；大到无法交付完整计�
 保持未知并指向原请求查询；不会因 query 完成或 proof 可解析就重试写入。
 
 实际编译、测试、进程和 GUI/Web 验收状态以 P1 QA 记录为准。
+
+长CLI会话按原128活跃正文/4096小事实额度背压。客户端完整消费并留存原结果后，可
+对明确终态使用公开operation ack，把正文退休为可查Acknowledged；TTL只退休正文，
+不删除startup小事实。Unknown/Pending不能ACK或据此重发。读取也可能产生异步回执，
+不能无限积累；这些是原Host生命周期规则，不因目录命令提高限额。

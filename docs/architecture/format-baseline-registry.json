@@ -2182,7 +2182,40 @@
         "raw_writer": "ObjectBatch.raw"
       },
       "status": "reference_format_work_in_progress",
-      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. Bounded sorted canonical directory payload under original Envelope. Explicit Author/SelectedSaved/Published roots remain owning Session facts; legacy None is a computed seed, never actual CAS proof. New role uses its own finite lexical/typed-node limits; original current-source/cause/permission/closure gates remain required."
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. Canonical active directory paths under the original bounded Envelope; tombstones belong to the separate ResourceArchive root. Explicit Author/SelectedSaved/Published roots remain owning Session facts. Actual lexical/typed-node charging and original source, permission and closure gates remain required."
+    },
+    {
+      "schema_id": "cell.project.reference.resource_archive",
+      "schema_version": 1,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "resource_archive",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "ResourceArchive",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. Canonical general resource tombstones under the original bounded Envelope. Actual archived Image bodies and lineage are fully hydrated, retained and charged under the original job/history limits; active metadata membership alone gives no body credit. Author/SelectedSaved/Published Archive roots and Restore authority are independently verified by the owning Session; missing required roots fail closed."
     },
     {
       "schema_id": "cell.project.reference.published_commit",
@@ -3629,12 +3662,12 @@
     {
       "owner": "project/src/recovery_record_transport.rs",
       "format": "cell.project.history.recovery_record_manifest",
-      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all16 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
     },
     {
       "owner": "project/src/recovery_record_transport.rs",
       "format": "cell.project.history.recovery_record_data",
-      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all13 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
+      "policy": "Actual crate-private capture/prepare/persist/read of recovery projection: Arc-only capture, all16 data operations with body refs, no automatic from_recovery_record/apply/install. Shared codec json/to_writer and decode/from_slice are actual free calls; associated Deserializer::from_slice is separately reviewed streaming unique-key/operation/copy admission. Output budget counter/writer/comparator; original byte identity first, canonical comparison rejection only. Actual publication CAS put plus explicit readback, manifest last; Web transaction capability is not fsync or author ACK."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3649,7 +3682,12 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.folders",
-      "policy": "Original ObjectBatch.put/read/read_raw with actual byte identity and Folders-only lexical/typed-node budget; reference lifecycle/cause/three-source gates independently required. Static header recognition is not runtime acceptance."
+      "policy": "Original ObjectBatch.put/read/read_raw with actual byte identity and original bounded lexical/typed-node charging for Folders and ResourceArchive. Active paths and general archive are separate required roots; original source/cause/permission/closure gates independently required. Static header recognition is not runtime acceptance."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.resource_archive",
+      "policy": "Original ObjectBatch.put/read/read_raw validates canonical Archive bytes within existing 8MiB object and original job budgets. Actual archived Images and lineage require full strong closure and independent source/cause/permission checks; metadata-only archive delivery never grants body or Restore authority. Static recognition is not runtime acceptance."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3855,12 +3893,12 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 6,
+      "count": 8,
       "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog/ProjectSessionLifecycleStatus and formal ProjectSettingsView including manifest_hash after exact Project/PR/source checks. The original whole AuthorContext is added after same captured source survives the read; no internal Catalog, SaveFlight, policy state, recovery frames or new Settings authority.",
       "families": [
         "cell.automation_reply"
       ],
-      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author Settings and explicit three-source Settings/Folders view DTO delivery under captured project/PR/cursor and current Host read grant. Folders coverage is folders_only; explicit root is not durability. Source tags/tokens remain owning Core results, never a new author authority."
+      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author Settings and explicit three-source Settings/Folders view DTO delivery under captured project/PR/cursor and current Host read grant. Folders coverage is folders_only; explicit root is not durability. Source tags/tokens remain owning Core results, never a new author authority. R4C1 also delivers original ProjectAssetPathsSourceView after the same exact-source and current read-grant checks; asset_paths_only coverage includes only AssetId/path/display_name, source_token is the bounded typed path projection and catalog_token binds its exact raw Catalog. It is not a complete Saved Explorer or a new Catalog authority. ResourceArchiveSource is a complete metadata_only archived-owner projection bound to exact project, PR, cursor and source; worker, delivery and cached operation.get recheck current read grant and every archived owner. It confers neither body access nor Restore authority. FoldersSource archive_token binds general tombstones, and AssetPathsSource inventories are independently selected for Author, SelectedSaved and Published."
     },
     {
       "owner": "app/cell_editor/src/automation/import_engine.rs",
@@ -8441,7 +8479,36 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": [],
-      "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves explicit_root, legacy seed Catalog token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author."
+      "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves explicit_root, legacy seed Catalog token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author. archive_token binds the separate general ResourceArchive; deleted_subtrees are metadata-only original archive facts with current policy checks."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "asset_paths_source",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Bounded read-only original ProjectAssetPathsSourceView under exact project/PR/cursor/source and AssetPathsOnly coverage checks. Preserves owning Core path projection source_token and exact raw catalog_token; SelectedSaved is distinct from Published. No author bytes, asset tombstone inventory, complete Saved Explorer, writer or new envelope."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "archive_delivery_assets",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_authorized_query_dto",
+      "families": [
+        "cell.automation_reply"
+      ],
+      "purpose": "Extract typed AssetId only from server-owned original completed archive query metadata, bounded by 2048 known identities and fail closed. Recheck all owners against current delivery authorization without rerunning the original query or filtering rows into a false complete result."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "resource_archive_source",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Serialize original complete metadata_only ProjectResourceArchiveSourceView under exact project, PR, cursor, source and head guards after all archived asset.view permissions are rechecked. No body, local CAS or Restore authority is inferred."
     }
   ]
 }

@@ -21,6 +21,7 @@ pub(crate) enum Role {
     Catalog,
     Settings,
     Folders,
+    ResourceArchive,
     PublishedCommit,
     Image,
     IndexNode,
@@ -46,7 +47,7 @@ impl Role {
             // Domain description remains <=16 KiB UTF-8. JSON escaping and
             // fixed settings/envelope fields have their own bounded allowance.
             Self::Settings => 256 * 1024,
-            Self::Folders => crate::PROJECT_FOLDERS_OBJECT_BYTES,
+            Self::Folders | Self::ResourceArchive => crate::PROJECT_FOLDERS_OBJECT_BYTES,
             Self::Delta | Self::Diff | Self::Catalog | Self::Request => DATA_BYTES,
             _ => CONTROL_BYTES,
         }
@@ -195,7 +196,7 @@ pub(crate) struct Image {
     pub codec: CodecIdentity,
     pub representation: Representation,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AuthorOwner {
     pub owner: AssetId,
@@ -222,9 +223,75 @@ pub(crate) struct FoldersSelectionChange {
     pub before: ObjectRef,
     pub after: ObjectRef,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceArchive {
+    pub entries: Vec<ResourceArchiveEntry>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceArchiveEntry {
+    pub target: crate::ProjectEntryRef,
+    pub folders: Vec<db::AssetPath>,
+    pub assets: Vec<db::AssetRecord>,
+    pub dependencies: Vec<db::DependencyEdge>,
+    pub entrypoints: std::collections::BTreeMap<String, AssetId>,
+    pub owners: Vec<ArchivedResourceOwner>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchivedResourceOwner {
+    pub author: AuthorOwner,
+    pub codec: CodecIdentity,
+    pub image: ObjectRef,
+    pub dirty_at_delete: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceMetadataRoots {
+    pub catalog: ObjectRef,
+    pub folders: ObjectRef,
+    pub archive: ObjectRef,
+    pub settings: ObjectRef,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceImageProof {
+    pub owner: AssetId,
+    pub image: ImageId,
+    pub reference: ObjectRef,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceContentProof {
+    pub owner: AssetId,
+    pub revision: Option<AssetRevisionId>,
+    pub content: ObjectRef,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrozenResourceSource {
+    pub source: ObjectRef,
+    pub header: StateRoot,
+    pub author: Vec<IndexMembership>,
+    pub saved: Vec<IndexMembership>,
+    pub related_images: Vec<IndexMembership>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
+pub(crate) enum ResourceAllocation {
+    Create {
+        asset: AssetId,
+    },
+    Copy {
+        assets: Vec<(AssetId, AssetId)>,
+        revisions: Vec<((AssetId, AssetRevisionId), AssetRevisionId)>,
+    },
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PublishedCommit {
+    pub archive: ObjectRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<ObjectRef>,
     pub parent: Option<ObjectRef>,
@@ -238,7 +305,34 @@ pub(crate) struct PublishedCommit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub(crate) enum Effect {
+    ResourceTopology {
+        before: ResourceMetadataRoots,
+        after: ResourceMetadataRoots,
+        before_owners: Vec<AuthorOwner>,
+        after_owners: Vec<AuthorOwner>,
+        source: FrozenResourceSource,
+        images: Vec<ResourceImageProof>,
+        source_content: Vec<ResourceContentProof>,
+        output_content: Vec<ResourceContentProof>,
+        at: chrono::DateTime<chrono::Utc>,
+        allocation: Option<ResourceAllocation>,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
+    AssetPaths {
+        before_settings: ObjectRef,
+        before_archive: ObjectRef,
+        after_folders: ObjectRef,
+        before_folders: ObjectRef,
+        before_catalog: ObjectRef,
+        after_catalog: ObjectRef,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
     Folders {
+        before_settings: ObjectRef,
+        before_archive: ObjectRef,
+        before_catalog: ObjectRef,
         before: ObjectRef,
         after: ObjectRef,
         forward_diff: ObjectRef,
@@ -246,6 +340,8 @@ pub(crate) enum Effect {
     },
     /// 原 whole-settings Command 的完整 source/candidate；不包含 owner 拓扑变化。
     Settings {
+        before_archive: ObjectRef,
+        before_folders: ObjectRef,
         before_catalog: ObjectRef,
         after_catalog: ObjectRef,
         before: ObjectRef,
@@ -259,13 +355,18 @@ pub(crate) enum Effect {
         after: ImageId,
         before_revision: u64,
         after_revision: u64,
-        saved_image_at_creation: ImageId,
+        saved_image_at_creation: Option<ImageId>,
+        source: Option<FrozenResourceSource>,
         codec: CodecIdentity,
         delta: ObjectRef,
         forward_diff: ObjectRef,
         reverse_diff: ObjectRef,
     },
     SavedSelection {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource_catalog: Option<ResourceSelectionChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive: Option<ArchiveSelectionChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folders: Option<FoldersSelectionChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -278,6 +379,18 @@ pub(crate) enum Effect {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ResourceSelectionChange {
+    pub before: ObjectRef,
+    pub after: ObjectRef,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveSelectionChange {
+    pub before: ObjectRef,
+    pub after: ObjectRef,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SettingsSelectionChange {
     pub before: ObjectRef,
     pub after: ObjectRef,
@@ -286,8 +399,8 @@ pub(crate) struct SettingsSelectionChange {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelectionChange {
     pub owner: AssetId,
-    pub before: SavedOwner,
-    pub after: SavedOwner,
+    pub before: Option<SavedOwner>,
+    pub after: Option<SavedOwner>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,7 +459,23 @@ pub(crate) enum TerminalOutcome {
 /// closure or history ledger credit. The exact header hash binds frozen N.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct SavedBodyProof {
+    pub target: ResourceImageProof,
+    pub selection: SavedOwner,
+    pub content: ResourceContentProof,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrozenPhysicalWitness {
+    pub publication: ObjectRef,
+    pub catalog: ObjectRef,
+    pub owners: Vec<IndexMembership>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FrozenSaveWitness {
+    pub body_targets: Vec<SavedBodyProof>,
+    pub physical: FrozenPhysicalWitness,
     pub source: ObjectRef,
     pub header: StateRoot,
     pub author: Vec<IndexMembership>,
@@ -363,6 +492,16 @@ pub(crate) struct IndexMembership {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SaveCompletion {
+    pub body_targets: Vec<SavedBodyProof>,
+    pub at: chrono::DateTime<chrono::Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_catalog: Option<ResourceSelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveSelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_catalog_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<FoldersSelectionChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,6 +568,9 @@ pub(crate) struct HistoryRoot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TerminalResult {
+    pub snapshot_selected_resource_catalog: ObjectRef,
+    pub snapshot_archive: ObjectRef,
+    pub snapshot_selected_archive: ObjectRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_folders: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -452,6 +594,9 @@ pub(crate) struct TerminalResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateRoot {
+    pub selected_resource_catalog: ObjectRef,
+    pub archive: ObjectRef,
+    pub selected_archive: ObjectRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -91,3 +91,91 @@ effect前必须真实物化；已Some不得在后继丢掉。
 本片CLI/无界面核心门已通过，分层收据与source继承以[阶段记录](large-document-p2-p3-progress.md)为准。改名/移动
 与删除/恢复分别在R4B2/B3后续收口，含资产子树与其它资产能力归R4C及后续；
 Create的Undo不代表通用DeleteEntries已可用，normal_project_ready继续false。
+
+## 6. R4B2 纯空子树改名和移动
+
+R4B1已提交`ae294299`。R4B2复用原Folder effect接RenameEntry/MoveEntries，子树可有
+空后代但不能包含资产，整批原targets先验，Asset/Project目标、循环/重叠/冲突继续拒绝。
+所有标准目录为seed-only普通目录，显式集合不补默认路径；物理bootstrap布局不随逻辑
+目录改名。合法同名/同父为原ResultOnly无变化结果，不生成空Folders effect。
+
+本片核心门已通过，语义/保存与有限验收边界见[ADR-0041](../adr/0041-empty-folder-subtree-rename-and-move.md)
+和[阶段记录](large-document-p2-p3-progress.md)。本片不扩资产、Delete/Restore、GUI、
+渲染、属性面板或Preview，normal_project_ready继续false。
+
+## 7. R4B3 纯空子树删除和恢复
+
+R4B2已提交`ef86d776`。R4B3沿原DeleteEntries/RestoreEntries接入纯空Folder子树；
+目录快照内同时保存活动路径与完整原路径删除记录，Author/SelectedSaved/Published
+各自绑定整个bundle。空trash省略保原对象字节，Role、根类型与全局VERSION不变。
+原Undo/Redo、N/tailM、Checkpoint/Preserve、SaveAll和UndoSave均涵盖删除记录，部分
+保存不顺带选择目录。标准目录继续seed-only，显式快照不补默认路径。
+
+恢复遇原路径占用或缺外部父目录明确拒绝，嵌套记录先父后子；允许活动/历史路径复用，
+同root墓碑未恢复前不能再删。当前权限、批次原子性和完整Diff保留，Host提供独立
+Restore prepare/授权。2048总路径和1MiB合计预算同时覆盖活动与所有删除记录的出现
+次数及重复root字节，不把trash变成未计费空间。
+
+本片CLI/无界面核心门已通过，设计与有限退出门见[ADR-0042](../adr/0042-folder-trash-bundle-and-restore.md)，
+分层实际结果见[阶段记录](large-document-p2-p3-progress.md)。本片不支持含资产子树或
+资产墓碑，R4C–F及整体R4/P3仍未完成；normal_project_ready保持false，GUI/属性/渲染
+后置，Preview不动。
+
+## 8. R4C 当前资产生命周期缺口与阶段
+
+本节重新核对基线为R4B3提交`9d823632`，2026-10-28。上方第1节继续保留初始基线，
+不能将较早旧reducer或DTO支持计为reference producer。下表记录该基线当时的缺口，
+本批C2–C5的实际进展以第9节及阶段记录为准。当时六项资产命令已有公开参数与
+Checked Host接入，资产目标尚缺完整reference effect、保存与冷开链。
+
+| 能力 | R4B3基线缺口 | 分阶段边界 |
+| --- | --- | --- |
+| 已有资产改名/移动 | 被纯目录producer拒绝；缺路径元数据effect、逻辑保存选择及冷历史 | R4C1先接已有合法owner的Asset目标，含全Asset批次；不增owner、不改正文或版本身份 |
+| 含资产目录改名/移动 | 目录prefix同时改变资产路径，不能用Folders effect暗带Catalog修改 | R4C2在C1基础上联合目录与资产路径，保完整子树Diff与原子批次 |
+| 默认空项目普通创建资产 | 缺owner birth和未保存资产的Saved“不存在”表示；SavedOwner现要求已发布revision，首次保存却需parent=None | R4C3与R4D必要的领域创建/canonical前置衔接；不以trusted pair模板冒充普通CreateAsset，不伪造已保存pin |
+| 资产删除/恢复 | 当前只持纯目录trash；缺retired owner/image、资产墓碑、入口/依赖及Saved拓扑 | R4C4按原身份完整删除/复活，原路径冲突拒绝，正文及引用保留；需要C3的owner生命周期基础 |
+| 复制 | 正式路径是copy模块的完整闭包和Adapter identity remap，旧事务简化分支不能替代 | R4C5复用原完整copy规则；结构正文依赖R4D，跨资产/Shared/exact pin依赖R4E，不裸复制字节或改成Inline |
+
+创建的缺口横跨initialize、load、witness、Save before/after与replay，不是Index缺少remove
+或只需提高2-owner上限。完整R4C仍包含默认空项目创建和全部资产生命周期，不能因C1
+已有资产路径通过就把这一行改成完成。R4C与R4D/E的依赖在各片实际准入时继续核对。
+
+R4C1的CLI/无界面核心门已通过。沿原Catalog持不可变路径端点证明，在原StateRoot记录可UndoSave的路径选择；
+只投影AssetId对应的path/display_name，不还原后续保存revision或Settings。dirty按
+路径投影比较，不能把Settings或revision引起的Catalog hash变化当路径修改。
+仅SaveAll选择路径，部分保存保持隔离；三层路径分别与各自目录来源验证父闭包。
+实现合同见[ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)，
+实际门禁状态见[阶段记录](large-document-p2-p3-progress.md)。
+
+实际验收还核出reference公开Saved读取曾绕过published_state返回Author，现统一到
+已维护的真实Published，逻辑SelectedSaved仍走独立根；SavedAssets、publication
+snapshot与Saved domain都有撤销后的独立回归。这是本片明确的来源收敛，旧实现不能
+冒称本来就是Published。C1不支持普通birth/death/restore/copy，完整R4C仍未完成。
+
+## 9. C2–C5 联合开发与一次集成验收
+
+基线为`c738307a`。按用户最新要求，C3/C4/C5并行实现，C2一并纳入共享基础和最终
+集成批次；开发不逐项执行功能验收或提交，整批源码冻结后统一验证。本批核心门已通过，
+Core 13、Native真实文件2、真实Chrome IndexedDB 2与Host/schema 3项功能门已通过；
+实际CLI已完成原项目的已保存进程中断恢复、两次新PID冷开及正式正常关闭。旧候选的
+unknown/forced退出单列，不抵正常close门。具体源码继承、首红与修复证据见阶段记录，不把编译、源码审计
+或诊断运行计为功能通过。
+
+本批当前领域为已注册reference canonical的Blueprint，保每层活动Author/Selected/
+Published最多2个owner。已接受身份与退休记录不复用，active加retired最多2048，
+仍受原Catalog/Archive/作业预算约束；不把2-owner误用于永久身份库存。UI/Scene、
+Library/Shared及真实跨资产依赖继续由R4D/E提供，不通过删除引用来满足profile。
+
+共享层统一ResourceTopology effect、完整真实Archive和原来源witness，Saved index稀疏
+表示真实不存在；每层最多2但旧Selected与新Author并集最多4条选择变化。首次保存不
+造假pin；新owner的Document单独保存明确要求SaveAll，不隐式发布父目录或其它资产。
+复制复用正式exact-source/remap，保正确版本库存，但新target仍为未保存作者状态。
+逻辑选择与实际Published分别推导，二者不同时即使没有逻辑变化边也允许真实发布，
+不制造空checkpoint或无变化正文版本。详细合同见
+[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+
+最终门聚合验证Create→目录联合路径→Delete/Restore→首次Save/UndoSave→Copy→保存与
+冷开，以及原ID/内层身份、main、原结果事实、取消/权限/冲突/预算与缺坏材料恢复。
+复用未受影响C1/R3收据，实际测试只在集成后由唯一QA执行，GUI/属性/渲染与Preview不动。
+本批闭合canonical Blueprint的C2–C5核心范围；其它领域、引用能力及后续R4D/E/F仍按
+第3节分片推进，normal_project_ready继续为false，不将本批称为完整R4/P3完成。

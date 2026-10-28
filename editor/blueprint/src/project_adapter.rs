@@ -333,6 +333,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         crate::program_adapter::empty(asset)
     }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        // 固定初始图的身份完全由 AssetId 命名空间派生；正文和规范编码共用此上界。
+        Some(64 * 1024)
+    }
+    fn duplicate_document_size_upper_bound(&self, input_len: usize) -> Option<usize> {
+        // Reference 已核规范 JSON 重映射只替换固定宽度身份，另留有限编码余量。
+        input_len.checked_mul(2)?.checked_add(4096)
+    }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         crate::decode_program(bytes).map(|_| ())
     }

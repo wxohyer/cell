@@ -27,12 +27,12 @@ P5-B/C reader/维护与真实删除门不因准备提前而开放。P6-core 与 
 单正文、canonical 导出、大值和媒体是不同目标行，不能提升一个限额便声称容量全开。
 本批不新增 writer/格式/配额/容量/真实删除，也不把只读准备记为生产页/GC 完成。
 
-## 2. 三条首片（合同冻结时均未运行）
+## 2. 三条首片与当前状态（初始均为 NOT RUN）
 
 | 首片 | 实施边界与产物 | 后续片 / 明确不计入 | 当前状态 |
 | --- | --- | --- | --- |
-| P4-A0-1 ConfirmedAuthor Full read job | 仅原 author_root_lease 当前已有 working_copy；复用原 Session 和权限，每次核旧根授权/lifecycle；单调累计请求/逻辑字节/max_full_bound，同步 materialize 前后观察取消；受限、默认关闭 | A0-2 再做精确 Saved 与更多来源/消费者；首片不新建 Saved 凭证/wire，不宣称物理分页、同步中途取消、精确实际 encode、生产页、容量或 GC reader 保护 | NOT RUN；源码/编译/测试/真实后端收据待实施登记 |
-| P5-A-prep1 当前 inventory / 只读规格 | 当前 22 Role / 21 typed、边与 holder 静态 inventory；可选真实 Native CAS 单 ObjectRef 字节探针；列 retained union/oracle 正负例规格与报告字段 | root_coverage=BLOCKED、deletion_authorized=false；单对象 hash/type 探针不等于闭包展开、全根覆盖或 P5-A 完整退出；P5-B/C 与真实删除继续关闭 | NOT RUN；inventory/探针/独立 oracle 的实际完成状态待登记 |
+| P4-A0-1 ConfirmedAuthor Full read job | 仅原 author_root_lease 当前已有 working_copy；复用原 Session 和权限，每次核旧根授权/lifecycle；单调累计请求/逻辑字节/max_full_bound，同步 materialize 前后观察取消；受限API且未接生产消费者 | A0-2 再做精确 Saved 与更多来源/消费者；首片不新建 Saved 凭证/wire，不宣称物理分页、同步中途取消、精确实际 encode、生产页、容量或 GC reader 保护 | PASS（A0-1接口片）；Core6去重门、Native与真实IDB同case及wasm编译通过；生命周期替换按实际能力分账 |
+| P5-A-prep1 当前 inventory / 只读规格 | 当前 22 Role / 21 typed、边与 holder 静态 inventory；可选真实 Native CAS 单 ObjectRef 字节探针；列 retained union/oracle 正负例规格与报告字段 | root_coverage=BLOCKED、deletion_authorized=false；单对象 hash/type 探针不等于闭包展开、全根覆盖或 P5-A 完整退出；P5-B/C 与真实删除继续关闭 | 待独立提交；本提交不含P5工具，验证收据与产物随其阶段提交登记 |
 | P6-prep1 外围证据账本与 validator | 定义 gate/候选/输入/构建/artifact/测试/执行/后端收据、继承/影响分析与状态；只读验证结构/关联和明确请求的现有字节 | 不执行命令、不认证构建来源；历史 binary 只有 recorded hash 无 actual file 时 artifactBytesVerified=false；不改旧 verifier、不把账本准备称 core/gui/final 通过 | PASS（准备工具）；13项定向回归及合成/历史样本CLI通过，非P6-core/gui/final |
 
 OperationContext 当前为 cancel/priority/byte_budget，没有 deadline；deadline 是目标能力，
@@ -91,3 +91,29 @@ BLOCKED，不删慢样本/扣成本求通过，不因此恢复优化。
 `p6-r3/`；真实样本在同根`p6/c2c5-sample/`。脚本最终SHA为
 `8499a19105f288365cc9654db5cf08d9946b6b6e4f0fd11e91e39947d0d683d9`。
 本片没有执行账本命令或产品编译；不计P4/P5、GUI、容量或删除通过。
+
+## 6. P4-A0-1：作者 Full 读取接口片已验
+
+[接口与费用说明](p4-full-author-read-job.md)记录本片仅包装原 QueryPort/author lease，
+不新建作者、Saved、writer或持久reader pin。只提供既有memory-first-authoring下的API，
+未自动接入生产消费者，不另称该既有feature默认关闭。精确Saved/更多来源留A0-2。
+
+Core6项去重门通过：原5项在r3通过，新增原Port生命周期错误传播在r4通过，其余按
+新增独立fixture分支继承；覆盖缓存计费与撤权、同步编码中取消、失败预扣、无回退等。
+Native真实文件与独立Chrome真实IndexedDB公共case各1项通过；Core/Native/Wasm
+no-run均通过。全Rust/Cargo指纹稳定。真实后端验证Full/Source、各额度/取消、读取纯度、
+Undo保旧根、Redo、保存、释放Session/Provider后新Provider冷开；不是OS进程或浏览器重启。
+
+原测试仅unwrap外层结果，错误期待reference Discard使lease失效；实际该命令仍Unsupported。
+修后显式核command.status及唯一Unsupported诊断，确认cursor/history/catalog和旧正文不变。
+真正reference Discard/恢复安装仍归R4F，不能把拒绝调用记为生命周期替换通过。两次测试
+编译错误与该oracle首红均保留；原Port Conflict传播由受控Core fixture证明，不冒真实替换。
+证据目录为本批根`qa/p4-r1/`至`qa/p4-r4/`；最后`p4-r4/complete.json`为true。
+
+## 8. R4D 格式审计补登记
+
+最终current-format首红来自本批开始前已有的蓝图TopologyDelta与JSON解码边界漏登记。
+已独立源码审查，按既有内部delta政策最小补3条registry数据；Rust/检查器/匹配规则/
+family/配额不变。说明与证据见[连线V2后续审计](blueprint-wire-editing-v2.md)。
+当前6项Core及双端reader、P5探针和P6工具绿不替代这个机器门；修后current-format、
+docs与diff回执独立保存，原红不覆盖。后续R4D受限属性、R4E引用和R4F接入仍按NEXT推进。

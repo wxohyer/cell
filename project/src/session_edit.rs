@@ -86,6 +86,20 @@ pub struct ProjectAuthorRootLease {
     lifecycle: std::sync::Weak<()>,
 }
 impl ProjectAuthorRootLease {
+    /// 仅供 crate 内测试构造受控根；生产凭证仍只能由原 Session 签发。
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        image: ProjectSessionAuthorImage,
+        principal: cell_permission::PrincipalContext,
+        lifecycle: std::sync::Weak<()>,
+    ) -> Self {
+        Self {
+            image,
+            principal,
+            lifecycle,
+        }
+    }
+
     pub fn project(&self) -> db::ProjectId {
         self.image.project
     }
@@ -116,6 +130,10 @@ impl ProjectAuthorRootLease {
     }
     pub fn root_identity(&self) -> crate::ProjectDocumentRootId {
         self.image.document.bytes.root_identity()
+    }
+    /// 原正文的保守编码上界；不是完整 typed 根的驻留内存计量。
+    pub fn encoded_size_upper_bound(&self) -> usize {
+        self.image.document.bytes.size_upper_bound()
     }
     /// Reauthorize the held root on every typed read. A stale root remains an
     /// observation, never a credential for preparing or writing current state.

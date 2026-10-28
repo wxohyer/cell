@@ -112,3 +112,17 @@ modifier mask，不再依赖测试独有回退。最终格式、文档、依赖�
 
 第一版已经 exact 基线确认的广包旧失败保留其边界，不重复执行十分钟全 App 扫描，
 也不将本版范围通过表述为全工作区全量测试通过。所有显式跳过的既知失败已在上文列出。
+
+## 后续格式登记审计（2026-10-29）
+
+P4–P6准备阶段的current-format门发现V1/V2既有TopologyDelta未同步登记。已按源码
+独立审阅，仅补non_envelope_version_types中的内部TopologyDelta说明、transition的精确
+from_value调用数3→4，以及validate_persisted的1次边界登记。没有修改Rust、codec、
+预算、检查器或匹配规则，也没有新增格式family。
+
+该载荷在Project历史/恢复中受4MiB、schema1、AssetId、完整GraphRef、图结构与操作
+前后像检查；完整类型/当前前像由apply_topology及owning Program codec重验。
+冷结构检查不单独证明完整类型兼容或上游JSON分配安全。原三项格式首红、源码hash、
+精确登记前后与本轮静态回执保存在
+`/Volumes/App/codex/cell-p4-p6-prep-20261029/contracts/r4d-format-audit/`及
+同根`qa/format-audit-r1/`，本片不重新宣称V2全部产品验收。

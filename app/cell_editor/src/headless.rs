@@ -401,6 +401,7 @@ fn supported_operation(operation: &str) -> bool {
             | "capabilities.discover"
             | "project.settings"
             | "project.folders_source"
+            | "project.asset_paths_source"
             | "function_package.catalog"
             | "resource.import3d.prepare"
             | "resource.import3d.cancel"

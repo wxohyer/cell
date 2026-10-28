@@ -332,6 +332,30 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                 })
         })
     }
+    fn query_project_asset_paths_source(
+        &self,
+        query: crate::ProjectAssetPathsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPathsSourceView> {
+        Box::pin(async move {
+            let operation = "query project asset paths source";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            resource
+                .query_project_asset_paths_source(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })
+        })
+    }
     fn authorize_asset_views(
         &self,
         project: db::ProjectId,

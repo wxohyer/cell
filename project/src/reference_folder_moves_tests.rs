@@ -472,6 +472,7 @@ fn folder_moves_checkpoint_actual_effect_missing_corrupt_restores_exact_cold() {
                 after,
                 forward_diff,
                 reverse_diff,
+                ..
             } = &entry.reference_entry().unwrap().effect
             {
                 if after.digest != renamed_token {
@@ -660,7 +661,9 @@ fn fresh_history_projection_maximum_entry_metadata_fits_original_budget() {
         }
     }
     assert_eq!(refs::HISTORY_COUNT, 1000, "original production limit");
-    let project = SystemIdGenerator.generate();
+    let fixture = pollster::block_on(Fixture::new());
+    let project = fixture.session.state.catalog.project_id;
+    let before_catalog = fixture.session.reference.as_ref().unwrap().catalog.clone();
     let publication = reference(project, refs::Role::PublishedCommit, "publication-context");
     let folders = reference(project, refs::Role::Folders, "metadata-only-folders");
     let diff = reference(project, refs::Role::Diff, "metadata-only-diff");
@@ -681,6 +684,7 @@ fn fresh_history_projection_maximum_entry_metadata_fits_original_budget() {
             reference: entry.clone(),
             request: request.clone(),
             effect: refs::Effect::Folders {
+                before_catalog: before_catalog.clone(),
                 before: folders.clone(),
                 after: folders.clone(),
                 forward_diff: diff.clone(),

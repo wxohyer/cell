@@ -3855,12 +3855,12 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 6,
+      "count": 7,
       "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog/ProjectSessionLifecycleStatus and formal ProjectSettingsView including manifest_hash after exact Project/PR/source checks. The original whole AuthorContext is added after same captured source survives the read; no internal Catalog, SaveFlight, policy state, recovery frames or new Settings authority.",
       "families": [
         "cell.automation_reply"
       ],
-      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author Settings and explicit three-source Settings/Folders view DTO delivery under captured project/PR/cursor and current Host read grant. Folders coverage is folders_only; explicit root is not durability. Source tags/tokens remain owning Core results, never a new author authority."
+      "purpose": "Bounded original Entrypoint/Catalog/lifecycle/author Settings and explicit three-source Settings/Folders view DTO delivery under captured project/PR/cursor and current Host read grant. Folders coverage is folders_only; explicit root is not durability. Source tags/tokens remain owning Core results, never a new author authority. R4C1 also delivers original ProjectAssetPathsSourceView after the same exact-source and current read-grant checks; asset_paths_only coverage includes only AssetId/path/display_name, source_token is the bounded typed path projection and catalog_token binds its exact raw Catalog. It is not a complete Saved Explorer or a new Catalog authority."
     },
     {
       "owner": "app/cell_editor/src/automation/import_engine.rs",
@@ -8442,6 +8442,15 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves explicit_root, legacy seed Catalog token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "asset_paths_source",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": [],
+      "purpose": "Bounded read-only original ProjectAssetPathsSourceView under exact project/PR/cursor/source and AssetPathsOnly coverage checks. Preserves owning Core path projection source_token and exact raw catalog_token; SelectedSaved is distinct from Published. No author bytes, asset tombstone inventory, complete Saved Explorer, writer or new envelope."
     }
   ]
 }

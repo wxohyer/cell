@@ -159,11 +159,20 @@ pub(crate) async fn verify<S: AsyncStorage>(
         b,
     )
     .await?;
+    let selected_catalog_ref = witness
+        .header
+        .selected_asset_catalog
+        .as_ref()
+        .unwrap_or(&witness.header.catalog);
+    let selected_catalog: db::ResourceCatalog =
+        codec::read(storage, selected_catalog_ref, project, Role::Catalog, b).await?;
+    db::validate_catalog(&selected_catalog).map_err(io)?;
+    crate::history::reference_asset_paths::require_static_assets(&catalog, &selected_catalog)?;
     let (_, selected_folders) = super::load::read_folders(
         storage,
         project,
         witness.header.selected_folders.as_ref(),
-        &catalog,
+        &selected_catalog,
         b,
     )
     .await?;

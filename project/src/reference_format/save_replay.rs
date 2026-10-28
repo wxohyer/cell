@@ -5,6 +5,98 @@ use super::*;
 use crate::{ProjectChangeSet, ProjectCommandError, ProjectResourceState};
 use db::{AssetId, OperationHistory};
 use std::collections::BTreeMap;
+/// 原保存解释器的有限派生游标；所有token均由实际、已核ObjectRef的Catalog投影。
+pub(crate) struct AssetPathsReplay {
+    pub author: db::BlobId,
+    pub selected: ObjectRef,
+    tokens: BTreeMap<db::BlobId, (ObjectRef, db::BlobId)>,
+}
+impl AssetPathsReplay {
+    pub(crate) fn new(author: db::BlobId, selected: ObjectRef) -> Self {
+        Self {
+            author,
+            selected,
+            tokens: BTreeMap::new(),
+        }
+    }
+    pub(crate) fn register(
+        &mut self,
+        reference: &ObjectRef,
+        catalog: &db::ResourceCatalog,
+        b: &mut Budget,
+    ) -> Result<()> {
+        reference.check(catalog.project_id, Role::Catalog)?;
+        codec::expected_reference(catalog.project_id, Role::Catalog, catalog, reference, b)?;
+        let token = crate::history::reference_asset_paths::path_token(catalog, b)?;
+        if let Some((old, old_token)) = self.tokens.get(&reference.digest) {
+            return require(
+                old == reference && *old_token == token,
+                "path replay exact cached source",
+            );
+        }
+        require(self.tokens.len() < 4096, "path replay bounded sources")?;
+        let bytes = (4 * std::mem::size_of::<(ObjectRef, db::BlobId)>() + 128) as u64;
+        b.work(bytes)?;
+        b.stage(bytes)?;
+        b.resident(bytes)?;
+        self.tokens
+            .insert(reference.digest, (reference.clone(), token));
+        Ok(())
+    }
+    pub(crate) fn token(&self, reference: &ObjectRef) -> Result<db::BlobId> {
+        let (actual, token) = self
+            .tokens
+            .get(&reference.digest)
+            .ok_or_else(|| invalid("path replay source not read"))?;
+        require(actual == reference, "path replay exact source reference")?;
+        Ok(*token)
+    }
+    pub(crate) async fn read_effect<S: cell_storage::AsyncStorage>(
+        &mut self,
+        storage: &S,
+        objects: &ObjectBatch,
+        project: db::ProjectId,
+        effect: &Effect,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let endpoints = match effect {
+            Effect::AssetPaths {
+                before_catalog,
+                after_catalog,
+                ..
+            }
+            | Effect::Settings {
+                before_catalog,
+                after_catalog,
+                ..
+            } => Some((before_catalog, after_catalog)),
+            Effect::Folders { before_catalog, .. } => Some((before_catalog, before_catalog)),
+            Effect::SavedSelection {
+                asset_paths: Some(edge),
+                ..
+            } => Some((&edge.before, &edge.after)),
+            _ => None,
+        };
+        if let Some((before, after)) = endpoints {
+            for reference in [before, after] {
+                reference.check(project, Role::Catalog)?;
+                if self
+                    .tokens
+                    .get(&reference.digest)
+                    .is_some_and(|(actual, _)| actual == reference)
+                {
+                    continue;
+                }
+                let catalog: db::ResourceCatalog =
+                    refs::read_mixed(storage, objects, reference, project, Role::Catalog, b)
+                        .await?;
+                db::validate_catalog(&catalog).map_err(io)?;
+                self.register(reference, &catalog, b)?;
+            }
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Copy)]
 pub(crate) enum SaveReplayKind {
     Execute,
@@ -24,8 +116,25 @@ pub(crate) fn interpret_effect(
     selected_settings: &mut ObjectRef,
     folders: &mut ObjectRef,
     selected_folders: &mut ObjectRef,
+    paths: &mut AssetPathsReplay,
 ) -> Result<()> {
     match effect {
+        refs::Effect::AssetPaths {
+            before_catalog,
+            after_catalog,
+            ..
+        } => {
+            let (source, target) = if undo {
+                (after_catalog, before_catalog)
+            } else {
+                (before_catalog, after_catalog)
+            };
+            require(
+                paths.author == paths.token(source)?,
+                "tail asset paths exact semantic source",
+            )?;
+            paths.author = paths.token(target)?;
+        }
         refs::Effect::Folders { before, after, .. } => {
             let (source, target) = if undo {
                 (after, before)
@@ -71,8 +180,20 @@ pub(crate) fn interpret_effect(
             owners: selected,
             settings: settings_edge,
             folders: folders_edge,
+            asset_paths,
             ..
         } => {
+            if let Some(edge) = asset_paths {
+                require(
+                    paths.author == paths.token(&edge.after)?,
+                    "tail path selection author endpoint",
+                )?;
+                paths.selected = if undo {
+                    edge.before.clone()
+                } else {
+                    edge.after.clone()
+                };
+            }
             if let Some(edge) = folders_edge {
                 require(
                     *folders == edge.after,
@@ -138,6 +259,7 @@ pub(crate) fn step(
     selected_settings: &mut ObjectRef,
     folders: &mut ObjectRef,
     selected_folders: &mut ObjectRef,
+    paths: &mut AssetPathsReplay,
 ) -> Result<()> {
     match kind {
         SaveReplayKind::Noop => refs::require(entry.is_none(), "tail no-op coordinates")?,
@@ -152,6 +274,7 @@ pub(crate) fn step(
                 selected_settings,
                 folders,
                 selected_folders,
+                paths,
             )?;
             let plan = history
                 .prepare_record_existing::<ProjectResourceState>(entry)
@@ -186,6 +309,7 @@ pub(crate) fn step(
                         selected_settings,
                         folders,
                         selected_folders,
+                        paths,
                     )?;
                     refs::require(
                         history.commit_undo::<ProjectResourceState>(),
@@ -210,6 +334,7 @@ pub(crate) fn step(
                 selected_settings,
                 folders,
                 selected_folders,
+                paths,
             )?;
             refs::require(
                 history.commit_undo::<ProjectResourceState>(),
@@ -233,6 +358,7 @@ pub(crate) fn step(
                     selected_settings,
                     folders,
                     selected_folders,
+                    paths,
                 )?;
                 refs::require(
                     history.commit_redo::<ProjectResourceState>(),
@@ -251,6 +377,7 @@ pub(crate) fn step(
                     selected_settings,
                     folders,
                     selected_folders,
+                    paths,
                 )?;
                 let plan = history
                     .prepare_record_existing::<ProjectResourceState>(target)

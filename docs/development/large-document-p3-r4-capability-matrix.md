@@ -120,3 +120,33 @@ Restore prepare/授权。2048总路径和1MiB合计预算同时覆盖活动与�
 分层实际结果见[阶段记录](large-document-p2-p3-progress.md)。本片不支持含资产子树或
 资产墓碑，R4C–F及整体R4/P3仍未完成；normal_project_ready保持false，GUI/属性/渲染
 后置，Preview不动。
+
+## 8. R4C 当前资产生命周期缺口与阶段
+
+本节重新核对基线为R4B3提交`9d823632`，2026-10-28。上方第1节继续保留初始基线，
+不能将较早旧reducer或DTO支持计为当前reference producer。当前六项资产命令都有
+公开参数与Checked Host接入；但资产目标仍没有完整reference effect、保存与冷开链。
+
+| 能力 | 当前真实缺口 | 分阶段边界 |
+| --- | --- | --- |
+| 已有资产改名/移动 | 被纯目录producer拒绝；缺路径元数据effect、逻辑保存选择及冷历史 | R4C1先接已有合法owner的Asset目标，含全Asset批次；不增owner、不改正文或版本身份 |
+| 含资产目录改名/移动 | 目录prefix同时改变资产路径，不能用Folders effect暗带Catalog修改 | R4C2在C1基础上联合目录与资产路径，保完整子树Diff与原子批次 |
+| 默认空项目普通创建资产 | 缺owner birth和未保存资产的Saved“不存在”表示；SavedOwner现要求已发布revision，首次保存却需parent=None | R4C3与R4D必要的领域创建/canonical前置衔接；不以trusted pair模板冒充普通CreateAsset，不伪造已保存pin |
+| 资产删除/恢复 | 当前只持纯目录trash；缺retired owner/image、资产墓碑、入口/依赖及Saved拓扑 | R4C4按原身份完整删除/复活，原路径冲突拒绝，正文及引用保留；需要C3的owner生命周期基础 |
+| 复制 | 正式路径是copy模块的完整闭包和Adapter identity remap，旧事务简化分支不能替代 | R4C5复用原完整copy规则；结构正文依赖R4D，跨资产/Shared/exact pin依赖R4E，不裸复制字节或改成Inline |
+
+创建的缺口横跨initialize、load、witness、Save before/after与replay，不是Index缺少remove
+或只需提高2-owner上限。完整R4C仍包含默认空项目创建和全部资产生命周期，不能因C1
+已有资产路径通过就把这一行改成完成。R4C与R4D/E的依赖在各片实际准入时继续核对。
+
+R4C1的CLI/无界面核心门已通过。沿原Catalog持不可变路径端点证明，在原StateRoot记录可UndoSave的路径选择；
+只投影AssetId对应的path/display_name，不还原后续保存revision或Settings。dirty按
+路径投影比较，不能把Settings或revision引起的Catalog hash变化当路径修改。
+仅SaveAll选择路径，部分保存保持隔离；三层路径分别与各自目录来源验证父闭包。
+实现合同见[ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)，
+实际门禁状态见[阶段记录](large-document-p2-p3-progress.md)。
+
+实际验收还核出reference公开Saved读取曾绕过published_state返回Author，现统一到
+已维护的真实Published，逻辑SelectedSaved仍走独立根；SavedAssets、publication
+snapshot与Saved domain都有撤销后的独立回归。这是本片明确的来源收敛，旧实现不能
+冒称本来就是Published。C1不支持普通birth/death/restore/copy，完整R4C仍未完成。

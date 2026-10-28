@@ -86,6 +86,7 @@ pub(crate) fn authorize_delegation(
             | "function_package.catalog"
             | "project.settings"
             | "project.folders_source"
+            | "project.asset_paths_source"
             | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"

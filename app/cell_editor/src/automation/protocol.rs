@@ -199,6 +199,10 @@ pub enum Request {
         #[serde(deserialize_with = "strict_folders_source_query")]
         query: cell_project::ProjectFoldersSourceQuery,
     },
+    ProjectAssetPathsSource {
+        #[serde(deserialize_with = "strict_asset_paths_source_query")]
+        query: cell_project::ProjectAssetPathsSourceQuery,
+    },
     ResourcePackagePrepare {
         path: String,
         #[serde(deserialize_with = "super::import_protocol::strict_destination")]
@@ -269,6 +273,26 @@ fn strict_folders_source_query<'de, D: serde::Deserializer<'de>>(
     }
     let query = Query::deserialize(deserializer)?;
     Ok(cell_project::ProjectFoldersSourceQuery {
+        project: query.project,
+        expected_revision: query.expected_revision,
+        expected_cursor: query.expected_cursor,
+        source: query.source,
+    })
+}
+
+fn strict_asset_paths_source_query<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<cell_project::ProjectAssetPathsSourceQuery, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: cell_project::ProjectEditCursor,
+        source: cell_project::ProjectAssetPathsSource,
+    }
+    let query = Query::deserialize(deserializer)?;
+    Ok(cell_project::ProjectAssetPathsSourceQuery {
         project: query.project,
         expected_revision: query.expected_revision,
         expected_cursor: query.expected_cursor,
@@ -837,6 +861,7 @@ pub fn capabilities() -> Value {
         features.push(serde_json::json!("project.settings"));
         features.push(serde_json::json!("project.settings_source"));
         features.push(serde_json::json!("project.folders_source"));
+        features.push(serde_json::json!("project.asset_paths_source"));
         features.push(serde_json::json!("resource.package.prepare"));
         features.push(serde_json::json!("resource.package.cancel"));
         features.push(serde_json::json!("resource.package.export"));
@@ -864,6 +889,8 @@ pub fn capabilities() -> Value {
     value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
     value["limits"]["project_folders"] = super::schema::project_folders_limits();
     value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();
+    value["project_asset_path_authoring"] = super::schema::project_asset_path_authoring_profile();
+    value["project_asset_paths"] = serde_json::json!({"method":"project_asset_paths_source","sources":["author","selected_saved","published"],"coverage":"asset_paths_only","complete_saved_explorer":false,"legacy_asset_list_saved":"published","source_token":"path_projection_only","catalog_token":"exact_source_raw_catalog"});
     value["limits"]["debug_inspection"] =
         super::schema::debug_inspection_bundle()["limits"].clone();
     value

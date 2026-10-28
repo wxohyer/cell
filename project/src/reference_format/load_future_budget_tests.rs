@@ -122,3 +122,31 @@ fn cold_future_factory_waits_for_all_three_axes_then_charges_exact_container() {
         assert_eq!((remaining.visits, remaining.logical_io), (7, 11));
     }
 }
+
+/// Bind the production function item without calling it. This measures its actual
+/// monomorphized Future type while creating neither a Future nor cold-state data.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn actual_native_save_verify_future_fits_original_cold_container_limit() {
+    fn actual_bytes<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a S,
+            db::ProjectId,
+            &'a super::ObjectRef,
+            &'a super::WalFrame,
+            &'a super::ValidatedState,
+            &'a [std::sync::Arc<dyn crate::ProjectDomainAdapter>],
+            db::HistoryLimits,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    let bytes = actual_bytes(super::save::verify::<cell_storage::DesktopFsStorage>);
+    println!("actual Native save::verify Future plus Pin<Box> container: {bytes} bytes");
+    assert!(bytes > size_of::<Pin<Box<()>>>());
+    assert!(
+        bytes <= 32 * 1024,
+        "production Native Save verifier future container exceeds the original 32 KiB limit: {bytes}"
+    );
+}

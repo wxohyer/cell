@@ -275,6 +275,14 @@ pub enum ProjectResourceOperation {
         before: bool,
         after: bool,
     },
+    /// 窄路径操作保留之后Save发布的版本pin与时间。
+    SetAssetPath {
+        id: AssetId,
+        before_path: AssetPath,
+        after_path: AssetPath,
+        before_display_name: String,
+        after_display_name: String,
+    },
     SetAsset {
         id: AssetId,
         before: Option<Box<AssetRecord>>,
@@ -366,6 +374,18 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                     .map(|c| c.message.len() + c.revisions.len() * 64)
                     .sum(),
                 Self::SetFolder { path, .. } => path.as_str().len(),
+                Self::SetAssetPath {
+                    before_path,
+                    after_path,
+                    before_display_name,
+                    after_display_name,
+                    ..
+                } => {
+                    before_path.as_str().len()
+                        + after_path.as_str().len()
+                        + before_display_name.len()
+                        + after_display_name.len()
+                }
                 Self::SetAsset { before, after, .. }
                 | Self::SetRetiredAsset { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_asset)
@@ -495,6 +515,42 @@ impl ProjectResourceOperation {
                 if reverse { *before } else { *after },
                 "folder",
             ),
+            Self::SetAssetPath {
+                id,
+                before_path,
+                after_path,
+                before_display_name,
+                after_display_name,
+            } => {
+                let (path, name, next_path, next_name) = if reverse {
+                    (
+                        after_path,
+                        after_display_name,
+                        before_path,
+                        before_display_name,
+                    )
+                } else {
+                    (
+                        before_path,
+                        before_display_name,
+                        after_path,
+                        after_display_name,
+                    )
+                };
+                let record = target.catalog.assets.get_mut(id).ok_or_else(|| {
+                    ProjectResourceOperationError::StateMismatch(format!(
+                        "asset {id} missing during path transition"
+                    ))
+                })?;
+                if &record.path != path || &record.display_name != name {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "asset {id} path changed"
+                    )));
+                }
+                record.path.clone_from(next_path);
+                record.display_name.clone_from(next_name);
+                Ok(())
+            }
             Self::SetAsset { id, before, after } => {
                 let expected = if reverse { after } else { before };
                 let replacement = if reverse { before } else { after };

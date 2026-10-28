@@ -177,7 +177,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     pub fn has_unpublished_edits(&self) -> bool {
         if let Some(reference) = &self.reference {
-            return reference.folders_ref != reference.selected_folders_ref
+            return !super::reference_asset_paths::same_paths(
+                &self.state.catalog,
+                reference.selected_asset_catalog_value.as_ref(),
+            ) || reference.folders_ref != reference.selected_folders_ref
                 || reference.settings != reference.selected_settings
                 || reference.owners.iter().any(|(owner, current)| {
                     reference

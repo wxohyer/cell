@@ -161,7 +161,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &change.reverse_changes(),
             b,
         )?;
+        // 原目录Source独立保存，使历史Settings不受后来路径/目录迁移影响。
+        let before_folder_value = super::reference_folders::from_state(&self.state, b)?;
+        let before_folders = objects.put(
+            reference.project,
+            refs::Role::Folders,
+            &before_folder_value,
+            b,
+        )?;
+        refs::require(
+            before_folders == reference.folders_ref,
+            "Settings original folders source mismatch",
+        )?;
         let effect = refs::Effect::Settings {
+            before_folders,
             before_catalog: reference.catalog.clone(),
             after_catalog: catalog.clone(),
             before: reference.settings.clone(),

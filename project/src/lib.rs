@@ -38,6 +38,10 @@ pub use history::{
     ProjectFoldersSourceView,
 };
 pub use history::{
+    ProjectAssetPathRecord, ProjectAssetPathsCoverage, ProjectAssetPathsSource,
+    ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
+};
+pub use history::{
     ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
     ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
 };

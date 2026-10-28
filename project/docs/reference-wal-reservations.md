@@ -1,6 +1,7 @@
 # 受限引用项目与 WAL 预留（P3-R1/R2）
 
-状态：2026-10-27，R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
+状态：2026-10-28，R4C1已有资产路径的CLI/无界面核心门已通过，R4C其余能力仍按矩阵推进；
+R3-A1完成回执/owning lane与R3-A2护栏/query内核片已完成Native、
 真实Blueprint/Fs、NativePort健康事件及Chrome相关门；R2b实际声明/闭包计费及其GUI/冷开证据独立保留。具体阶段提交和限制见
 [阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 下文保留 R1a/R1b/R2a 各片的合同及历史证据，不把历史退出状态当作整个 P3 的当前结论。
@@ -118,6 +119,32 @@ trash不同仍dirty。部分scope不选目录；冷恢复hydrate完整活动集�
 Catalog或缓存补全。保B1有界future与B2 fresh History metadata/final D carry，原闭包
 与字节校验不放宽。合同见[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)，
 动态结果、证据继承和本轮未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
+
+## R4C1：已有资产路径与保存选择
+
+R4C当前矩阵重新区分Asset路径元数据与owner birth/death、墓碑和完整copy/remap。
+首片只支持已有合法owner Asset Rename与全Asset Move，不增加2-owner/no-deps范围。
+共同纯路径reducer生成完整候选；reference使用SetAssetPath窄可逆操作，不把后来保存
+的revision pin、时间或Settings替换成旧整记录。原目标批次、权限、No-op与原CID保留。
+
+AssetPaths effect复用Role::Catalog的before/after证明，StateRoot的可选
+selected_asset_catalog只解释路径/名称选择；dirty按typed有序投影比较，不按整个
+Catalog hash。Author/SelectedSaved/Published查询区分path token与raw Catalog token，
+不能当完整Saved Explorer。仅SaveAll选择路径，局部保存隔离，path-only保存不造
+无变化的内容revision。N物理路径、M作者尾部与UndoSave逻辑选择分别核验。
+
+本片三个原source proofs必填：Folders.before_catalog、Settings.before_folders、
+AssetPaths.before_folders。它们由原producer实际put声明并在cold实读，不以当前状态
+猜旧源；leaf继续完整source候选与双Diff/requirements/原身份验证。两栈与WAL交叉核
+路径投影、目录和设置维度，Execute更核raw来源；Undo/Redo保后发布元数据，不放宽
+父闭包或empty-subtree。缺字段旧effect明确拒绝，不补猜/改写旧Entry，Role与全局
+VERSION不新增。所有proof进入原RequiredCollector/ledger/Source C/D与三轴预算。
+
+同步Undo/SavedSelection所需Catalog缓存绑定原完整ObjectRef并typed重编码核对，只
+共享已验证Arc；尾重放token carrier有界并先预算，不提供CAS存在信用。保原有界
+cold future、fresh History metadata与final D carry。设计见
+[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，实际测试、
+CLI/Native/真实IDB与未验范围见[阶段记录](../../docs/development/large-document-p2-p3-progress.md)。
 
 ## 接受与预留
 

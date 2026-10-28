@@ -25,6 +25,7 @@ const CLOSED_FEATURES: &[&str] = &[
     "project.settings",
     "project.settings_source",
     "project.folders_source",
+    "project.asset_paths_source",
     "command.prepare",
     "command.apply",
     "command.cancel",

@@ -674,6 +674,20 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// 仅资产路径投影的精确来源查询，不代表正文、资产生命周期清单或完整Saved Explorer。
+    fn query_project_asset_paths_source(
+        &self,
+        _query: crate::ProjectAssetPathsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPathsSourceView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query project asset paths source",
+                "provider does not support explicit project asset path sources",
+            ))
+        })
+    }
+
     fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
         let snapshot = self.current_explorer_snapshot()?;
         Ok(

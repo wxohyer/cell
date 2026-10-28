@@ -47,7 +47,10 @@ pub(super) async fn verify<S: AsyncStorage>(
             && after.root.expired_result_snapshots_through == frame.sequence
             && proof.tail.len() <= 256
             && proof.selected.len() <= 2
-            && (!proof.selected.is_empty() || proof.settings.is_some() || proof.folders.is_some())
+            && (!proof.selected.is_empty()
+                || proof.settings.is_some()
+                || proof.folders.is_some()
+                || proof.asset_paths.is_some())
             && proof.selected.windows(2).all(|w| w[0].owner < w[1].owner)
             && frame.source == proof.through_state
             && frame.from == frame.to
@@ -120,7 +123,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         b,
     )
     .await?;
-    validate_stack_endpoints(&frozen)?;
+    validate_stack_endpoints(storage, project, &frozen, b).await?;
     require(
         frozen.root.cursor == expected,
         "Save verified frozen cursor N",
@@ -139,14 +142,23 @@ pub(super) async fn verify<S: AsyncStorage>(
     let settings_only = matches!(request.command, crate::ProjectCommand::SaveSettings);
     // Scope source N is independent of the whole-project saved prefix. Saving
     // only Settings cannot cover an owner that was still dirty in frozen N.
-    let expected_saved_through = if settings_only
-        && (frozen.folders != frozen.selected_folders
-            || frozen.owners.iter().any(|(owner, author)| {
-                frozen
-                    .selections
-                    .get(owner)
-                    .is_none_or(|saved| saved.image != author.image)
-            })) {
+    let unsaved_paths_outside_scope = !matches!(request.command, crate::ProjectCommand::SaveAll)
+        && !crate::history::reference_asset_paths::same_paths(
+            frozen.catalog_value.as_ref(),
+            frozen.selected_asset_catalog_value.as_ref(),
+        );
+    let expected_saved_through = if unsaved_paths_outside_scope
+        || settings_only
+            && (!crate::history::reference_asset_paths::same_paths(
+                frozen.catalog_value.as_ref(),
+                frozen.selected_asset_catalog_value.as_ref(),
+            ) || frozen.folders != frozen.selected_folders
+                || frozen.owners.iter().any(|(owner, author)| {
+                    frozen
+                        .selections
+                        .get(owner)
+                        .is_none_or(|saved| saved.image != author.image)
+                })) {
         frozen.root.saved_through
     } else {
         expected
@@ -238,6 +250,42 @@ pub(super) async fn verify<S: AsyncStorage>(
             None,
         )?;
     }
+    let expected_paths = matches!(request.command, crate::ProjectCommand::SaveAll)
+        && !crate::history::reference_asset_paths::same_paths(
+            frozen.catalog_value.as_ref(),
+            frozen.selected_asset_catalog_value.as_ref(),
+        );
+    require(
+        proof.asset_paths.is_some() == expected_paths,
+        "Save exact paths scope and dirty selection",
+    )?;
+    if let Some(edge) = &proof.asset_paths {
+        require(
+            edge.before == frozen.selected_asset_catalog_ref
+                && edge.after == frozen.root.catalog
+                && frozen.root.selected_asset_catalog.is_some(),
+            "Save frozen paths exact N endpoints",
+        )?;
+        crate::external_plan::authorize(
+            &frozen.state,
+            &request.principal,
+            "project.domain.commit",
+            None,
+        )?;
+        proof_observed.record_verified(&edge.before, b)?;
+        proof_observed.record_verified(&edge.after, b)?;
+    }
+    let mut paths = AssetPathsReplay::new(
+        crate::history::reference_asset_paths::path_token(frozen.catalog_value.as_ref(), b)?,
+        frozen.selected_asset_catalog_ref.clone(),
+    );
+    paths.register(&frozen.root.catalog, frozen.catalog_value.as_ref(), b)?;
+    paths.register(
+        &frozen.selected_asset_catalog_ref,
+        frozen.selected_asset_catalog_value.as_ref(),
+        b,
+    )?;
+    let frozen_path_catalog = frozen.catalog_value.clone();
     let frozen_settings = frozen.settings.clone();
     let mut author_settings_ref = frozen.root.settings.clone();
     let mut selected_settings_ref = selected_settings(&frozen.root).clone();
@@ -266,6 +314,7 @@ pub(super) async fn verify<S: AsyncStorage>(
                 owners: edges,
                 settings: settings_edge,
                 folders: folders_edge,
+                asset_paths: paths_edge,
                 witness,
                 ..
             } = &entry
@@ -283,7 +332,10 @@ pub(super) async fn verify<S: AsyncStorage>(
             let a = codec::encode(edges, CONTROL_BYTES, b)?;
             let c = codec::encode(&proof.selected, CONTROL_BYTES, b)?;
             require(
-                a == c && settings_edge == &proof.settings && folders_edge == &proof.folders,
+                a == c
+                    && settings_edge == &proof.settings
+                    && folders_edge == &proof.folders
+                    && paths_edge == &proof.asset_paths,
                 "Save checkpoint exact selected edges",
             )?;
             interpret_save_effect(
@@ -298,6 +350,7 @@ pub(super) async fn verify<S: AsyncStorage>(
                 &mut selected_settings_ref,
                 &mut author_folders_ref,
                 &mut selected_folders_ref,
+                &mut paths,
             )?;
             let plan = history
                 .prepare_record::<ProjectResourceState>(entry.clone())
@@ -311,6 +364,9 @@ pub(super) async fn verify<S: AsyncStorage>(
             }
             if let Some(edge) = &proof.settings {
                 selected_settings_ref = edge.after.clone();
+            }
+            if let Some(edge) = &proof.asset_paths {
+                paths.selected = edge.after.clone();
             }
             if let Some(edge) = &proof.folders {
                 selected_folders_ref = edge.after.clone();
@@ -349,7 +405,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             b,
         )
         .await?;
-        validate_stack_endpoints(&next)?;
+        validate_stack_endpoints(storage, project, &next, b).await?;
         let nested = super::verify_frame(
             storage, project, reference, &accepted, &current, &next, domains, b,
         )
@@ -377,6 +433,21 @@ pub(super) async fn verify<S: AsyncStorage>(
             WalKind::ResultOnly => (SaveReplayKind::Noop, None),
             WalKind::Save => return Err(invalid("Save inside accepted author tail")),
         };
+        if let Some(entry) = &target {
+            paths
+                .read_effect(
+                    storage,
+                    &ObjectBatch::default(),
+                    project,
+                    &entry
+                        .operation()
+                        .reference_entry()
+                        .ok_or_else(|| invalid("path tail missing entry"))?
+                        .effect,
+                    b,
+                )
+                .await?;
+        }
         replay_save_step(
             kind,
             target.as_ref(),
@@ -388,6 +459,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             &mut selected_settings_ref,
             &mut author_folders_ref,
             &mut selected_folders_ref,
+            &mut paths,
         )?;
         sequence = accepted.sequence;
         previous_digest = Some(reference.digest);
@@ -409,6 +481,21 @@ pub(super) async fn verify<S: AsyncStorage>(
             && author_settings_ref == current.root.settings
             && after.root.settings == current.root.settings
             && selected_settings_ref == *selected_settings(&after.root)
+            && paths.author
+                == crate::history::reference_asset_paths::path_token(
+                    current.catalog_value.as_ref(),
+                    b,
+                )?
+            && (paths.selected == after.selected_asset_catalog_ref
+                || (after.root.selected_asset_catalog.is_none()
+                    && current.root.selected_asset_catalog.is_none()
+                    && proof.asset_paths.is_none()
+                    && crate::history::reference_asset_paths::same_paths(
+                        current.selected_asset_catalog_value.as_ref(),
+                        after.selected_asset_catalog_value.as_ref(),
+                    )))
+            && (current.root.selected_asset_catalog.is_none()
+                || after.root.selected_asset_catalog.is_some())
             && after.root.folders == current.root.folders
             && after.root.selected_folders.is_some() == current.root.selected_folders.is_some()
             && author_folders_ref == current.folders
@@ -507,6 +594,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             && terminal.snapshot_settings == after.root.settings
             && terminal.snapshot_folders == after.root.folders
             && terminal.snapshot_selected_folders == after.root.selected_folders
+            && terminal.snapshot_selected_asset_catalog == after.root.selected_asset_catalog
             && terminal.changed_images.is_empty()
             && terminal.history_summary
                 == crate::ProjectHistoryState {
@@ -565,6 +653,20 @@ pub(super) async fn verify<S: AsyncStorage>(
             after: selected_folders_ref.digest,
         });
     }
+    let before_path_token = crate::history::reference_asset_paths::path_token(
+        current.selected_asset_catalog_value.as_ref(),
+        b,
+    )?;
+    let after_path_token = crate::history::reference_asset_paths::path_token(
+        after.selected_asset_catalog_value.as_ref(),
+        b,
+    )?;
+    if before_path_token != after_path_token {
+        changes.push(crate::ProjectChange::AssetPathsSavedSelectionChanged {
+            before: before_path_token,
+            after: after_path_token,
+        });
+    }
     codec::expected_reference(project, Role::Diff, &changes, &terminal.actual_diff, b)?;
     require(
         proof.settings.is_some() == proof.settings_at.is_some(),
@@ -574,8 +676,13 @@ pub(super) async fn verify<S: AsyncStorage>(
         proof.folders.is_some() == proof.folders_at.is_some(),
         "Save Folders exact frozen timestamp presence",
     )?;
+    require(
+        proof.asset_paths.is_some() == proof.asset_paths_at.is_some(),
+        "Save paths exact frozen timestamp presence",
+    )?;
     let frozen_at = proof
-        .settings_at
+        .asset_paths_at
+        .or(proof.settings_at)
         .or(proof.folders_at)
         .or_else(|| proof.records.first().map(|record| record.created_at))
         .ok_or_else(|| invalid("Save frozen timestamp missing"))?;
@@ -586,6 +693,7 @@ pub(super) async fn verify<S: AsyncStorage>(
             .all(|record| record.created_at == frozen_at)
             && proof.settings_at.is_none_or(|at| at == frozen_at)
             && proof.folders_at.is_none_or(|at| at == frozen_at)
+            && proof.asset_paths_at.is_none_or(|at| at == frozen_at)
             && published.at == frozen_at.max(current.state.catalog.updated_at),
         "Save frozen timestamp/current global metadata",
     )?;
@@ -752,6 +860,14 @@ pub(super) async fn verify<S: AsyncStorage>(
         catalog.project_name = frozen_settings.name.clone();
         catalog.project_metadata = Some(frozen_settings.metadata());
     }
+    if proof.asset_paths.is_some() {
+        catalog = (*crate::history::reference_asset_paths::project_catalog_paths(
+            &catalog,
+            frozen_path_catalog.as_ref(),
+            b,
+        )?)
+        .clone();
+    }
     catalog.updated_at = published.at;
     codec::expected_reference(project, Role::Catalog, &catalog, &published.catalog, b)?;
     let expected_physical_settings = proof
@@ -785,6 +901,12 @@ pub(super) async fn verify<S: AsyncStorage>(
             asset.updated_at = selection.updated_at;
         }
     }
+    catalog = (*crate::history::reference_asset_paths::project_catalog_paths(
+        &catalog,
+        current.catalog_value.as_ref(),
+        b,
+    )?)
+    .clone();
     codec::expected_reference(project, Role::Catalog, &catalog, &after.root.catalog, b)?;
     let expected_physical = physical.project(project, &mut ObjectBatch::default(), b)?;
     require(

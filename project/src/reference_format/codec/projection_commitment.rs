@@ -178,6 +178,7 @@ fn state_shape(indexes: [&Index; 4]) -> Result<JsonShapeBounds> {
     envelope(
         "state_root",
         object(&[
+            ("selected_asset_catalog", reference("catalog")?),
             ("folders", reference("folders")?),
             ("selected_folders", reference("folders")?),
             ("selected_settings", reference("settings")?),

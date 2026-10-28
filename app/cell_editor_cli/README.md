@@ -389,6 +389,22 @@ R4B3响应增加`deleted_subtrees`（空时可省略），每项包含原`root`�
 独立 `--project` 仍不提供长寿命 `session_result` 入口；原结果事实需连接正式活动会话
 查询，不能用独立只读模式的Unsupported推断原fact遗忘。
 
+R4C1增加raw typed request `project_asset_paths_source`，query含原project、
+expected_revision、expected_cursor和明确source（author/selected_saved/published）。
+返回asset_paths_only范围的AssetId、path、display_name；source_token只覆盖排序后的
+路径投影，catalog_token绑定该层实际原Catalog。路径逻辑SelectedSaved与物理Published
+可以不同，不能用Catalog hash判断路径dirty。旧资产列表saved继续表示Published；新
+路径查询不提供正文、资产墓碑或完整Saved Explorer。独立Local与连接Host共用原Port，
+原context、当前read grant与资产view校验仍生效。
+
+本片写入仅已有合法owner的Asset RenameEntry和全Asset MoveEntries，走原Checked
+prepare/apply；同名/同父需按真实path leaf和display_name判断，模板显示名不一定等于
+完整文件名。只改路径不改正文、AssetId或内容revision。仅SaveAll保存路径选择，
+SaveSettings/CommitWorkingCopy保持隔离，UndoSave不回滚实际Published路径。
+普通创建、删除/恢复、复制、混合Folder/Asset及含资产目录子树后续分片。新记录采用
+必填原来源proof，缺字段旧effect拒绝加载；范围和实际结果见
+[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)及阶段记录。
+
 目录写沿原CreateFolder、RenameEntry、MoveEntries Checked prepare/apply；Create parent
 明确为项目或已有目录，嵌套需先父后子。R4B2 Rename/Move仅Folder目标和无资产整子树，
 可含空后代；标准目录只在初始化seed，纯空时可改名/移动，旧路径不被正式投影补回。

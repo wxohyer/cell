@@ -340,6 +340,32 @@ impl ProjectSessionQueryPort for WebProjectSession {
             Ok(view)
         })
     }
+    fn query_project_asset_paths_source(
+        &self,
+        query: crate::ProjectAssetPathsSourceQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPathsSourceView> {
+        Box::pin(async move {
+            let operation = "query project asset paths source";
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error(operation, error))?;
+            let view = resource
+                .query_project_asset_paths_source(&self.principal, &query)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    operation,
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
     fn authorize_asset_views(
         &self,
         project: db::ProjectId,

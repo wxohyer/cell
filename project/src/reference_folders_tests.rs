@@ -331,6 +331,7 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
                 after,
                 forward_diff,
                 reverse_diff,
+                ..
             } = &entry.reference_entry().unwrap().effect
             {
                 assert!(refs.is_none());

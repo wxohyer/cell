@@ -90,8 +90,14 @@ pub use session_receipt::{
     ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
     ProjectSessionResultBytePage,
 };
+#[path = "reference_asset_paths.rs"]
+pub(crate) mod reference_asset_paths;
 #[path = "reference_capabilities.rs"]
 mod reference_capabilities;
+pub use reference_asset_paths::{
+    ProjectAssetPathRecord, ProjectAssetPathsCoverage, ProjectAssetPathsSource,
+    ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
+};
 #[path = "reference_folders.rs"]
 pub(crate) mod reference_folders;
 pub use reference_folders::{
@@ -454,11 +460,8 @@ where
 
     /// Last published resource metadata. Accepted author changes remain separate.
     pub(crate) fn saved_publication_state(&self) -> &ProjectResourceState {
-        if self.reference.is_some() {
-            &self.state
-        } else {
-            self.published_state.as_ref().unwrap_or(&self.state)
-        }
+        // 数据取真实Published；当前权限仍由调用方按作者state校验，逻辑Saved选择另走显式来源。
+        self.published_state.as_ref().unwrap_or(&self.state)
     }
 
     pub fn storage(&self) -> &S {

@@ -26,7 +26,11 @@ R3-C核心范围的Native/真实Chrome、实际CLI关闭冷开与失败恢复已
 分层测试、实际运行与source继承见阶段记录；R4B2纯空子树改名/移动与seed-only默认策略的核心门已通过，见
 [ADR-0041](../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。R4B3接入纯空子树删除/恢复与
 目录bundle删除记录，CLI/无界面核心门已通过，合同见[ADR-0042](../docs/adr/0042-folder-trash-bundle-and-restore.md)，
-分层验收状态以阶段记录为准。以下旧片段保留其当时
+分层验收状态以阶段记录为准。R4C已按当前源码重新核对资产生命周期矩阵；首片R4C1
+已有合法owner的Asset改名/移动、三来源路径选择及保存冷恢复的CLI/无界面核心门已通过，合同见
+[ADR-0043](../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，分层实际验收与复用见阶段记录。
+缺少本片原来源proof的旧effect明确拒绝，不猜测补齐历史；普通创建、资产删除/恢复和
+复制后续分片，normal_project_ready保持false。以下旧片段保留其当时
 边界，不代替当前状态。2026-10-27用户已将UI属性面板按行更新移出本次，后续统一规划
 界面刷新；Preview优化继续暂停。
 

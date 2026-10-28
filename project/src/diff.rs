@@ -11,6 +11,11 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum ProjectChange {
+    /// 资产路径的逻辑Saved选择；不覆盖正文版本或物理Published路径。
+    AssetPathsSavedSelectionChanged {
+        before: db::BlobId,
+        after: db::BlobId,
+    },
     FoldersSavedSelectionChanged {
         before: db::BlobId,
         after: db::BlobId,

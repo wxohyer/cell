@@ -55,6 +55,7 @@ pub fn effective_capabilities(
     value["request_admission_required"] = json!(true);
     value["supported_prepare_commands"] = json!(supported_prepare_commands(&value));
     value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();
+    value["project_asset_path_authoring"] = super::schema::project_asset_path_authoring_profile();
     value
 }
 

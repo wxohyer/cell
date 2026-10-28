@@ -8,6 +8,9 @@ pub(super) struct SelectionReplay {
     pub saved: refs::Index,
     pub selections: BTreeMap<AssetId, refs::SavedOwner>,
     pub selected_settings: refs::ObjectRef,
+    pub selected_asset_catalog: Option<refs::ObjectRef>,
+    pub selected_asset_catalog_ref: refs::ObjectRef,
+    pub selected_asset_catalog_value: Arc<db::ResourceCatalog>,
     pub selected_folders: Option<refs::ObjectRef>,
     pub selected_folders_ref: refs::ObjectRef,
     pub changes: Vec<ProjectChange>,
@@ -40,13 +43,17 @@ impl SelectionReplay {
             owners,
             settings,
             folders,
+            asset_paths,
             ..
         } = &stored.effect
         else {
             return Err(refs::invalid("selection entry kind"));
         };
         refs::require(
-            (!owners.is_empty() || settings.is_some() || folders.is_some())
+            (!owners.is_empty()
+                || settings.is_some()
+                || folders.is_some()
+                || asset_paths.is_some())
                 && owners.len() <= 2
                 && owners.windows(2).all(|p| p[0].owner < p[1].owner),
             "selection K set",
@@ -82,6 +89,28 @@ impl SelectionReplay {
         } else {
             reference.selected_folders.clone()
         };
+        let (selected_asset_catalog, selected_asset_catalog_ref, selected_asset_catalog_value) =
+            if let Some(edge) = asset_paths {
+                let semantic = entry
+                    .asset_path_catalog(&edge.after)
+                    .ok_or_else(|| refs::invalid("saved path semantic cache missing"))?;
+                refs::require(
+                    super::reference_asset_paths::same_paths(&state.catalog, semantic.as_ref()),
+                    "saved path semantic endpoint changed",
+                )?;
+                let target = if undo { &edge.before } else { &edge.after };
+                let value = entry
+                    .asset_path_catalog(target)
+                    .ok_or_else(|| refs::invalid("saved path original target cache missing"))?
+                    .clone();
+                (Some(target.clone()), target.clone(), value)
+            } else {
+                (
+                    reference.selected_asset_catalog.clone(),
+                    reference.selected_asset_catalog_ref.clone(),
+                    reference.selected_asset_catalog_value.clone(),
+                )
+            };
         let mut saved = reference.saved.clone();
         let mut selections = reference.selections.clone();
         let mut updates = Vec::new();
@@ -161,7 +190,22 @@ impl SelectionReplay {
                 after: selected_folders_ref.digest,
             });
         }
+        let old_paths = super::reference_asset_paths::path_token(
+            reference.selected_asset_catalog_value.as_ref(),
+            b,
+        )?;
+        let next_paths =
+            super::reference_asset_paths::path_token(selected_asset_catalog_value.as_ref(), b)?;
+        if old_paths != next_paths {
+            changes.push(ProjectChange::AssetPathsSavedSelectionChanged {
+                before: old_paths,
+                after: next_paths,
+            });
+        }
         Ok(Self {
+            selected_asset_catalog,
+            selected_asset_catalog_ref,
+            selected_asset_catalog_value,
             selected_folders,
             selected_folders_ref,
             updates,

@@ -1,7 +1,7 @@
 //! Opaque transport of the formal RecoveryHistoryRecord projection only.
 //! No semantic/domain/auth validation, typed-state restoration, author install,
 //! WAL, capability or publication ACK. Body labels and object/permission maps
-//! remain declarations. All13 operations, including fault-hook data, are inert.
+//! remain declarations. All14 operations, including fault-hook data, are inert.
 #![allow(dead_code)]
 mod codec;
 // Shared mechanical native-value audit; no transport/author admission is conferred.
@@ -439,6 +439,13 @@ enum TransportOperationV1<'a> {
         before: bool,
         after: bool,
     },
+    SetAssetPath {
+        id: AssetId,
+        before_path: Cow<'a, db::AssetPath>,
+        after_path: Cow<'a, db::AssetPath>,
+        before_display_name: Cow<'a, str>,
+        after_display_name: Cow<'a, str>,
+    },
     SetAsset {
         id: AssetId,
         #[serde(deserialize_with = "required_option")]
@@ -714,6 +721,19 @@ impl Builder {
                 path: Cow::Borrowed(path),
                 before: *before,
                 after: *after,
+            },
+            P::SetAssetPath {
+                id,
+                before_path,
+                after_path,
+                before_display_name,
+                after_display_name,
+            } => W::SetAssetPath {
+                id: *id,
+                before_path: Cow::Borrowed(before_path),
+                after_path: Cow::Borrowed(after_path),
+                before_display_name: Cow::Borrowed(before_display_name),
+                after_display_name: Cow::Borrowed(after_display_name),
             },
             P::SetAsset { id, before, after } => W::SetAsset {
                 id: *id,
@@ -1077,6 +1097,19 @@ impl TransportOperationV1<'_> {
                 path: path.into_owned(),
                 before,
                 after,
+            },
+            W::SetAssetPath {
+                id,
+                before_path,
+                after_path,
+                before_display_name,
+                after_display_name,
+            } => P::SetAssetPath {
+                id,
+                before_path: before_path.into_owned(),
+                after_path: after_path.into_owned(),
+                before_display_name: before_display_name.into_owned(),
+                after_display_name: after_display_name.into_owned(),
             },
             W::SetAsset { id, before, after } => P::SetAsset {
                 id,

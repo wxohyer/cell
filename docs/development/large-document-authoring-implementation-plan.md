@@ -90,6 +90,13 @@ R4B2已收口纯空子树改名/移动及seed-only默认目录策略的核心门
 [ADR-0040](../adr/0040-reference-project-folders-and-creation.md)。整体仍不称
 normal_project_ready；GUI/属性/渲染验收独立后置，Preview不动。
 
+R4C按`9d823632`重新核对生命周期矩阵，分为C1已有资产路径、C2含资产目录prefix、
+C3普通birth、C4删除/恢复、C5完整copy。C3须补R4D必要的领域创建/canonical及无Saved
+pin语义，C5结构/跨资产需R4D/E前置，不把同名DTO或trusted pair当普通资产创建。
+C1已沿现有owner的窄路径操作、原来源proof与逻辑保存选择闭合CLI/无界面核心门，合同见
+[ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)，当前退出门以
+[矩阵](large-document-p3-r4-capability-matrix.md#8-r4c-当前资产生命周期缺口与阶段)和阶段记录为准。
+
 ### R3 子片边界与当前进展
 
 R3-D本轮从`1e0e45d2`接续，有限退出条件为：真实Save Source/Intent/Final三个进程

@@ -782,7 +782,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &change.reverse_changes(),
             b,
         )?;
+        let before_catalog = objects.put(
+            runtime.project,
+            refs::Role::Catalog,
+            runtime.catalog_value.as_ref(),
+            b,
+        )?;
+        refs::require(
+            before_catalog == runtime.catalog,
+            "folder effect raw Catalog source mismatch",
+        )?;
         let effect = refs::Effect::Folders {
+            before_catalog,
             before: before_ref,
             after: after_ref.clone(),
             forward_diff,
@@ -865,8 +876,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     } else {
                         runtime.selected_folders.as_ref()
                     },
-                    &runtime.catalog,
-                    runtime.catalog_value.as_ref(),
+                    if query.source == ProjectFoldersSource::Author {
+                        &runtime.catalog
+                    } else {
+                        &runtime.selected_asset_catalog_ref
+                    },
+                    if query.source == ProjectFoldersSource::Author {
+                        runtime.catalog_value.as_ref()
+                    } else {
+                        runtime.selected_asset_catalog_value.as_ref()
+                    },
                     &mut b,
                 )
                 .await?

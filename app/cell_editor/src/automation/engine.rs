@@ -1,4 +1,7 @@
 use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
+#[cfg(test)]
+#[path = "asset_paths_source_tests.rs"]
+mod asset_paths_source_tests;
 #[path = "breakpoint_engine.rs"]
 mod breakpoint_engine;
 #[path = "editor_ui_engine.rs"]
@@ -116,6 +119,7 @@ fn operation_class(operation: &str) -> OperationClass {
         | "project.entrypoint"
         | "project.settings"
         | "project.folders_source"
+        | "project.asset_paths_source"
         | "function_package.catalog"
         | "session.status"
         | "recovery.candidates" => OperationClass::AuthorQuery,
@@ -158,6 +162,7 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::ProjectSettings { .. }
         | Request::ProjectSettingsSource { .. }
         | Request::ProjectFoldersSource { .. }
+        | Request::ProjectAssetPathsSource { .. }
         | Request::Import3dPrepare { .. }
         | Request::Import3dCancel { .. }
         | Request::FunctionPackagePrepare { .. }
@@ -2048,6 +2053,7 @@ impl Automation {
                 ("project.settings", false)
             }
             Request::ProjectFoldersSource { .. } => ("project.folders_source", false),
+            Request::ProjectAssetPathsSource { .. } => ("project.asset_paths_source", false),
             Request::ResourcePackageExport { .. } => ("resource.package.export", false),
             Request::Catalog { .. } => ("project.catalog", false),
             Request::SessionStatus => ("session.status", false),
@@ -2536,6 +2542,8 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         json!((ctx.authorize)("command.cancel", &[]));
     capabilities["operation_grants"]["project.folders_source"] =
         json!((ctx.authorize)("project.folders_source", &[]));
+    capabilities["operation_grants"]["project.asset_paths_source"] =
+        json!((ctx.authorize)("project.asset_paths_source", &[]));
     capabilities["prepared_cancellation"] = json!({
         "operation":"command.cancel",
         "ordinary_author_candidates_only":true,
@@ -2899,6 +2907,26 @@ fn run(
                             || Some(view.cursor) != original.author_cursor || view.source != expected_source
                             || view.coverage != cell_project::ProjectFoldersCoverage::FoldersOnly {
                             return Err(BridgeError::new("revision_conflict", "folders source result differs from original source or coverage"));
+                        }
+                        serde_json::to_value(view).map_err(|error| BridgeError::new("internal", error.to_string()))
+                    })
+            }
+        }
+        Request::ProjectAssetPathsSource { query } => {
+            let original = source.as_ref().expect("asset paths source query captures source");
+            if query.project != original.project || query.expected_revision != original.published_revision
+                || Some(query.expected_cursor) != original.author_cursor {
+                Err(BridgeError::new("revision_conflict", "asset paths source query differs from original source"))
+            } else {
+                let expected_source = query.source;
+                pollster::block_on(session.query_project_asset_paths_source(query))
+                    .map_err(BridgeError::from)
+                    .and_then(|view| {
+                        original.check_state()?;
+                        if view.project != original.project || view.revision != original.published_revision
+                            || Some(view.cursor) != original.author_cursor || view.source != expected_source
+                            || view.coverage != cell_project::ProjectAssetPathsCoverage::AssetPathsOnly {
+                            return Err(BridgeError::new("revision_conflict", "asset paths source result differs from original source or coverage"));
                         }
                         serde_json::to_value(view).map_err(|error| BridgeError::new("internal", error.to_string()))
                     })

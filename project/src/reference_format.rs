@@ -47,7 +47,8 @@ mod save_replay;
 mod save_witness;
 mod saved_anchor;
 pub(crate) use save_replay::{
-    SaveReplayKind, interpret_effect as interpret_save_effect, step as replay_save_step,
+    AssetPathsReplay, SaveReplayKind, interpret_effect as interpret_save_effect,
+    step as replay_save_step,
 };
 pub(crate) use saved_anchor::{
     canonical_author_content, saved_content_reference, verify_saved_image,

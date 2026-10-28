@@ -282,6 +282,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             !original.command.dry_run && original.command.merge_key.is_none(),
             "entry original command flags",
         )?;
+        let mut path_catalogs = None;
         let mut change = match &effect {
             Effect::Domain {
                 owner,
@@ -436,6 +437,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 change
             }
             Effect::Folders {
+                before_catalog,
                 before,
                 after,
                 forward_diff,
@@ -448,11 +450,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                         && entry.label == original.command.label,
                     "Folders effect original command/endpoints/label",
                 )?;
+                let original_catalog: db::ResourceCatalog =
+                    codec::read(self.storage, before_catalog, self.project, Role::Catalog, b)
+                        .await?;
+                db::validate_catalog(&original_catalog).map_err(io)?;
+                verify_settings_catalog_source(&original_catalog, &self.state.catalog)?;
                 let (old, _) = read_folders(
                     self.storage,
                     self.project,
                     Some(before),
-                    &self.state.catalog,
+                    &original_catalog,
                     b,
                 )
                 .await?;
@@ -460,17 +467,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                     self.storage,
                     self.project,
                     Some(after),
-                    &self.state.catalog,
+                    &original_catalog,
                     b,
                 )
                 .await?;
-                crate::history::reference_settings::reserve_catalog_copy(
-                    &self.state.catalog,
-                    1,
-                    b,
-                )?;
+                crate::history::reference_settings::reserve_catalog_copy(&original_catalog, 1, b)?;
                 let source = ProjectResourceState {
-                    catalog: self.state.catalog.clone(),
+                    catalog: original_catalog,
                     folders: old.folders,
                     tombstones: old.tombstones,
                     entrypoints: self.state.entrypoints.clone(),
@@ -517,8 +520,99 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 change
             }
+            Effect::AssetPaths {
+                before_catalog,
+                after_catalog,
+                before_folders,
+                forward_diff,
+                reverse_diff,
+            } => {
+                require(
+                    crate::history::reference_asset_paths::is_asset_path_command(
+                        &original.command.command,
+                    ),
+                    "AssetPaths original command kind",
+                )?;
+                let old_catalog: db::ResourceCatalog =
+                    codec::read(self.storage, before_catalog, self.project, Role::Catalog, b)
+                        .await?;
+                let new_catalog: db::ResourceCatalog =
+                    codec::read(self.storage, after_catalog, self.project, Role::Catalog, b)
+                        .await?;
+                db::validate_catalog(&old_catalog).map_err(io)?;
+                db::validate_catalog(&new_catalog).map_err(io)?;
+                verify_settings_catalog_source(&old_catalog, &self.state.catalog)?;
+                require(
+                    !crate::history::reference_asset_paths::same_paths(&old_catalog, &new_catalog),
+                    "AssetPaths nonempty semantic candidate",
+                )?;
+                let (directories, _) = read_folders(
+                    self.storage,
+                    self.project,
+                    Some(before_folders),
+                    &old_catalog,
+                    b,
+                )
+                .await?;
+                crate::history::reference_settings::reserve_catalog_copy(&old_catalog, 1, b)?;
+                let old_value = Arc::new(old_catalog.clone());
+                let source = ProjectResourceState {
+                    catalog: old_catalog,
+                    folders: directories.folders,
+                    tombstones: directories.tombstones,
+                    entrypoints: self.state.entrypoints.clone(),
+                    working_copies: BTreeMap::new(),
+                };
+                source.validate().map_err(io)?;
+                let id = crate::history::reference_asset_paths::logical_id(
+                    self.project,
+                    &original,
+                    before_catalog,
+                    b,
+                )?;
+                require(
+                    entry.logical_id == id && entry.label == original.command.label,
+                    "AssetPaths original identity/label",
+                )?;
+                let mut change = crate::history::reference_asset_paths::change(
+                    &source,
+                    &original.command.command,
+                    id,
+                    &entry.label,
+                    b,
+                )?;
+                let mut candidate = source;
+                change.apply(&mut candidate).map_err(io)?;
+                require(
+                    candidate.catalog == new_catalog,
+                    "AssetPaths exact original full candidate",
+                )?;
+                path_catalogs = Some((
+                    (before_catalog.clone(), old_value),
+                    (after_catalog.clone(), Arc::new(new_catalog)),
+                ));
+                authorize_entry(&candidate, &original.command.principal, &change, false)?;
+                codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
+                codec::read_raw(self.storage, reverse_diff, self.project, Role::Diff, b).await?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.forward_changes(),
+                    forward_diff,
+                    b,
+                )?;
+                codec::expected_reference(
+                    self.project,
+                    Role::Diff,
+                    &change.reverse_changes(),
+                    reverse_diff,
+                    b,
+                )?;
+                change
+            }
             Effect::Settings {
                 before_catalog,
+                before_folders,
                 after_catalog,
                 before,
                 after,
@@ -560,17 +654,25 @@ impl<S: AsyncStorage> Images<'_, S> {
                 charge_settings_candidate(before_catalog, b)?;
                 verify_settings_catalog_source(&old_catalog, &self.state.catalog)?;
                 crate::history::reference_settings::require_fields(&old, &new)?;
-                // Settings 不拥有目录；复算历史时保留当前完整目录值，不能重新seed或清空墓碑。
-                // source及下方两次纯Settings候选各复制一次完整目录集合。
-                crate::history::reference_folders::reserve_state(self.state, 3, b)?;
+                // 历史source目录由原effect证明，不能使用后来的当前目录猜测。
+                let (original_directories, _) = read_folders(
+                    self.storage,
+                    self.project,
+                    Some(before_folders),
+                    &old_catalog,
+                    b,
+                )
+                .await?;
                 let source = ProjectResourceState {
                     catalog: old_catalog,
-                    folders: self.state.folders.clone(),
-                    tombstones: self.state.tombstones.clone(),
+                    folders: original_directories.folders,
+                    tombstones: original_directories.tombstones,
                     entrypoints: old.main.map(|id| ("main".into(), id)).into_iter().collect(),
                     working_copies: BTreeMap::new(),
                 };
                 source.validate().map_err(io)?;
+                // 两次完整候选分别复制目录与墓碑；读取费用不能抵扣后续clone。
+                crate::history::reference_folders::reserve_state(&source, 2, b)?;
                 let candidate = crate::settings::settings_candidate(&source, &new)?;
                 require(
                     candidate.catalog == actual_catalog
@@ -630,11 +732,16 @@ impl<S: AsyncStorage> Images<'_, S> {
             Some(original.expected.into()),
         );
         change = change.with_fresh_entry_producer(producer)?;
-        Ok(change.with_reference_entry(history::StoredEntry {
+        let change = change.with_reference_entry(history::StoredEntry {
             reference: reference.clone(),
             effect,
             request: request.clone(),
-        }))
+        });
+        if let Some((before, after)) = path_catalogs {
+            change.with_asset_path_catalogs(before, after, b)
+        } else {
+            Ok(change)
+        }
     }
 }
 
@@ -808,6 +915,8 @@ struct ValidatedState {
     // Exact decoded raw Catalog bound to root.catalog, before logical Saved pin
     // interpretation. This cache is never an independent author source.
     catalog_value: Arc<db::ResourceCatalog>,
+    selected_asset_catalog_ref: ObjectRef,
+    selected_asset_catalog_value: Arc<db::ResourceCatalog>,
     state: ProjectResourceState,
     settings: db::ProjectSettings,
     // effective 地址包含旧 seed 的计算身份；只有原始 Some ref 可记为 CAS 已验证叶子。
@@ -933,6 +1042,23 @@ async fn state_with_prior<S: AsyncStorage>(
         b.resident(upper)?;
         Arc::new(catalog.clone())
     };
+    let selected_asset_catalog_ref = selected_asset_catalog(&root).clone();
+    let selected_asset_catalog_value = if selected_asset_catalog_ref == root.catalog {
+        catalog_value.clone()
+    } else {
+        let selected: db::ResourceCatalog = codec::read(
+            storage,
+            &selected_asset_catalog_ref,
+            project,
+            Role::Catalog,
+            b,
+        )
+        .await?;
+        db::validate_catalog(&selected).map_err(io)?;
+        verify_settings_catalog_source(&selected, &catalog)?;
+        crate::history::reference_settings::reserve_catalog_copy(&selected, 1, b)?;
+        Arc::new(selected)
+    };
     require(
         root.folders.is_some() == root.selected_folders.is_some(),
         "Folders author/selected explicit shape",
@@ -943,7 +1069,7 @@ async fn state_with_prior<S: AsyncStorage>(
         storage,
         project,
         root.selected_folders.as_ref(),
-        &catalog,
+        selected_asset_catalog_value.as_ref(),
         b,
     )
     .await?;
@@ -993,6 +1119,7 @@ async fn state_with_prior<S: AsyncStorage>(
     required.record_verified(reference, b)?;
     required.record_verified(&root.catalog, b)?;
     required.record_verified(&root.settings, b)?;
+    required.record_verified(&selected_asset_catalog_ref, b)?;
     if selected_settings(&root) != &root.settings {
         let selected: db::ProjectSettings = codec::read(
             storage,
@@ -1146,6 +1273,7 @@ async fn state_with_prior<S: AsyncStorage>(
                         matches!(
                             &stored.effect,
                             Effect::Domain { .. }
+                                | Effect::AssetPaths { .. }
                                 | Effect::Folders { .. }
                                 | Effect::SavedSelection { settings: None, .. }
                         )
@@ -1170,6 +1298,23 @@ async fn state_with_prior<S: AsyncStorage>(
                     })
                 }),
             "legacy Folders fallback cannot erase explicit directory history/publication",
+        )?;
+    }
+    if root.selected_asset_catalog.is_none() {
+        require(
+            history.iter_undo().chain(history.iter_redo()).all(|entry| {
+                entry.reference_entry().is_some_and(|stored| {
+                    !matches!(
+                        &stored.effect,
+                        Effect::AssetPaths { .. }
+                            | Effect::SavedSelection {
+                                asset_paths: Some(_),
+                                ..
+                            }
+                    )
+                })
+            }),
+            "legacy paths fallback cannot erase explicit history selection",
         )?;
     }
     // 物理publication元数据是明确验证依赖，不递归parent或Catalog所有revision正文。
@@ -1325,6 +1470,14 @@ async fn state_with_prior<S: AsyncStorage>(
         terminal.actual_diff.check(project, Role::Diff)?;
         terminal.snapshot_catalog.check(project, Role::Catalog)?;
         terminal.snapshot_settings.check(project, Role::Settings)?;
+        if let Some(reference) = &terminal.snapshot_selected_asset_catalog {
+            reference.check(project, Role::Catalog)?;
+            require(
+                root.selected_asset_catalog.is_some(),
+                "settled paths explicit shape continuity",
+            )?;
+        }
+
         require(
             terminal.snapshot_folders.is_some() == terminal.snapshot_selected_folders.is_some()
                 && (terminal.snapshot_folders.is_none() || root.folders.is_some()),
@@ -1451,8 +1604,11 @@ async fn state_with_prior<S: AsyncStorage>(
                         && !original.dry_run
                         && original.merge_key.is_none()
                         && (expected == saved_through
-                            || (matches!(original.command, crate::ProjectCommand::SaveSettings)
-                                && saved_through.session == expected.session
+                            || (matches!(
+                                original.command,
+                                crate::ProjectCommand::SaveSettings
+                                    | crate::ProjectCommand::CommitWorkingCopy { .. }
+                            ) && saved_through.session == expected.session
                                 && saved_through.seq <= expected.seq))
                         && expected.session == terminal.from.session
                         && expected.seq <= terminal.from.seq
@@ -1520,6 +1676,8 @@ async fn state_with_prior<S: AsyncStorage>(
         generation,
         root,
         catalog_value,
+        selected_asset_catalog_ref,
+        selected_asset_catalog_value,
         state: author_state,
         settings,
         folders,
@@ -1567,6 +1725,11 @@ pub(super) async fn read_folders<S: AsyncStorage>(
 
 // Legacy roots had a single immutable Settings identity. New roots always carry
 // an explicit logical selection; callers additionally enforce chain continuity.
+fn selected_asset_catalog(root: &StateRoot) -> &ObjectRef {
+    root.selected_asset_catalog
+        .as_ref()
+        .unwrap_or(&root.catalog)
+}
 fn selected_settings(root: &StateRoot) -> &ObjectRef {
     root.selected_settings.as_ref().unwrap_or(&root.settings)
 }
@@ -1600,6 +1763,8 @@ fn verify_settings_catalog_source(
             .get(id)
             .ok_or_else(|| invalid("Settings source owner removed"))?;
         let mut normalized = value.clone();
+        normalized.path.clone_from(&actual.path);
+        normalized.display_name.clone_from(&actual.display_name);
         normalized.current_revision = actual.current_revision;
         normalized.updated_at = actual.updated_at;
         require(
@@ -1641,11 +1806,40 @@ fn authorize_entry(
     Ok(())
 }
 
-fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
+async fn validate_stack_endpoints<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    value: &ValidatedState,
+    b: &mut Budget,
+) -> Result<()> {
+    let token = crate::history::reference_asset_paths::path_token(value.catalog_value.as_ref(), b)?;
+    let mut paths = AssetPathsReplay::new(token, value.selected_asset_catalog_ref.clone());
+    paths.register(&value.root.catalog, value.catalog_value.as_ref(), b)?;
+    paths.register(
+        &value.selected_asset_catalog_ref,
+        value.selected_asset_catalog_value.as_ref(),
+        b,
+    )?;
+    for entry in value.history.iter_undo().chain(value.history.iter_redo()) {
+        paths
+            .read_effect(
+                storage,
+                &ObjectBatch::default(),
+                project,
+                &entry
+                    .reference_entry()
+                    .ok_or_else(|| invalid("history path effect missing"))?
+                    .effect,
+                b,
+            )
+            .await?;
+    }
     fn walk<'a>(
         mut owners: BTreeMap<AssetId, AuthorOwner>,
         mut settings: ObjectRef,
         mut folders: ObjectRef,
+        paths: &AssetPathsReplay,
+        mut path_token: BlobId,
         entries: impl Iterator<Item = &'a crate::ProjectChangeSet>,
         undo: bool,
     ) -> Result<()> {
@@ -1655,7 +1849,37 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                 .ok_or_else(|| invalid("history semantic evidence missing"))?
                 .effect;
             match effect {
-                Effect::Folders { before, after, .. } => {
+                Effect::AssetPaths {
+                    before_catalog,
+                    after_catalog,
+                    before_folders,
+                    ..
+                } => {
+                    require(
+                        folders == *before_folders,
+                        "AssetPaths history original folder context",
+                    )?;
+                    let (source, target) = if undo {
+                        (after_catalog, before_catalog)
+                    } else {
+                        (before_catalog, after_catalog)
+                    };
+                    require(
+                        path_token == paths.token(source)?,
+                        "AssetPaths history semantic source",
+                    )?;
+                    path_token = paths.token(target)?;
+                }
+                Effect::Folders {
+                    before,
+                    after,
+                    before_catalog,
+                    ..
+                } => {
+                    require(
+                        path_token == paths.token(before_catalog)?,
+                        "Folders history original asset path context",
+                    )?;
                     let (source, target) = if undo {
                         (after, before)
                     } else {
@@ -1667,7 +1891,17 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                     )?;
                     folders = target.clone();
                 }
-                Effect::Settings { before, after, .. } => {
+                Effect::Settings {
+                    before,
+                    after,
+                    before_catalog,
+                    before_folders,
+                    ..
+                } => {
+                    require(
+                        folders == *before_folders && path_token == paths.token(before_catalog)?,
+                        "Settings history original folder/path context",
+                    )?;
                     let (source, target) = if undo {
                         (after, before)
                     } else {
@@ -1706,8 +1940,15 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
                     owners: selected,
                     settings: settings_edge,
                     folders: folders_edge,
+                    asset_paths: paths_edge,
                     ..
                 } => {
+                    if let Some(edge) = paths_edge {
+                        require(
+                            path_token == paths.token(&edge.after)?,
+                            "Saved history path endpoint",
+                        )?;
+                    }
                     if let Some(edge) = folders_edge {
                         require(
                             folders == edge.after,
@@ -1738,6 +1979,8 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
         value.owners.clone(),
         value.root.settings.clone(),
         value.folders.clone(),
+        &paths,
+        token,
         value.history.iter_undo().rev(),
         true,
     )?;
@@ -1745,6 +1988,8 @@ fn validate_stack_endpoints(value: &ValidatedState) -> Result<()> {
         value.owners.clone(),
         value.root.settings.clone(),
         value.folders.clone(),
+        &paths,
+        token,
         value.history.iter_redo().rev(),
         false,
     )
@@ -1825,6 +2070,10 @@ async fn verify_frame<S: AsyncStorage>(
             && (before.root.selected_folders.is_none() || after.root.selected_folders.is_some()),
         "ordinary WAL cannot remove explicit Folders roots",
     )?;
+    require(
+        before.root.selected_asset_catalog.is_none() || after.root.selected_asset_catalog.is_some(),
+        "ordinary WAL cannot remove explicit path selection",
+    )?;
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
     require(
@@ -1836,6 +2085,7 @@ async fn verify_frame<S: AsyncStorage>(
             && terminal.snapshot_settings == after.root.settings
             && terminal.snapshot_folders == after.root.folders
             && terminal.snapshot_selected_folders == after.root.selected_folders
+            && terminal.snapshot_selected_asset_catalog == after.root.selected_asset_catalog
             && terminal.snapshot_owners.len() == after.owners.len()
             && terminal.snapshot_saved.len() == after.selections.len()
             && terminal.snapshot_owners.iter().all(|value| {
@@ -1892,6 +2142,7 @@ async fn verify_frame<S: AsyncStorage>(
                     && before.root.catalog == after.root.catalog
                     && before.root.settings == after.root.settings
                     && selected_settings(&before.root) == selected_settings(&after.root)
+                    && before.root.selected_asset_catalog == after.root.selected_asset_catalog
                     && before.root.folders == after.root.folders
                     && before.root.selected_folders == after.root.selected_folders
                     && before.state.folders == after.state.folders
@@ -1927,6 +2178,30 @@ async fn verify_frame<S: AsyncStorage>(
                         b,
                     )?,
                     &original.command.label,
+                )?;
+                authorize_entry(&before.state, &original.command.principal, &change, false)?;
+                return Ok(None);
+            }
+            if crate::history::reference_asset_paths::is_asset_path_command(
+                &original.command.command,
+            ) {
+                let change = crate::history::reference_asset_paths::change(
+                    &before.state,
+                    &original.command.command,
+                    crate::history::reference_asset_paths::logical_id(
+                        project,
+                        &original,
+                        &before.root.catalog,
+                        b,
+                    )?,
+                    &original.command.label,
+                    b,
+                )?;
+                require(
+                    change.operations().is_empty()
+                        && change.forward_changes().is_empty()
+                        && change.reverse_changes().is_empty(),
+                    "asset paths exact no-op candidate",
                 )?;
                 authorize_entry(&before.state, &original.command.principal, &change, false)?;
                 return Ok(None);
@@ -2076,17 +2351,29 @@ async fn verify_frame<S: AsyncStorage>(
                 .effect;
             authorize_entry(&before.state, &original.command.principal, entry, undo)?;
             if let Effect::Folders {
+                before_catalog,
                 before: old,
                 after: new,
                 ..
             } = effect
             {
+                let original_paths: db::ResourceCatalog =
+                    codec::read(storage, before_catalog, project, Role::Catalog, b).await?;
+                require(
+                    crate::history::reference_asset_paths::same_paths(
+                        before.catalog_value.as_ref(),
+                        &original_paths,
+                    ) && (!matches!(frame.kind, WalKind::Execute)
+                        || *before_catalog == before.root.catalog),
+                    "Folders WAL original raw source and path context",
+                )?;
                 let (source, target) = if undo { (new, old) } else { (old, new) };
                 require(
                     before.folders == *source
                         && after.root.folders.as_ref() == Some(target)
                         && after.root.selected_folders.is_some()
                         && before.selected_folders == after.selected_folders
+                        && before.root.selected_asset_catalog == after.root.selected_asset_catalog
                         && before.root.catalog == after.root.catalog
                         && before.root.settings == after.root.settings
                         && selected_settings(&before.root) == selected_settings(&after.root)
@@ -2119,12 +2406,100 @@ async fn verify_frame<S: AsyncStorage>(
                 )?;
                 return Ok(None);
             }
+            if let Effect::AssetPaths {
+                before_catalog,
+                after_catalog,
+                before_folders,
+                ..
+            } = effect
+            {
+                require(
+                    before.folders == *before_folders
+                        && (!matches!(frame.kind, WalKind::Execute)
+                            || *before_catalog == before.root.catalog),
+                    "AssetPaths WAL original raw source/folder context",
+                )?;
+                let (source_ref, target_ref) = if undo {
+                    (after_catalog, before_catalog)
+                } else {
+                    (before_catalog, after_catalog)
+                };
+                let source_paths: db::ResourceCatalog =
+                    codec::read(storage, source_ref, project, Role::Catalog, b).await?;
+                let target_paths: db::ResourceCatalog =
+                    codec::read(storage, target_ref, project, Role::Catalog, b).await?;
+                require(
+                    crate::history::reference_asset_paths::same_paths(
+                        before.catalog_value.as_ref(),
+                        &source_paths,
+                    ) && crate::history::reference_asset_paths::same_paths(
+                        after.catalog_value.as_ref(),
+                        &target_paths,
+                    ) && same_index(&before.root.author, &after.root.author)
+                        && same_index(&before.root.saved, &after.root.saved)
+                        && same_index(&before.root.images, &after.root.images)
+                        && before.root.settings == after.root.settings
+                        && selected_settings(&before.root) == selected_settings(&after.root)
+                        && before.root.folders == after.root.folders
+                        && before.root.selected_folders == after.root.selected_folders
+                        && before.state.folders == after.state.folders
+                        && before.state.tombstones == after.state.tombstones
+                        && after.root.selected_asset_catalog.is_some()
+                        && ((before.root.selected_asset_catalog
+                            == after.root.selected_asset_catalog)
+                            || (before.root.selected_asset_catalog.is_none()
+                                && matches!(frame.kind, WalKind::Execute)
+                                && after.root.selected_asset_catalog.as_ref()
+                                    == Some(&before.root.catalog))),
+                    "AssetPaths WAL exact endpoints/unchanged owner and selection",
+                )?;
+                let expected_catalog =
+                    crate::history::reference_asset_paths::project_catalog_paths(
+                        before.catalog_value.as_ref(),
+                        &target_paths,
+                        b,
+                    )?;
+                codec::expected_reference(
+                    project,
+                    Role::Catalog,
+                    expected_catalog.as_ref(),
+                    &after.root.catalog,
+                    b,
+                )?;
+                let expected = if undo {
+                    entry.reverse_changes()
+                } else {
+                    entry.forward_changes()
+                };
+                codec::expected_reference(
+                    project,
+                    Role::Diff,
+                    &expected,
+                    &terminal.actual_diff,
+                    b,
+                )?;
+                return Ok(None);
+            }
             if let Effect::Settings {
+                before_catalog,
+                before_folders,
                 before: old,
                 after: new,
                 ..
             } = effect
             {
+                let original_paths: db::ResourceCatalog =
+                    codec::read(storage, before_catalog, project, Role::Catalog, b).await?;
+                require(
+                    before.folders == *before_folders
+                        && crate::history::reference_asset_paths::same_paths(
+                            before.catalog_value.as_ref(),
+                            &original_paths,
+                        )
+                        && (!matches!(frame.kind, WalKind::Execute)
+                            || *before_catalog == before.root.catalog),
+                    "Settings WAL original raw source/folder/path context",
+                )?;
                 let (source, target) = if undo { (new, old) } else { (old, new) };
                 require(
                     before.root.settings == *source
@@ -2133,6 +2508,7 @@ async fn verify_frame<S: AsyncStorage>(
                         && selected_settings(&before.root) == selected_settings(&after.root)
                         && before.root.folders == after.root.folders
                         && before.root.selected_folders == after.root.selected_folders
+                        && before.root.selected_asset_catalog == after.root.selected_asset_catalog
                         && before.state.folders == after.state.folders
                         && before.state.tombstones == after.state.tombstones
                         && same_index(&before.root.author, &after.root.author)
@@ -2185,6 +2561,7 @@ async fn verify_frame<S: AsyncStorage>(
                 owners: selected,
                 settings: settings_edge,
                 folders: folders_edge,
+                asset_paths: paths_edge,
                 ..
             } = effect
             {
@@ -2290,6 +2667,37 @@ async fn verify_frame<S: AsyncStorage>(
                         "non-Folders Saved replay changed directory selection",
                     )?;
                 }
+                if let Some(edge) = paths_edge {
+                    let target = if undo { &edge.before } else { &edge.after };
+                    let endpoint: db::ResourceCatalog =
+                        codec::read(storage, &edge.after, project, Role::Catalog, b).await?;
+                    require(
+                        crate::history::reference_asset_paths::same_paths(
+                            before.catalog_value.as_ref(),
+                            &endpoint,
+                        ) && after.root.selected_asset_catalog.as_ref() == Some(target),
+                        "paths Saved replay exact author endpoint/selection",
+                    )?;
+                    let old = crate::history::reference_asset_paths::path_token(
+                        before.selected_asset_catalog_value.as_ref(),
+                        b,
+                    )?;
+                    let new = crate::history::reference_asset_paths::path_token(
+                        after.selected_asset_catalog_value.as_ref(),
+                        b,
+                    )?;
+                    if old != new {
+                        expected.push(crate::ProjectChange::AssetPathsSavedSelectionChanged {
+                            before: old,
+                            after: new,
+                        });
+                    }
+                } else {
+                    require(
+                        before.root.selected_asset_catalog == after.root.selected_asset_catalog,
+                        "non-path Saved replay changed path selection",
+                    )?;
+                }
                 codec::expected_reference(
                     project,
                     Role::Diff,
@@ -2302,7 +2710,8 @@ async fn verify_frame<S: AsyncStorage>(
             require(
                 same_index(&before.root.saved, &after.root.saved)
                     && selected_settings(&before.root) == selected_settings(&after.root)
-                    && before.root.selected_folders == after.root.selected_folders,
+                    && before.root.selected_folders == after.root.selected_folders
+                    && before.root.selected_asset_catalog == after.root.selected_asset_catalog,
                 "domain replay changed Saved interpretation",
             )?;
             let Effect::Domain {
@@ -2517,7 +2926,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             .all(|fact| fact.wal_sequence <= checkpoint.covered_sequence),
         "checkpoint result fact beyond covered ordinal",
     )?;
-    validate_stack_endpoints(&current)?;
+    validate_stack_endpoints(storage, project, &current, &mut b).await?;
     current.coverage = Some(VerifiedCoverage::baseline(
         project,
         checkpoint.state.clone(),
@@ -2550,17 +2959,26 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &mut b,
         )
         .await?;
-        let verified_save = save::verify(
-            storage,
-            project,
-            reference,
-            &frame,
-            &proof_state,
-            domains,
-            limits,
-            &mut b,
-        )
+        // Save proof future 的union布局也会抬高初始冷开的调用栈；
+        // 沿原固定容器上限，先在同预算付费，再构造和轮询该验证器。
+        let verified_save = boxed_cold_state_future(&mut b, |b| {
+            save::verify(
+                storage,
+                project,
+                reference,
+                &frame,
+                &proof_state,
+                domains,
+                limits,
+                b,
+            )
+        })?
         .await?;
+        require(
+            proof_state.root.selected_asset_catalog.is_none()
+                || current.root.selected_asset_catalog.is_some(),
+            "Save proof cannot erase explicit path selection",
+        )?;
         require(
             proof_state.root.selected_settings.is_none()
                 || current.root.selected_settings.is_some(),
@@ -2691,7 +3109,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     .all(|fact| fact.wal_sequence <= frame.sequence),
             "WAL result expiry/fact ordinal",
         )?;
-        validate_stack_endpoints(&after)?;
+        validate_stack_endpoints(storage, project, &after, &mut b).await?;
         let saved_coverage = verify_frame(
             storage, project, frame_ref, frame, &current, &after, domains, &mut b,
         )
@@ -2894,6 +3312,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         catalog_value: current.catalog_value,
         settings: current.root.settings.clone(),
         selected_settings: selected_settings(&current.root).clone(),
+        selected_asset_catalog: current.root.selected_asset_catalog.clone(),
+        selected_asset_catalog_ref: current.selected_asset_catalog_ref,
+        selected_asset_catalog_value: current.selected_asset_catalog_value,
         folders: current.root.folders.clone(),
         selected_folders: current.root.selected_folders.clone(),
         folders_ref: current.folders,
@@ -2959,6 +3380,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             owners,
             settings: settings_edge,
             folders: folders_edge,
+            asset_paths: paths_edge,
             frozen_owners,
             frozen_saved,
             witness,
@@ -2985,7 +3407,10 @@ impl<S: AsyncStorage> Images<'_, S> {
             "Saved entry exact N header/owner evidence",
         )?;
         require(
-            (!owners.is_empty() || settings_edge.is_some() || folders_edge.is_some())
+            (!owners.is_empty()
+                || settings_edge.is_some()
+                || folders_edge.is_some()
+                || paths_edge.is_some())
                 && owners.len() <= 2
                 && frozen_owners.len() <= 2
                 && frozen_owners.len() == frozen_saved.len()
@@ -3081,6 +3506,53 @@ impl<S: AsyncStorage> Images<'_, S> {
                     && witness.header.folders.is_some()
                     && witness.header.selected_folders.is_some(),
                 "Saved checkpoint frozen Folders endpoints",
+            )?;
+            crate::external_plan::authorize(
+                self.state,
+                &original.principal,
+                "project.domain.commit",
+                None,
+            )?;
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.domain.commit",
+            ));
+            requirements.insert(crate::AuthorizationRequirement::project(
+                &self.state.catalog,
+                "project.view",
+            ));
+        }
+        let frozen_catalog: db::ResourceCatalog = codec::read(
+            self.storage,
+            &witness.header.catalog,
+            self.project,
+            Role::Catalog,
+            b,
+        )
+        .await?;
+        let frozen_selected_catalog: db::ResourceCatalog = codec::read(
+            self.storage,
+            selected_asset_catalog(&witness.header),
+            self.project,
+            Role::Catalog,
+            b,
+        )
+        .await?;
+        let expected_paths = matches!(original.command, crate::ProjectCommand::SaveAll)
+            && !crate::history::reference_asset_paths::same_paths(
+                &frozen_catalog,
+                &frozen_selected_catalog,
+            );
+        require(
+            paths_edge.is_some() == expected_paths,
+            "Saved checkpoint exact paths scope/dirty selection",
+        )?;
+        if let Some(edge) = paths_edge {
+            require(
+                edge.before == *selected_asset_catalog(&witness.header)
+                    && edge.after == witness.header.catalog
+                    && witness.header.selected_asset_catalog.is_some(),
+                "Saved checkpoint frozen path endpoints",
             )?;
             crate::external_plan::authorize(
                 self.state,
@@ -3218,6 +3690,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                 after: edge.before.digest,
             });
         }
+        if paths_edge.is_some() {
+            let before =
+                crate::history::reference_asset_paths::path_token(&frozen_selected_catalog, b)?;
+            let after = crate::history::reference_asset_paths::path_token(&frozen_catalog, b)?;
+            forward.push(crate::ProjectChange::AssetPathsSavedSelectionChanged { before, after });
+            reverse.push(crate::ProjectChange::AssetPathsSavedSelectionChanged {
+                before: after,
+                after: before,
+            });
+        }
         let requirements: Vec<_> = requirements.into_iter().collect();
         require(
             entry.forward_requirements == requirements
@@ -3246,10 +3728,21 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Origin::Single { request } = &entry.origin else {
             return Err(invalid("Saved original request reference"));
         };
-        Ok(change.with_reference_entry(history::StoredEntry {
+        let path_catalogs = paths_edge.as_ref().map(|edge| {
+            (
+                (edge.before.clone(), Arc::new(frozen_selected_catalog)),
+                (edge.after.clone(), Arc::new(frozen_catalog)),
+            )
+        });
+        let change = change.with_reference_entry(history::StoredEntry {
             reference: reference.clone(),
             effect,
             request: request.clone(),
-        }))
+        });
+        if let Some((before, after)) = path_catalogs {
+            change.with_asset_path_catalogs(before, after, b)
+        } else {
+            Ok(change)
+        }
     }
 }

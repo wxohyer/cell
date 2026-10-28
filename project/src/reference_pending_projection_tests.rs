@@ -2111,3 +2111,7 @@ mod reference_folder_moves_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "reference_folder_trash_tests.rs"]
 mod reference_folder_trash_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "reference_asset_paths_tests.rs"]
+mod reference_asset_paths_tests;

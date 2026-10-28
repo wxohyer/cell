@@ -342,18 +342,38 @@ impl ObjectBatch {
     pub(crate) fn ledger_entry(&mut self, reference: &ObjectRef, entry: &Entry, effect: &Effect) {
         let mut effect_edges = Vec::new();
         match effect {
+            Effect::AssetPaths {
+                before_folders,
+                before_catalog,
+                after_catalog,
+                forward_diff,
+                reverse_diff,
+            } => {
+                for value in [
+                    before_folders,
+                    before_catalog,
+                    after_catalog,
+                    forward_diff,
+                    reverse_diff,
+                ] {
+                    self.ledger_leaf(value);
+                    effect_edges.push(Edge::object(value));
+                }
+            }
             Effect::Folders {
+                before_catalog,
                 before,
                 after,
                 forward_diff,
                 reverse_diff,
             } => {
-                for value in [before, after, forward_diff, reverse_diff] {
+                for value in [before_catalog, before, after, forward_diff, reverse_diff] {
                     self.ledger_leaf(value);
                     effect_edges.push(Edge::object(value));
                 }
             }
             Effect::Settings {
+                before_folders,
                 before_catalog,
                 after_catalog,
                 before,
@@ -362,6 +382,7 @@ impl ObjectBatch {
                 reverse_diff,
             } => {
                 for value in [
+                    before_folders,
                     before_catalog,
                     after_catalog,
                     before,
@@ -396,8 +417,15 @@ impl ObjectBatch {
                 witness,
                 settings,
                 folders,
+                asset_paths,
                 ..
             } => {
+                if let Some(edge) = asset_paths {
+                    for value in [&edge.before, &edge.after] {
+                        self.ledger_leaf(value);
+                        effect_edges.push(Edge::object(value));
+                    }
+                }
                 if let Some(edge) = folders {
                     for value in [&edge.before, &edge.after] {
                         self.ledger_leaf(value);
@@ -426,6 +454,10 @@ impl ObjectBatch {
                 // this witness proof and receive no closure/ledger credit.
                 self.ledger_shallow(&witness.header.catalog);
                 effect_edges.push(Edge::shallow(&witness.header.catalog));
+                if let Some(value) = &witness.header.selected_asset_catalog {
+                    self.ledger_shallow(value);
+                    effect_edges.push(Edge::shallow(value));
+                }
                 for value in [
                     &witness.header.settings,
                     witness

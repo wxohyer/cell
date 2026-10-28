@@ -105,6 +105,29 @@ pub fn project_folder_authoring_profile() -> Value {
         "observation_only":true
     })
 }
+/// 资产路径 producer 的窄边界；不能据此授予普通资产生命周期能力。
+pub fn project_asset_path_authoring_profile() -> Value {
+    json!({
+        "producer_scope":"existing_asset_paths_only",
+        "commands":["rename_entry","move_entries"],
+        "rename_entry_target":"one_existing_asset",
+        "move_entries_targets":"nonempty_original_nonoverlapping_all_asset_selection",
+        "move_entries_destination":"exact_project_root_or_existing_folder",
+        "mixed_asset_folder_selection_supported":false,
+        "folder_with_assets_supported":false,
+        "create_delete_restore_duplicate_assets_supported":false,
+        "path_fields":["path","display_name"],
+        "identity":"original_asset_id_and_exact_entry_reference",
+        "no_op_semantics":"same name or same parent has no author or history change; mixed changed/unchanged asset moves retain only actual changes",
+        "save_selection":"SaveAll only; CommitWorkingCopy and SaveSettings retain asset path selection and physical paths",
+        "undo_save":"logical selected paths only; does not rewrite author or Published paths",
+        "source_method":"project_asset_paths_source",
+        "coverage":"asset_paths_only",
+        "admission":"original_checked_prepare_apply_required",
+        "support_semantics":"current effective_authoring and formal Core prepare determine producer, exact identity, grants, conflicts and budgets",
+        "observation_only":true
+    })
+}
 /// The same strict view-intent shape is published through capabilities and MCP.
 pub fn view_intent() -> Value {
     let asset = typed_id::<db::AssetId>();
@@ -587,6 +610,29 @@ pub fn bundle() -> Value {
     });
     bundle["project_folders_sources"]["limits"] = project_folders_limits();
     bundle["project_folder_authoring"] = project_folder_authoring_profile();
+    bundle["project_asset_paths_sources"] = json!({
+        "method":"project_asset_paths_source",
+        "query":object(json!({
+            "project":typed_id::<db::ProjectId>(),
+            "expected_revision":{"type":"integer","minimum":0},
+            "expected_cursor":object(json!({
+                "session":typed_id::<cell_project::ProjectEditSessionId>(),
+                "seq":{"type":"integer","minimum":0}
+            }), &["session","seq"]),
+            "source":{"enum":["author","selected_saved","published"]}
+        }), &["project","expected_revision","expected_cursor","source"]),
+        "coverage":"asset_paths_only",
+        "complete_saved_explorer":false,
+        "complete_asset_lifecycle_inventory":false,
+        "records":"complete bounded AssetId-sorted projection of asset/path/display_name for the exact source owner set",
+        "source_identity":"source_token identifies only the typed sorted path projection; catalog_token binds the exact source raw Catalog and can differ while paths are equal",
+        "explicit_root":"SelectedSaved reports whether its state has an explicit selected asset Catalog root; false projects that state's own root Catalog; Author and Published are true",
+        "source_semantics":"selected_saved follows logical UndoSave selection; published follows the physical PublishedCommit; neither is inferred from legacy asset-list Saved",
+        "legacy_asset_list_saved":"published",
+        "named_command":"use the existing raw typed request command",
+        "observation_only":true
+    });
+    bundle["project_asset_path_authoring"] = project_asset_path_authoring_profile();
     bundle["project_settings_sources"] = json!({
         "method":"project_settings_source",
         "query":object(json!({

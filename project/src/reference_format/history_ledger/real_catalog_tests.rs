@@ -293,6 +293,7 @@ struct Oracle<'a> {
     full: BTreeSet<(Role, BlobId)>,
     virtuals: BTreeSet<(AssetId, ImageId)>,
     catalogs: BTreeMap<BlobId, ObjectRef>,
+    catalog_modes: BTreeMap<BlobId, (u64, u64)>,
 }
 impl<'a> Oracle<'a> {
     fn bytes(&self, reference: &ObjectRef) -> Vec<u8> {
@@ -350,6 +351,9 @@ impl<'a> Oracle<'a> {
         result
     }
     fn shallow(&mut self, reference: &ObjectRef) {
+        if reference.role == Role::Catalog {
+            self.catalogs.insert(reference.digest, reference.clone());
+        }
         if reference.role == Role::RawBody {
             self.bytes(reference);
         } else {
@@ -359,6 +363,20 @@ impl<'a> Oracle<'a> {
         if let Some(old) = self.own.insert(key, reference.length) {
             assert_eq!(old, reference.length);
         }
+    }
+    // Classify explicit incoming edges from independently decoded Effect fields.
+    // Leaf content has no outgoing edges even when the incoming edge is full.
+    fn proof_leaf(&mut self, reference: &ObjectRef) {
+        assert_eq!(reference.role, Role::Catalog);
+        self.shallow(reference);
+        let modes = self.catalog_modes.entry(reference.digest).or_default();
+        modes.0 += 1;
+    }
+    fn witness_catalog(&mut self, reference: &ObjectRef) {
+        assert_eq!(reference.role, Role::Catalog);
+        self.shallow(reference);
+        let modes = self.catalog_modes.entry(reference.digest).or_default();
+        modes.1 += 1;
     }
     fn image(&mut self, owner: AssetId, id: ImageId) {
         if !self.virtuals.insert((owner, id)) {
@@ -410,16 +428,32 @@ impl<'a> Oracle<'a> {
             }
             Role::Effect => match self.read::<Effect>(r, r.role) {
                 Effect::Folders {
+                    before_catalog,
                     before,
                     after,
                     forward_diff,
                     reverse_diff,
                 } => {
+                    self.proof_leaf(&before_catalog);
                     for value in [before, after, forward_diff, reverse_diff] {
                         self.shallow(&value);
                     }
                 }
+                Effect::AssetPaths {
+                    before_catalog,
+                    after_catalog,
+                    before_folders,
+                    forward_diff,
+                    reverse_diff,
+                } => {
+                    self.proof_leaf(&before_catalog);
+                    self.proof_leaf(&after_catalog);
+                    for value in [before_folders, forward_diff, reverse_diff] {
+                        self.shallow(&value);
+                    }
+                }
                 Effect::Settings {
+                    before_folders,
                     before_catalog,
                     after_catalog,
                     before,
@@ -427,14 +461,9 @@ impl<'a> Oracle<'a> {
                     forward_diff,
                     reverse_diff,
                 } => {
-                    for r in [
-                        before_catalog,
-                        after_catalog,
-                        before,
-                        after,
-                        forward_diff,
-                        reverse_diff,
-                    ] {
+                    self.proof_leaf(&before_catalog);
+                    self.proof_leaf(&after_catalog);
+                    for r in [before_folders, before, after, forward_diff, reverse_diff] {
                         self.shallow(&r);
                     }
                 }
@@ -460,8 +489,16 @@ impl<'a> Oracle<'a> {
                     witness,
                     settings,
                     folders,
+                    asset_paths,
                     ..
                 } => {
+                    if let Some(change) = asset_paths {
+                        self.proof_leaf(&change.before);
+                        self.proof_leaf(&change.after);
+                    }
+                    if let Some(value) = &witness.header.selected_asset_catalog {
+                        self.witness_catalog(value);
+                    }
                     if let Some(change) = folders {
                         self.shallow(&change.before);
                         self.shallow(&change.after);
@@ -488,7 +525,7 @@ impl<'a> Oracle<'a> {
                         self.image(change.owner, change.before.image);
                         self.image(change.owner, change.after.image);
                     }
-                    self.shallow(&witness.header.catalog);
+                    self.witness_catalog(&witness.header.catalog);
                     self.catalogs.insert(
                         witness.header.catalog.digest,
                         witness.header.catalog.clone(),
@@ -696,6 +733,7 @@ impl Fixture {
             full: BTreeSet::new(),
             virtuals: BTreeSet::new(),
             catalogs: BTreeMap::new(),
+            catalog_modes: BTreeMap::new(),
         };
         let state: StateRoot = oracle.read(&runtime.state_root, Role::StateRoot);
         oracle.images = oracle.index(&state.images);
@@ -763,9 +801,30 @@ impl Fixture {
                 .map
                 .get(&Key::Object(Role::Catalog, r.digest))
                 .unwrap();
-            assert!(v.shallow > 0);
-            assert_eq!(v.full, 0);
+            let (expected_full, expected_shallow) = oracle.catalog_modes[&r.digest];
+            assert!(expected_full > 0 || expected_shallow > 0);
+            assert_eq!(
+                v.full, expected_full,
+                "independent explicit full Catalog edges for {:?}",
+                r.digest
+            );
+            assert_eq!(
+                v.shallow, expected_shallow,
+                "independent explicit shallow Catalog edges for {:?}",
+                r.digest
+            );
             assert_eq!(v.baseline, 0);
+            assert_eq!(v.fact.reference.as_ref(), Some(r));
+            assert!(
+                v.fact.edges.is_empty(),
+                "Catalog leaf has no body/owner children"
+            );
+            if expected_full > 0 {
+                assert!(
+                    v.fact.complete,
+                    "full Catalog edge needs a complete leaf fact"
+                );
+            }
         }
         assert_eq!(
             runtime.history_ledger.logical_bytes(),
@@ -883,6 +942,101 @@ fn shared_actual_history_catalog_is_shallow_and_account_local() {
         let h3 = f.capture().await;
         assert_eq!(h3.catalogs.len(), 2);
         assert_eq!(retained.logical_bytes(), h1.charged);
+        f.finish().await;
+    });
+}
+
+#[test]
+fn actual_path_settings_folder_proofs_and_path_selection_have_exact_shallow_union() {
+    pollster::block_on(async {
+        async fn accept(session: &ProjectSessionHandle, command: ProjectCommand) {
+            let result = session
+                .accept_session_edit(
+                    SystemIdGenerator.generate(),
+                    command,
+                    "actual path proof edges".into(),
+                    session.current_project_revision().unwrap(),
+                    session.edit_cursor().unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
+        }
+        let f = Fixture::new().await;
+        let original = f.session.current_catalog().unwrap();
+        accept(
+            &f.session,
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: original.project_id,
+                },
+                name: "Destination".into(),
+            },
+        )
+        .await;
+        let settings = f
+            .session
+            .query_project_settings_source(ProjectSettingsSourceQuery {
+                project: original.project_id,
+                expected_revision: f.session.current_project_revision().unwrap(),
+                expected_cursor: f.session.edit_cursor().unwrap(),
+                source: ProjectSettingsSource::Author,
+            })
+            .await
+            .unwrap();
+        let mut changed = settings.settings;
+        changed.description = "actual shallow proof union".into();
+        accept(
+            &f.session,
+            ProjectCommand::UpdateProjectSettings {
+                settings: changed,
+                expected_manifest: settings.source_token,
+            },
+        )
+        .await;
+        accept(
+            &f.session,
+            ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Asset { id: f.a },
+                name: "Renamed.bin".into(),
+            },
+        )
+        .await;
+        accept(
+            &f.session,
+            ProjectCommand::MoveEntries {
+                targets: vec![ProjectEntryRef::Asset { id: f.a }],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("Destination").unwrap(),
+                },
+            },
+        )
+        .await;
+        let cid = SystemIdGenerator.generate();
+        let result = f
+            .session
+            .save_all_session_edits(
+                cid,
+                "actual path selection".into(),
+                f.session.current_project_revision().unwrap(),
+                f.session.edit_cursor().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.command.command_id, cid);
+        assert_eq!(result.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(
+            f.session.current_catalog().unwrap().revisions,
+            original.revisions,
+            "path/settings-only save cannot create content revisions"
+        );
+        let captured = f.capture().await;
+        assert_eq!(
+            captured.catalogs.len(),
+            4,
+            "original Catalog, Settings candidate and two path candidates; exact shared refs deduplicate"
+        );
+        assert_eq!(captured.ledger.logical_bytes(), captured.charged);
         f.finish().await;
     });
 }

@@ -124,6 +124,7 @@ fn actual_event(
         selected_settings: Some(reference(project, Role::Settings, 104)),
         folders: Some(reference(project, Role::Folders, 105)),
         selected_folders: Some(reference(project, Role::Folders, 106)),
+        selected_asset_catalog: Some(reference(project, Role::Catalog, 107)),
         cursor,
         saved_through: cursor,
     };

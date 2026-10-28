@@ -464,6 +464,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 after,
                 forward_diff,
                 reverse_diff,
+                ..
             } = &entry.reference_entry().unwrap().effect
             {
                 if after.digest != deleted_token {

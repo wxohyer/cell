@@ -68,6 +68,50 @@ pub(crate) fn requirements(
                     ));
                 }
             }
+            ProjectResourceOperation::SetAssetPath {
+                id,
+                before_path,
+                after_path,
+                before_display_name,
+                after_display_name,
+            } => {
+                // 路径审阅携原路径；写权限不能代替当前读取授权，正反应用都重验。
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *id));
+                let (old_path, next_path, old_name, next_name) = if reverse {
+                    (
+                        after_path,
+                        before_path,
+                        after_display_name,
+                        before_display_name,
+                    )
+                } else {
+                    (
+                        before_path,
+                        after_path,
+                        before_display_name,
+                        after_display_name,
+                    )
+                };
+                let old_parent = old_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                let next_parent = next_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                for (changed, capability) in [
+                    (
+                        old_path != next_path,
+                        if old_parent == next_parent {
+                            "project.resource.rename"
+                        } else {
+                            "project.resource.move"
+                        },
+                    ),
+                    (old_name != next_name, "project.resource.rename"),
+                ] {
+                    if changed {
+                        required.insert(AuthorizationRequirement::project(catalog, capability));
+                        required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                    }
+                }
+            }
             ProjectResourceOperation::SetAsset { id, before, after } => {
                 let (before, after) = if reverse {
                     (after, before)
@@ -162,6 +206,23 @@ pub(crate) fn history_minimum_requirements(
                 required.insert(AuthorizationRequirement::project(catalog, "project.checkpoint"));
                 for asset in before.iter().chain(after).flat_map(|c| c.revisions.keys()) {
                     required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *asset));
+                }
+            }
+            ProjectResourceOperation::SetAssetPath { id, before_path, after_path, before_display_name, after_display_name } => {
+                // 不信历史中自报的读能力；从实际窄操作重建最低读取要求。
+                required.insert(AuthorizationRequirement::project(catalog, "project.view"));
+                required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *id));
+                let (old_path, next_path, old_name, next_name) = if reverse { (after_path, before_path, after_display_name, before_display_name) } else { (before_path, after_path, before_display_name, after_display_name) };
+                let old_parent = old_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                let next_parent = next_path.as_str().rsplit_once('/').map(|(p, _)| p);
+                for (changed, capability) in [
+                    (old_path != next_path, if old_parent == next_parent { "project.resource.rename" } else { "project.resource.move" }),
+                    (old_name != next_name, "project.resource.rename"),
+                ] {
+                    if changed {
+                        required.insert(AuthorizationRequirement::project(catalog, capability));
+                        required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                    }
                 }
             }
             ProjectResourceOperation::SetAsset { id, before, after } => {

@@ -240,7 +240,15 @@ pub(crate) struct PublishedCommit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub(crate) enum Effect {
+    AssetPaths {
+        before_folders: ObjectRef,
+        before_catalog: ObjectRef,
+        after_catalog: ObjectRef,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
     Folders {
+        before_catalog: ObjectRef,
         before: ObjectRef,
         after: ObjectRef,
         forward_diff: ObjectRef,
@@ -248,6 +256,7 @@ pub(crate) enum Effect {
     },
     /// 原 whole-settings Command 的完整 source/candidate；不包含 owner 拓扑变化。
     Settings {
+        before_folders: ObjectRef,
         before_catalog: ObjectRef,
         after_catalog: ObjectRef,
         before: ObjectRef,
@@ -269,6 +278,8 @@ pub(crate) enum Effect {
     },
     SavedSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        asset_paths: Option<AssetPathsSelectionChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         folders: Option<FoldersSelectionChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<SettingsSelectionChange>,
@@ -277,6 +288,12 @@ pub(crate) enum Effect {
         frozen_saved: Vec<SavedOwner>,
         witness: FrozenSaveWitness,
     },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AssetPathsSelectionChange {
+    pub before: ObjectRef,
+    pub after: ObjectRef,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -366,6 +383,10 @@ pub(crate) struct IndexMembership {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SaveCompletion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_paths: Option<AssetPathsSelectionChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_paths_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<FoldersSelectionChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -432,6 +453,8 @@ pub(crate) struct HistoryRoot {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TerminalResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_selected_asset_catalog: Option<ObjectRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_folders: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_selected_folders: Option<ObjectRef>,
@@ -454,6 +477,9 @@ pub(crate) struct TerminalResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateRoot {
+    /// None按该StateRoot自己的Catalog投影；显式选择不得在后继丢失。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_asset_catalog: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

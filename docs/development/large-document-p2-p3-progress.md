@@ -8,6 +8,77 @@
 [总体设计](../architecture/large-document-authoring-and-storage-design.md)和
 [实施计划](large-document-authoring-implementation-plan.md)。
 
+## P3-R4C1 已有资产改名与移动（CLI/无界面核心验收通过，2026-10-28）
+
+从R4B3提交`9d823632`接续，先以该源码重新核对六项资产生命周期能力，结果已更新
+[R4矩阵](large-document-p3-r4-capability-matrix.md#8-r4c-当前资产生命周期缺口与阶段)。
+协议入口及旧完整业务规则存在，reference缺的是资产effect、owner生命周期和保存
+冷恢复；普通创建还缺未保存资产无Saved pin与首次revision，复制须沿正式copy/Adapter
+身份重映射，不能用模板或简化事务替代。首片按[ADR-0043](../adr/0043-reference-asset-paths-and-saved-selection.md)
+限定已有合法owner的Asset Rename与全Asset Move；目录混合、birth/death/restore/copy后续分片。
+
+实现保原AssetId、正文、ImageId、revision与版本库存；路径/名称用窄可逆操作，避免
+保存后Undo覆盖当前合法pin。Author/SelectedSaved/Published路径来源明确，dirty比较
+路径投影而非Catalog hash，仅SaveAll选择路径。目录、设置、路径effect增加原时点
+source proofs，冷开按完整source复算并交叉核双栈/WAL语境；缺字段旧effect明确拒绝，
+不补猜或改写旧历史。沿原实际声明、闭包、三轴预算和有界future，不提高容量上限。
+
+本片生成物统一在
+`cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4c-asset-lifecycle/r4c1-asset-paths/`，
+全R4C源码审计在其父目录`audit/`。Core、cold/save、Host/Port、闭包计费和测试源码按
+文件所有权并行完成；复杂历史因果独立审查，最终报告为`recovery-review/final-release-review.md`。
+最终门禁与精确source继承以`final-gates.json`为准，不把源码审查计为动态执行。
+
+| 验证轴 | 实际结果与证据边界 |
+| --- | --- |
+| Core新功能与受影响门15 | 路径N/tailM的Checkpoint/Preserve、当前读取/写入权限及取消、真实Catalog/Folders/双Diff缺坏与还原、旧目录和Settings链、projection三轴与512上限、真实Catalog独立并集/入边计数、1000引用metadata预算及三项future门通过；`tests/retry-r4/`、`retry-r5/`、`retry-r6/`按具体分支复用，不冒称同一binary全重跑 |
+| Native正式Provider3 | 生命周期/No-op/完整原事实与cold、11项精确拒绝及整批纯度、路径/目录/Settings/正文混合与partial保存、两种owner保存历史、后发布版本库存和Selected/Published分离通过；`tests/retry-r9/`与`retry-r10/` |
+| 真实Chrome IDB3 | 最终公共源码同三case经真实Web Provider/IndexedDB通过，每项独立profile/cache；`tests/retry-r10/`，不是GUI或渲染验收 |
+| 旧Public受影响2 | B3目录生命周期与R4A设置/正文混合保存通过，`tests/retry-r9/independent/` |
+| Host及schema5 | 新只读grant/迟到context/三来源及严格DTO三case通过；新query definitions的完整local refs与formal samples两case通过；`tests/retry-r10/`及`tests/schema-consumer-r1/` |
+| 构建 | LFS/环境、最终debug CLI、App wasm检查通过，`cli-final-r1/`；CLI build到实际执行期3284项Rust/manifest指纹delta为空 |
+| 实际CLI | 一次正式创建pair，Checked取消/改名/移动/No-op/冲突、UndoRedo、Settings与clean document scope隔离、路径SaveAll/UndoSave/三来源/LocalSelected、最终Save和新PID冷开一次通过；`cli-actual-r1/` |
+| 格式与静态 | current format与完整selftest通过，内含portable31；fmt/deps通过，`tests/static-final-r1/`；最终docs/diff与精确提交集合在同目录及`final-gates.json`独立收据核定 |
+
+实际CLI以冻结SHA `2ed96060a34329eb99176dcdd3ecdf260b4b8f6c3ac8fe21147b6bd56a945a02`
+执行，配方SHA `08748e6ffa8e7edbd5ba330a9b02bdc59766c4c70217768d748a77e713d43a7c`。
+7个原creator CID顺序与7个唯一logical IDs完整核对，redo为0；原rename事实从Available
+到Expired及cold保持，final Save完整Available回执cold相等。原PID26442与新PID27473
+由各自实际父进程wait exit0，非PID消失推断。190次完成纯read完整留raw后GET/ACK/GET，
+writer ACK为0，原128/4096额度不变；实际配方没有首红或重发写，driver exit0。
+
+独立QA保留开发期间首红并按根因修复：路径-only保存两入口判定漏asset_paths；prepare
+及窄操作要求漏asset.view，现所有原target（含No-op）与正反/冷最低权限均核当前
+读取授权，factory按最终操作重建真实requirements。混合保存曾因cold Diff顺序不同
+被拒，现与producer一致，不弱化wire校验。部分Document保存允许保留旧全局前缀，
+终态一般shape补其同session且不超expected的例外，SaveAll仍相等，精确frozen proof不变。
+
+旧Settings用例默认栈曾abort，唯一LLDB诊断停在launch未得栈，已有界结束，不能计通过。
+实际macOS IPS定位Provider初始coldopen，静态反汇编证实异步栈帧增长；仅将latest
+Save proof验证future放入原有界容器。实际Native类型含容器29368bytes，原32KiB与
+factory前三轴收费不变；原默认栈失败和三项future门现已通过，未设RUST_MIN_STACK。
+最终仅给该Native类型测试加排除wasm的cfg，删唯一cfg行后源码精确回原通过hash；
+正常CLI/App及Web集成不编此cfg(test)文件，Native正文不变，证据`tests/final-native-cfg-r1/`。
+
+两类测试oracle按正式合同纠正并增强：accept负例区分Rejected/Unsupported并核准确
+错误码，不泛接受Err；Catalog的full/shallow计数从实际Effect逐边独立计算，同时保
+CAS并集、无Catalog子边扩散与B raw零历史信用。Undo owner Save可合法切回逻辑pin，
+后续路径/Settings/Folder Undo保持该pin和完整库存；另用Preserve场景证明路径Undo
+保留后发布pin。公开Saved读原有reference捷径实际返回Author，本片明确统一到真实
+Published；SavedAssets、publication snapshot、domain在UndoSave/Undo正文后仍按物理
+来源读，显式逻辑选择不变。前轮仅追到调用层的错误判断已在独立审查报告纠正。
+
+格式实际仍137families/119headers；schema53→54、bound names661→669为人工最小登记，
+原10保护函数字节不变；新增两只读DTO JSON边界登记，不增family。完整selftest已含
+portable31，旧已加载runner自动多排一次独立31，明确记为配方冗余、无新增覆盖，不再
+追加等价执行。Host编译时公共integration test曾并行变化，原全局guard保留停机收据，
+随后只按该非Host编译输入的精确delta复用原artifact，不隐瞒为全源完全相同。
+
+未重跑未受影响1000业务长链、完整R3故障或workspace全目标矩阵；metadata上限测试
+不是1000次真实事务。GUI、属性面板与渲染验收后置，Preview未改。R4C1已闭合本片
+核心门，R4C2含资产目录、C3普通创建、C4删除/恢复、C5复制及其它R4能力仍未完成，
+normal_project_ready保持false，不把本片称为完整R4C/R4/P3完成。
+
 ## P3-R4B3 纯空目录删除与恢复（CLI/无界面核心验收通过，2026-10-28）
 
 从R4B2提交`ef86d776`接续，按[ADR-0042](../adr/0042-folder-trash-bundle-and-restore.md)

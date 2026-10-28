@@ -165,6 +165,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 false,
             );
         }
+        let save_authorized = save_authorized
+            && (super::reference_asset_paths::same_paths(
+                &self.state.catalog,
+                reference.selected_asset_catalog_value.as_ref(),
+            ) || self.authorize(principal, "project.domain.commit").is_ok());
         push(&mut commands, "save_all", true, save_authorized, false);
         push(
             &mut commands,
@@ -299,7 +304,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             project: query.project,
             revision: self.revision,
             cursor: self.edit_cursor(),
-            authority_profile: "reference_scalar_settings_folders_v1".into(),
+            authority_profile: "reference_scalar_settings_folders_asset_paths_v1".into(),
             query_scope: if query.asset.is_some() {
                 "asset"
             } else {
@@ -323,6 +328,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             unchanged_settings_fields: vec!["main".into(), "icon".into()],
             limitations: vec![
                 "two_owner_no_dependencies".into(),
+                "asset_rename_and_all_asset_move_only".into(),
+                "asset_paths_save_all_only".into(),
+                "mixed_asset_folder_and_asset_subtrees_unsupported".into(),
                 "request_admission_required".into(),
                 "folders_empty_subtree_lifecycle".into(),
                 "folder_identity_is_path".into(),

@@ -19,6 +19,13 @@ pub struct ProjectChangeSet {
     data: Arc<ProjectChangeSetData>,
     origin: crate::entry_origin::EntryOrigin,
     reference_entry: Option<Arc<crate::reference_format::StoredEntry>>,
+    asset_path_catalogs: Option<Arc<AssetPathCatalogProof>>,
+}
+
+#[derive(Clone, Debug)]
+struct AssetPathCatalogProof {
+    before: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
+    after: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
 }
 
 /// Immutable per-entry payload, shared by Session history snapshots. Only a
@@ -62,6 +69,7 @@ impl ProjectChangeSet {
         Self {
             data: Arc::new(data),
             reference_entry: None,
+            asset_path_catalogs: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::Constructed,
             ),
@@ -71,11 +79,78 @@ impl ProjectChangeSet {
         Self {
             data: Arc::new(data),
             reference_entry: None,
+            asset_path_catalogs: None,
             origin: crate::entry_origin::EntryOrigin::Unproven(
                 crate::entry_origin::UnprovenReason::RecoveryRecord,
             ),
         }
     }
+    /// 派生缓存只接受原Entry已绑定且重新typed编码相等的Catalog；不产生新的权威。
+    pub(crate) fn with_asset_path_catalogs(
+        mut self,
+        before: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
+        after: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
+        b: &mut crate::reference_format::Budget,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        use crate::reference_format as refs;
+        let entry = self
+            .reference_entry
+            .as_ref()
+            .ok_or_else(|| refs::invalid("path cache requires original bound Entry"))?;
+        let (expected_before, expected_after) = match &entry.effect {
+            refs::Effect::AssetPaths {
+                before_catalog,
+                after_catalog,
+                ..
+            } => (before_catalog, after_catalog),
+            refs::Effect::SavedSelection {
+                asset_paths: Some(paths),
+                ..
+            } => (&paths.before, &paths.after),
+            _ => return Err(refs::invalid("Entry has no bound asset path endpoints")),
+        };
+        refs::require(
+            before.0 == *expected_before && after.0 == *expected_after,
+            "path cache original effect endpoints",
+        )?;
+        for (reference, catalog) in [&before, &after] {
+            let actual = refs::ObjectBatch::default().put(
+                reference.project,
+                refs::Role::Catalog,
+                catalog.as_ref(),
+                b,
+            )?;
+            refs::require(
+                actual == *reference,
+                "path cache typed Catalog reference mismatch",
+            )?;
+        }
+        crate::history::reference_asset_paths::require_static_assets(
+            before.1.as_ref(),
+            after.1.as_ref(),
+        )?;
+        let metadata = (std::mem::size_of::<AssetPathCatalogProof>()
+            + 4 * std::mem::size_of::<usize>()) as u64;
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(metadata)?;
+        self.asset_path_catalogs = Some(Arc::new(AssetPathCatalogProof { before, after }));
+        Ok(self)
+    }
+    pub(crate) fn asset_path_catalog(
+        &self,
+        reference: &crate::reference_format::ObjectRef,
+    ) -> Option<&Arc<db::ResourceCatalog>> {
+        let cache = self.asset_path_catalogs.as_ref()?;
+        if cache.before.0 == *reference {
+            Some(&cache.before.1)
+        } else if cache.after.0 == *reference {
+            Some(&cache.after.1)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn from_reference_selection(
         id: ChangeSetId,
         label: &str,
@@ -613,6 +688,86 @@ impl ProjectChangeSet {
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
         })
+    }
+
+    /// 仅reference资产路径producer使用；不把全Record放进可逆历史覆盖后续发布pin。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_asset_path_states(
+        id: ChangeSetId,
+        label: &str,
+        before: &ProjectResourceState,
+        after: &ProjectResourceState,
+        forward: Vec<ProjectChange>,
+        reverse: Vec<ProjectChange>,
+        capability: &str,
+    ) -> Result<Self, crate::ProjectCommandError> {
+        let mut change = Self::from_states(
+            id,
+            label,
+            None,
+            before,
+            after,
+            forward,
+            reverse,
+            capability,
+            ProjectDependencyImpact::default(),
+        );
+        let mut operations = ChangeSet::new(id, label);
+        for operation in change.operations.operations() {
+            let ProjectResourceOperation::SetAsset {
+                id,
+                before: Some(old),
+                after: Some(new),
+            } = operation
+            else {
+                return Err(crate::reference_format::invalid(
+                    "asset path candidate changed non-path state",
+                ));
+            };
+            let mut expected = (**old).clone();
+            expected.path.clone_from(&new.path);
+            expected.display_name.clone_from(&new.display_name);
+            if expected != **new {
+                return Err(crate::reference_format::invalid(
+                    "asset path candidate changed static/publication fields",
+                ));
+            }
+            operations.push(ProjectResourceOperation::SetAssetPath {
+                id: *id,
+                before_path: old.path.clone(),
+                after_path: new.path.clone(),
+                before_display_name: old.display_name.clone(),
+                after_display_name: new.display_name.clone(),
+            });
+        }
+        change.affected_assets = operations
+            .operations()
+            .iter()
+            .filter_map(|op| {
+                if let ProjectResourceOperation::SetAssetPath { id, .. } = op {
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let affected_assets = change.affected_assets.clone();
+        change.dependency_impact.affected_assets = affected_assets;
+        change.operations = operations;
+        // 以最终窄操作重建双向要求；原from_states的SetAsset要求不含路径审阅读取。
+        change.forward_requirements = crate::authorization::requirements(
+            &before.catalog,
+            change.operations(),
+            capability,
+            false,
+        );
+        change.reverse_requirements = crate::authorization::requirements(
+            &after.catalog,
+            change.operations(),
+            capability,
+            true,
+        );
+        Ok(change)
     }
 
     #[allow(clippy::too_many_arguments)]

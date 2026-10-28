@@ -46,6 +46,9 @@ pub(crate) struct Runtime {
     pub catalog_value: Arc<db::ResourceCatalog>,
     pub settings: ObjectRef,
     pub selected_settings: ObjectRef,
+    pub selected_asset_catalog: Option<ObjectRef>,
+    pub selected_asset_catalog_ref: ObjectRef,
+    pub selected_asset_catalog_value: Arc<db::ResourceCatalog>,
     pub folders: Option<ObjectRef>,
     pub selected_folders: Option<ObjectRef>,
     pub folders_ref: ObjectRef,
@@ -372,6 +375,7 @@ impl Runtime {
             &mut b,
         )?;
         let root = StateRoot {
+            selected_asset_catalog: None,
             folders: Some(folders_ref.clone()),
             selected_folders: Some(folders_ref.clone()),
             selected_settings: Some(settings_ref.clone()),
@@ -496,6 +500,9 @@ impl Runtime {
             expired_result_snapshots_through: 0,
             lane: Arc::new(std::sync::Mutex::new(super::flush::Lane::default())),
             selections,
+            selected_asset_catalog: None,
+            selected_asset_catalog_ref: catalog.clone(),
+            selected_asset_catalog_value: catalog_value.clone(),
             catalog,
             catalog_value,
             folders: Some(folders_ref.clone()),
@@ -667,6 +674,9 @@ impl Runtime {
         catalog_value: Arc<db::ResourceCatalog>,
         settings: ObjectRef,
         selected_settings: ObjectRef,
+        selected_asset_catalog: Option<ObjectRef>,
+        selected_asset_catalog_ref: ObjectRef,
+        selected_asset_catalog_value: Arc<db::ResourceCatalog>,
         folders: Option<ObjectRef>,
         selected_folders: Option<ObjectRef>,
         folders_ref: ObjectRef,
@@ -676,6 +686,12 @@ impl Runtime {
         b: &mut Budget,
     ) -> Result<PreparedEvent> {
         self.ensure_accept()?;
+        let (selected_asset_catalog_ref, selected_asset_catalog_value) =
+            if selected_asset_catalog.is_none() {
+                (catalog.clone(), catalog_value.clone())
+            } else {
+                (selected_asset_catalog_ref, selected_asset_catalog_value)
+            };
         let sequence = self
             .sequence
             .checked_add(1)
@@ -690,6 +706,7 @@ impl Runtime {
             b,
         )?;
         let terminal = TerminalResult {
+            snapshot_selected_asset_catalog: selected_asset_catalog.clone(),
             snapshot_folders: folders.clone(),
             snapshot_selected_folders: selected_folders.clone(),
             wal_sequence: sequence,
@@ -754,6 +771,7 @@ impl Runtime {
         let source = self.live_source();
         WalReservation::reserve_acceptance_metadata(&objects, b)?;
         let facts = Arc::new(AcceptedEventFacts {
+            selected_asset_catalog,
             folders,
             selected_folders,
             project: self.project,
@@ -802,6 +820,8 @@ impl Runtime {
         b.resident(metadata)?;
         let compatibility_budget = b.take_remaining();
         Ok(PreparedEvent {
+            selected_asset_catalog_ref,
+            selected_asset_catalog_value,
             folders_ref,
             selected_folders_ref,
             catalog_value,
@@ -826,6 +846,9 @@ impl Runtime {
         })
     }
     pub(crate) fn install(&mut self, event: PreparedEvent, pending_bytes: u64) {
+        self.selected_asset_catalog = event.facts.selected_asset_catalog.clone();
+        self.selected_asset_catalog_ref = event.selected_asset_catalog_ref;
+        self.selected_asset_catalog_value = event.selected_asset_catalog_value;
         self.folders = event.facts.folders.clone();
         self.selected_folders = event.facts.selected_folders.clone();
         self.folders_ref = event.folders_ref;
@@ -875,6 +898,7 @@ impl Runtime {
 }
 /// 原接受事实与四个不可变索引根。projected只存派生成功结果，不是作者/发布权威。
 pub(crate) struct AcceptedEventFacts {
+    pub(crate) selected_asset_catalog: Option<ObjectRef>,
     pub(crate) folders: Option<ObjectRef>,
     pub(crate) selected_folders: Option<ObjectRef>,
     pub(crate) selected_settings: ObjectRef,
@@ -899,6 +923,8 @@ pub(crate) struct AcceptedEventFacts {
     pub(crate) projected: OnceLock<Arc<ProjectedEvent>>,
 }
 pub(crate) struct PreparedEvent {
+    pub(crate) selected_asset_catalog_ref: ObjectRef,
+    pub(crate) selected_asset_catalog_value: Arc<db::ResourceCatalog>,
     pub(crate) folders_ref: ObjectRef,
     pub(crate) selected_folders_ref: ObjectRef,
     pub(crate) catalog_value: Arc<db::ResourceCatalog>,

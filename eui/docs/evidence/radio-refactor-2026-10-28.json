@@ -45,12 +45,34 @@
     "native_r4": "not launched through ComputerUse",
     "web_r4": "Overview rendered; Radio not reached"
   },
-  "unverified": [
+  "native_r4_pre_sign_sha256": "8530f40077bcb22096bb47d3678ebe39b39c0de070b41b4698d68e27bd824237",
+  "web_r4_wasm_sha256": "78dce3e9d766fc3fc0d1decaea28dfcf11259c34475f3cd38ecda3970fbb4317",
+  "followup": {
+    "date": "2026-10-28",
+    "artifact_root": "/Volumes/App/codex/radio-ui-acceptance-2026-10-28",
+    "model": "gpt-6.1-terra high",
+    "native_focused": {
+      "keyboard": "passed: Right wrap/skip disabled, Home/End, Space, Tab",
+      "theme": "Light and Dark retain shared Orange",
+      "full_showcase_equivalent": false
+    },
+    "web_showcase_r4": {
+      "url": "http://127.0.0.1:55128/",
+      "shared_selection": "passed",
+      "keyboard": "passed: Right wrap/skip disabled, Home/End, Space, Tab",
+      "disabled": "passed",
+      "theme": "Light retains Orange; outline/solid/block visible"
+    },
+    "remaining": "Full Native Showcase state read timeout retained separately",
+    "radio_production_changes": false
+  },
+  "initial_unverified": [
     "Native keyboard",
     "Light theme interaction",
     "Native R4 interaction",
     "Web Radio interaction"
   ],
-  "native_r4_pre_sign_sha256": "8530f40077bcb22096bb47d3678ebe39b39c0de070b41b4698d68e27bd824237",
-  "web_r4_wasm_sha256": "78dce3e9d766fc3fc0d1decaea28dfcf11259c34475f3cd38ecda3970fbb4317"
+  "unverified": [
+    "Full Native Showcase keyboard/theme product-page verification; state read timeouts"
+  ]
 }

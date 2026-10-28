@@ -90,3 +90,24 @@ ComputerUse 完成 R4 Native 交互复验。R3 截图不能作为 R4 页面位�
 本轮界面验收不完整，尤其 Native 键盘、Light 与 Web Radio 的实际交互仍需补验。
 工具中断没有证明是人工操作，也没有证明控件逻辑错误；Native R1 采样与日志已保存，
 未据此修改平台输入或渲染代码。编译与真实 Scene 自动测试不能替代这些缺失证据。
+
+## 后续界面补验（2026-10-28）
+
+本次继续采用 Terra／高执行 ComputerUse。完整 R4 Showcase 在单实例状态读取时仍遇到
+超时，已保留进程采样，不能据此归因 Radio；窄验收示例使用同一正式工厂、绑定、Input
+和 Native Host，单独验证控件行为，不替代完整 Showcase 的产品页验收。
+
+窄 Native 已实际确认：点击 Orange 后四组与文案同步；Right 在 Orange 与 Apple 间循环
+并跳过禁用 Pear；Home 选 Apple、End 选 Orange；Space 保持已选 Orange；Tab 从横向组
+进入纵向组。Light 下选择 Orange 后切回 Dark，四组保持 Orange，深浅主题均已截图核对。
+
+Web 使用正式 R4 Showcase（`55128`，Wasm 摘要以原始 R4 凭证为准）：搜索 radio 后进入
+Data Entry 页尾，实际点击、Right 循环与禁用跳过、Home／End、Space、Tab 均已完成；
+点击禁用 Pear 或禁用组 Orange 不改变值；切 Light 保留四组 Orange，并核对 outline、
+solid 和 block。截图为 `web-orange.png`、`web-keyboard-skip.png`、`web-light-orange.png`。
+
+因此 Radio 的窄 Native 键盘／Light 及正式 Web 交互已补验。完整 Native Showcase 状态读取
+超时仍单独保留，不以窄界面冒充完整 Native 产品页验收；本次没有证据要求修改 Radio 代码。
+
+窄示例运行方法见 [Widgets 示例](../../examples/eui/widgets/README.md#radio--tooltip-窄界面验收)，
+本轮原始生成物位于 `/Volumes/App/codex/radio-ui-acceptance-2026-10-28/`。

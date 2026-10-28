@@ -11,6 +11,8 @@ pub struct BlueprintOperationState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintAvailability {
     pub context: Option<BlueprintEditContext>,
+    /// 正在处理或核对来源；调用者仍须拒绝操作，静态目录可保留上次稳定外观。
+    pub pending: bool,
     pub blocked_reason: Option<String>,
     pub operations: BTreeMap<String, BlueprintOperationState>,
 }
@@ -18,6 +20,9 @@ impl BlueprintAvailability {
     pub fn reason(&self, context: Option<BlueprintEditContext>, operation: &str) -> Option<String> {
         if let Some(reason) = &self.blocked_reason {
             return Some(reason.clone());
+        }
+        if self.pending {
+            return Some("正在核对可用操作，请稍候".into());
         }
         if context.is_none() || self.context != context {
             return Some("操作状态正在刷新，请稍候".into());

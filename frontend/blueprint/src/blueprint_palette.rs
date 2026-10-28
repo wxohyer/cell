@@ -1,5 +1,8 @@
 //! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
 #[cfg(test)]
+#[path = "blueprint_palette_refresh_tests.rs"]
+mod blueprint_palette_refresh_tests;
+#[cfg(test)]
 #[path = "sync_number_palette_tests.rs"]
 mod sync_number_palette_tests;
 
@@ -36,6 +39,7 @@ struct State {
     writable: bool,
     availability: Option<crate::blueprint_availability::BlueprintAvailability>,
     availability_epoch: u64,
+    appearance: Option<PaletteAppearance>,
     generation: u64,
     preview: Option<(WidgetId, NodeTemplate, Vec2)>,
     preview_label: Option<String>,
@@ -45,6 +49,26 @@ struct State {
     pointer: Option<(WidgetId, Vec2)>,
     drops: Vec<PaletteDrop>,
     roots: Vec<(WidgetId, WidgetId)>,
+}
+/// 只缓存目录的稳定展示；拖放和点击始终读取 State 中最新的完整来源与能力。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PaletteAppearance {
+    reason: Option<String>,
+    node_enabled: bool,
+    library_enabled: bool,
+}
+impl PaletteAppearance {
+    fn from_availability(value: &crate::blueprint_availability::BlueprintAvailability) -> Self {
+        Self {
+            reason: value.reason(value.context, "blueprint.node_create"),
+            node_enabled: value
+                .reason(value.context, "blueprint.node_create")
+                .is_none(),
+            library_enabled: value
+                .reason(value.context, "blueprint.library_call_create")
+                .is_none(),
+        }
+    }
 }
 /// 节点库共享状态句柄，供 Host 同步目录、上下文和消费拖放请求。
 #[derive(Clone, Default)]
@@ -58,12 +82,29 @@ impl BlueprintPalette {
     ) {
         let mut state = self.state.borrow_mut();
         if state.availability.as_ref() != Some(&value) {
+            let appearance = (!value.pending).then(|| PaletteAppearance::from_availability(&value));
+            let changed = appearance
+                .as_ref()
+                .is_some_and(|next| state.appearance.as_ref() != Some(next));
+            if let Some(next) = appearance {
+                if state
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|old| old.reason.is_some())
+                    != next.reason.is_some()
+                {
+                    state.availability_epoch = state.availability_epoch.wrapping_add(1);
+                }
+                state.appearance = Some(next);
+            }
             state.availability = Some(value);
-            state.availability_epoch = state.availability_epoch.wrapping_add(1);
             state.generation = state.generation.wrapping_add(1);
-            state.paint_epoch = state.paint_epoch.wrapping_add(1);
             state.drops.clear();
-            state.preview = None;
+            let cleared_preview = state.preview.take().is_some();
+            state.preview_label = None;
+            if changed || cleared_preview {
+                state.paint_epoch = state.paint_epoch.wrapping_add(1);
+            }
         }
     }
 
@@ -121,10 +162,11 @@ impl BlueprintPalette {
         writable: bool,
     ) {
         let mut s = self.state.borrow_mut();
-        let appearance_changed = s.context != context
-            || s.writable != writable
-            || s.geometry.is_some() != geometry.is_some();
-        if appearance_changed || s.geometry != geometry {
+        let appearance_changed = s.availability.is_none()
+            && (s.context.is_some() != context.is_some()
+                || s.writable != writable
+                || s.geometry.is_some() != geometry.is_some());
+        if s.context != context || s.writable != writable || s.geometry != geometry {
             // 几何是拖放租约，不是节点库外观；平移使旧拖放失效，不应重绘每个固定尺寸行。
             s.generation = s.generation.wrapping_add(1);
             s.drops.clear();
@@ -396,9 +438,7 @@ impl Palette {
     }
     fn blocked_reason(&self) -> Option<String> {
         let s = self.state.borrow();
-        s.availability
-            .as_ref()
-            .and_then(|a| a.reason(s.context, "blueprint.node_create"))
+        s.appearance.as_ref().and_then(|a| a.reason.clone())
     }
     fn collapse(&self) -> &Collapse {
         self.scroll
@@ -838,6 +878,25 @@ impl Row {
                     .map_or("缺失的函数声明", |function| function.name.as_str())
             })
     }
+    fn visually_enabled(&self) -> bool {
+        let state = self.state.borrow();
+        if state.availability.is_none() {
+            drop(state);
+            return self.intent().is_some();
+        }
+        let enabled = state.appearance.as_ref().is_some_and(|appearance| {
+            if self.library.is_some() {
+                appearance.library_enabled
+            } else {
+                appearance.node_enabled
+            }
+        });
+        enabled
+            && self
+                .library
+                .as_ref()
+                .is_none_or(|entry| library_problem(entry).is_none())
+    }
     fn height(&self) -> f32 {
         if self.library.is_some() { 50. } else { 34. }
     }
@@ -1004,7 +1063,7 @@ impl Widget for Row {
         r.draw_text(
             self.bounds.min + Vec2::new(42., 9.),
             self.title(),
-            if self.intent().is_some() {
+            if self.visually_enabled() {
                 Color32::from_rgb(205, 213, 225)
             } else {
                 muted()
@@ -1113,7 +1172,7 @@ mod tests {
     use super::*;
     use cell_id::{IdGenerator, IdGeneratorExt};
     use eui::PointerEventKind;
-    fn context() -> (BlueprintEditContext, CanvasGeometry) {
+    pub(super) fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
             graph: crate::test_support::current_graph(&blueprint_editor::BlueprintEditor::new()),
             project: cell_id::SystemIdGenerator.generate(),
@@ -1345,7 +1404,7 @@ mod tests {
         let mut newer_geometry = geometry;
         newer_geometry.context = newer_context;
         palette.set_context(Some(newer_context), Some(newer_geometry), true);
-        assert_eq!(row.invalidation(), eui::WidgetInvalidation::Paint);
+        assert_eq!(row.invalidation(), eui::WidgetInvalidation::Clean);
         assert_eq!(row.intent().unwrap().context, newer_context);
         assert!(!row.semantics().read_only);
         row.mark_clean();
@@ -1475,7 +1534,7 @@ mod tests {
         assert_eq!(drops[0].template, NodeTemplate::Branch);
     }
 
-    fn library_entry(id: &str, name: &str) -> LibraryCatalogEntry {
+    pub(super) fn library_entry(id: &str, name: &str) -> LibraryCatalogEntry {
         use blueprint_editor::function_library_contract::*;
         let library = Arc::new(LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),

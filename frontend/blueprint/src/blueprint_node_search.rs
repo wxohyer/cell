@@ -713,6 +713,7 @@ mod tests {
         assert!(!views.node_search_open());
         let context = views.state.borrow().context;
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            pending: false,
             context,
             blocked_reason: Some("项目为只读，无法编辑".into()),
             operations: Default::default(),
@@ -835,6 +836,7 @@ mod tests {
             });
         }
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            pending: false,
             context: Some(context),
             ..Default::default()
         });
@@ -1102,6 +1104,7 @@ mod tests {
         let (views, scene) = fixture();
         let context = views.operation_owner_context().unwrap();
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            pending: false,
             context: Some(context),
             blocked_reason: None,
             operations: [(
@@ -1144,6 +1147,7 @@ mod tests {
         })
         .collect();
         views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            pending: false,
             context: Some(context),
             blocked_reason: None,
             operations,

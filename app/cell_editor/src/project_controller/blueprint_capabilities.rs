@@ -73,6 +73,15 @@ fn unavailable(
         ..Default::default()
     }
 }
+fn pending(
+    context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    reason: &str,
+) -> BlueprintAvailability {
+    BlueprintAvailability {
+        pending: true,
+        ..unavailable(context, reason)
+    }
+}
 impl ProjectController {
     fn blueprint_capability_key(&self) -> Option<CapabilityKey> {
         let context = self.blueprint_edit_context()?;
@@ -96,7 +105,7 @@ impl ProjectController {
     pub(crate) fn blueprint_operation_availability(&mut self) -> BlueprintAvailability {
         let context = self.blueprint_edit_context();
         if self.has_pending_operation() {
-            return unavailable(context, "正在处理项目操作，请稍候");
+            return pending(context, "正在处理项目操作，请稍候");
         }
         let writable = self.project_write_access_for_presentation();
         if self.blueprint_capabilities.observed_access != Some(writable) {
@@ -104,20 +113,22 @@ impl ProjectController {
             self.blueprint_capabilities.observed_access = Some(writable);
         }
         if self.has_open_project() && !writable {
-            let reason = match self.session.as_ref().map(|s| s.access_mode()) {
-                Some(Ok(ProjectAccessMode::ReadOnly)) => "当前项目只读，无法修改蓝图",
+            let (reason, is_pending) = match self.session.as_ref().map(|s| s.access_mode()) {
+                Some(Ok(ProjectAccessMode::ReadOnly)) => ("当前项目只读，无法修改蓝图", false),
                 Some(Err(error)) if error.code() == ProjectSessionErrorCode::PermissionDenied => {
-                    "没有修改当前项目的权限"
+                    ("没有修改当前项目的权限", false)
                 }
-                _ => "正在核对项目访问状态，请稍候",
+                _ => ("正在核对项目访问状态，请稍候", true),
             };
-            return unavailable(context, reason);
+            let mut state = unavailable(context, reason);
+            state.pending = is_pending;
+            return state;
         }
         if context.is_none() {
             return unavailable(None, "请先打开一个蓝图，等待画布加载完成");
         }
         if self.has_pending_operation() {
-            return unavailable(context, "正在处理项目操作，请稍候");
+            return pending(context, "正在处理项目操作，请稍候");
         }
         if !self.project_write_access_for_presentation() {
             return unavailable(context, "当前项目只读，无法修改蓝图");
@@ -127,15 +138,15 @@ impl ProjectController {
         };
         self.refresh_blueprint_operation_capabilities(key);
         let Some((cached_key, result)) = &self.blueprint_capabilities.cached else {
-            return unavailable(context, "正在核对可用操作，请稍候");
+            return pending(context, "正在核对可用操作，请稍候");
         };
         if *cached_key != key {
-            return unavailable(context, "正在核对可用操作，请稍候");
+            return pending(context, "正在核对可用操作，请稍候");
         }
         let capabilities = match result {
             Ok(value) => value,
             Err(error) => {
-                return unavailable(
+                let mut state = unavailable(
                     context,
                     if self.blueprint_capabilities.retry_due.is_some() {
                         "正在等待项目状态就绪，请稍候"
@@ -143,6 +154,8 @@ impl ProjectController {
                         capability_error_message(error.code())
                     },
                 );
+                state.pending = self.blueprint_capabilities.retry_due.is_some();
+                return state;
             }
         };
         let mut operations = BTreeMap::new();
@@ -201,6 +214,7 @@ impl ProjectController {
         }
         BlueprintAvailability {
             context,
+            pending: false,
             blocked_reason: None,
             operations,
         }

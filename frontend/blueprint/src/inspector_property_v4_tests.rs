@@ -180,6 +180,7 @@ fn property_v4_capability_refresh_retains_focused_unsubmitted_value_buffer() {
             .set_cursor(2);
     });
     views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+        pending: false,
         context: Some(context),
         blocked_reason: Some("正在核对可用操作，请稍候".into()),
         ..Default::default()
@@ -196,6 +197,7 @@ fn property_v4_capability_refresh_retains_focused_unsubmitted_value_buffer() {
             .unwrap()
     );
     views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+        pending: false,
         context: Some(context),
         blocked_reason: None,
         operations: [(

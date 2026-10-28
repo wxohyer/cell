@@ -1098,6 +1098,30 @@ mod tests {
         }
     }
     #[test]
+    fn property_v4_capability_summary_includes_available_property_editing() {
+        let (views, scene) = fixture();
+        let context = views.operation_owner_context().unwrap();
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            blocked_reason: None,
+            operations: [(
+                "blueprint.property_set".into(),
+                crate::blueprint_availability::BlueprintOperationState {
+                    enabled: true,
+                    reason: None,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        });
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let summary = view.operation_status_text().unwrap();
+        assert!(summary.contains("可用：属性"));
+        assert!(summary.contains("暂不可用：组织"));
+        assert!(!summary.contains("暂不可用：属性"));
+    }
+
+    #[test]
     fn node_search_capability_summary_paints_visible_neutral_text_and_failure_takes_priority() {
         let (views, mut scene) = fixture();
         let context = views.operation_owner_context().unwrap();

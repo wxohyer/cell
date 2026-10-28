@@ -40,7 +40,24 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 重复连接和空断开先走正式验证，再以精确临时证明返回零历史、零作者版本变化；
 该证明不能持久化或回放。旧节点增量格式不变，连线仍受原结构预算和独立图范围限制。
 实际验证见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
-复制／粘贴及节点字段配置的 Reference producer 按后续阶段接入。
+第四版将 `blueprint.property_set` 接入相同 Reference producer。普通独立蓝图可修改
+名称、启用、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
+宿主签名和既有声明的节点选择。现有 LibraryCall 的输入／参数覆盖及上下文绑定复用
+原正式稀疏规则；不新增函数库节点创建、重绑定、声明写入、独立 Library、Shared 或
+内嵌行为的持久 producer。界面与无窗口仍共用现有字段 schema、完整身份和 Command。
+
+常量和 Print String 保持拓扑，复用原 NodeDelta。改变 Pin 清单的参数采用既有有界
+TopologyDelta 的可选 `property_set` 分支，冻结原语义请求及精确前后像；旧分支省略
+新字段，原正文 schema 和旧 delta 不迁移。持久准入检查结构、作用域和预算，正式
+transition 在完整 owning Definition 上重执行同一 reducer，比对全部结果字节；Undo
+也核验正向候选后才恢复前像，不接受借参数改写其它节点、声明、边或布局。
+新增 Pin 仅在正式确认中按请求、完整目标、作者基线和槽位稳定派生；存活 Pin 保留
+身份，缩参清理退休 Pin 的连接及 route，Undo 精确恢复原身份与次序。
+
+普通属性同值仍核对目标、类型、权限及基线，以不可持久化的临时 no-op proof 返回
+零事务／零历史；普通 Float／Vector 的正负零按原持久字节区分，Library override 原有
+归一规则独立保留。单次参数拓扑仍受 4 MiB delta／8 MiB 配对 Diff 预算，超限原子拒绝，
+并非大图结构编辑的稀疏性能优化。验收见[节点属性第四版](../../docs/development/blueprint-node-properties-v4.md)。
 
 ## 身份与编辑
 

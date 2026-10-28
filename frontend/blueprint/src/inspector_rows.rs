@@ -30,6 +30,10 @@ mod library_error_mode_tests;
 mod compound_tests;
 
 #[cfg(test)]
+#[path = "inspector_property_v4_tests.rs"]
+mod property_v4_tests;
+
+#[cfg(test)]
 #[path = "inspector_library_tests.rs"]
 mod library_tests;
 

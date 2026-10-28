@@ -24,6 +24,9 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
+#[cfg(test)]
+#[path = "incremental_adapter/property_tests.rs"]
+mod property_tests;
 #[path = "incremental_adapter/topology.rs"]
 mod topology;
 pub use embedded::{
@@ -305,6 +308,9 @@ fn scalar(property: &NodeProperty) -> bool {
             | NodeProperty::Vector(_)
             | NodeProperty::Duration(_)
     )
+}
+fn fixed_property(property: &NodeProperty) -> bool {
+    scalar(property) || matches!(property, NodeProperty::PrintString(_))
 }
 fn node_text(node: &NodeData) -> usize {
     node.title.len()
@@ -700,6 +706,13 @@ impl Working {
                 assign!(Arc::make_mut(&mut image.node).enabled, before, after)
             }
             FieldDelta::Property { before, after } => {
+                if matches!(before, NodeProperty::PrintString(_))
+                    && !matches!(self.base.document, Document::Program(_))
+                {
+                    return Err(invalid(
+                        "PrintString field delta is only available for standalone programs",
+                    ));
+                }
                 if matches!(before, NodeProperty::LibraryCall(_)) {
                     let (old, new) = if reverse {
                         (after, before)
@@ -712,8 +725,8 @@ impl Working {
                         new,
                     )?;
                     self.base.document.validate_library_context(new)?;
-                } else if !scalar(before)
-                    || !scalar(after)
+                } else if !fixed_property(before)
+                    || !fixed_property(after)
                     || std::mem::discriminant(before) != std::mem::discriminant(after)
                 {
                     return Err(invalid(
@@ -2086,6 +2099,25 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if matches!(self.base.document, Document::Program(_))
+            && request.operation.as_str() == "blueprint.property_set"
+            && !crate::function_library::is_override_request(request)
+            && !crate::function_library::is_context_request(request)
+        {
+            if !prepared.diff.changes.is_empty()
+                || !prepared.reverse_diff.changes.is_empty()
+                || prepared.delta.get("property_noop").is_none()
+            {
+                return Ok(false);
+            }
+            return Ok(self
+                .prepare_action(asset, revision, request)?
+                .is_some_and(|verified| {
+                    verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && exact_json_eq(&verified.delta, &prepared.delta)
+                }));
+        }
         if matches!(
             request.operation.as_str(),
             "blueprint.pin_connect" | "blueprint.pin_disconnect"
@@ -2238,6 +2270,12 @@ impl ProjectDomainWorkingState for Working {
             else {
                 return Err(invalid("property name must be text"));
             };
+            if matches!(before.node.property, NodeProperty::PrintString(_))
+                && !matches!(self.base.document, Document::Program(_))
+                && !matches!(property.as_str(), "blueprint.title" | "blueprint.enabled")
+            {
+                return Ok(None);
+            }
             if !matches!(
                 property.as_str(),
                 "blueprint.title"
@@ -2246,11 +2284,17 @@ impl ProjectDomainWorkingState for Working {
                     | "blueprint.library_input"
                     | "blueprint.library_parameter"
                     | "blueprint.library_context"
+                    | "blueprint.print_to_screen"
+                    | "blueprint.print_to_log"
+                    | "blueprint.duration"
+                    | "blueprint.text_color"
+                    | "blueprint.key"
+                    | "blueprint.text"
             ) || (property == "blueprint.value"
-                && (!scalar(&before.node.property)
+                && (!fixed_property(&before.node.property)
                     || before.node.template.requires_definition_context()))
             {
-                return Ok(None);
+                return self.prepare_topology(asset, revision, request);
             }
             Some(property.as_str())
         } else {
@@ -2258,7 +2302,7 @@ impl ProjectDomainWorkingState for Working {
         };
         // Large touched nodes use the full adapter rather than unbounded scalar receipts.
         if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
-            return Ok(None);
+            return self.prepare_topology(asset, revision, request);
         }
         let registry = &self.base.registry;
         let mut editor = self.editor(&before);
@@ -2333,7 +2377,7 @@ impl ProjectDomainWorkingState for Working {
             edit,
         };
         if json_len(&delta) > MAX_DELTA_BYTES {
-            return Ok(None);
+            return self.prepare_topology(asset, revision, request);
         }
         // Prepare validates the exact reversible payload before any Project mutation.
         self.apply(&delta, false)?;
@@ -2388,7 +2432,19 @@ impl ProjectDomainWorkingState for Working {
             reverse_diff.changes.insert(0, change(new, old));
         }
         if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
-            return Ok(None);
+            return self.prepare_topology(asset, revision, request);
+        }
+        if matches!(self.base.document, Document::Program(_))
+            && request.operation.as_str() == "blueprint.property_set"
+            && diff.changes.is_empty()
+            && reverse_diff.changes.is_empty()
+            && exact_json_eq(before.node.as_ref(), &crate::NodeData::from(edited))
+        {
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: serde_json::json!({"property_noop": delta}),
+                diff,
+                reverse_diff,
+            }));
         }
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,

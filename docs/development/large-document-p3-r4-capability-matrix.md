@@ -5,6 +5,10 @@ Provider/ProjectSession、领域Adapter及CLI/Agent源码核对；“存在旧�
 当前默认reference项目已支持。本轮只验CLI/无界面核心，GUI、属性面板、渲染后置，
 Preview优化不动。当前阶段动态证据见[实施记录](large-document-p2-p3-progress.md)。
 
+第 1 节保留 2026-10-28 的源审基线，不代表后续分片尚未实现。2026-10-29 普通
+独立 Blueprint 的节点、连线、界面闭环与属性进展见第 10 至 13 节；各节单列实际
+自动化和 Native 门，不能用早期“GUI 后置”覆盖这些后续结果。
+
 ## 1. 基线能力
 
 | 能力 | 基线正式reference状态 | 实际入口/缺口 | 推进阶段 |
@@ -209,3 +213,16 @@ Library/Shared 或内嵌作者能力，也不将正常项目全部能力标为�
 [ADR-0047](../adr/0047-blueprint-ui-availability-and-search.md)。
 这只闭合已支持的基础节点/连线 GUI，不开放属性、图组织等缺 producer 的写入，
 不将其它领域、Web 浏览器或完整正常项目能力计为完成，`normal_project_ready` 仍为 false。
+
+## 13. R4D 第四版：普通蓝图节点属性
+
+默认 Reference 项目的普通独立 Inline Blueprint 接入 `blueprint.property_set`，
+常量、Print 配置、Format 参数数量及既有类型化节点参数继续复用原领域规则。
+固定字段使用稀疏 NodeDelta，动态参数用冻结请求的可逆拓扑增量；统一 ProjectSession
+拥有作者状态、事务、Undo/Redo 与保存冷恢复。已有合法 LibraryCall 的字段覆盖路径
+保持原严格规则，其它函数库操作不因此开放。
+
+具体字段、候选、自动化、Native 实际交互及未验门见
+[第四版记录](blueprint-node-properties-v4.md)，决策见
+[ADR-0048](../adr/0048-blueprint-node-properties.md)。其它领域、Shared／内嵌行为、
+声明及图组织等 producer 不随本版放开，`normal_project_ready` 仍为 false。

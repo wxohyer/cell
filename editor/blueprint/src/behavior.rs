@@ -3572,7 +3572,14 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 ) {
                     let (_, _, node) = crate::parse_node_target(&request.target)
                         .ok_or_else(|| failure("typed node target required"))?;
-                    return crate::author_signature::apply_typed_node_property(
+                    let previous = behavior
+                        .definition
+                        .graph(graph_id)
+                        .and_then(|data| data.nodes.iter().find(|current| current.id == node))
+                        .ok_or_else(|| failure("node missing"))?
+                        .pins
+                        .clone();
+                    crate::author_signature::apply_typed_node_property(
                         document,
                         &mut behavior.definition,
                         graph_id,
@@ -3580,7 +3587,25 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         property,
                         argument(request, "blueprint.property_value")?,
                         &host.host_operation_specs(),
-                    );
+                    )?;
+                    let current = behavior
+                        .definition
+                        .graphs
+                        .iter_mut()
+                        .find(|data| data.id == graph_id)
+                        .and_then(|data| {
+                            data.data
+                                .nodes
+                                .iter_mut()
+                                .find(|current| current.id == node)
+                        })
+                        .expect("typed property retains its node");
+                    for (index, pin) in current.pins.iter_mut().enumerate() {
+                        if !previous.contains(pin) {
+                            *pin = crate::project_adapter::confirmed_property_pin(request, index);
+                        }
+                    }
+                    return Ok(());
                 }
             }
             let data = &mut behavior

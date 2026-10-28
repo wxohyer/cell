@@ -20,6 +20,9 @@ pub(super) struct TopologyDelta {
     topology: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wire: Option<wire::WireAction>,
+    /// 普通节点参数冻结完整请求；旧拓扑载荷省略此字段，保持原字节。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    property: Option<SemanticActionRequest>,
     before: TopologyImage,
     after: TopologyImage,
 }
@@ -110,6 +113,9 @@ impl TopologyDelta {
             && self.wire.is_some()
         {
             return Err(invalid("node topology cannot carry wire arguments"));
+        }
+        if (self.topology == "property_set") != self.property.is_some() {
+            return Err(invalid("property topology request differs"));
         }
         let mut expected = self.before.clone();
         match self.topology.as_str() {
@@ -206,6 +212,58 @@ impl TopologyDelta {
                         &self.topology,
                     )?;
             }
+            "property_set" => {
+                let request = self.property.as_ref().expect("checked property request");
+                validate_property_request(request, self.asset, self.graph_target()?)?;
+                let (_, _, id) = parse_node_target(&request.target).expect("checked node target");
+                let before = self
+                    .before
+                    .data
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == id)
+                    .ok_or_else(|| invalid("property node missing"))?;
+                let after = self
+                    .after
+                    .data
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == id)
+                    .ok_or_else(|| invalid("property node disappeared"))?;
+                if before.template != after.template || before.id != after.id {
+                    return Err(invalid("property cannot replace a node"));
+                }
+                *expected
+                    .data
+                    .nodes
+                    .iter_mut()
+                    .find(|node| node.id == id)
+                    .expect("checked node") = after.clone();
+                match self.after.data.presentation.nodes.get(&id) {
+                    Some(layout) => {
+                        expected.data.presentation.nodes.insert(id, layout.clone());
+                    }
+                    None => {
+                        expected.data.presentation.nodes.remove(&id);
+                    }
+                }
+                // 参数缩减可以去掉退休 Pin 的关联边；不能生成或改写其它连接。
+                expected
+                    .data
+                    .connections
+                    .retain(|edge| self.after.data.connections.contains(edge));
+                if self.before.data.connections.iter().any(|edge| {
+                    !self.after.data.connections.contains(edge)
+                        && edge.from_node != id
+                        && edge.to_node != id
+                }) {
+                    return Err(invalid("property removes unrelated connections"));
+                }
+                expected
+                    .data
+                    .presentation
+                    .retain_graph(&expected.data.nodes, &expected.data.connections);
+            }
             _ => return Err(invalid("unknown topology operation")),
         }
         if !exact_json_eq(&expected, &self.after) {
@@ -227,8 +285,55 @@ pub(super) fn validate_persisted(
     let delta: TopologyDelta =
         serde_json::from_value(value.clone()).map_err(|e| invalid(e.to_string()))?;
     delta.validate(asset)?;
-    if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
-        return Err(invalid("wire no-op proof cannot enter persistent history"));
+    if (delta.wire.is_some() || delta.property.is_some())
+        && exact_json_eq(&delta.before, &delta.after)
+    {
+        return Err(invalid("no-op proof cannot enter persistent history"));
+    }
+    Ok(())
+}
+
+fn validate_property_request(
+    request: &SemanticActionRequest,
+    asset: AssetId,
+    graph: GraphTarget,
+) -> Result<(), ProjectCommandError> {
+    cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+    let (owner, target, _) = parse_node_target(&request.target)
+        .ok_or_else(|| invalid("property requires complete node Ref"))?;
+    if owner != asset.into_raw()
+        || target != graph
+        || request.operation.as_str() != "blueprint.property_set"
+        || request.dry_run
+        || request.expected_revision.is_none()
+    {
+        return Err(invalid("property request scope/revision differs"));
+    }
+    let property = crate::project_adapter::argument_text(request, "blueprint.property_name")?;
+    if !matches!(
+        property,
+        "blueprint.title"
+            | "blueprint.enabled"
+            | "blueprint.value"
+            | "blueprint.arguments"
+            | "blueprint.print_to_screen"
+            | "blueprint.print_to_log"
+            | "blueprint.duration"
+            | "blueprint.text_color"
+            | "blueprint.key"
+            | "blueprint.text"
+            | "blueprint.comparison"
+            | "blueprint.conversion_type"
+            | "blueprint.collection_type"
+            | "blueprint.collection_count"
+            | "blueprint.collection_field"
+            | "blueprint.collection_variant"
+            | "blueprint.collection_body"
+            | "blueprint.symbol"
+            | "blueprint.receiver_event"
+            | "blueprint.host_signature"
+    ) {
+        return Err(invalid("该字段尚未接入普通蓝图节点参数持久编辑"));
     }
     Ok(())
 }
@@ -276,6 +381,9 @@ impl Working {
             })
             .ok_or_else(|| invalid("topology requires complete target"))?;
         let before = self.topology_image(target)?;
+        if request.operation.as_str() == "blueprint.property_set" {
+            validate_property_request(request, asset, target)?;
+        }
         let applied = crate::program_adapter::apply(
             asset,
             &self.encode(),
@@ -297,10 +405,13 @@ impl Working {
                 "blueprint.node_create" => "node_create",
                 "blueprint.pin_connect" => "pin_connect",
                 "blueprint.pin_disconnect" => "pin_disconnect",
+                "blueprint.property_set" => "property_set",
                 _ => "nodes_delete",
             }
             .into(),
             wire: wire::WireAction::from_request(request)?,
+            property: (request.operation.as_str() == "blueprint.property_set")
+                .then(|| request.clone()),
             before,
             after: TopologyImage {
                 data: definition
@@ -315,13 +426,19 @@ impl Working {
         if json_len(&applied.diff) + json_len(&applied.reverse_diff) > MAX_MOVE_DIFF_BYTES {
             return Err(invalid("topology semantic diff budget exceeded"));
         }
-        if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
+        if (delta.wire.is_some() || delta.property.is_some())
+            && exact_json_eq(&delta.before, &delta.after)
+        {
             if !applied.diff.changes.is_empty() || !applied.reverse_diff.changes.is_empty() {
                 return Err(invalid("unchanged wire image has nonempty semantic diff"));
             }
             // 仅返回临时证明；持久解码器不接受 wire_noop。
             return Ok(Some(ProjectDomainDeltaResult {
-                delta: serde_json::json!({"wire_noop": delta}),
+                delta: if delta.property.is_some() {
+                    serde_json::json!({"property_noop": delta})
+                } else {
+                    serde_json::json!({"wire_noop": delta})
+                },
                 diff: applied.diff,
                 reverse_diff: applied.reverse_diff,
             }));
@@ -356,6 +473,46 @@ impl Working {
             return Err(invalid("topology previous image differs"));
         }
         let GraphTarget::Definition { graph, .. } = target;
+        if let Some(request) = &delta.property {
+            // 即使在 Undo 方向，也从冻结前像重新执行同一个正式 reducer。
+            // 完整 owning Definition 提供真实类型/声明；冷准入的形状检查不是语义证明。
+            let original = self.base.document.with_definition(|definition| {
+                self.write_current_members(definition);
+                self.apply_node_images(definition);
+                definition
+                    .graphs
+                    .iter_mut()
+                    .find(|g| g.id == graph)
+                    .expect("checked graph")
+                    .data = delta.before.data.clone();
+                definition.events.clone_from(&delta.before.events);
+                definition.handlers.clone_from(&delta.before.handlers);
+            });
+            let replay = crate::program_adapter::apply(
+                self.base.asset,
+                &original,
+                request
+                    .expected_revision
+                    .expect("checked property revision"),
+                request,
+                &Default::default(),
+            )?;
+            let expected = self.base.document.with_definition(|definition| {
+                self.write_current_members(definition);
+                self.apply_node_images(definition);
+                definition
+                    .graphs
+                    .iter_mut()
+                    .find(|g| g.id == graph)
+                    .expect("checked graph")
+                    .data = delta.after.data.clone();
+                definition.events.clone_from(&delta.after.events);
+                definition.handlers.clone_from(&delta.after.handlers);
+            });
+            if replay.bytes != expected {
+                return Err(invalid("property topology differs from its formal reducer"));
+            }
+        }
         let bytes = self.base.document.with_definition(|definition| {
             self.write_current_members(definition);
             self.apply_node_images(definition);

@@ -462,15 +462,15 @@ fn reference_ui_v3_async_rejection_preserves_confirmed_authority_and_recovers() 
     let context = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction {
         context,
-        kind: BlueprintEditKind::SetProperty {
+        // 第四版已开放属性写入；使用仍未接入的节点克隆 producer 保留真实异步拒绝覆盖。
+        kind: BlueprintEditKind::Clone {
             node: node.id,
-            name: "blueprint.value".into(),
-            value: cell_semantics::SemanticValue::Number(7.0),
+            position: Vec2::new(500., 320.),
         },
     });
     assert!(
         app.project_controller.has_pending_operation(),
-        "valid source property request must reach the asynchronous production command lane"
+        "valid source clone request must reach the asynchronous production command lane"
     );
     assert!(app.blueprint_views.operation_feedback().is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -482,7 +482,7 @@ fn reference_ui_v3_async_rejection_preserves_confirmed_authority_and_recovers() 
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "asynchronous property denial never retired"
+            "asynchronous clone denial never retired"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }

@@ -104,4 +104,28 @@ fn library_override_draft_history_and_reset_never_encode_or_clone_the_library() 
     let reset_change = applied.prepare_action(asset, 9, &reset).unwrap().unwrap();
     let reset_state = applied.transition(&reset_change.delta, false).unwrap();
     assert_eq!(reset_state.encode(), bytes);
+    // 普通 standalone 的 property producer 公开后，原库覆盖路径也必须能冷恢复，
+    // 不能只依赖当前进程保留的 LibraryImport 或 NodeImage。
+    use cell_project::ProjectDomainAdapter;
+    assert!(
+        BlueprintProjectAdapter::new()
+            .persistence_descriptor()
+            .unwrap()
+            .operations
+            .contains(&"blueprint.property_set")
+    );
+    let cold = open_program(asset, &applied.encode()).unwrap().unwrap();
+    assert_eq!(cold.encode(), applied.encode());
+    assert_eq!(
+        cold.transition(&change.delta, true).unwrap().encode(),
+        bytes
+    );
+    let no_change = cold.prepare_action(asset, 9, &request).unwrap().unwrap();
+    assert!(cold.is_noop_action(asset, 9, &request, &no_change).unwrap());
+    assert!(validate_persisted_blueprint_delta(asset, &no_change.delta).is_err());
+    let reset_cold = cold.prepare_action(asset, 9, &reset).unwrap().unwrap();
+    assert_eq!(
+        cold.transition(&reset_cold.delta, false).unwrap().encode(),
+        bytes
+    );
 }

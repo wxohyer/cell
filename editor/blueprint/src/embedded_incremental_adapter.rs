@@ -40,6 +40,14 @@ pub fn validate_embedded_blueprint_delta(
     definition: DefinitionId,
     delta: &serde_json::Value,
 ) -> Result<(), ProjectCommandError> {
+    validate_scoped_blueprint_delta(asset, definition, delta, false)
+}
+fn validate_scoped_blueprint_delta(
+    asset: AssetId,
+    definition: DefinitionId,
+    delta: &serde_json::Value,
+    standalone: bool,
+) -> Result<(), ProjectCommandError> {
     if delta.get("topology").is_some() {
         return Err(invalid(
             "standalone topology delta is unavailable for embedded hosts",
@@ -181,7 +189,8 @@ pub fn validate_embedded_blueprint_delta(
     // owning Working::transition then verifies exact import/function/mode,
     // scalar/typed overrides and context BindingId against its frozen Definition.
     if let FieldDelta::Property { before, after } = &node.edit
-        && ((!scalar(before) || !scalar(after))
+        && ((!(scalar(before) || standalone && fixed_property(before))
+            || !(scalar(after) || standalone && fixed_property(after)))
             && !matches!(
                 (before, after),
                 (NodeProperty::LibraryCall(_), NodeProperty::LibraryCall(_))
@@ -201,8 +210,8 @@ pub fn validate_persisted_blueprint_delta(
     asset: AssetId,
     delta: &serde_json::Value,
 ) -> Result<(), ProjectCommandError> {
-    if delta.get("wire_noop").is_some() {
-        return Err(invalid("wire no-op proof cannot enter persistent history"));
+    if delta.get("wire_noop").is_some() || delta.get("property_noop").is_some() {
+        return Err(invalid("no-op proof cannot enter persistent history"));
     }
     if delta.get("topology").is_some() {
         return super::topology::validate_persisted(asset, delta);
@@ -240,7 +249,7 @@ pub fn validate_persisted_blueprint_delta(
     } else {
         return Err(invalid("complete persistent Blueprint scope required"));
     };
-    validate_embedded_blueprint_delta(asset, definition, delta)?;
+    validate_scoped_blueprint_delta(asset, definition, delta, true)?;
     let presentation = |value: &NodePresentation| -> Result<(), ProjectCommandError> {
         if value
             .position
@@ -352,6 +361,9 @@ pub fn validate_persisted_blueprint_delta(
                 let valid = match property {
                     NodeProperty::Float(v) => v.is_finite(),
                     NodeProperty::Duration(v) => std::time::Duration::try_from_secs_f64(*v).is_ok(),
+                    NodeProperty::PrintString(v) => {
+                        std::time::Duration::try_from_secs_f64(v.duration).is_ok()
+                    }
                     NodeProperty::Color(values) => values.iter().all(|v| v.is_finite()),
                     NodeProperty::Vector(values) => values.iter().all(|v| v.is_finite()),
                     _ => true,

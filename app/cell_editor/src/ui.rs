@@ -43,6 +43,8 @@ mod blueprint_pan_perf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_pan_visual;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod blueprint_property_v4_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_sidebar_tests.rs"]
@@ -1114,6 +1116,11 @@ impl CellEditor {
     fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
         if outcome.blueprint_capabilities_changed {
             self.sync_blueprint_palette();
+            // 能力是独立的只读完成事件；同时刷新已有属性行的可用状态，
+            // 不重新读取作者正文，也不以全量视图刷新覆盖正在输入的 Draft。
+            self.blueprint_inspector_rows
+                .sync(&mut self.declarative, &self.blueprint_views)
+                .expect("Blueprint capability rows must reconcile");
             self.sync_command_states();
             return;
         }

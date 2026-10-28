@@ -598,6 +598,7 @@ impl State {
             ("删除", "blueprint.nodes_delete"),
             ("连线", "blueprint.pin_connect"),
             ("断开", "blueprint.pin_disconnect"),
+            ("属性", "blueprint.property_set"),
         ]
         .into_iter()
         .filter(|(_, op)| self.operation_reason(op).is_none())
@@ -1074,6 +1075,7 @@ impl BlueprintViews {
                 .map(|pending| (pending.lease.field, pending.value.clone())),
             editable: s.operation_reason("blueprint.property_set").is_none()
                 && s.author_context == Some(context)
+                && s.selected_nodes.as_slice() == [node]
                 && !s.read_only
                 && !s.busy
                 && s.pending_field.is_none()
@@ -1183,6 +1185,7 @@ impl BlueprintViews {
         if state.context != Some(context)
             || state.author_context != Some(context)
             || state.selected != Some(node)
+            || state.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
             || state.pending_field.is_some()
@@ -1248,6 +1251,7 @@ impl BlueprintViews {
         if s.context != Some(context)
             || s.author_context != Some(context)
             || s.selected != Some(node)
+            || s.selected_nodes.as_slice() != [node]
             || s.read_only
             || s.busy
             || s.pending_field.is_some()
@@ -1293,7 +1297,7 @@ impl BlueprintViews {
         let kind = parse(&value)?;
         let unchanged = parse(&specification.value)
             .ok()
-            .is_some_and(|current| current == kind);
+            .is_some_and(|current| field_feedback::same_field_edit(&current, &kind));
         if !unchanged {
             s.queue_field(
                 FieldLease {
@@ -1326,6 +1330,7 @@ impl BlueprintViews {
         if state.context != Some(context)
             || state.author_context != Some(context)
             || state.selected != Some(node)
+            || state.selected_nodes.as_slice() != [node]
         {
             return Err("字段来源已变化，原草稿仍可取消".into());
         }
@@ -1358,6 +1363,7 @@ impl BlueprintViews {
         if state.context != Some(context)
             || state.author_context != Some(context)
             || state.selected != Some(node)
+            || state.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
             || state.pending_field.is_some()
@@ -1453,6 +1459,7 @@ impl BlueprintViews {
         if state.context != Some(context)
             || state.author_context != Some(context)
             || state.selected != Some(node)
+            || state.selected_nodes.as_slice() != [node]
             || state.read_only
             || state.busy
             || state.pending_field.is_some()
@@ -1969,10 +1976,10 @@ impl BlueprintViews {
         s.pointer_submission_ack = Some((action.clone(), accepted));
         s.epoch = s.epoch.wrapping_add(1);
         s.wire_submission_result(action, accepted);
-        if s.pending_field
-            .as_ref()
-            .is_some_and(|p| p.lease.context == action.context && p.kind == action.kind)
-        {
+        if s.pending_field.as_ref().is_some_and(|p| {
+            p.lease.context == action.context
+                && field_feedback::same_field_edit(&p.kind, &action.kind)
+        }) {
             if accepted {
                 s.pending_field.as_mut().unwrap().accepted = true;
             } else {
@@ -2501,7 +2508,9 @@ impl BlueprintViews {
                         state.pending_wire = None;
                     }
                     if state.pending_field.as_ref().is_some_and(|p| {
-                        !p.accepted && p.lease.context == edit.context && p.kind == edit.kind
+                        !p.accepted
+                            && p.lease.context == edit.context
+                            && field_feedback::same_field_edit(&p.kind, &edit.kind)
                     }) {
                         state.pending_field = None;
                     }

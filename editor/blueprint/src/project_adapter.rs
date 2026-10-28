@@ -296,6 +296,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "blueprint.nodes_delete",
                 "blueprint.pin_connect",
                 "blueprint.pin_disconnect",
+                "blueprint.property_set",
             ],
             max_body_bytes: 32 * 1024 * 1024,
             max_delta_bytes: 4 * 1024 * 1024,
@@ -316,7 +317,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         matches!(
             request.operation.as_str(),
-            "blueprint.nodes_move" | "blueprint.pin_connect" | "blueprint.pin_disconnect"
+            "blueprint.nodes_move"
+                | "blueprint.pin_connect"
+                | "blueprint.pin_disconnect"
+                | "blueprint.property_set"
         ) || request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)
             || crate::function_library::is_override_request(request)
@@ -855,8 +859,23 @@ fn apply_scoped_reducer(
                         ));
                     }
                 };
+                let previous = editor
+                    .node(node)
+                    .map(|node| node.pin_ids.clone())
+                    .unwrap_or_default();
                 if !editor.set_format_text_arguments(node, count) {
                     return Err(invalid_request("arguments require a Format Text node"));
+                }
+                for (index, pin) in editor
+                    .node_mut(node)
+                    .expect("checked node")
+                    .pin_ids
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if !previous.contains(pin) {
+                        *pin = confirmed_property_pin(request, index);
+                    }
                 }
                 return Ok(());
             }
@@ -1007,7 +1026,7 @@ fn argument_nodes(
     Ok(nodes)
 }
 
-fn argument_text<'a>(
+pub(crate) fn argument_text<'a>(
     request: &'a SemanticActionRequest,
     name: &str,
 ) -> Result<&'a str, ProjectCommandError> {
@@ -1102,6 +1121,19 @@ fn set_node_value(
 
 fn target_node(request: &SemanticActionRequest) -> Result<NodeId, ProjectCommandError> {
     ref_node(&request.target)
+}
+
+/// 正式参数确认在准备、校验及冷重放时分配相同新 Pin；原有存活 Pin 不重新编号。
+/// 作者基线参与派生，后来复用请求 ID 不能复活已退休身份。
+pub(crate) fn confirmed_property_pin(
+    request: &SemanticActionRequest,
+    index: usize,
+) -> crate::BlueprintPinId {
+    cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw()).derive(format!(
+        "blueprint/property-pin/v1/{}/{:?}/{index}",
+        serde_json::to_string(&request.target).expect("typed node target"),
+        request.expected_revision,
+    ))
 }
 
 fn target_pin(request: &SemanticActionRequest) -> Result<(NodeId, String), ProjectCommandError> {

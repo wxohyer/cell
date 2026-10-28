@@ -39,7 +39,59 @@ pub(super) fn unchanged(node: &BlueprintNode, field: Field, kind: &BlueprintEdit
         .into_iter()
         .find(|spec| spec.field == field)
         .and_then(|spec| parse_field(node, field, &spec.value).ok())
-        .is_some_and(|original| original == *kind)
+        .is_some_and(|original| same_field_edit(&original, kind))
+}
+
+/// 普通常量保留浮点符号位；不能把 -0 的实际作者修改当成数值相等的空操作。
+/// 比较仅遍历这个字段的参数，不编码或复制整份作者文档。
+pub(super) fn same_field_edit(left: &BlueprintEditKind, right: &BlueprintEditKind) -> bool {
+    match (left, right) {
+        (
+            BlueprintEditKind::SetProperty {
+                node: a,
+                name: an,
+                value: av,
+            },
+            BlueprintEditKind::SetProperty {
+                node: b,
+                name: bn,
+                value: bv,
+            },
+        ) => {
+            a == b
+                && an == bn
+                && if matches!(
+                    an.as_str(),
+                    "blueprint.library_input" | "blueprint.library_parameter"
+                ) {
+                    // 库覆盖的既有合同把负零归一为正零；不套用普通 Float 的持久字节区别。
+                    av == bv
+                } else {
+                    same_field_value(av, bv)
+                }
+        }
+        _ => left == right,
+    }
+}
+
+fn same_field_value(
+    left: &cell_semantics::SemanticValue,
+    right: &cell_semantics::SemanticValue,
+) -> bool {
+    use cell_semantics::SemanticValue as V;
+    match (left, right) {
+        (V::Number(a), V::Number(b)) => a.to_bits() == b.to_bits(),
+        (V::List(a), V::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_field_value(a, b))
+        }
+        (V::Object(a), V::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|((ak, av), (bk, bv))| ak == bk && same_field_value(av, bv))
+        }
+        _ => left == right,
+    }
 }
 
 impl State {
@@ -113,6 +165,40 @@ impl View {
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+
+    #[test]
+    fn property_v4_inline_field_and_vector_comparison_preserve_signed_zero() {
+        let (_, _, graph, lease, _) = fixture();
+        let mut node = graph.node(lease.node).unwrap().clone();
+        for (property, unchanged_text, changed_text) in [
+            (blueprint_editor::NodeProperty::Float(-0.0), "-0.0", "0"),
+            (
+                blueprint_editor::NodeProperty::Vector([-0.0, 1.0, 2.0]),
+                "-0.0, 1, 2",
+                "0, 1, 2",
+            ),
+        ] {
+            node.property = property;
+            assert!(unchanged(
+                &node,
+                Field::Value,
+                &parse_field(&node, Field::Value, unchanged_text).unwrap()
+            ));
+            assert!(!unchanged(
+                &node,
+                Field::Value,
+                &parse_field(&node, Field::Value, changed_text).unwrap()
+            ));
+        }
+        let library_edit = |value| BlueprintEditKind::SetProperty {
+            node: lease.node,
+            name: "blueprint.library_input".into(),
+            value: cell_semantics::SemanticValue::List(vec![
+                cell_semantics::SemanticValue::Number(value),
+            ]),
+        };
+        assert!(same_field_edit(&library_edit(-0.0), &library_edit(0.0)));
+    }
 
     #[test]
     fn title_and_enabled_feedback_only_change_painted_node() {

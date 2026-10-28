@@ -48,7 +48,7 @@
   未接此能力桥的独立 Rust 视图保留原宿主合同，不借输入快捷键标志推断授权来源。
   前端不查询 Session，也不将可用状态当作最终授权；所有确认仍走原 Project Command。
   操作失败显示中文条幅及状态反馈，保留此前成功的作者状态和已提交等待回执的投影。
-  画布底部以中性状态条显示可用操作及暂不支持的属性／组织能力；实际失败优先显示错误条幅，
+  画布底部以中性状态条显示添加、连线、属性等可用操作及暂不支持的组织等能力；实际失败优先显示错误条幅，
   清除失败后恢复能力摘要。屏幕与辅助技术说明使用同一状态文本来源。
 
 - 内置节点库遵循 `NodeTemplate::ALL` 和共享分类；动态 Pin 使用作者签名及稳定 `PortId`，不由前端补造 `Any` 端口。
@@ -124,6 +124,13 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 [节点编辑第一版](../../docs/development/blueprint-node-editing-v1.md)；连接、断开、替换及
 保存冷开的当前状态见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
 存在前端意图不代表所有领域操作都已具备持久 producer。
+
+普通独立图的常量与节点参数按原 Inspector schema 编辑，经 `blueprint.property_set`
+进入同一个 Project Command；文字输入仅更新本地缓冲，Enter 或字段失焦确认一次，
+Esc 取消。布尔和下拉选择以一次明确选择确认。忙碌、只读、多选、切图或旧修订不接纳
+迟到字段提交；同值不排作者命令，普通 Float 的正负零仍保留实际作者字节区别。
+第四版的精确支持范围、历史／保存冷开及 Native 验收结果见
+[节点属性编辑第四版](../../docs/development/blueprint-node-properties-v4.md)。
 
 ```bash
 cargo test --locked -p blueprint_editor_frontend

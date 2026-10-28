@@ -265,6 +265,12 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 "persistent working schema differs",
             ));
         }
+        if delta.get("topology").is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "standalone topology delta is unavailable for Library",
+            ));
+        }
         crate::validate_persisted_blueprint_delta(asset, delta)?;
         Ok(&[])
     }

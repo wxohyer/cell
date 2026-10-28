@@ -1,6 +1,7 @@
 //! 唯一资源档案metadata校验；正文exact image的读取与hydrate由持久化reader完成。
 use super::*;
 use crate::reference_format as refs;
+use std::collections::BTreeSet;
 
 pub(crate) fn validate_archive_metadata(
     value: &refs::ResourceArchive,

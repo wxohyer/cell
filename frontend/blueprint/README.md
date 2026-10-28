@@ -104,6 +104,10 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 
 ## 验证与详细记录
 
+默认 Reference 项目中普通独立蓝图的节点新增、移动、删除接入及当前验收状态，见
+[节点编辑第一版](../../docs/development/blueprint-node-editing-v1.md)。节点编辑与后续连线
+编辑按版本交付；存在前端意图不代表所有领域操作都已具备持久 producer。
+
 ```bash
 cargo test --locked -p blueprint_editor_frontend
 cargo check --locked -p blueprint_editor_frontend --target wasm32-unknown-unknown

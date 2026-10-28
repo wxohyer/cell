@@ -5701,6 +5701,10 @@ fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcom
 #[path = "project_controller/tests/mod.rs"]
 pub(crate) mod tests;
 
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "project_controller/blueprint_node_v1_tests.rs"]
+mod blueprint_node_v1_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/author_surface_tests.rs"]
 mod author_surface_tests;

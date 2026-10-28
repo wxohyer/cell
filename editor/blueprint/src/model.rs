@@ -280,7 +280,16 @@ impl BlueprintEditor {
     }
 
     pub fn add_node(&mut self, template: NodeTemplate, position: Vec2) -> NodeId {
-        let id = SystemIdGenerator.generate();
+        self.add_node_with_id(SystemIdGenerator.generate(), template, position)
+    }
+
+    /// 已确认语义命令从完整请求身份派生 ID，保证持久重规划分配相同节点和 Pin。
+    pub(crate) fn add_node_with_id(
+        &mut self,
+        id: NodeId,
+        template: NodeTemplate,
+        position: Vec2,
+    ) -> NodeId {
         let node = BlueprintNode::new(id, template, position);
         self.presentation.nodes.insert(
             id,

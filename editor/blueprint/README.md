@@ -18,6 +18,21 @@
 `decode_graph(bytes, requested)` 的省略目标仅从已解析的实际正文选择 main_graph；
 Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作者文档编码入口。
 
+## 普通项目节点编辑
+
+Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
+`blueprint.node_move` / `blueprint.nodes_move`、`blueprint.node_delete` /
+`blueprint.nodes_delete`。节点库、GUI 和无窗口调用共用原作者规则及 Project Command。
+新增节点保留真实 Node/Pin 身份，可继续移动、删除；函数入口／返回仍由声明管理。
+删除同事务清理关联连线、展示引用、事件 Handler 与保留入口；Undo 恢复原身份和顺序。
+
+结构修改使用带版本的可逆拓扑前后像，严格校验目标图、默认新节点、现有节点／边、
+展示及事件附属变化；旧字段和移动 Delta 保持原格式。单次拓扑 Delta 最多 4 MiB，
+正反语义 Diff 合计最多 8 MiB，超限拒绝且不修改作者状态。结构操作复用完整领域校验并
+重建有界 resident 索引，保证保存、重开和继续编辑一致；它不是大图结构编辑的稀疏性能优化。
+已有字段／移动操作继续使用稀疏路径。Library、Shared 和 UI／Scene 内嵌行为不开放本拓扑变体。
+连线增删命令、复制／粘贴及节点字段配置的 Reference producer 按后续阶段接入。
+
 ## 身份与编辑
 
 `GraphTarget::Definition { definition, graph }` 是唯一目标。所有 Command 规划、语义查询、

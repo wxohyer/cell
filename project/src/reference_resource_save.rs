@@ -1,6 +1,7 @@
 //! 保存目标的共同纯规则；候选pin尚须原Saved anchor/image实际读取证明。
 use super::*;
 use crate::reference_format as refs;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn same_saved(a: &refs::SavedOwner, b: &refs::SavedOwner) -> bool {
     a.owner == b.owner

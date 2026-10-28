@@ -24,6 +24,8 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
+#[path = "incremental_adapter/topology.rs"]
+mod topology;
 pub use embedded::{
     EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
     validate_persisted_blueprint_delta,
@@ -2158,6 +2160,12 @@ impl ProjectDomainWorkingState for Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_create" | "blueprint.node_delete" | "blueprint.nodes_delete"
+        ) {
+            return self.prepare_topology(asset, revision, request);
+        }
         if request.operation.as_str() == "blueprint.organize" {
             return self.prepare_organization(asset, revision, request);
         }
@@ -2371,6 +2379,12 @@ impl ProjectDomainWorkingState for Working {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if delta.get("topology").is_some() {
+            topology::validate_persisted(self.base.asset, delta)?;
+            let delta =
+                serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+            return self.apply_topology(&delta, reverse);
+        }
         if delta.get("member").is_some() {
             if json_len(delta) > MAX_DELTA_BYTES {
                 return Err(invalid("member delta exceeds budget"));

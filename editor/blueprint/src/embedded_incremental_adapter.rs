@@ -40,6 +40,11 @@ pub fn validate_embedded_blueprint_delta(
     definition: DefinitionId,
     delta: &serde_json::Value,
 ) -> Result<(), ProjectCommandError> {
+    if delta.get("topology").is_some() {
+        return Err(invalid(
+            "standalone topology delta is unavailable for embedded hosts",
+        ));
+    }
     let scope = |reference: &SemanticRef| -> Result<(), ProjectCommandError> {
         let scoped = parse_graph_target(reference)
             .or_else(|| parse_node_target(reference).map(|(owner, graph, _)| (owner, graph)));
@@ -196,6 +201,9 @@ pub fn validate_persisted_blueprint_delta(
     asset: AssetId,
     delta: &serde_json::Value,
 ) -> Result<(), ProjectCommandError> {
+    if delta.get("topology").is_some() {
+        return super::topology::validate_persisted(asset, delta);
+    }
     if delta.get("schema_id").is_some() {
         return Err(invalid("unknown persistent Blueprint delta variant"));
     }

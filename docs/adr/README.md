@@ -87,3 +87,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0036：作者文档规范入库、精确 Saved 与分阶段持久投影](0036-canonical-author-documents-and-staged-persistence.md)
 
 - [ADR-0037：工程创建按原 plan 正式恢复](0037-original-creation-recovery.md)
+
+- [ADR-0045：普通蓝图节点编辑的可逆结构增量](0045-blueprint-node-topology-edits.md)

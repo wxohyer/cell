@@ -179,3 +179,13 @@ Library/Shared及真实跨资产依赖继续由R4D/E提供，不通过删除引�
 复用未受影响C1/R3收据，实际测试只在集成后由唯一QA执行，GUI/属性/渲染与Preview不动。
 本批闭合canonical Blueprint的C2–C5核心范围；其它领域、引用能力及后续R4D/E/F仍按
 第3节分片推进，normal_project_ready继续为false，不将本批称为完整R4/P3完成。
+
+## 10. R4D 首片：普通蓝图节点编辑
+
+2026-10-29 用户批准先接通普通独立 Blueprint 的添加、移动、删除节点，再逐版接入
+连线及界面闭环。第一版以可逆结构增量复用现有领域规则和正式 Project Command，
+补齐驻留索引、持久校验、历史与保存冷恢复，不通过 GUI 直接改正文。
+本版专用自动测试和 Native 添加、移动、删除、保存冷开已通过；广包回归及平台边界见
+[第一版记录](blueprint-node-editing-v1.md)，长期边界见
+[ADR-0045](../adr/0045-blueprint-node-topology-edits.md)。
+本首片不开放连线新增、属性、片段、内嵌行为或跨资产依赖，也不提高原 owner 与预算上限。

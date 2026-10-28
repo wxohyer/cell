@@ -1548,7 +1548,7 @@ impl View {
             );
             let icon_min = header.min + Vec2::new(13., 12.) * scale;
             renderer.draw_icon(
-                &icons::COMMENT,
+                &cell_icons::builtin::editor::COMMENT,
                 Rect::from_min_max(icon_min, icon_min + Vec2::splat(18. * scale)),
                 foreground,
             );

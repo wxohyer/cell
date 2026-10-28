@@ -2,6 +2,7 @@
 use super::*;
 use crate::reference_format as refs;
 use db::{AssetId, ResourceCatalog};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn resource_image_id(
     project: db::ProjectId,

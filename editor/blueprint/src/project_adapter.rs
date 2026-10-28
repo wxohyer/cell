@@ -288,7 +288,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
             delta_version: 1,
-            operations: &["blueprint.nodes_move"],
+            operations: &[
+                "blueprint.node_create",
+                "blueprint.node_move",
+                "blueprint.nodes_move",
+                "blueprint.node_delete",
+                "blueprint.nodes_delete",
+            ],
             max_body_bytes: 32 * 1024 * 1024,
             max_delta_bytes: 4 * 1024 * 1024,
             max_paired_diff_bytes: 8 * 1024 * 1024,
@@ -705,7 +711,20 @@ fn apply_scoped_reducer(
                 )),
                 _ => return Err(invalid_request("supply both layout coordinates or neither")),
             };
-            let id = editor.add_node(template, position.unwrap_or(Vec2::ZERO));
+            // 同一冻结语义请求在准备、校验和冷恢复时必须生成同一身份；
+            // revision 参与名字，防止调用者在新的作者基线上复用 request_id 复活旧对象。
+            let (owner, crate::GraphTarget::Definition { definition, graph }) =
+                crate::parse_graph_target(&request.target)
+                    .ok_or_else(|| invalid_request("complete create graph target required"))?;
+            let ids = cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw());
+            let id = ids.derive(format!(
+                "blueprint/node-create/v1/{owner}/{definition}/{graph}/{:?}",
+                request.expected_revision
+            ));
+            if editor.node(id).is_some() {
+                return Err(invalid_request("create request identity already exists"));
+            }
+            let id = editor.add_node_with_id(id, template, position.unwrap_or(Vec2::ZERO));
             if position.is_none() {
                 editor.presentation.nodes.remove(&id);
             }

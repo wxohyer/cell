@@ -252,12 +252,13 @@ impl BlueprintPaint {
             Color32::from_rgb(151, 151, 164)
         };
         let icon_min = rect.min + Vec2::new(12.0, 11.0) * scale;
+        let icon = if output {
+            cell_icons::builtin::editor::OUTPUT
+        } else {
+            cell_icons::builtin::editor::FUNCTION
+        };
         renderer.draw_icon(
-            if output {
-                &cell_icons::builtin::editor::OUTPUT
-            } else {
-                &cell_icons::builtin::editor::FUNCTION
-            },
+            &icon,
             Rect::from_min_max(icon_min, icon_min + Vec2::splat(18.0 * scale)),
             foreground,
         );

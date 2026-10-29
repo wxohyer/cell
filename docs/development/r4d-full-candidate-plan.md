@@ -26,6 +26,12 @@ R4D 完整候选需具体审阅。已批准 P4-A0 后续、P5-A 只读准备、P
 | P5/格式登记影响清单 | closed Role/Effect 枚举与 source-binding 漂移点、真实强/浅边及 holder | inventory 不是完整 typed walker；根覆盖 BLOCKED，不提供删除集合 |
 | 验收 recipe 设计 | 固定 source/CID/nonce/字节/Diff/entry/Saved oracle 与故障注入点 | 纸面 recipe 不是测试、运行或平台通过 |
 
+[Effect消费者静态审计](r4d-effect-consumer-audit.md)已按9ce1a26e核对六变体闭集。
+D1清单须显式包含load::verify_frame末尾Domain-only路径、双栈端点、state_with_prior旧
+Settings形状允许列表、reference_session单delta Undo/Redo、history_ledger实际Full/source边
+及change_set::requirements_for_history；同时覆盖save_replay、declared实际对象验证。
+这些是具体实施/验收补点，未新增G0批准、writer或新profile。不能先写新effect、后补冷恢复。
+
 ## 3. 用户具体批准门 G0
 
 以下决策需连同架构提案一起具体审阅；没有 G0 记录不进入 D1 生产修改。

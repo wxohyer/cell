@@ -207,3 +207,13 @@ CLI/Agent分页在Full正文/关系/snapshot之后；当前query context未贯�
 
 无新wire的有限候选与作者元数据/外层累计预算前置已列明，未改变既有阶段依赖或接生产；
 本片仅静态审计及文档，未跑产品测试/后端/性能/GUI，相关已绿门不重复。
+
+## 15. R4D 完整候选的持久消费者准备
+
+[Effect审计](r4d-effect-consumer-audit.md)绑定9ce1a26e的36文件/64符号段，六变体闭集
+及73生产variant命中逐项有源hash。补充明确WAL最后Domain-only路径、Undo/Redo双栈、
+旧Settings形状白名单、单delta断言、真实ledger/source边与历史权限重算六检查点；
+save_replay/declared通用消费者也须同候选验证。待审提案与计划同步导航/具体清单。
+
+本片不新增DomainFull、nonce/root/profile或格式版本；G0仍待具体审阅。只读审计不替代
+编译、核心测试、Native/真实IDB和CLI验收，生产源码未改，既有绿门不重跑。

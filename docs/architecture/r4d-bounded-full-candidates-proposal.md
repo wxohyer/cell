@@ -23,6 +23,10 @@ P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优
 共享 Command；连续交互仅更新 Draft，确认一次事务；Editor 不另建历史或持久化入口。
 [实施拆分](../development/r4d-full-candidate-plan.md)明确可先行的只读工作和批准门。
 
+2026-10-29后续[Effect消费者审计](../development/r4d-effect-consumer-audit.md)已把
+当前六变体的热接受、冷重放、双栈、Save proof、闭包计费和权限重算落到具体符号；
+实施清单据此补齐选择性match/let-else路径。该静态准备不批准本提案的新wire或profile。
+
 ## 2. 当前事实与缺口
 
 | 当前源码事实 | 正式入口 | 本片需要补齐 |

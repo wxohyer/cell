@@ -1280,3 +1280,48 @@ pub(crate) fn native_text_input_fixture() -> Vec<u8> {
     )
     .unwrap()
 }
+
+/// 核对 Release 对比使用当前容器与领域 codec；显式指定输出目录时才导出 QA 样例。
+/// 两个发行变体必须共用同一份导出字节，不修改或兼容解码旧课件。
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn release_comparison_fixtures_use_current_codecs_and_export_on_request() {
+    let output = std::env::var_os("CELL_RELEASE_COMPARE_FIXTURE_DIR").map(std::path::PathBuf::from);
+    if let Some(directory) = &output {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    for (name, bytes) in [
+        ("fixture.cellapp", native_camera_with_ui_fixture()),
+        ("text-input.cellapp", native_text_input_fixture()),
+    ] {
+        let reader = ReleaseReader::open(
+            SliceSource(&bytes),
+            0,
+            bytes.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        let package = load(reader, "", &BTreeSet::new()).unwrap();
+        package.verify_all().unwrap();
+        if let Some(directory) = &output {
+            use std::io::Write;
+            let path = directory.join(name);
+            // 只新建，防止重复配方悄悄替换已经冻结的测量输入。
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            file.write_all(&bytes).unwrap();
+            file.sync_all().unwrap();
+            println!(
+                "CELL_RELEASE_FIXTURE file={} content={} resources={} bytes={}",
+                path.display(),
+                package.manifest.content_id,
+                package.resources.len(),
+                bytes.len()
+            );
+        }
+    }
+}

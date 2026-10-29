@@ -115,6 +115,8 @@ pub use reference_resource_archive::{
     ProjectResourceArchiveSourceView,
 };
 #[cfg(feature = "memory-first-authoring")]
+#[path = "reference_domain_full.rs"]
+pub(crate) mod reference_domain_full;
 #[path = "reference_resource_prepare.rs"]
 pub(crate) mod reference_resource_prepare;
 #[path = "reference_resource_save.rs"]

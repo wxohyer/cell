@@ -30,6 +30,7 @@ pub use saved_document_root_reader::{
     ProjectSavedDocumentReadLimits, ProjectSavedDocumentReadUsage,
 };
 mod domain;
+mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]
 pub use document_root_reader::{
     ProjectConfirmedAuthorSource, ProjectDocumentReadLimits, ProjectDocumentReadUsage,
@@ -212,7 +213,10 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainPersistenceDescriptor, ProjectDomainWorkingState, ProjectImportBlobValidator,
+    ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
+    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics, ProjectDomainWorkingState,
+    ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
+    derive_domain_local_identity,
 };
 pub use domain_extraction::*;
 pub use domain_query::{

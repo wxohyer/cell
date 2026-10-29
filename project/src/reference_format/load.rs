@@ -116,29 +116,47 @@ impl<S: AsyncStorage> Images<'_, S> {
                 b.resident(body.length)?;
                 let bytes =
                     codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
-                adapter.validate_document(&bytes)?;
-                let upper = (bytes.len() as u64)
-                    .checked_mul(16)
-                    .and_then(|n| n.checked_add(65536))
-                    .ok_or_else(|| budget("exact Full typed upper"))?;
-                b.work(upper)?;
-                b.stage(upper)?;
-                b.resident(upper)?;
-                let typed = adapter
-                    .open_working_state(owner, &bytes)?
-                    .ok_or_else(|| invalid("exact Full typed root unavailable"))?;
-                require(
-                    typed.schema() == record.codec.working_schema
-                        && typed.referenced_assets().is_empty(),
-                    "exact Full codec/topology",
-                )?;
-                let value = ProjectDocumentBytes::with_baseline(typed, bytes);
-                let canonical = self.canonical_bytes(owner, &value, b).await?;
-                require(
-                    BlobId::for_bytes(&canonical) == *semantic_digest,
-                    "exact Full semantic digest",
-                )?;
-                value
+                crate::domain_preparation::with_open_budget(
+                    adapter.as_ref(),
+                    owner,
+                    bytes,
+                    b,
+                    |b, bytes, bounded| {
+                        adapter.validate_document(&bytes)?;
+                        if !bounded {
+                            let upper = (bytes.len() as u64)
+                                .checked_mul(16)
+                                .and_then(|n| n.checked_add(65536))
+                                .ok_or_else(|| budget("exact Full typed upper"))?;
+                            b.work(upper)?;
+                            b.stage(upper)?;
+                            b.resident(upper)?;
+                        }
+                        let typed = adapter
+                            .open_working_state(owner, &bytes)?
+                            .ok_or_else(|| invalid("exact Full typed root unavailable"))?;
+                        require(
+                            typed.schema() == record.codec.working_schema
+                                && typed.referenced_assets().is_empty(),
+                            "exact Full codec/topology",
+                        )?;
+                        let metrics = typed.preparation_metrics();
+                        let value = ProjectDocumentBytes::with_baseline(typed, bytes);
+                        // 原 async canonical_bytes 是同一纯 helper 的薄委托；scope 内不 await。
+                        let canonical =
+                            crate::history::reference_resource_save::canonical_typed_body(
+                                adapter.as_ref(),
+                                owner,
+                                &value,
+                                b,
+                            )?;
+                        require(
+                            BlobId::for_bytes(&canonical) == *semantic_digest,
+                            "exact Full semantic digest",
+                        )?;
+                        Ok((value, metrics))
+                    },
+                )?
             }
             Representation::Delta {
                 base,
@@ -422,30 +440,46 @@ impl<S: AsyncStorage> Images<'_, S> {
                     )?;
                     let bytes =
                         codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
-                    adapter.validate_document(&bytes)?;
-                    b.work(bytes.len() as u64)?;
-                    let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
-                    require(
-                        canonical.len() as u64 <= limits.max_body_bytes,
-                        "canonical body budget",
-                    )?;
-                    b.work(canonical.len() as u64)?;
-                    require(
-                        BlobId::for_bytes(&canonical) == *semantic_digest,
-                        "full semantic image digest",
-                    )?;
-                    let reducer = adapter
-                        .open_working_state(owner, &bytes)?
-                        .ok_or_else(|| invalid("persistent domain reducer missing"))?;
-                    require(
-                        reducer.schema() == image.codec.working_schema
-                            && reducer.referenced_assets().is_empty(),
-                        "unsupported typed source topology",
+                    let (body_value, canonical_len) = crate::domain_preparation::with_open_budget(
+                        adapter.as_ref(),
+                        owner,
+                        bytes,
+                        b,
+                        |b, bytes, _bounded| {
+                            adapter.validate_document(&bytes)?;
+                            b.work(bytes.len() as u64)?;
+                            let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
+                            require(
+                                canonical.len() as u64 <= limits.max_body_bytes,
+                                "canonical body budget",
+                            )?;
+                            b.work(canonical.len() as u64)?;
+                            require(
+                                BlobId::for_bytes(&canonical) == *semantic_digest,
+                                "full semantic image digest",
+                            )?;
+                            let reducer = adapter
+                                .open_working_state(owner, &bytes)?
+                                .ok_or_else(|| invalid("persistent domain reducer missing"))?;
+                            require(
+                                reducer.schema() == image.codec.working_schema
+                                    && reducer.referenced_assets().is_empty(),
+                                "unsupported typed source topology",
+                            )?;
+                            let metrics = reducer.preparation_metrics();
+                            Ok((
+                                (
+                                    ProjectDocumentBytes::with_baseline(reducer, bytes),
+                                    canonical.len() as u64,
+                                ),
+                                metrics,
+                            ))
+                        },
                     )?;
                     let found = ResolvedImage {
                         record: image,
-                        body: ProjectDocumentBytes::with_baseline(reducer, bytes),
-                        canonical_len: Some(canonical.len() as u64),
+                        body: body_value,
+                        canonical_len: Some(canonical_len),
                     };
                     self.resolved.insert(at, found);
                     break;
@@ -746,6 +780,20 @@ impl<S: AsyncStorage> Images<'_, S> {
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
+                let action_bytes = if adapter.supports_full_action(action) {
+                    codec::encode(&original, DATA_BYTES, b)?.len() as u64
+                } else {
+                    0
+                };
+                crate::history::reference_domain_full::admit(
+                    adapter.as_ref(),
+                    *owner,
+                    body.as_ref(),
+                    *before_revision,
+                    action,
+                    action_bytes,
+                    b,
+                )?;
                 let prepared = body
                     .prepare_action(*owner, *before_revision, action)?
                     .ok_or_else(|| invalid("entry original action unsupported"))?;
@@ -834,6 +882,304 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )
                 .map_err(|error| exact_context(error, "cold load.rs original L817: "))?;
                 change
+            }
+            Effect::DomainFull {
+                owner,
+                before,
+                after,
+                before_revision,
+                after_revision,
+                saved_image_at_creation,
+                source,
+                codec,
+                allocation,
+                forward_diff,
+                reverse_diff,
+            } => {
+                let crate::ProjectCommand::ApplySemanticAction {
+                    asset,
+                    request: action,
+                } = &original.command.command
+                else {
+                    return Err(invalid("Full original command kind"));
+                };
+                require(
+                    entry.label == original.command.label,
+                    "Full original command label",
+                )?;
+                require(
+                    asset == owner
+                        && before != after
+                        && after_revision.checked_sub(1) == Some(*before_revision)
+                        && action.expected_revision == Some(*before_revision)
+                        && !action.dry_run,
+                    "Full original owning endpoint/revision",
+                )?;
+                let adapter = runtime::adapter(self.state, *owner, self.domains)?.clone();
+                let profile = adapter
+                    .persistence_descriptor()
+                    .ok_or_else(|| invalid("Full descriptor missing"))?;
+                require(
+                    profile.operations.contains(&action.operation.as_str())
+                        && adapter.supports_full_action(action),
+                    "Full original producer profile",
+                )?;
+                descriptor_matches(&runtime::descriptor(adapter.as_ref())?, codec)?;
+                let tables = save_witness::verify_resource_source(
+                    self.storage,
+                    &ObjectBatch::default(),
+                    self.project,
+                    source,
+                    b,
+                )
+                .await?;
+                let publication = save_witness::verify_full_source_publication(
+                    self.storage,
+                    &ObjectBatch::default(),
+                    self.project,
+                    source,
+                    original.command.expected_revision,
+                    b,
+                )
+                .await?;
+                self.ledger.merge_charged(&publication, b)?;
+                require(
+                    source.header.cursor == original.expected
+                        && tables
+                            .owners
+                            .get(owner)
+                            .is_some_and(|o| o.image == *before && o.revision == *before_revision)
+                        && tables.saved.get(owner).map(|s| s.image) == *saved_image_at_creation
+                        && tables.related.len() == 1,
+                    "Full complete original source and Saved interpretation",
+                )?;
+                let (exact_ref, exact_image) = tables
+                    .related
+                    .get(before)
+                    .ok_or_else(|| invalid("Full original before witness missing"))?;
+                require(
+                    exact_image.owner == *owner && exact_image.author_revision == *before_revision,
+                    "Full exact before witness identity",
+                )?;
+                let old = self.get_exact(exact_ref, *before, *owner, b).await?;
+                let new = self.get(*after, *owner, b).await?;
+                require(
+                    old.record.author_revision == *before_revision
+                        && new.record.author_revision == *after_revision,
+                    "Full resolved endpoint author revisions",
+                )?;
+                let Representation::Full {
+                    body: after_body,
+                    semantic_digest,
+                } = &new.record.representation
+                else {
+                    return Err(invalid("Full after must be canonical Full representation"));
+                };
+                require(
+                    after_body.digest == *semantic_digest,
+                    "Full after raw/canonical identity",
+                )?;
+                if let Some(saved) = saved_image_at_creation {
+                    self.get(*saved, *owner, b).await?;
+                }
+                let (_, tombstones) = self
+                    .hydrate_archive(&source.header.archive, tables.catalog.as_ref(), b)
+                    .await?;
+                let selected = crate::history::reference_resources::project_resource_metadata(
+                    tables.catalog.as_ref(),
+                    tables.selected_catalog.as_ref(),
+                    b,
+                )?;
+                self.hydrate_archive(&source.header.selected_archive, selected.as_ref(), b)
+                    .await?;
+                crate::history::reference_settings::reserve_catalog_copy(
+                    tables.catalog.as_ref(),
+                    1,
+                    b,
+                )?;
+                let mut original_state = ProjectResourceState {
+                    catalog: tables.catalog.as_ref().clone(),
+                    folders: tables.folders.paths.iter().cloned().collect(),
+                    tombstones,
+                    entrypoints: tables
+                        .settings
+                        .main
+                        .map(|asset| ("main".to_owned(), asset))
+                        .into_iter()
+                        .collect(),
+                    working_copies: Default::default(),
+                };
+                let original_copy = crate::ProjectWorkingCopy {
+                    domain: codec.domain.clone(),
+                    revision: *before_revision,
+                    bytes: old.body.clone(),
+                    dirty: saved_image_at_creation.is_none_or(|id| id != *before),
+                };
+                original_state
+                    .working_copies
+                    .insert(*owner, original_copy.clone());
+                for (capability, target) in [
+                    ("project.view", None),
+                    ("asset.view", Some(*owner)),
+                    ("project.domain.edit", Some(*owner)),
+                ] {
+                    crate::external_plan::authorize(
+                        &original_state,
+                        &original.command.principal,
+                        capability,
+                        target,
+                    )?;
+                }
+                let root = original_copy
+                    .bytes
+                    .working_state()
+                    .ok_or_else(|| invalid("Full original owning root unavailable"))?;
+                let request_bytes = codec::encode(&original, DATA_BYTES, b)?.len() as u64;
+                let upper = crate::history::reference_domain_full::upper_plan(
+                    adapter.as_ref(),
+                    *owner,
+                    root.as_ref(),
+                    *before_revision,
+                    action,
+                    request_bytes,
+                )?
+                .ok_or_else(|| invalid("Full cause upper missing"))?;
+                let allowance = crate::history::reference_domain_full::combined_upper(upper)?;
+                let pair_bytes = forward_diff
+                    .length
+                    .checked_add(reverse_diff.length)
+                    .filter(|n| *n <= profile.max_paired_diff_bytes)
+                    .ok_or_else(|| budget("Full stored complete paired Diff bound"))?;
+                // 同一 profile 准入在两次实际读取之前；认证仍是原 read_raw/hash 算法。
+                codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
+                codec::read_raw(self.storage, reverse_diff, self.project, Role::Diff, b).await?;
+                crate::domain_preparation::escrow(b, allowance, |b| {
+                    adapter.validate_persistent_action(
+                        *owner,
+                        root.as_ref(),
+                        *before_revision,
+                        action,
+                    )?;
+                    if adapter.supports_incremental_action(action) {
+                        require(
+                            root.prepare_action(*owner, *before_revision, action)?
+                                .is_none(),
+                            "Full cause cannot replace available typed producer",
+                        )?;
+                    }
+                    require(
+                        root.referenced_assets().is_empty(),
+                        "Full original source dependencies",
+                    )?;
+                    let binding = author_binding(&original, b)?;
+                    require(
+                        *after
+                            == derive_image(
+                                self.project,
+                                &original.command,
+                                binding,
+                                *owner,
+                                *before,
+                            )
+                            && entry.logical_id
+                                == derive_change(
+                                    self.project,
+                                    &original.command,
+                                    binding,
+                                    *owner,
+                                    *before,
+                                ),
+                        "Full original deterministic image/change",
+                    )?;
+                    let expected_allocation =
+                        adapter.requires_local_identity_allocation(action).then(|| {
+                            super::derive_domain_allocation(
+                                self.project,
+                                &original.command,
+                                binding,
+                                *owner,
+                                *before,
+                            )
+                        });
+                    require(
+                        *allocation == expected_allocation,
+                        "Full original deterministic allocation",
+                    )?;
+                    let kind = &original_state
+                        .catalog
+                        .assets
+                        .get(owner)
+                        .ok_or_else(|| invalid("Full original active owner missing"))?
+                        .kind;
+                    let mut context = crate::ProjectDomainActionContext::new(
+                        self.project,
+                        *owner,
+                        kind,
+                        original.command.expected_revision,
+                    )?;
+                    if let Some(nonce) = allocation {
+                        context = context.with_allocated_identity(*nonce);
+                    }
+                    original_copy
+                        .bytes
+                        .materialize(profile.max_body_bytes as usize)?;
+                    let change = crate::transaction::prepare_reference_full_change_set(
+                        &original_state,
+                        *owner,
+                        action,
+                        &entry.label,
+                        adapter.as_ref(),
+                        &original.command.principal,
+                        &Default::default(),
+                        &context,
+                        entry.logical_id,
+                        upper,
+                        Some(&new.body),
+                    )?;
+                    require(
+                        !change.is_verified_domain_noop(),
+                        "Full no-op cannot mint history",
+                    )?;
+                    let [
+                        crate::ProjectResourceOperation::SetWorkingCopy {
+                            after: Some(candidate),
+                            ..
+                        },
+                    ] = change.operations()
+                    else {
+                        return Err(invalid("Full reconstructed owning operation"));
+                    };
+                    let expected = candidate
+                        .bytes
+                        .materialize(profile.max_body_bytes as usize)?;
+                    let actual = new.body.materialize(profile.max_body_bytes as usize)?;
+                    require(
+                        expected == actual && db::BlobId::for_bytes(expected) == after_body.digest,
+                        "Full original reducer exact canonical after bytes",
+                    )?;
+                    codec::expected_reference(
+                        self.project,
+                        Role::Diff,
+                        &change.forward_changes(),
+                        forward_diff,
+                        b,
+                    )?;
+                    codec::expected_reference(
+                        self.project,
+                        Role::Diff,
+                        &change.reverse_changes(),
+                        reverse_diff,
+                        b,
+                    )?;
+                    crate::history::reference_domain_full::settle_cold_replay(
+                        b,
+                        &original_copy.bytes,
+                        &new.body,
+                        request_bytes,
+                        pair_bytes,
+                    )?;
+                    Ok(change)
+                })?
             }
             Effect::Folders {
                 before_archive,
@@ -1786,6 +2132,8 @@ async fn state_with_prior<S: AsyncStorage>(
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;
     required.record_verified(publication, b)?;
+    // 新 baseline 的 Full writer 始终产生显式 Settings selection；该旧缺省形状
+    // 不给 DomainFull 放宽名单，避免以 fallback 丢失独立选择。
     if root.selected_settings.is_none() {
         require(
             root.settings == publication_record.settings
@@ -2528,6 +2876,14 @@ async fn validate_stack_endpoints<S: AsyncStorage>(
                     settings = target.clone();
                 }
                 Effect::Domain {
+                    owner,
+                    before,
+                    after,
+                    before_revision,
+                    after_revision,
+                    ..
+                }
+                | Effect::DomainFull {
                     owner,
                     before,
                     after,
@@ -3460,14 +3816,22 @@ async fn verify_frame<S: AsyncStorage>(
                         == after.root.selected_resource_catalog,
                 "domain replay changed Saved interpretation",
             )?;
-            let Effect::Domain {
+            let (Effect::Domain {
                 owner,
                 before: old_image,
                 after: new_image,
                 before_revision,
                 after_revision,
                 ..
-            } = effect
+            }
+            | Effect::DomainFull {
+                owner,
+                before: old_image,
+                after: new_image,
+                before_revision,
+                after_revision,
+                ..
+            }) = effect
             else {
                 return Err(invalid("selection replay verifier not installed"));
             };
@@ -3481,6 +3845,15 @@ async fn verify_frame<S: AsyncStorage>(
                         source.source == before.reference
                             && source.header.cursor == before.root.cursor,
                         "domain Execute actual original Absent source",
+                    )?;
+                }
+            }
+            if matches!(frame.kind, WalKind::Execute) {
+                if let Effect::DomainFull { source, .. } = effect {
+                    require(
+                        source.source == before.reference
+                            && source.header.cursor == before.root.cursor,
+                        "Full Execute actual original source",
                     )?;
                 }
             }

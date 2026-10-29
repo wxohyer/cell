@@ -173,7 +173,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         command: &ProjectCommand,
     ) -> bool {
         super::reference_resources::is_topology_command(command)
-            || matches!(command,ProjectCommand::ApplySemanticAction{asset,..} if self.reference.as_ref().is_some_and(|r|!r.selections.contains_key(asset)))
+            || matches!(command,ProjectCommand::ApplySemanticAction{asset,request} if self.reference.as_ref().is_some_and(|r|!r.selections.contains_key(asset))
+                || self.adapter_for(*asset).is_ok_and(|a| a.supports_full_action(request)))
     }
     pub(crate) fn prepare_reference_candidate(
         &self,
@@ -524,7 +525,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     )
                 })?;
                 if !profile.operations.contains(&action.operation.as_str())
-                    || !adapter.supports_incremental_action(action)
+                    || (!adapter.supports_incremental_action(action)
+                        && !adapter.supports_full_action(action))
                 {
                     return Err(ProjectCommandError::new(
                         ProjectErrorCode::Unsupported,
@@ -546,22 +548,54 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     &command.principal,
                     body.referenced_assets(),
                 )?;
-                let applied = body
-                    .prepare_action(*asset, copy.revision, action)?
-                    .ok_or_else(|| {
-                        ProjectCommandError::new(
-                            ProjectErrorCode::Unsupported,
-                            "unsupported typed action",
+                let owned = resource
+                    .as_mut()
+                    .and_then(|(_, output)| output.domain.take());
+                let mut full_stage = None;
+                let mut full_noop = false;
+                let applied = match owned {
+                    Some(super::reference_domain_full::PreparedDomainAction::Typed(applied)) => {
+                        Some(applied)
+                    }
+                    Some(super::reference_domain_full::PreparedDomainAction::Full(stage)) => {
+                        full_stage = Some(stage);
+                        None
+                    }
+                    Some(super::reference_domain_full::PreparedDomainAction::Noop) => {
+                        full_noop = true;
+                        None
+                    }
+                    None => {
+                        // 既有 typed producer 保持原路线；default admission 不增新 Full 额度。
+                        adapter.validate_persistent_action(
+                            *asset,
+                            body.as_ref(),
+                            copy.revision,
+                            action,
+                        )?;
+                        Some(
+                            body.prepare_action(*asset, copy.revision, action)?
+                                .ok_or_else(|| {
+                                    ProjectCommandError::new(
+                                        ProjectErrorCode::Unsupported,
+                                        "unsupported typed action",
+                                    )
+                                })?,
                         )
-                    })?;
-                let noop = adapter.supports_noop_action(action)
-                    && crate::domain::verified_noop_action(
-                        body.as_ref(),
-                        *asset,
-                        copy.revision,
-                        action,
-                        &applied,
-                    )?;
+                    }
+                };
+                let noop = if let Some(applied) = applied.as_ref() {
+                    adapter.supports_noop_action(action)
+                        && crate::domain::verified_noop_action(
+                            body.as_ref(),
+                            *asset,
+                            copy.revision,
+                            action,
+                            applied,
+                        )?
+                } else {
+                    full_noop
+                };
                 if noop {
                     (
                         None,
@@ -589,67 +623,75 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .state_epoch
                         .checked_add(1)
                         .ok_or_else(|| refs::budget("state epoch exhausted"))?;
-                    let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
-                    let after = crate::session_recovery::RecoveryCopyMeta {
-                        domain: copy.domain.clone(),
-                        revision: copy
-                            .revision
-                            .checked_add(1)
-                            .ok_or_else(|| refs::budget("author revision exhausted"))?,
-                        dirty: true,
+                    let stage = if let Some(stage) = full_stage {
+                        self.authorize_change_set(&command.principal, &stage.change, false)?;
+                        stage
+                    } else {
+                        let applied =
+                            applied.ok_or_else(|| refs::invalid("typed candidate missing"))?;
+                        let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
+                        let after = crate::session_recovery::RecoveryCopyMeta {
+                            domain: copy.domain.clone(),
+                            revision: copy
+                                .revision
+                                .checked_add(1)
+                                .ok_or_else(|| refs::budget("author revision exhausted"))?,
+                            dirty: true,
+                        };
+                        let operation = ProjectResourceOperation::ApplyDomainDelta {
+                            asset: *asset,
+                            schema: profile.working_schema.into(),
+                            before,
+                            after,
+                            delta: applied.delta.clone(),
+                            reversed: false,
+                        };
+                        let binding = refs::author_binding(request, &mut b)?;
+                        let before_image = reference
+                            .owners
+                            .get(asset)
+                            .ok_or_else(|| refs::invalid("source image missing"))?
+                            .image;
+                        let logical_id = refs::derive_change(
+                            reference.project,
+                            &request.command,
+                            binding,
+                            *asset,
+                            before_image,
+                        );
+                        let change = ProjectChangeSet::from_domain_delta(
+                            logical_id,
+                            &command.label,
+                            &self.state.catalog,
+                            operation,
+                            *asset,
+                            applied,
+                        )
+                        .with_source_reads(
+                            &self.state.catalog,
+                            body.referenced_assets().iter().map(|r| r.asset),
+                        );
+                        self.authorize_change_set(&command.principal, &change, false)?;
+                        let producer = crate::entry_origin::EntryProducer::from_validated_request(
+                            self.state.catalog.project_id,
+                            &request.command,
+                            crate::entry_origin::ProducerKind::SessionCommand,
+                            Some(request.expected.into()),
+                        );
+                        let change = change.with_fresh_entry_producer(producer)?;
+                        reference.stage_domain(
+                            &self.state,
+                            request,
+                            change,
+                            adapter.as_ref(),
+                            &mut ids,
+                            &mut b,
+                            resource
+                                .as_ref()
+                                .filter(|_| !reference.selections.contains_key(asset))
+                                .map(|(_, output)| (&output.witness, &output.verified_sources)),
+                        )?
                     };
-                    let operation = ProjectResourceOperation::ApplyDomainDelta {
-                        asset: *asset,
-                        schema: profile.working_schema.into(),
-                        before,
-                        after,
-                        delta: applied.delta.clone(),
-                        reversed: false,
-                    };
-                    let binding = refs::author_binding(request, &mut b)?;
-                    let before_image = reference
-                        .owners
-                        .get(asset)
-                        .ok_or_else(|| refs::invalid("source image missing"))?
-                        .image;
-                    let logical_id = refs::derive_change(
-                        reference.project,
-                        &request.command,
-                        binding,
-                        *asset,
-                        before_image,
-                    );
-                    let change = ProjectChangeSet::from_domain_delta(
-                        logical_id,
-                        &command.label,
-                        &self.state.catalog,
-                        operation,
-                        *asset,
-                        applied,
-                    )
-                    .with_source_reads(
-                        &self.state.catalog,
-                        body.referenced_assets().iter().map(|r| r.asset),
-                    );
-                    self.authorize_change_set(&command.principal, &change, false)?;
-                    let producer = crate::entry_origin::EntryProducer::from_validated_request(
-                        self.state.catalog.project_id,
-                        &request.command,
-                        crate::entry_origin::ProducerKind::SessionCommand,
-                        Some(request.expected.into()),
-                    );
-                    let change = change.with_fresh_entry_producer(producer)?;
-                    let stage = reference.stage_domain(
-                        &self.state,
-                        request,
-                        change,
-                        adapter.as_ref(),
-                        &mut ids,
-                        &mut b,
-                        resource
-                            .as_ref()
-                            .map(|(_, output)| (&output.witness, &output.verified_sources)),
-                    )?;
                     let changes = stage.change.forward_changes().to_vec();
                     let requirements = stage.change.authorization_requirements(false).to_vec();
                     super::reference_folders::reserve_state(&self.state, 1, &mut b)?;
@@ -1021,6 +1063,108 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         };
                         for c in &mut actual {
                             if let ProjectChange::WorkingCopyChanged { asset, dirty: flag } = c {
+                                if asset == owner {
+                                    *flag = dirty;
+                                }
+                            }
+                        }
+                        actual
+                    }
+                    refs::Effect::DomainFull {
+                        owner,
+                        before,
+                        after,
+                        before_revision,
+                        after_revision,
+                        codec,
+                        ..
+                    } => {
+                        let (source, target, source_revision, target_revision) = if undo {
+                            (after, before, after_revision, before_revision)
+                        } else {
+                            (before, after, before_revision, after_revision)
+                        };
+                        let actual = owners
+                            .get(owner)
+                            .ok_or_else(|| refs::invalid("Full replay owner missing"))?;
+                        refs::require(
+                            actual.image == *source && actual.revision == *source_revision,
+                            "Full replay exact semantic source",
+                        )?;
+                        for required in step.authorization_requirements(undo) {
+                            self.authorize_requirement(&command.principal, required)?;
+                        }
+                        let adapter = self.adapter_for(*owner)?;
+                        refs::descriptor_matches(&refs::descriptor(adapter.as_ref())?, codec)?;
+                        use db::ReversibleOperation;
+                        let mut replay = step.clone();
+                        // SetWorkingCopy 的 dirty 位可能被后来的 Saved selection 改变；
+                        // 原正文/revision/opaque root 不变，只按当前选择重定派生 dirty。
+                        if let Some(copy) = candidate.working_copies.get_mut(owner) {
+                            let expected = if undo {
+                                step.operations().iter().find_map(|op| match op {
+                                    ProjectResourceOperation::SetWorkingCopy {
+                                        after: Some(c),
+                                        ..
+                                    } => Some(c.dirty),
+                                    _ => None,
+                                })
+                            } else {
+                                step.operations().iter().find_map(|op| match op {
+                                    ProjectResourceOperation::SetWorkingCopy {
+                                        before: Some(c),
+                                        ..
+                                    } => Some(c.dirty),
+                                    _ => None,
+                                })
+                            };
+                            if let Some(dirty) = expected {
+                                copy.dirty = dirty;
+                            }
+                        }
+                        if undo {
+                            replay.revert(&mut candidate).map_err(operation_error)?;
+                        } else {
+                            replay.apply(&mut candidate).map_err(operation_error)?;
+                        }
+                        let dirty = reference
+                            .selections
+                            .get(owner)
+                            .is_none_or(|saved| *target != saved.image);
+                        let copy = candidate
+                            .working_copies
+                            .get_mut(owner)
+                            .ok_or_else(|| refs::invalid("Full replay body missing"))?;
+                        refs::require(
+                            copy.revision == *target_revision
+                                && copy
+                                    .bytes
+                                    .working_state()
+                                    .is_some_and(|root| root.schema() == codec.working_schema),
+                            "Full replay owning endpoint",
+                        )?;
+                        copy.dirty = dirty;
+                        let slot = refs::AuthorOwner {
+                            owner: *owner,
+                            image: *target,
+                            revision: *target_revision,
+                        };
+                        let r = objects.put(
+                            reference.project,
+                            refs::Role::AuthorOwner,
+                            &slot,
+                            &mut b,
+                        )?;
+                        author = author.put(owner.to_string(), r, &mut b)?;
+                        owners.insert(*owner, slot);
+                        let mut actual = if undo {
+                            step.reverse_changes().to_vec()
+                        } else {
+                            step.forward_changes().to_vec()
+                        };
+                        for change in &mut actual {
+                            if let ProjectChange::WorkingCopyChanged { asset, dirty: flag } = change
+                            {
                                 if asset == owner {
                                     *flag = dirty;
                                 }

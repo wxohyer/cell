@@ -1077,6 +1077,32 @@ impl ActualUnion<'_> {
                         self.object(&r);
                     }
                 }
+                refs::Effect::DomainFull {
+                    owner,
+                    before,
+                    after,
+                    saved_image_at_creation,
+                    source,
+                    forward_diff,
+                    reverse_diff,
+                    ..
+                } => {
+                    self.resource_source(&source);
+                    // Full cause verifier reads only this HistoryRoot and its publication context,
+                    // not an unrelated historical stack closure.
+                    self.leaf(&source.header.history);
+                    let history: refs::HistoryRoot = self.read(&source.header.history);
+                    self.leaf(&history.publication_context);
+                    for image in [Some(before), Some(after), saved_image_at_creation]
+                        .into_iter()
+                        .flatten()
+                    {
+                        self.image(owner, image);
+                    }
+                    for object in [forward_diff, reverse_diff] {
+                        self.object(&object);
+                    }
+                }
                 refs::Effect::SavedSelection {
                     owners,
                     witness,

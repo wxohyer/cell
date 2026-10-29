@@ -49,7 +49,11 @@ pub struct UiLayoutNode<R> {
 }
 impl<R> UiLayoutNode<R> {
     pub fn new(tag: impl Into<String>) -> Self {
-        let id = SystemIdGenerator.generate();
+        Self::new_with_id(tag, SystemIdGenerator.generate())
+    }
+
+    /// 使用调用方已分配的持久身份构造节点，不产生额外随机身份。
+    pub fn new_with_id(tag: impl Into<String>, id: UiNodeId) -> Self {
         let tag = tag.into();
         Self {
             id,

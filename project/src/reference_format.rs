@@ -48,7 +48,9 @@ mod resource_archive;
 mod save_replay;
 mod save_witness;
 pub(crate) use resource_archive::read_mixed_raw;
-pub(crate) use save_witness::{VerifiedResourceSource, verify_resource_source};
+pub(crate) use save_witness::{
+    VerifiedResourceSource, verify_full_source_publication, verify_resource_source,
+};
 mod saved_anchor;
 pub(crate) use save_replay::{
     AssetPathsReplay, SaveReplayKind, interpret_effect as interpret_save_effect,
@@ -70,7 +72,8 @@ pub(crate) use publication::CreationPublicationPlan;
 pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
 pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 pub(crate) use runtime::{
-    AcceptedEventFacts, HistoryAdmissionTask, PreparedEvent, Runtime, adapter, descriptor,
+    AcceptedEventFacts, DomainFullSource, DomainStage, HistoryAdmissionTask, PreparedEvent,
+    Runtime, adapter, descriptor, stage_domain_full,
 };
 pub(crate) use schema::*;
 
@@ -107,6 +110,30 @@ pub(crate) fn author_binding(
     b.work(bytes.len() as u64)?;
     Ok(db::BlobId::for_bytes(&bytes))
 }
+/// Full 分配 nonce 是独立 SHA-256 域；原 Image/Change 的 UUIDv5 派生保持不变。
+pub(crate) fn derive_domain_allocation(
+    project: db::ProjectId,
+    request: &crate::ProjectCommandRequest,
+    binding: db::BlobId,
+    owner: db::AssetId,
+    before: ImageId,
+) -> cell_id::CellId {
+    let domain = b"cell.project.domain-full-allocation.v1\0";
+    let mut input = Vec::with_capacity(domain.len() + 96);
+    input.extend_from_slice(domain);
+    input.extend_from_slice(project.as_raw().as_bytes());
+    input.extend_from_slice(request.command_id.as_raw().as_bytes());
+    input.extend_from_slice(binding.as_bytes());
+    input.extend_from_slice(owner.as_raw().as_bytes());
+    input.extend_from_slice(before.as_raw().as_bytes());
+    let digest = db::BlobId::for_bytes(&input);
+    let mut raw = [0u8; 16];
+    raw.copy_from_slice(&digest.as_bytes()[..16]);
+    raw[6] = (raw[6] & 0x0f) | 0x80;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    cell_id::CellId::from_bytes(raw).expect("UUIDv8 nonce is never nil")
+}
+
 pub(crate) fn derive_image(
     project: db::ProjectId,
     request: &crate::ProjectCommandRequest,

@@ -87,6 +87,8 @@ impl AssetPathsReplay {
                 resource_catalog: Some(edge),
                 ..
             } => Some((&edge.before, &edge.after)),
+            // 完整领域首 profile 不拥有 Catalog/Settings/Folders/Archive 端点。
+            Effect::DomainFull { .. } => None,
             _ => None,
         };
         if let Some((before, after)) = endpoints {
@@ -216,6 +218,14 @@ pub(crate) fn interpret_effect(
             *settings = target.clone();
         }
         refs::Effect::Domain {
+            owner,
+            before,
+            after,
+            before_revision,
+            after_revision,
+            ..
+        }
+        | refs::Effect::DomainFull {
             owner,
             before,
             after,

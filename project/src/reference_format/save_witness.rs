@@ -685,3 +685,40 @@ pub(crate) async fn verify<S: AsyncStorage>(
     .await?;
     Ok((source.owners, source.saved, folders, selected_folders))
 }
+
+/// Full 原原因的物理发布基线，只读两个已存在 metadata 对象；不递归历史或 parent。
+pub(crate) async fn verify_full_source_publication<S: AsyncStorage>(
+    storage: &S,
+    pending: &ObjectBatch,
+    project: db::ProjectId,
+    source: &FrozenResourceSource,
+    expected: crate::ProjectRevision,
+    b: &mut Budget,
+) -> Result<ObjectBatch> {
+    let history: HistoryRoot = read_mixed(
+        storage,
+        pending,
+        &source.header.history,
+        project,
+        Role::HistoryRoot,
+        b,
+    )
+    .await?;
+    let publication: PublishedCommit = read_mixed(
+        storage,
+        pending,
+        &history.publication_context,
+        project,
+        Role::PublishedCommit,
+        b,
+    )
+    .await?;
+    require(
+        publication.publication_generation > 0
+            && publication.publication_generation == expected.value(),
+        "Full original source publication revision",
+    )?;
+    let mut verified = ObjectBatch::default();
+    verified.ledger_full_source_publication(&source.header.history, &history.publication_context);
+    Ok(verified)
+}

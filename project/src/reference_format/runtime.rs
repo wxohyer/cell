@@ -1322,3 +1322,221 @@ impl Runtime {
         verify_saved_image(self.project, selected, &content, &image, domain, b)
     }
 }
+
+/// 原 owning source 的只读冻结输入；不是第二个 Runtime 或 Session。
+pub(crate) struct DomainFullSource<'a> {
+    pub project: ProjectId,
+    pub author: &'a Index,
+    pub images: &'a Index,
+    pub owners: &'a BTreeMap<AssetId, AuthorOwner>,
+    pub selections: &'a BTreeMap<AssetId, SavedOwner>,
+    pub witness: &'a FrozenResourceSource,
+    pub verified: &'a ObjectBatch,
+}
+/// 在原 owned prepare 内编码完整候选；交还 Session 后只做来源重验和原子安装。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_domain_full(
+    source: DomainFullSource<'_>,
+    state: &ProjectResourceState,
+    request: &ProjectSessionEditRequest,
+    change: crate::ProjectChangeSet,
+    domain: &dyn ProjectDomainAdapter,
+    allocation: Option<cell_id::CellId>,
+    upper: crate::ProjectDomainFullActionUpperBound,
+    b: &mut Budget,
+) -> Result<DomainStage> {
+    use db::ReversibleOperation;
+    let crate::ProjectCommand::ApplySemanticAction {
+        asset,
+        request: action,
+    } = &request.command.command
+    else {
+        return Err(invalid("Full event request"));
+    };
+    require(
+        domain.supports_full_action(action),
+        "Full producer is not enabled",
+    )?;
+    require(
+        change.label == request.command.label,
+        "Full original command label",
+    )?;
+    let profile = domain
+        .persistence_descriptor()
+        .ok_or_else(|| invalid("Full domain descriptor"))?;
+    let current = source
+        .owners
+        .get(asset)
+        .ok_or_else(|| invalid("Full current owner"))?;
+    let selection = source.selections.get(asset);
+    let [
+        crate::ProjectResourceOperation::SetWorkingCopy {
+            asset: operation_owner,
+            before: Some(before),
+            after: Some(after),
+        },
+    ] = change.operations()
+    else {
+        return Err(invalid(
+            "Full must be one owning SetWorkingCopy without topology edits",
+        ));
+    };
+    require(
+        asset == operation_owner
+            && before.revision == current.revision
+            && state.working_copies.get(asset) == Some(before.as_ref())
+            && after.revision
+                == before
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| budget("Full author revision"))?
+            && before.domain == domain.domain().as_str()
+            && after.domain == before.domain,
+        "Full owning source/revision/domain",
+    )?;
+    require(
+        source.witness.header.cursor == request.expected
+            && source.witness.header.catalog.project == source.project,
+        "Full original source cursor/project",
+    )?;
+    let binding = author_binding(request, b)?;
+    let expected_allocation = domain.requires_local_identity_allocation(action).then(|| {
+        super::derive_domain_allocation(
+            source.project,
+            &request.command,
+            binding,
+            *asset,
+            current.image,
+        )
+    });
+    require(
+        allocation == expected_allocation,
+        "Full deterministic allocation",
+    )?;
+    let id = derive_image(
+        source.project,
+        &request.command,
+        binding,
+        *asset,
+        current.image,
+    );
+    require(
+        change.id
+            == derive_change(
+                source.project,
+                &request.command,
+                binding,
+                *asset,
+                current.image,
+            )
+            && source.images.get(&id.to_string(), b)?.is_none(),
+        "Full original logical identities",
+    )?;
+    let codec = descriptor(domain)?;
+    require(
+        after.bytes.working_state().is_some_and(|root| {
+            root.schema() == codec.working_schema && root.referenced_assets().is_empty()
+        }),
+        "Full after owning root",
+    )?;
+    let bytes = after.bytes.materialize(profile.max_body_bytes as usize)?;
+    require(
+        bytes.len() as u64 <= upper.output_bytes,
+        "Full actual canonical body bound",
+    )?;
+    // Vec→Arc 的重叠投影在实际复制前收费；原 Full upper 仍留在同一作业账。
+    let overlap = (bytes.len() as u64)
+        .checked_mul(2)
+        .ok_or_else(|| budget("Full raw overlap"))?;
+    b.work(overlap)?;
+    b.stage(overlap)?;
+    b.resident(overlap)?;
+    let mut objects = ObjectBatch::default();
+    objects.merge_charged(source.verified, b)?;
+    let body = objects.raw(source.project, Arc::from(bytes), b)?;
+    // 在 put 的完整 Envelope 之前先用原有限 cap 检查全部 ProjectChange，不截断。
+    let forward_bytes = encode(&change.forward_changes(), upper.paired_diff_bytes, b)?;
+    let reverse_bytes = encode(&change.reverse_changes(), upper.paired_diff_bytes, b)?;
+    require(
+        (forward_bytes.len() as u64)
+            .checked_add(reverse_bytes.len() as u64)
+            .is_some_and(|n| n <= upper.paired_diff_bytes),
+        "Full complete paired Diff bound",
+    )?;
+    let forward = objects.put(source.project, Role::Diff, &change.forward_changes(), b)?;
+    let reverse = objects.put(source.project, Role::Diff, &change.reverse_changes(), b)?;
+    require(
+        forward
+            .length
+            .checked_add(reverse.length)
+            .is_some_and(|n| n <= profile.max_paired_diff_bytes),
+        "Full persisted paired Diff bound",
+    )?;
+    let image = Image {
+        author_revision: after.revision,
+        id,
+        owner: *asset,
+        codec: codec.clone(),
+        representation: Representation::Full {
+            semantic_digest: body.digest,
+            body,
+        },
+    };
+    let image_ref = objects.put(source.project, Role::Image, &image, b)?;
+    objects.ledger_image(&image_ref, &image);
+    let images = source.images.put(id.to_string(), image_ref, b)?;
+    let owner = AuthorOwner {
+        owner: *asset,
+        image: id,
+        revision: after.revision,
+    };
+    let owner_ref = objects.put(source.project, Role::AuthorOwner, &owner, b)?;
+    let author = source.author.put(asset.to_string(), owner_ref, b)?;
+    let mut owners = source.owners.clone();
+    owners.insert(*asset, owner);
+    let original = objects.put(
+        source.project,
+        Role::Request,
+        &RequestDataBorrowed::Author { value: request },
+        b,
+    )?;
+    let effect = Effect::DomainFull {
+        owner: *asset,
+        before: current.image,
+        after: id,
+        before_revision: before.revision,
+        after_revision: after.revision,
+        saved_image_at_creation: selection.map(|s| s.image),
+        source: source.witness.clone(),
+        codec,
+        allocation,
+        forward_diff: forward,
+        reverse_diff: reverse,
+    };
+    let effect_ref = objects.put(source.project, Role::Effect, &effect, b)?;
+    let entry = Entry {
+        logical_id: change.id,
+        label: change.label.clone(),
+        origin: Origin::Single {
+            request: original.clone(),
+        },
+        effect: effect_ref,
+        forward_requirements: change.authorization_requirements(false).to_vec(),
+        reverse_requirements: change.authorization_requirements(true).to_vec(),
+        charge: change.estimated_bytes() as u64,
+    };
+    let entry_ref = objects.put(source.project, Role::HistoryEntry, &entry, b)?;
+    objects.ledger_entry(&entry_ref, &entry, &effect);
+    let change = change.with_reference_entry(history::StoredEntry {
+        reference: entry_ref,
+        effect,
+        request: original,
+    });
+    Ok(DomainStage {
+        change,
+        author,
+        images,
+        owners,
+        objects,
+    })
+}

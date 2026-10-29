@@ -28,6 +28,77 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     descriptors: &crate::ProjectDomainDescriptors,
     context: &crate::ProjectDomainActionContext<'_>,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
+    prepare_domain_change_set_with_sources_in(
+        state,
+        asset,
+        request,
+        label,
+        merge_key,
+        adapter,
+        principal,
+        baseline,
+        &mut || ids.generate(),
+        descriptors,
+        context,
+        None,
+    )
+}
+
+/// Reference Full 与原完整 reducer 共用同一校验/ChangeSet 构造，不再尝试 typed no-op。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_reference_full_change_set(
+    state: &ProjectResourceState,
+    asset: AssetId,
+    request: &cell_semantics::SemanticActionRequest,
+    label: &str,
+    adapter: &dyn ProjectDomainAdapter,
+    principal: &cell_permission::PrincipalContext,
+    descriptors: &crate::ProjectDomainDescriptors,
+    context: &crate::ProjectDomainActionContext<'_>,
+    id: ChangeSetId,
+    upper: crate::ProjectDomainFullActionUpperBound,
+    reuse_after: Option<&crate::ProjectDocumentBytes>,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    prepare_domain_change_set_with_sources_in(
+        state,
+        asset,
+        request,
+        label,
+        None,
+        adapter,
+        principal,
+        None,
+        &mut || id,
+        descriptors,
+        context,
+        Some((id, upper, reuse_after)),
+    )
+    .map(|change| {
+        change
+            .with_project_view_requirement(&state.catalog)
+            .with_source_reads(&state.catalog, [asset])
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_domain_change_set_with_sources_in(
+    state: &ProjectResourceState,
+    asset: AssetId,
+    request: &cell_semantics::SemanticActionRequest,
+    label: &str,
+    merge_key: Option<String>,
+    adapter: &dyn ProjectDomainAdapter,
+    principal: &cell_permission::PrincipalContext,
+    baseline: Option<Vec<u8>>,
+    allocate_id: &mut dyn FnMut() -> ChangeSetId,
+    descriptors: &crate::ProjectDomainDescriptors,
+    context: &crate::ProjectDomainActionContext<'_>,
+    reference_full: Option<(
+        ChangeSetId,
+        crate::ProjectDomainFullActionUpperBound,
+        Option<&crate::ProjectDocumentBytes>,
+    )>,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
         .catalog
         .assets
@@ -66,7 +137,8 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             adapter.domain()
         )));
     }
-    if adapter.supports_noop_action(request)
+    if reference_full.is_none()
+        && adapter.supports_noop_action(request)
         && merge_key.is_none()
         && state
             .working_copies
@@ -95,7 +167,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
                 )?
             {
                 return Ok(ProjectChangeSet::from_verified_domain_noop(
-                    ids.generate(),
+                    reference_full.map(|r| r.0).unwrap_or_else(|| allocate_id()),
                     label,
                     &state.catalog,
                     asset,
@@ -107,7 +179,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             }
         }
     }
-    let applied = adapter.apply_action_with_context(
+    let mut applied = adapter.apply_action_with_context(
         asset,
         &before_copy.bytes,
         before_copy.revision,
@@ -116,6 +188,64 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
         context,
     )?;
     adapter.validate_document(&applied.bytes)?;
+    let full_root = if let Some((_, upper, reuse_after)) = reference_full {
+        let capacity = upper
+            .output_bytes
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(128))
+            .ok_or_else(|| invalid("Full output capacity overflow"))?;
+        if applied.bytes.len() as u64 > upper.output_bytes
+            || applied.bytes.capacity() as u64 > capacity
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "Full reducer output bound",
+            ));
+        }
+        let before_canonical = adapter.canonical_image_bytes(asset, &before_copy.bytes)?;
+        let canonical = adapter.canonical_image_bytes(asset, &applied.bytes)?;
+        if canonical.len() as u64 > upper.output_bytes || canonical.capacity() as u64 > capacity {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "Full canonical output bound",
+            ));
+        }
+        adapter.validate_document(&canonical)?;
+        if canonical != before_canonical
+            && (applied.diff.changes.is_empty() || applied.reverse_diff.changes.is_empty())
+        {
+            return Err(invalid(
+                "changed canonical Full body requires complete paired semantic Diff",
+            ));
+        }
+        let profile = adapter
+            .persistence_descriptor()
+            .ok_or_else(|| invalid("Full profile missing"))?;
+        let root = if let Some(reused) = reuse_after {
+            if reused.materialize(profile.max_body_bytes as usize)? != canonical.as_slice() {
+                return Err(invalid(
+                    "Full recomputed canonical differs from verified cached after",
+                ));
+            }
+            reused
+                .working_state()
+                .cloned()
+                .ok_or_else(|| invalid("Full verified cached after root missing"))?
+        } else {
+            adapter
+                .open_working_state(asset, &canonical)?
+                .ok_or_else(|| invalid("Full owning root missing"))?
+        };
+        if root.schema() != profile.working_schema || !root.referenced_assets().is_empty() {
+            return Err(invalid(
+                "Full owning root codec or reference profile differs",
+            ));
+        }
+        applied.bytes = canonical;
+        Some(root)
+    } else {
+        None
+    };
     let source_reads =
         validate_domain_reference_details(state, principal, adapter, &applied.bytes)?;
     let source_read_pairs = source_reads
@@ -136,6 +266,12 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     }));
     let dependency_change = (before_dependencies != after_dependencies)
         .then_some((before_dependencies, after_dependencies));
+    if reference_full.is_some() && (dependency_change.is_some() || !source_reads.is_empty()) {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "Full first profile cannot change or introduce dependencies",
+        ));
+    }
     // The existing byte reducer has already checked the exact target, action,
     // source permissions and candidate document. Only explicit domain opt-in and
     // complete identical author bytes can prove no change; empty Diff alone cannot.
@@ -153,7 +289,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             == crate::ProjectDomainRelationCheck::Complete
     {
         return Ok(ProjectChangeSet::from_verified_domain_noop(
-            ids.generate(),
+            reference_full.map(|r| r.0).unwrap_or_else(|| allocate_id()),
             label,
             &state.catalog,
             asset,
@@ -170,7 +306,13 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     let after_copy = ProjectWorkingCopy {
         domain: before_copy.domain.clone(),
         revision: next_revision,
-        bytes: applied.bytes.into(),
+        bytes: if let Some(reused) = reference_full.and_then(|value| value.2) {
+            reused.clone()
+        } else if let Some(root) = full_root {
+            crate::ProjectDocumentBytes::with_baseline(root, applied.bytes)
+        } else {
+            applied.bytes.into()
+        },
         dirty: true,
     };
     let before_working_copy = state.working_copies.get(&asset).cloned();
@@ -196,7 +338,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
         },
     ];
     Ok(ProjectChangeSet::from_domain_edit(
-        ids.generate::<ChangeSetId>(),
+        reference_full.map(|r| r.0).unwrap_or_else(|| allocate_id()),
         label,
         merge_key,
         &state.catalog,

@@ -27,9 +27,34 @@ P3_CODEC_OWNER = "project/src/history_objects.rs"
 
 
 def registry_version_policy(row):
-    """Keep creation default v1; independent exact families retain their own version."""
+    """Pin current Reference v3; retain independent and historical P1 versions."""
+    reference_v3_families = {
+        'cell.project.reference.catalog',
+        'cell.project.reference.settings',
+        'cell.project.reference.folders',
+        'cell.project.reference.resource_archive',
+        'cell.project.reference.published_commit',
+        'cell.project.reference.image',
+        'cell.project.reference.index_node',
+        'cell.project.reference.author_owner',
+        'cell.project.reference.saved_owner',
+        'cell.project.reference.history_entry',
+        'cell.project.reference.effect',
+        'cell.project.reference.delta',
+        'cell.project.reference.diff',
+        'cell.project.reference.request',
+        'cell.project.reference.history_node',
+        'cell.project.reference.history_root',
+        'cell.project.reference.terminal_result',
+        'cell.project.reference.state_root',
+        'cell.project.reference.wal_frame',
+        'cell.project.reference.checkpoint',
+        'cell.project.reference.publication_plan',
+        'cell-project-refs',
+    }
     version = row.get('schema_version')
-    expected = 2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal', P3_WAL_FAMILY} else 1
+    expected = (3 if row['schema_id'] in reference_v3_families else
+                2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal', P3_WAL_FAMILY} else 1)
     if type(version) is not int or version != expected:
         return False
     if row['schema_id'] == P3_WAL_FAMILY:

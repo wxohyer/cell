@@ -15,7 +15,7 @@ OTHER = 'project:01a18316-ebe5-74e1-b2d3-e72c8fe21161'
 
 
 def ref(n, role='raw_body', length=10, project=PROJECT):
-    return dict(role=role, version=1, project=project, digest='blob:' + f'{n:064x}', length=length)
+    return dict(role=role, version=3, project=project, digest='blob:' + f'{n:064x}', length=length)
 
 
 def target(n, role='raw_body', context='current', **kw):
@@ -53,6 +53,17 @@ class OracleTests(unittest.TestCase):
         for field in ('retained_nodes','physical_retained','reason_atoms','weak_commitments'):
             self.assertEqual(result[field],[])
         return result
+
+    def test_reference_format3_accepts_only_exact_version_and_keeps_graph_schema1(self):
+        t = target(1)
+        original = graph([node(t)], [edge(t)])
+        self.assertEqual(original['schema_version'], 1)
+        self.assertEqual(self.compute(original)['oracle_status'], 'PASS')
+        for version in [True, 1, 2, 4, '3', None]:
+            bad = copy.deepcopy(original)
+            bad['nodes'][0]['ref']['version'] = version
+            with self.subTest(version=version):
+                self.fail(bad)
 
     def test_strict_json(self):
         for text in ('{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}', '{"x":1e999}', '{"x":-1e999}'):

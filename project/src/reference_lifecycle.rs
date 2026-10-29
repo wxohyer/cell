@@ -351,8 +351,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         })?;
         if !profile.operations.contains(&action.operation.as_str())
-            || !adapter.supports_incremental_action(action)
-            || adapter.requires_local_identity_allocation(action)
+            || (!adapter.supports_incremental_action(action)
+                && !adapter.supports_full_action(action))
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
@@ -371,12 +371,90 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .ok_or_else(|| refs::invalid("resident reducer unavailable"))?;
         let mut input = action.clone();
         input.dry_run = false;
-        let applied = body
-            .prepare_action(*asset, copy.revision, &input)?
-            .ok_or_else(|| {
+        let mut budget = refs::Budget::hot();
+        let request_bytes = if adapter.supports_full_action(&input) {
+            refs::encode(request, refs::DATA_BYTES, &mut budget)?.len() as u64
+        } else {
+            0
+        };
+        let upper = super::reference_domain_full::admit(
+            adapter.as_ref(),
+            *asset,
+            body.as_ref(),
+            copy.revision,
+            &input,
+            request_bytes,
+            &mut budget,
+        )?;
+        let applied = if adapter.supports_incremental_action(&input) {
+            body.prepare_action(*asset, copy.revision, &input)?
+        } else {
+            None
+        };
+        let Some(applied) = applied else {
+            let upper = upper.ok_or_else(|| {
                 ProjectCommandError::new(ProjectErrorCode::Unsupported, "domain action unsupported")
             })?;
-        let mut budget = refs::Budget::hot();
+            super::reference_domain_full::reserve(upper, &mut budget)?;
+            copy.bytes.materialize(profile.max_body_bytes as usize)?;
+            let current = self
+                .reference
+                .as_ref()
+                .ok_or_else(|| refs::invalid("reference source missing"))?;
+            let before = current
+                .owners
+                .get(asset)
+                .ok_or_else(|| refs::invalid("Full preview owner missing"))?
+                .image;
+            let mut original = ProjectSessionEditRequest {
+                command: request.clone(),
+                expected: self.edit_cursor(),
+            };
+            original.command.dry_run = false;
+            original.command.command = ProjectCommand::ApplySemanticAction {
+                asset: *asset,
+                request: input.clone(),
+            };
+            let binding = refs::author_binding(&original, &mut budget)?;
+            let id =
+                refs::derive_change(current.project, &original.command, binding, *asset, before);
+            let kind = &self
+                .state
+                .catalog
+                .assets
+                .get(asset)
+                .ok_or_else(|| refs::invalid("Full preview asset missing"))?
+                .kind;
+            let mut context = crate::ProjectDomainActionContext::new(
+                current.project,
+                *asset,
+                kind,
+                self.revision,
+            )?;
+            if adapter.requires_local_identity_allocation(&input) {
+                context = context.with_allocated_identity(refs::derive_domain_allocation(
+                    current.project,
+                    &original.command,
+                    binding,
+                    *asset,
+                    before,
+                ));
+            }
+            // 仅原同步 preview 的 immutable RAM 验证；正式 Checked 使用 owned source/witness。
+            return crate::transaction::prepare_reference_full_change_set(
+                &self.state,
+                *asset,
+                &input,
+                &request.label,
+                adapter.as_ref(),
+                &request.principal,
+                &Default::default(),
+                &context,
+                id,
+                upper,
+                None,
+            );
+        };
         let delta = refs::encode(&applied.delta, profile.max_delta_bytes, &mut budget)?;
         let forward = refs::encode(&applied.diff, profile.max_paired_diff_bytes, &mut budget)?;
         let reverse = refs::encode(

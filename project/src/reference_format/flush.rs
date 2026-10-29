@@ -543,7 +543,9 @@ impl Runtime {
             // 已确认Archive的旧完整事实留在原history ledger/CP基账，不永久留pending。
             let pending_archive_group = match key {
                 history_ledger::Key::ArchivePart(digest, _) => pending_objects.contains_key(digest),
-                history_ledger::Key::Object(_, _) | history_ledger::Key::Image(_, _) => false,
+                history_ledger::Key::Object(_, _)
+                | history_ledger::Key::Image(_, _)
+                | history_ledger::Key::FullSourcePublication(_) => false,
             };
             if pending_archive_group {
                 return true;
@@ -556,7 +558,8 @@ impl Runtime {
                     history_ledger::Key::ArchivePart(digest, _) => {
                         pending_objects.contains_key(&digest)
                     }
-                    history_ledger::Key::Image(_, _) => false,
+                    history_ledger::Key::Image(_, _)
+                    | history_ledger::Key::FullSourcePublication(_) => false,
                 })
             }
         });

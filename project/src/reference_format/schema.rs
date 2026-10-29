@@ -3,7 +3,7 @@ use db::{AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const FORMAT: &str = "cell-project-refs";
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 3;
 pub(crate) const CONTROL_BYTES: u64 = 1024 * 1024;
 pub(crate) const DATA_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const HISTORY_BYTES: u64 = 64 * 1024 * 1024;
@@ -362,6 +362,22 @@ pub(crate) enum Effect {
         forward_diff: ObjectRef,
         reverse_diff: ObjectRef,
     },
+    /// 完整领域候选；所有 key 必填，两个 nullable 字段也不能缺失。
+    DomainFull {
+        owner: AssetId,
+        before: ImageId,
+        after: ImageId,
+        before_revision: u64,
+        after_revision: u64,
+        #[serde(deserialize_with = "required_option")]
+        saved_image_at_creation: Option<ImageId>,
+        source: FrozenResourceSource,
+        codec: CodecIdentity,
+        #[serde(deserialize_with = "required_option")]
+        allocation: Option<cell_id::CellId>,
+        forward_diff: ObjectRef,
+        reverse_diff: ObjectRef,
+    },
     SavedSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resource_catalog: Option<ResourceSelectionChange>,
@@ -376,6 +392,12 @@ pub(crate) enum Effect {
         frozen_saved: Vec<SavedOwner>,
         witness: FrozenSaveWitness,
     },
+}
+// deserialize_with 避免 serde 为 Option 缺 key 静默补 None；旧 Domain 语义不变。
+fn required_option<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(deserializer)
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

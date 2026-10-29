@@ -14,6 +14,11 @@ pub struct ProjectDomainApplyResult {
 /// Implementations use structural sharing and local validation for supported edits.
 /// Returning None explicitly requests the existing full byte adapter path.
 pub trait ProjectDomainWorkingState: Send + Sync {
+    /// 已验证 owning root 的缓存输入/留存投影；不得为查询这些数值编码正文。
+    fn preparation_metrics(&self) -> Option<ProjectDomainPreparationMetrics> {
+        None
+    }
+
     fn schema(&self) -> &str;
     /// A domain may expose a read-only typed lease without encoding its body.
     /// Project never downcasts or depends on the concrete type.
@@ -218,11 +223,151 @@ pub struct ProjectDomainPersistenceDescriptor {
     pub max_paired_diff_bytes: u64,
 }
 
+/// 受控根已经维护的数值投影，不是授权、实际 RSS 或可转移的费用信用。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainPreparationMetrics {
+    pub canonical_bytes: u64,
+    pub snapshot_bytes: u64,
+    pub snapshot_rows: u64,
+    /// 根结构与字符串的留存投影；CSS 规则扩张另列，不重复纳入此项。
+    pub retained_bytes: u64,
+    pub static_schema_bytes: u64,
+    pub style_projection_bytes: u64,
+    pub style_work_units: u64,
+    pub style_staged_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainWorkingStateOpenUpperBound {
+    pub work_units: u64,
+    pub staged_bytes: u64,
+    pub resident_bytes: u64,
+}
+/// 只消费原作业的三轴额度；没有 Clone、退款或增发预算能力。
+pub trait ProjectDomainPreparationBudget {
+    fn reserve(
+        &mut self,
+        work_units: u64,
+        staged_bytes: u64,
+        resident_bytes: u64,
+    ) -> Result<(), ProjectCommandError>;
+}
+
+/// 原完整候选各阶段的保守上界。只由可信 Adapter 根据已有根的缓存计数返回，
+/// 不能为了计算它先编码/克隆全文。work 是输入/语法项投影，不是 CPU 或 allocator 沙箱。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainFullActionUpperBound {
+    /// 精确 Reference 准入/请求校验的 work；Core 在调用 validator 前扣除。
+    pub admission_work_units: u64,
+    pub admission_staged_bytes: u64,
+    pub admission_resident_bytes: u64,
+    /// 完整 reducer 与 canonical 输出长度上界；每个返回 Vec 另核 2*bound+128 容量。
+    pub output_bytes: u64,
+    pub paired_diff_bytes: u64,
+    /// 后续 materialize/reducer/snapshot/Diff/canonical/root 的总 work 投影。
+    pub work_units: u64,
+    /// 后续阶段的累计分配投影与保守驻留投影，非实测 RSS/峰值。
+    pub staged_bytes: u64,
+    pub resident_bytes: u64,
+}
+
+/// 持久局部身份只从原 nonce 和封闭语义键派生；不会产生写入或授权凭证。
+/// 调用方应使用本领域已登记的静态 ASCII key 与稳定 ordinal，并检查已有身份冲突。
+pub fn derive_domain_local_identity<T: cell_id::TypedCellId>(
+    nonce: cell_id::CellId,
+    key: &str,
+    ordinal: u64,
+) -> Result<T, ProjectCommandError> {
+    let domain = b"cell.project.domain-full-local-id.v1\0";
+    if key.is_empty() || !key.is_ascii() {
+        return Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::InvalidRequest,
+            "domain local identity key must be nonempty ASCII",
+        ));
+    }
+    let length = u32::try_from(key.len()).map_err(|_| {
+        ProjectCommandError::new(
+            crate::ProjectErrorCode::BudgetExceeded,
+            "domain local identity key length",
+        )
+    })?;
+    let capacity = domain
+        .len()
+        .checked_add(16 + 4 + 8)
+        .and_then(|n| n.checked_add(key.len()))
+        .ok_or_else(|| {
+            ProjectCommandError::new(
+                crate::ProjectErrorCode::BudgetExceeded,
+                "domain local identity hash input",
+            )
+        })?;
+    let mut input = Vec::new();
+    input.try_reserve_exact(capacity).map_err(|_| {
+        ProjectCommandError::new(
+            crate::ProjectErrorCode::BudgetExceeded,
+            "domain local identity allocation",
+        )
+    })?;
+    input.extend_from_slice(domain);
+    input.extend_from_slice(nonce.as_bytes());
+    input.extend_from_slice(&length.to_be_bytes());
+    input.extend_from_slice(key.as_bytes());
+    input.extend_from_slice(&ordinal.to_be_bytes());
+    let digest = db::BlobId::for_bytes(&input);
+    let mut raw = [0u8; 16];
+    raw.copy_from_slice(&digest.as_bytes()[..16]);
+    raw[6] = (raw[6] & 0x0f) | 0x80;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    cell_id::CellId::from_bytes(raw)
+        .map(T::from_raw)
+        .map_err(|e| {
+            ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, e.to_string())
+        })
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
     /// Closed persistent operation profile. Unsupported domains cannot accept
     /// author changes in a reference-format session.
     fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
         None
+    }
+
+    /// 默认 None 保原根打开费用路径。启用者先通过 sink 收有限 scanner 输入，
+    /// 再无 AST 预检精确节点数，返回后续 validate/canonical/open 的 peak 上界。
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// 默认关闭的完整候选 producer。这里只声明操作路由；精确参数由下面的
+    /// Reference 准入验证。typed prepare 的错误不能被完整 fallback 吞掉。
+    fn supports_full_action(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// 只读已有根缓存计数；默认 None 不准入完整候选。不得物化正文计算上界。
+    fn full_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        _source: &dyn ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+        _request_bytes: u64,
+    ) -> Result<Option<ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+    /// 仅 Reference 的 typed/full 分派前统一执行。Core 先预扣 admission_work_units；
+    /// 默认无额外限制，保留已登记 Adapter 的原 typed 规则，不授予新 producer。
+    fn validate_persistent_action(
+        &self,
+        _asset: AssetId,
+        _source: &dyn ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        Ok(())
     }
 
     /// 校验并规范编码本领域作者正文；同一语义输入的规范输出必须稳定且幂等。

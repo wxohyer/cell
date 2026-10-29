@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::{AssetId, ProjectId};
 
 pub const PROJECT_FORMAT: &str = "cell-project-refs";
-pub const PROJECT_FORMAT_VERSION: u32 = 1;
+pub const PROJECT_FORMAT_VERSION: u32 = 3;
 
 /// Sole on-disk project bootstrap. Settings live in the HEAD-selected CAS graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -106,6 +106,10 @@ pub fn validate_envelope_capabilities(
     capabilities: Option<&[String]>,
 ) -> Result<(), String> {
     match (version, capabilities) {
+        (PROJECT_FORMAT_VERSION, None) => Ok(()),
+        (PROJECT_FORMAT_VERSION, Some(_)) => {
+            Err("reference baseline v3 has no capability envelope".into())
+        }
         (1, None) => Ok(()),
         (PROJECT_CAPABILITY_FORMAT_VERSION, Some(values))
             if values.len() == 1 && values[0] == UI_AUTHOR_DELTA_CAPABILITY =>

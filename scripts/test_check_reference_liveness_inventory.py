@@ -23,7 +23,7 @@ class InventoryTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.payload = b'independent raw body oracle\x00\xff'
         self.digest = hashlib.sha256(self.payload).hexdigest()
-        self.ref = dict(role='raw_body', version=1, project=PROJECT,
+        self.ref = dict(role='raw_body', version=3, project=PROJECT,
                         digest='blob:' + self.digest, length=len(self.payload))
         self.path = self.root / '.cell' / 'objects' / self.digest[:2] / self.digest
         self.path.parent.mkdir(parents=True)
@@ -55,7 +55,7 @@ class InventoryTests(unittest.TestCase):
                 MODULE.loads_strict(text)
 
     def test_ref_identity_and_schema_fail_closed(self):
-        mutations = [dict(version=True), dict(version=2), dict(length=True), dict(length=0),
+        mutations = [dict(version=True), dict(version=1), dict(version=2), dict(version=4), dict(version="3"), dict(length=True), dict(length=0),
                      dict(length=-1), dict(project='../escape'), dict(role='../raw_body'),
                      dict(digest='blob:' + self.digest.upper()), dict(extra='forbidden')]
         for mutation in mutations:
@@ -102,13 +102,13 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result['objects'], [])
 
     def test_typed_envelope_binds_role_project_and_version(self):
-        envelope = dict(role='checkpoint', version=1, project=PROJECT, payload={})
+        envelope = dict(role='checkpoint', version=3, project=PROJECT, payload={})
         data = json.dumps(envelope).encode()
         digest = hashlib.sha256(data).hexdigest()
         path = self.root/'.cell'/'objects'/digest[:2]/digest
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        ref = dict(role='checkpoint', version=1, project=PROJECT, digest='blob:'+digest, length=len(data))
+        ref = dict(role='checkpoint', version=3, project=PROJECT, digest='blob:'+digest, length=len(data))
         self.assertEqual(self.probe([ref])['probe_status'], 'PASS')
         ref['role'] = 'published_commit'
         self.assertEqual(self.probe([ref])['probe_status'], 'FAIL')

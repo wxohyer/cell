@@ -2087,7 +2087,7 @@
     },
     {
       "schema_id": "cell.project.reference.catalog",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2120,7 +2120,7 @@
     },
     {
       "schema_id": "cell.project.reference.settings",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2153,7 +2153,7 @@
     },
     {
       "schema_id": "cell.project.reference.folders",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2186,7 +2186,7 @@
     },
     {
       "schema_id": "cell.project.reference.resource_archive",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2219,7 +2219,7 @@
     },
     {
       "schema_id": "cell.project.reference.published_commit",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2252,7 +2252,7 @@
     },
     {
       "schema_id": "cell.project.reference.image",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2285,7 +2285,7 @@
     },
     {
       "schema_id": "cell.project.reference.index_node",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2318,7 +2318,7 @@
     },
     {
       "schema_id": "cell.project.reference.author_owner",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2351,7 +2351,7 @@
     },
     {
       "schema_id": "cell.project.reference.saved_owner",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2384,7 +2384,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_entry",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2417,7 +2417,7 @@
     },
     {
       "schema_id": "cell.project.reference.effect",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2450,7 +2450,7 @@
     },
     {
       "schema_id": "cell.project.reference.delta",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2483,7 +2483,7 @@
     },
     {
       "schema_id": "cell.project.reference.diff",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2516,7 +2516,7 @@
     },
     {
       "schema_id": "cell.project.reference.request",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2549,7 +2549,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_node",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2582,7 +2582,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_root",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2615,7 +2615,7 @@
     },
     {
       "schema_id": "cell.project.reference.terminal_result",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2648,7 +2648,7 @@
     },
     {
       "schema_id": "cell.project.reference.state_root",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2681,7 +2681,7 @@
     },
     {
       "schema_id": "cell.project.reference.wal_frame",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2714,7 +2714,7 @@
     },
     {
       "schema_id": "cell.project.reference.checkpoint",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2747,7 +2747,7 @@
     },
     {
       "schema_id": "cell.project.reference.publication_plan",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2780,7 +2780,7 @@
     },
     {
       "schema_id": "cell-project-refs",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -3793,6 +3793,11 @@
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.command_result",
       "policy": "command_result_wire projects the exact typed ProjectCommandResultState into a bounded output-only observation. Available preserves original details; Expired preserves fact and marks body unavailable; Unknown preserves reconciliation requirement. Native and opt-in browser callers share this converter; input/current permissions remain ProjectSession-owned."
+    },
+    {
+      "owner": "editor/ui/src/domain_full.rs",
+      "format": "cell.ui",
+      "policy": "Bounded non-AST source-shape preflight only: original byte/depth limits precede serde_json::Deserializer::from_slice and DeserializeSeed/Visitor; count current nodes/classes and project stylesheet work, reject duplicate/unknown top-level fields, require nodes and decoder.end. It deliberately does not validate schema identity or all nested fields: the unchanged full cell.ui v1 LayoutDocument codec, domain profile and original owning-root validation still decide admissibility. CountingWriter serializes nested metrics DTOs only; no independent DomainFull author envelope or write authority."
     }
   ],
   "serialization_boundary_audit": [
@@ -5283,10 +5288,10 @@
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
-      "function": "apply_with_sources",
+      "function": "apply_with_allocation",
       "serde_call": "serde_json::from_value",
       "count": 2,
-      "review": "nested_dto_or_third_party; decodes namespaced ui.edits Slot DTOs with complete widget references for the existing bounded batch layout command; the document operation validates Slot/layout policy",
+      "review": "nested_dto_or_third_party; the existing full UI reducer moved behind apply_with_allocation, decoding the original Plot binding and namespaced ui.edits StoredSlot DTOs with complete owning widget references; apply_with_sources delegates without allocation, while Reference uses the pre-admitted nonce path. No new document format or broader operation profile.",
       "families": []
     },
     {
@@ -8522,6 +8527,22 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Serialize original complete metadata_only ProjectResourceArchiveSourceView under exact project, PR, cursor, source and head guards after all archived asset.view permissions are rechecked. No body, local CAS or Restore authority is inferred."
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party; serialize the real ordered ChildLink/StoredSlot array once per parent into readonly ui.child_links_canonical Text, preserving exact JSON float spelling including signed zero and explicit Slot fields for complete Diff. This is a source-bound semantic witness, not a document writer or new envelope; its string/escaping costs remain in the original preparation budget.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/domain_full.rs",
+      "function": "count_json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party; stream existing complete snapshot/schema/node DTO serialization into a checked CountingWriter that retains only a u64 byte count, rejects checked_add overflow and writes no author bytes. Used for original-root cached preparation metrics; it does not publish a document, validate source authority or create a new format.",
+      "families": []
     }
   ]
 }

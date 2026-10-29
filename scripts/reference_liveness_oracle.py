@@ -126,8 +126,8 @@ def _reference(reference: Any) -> tuple:
     _fields(reference, set(REF_FIELDS), "ObjectRef")
     _require(type(reference["role"]) is str and reference["role"] in ROLE_CAPS,
              "UNKNOWN_ROLE", "ObjectRef role is not registered")
-    _require(type(reference["version"]) is int and reference["version"] == 1,
-             "UNKNOWN_SCHEMA", "only ObjectRef version 1 is supported")
+    _require(type(reference["version"]) is int and reference["version"] == 3,
+             "UNKNOWN_SCHEMA", "only ObjectRef version 3 is supported")
     _require(type(reference["project"]) is str and re.fullmatch(
         r"project:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         reference["project"]) is not None, "INVALID_PROJECT_ID", "canonical project UUID required")

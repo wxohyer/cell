@@ -289,8 +289,8 @@ def _validate_ref(reference: Any) -> None:
              "INVALID_OBJECT_REF", "ObjectRef requires exactly five fields")
     _require(type(reference["role"]) is str and reference["role"] in ROLE_CAPS,
              "UNKNOWN_ROLE", "unregistered ObjectRef role")
-    _require(type(reference["version"]) is int and reference["version"] == 1,
-             "UNKNOWN_SCHEMA", "only current ObjectRef version 1 is registered")
+    _require(type(reference["version"]) is int and reference["version"] == 3,
+             "UNKNOWN_SCHEMA", "only current ObjectRef version 3 is registered")
     _require(isinstance(reference["project"], str) and re.fullmatch(
         r"project:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", reference["project"]) is not None,
         "INVALID_PROJECT_ID", "expected canonical project UUID")

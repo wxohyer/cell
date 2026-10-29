@@ -157,8 +157,7 @@ impl UiProjectAdapter {
     pub fn create_layout_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         // User-authored UI documents start with an OverlayPanel, matching the
         // runtime composition used by the editor preview and UE-style widget roots.
-        let mut root = UiLayoutNode::new("OverlayPanel");
-        root.id = Self::initial_root(asset);
+        let mut root = UiLayoutNode::new_with_id("OverlayPanel", Self::initial_root(asset));
         root.name = "root".into();
         let document = LayoutDocument::new("UI Document", root);
         self.encode_layout(&document)
@@ -277,6 +276,12 @@ pub(super) fn snapshot(
             property(
                 "ui.child_links",
                 json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
+            ),
+            // 直接序列化真实父边。语义 Number 的相等比较会合并 ±0，
+            // 此精确文本见证保留所有 f32 位对应的规范字节及显式 Slot 字段。
+            readonly_property(
+                "ui.child_links_canonical",
+                SemanticValue::Text(serde_json::to_string(&node.children).map_err(adapter_error)?),
             ),
         ]);
         if let Some(instance) = &node.resource_instance {
@@ -532,6 +537,18 @@ pub(super) fn apply_with_sources(
     request: &SemanticActionRequest,
     sources: Option<&cell_project::ProjectDomainDescriptors>,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    apply_with_allocation(adapter, asset, bytes, revision, request, sources, None)
+}
+
+pub(super) fn apply_with_allocation(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    sources: Option<&cell_project::ProjectDomainDescriptors>,
+    allocation: Option<cell_id::CellId>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
     if request.expected_revision != Some(revision) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::RevisionConflict,
@@ -692,16 +709,18 @@ pub(super) fn apply_with_sources(
                 argument_text(request, "ui.widget_kind")?,
             )
             .ok_or_else(|| invalid("widget type is not supported by the author Palette"))?;
-            let mut node = UiLayoutNode::new(&tag);
-            node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
-            node.text = match tag.as_str() {
-                "Button" => "按钮",
-                "Label" => "标签",
-                "Typography" => "段落文本",
-                "MathFormula" => "y=ax^2+bx+c",
-                _ => "",
+            let mut node = match allocation {
+                Some(nonce) => UiLayoutNode::new_with_id(
+                    &tag,
+                    cell_project::derive_domain_local_identity(nonce, "ui/widget/node", 0)?,
+                ),
+                None => UiLayoutNode::new(&tag),
+            };
+            if document.nodes.contains_key(&node.id) {
+                return Err(invalid("allocated UI node identity already exists"));
             }
-            .into();
+            node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
+            node.text = default_widget_text(&tag).into();
             if let Some(SemanticValue::Text(value)) = request.arguments.get(&name("ui.name")) {
                 node.name = value.clone();
             }
@@ -719,7 +738,22 @@ pub(super) fn apply_with_sources(
                 .descriptor(&tag)
                 .is_some_and(|d| d.child_policy == eui::declarative::WidgetChildPolicy::Single)
             {
-                let mut content = UiLayoutNode::new("AnchorPanel");
+                let mut content = match allocation {
+                    Some(nonce) => UiLayoutNode::new_with_id(
+                        "AnchorPanel",
+                        cell_project::derive_domain_local_identity(
+                            nonce,
+                            "ui/widget/default-content",
+                            0,
+                        )?,
+                    ),
+                    None => UiLayoutNode::new("AnchorPanel"),
+                };
+                if content.id == node.id || document.nodes.contains_key(&content.id) {
+                    return Err(invalid(
+                        "allocated UI default content identity already exists",
+                    ));
+                }
                 content.name = unique_author_name(&document, "content", Some(&node.name));
                 Some(content)
             } else {
@@ -923,9 +957,15 @@ pub(super) fn apply_with_sources(
         _ => return Err(invalid("unsupported current UI operation")),
     }
     let output = adapter.encode_layout(&document)?;
-    let next = revision
-        .checked_add(1)
-        .ok_or_else(|| invalid("UI revision exhausted"))?;
+    // 仅已显式登记的完整字节 no-op 可以不消耗作者版本；此时原请求、引用、
+    // 完整 reducer 和 canonical codec 均已执行。Core 仍须核双空 Diff/依赖等证明。
+    let next = if adapter.supports_byte_noop_action(request) && output.as_slice() == bytes {
+        revision
+    } else {
+        revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("UI revision exhausted"))?
+    };
     let after = snapshot(asset, next, &document)?;
     Ok(ProjectDomainApplyResult {
         bytes: output,
@@ -933,6 +973,15 @@ pub(super) fn apply_with_sources(
         reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
             .map_err(adapter_error)?,
     })
+}
+pub(super) fn default_widget_text(tag: &str) -> &'static str {
+    match tag {
+        "Button" => "按钮",
+        "Label" => "标签",
+        "Typography" => "段落文本",
+        "MathFormula" => "y=ax^2+bx+c",
+        _ => "",
+    }
 }
 fn unique_author_name(document: &LayoutDocument, base: &str, reserved: Option<&str>) -> String {
     let used: BTreeSet<&str> = document

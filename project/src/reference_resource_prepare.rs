@@ -13,6 +13,7 @@ pub(crate) struct ReferenceResourceCompletion {
 pub(super) struct ResourcePreparationInput {
     pub ticket: super::reference_maintenance::ReferenceMaintenanceTicket,
     pub request: ProjectSessionEditRequest,
+    pub request_bytes: u64,
     pub source: ProjectResourceState,
     pub domains: Vec<Arc<dyn ProjectDomainAdapter>>,
     pub at: chrono::DateTime<chrono::Utc>,
@@ -32,6 +33,7 @@ pub(super) struct ResourcePreparationInput {
 }
 pub(super) struct ResourceProposalOutput {
     pub proposal: Option<ProjectChangeSet>,
+    pub domain: Option<super::reference_domain_full::PreparedDomainAction>,
     pub verified_sources: refs::ObjectBatch,
     pub witness: refs::FrozenResourceSource,
     pub allocation: Option<refs::ResourceAllocation>,
@@ -215,7 +217,7 @@ async fn run_original<S: AsyncStorage>(
         &mut input.budget,
     )
     .await?;
-    let verified_sources = refs::verify_resource_archive_context(
+    let mut verified_sources = refs::verify_resource_archive_context(
         storage,
         &input.pending,
         project,
@@ -230,8 +232,29 @@ async fn run_original<S: AsyncStorage>(
         input.request.command.command,
         ProjectCommand::ApplySemanticAction { .. }
     ) {
+        if let ProjectCommand::ApplySemanticAction {
+            asset,
+            request: action,
+        } = &input.request.command.command
+        {
+            let adapter = refs::adapter(&input.source, *asset, &input.domains)?;
+            if adapter.supports_full_action(action) {
+                let publication = refs::verify_full_source_publication(
+                    storage,
+                    &input.pending,
+                    project,
+                    &witness,
+                    input.request.command.expected_revision,
+                    &mut input.budget,
+                )
+                .await?;
+                verified_sources.merge_charged(&publication, &mut input.budget)?;
+            }
+        }
+        let domain = super::reference_domain_full::prepare(input, &witness, &verified_sources)?;
         return Ok(ResourceProposalOutput {
             proposal: None,
+            domain,
             verified_sources,
             witness,
             allocation: None,
@@ -407,6 +430,7 @@ async fn run_original<S: AsyncStorage>(
         }
     }
     Ok(ResourceProposalOutput {
+        domain: None,
         proposal: Some(proposal),
         verified_sources,
         witness,
@@ -468,6 +492,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             input: Box::new(ResourcePreparationInput {
                 ticket,
                 request: request.clone(),
+                request_bytes: request_bytes.len() as u64,
                 source: self.state.clone(),
                 domains: self.domain_adapters.clone(),
                 at: if super::reference_resources::is_topology_command(&request.command.command) {

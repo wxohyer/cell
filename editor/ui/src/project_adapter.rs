@@ -18,6 +18,11 @@ mod layout_adapter;
 pub use layout_adapter::LabelFontPatch;
 #[path = "attachment_adapter.rs"]
 mod attachment_adapter;
+#[path = "domain_full.rs"]
+pub(crate) mod domain_full;
+#[cfg(test)]
+#[path = "domain_full_oracle_tests.rs"]
+mod domain_full_oracle_tests;
 #[path = "font_edit_cache.rs"]
 mod font_edit_cache;
 #[path = "resource_relations.rs"]
@@ -61,6 +66,64 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: crate::layout_document::UI_SCHEMA_ID,
+            canonical_version: crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            working_schema: crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA,
+            delta_version: 1,
+            operations: domain_full::OPERATIONS,
+            max_body_bytes: 8 * 1024 * 1024,
+            max_delta_bytes: crate::owning_working::MAX_PROPERTY_EFFECT_BYTES as u64,
+            max_paired_diff_bytes: domain_full::MAX_PAIRED_DIFF_BYTES,
+        })
+    }
+    fn canonical_image_bytes(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let document = self.decode_layout(bytes)?;
+        domain_full::validate_profile(&document)?;
+        self.encode_layout(&document)
+    }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(64 * 1024)
+    }
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+    {
+        domain_full::working_open_upper(bytes, budget)
+    }
+    fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
+        domain_full::OPERATIONS.contains(&request.operation.as_str())
+    }
+    fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "ui.widget_create"
+    }
+    fn full_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        domain_full::upper_bound(source, request, request_bytes)
+    }
+    fn validate_persistent_action(
+        &self,
+        asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        domain_full::validate_action(asset, source, revision, request)
+    }
     fn validate_persisted_delta(
         &self,
         asset: AssetId,
@@ -425,6 +488,41 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             return Ok(result);
         }
         layout_adapter::apply_with_sources(self, asset, bytes, revision, request, Some(descriptors))
+    }
+    fn apply_action_with_context(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+        context: &cell_project::ProjectDomainActionContext<'_>,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if context.asset() != asset || !self.supports(context.asset_kind()) {
+            return Err(invalid("UI action context owner or kind differs"));
+        }
+        if request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint.")
+        {
+            return self.apply_ui_attachment(asset, bytes, revision, request, descriptors);
+        }
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if context.allocated_identity().is_none() {
+            if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
+                return Ok(result);
+            }
+        } else if request.operation.as_str() != "ui.widget_create" {
+            return Err(invalid("UI allocation is only valid for widget_create"));
+        }
+        layout_adapter::apply_with_allocation(
+            self,
+            asset,
+            bytes,
+            revision,
+            request,
+            Some(descriptors),
+            context.allocated_identity(),
+        )
     }
     fn prepare_extraction(
         &self,

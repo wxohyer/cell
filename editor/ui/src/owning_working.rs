@@ -249,6 +249,7 @@ pub struct UiOwningWorking {
     ui_bytes: usize,
     initial_embedded_bytes: usize,
     semantic_nodes: Arc<BTreeMap<UiNodeId, cell_semantics::SemanticNode>>,
+    full_metadata: crate::project_adapter::domain_full::UiFullMetadata,
 }
 impl UiOwningWorking {
     pub(crate) fn open(
@@ -284,8 +285,14 @@ impl UiOwningWorking {
             LayoutBudget::default().max_bytes,
         )
         .map_err(invalid)?;
+        let full_snapshot = crate::UiProjectAdapter::owning_snapshot(asset, &base)?;
+        let full_metadata = crate::project_adapter::domain_full::UiFullMetadata::new(
+            &base,
+            &references,
+            &full_snapshot,
+        )?;
         let semantic_nodes = Arc::new(
-            crate::UiProjectAdapter::owning_snapshot(asset, &base)?
+            full_snapshot
                 .nodes
                 .into_iter()
                 .filter_map(|node| {
@@ -313,6 +320,7 @@ impl UiOwningWorking {
             ui_bytes,
             initial_embedded_bytes,
             semantic_nodes,
+            full_metadata,
         }))
     }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
@@ -327,6 +335,12 @@ impl UiOwningWorking {
     }
     pub fn stylesheet(&self) -> &str {
         &self.base.stylesheet
+    }
+    pub(crate) fn full_metadata(&self) -> &crate::project_adapter::domain_full::UiFullMetadata {
+        &self.full_metadata
+    }
+    pub(crate) fn owning_asset(&self) -> AssetId {
+        self.asset
     }
     pub fn nodes(&self) -> impl Clone + ExactSizeIterator<Item = &UiLayoutNode> {
         UiNodes {
@@ -771,6 +785,12 @@ impl UiOwningWorking {
                 .map_err(|_| budget("collection work overflow"))?;
             self.validate_node(node)?;
             let old = self.node(*id).unwrap();
+            next.full_metadata.replace_node(
+                old,
+                node,
+                &self.semantic_node(old)?,
+                &self.semantic_node(node)?,
+            )?;
             next.text_bytes = next
                 .text_bytes
                 .checked_sub(effect::text_len(old))
@@ -803,6 +823,10 @@ impl UiOwningWorking {
     }
 }
 impl ProjectDomainWorkingState for UiOwningWorking {
+    fn preparation_metrics(&self) -> Option<cell_project::ProjectDomainPreparationMetrics> {
+        self.full_metadata
+            .preparation_metrics(self.total_bytes().ok()? as u64)
+    }
     fn schema(&self) -> &str {
         crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA
     }

@@ -4,6 +4,9 @@
 > 当前基线：`cb2e7972`（含蓝图界面 V3）；本次未复跑旧验收。代表性入口须在接线时重新
 > 搜索其实际调用者，不宣称已穷尽 transitive callsite。三条首片见[进展账本](large-document-p4-p6-progress.md)。
 
+2026-10-29 后续[三类生产消费者源码复核](p4-consumer-source-audit.md)已沿CLI/Agent、Run与
+资源交换导出追踪正式来源/预算/取消；仅静态准备，不将A0接口片计为生产接线或局部读收益。
+
 统一语义见[文档根读取合同](../architecture/document-root-read-contract.md)。阶段依赖与容量范围见
 [大文档实施计划](large-document-authoring-implementation-plan.md)，格式范围见
 [ADR-0035](../adr/0035-single-project-format-baseline.md)，canonical Saved 见

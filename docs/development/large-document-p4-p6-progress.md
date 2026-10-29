@@ -197,3 +197,13 @@ exact-read holder；其余23旧hash不变。knownholder从15增16，仍无生产
 本片不改产品/validator，不重跑既有产品绿门或工具13回归；给下一项新执行明确原生
 argv+exit、stdout/stderr及path+sha采集配方。全部artifactBytesVerified=false、无GUI/final
 升级。证据目录 `/Volumes/App/codex/cell-p6-current-ledger-20261029/qa/`。
+
+## 14. P4 三类生产消费者静态接线复核
+
+[源码复核](p4-consumer-source-audit.md)绑定9ce1a26e的40文件/69符号区间，逐字节核基线。
+CLI/Agent分页在Full正文/关系/snapshot之后；当前query context未贯穿正文阶段。Run保完整
+冻结bytes和后续exact payload，SavedPublished metadata与交换SavedOnly的current metadata
+不同。三链未调用A0 Full job，不能宣称生产局部读取或容量收益。
+
+无新wire的有限候选与作者元数据/外层累计预算前置已列明，未改变既有阶段依赖或接生产；
+本片仅静态审计及文档，未跑产品测试/后端/性能/GUI，相关已绿门不重复。

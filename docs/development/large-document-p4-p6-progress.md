@@ -143,3 +143,12 @@ Published/Selected身份/精确CAS证据分开。测试原红与配方Source纠�
 此片独立提交后继续已批准的P4-A0后续与只读准备；R4D有界完整候选的具体新Effect/wire/
 新UI/Scene profile仍需具体设计审阅，不能因后台推进自动启用。真实删除和GUI/渲染、Preview
 边界不变，normal_project_ready仍false。下一片源码/预算/lifecycle问题按已批准合同冻结。
+
+## 10. 后续有界完整候选提案（待具体审阅）
+
+[架构提案](../architecture/r4d-bounded-full-candidates-proposal.md)与
+[实施拆分](r4d-full-candidate-plan.md)已形成Proposed稿，包含DomainFull、受控身份派生、
+UI真实父边Slot、Scene无Inline完整root及新profile数值的具体待定项。总体R4D方向已批准，
+这些新增持久wire/nonce/root/profile尚无G0具体批准，不因持续后台工作自动启用。
+文档交付不算实现/测试/Native或IDB通过。已批准的A0精确Saved读取和P5独立只读准备
+继续推进，真实删除、GUI/属性/渲染和Preview边界不变。

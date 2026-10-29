@@ -243,7 +243,7 @@
     {
       "id": "lifecycle",
       "path": "project/src/reference_lifecycle.rs",
-      "sha256": "a37994bce301fbca53fef3dee32c864fd6d0a98cead67220efca231d4cddd97e",
+      "sha256": "afb69463ff079efe7855b2d14f17e0065eaae2fa9c0859532484ce990e5e35cf",
       "anchors": [
         "pub(crate) struct ReferenceReadAuthority {",
         "pub(crate) async fn open_confirmed_creation"

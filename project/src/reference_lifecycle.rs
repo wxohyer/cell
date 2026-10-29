@@ -338,6 +338,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         })?;
         if !profile.operations.contains(&action.operation.as_str())
+            || !adapter.supports_incremental_action(action)
             || adapter.requires_local_identity_allocation(action)
         {
             return Err(ProjectCommandError::new(
@@ -362,7 +363,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .ok_or_else(|| {
                 ProjectCommandError::new(ProjectErrorCode::Unsupported, "domain action unsupported")
             })?;
-        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
         let mut budget = refs::Budget::hot();
         let delta = refs::encode(&applied.delta, profile.max_delta_bytes, &mut budget)?;
         let forward = refs::encode(&applied.diff, profile.max_paired_diff_bytes, &mut budget)?;
@@ -409,6 +409,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 *asset,
             ));
         }
+        // 临时同值证明先由原来源重算，不能当持久delta解码；真实修改仍完整校验。
+        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
         let next = body.transition(&applied.delta, false)?;
         refs::require(
             next.referenced_assets() == body.referenced_assets(),

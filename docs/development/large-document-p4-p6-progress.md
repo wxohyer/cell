@@ -130,3 +130,16 @@ P5-A全图、真实IDB、GC或删除通过。该registry依赖已审P4源码，P
 family/配额不变。说明与证据见[连线V2后续审计](blueprint-wire-editing-v2.md)。
 当前6项Core及双端reader、P5探针和P6工具绿不替代这个机器门；修后current-format、
 docs与diff回执独立保存，原红不覆盖。后续R4D受限属性、R4E引用和R4F接入仍按NEXT推进。
+
+## 9. R4D-P1 受限属性核心门已验
+
+[属性交付](blueprint-restricted-properties.md)及[ADR-0048](../adr/0048-restricted-blueprint-properties.md)
+记录title/enabled和Float/Integer/Boolean/Text的严格value三元组、同值proof/ResultOnly、
+原NodeDelta/预算/身份不变及能力limitations。Core preview与accept同准入，真实delta仍严格
+持久校验。领域oracle4、真实Native/Chrome公共case各1及实际CLI核心链均通过，分别计证据。
+CLI同一项目28原CID，三进程均正常close，两次新PID冷开继续编辑保存；保存来源按明确
+Published/Selected身份/精确CAS证据分开。测试原红与配方Source纠正保留，不重发writer。
+
+此片独立提交后继续已批准的P4-A0后续与只读准备；R4D有界完整候选的具体新Effect/wire/
+新UI/Scene profile仍需具体设计审阅，不能因后台推进自动启用。真实删除和GUI/渲染、Preview
+边界不变，normal_project_ready仍false。下一片源码/预算/lifecycle问题按已批准合同冻结。

@@ -272,6 +272,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         schema: &str,
         delta: &serde_json::Value,
     ) -> Result<&'static [&'static str], ProjectCommandError> {
+        if delta.get("property_noop").is_some() {
+            return Err(invalid_request(
+                "property no-op proof cannot enter persistent history",
+            ));
+        }
         if schema != crate::program_adapter::incremental::PROGRAM_SCHEMA {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -296,6 +301,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "blueprint.nodes_delete",
                 "blueprint.pin_connect",
                 "blueprint.pin_disconnect",
+                "blueprint.property_set",
             ],
             max_body_bytes: 32 * 1024 * 1024,
             max_delta_bytes: 4 * 1024 * 1024,
@@ -313,11 +319,19 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         crate::encode_program(&crate::decode_program(bytes)?)
     }
+    fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
+        // Reference 只开放首片字段；同一 operation 的库覆盖、签名和复合值
+        // 不能因 property_set 注册而取得普通项目 producer。实际节点模板由
+        // resident reducer 在完整 owning Ref 上继续核验。
+        request.operation.as_str() != "blueprint.property_set"
+            || is_reference_property_request(request)
+    }
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         matches!(
             request.operation.as_str(),
             "blueprint.nodes_move" | "blueprint.pin_connect" | "blueprint.pin_disconnect"
-        ) || request.operation.as_str() == "blueprint.library_error_mode"
+        ) || is_reference_property_request(request)
+            || request.operation.as_str() == "blueprint.library_error_mode"
             || crate::function_library::is_context_request(request)
             || crate::function_library::is_override_request(request)
     }
@@ -497,6 +511,32 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             sources,
         )
     }
+}
+
+/// 普通独立 Blueprint 属性 producer 的请求侧门槛。这里不能读取节点，
+/// value 的 Template / NodeProperty / SemanticValue 三元组由 Working 核验。
+pub(crate) fn is_reference_property_request(request: &SemanticActionRequest) -> bool {
+    if request.operation.as_str() != "blueprint.property_set" {
+        return false;
+    }
+    let (Ok(property), Ok(value)) = (
+        argument_text(request, "blueprint.property_name"),
+        argument(request, "blueprint.property_value"),
+    ) else {
+        return false;
+    };
+    matches!(
+        (property, value),
+        ("blueprint.title", SemanticValue::Text(_))
+            | ("blueprint.enabled", SemanticValue::Bool(_))
+            | (
+                "blueprint.value",
+                SemanticValue::Number(_)
+                    | SemanticValue::Integer(_)
+                    | SemanticValue::Bool(_)
+                    | SemanticValue::Text(_)
+            )
+    )
 }
 pub(crate) fn validate_identities(editor: &BlueprintEditor) -> Result<(), ProjectCommandError> {
     let mut nodes = std::collections::BTreeSet::new();

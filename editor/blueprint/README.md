@@ -40,7 +40,9 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 重复连接和空断开先走正式验证，再以精确临时证明返回零历史、零作者版本变化；
 该证明不能持久化或回放。旧节点增量格式不变，连线仍受原结构预算和独立图范围限制。
 实际验证见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
-复制／粘贴及节点字段配置的 Reference producer 按后续阶段接入。
+普通独立Blueprint的title、enabled与四literal value已接Reference受限producer，见
+[属性交付](../../docs/development/blueprint-restricted-properties.md)；仅无窗口/CLI核心验收，
+GUI属性面板另验。复制/粘贴、其它字段、Library/Shared按后续阶段接入。
 
 ## 身份与编辑
 

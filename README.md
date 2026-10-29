@@ -9,7 +9,8 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 Core/CLI/Agent以实际producer和当前权限的有效能力为准。普通独立Blueprint的基础
 节点、连线与第三版界面闭环已单独完成限定Native验收，见
 [蓝图界面交付记录](docs/development/blueprint-ui-workflow-v3.md)；其它领域GUI及尚未
-接入的属性等写能力继续按矩阵推进，Preview优化继续暂停。
+接入的字段及界面能力继续按矩阵推进；普通独立Blueprint受限属性的核心/CLI验收见
+[属性交付](docs/development/blueprint-restricted-properties.md)，Preview优化继续暂停。
 
 ## 快速开始
 

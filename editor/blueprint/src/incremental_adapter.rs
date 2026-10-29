@@ -2086,6 +2086,25 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if matches!(self.base.document, Document::Program(_))
+            && crate::project_adapter::is_reference_property_request(request)
+        {
+            if !prepared.diff.changes.is_empty()
+                || !prepared.reverse_diff.changes.is_empty()
+                || prepared.delta.get("property_noop").is_none()
+            {
+                return Ok(false);
+            }
+            // 重新走同一个有界 reducer：完整 Ref、原 revision、精确字段类型、
+            // 原值及请求均参与证明。空 Diff 或浮点 PartialEq 不能证明同值。
+            let Some(verified) = self.prepare_action(asset, revision, request)? else {
+                return Ok(false);
+            };
+            return Ok(verified.delta.get("property_noop").is_some()
+                && verified.diff.changes.is_empty()
+                && verified.reverse_diff.changes.is_empty()
+                && exact_json_eq(&verified.delta, &prepared.delta));
+        }
         if matches!(
             request.operation.as_str(),
             "blueprint.pin_connect" | "blueprint.pin_disconnect"
@@ -2252,6 +2271,38 @@ impl ProjectDomainWorkingState for Working {
             {
                 return Ok(None);
             }
+            if matches!(self.base.document, Document::Program(_))
+                && property == "blueprint.value"
+                && !matches!(
+                    (
+                        before.node.template,
+                        &before.node.property,
+                        crate::project_adapter::argument(request, "blueprint.property_value")?,
+                    ),
+                    (
+                        NodeTemplate::Float,
+                        NodeProperty::Float(_),
+                        SemanticValue::Number(_)
+                    ) | (
+                        NodeTemplate::Integer,
+                        NodeProperty::Integer(_),
+                        SemanticValue::Integer(_)
+                    ) | (
+                        NodeTemplate::Boolean,
+                        NodeProperty::Boolean(_),
+                        SemanticValue::Bool(_)
+                    ) | (
+                        NodeTemplate::Text,
+                        NodeProperty::Text(_),
+                        SemanticValue::Text(_)
+                    )
+                )
+            {
+                // Text property 也用于 String / Name，scalar() 还包含 Object、
+                // Color、Vector 与 Duration；这些均不属于普通项目的首片 value。
+                // Library / embedded 原增量能力仍由各自 Adapter 管理。
+                return Ok(None);
+            }
             Some(property.as_str())
         } else {
             None
@@ -2337,25 +2388,6 @@ impl ProjectDomainWorkingState for Working {
         }
         // Prepare validates the exact reversible payload before any Project mutation.
         self.apply(&delta, false)?;
-        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
-            asset.into_raw(),
-            target,
-            revision
-                .checked_add(1)
-                .ok_or_else(|| invalid("author revision exhausted"))?,
-            &editor,
-            registry,
-        )
-        .node_family_snapshot(id)
-        .expect("scalar reducer retains node");
-        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
-            behavior::normalize_graph_node(node);
-        }
-        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
-            .map_err(|error| invalid(error.to_string()))?;
-        let mut reverse_diff =
-            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
-                .map_err(|error| invalid(error.to_string()))?;
         let (field, old, new) = match &delta.edit {
             FieldDelta::Title { before, after } => {
                 ("behavior.node_title", json(before)?, json(after)?)
@@ -2373,7 +2405,37 @@ impl ProjectDomainWorkingState for Working {
                 ("behavior.node_presentation", json(before)?, json(after)?)
             }
         };
-        if !exact_json_eq(&old, &new) {
+        let unchanged = exact_json_eq(&old, &new);
+        let property_noop = unchanged
+            && matches!(self.base.document, Document::Program(_))
+            && crate::project_adapter::is_reference_property_request(request);
+        // 同值证明不需要下一个作者版本；即使版本空间已耗尽，也继续完整核验。
+        // 真正改变仍须取得合法的新版本，不能以空 Diff 绕过溢出检查。
+        let next_revision = if property_noop {
+            revision
+        } else {
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?
+        };
+        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            next_revision,
+            &editor,
+            registry,
+        )
+        .node_family_snapshot(id)
+        .expect("scalar reducer retains node");
+        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
+            behavior::normalize_graph_node(node);
+        }
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        if !unchanged {
             let change = |before, after| SemanticChange::PropertyChanged {
                 target: request.target.clone(),
                 property: name(field),
@@ -2390,6 +2452,24 @@ impl ProjectDomainWorkingState for Working {
         if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
             return Ok(None);
         }
+        if property_noop {
+            if !diff.changes.is_empty() || !reverse_diff.changes.is_empty() {
+                return Err(invalid("unchanged property has nonempty semantic diff"));
+            }
+            // 仅 Project verified_noop_action 可消费；不构造可回放的空 Effect。
+            // 请求与原 revision 均被冻结，重算后的精确 JSON 必须完全一致。
+            let proof = serde_json::json!({"property_noop": {
+                "revision": revision, "request": request, "delta": delta,
+            }});
+            if json_len(&proof) > MAX_DELTA_BYTES {
+                return Ok(None);
+            }
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: proof,
+                diff,
+                reverse_diff,
+            }));
+        }
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,
             diff,
@@ -2401,6 +2481,9 @@ impl ProjectDomainWorkingState for Working {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if delta.get("property_noop").is_some() {
+            return Err(invalid("property no-op proof cannot be replayed"));
+        }
         if delta.get("topology").is_some() {
             topology::validate_persisted(self.base.asset, delta)?;
             let delta =

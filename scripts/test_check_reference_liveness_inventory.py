@@ -126,6 +126,28 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(result['inventory_status'], 'FAIL', result)
                 self.assert_closed(result)
 
+    def test_exact_saved_holder_closed_set_rejects_missing_duplicate_and_unknown(self):
+        original = json.loads((ROOT/'scripts/data/reference-liveness-inventory.json').read_text())
+        baseline = MODULE.check_inventory(ROOT)
+        self.assertEqual(baseline['inventory_status'], 'PASS', baseline)
+        self.assert_closed(baseline)
+        holders = original['root_holders']
+        selected = [row for row in holders if row['id'] == 'exact_saved_read_jobs']
+        self.assertEqual(len(selected), 1)
+        variants = {
+            'missing': [row for row in holders if row['id'] != 'exact_saved_read_jobs'],
+            'duplicate': holders + [dict(selected[0])],
+            'unknown': [dict(row, id='unknown_saved_holder') if row['id'] == 'exact_saved_read_jobs' else row for row in holders],
+        }
+        for name, changed in variants.items():
+            with self.subTest(mutation=name):
+                registry = self.root/('holder-' + name + '.json')
+                registry.write_text(json.dumps(dict(original, root_holders=changed)))
+                result = MODULE.check_inventory(ROOT, registry)
+                self.assertEqual(result['inventory_status'], 'FAIL', result)
+                self.assertIn('INCOMPLETE_HOLDER_REGISTRY', [row['code'] for row in result['blockers']])
+                self.assert_closed(result)
+
     def test_repository_inventory_never_authorizes_deletion(self):
         result = MODULE.check_inventory(ROOT)
         self.assert_closed(result)

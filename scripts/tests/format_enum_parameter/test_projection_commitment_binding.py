@@ -34,7 +34,8 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
                     root, ROWS, {'formats': ROWS, 'non_envelope_version_types': []})
 
             self.assertEqual(errors(), [])
-            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 10)
+            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 12)
+            self.assertTrue({'decode_envelope', 'read_with_context'}.issubset(CHECKER._EPH_METHOD_PROFILE))
             cases = [
                 (edge, ''),
                 (edge, edge + '\n' + edge),
@@ -64,3 +65,53 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
             self.assertTrue(errors(parent=originals[PARENT] + '\n' + edge))
             self.assertEqual(errors(codec=originals[CODEC].replace(edge, 'mod /* exact child */ projection_commitment ;', 1)), [])
             self.assertEqual(errors(codec=originals[CODEC] + '\n#[cfg(test)] mod ignored { fn require() {} }'), [])
+
+    def test_32_saved_decode_helpers_keep_identity_raw_read_and_cancel_guards(self):
+        originals = {p: (ROOT / 'fixture' / p).read_text() for p in (PARENT, SCHEMA, CODEC)}
+        source = originals[CODEC]
+        with tempfile.TemporaryDirectory(dir=ROOT / 'tmp', prefix='saved-helper-') as temporary:
+            root = Path(temporary)
+            def errors(codec):
+                for path, original in originals.items():
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(codec if path == CODEC else original)
+                return CHECKER.enum_parameter_header_inventory_errors(
+                    root, ROWS, {'formats': ROWS, 'non_envelope_version_types': []})
+            self.assertEqual(errors(source), [])
+            self.assertTrue({'decode_envelope', 'read_with_context'}.issubset(CHECKER._EPH_METHOD_PROFILE))
+            # Independently delete each conjunct; no weaker identity predicate is accepted.
+            for guard in ['envelope.role == role && ', 'envelope.version == VERSION && ', ' && envelope.project == project']:
+                with self.subTest(identity_guard=guard):
+                    self.assertIn(guard, source)
+                    self.assertTrue(errors(source.replace(guard, '', 1)))
+            head = source.index('pub(crate) async fn read_with_context<')
+            tail = source.index('fn decode_envelope<', head)
+            helper = source[head:tail]
+            raw = 'let bytes = read_raw(storage, reference, project, role, b).await?;'
+            self.assertIn(raw, helper)
+            self.assertTrue(errors(source[:head] + helper.replace(raw, 'let bytes = Vec::new();', 1) + source[tail:]))
+            raw_guard = 'role != Role::RawBody'
+            self.assertIn(raw_guard, helper)
+            self.assertTrue(errors(source[:head] + helper.replace(raw_guard, 'true', 1) + source[tail:]))
+            # All three cancellation gates are separate obligations, including final delivery.
+            gate = 'context.check(0).map_err(io)?;'
+            self.assertEqual(helper.count(gate), 3)
+            starts = []; offset = 0
+            while True:
+                at = helper.find(gate, offset)
+                if at < 0: break
+                starts.append(at); offset = at + len(gate)
+            for index, at in enumerate(starts):
+                with self.subTest(cancel_gate=index):
+                    changed = helper[:at] + helper[at + len(gate):]
+                    self.assertTrue(errors(source[:head] + changed + source[tail:]))
+            for addition in [
+                '\nfn unknown_saved_helper() {}',
+                '\nfn decode_envelope_shadow() {}',
+                '\nuse foreign::decode_envelope;',
+                '\nuse foreign::read_with_context;',
+            ]:
+                with self.subTest(extra_helper=addition):
+                    self.assertTrue(errors(source + addition))
+            self.assertEqual(errors(source.replace('fn decode_envelope<', 'fn /* same guarded helper */ decode_envelope<', 1)), [])

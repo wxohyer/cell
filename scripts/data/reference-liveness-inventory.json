@@ -21,7 +21,7 @@
     {
       "id": "codec",
       "path": "project/src/reference_format/codec.rs",
-      "sha256": "1e453b23391cf1fc09858151b07f85c4e75bb7b403141ddc2a0604ad561b2c60",
+      "sha256": "cabc33c3585e669083a1eaf9e73d864ea647c9790ef32e797197f4a80494f607",
       "anchors": [
         "pub(crate) async fn read_raw",
         "pub(crate) async fn read<",
@@ -139,7 +139,7 @@
     {
       "id": "runtime",
       "path": "project/src/reference_format/runtime.rs",
-      "sha256": "d11e8b43f429da99ba97152835f85cacd4973125a36893027141e319c07f3dc6",
+      "sha256": "60dc54fa08dc099cc1d09efd6b8f91413c26dfe035ac6250ab5b43e505c98aa1",
       "anchors": [
         "pub(crate) struct Runtime {",
         "pub pending_reservations: PendingReservations,",
@@ -208,7 +208,7 @@
     {
       "id": "old_report",
       "path": "project/src/history.rs",
-      "sha256": "e2bf8ed0c108241cdfd1eb7a7b5c07abf1518f23ff14ce39781879d8ebcc585f",
+      "sha256": "8bbe3749ce68cc7a5bd62f57208732ecc94806d48b89db01b03518578d07886f",
       "anchors": [
         "pub async fn retention_report",
         "roots.extend(self.save_flight_retention_roots()?);"
@@ -243,7 +243,7 @@
     {
       "id": "lifecycle",
       "path": "project/src/reference_lifecycle.rs",
-      "sha256": "afb69463ff079efe7855b2d14f17e0065eaae2fa9c0859532484ce990e5e35cf",
+      "sha256": "d9ed4565f91671f2f1b14b831876fad8898022e16a6e23f8afc4f6451acab992",
       "anchors": [
         "pub(crate) struct ReferenceReadAuthority {",
         "pub(crate) async fn open_confirmed_creation"
@@ -256,6 +256,36 @@
       "anchors": [
         "ResultDetailsExpired",
         "pub struct ProjectSettledCommandFact"
+      ]
+    },
+    {
+      "id": "saved_read_lease",
+      "path": "project/src/saved_document_root_lease.rs",
+      "sha256": "c73a02bb2646581956b00e9604bbdff11b8628f18b14ccf460bf32405f9ab9ee",
+      "anchors": [
+        "pub struct ProjectSavedRootLease",
+        "fn saved_reader_credential",
+        "reference.unknown.is_some()"
+      ]
+    },
+    {
+      "id": "saved_read_job",
+      "path": "project/src/saved_document_root_reader.rs",
+      "sha256": "56e3b610579214ead1e1fbf586436fdefd56e521dade80f629206504fe7145f3",
+      "anchors": [
+        "pub struct ProjectFullSavedReader",
+        "validate_saved_root_lease",
+        "BlobId::for_bytes"
+      ]
+    },
+    {
+      "id": "saved_read_meter",
+      "path": "project/src/document_read_meter.rs",
+      "sha256": "ce9346f346060a3e391599f286de16ec05c97e9fd4f48406f4e391a0578812d4",
+      "anchors": [
+        "pub struct ProjectSavedDocumentReadMeter",
+        "payload_phase",
+        "with_budget(upper)"
       ]
     }
   ],
@@ -962,6 +992,32 @@
       ],
       "blockers": [
         "Any new schema, holder or reader blocks progression"
+      ]
+    },
+    {
+      "id": "exact_saved_read_jobs",
+      "owner": "Original Session exact-revision credentials, metered pending reads and private Full cache",
+      "states": [
+        "metadata credential",
+        "pending source/payload verification",
+        "verified private cache",
+        "cancelled/dropped"
+      ],
+      "generation": "Original Weak Session lifecycle, strict observed Published PR and current Principal; no persistent reader generation",
+      "acquisition": "Metadata lease after project.view/asset.view; exact immutable revision/content/profile, actual source checked on reads",
+      "handoff": "Awaited original Port/source checks; local result installed only after digest/authority/cancellation; drop releases RAM only",
+      "storage": "volatile",
+      "future_cas_reads": "bootstrap/HEAD and selected binding; payload on miss; cached hit still checks source; no durable CAS pin",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "saved_read_lease",
+        "saved_read_job",
+        "saved_read_meter"
+      ],
+      "blockers": [
+        "No cross-process reader registration or maintenance fence",
+        "Immutable content observation is not a global retention root snapshot",
+        "No GC/deletion authorization"
       ]
     }
   ]

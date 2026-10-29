@@ -182,21 +182,34 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
         context: &cell_storage::OperationContext,
     ) -> Result<(), crate::ProjectSessionPortError> {
+        self.verify_read_authority_with_storage(&self.storage, context, None)
+            .await
+    }
+    pub(crate) async fn verify_read_authority_with_storage<R: AsyncStorage>(
+        &self,
+        storage: &R,
+        context: &cell_storage::OperationContext,
+        budget: Option<&mut refs::Budget>,
+    ) -> Result<(), crate::ProjectSessionPortError> {
         if let Some(reference) = &self.reference {
-            return reference
-                .verify_read_source(&self.storage, context)
-                .await
-                .map_err(|e| {
-                    crate::ProjectSessionPortError::from_command(
-                        "verify project read source",
-                        if e.code == ProjectErrorCode::InvalidRequest {
-                            ProjectErrorCode::RevisionConflict
-                        } else {
-                            e.code
-                        },
-                        e.message,
-                    )
-                });
+            let verified = if let Some(budget) = budget {
+                reference
+                    .verify_read_source_with_budget(storage, context, budget)
+                    .await
+            } else {
+                reference.verify_read_source(storage, context).await
+            };
+            return verified.map_err(|e| {
+                crate::ProjectSessionPortError::from_command(
+                    "verify project read source",
+                    if e.code == ProjectErrorCode::InvalidRequest {
+                        ProjectErrorCode::RevisionConflict
+                    } else {
+                        e.code
+                    },
+                    e.message,
+                )
+            });
         }
         let expected = self
             .last_publication
@@ -209,7 +222,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "no verified HEAD",
                 )
             })?;
-        crate::resource_read::verify_head(&self.storage, expected, context).await
+        crate::resource_read::verify_head(storage, expected, context).await
     }
     pub(crate) fn require_reference_configuration_idle(&self) -> Result<(), ProjectCommandError> {
         #[cfg(feature = "memory-first-authoring")]

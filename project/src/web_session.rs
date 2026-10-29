@@ -595,6 +595,93 @@ impl ProjectSessionQueryPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn session_saved_root_lease(
+        &self,
+        request: crate::ProjectFullSavedReadRequest,
+        max_retained_bytes: u64,
+    ) -> Result<crate::ProjectSavedRootLease, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "session saved root lease",
+                "resource session is busy",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::ExternalConflict,
+                "session saved root lease",
+                "external project generation changed",
+            ));
+        }
+        resource.session_saved_root_lease(&self.principal, request, max_retained_bytes)
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn validate_saved_root_lease<'a>(
+        &'a self,
+        lease: &'a crate::ProjectSavedRootLease,
+        context: &'a OperationContext,
+        meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("validate saved root lease", e))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "validate saved root lease",
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .validate_saved_root_lease(&self.principal, lease, context, meter)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "validate saved root lease",
+                    "external project generation changed during read",
+                ));
+            }
+            Ok(())
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn read_saved_root_full<'a>(
+        &'a self,
+        lease: &'a crate::ProjectSavedRootLease,
+        context: &'a OperationContext,
+        meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("read saved root full", e))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read saved root full",
+                    "external project generation changed",
+                ));
+            }
+            let read = resource
+                .read_saved_root_full(&self.principal, lease, context, meter)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read saved root full",
+                    "external project generation changed during read",
+                ));
+            }
+            Ok(read)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         project: db::ProjectId,

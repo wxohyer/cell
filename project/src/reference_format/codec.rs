@@ -990,13 +990,42 @@ pub(crate) async fn read<S: AsyncStorage, T: DeserializeOwned + Serialize>(
         "raw body cannot be decoded as typed envelope",
     )?;
     let bytes = read_raw(storage, reference, project, role, b).await?;
-    let envelope: Envelope<T> = decode(&bytes, role, b)?;
+    decode_envelope(&bytes, project, role, b)
+}
+/// 仅受控 reader 增加同步 decode 前后取消点，仍使用原 raw 读/hash 与同一 envelope 校验。
+pub(crate) async fn read_with_context<S: AsyncStorage, T: DeserializeOwned + Serialize>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+    context: &OperationContext,
+) -> Result<T> {
+    context.check(0).map_err(io)?;
+    require(
+        role != Role::RawBody,
+        "raw body cannot be decoded as typed envelope",
+    )?;
+    let bytes = read_raw(storage, reference, project, role, b).await?;
+    context.check(0).map_err(io)?;
+    let decoded = decode_envelope(&bytes, project, role, b);
+    context.check(0).map_err(io)?;
+    decoded
+}
+fn decode_envelope<T: DeserializeOwned + Serialize>(
+    bytes: &[u8],
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    let envelope: Envelope<T> = decode(bytes, role, b)?;
     require(
         envelope.role == role && envelope.version == VERSION && envelope.project == project,
         "object envelope identity",
     )?;
     Ok(envelope.payload)
 }
+
 pub(super) async fn head_bytes<S: AsyncStorage>(storage: &S) -> Result<Option<Vec<u8>>> {
     let path = VirtualPath::new(
         StorageScheme::Project,
@@ -1041,6 +1070,23 @@ pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
     project: ProjectId,
     context: &OperationContext,
 ) -> Result<()> {
+    verify_bootstrap_in(storage, project, context, None).await
+}
+pub(crate) async fn verify_bootstrap_with_budget<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    context: &OperationContext,
+    budget: &mut Budget,
+) -> Result<()> {
+    verify_bootstrap_in(storage, project, context, Some(budget)).await
+}
+async fn verify_bootstrap_in<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    context: &OperationContext,
+    budget: Option<&mut Budget>,
+) -> Result<()> {
+    let metered = budget.is_some();
     context.check(0).map_err(io)?;
     let path = VirtualPath::new(StorageScheme::Project, "project.json").map_err(io)?;
     let metadata = storage.metadata_async(&path).await.map_err(io)?;
@@ -1052,7 +1098,17 @@ pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
         .read_async(&path, &context.clone().with_budget(4096))
         .await
         .map_err(io)?;
-    let expected = encode(&Bootstrap::new(project), CONTROL_BYTES, &mut Budget::cold())?;
+    if metered {
+        context.check(0).map_err(io)?;
+    }
+    let expected = if let Some(budget) = budget {
+        encode(&Bootstrap::new(project), CONTROL_BYTES, budget)?
+    } else {
+        encode(&Bootstrap::new(project), CONTROL_BYTES, &mut Budget::cold())?
+    };
+    if metered {
+        context.check(0).map_err(io)?;
+    }
     require(
         bytes == expected,
         "project bootstrap identity/source changed",

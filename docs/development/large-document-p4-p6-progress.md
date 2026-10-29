@@ -165,3 +165,24 @@ Sol低档QA19项及正反CLI均通过，预算/非法文本在JSON编码前拒�
 5bc6d1998b848cbc851408e62b9e6342f4adba6c6ab01aa594862702a1623fc5，原日志与来源
 快照在`/Volumes/App/codex/cell-p5-graph-oracle-20261029/qa/`。生产root覆盖、reader/维护
 屏障与删除仍未实现；所有结果固定BLOCKED/false，后续完整walker另验。
+
+## 12. P4-A0-2 精确 Saved Full 接口片已验
+
+[交付说明](p4-exact-saved-read-job.md)记录opaque exact revision lease、当前可信Blueprint
+Fullprofile、严格Session PR、两项view/Principal/Weak/idle lane、长期原Budget与只读meter。
+原算法通过private storage/budget委托共用，旧None路径保原cold与错误顺序；旧codec read
+可逆抽取证明等价，read_raw逐字节未改。费用公式在设计/源码独立审核，drop后仍在job。
+
+Core9、新完整Native/真实IDB各1、正式旧None路径新增Native/真实IDB各1、原A0-1六项
+精确回归通过，按受影响分支去重共19。首次Web历史creation context误判Busy修后复验，
+原失败profile保留；真实active publisher/unknown/recovery守卫未弱化。旧5个resource_read
+fixture在原create入口基线阻塞，不计通过，由新正式None正负例补可执行范围，不修无关旧夹具。
+
+P5登记从27扩为30source证据，已审4处旧helper/注册差分，增加lease/job/meter及volatile
+exact-read holder；其余23旧hash不变。knownholder从15增16，仍无生产完整root快照，
+覆盖BLOCKED/删除false。A0-2没有新wire/GCpin/生产消费者/分页或容量；后续仍按相关
+领域/来源前置推进，重大DomainFull提案G0继续待审，不因持续任务自动批准。
+
+本片静态门fmt、current-format、portable32组、P5 inventory及3个定向holder回归通过，
+原9项codec保护逐字节保留，新增2helper精确绑定；未知/缺失holder仍拒绝。docs/diff通过，
+原format/holder首红和修后收据分别留存，不以静态PASS扩展19项功能范围。

@@ -1223,8 +1223,29 @@ impl Runtime {
         storage: &S,
         context: &cell_storage::OperationContext,
     ) -> Result<()> {
+        self.verify_read_source_in(storage, context, None).await
+    }
+    pub(crate) async fn verify_read_source_with_budget<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        context: &cell_storage::OperationContext,
+        budget: &mut Budget,
+    ) -> Result<()> {
+        self.verify_read_source_in(storage, context, Some(budget))
+            .await
+    }
+    async fn verify_read_source_in<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        context: &cell_storage::OperationContext,
+        budget: Option<&mut Budget>,
+    ) -> Result<()> {
         context.check(0).map_err(io)?;
-        codec::verify_bootstrap(storage, self.project, context).await?;
+        if let Some(budget) = budget {
+            codec::verify_bootstrap_with_budget(storage, self.project, context, budget).await?;
+        } else {
+            codec::verify_bootstrap(storage, self.project, context).await?;
+        }
         let actual = codec::head_bytes(storage)
             .await?
             .ok_or_else(|| invalid("project HEAD missing"))?;
@@ -1248,6 +1269,31 @@ impl Runtime {
         record: &db::AssetRevision,
         domain: &dyn crate::ProjectDomainAdapter,
     ) -> Result<()> {
+        let mut budget = Budget::cold();
+        self.validate_saved_binding_in(storage, owner, record, domain, &mut budget, None)
+            .await
+    }
+    pub(crate) async fn validate_saved_binding_with_budget<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        owner: db::AssetId,
+        record: &db::AssetRevision,
+        domain: &dyn crate::ProjectDomainAdapter,
+        budget: &mut Budget,
+        context: &cell_storage::OperationContext,
+    ) -> Result<()> {
+        self.validate_saved_binding_in(storage, owner, record, domain, budget, Some(context))
+            .await
+    }
+    async fn validate_saved_binding_in<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        owner: db::AssetId,
+        record: &db::AssetRevision,
+        domain: &dyn crate::ProjectDomainAdapter,
+        b: &mut Budget,
+        reader_context: Option<&cell_storage::OperationContext>,
+    ) -> Result<()> {
         require(record.asset_id == owner, "Saved read exact revision owner")?;
         let Some(selected) = self.selections.get(&owner) else {
             // SparseSaved没有当前选择时仍是原精确版本读；底层owner/hash/domain校验保持。
@@ -1257,13 +1303,22 @@ impl Runtime {
         if record.id != selected.revision {
             return Ok(());
         }
-        let mut b = Budget::cold();
-        let content = saved_content_reference(self.project, selected, record, &mut b)?;
+        let content = saved_content_reference(self.project, selected, record, b)?;
         let r = self
             .images
-            .get(&selected.image.to_string(), &mut b)?
+            .get(&selected.image.to_string(), b)?
             .ok_or_else(|| invalid("selected image missing"))?;
-        let image: Image = codec::read(storage, r, self.project, Role::Image, &mut b).await?;
-        verify_saved_image(self.project, selected, &content, &image, domain, &mut b)
+        let image: Image = if let Some(context) = reader_context {
+            // 原 lexical preflight 失败不会返回已用 work；先扣其最大控制输入投影。
+            b.work(
+                CONTROL_BYTES
+                    .checked_add(100_000)
+                    .ok_or_else(|| budget("Saved Image projection overflow"))?,
+            )?;
+            codec::read_with_context(storage, r, self.project, Role::Image, b, context).await?
+        } else {
+            codec::read(storage, r, self.project, Role::Image, b).await?
+        };
+        verify_saved_image(self.project, selected, &content, &image, domain, b)
     }
 }

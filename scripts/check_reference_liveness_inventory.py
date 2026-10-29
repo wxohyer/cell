@@ -29,7 +29,7 @@ ROLE_VARIANTS = (
 HOLDER_IDS = (
     "disk_roots", "runtime", "pending", "projection", "flush", "save", "unknown",
     "creation", "import", "saved_history_archive", "pins", "resident_lease",
-    "external_readers", "old_report", "future_roots",
+    "external_readers", "old_report", "future_roots", "exact_saved_read_jobs",
 )
 
 

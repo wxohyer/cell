@@ -163,3 +163,18 @@ Folders、ResourceArchive 三层根并依赖 R4C；B2 按相关 R4D/E/F 推广�
 受影响消费者；A1 同时计页写入与全文 encode/hash/验证、CPU/I/O/峰值，陌生根完整验证与
 已验证根局部读分别验。GUI/属性/渲染后置、Preview 暂停，当前 Full 准备不能填为这些轴通过。
 P5 删除保护与剩余边见[生存期合同](project-object-liveness-contract.md)。
+
+## 7. A0-2 当前精确 Saved 接口片
+
+[精确Saved Full读作业](../development/p4-exact-saved-read-job.md)已按批准A0范围实现。
+显式Project/Asset/AssetRevision与observed Published PR，源是原Session已知active/retired
+Catalog的唯一immutable content，不自动选择当前Selected或Published；source codec/version
+是当前可信Full验证profile，不伪造历史ImageId或canonical equality。此进程内命名精化
+不改变CLI source:saved现有Published语义，不新增持久wire或选择器。
+
+同步lease只冻结metadata，首次read才核实际Bootstrap/HEAD。每次含cache hit复核原
+Principal、两项view权限、Weak生命周期、原PR/record/profile及真实idle lane；缓存不能
+迁移Port/跨发布延用，新PR须新job但可显式指同一旧revision。source/IO/原Budget累计
+收费先于工作，失败/cancel/future drop保留；同步hash/validate只前后取消，不是抢占或deadline。
+已验证缓存不重读正文，HEAD/Bootstrap检查不等于全项目存在性/完整性证明，亦无磁盘GC pin。
+具体公式、真实后端及旧API补验/基线fixture阻塞均以交付记录分账，不称分页/容量完成。

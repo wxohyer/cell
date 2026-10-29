@@ -1,5 +1,7 @@
 //! 原 Session 的有效 producer 投影；schema 注册、当前权限与动态准入分别表达。
 use super::*;
+use crate::reference_format as refs;
+const MAX_CREATION_QUERY_KINDS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectEffectiveCapabilitiesQuery {
@@ -7,6 +9,9 @@ pub struct ProjectEffectiveCapabilitiesQuery {
     pub expected_revision: ProjectRevision,
     pub expected_cursor: ProjectEditCursor,
     pub asset: Option<db::AssetId>,
+    /// Host 请求的候选类型；不由 Core 猜测应用模板或按扩展名分派。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub create_kinds: Vec<db::AssetKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +36,15 @@ pub struct ProjectEffectiveOperationCapability {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectEffectiveAssetCreationCapability {
+    pub kind: db::AssetKind,
+    pub implemented: bool,
+    pub authorized: bool,
+    pub supported: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectEffectiveCapabilities {
     pub project: db::ProjectId,
     pub revision: ProjectRevision,
@@ -41,6 +55,8 @@ pub struct ProjectEffectiveCapabilities {
     pub normal_project_ready: bool,
     pub commands: Vec<ProjectEffectiveCommandCapability>,
     pub domain_operations: Vec<ProjectEffectiveOperationCapability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asset_creation: Vec<ProjectEffectiveAssetCreationCapability>,
     pub settings_fields: Vec<String>,
     pub unchanged_settings_fields: Vec<String>,
     pub limitations: Vec<String>,
@@ -74,6 +90,77 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         })?;
         let writable = self.access_mode == ProjectAccessMode::Writable;
+        if query.create_kinds.len() > MAX_CREATION_QUERY_KINDS {
+            return Err(refs::budget("creation capability kind count"));
+        }
+        if query.create_kinds.iter().any(|kind| matches!(kind,
+            db::AssetKind::Custom(value) if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control))) {
+            return Err(refs::invalid("creation capability custom kind must be a bounded nonempty name"));
+        }
+        let create_authorized = self.authorize(principal, "project.resource.create").is_ok();
+        let known = self
+            .state
+            .catalog
+            .assets
+            .len()
+            .checked_add(self.state.catalog.retired_assets.len())
+            .ok_or_else(|| refs::budget("creation capability identity count"))?;
+        let mut asset_creation = Vec::new();
+        for kind in &query.create_kinds {
+            if asset_creation
+                .iter()
+                .any(|row: &ProjectEffectiveAssetCreationCapability| row.kind == *kind)
+            {
+                continue;
+            }
+            let mut matching = self
+                .domain_adapters
+                .iter()
+                .filter(|adapter| adapter.supports(kind));
+            let adapter = matching.next();
+            let reason = if matching.next().is_some() {
+                Some("ambiguous_domain")
+            } else if let Some(adapter) = adapter {
+                if refs::descriptor(adapter.as_ref()).is_err() {
+                    Some("no_persistence_profile")
+                } else if !adapter
+                    .initial_document_size_upper_bound()
+                    .is_some_and(|bound| {
+                        bound > 0
+                            && adapter
+                                .persistence_descriptor()
+                                .is_some_and(|profile| bound as u64 <= profile.max_body_bytes)
+                    })
+                {
+                    Some("no_creation_factory")
+                } else {
+                    None
+                }
+            } else {
+                Some("no_domain")
+            };
+            let implemented = reason.is_none();
+            let reason = reason.or_else(|| {
+                if !create_authorized {
+                    Some("permission_denied")
+                } else if !writable {
+                    Some("read_only")
+                } else if self.state.catalog.assets.len() >= refs::MAX_ACTIVE_AUTHORS {
+                    Some("owner_limit")
+                } else if known >= refs::MAX_KNOWN_RESOURCE_IDENTITIES {
+                    Some("known_identity_limit")
+                } else {
+                    None
+                }
+            });
+            asset_creation.push(ProjectEffectiveAssetCreationCapability {
+                kind: kind.clone(),
+                implemented,
+                authorized: create_authorized,
+                supported: reason.is_none(),
+                reason: reason.map(str::to_owned),
+            });
+        }
         let mut commands = Vec::new();
         let push = |commands: &mut Vec<ProjectEffectiveCommandCapability>,
                     tag: &str,
@@ -122,7 +209,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             settings_authorized,
             false,
         );
-        // 原 profile 保证 resident owners<=2；查询只核这些现有owner，不扫描全Catalog。
+        // 原 profile 保证 resident owners<=MAX_ACTIVE_AUTHORS；查询只核这些现有owner，不扫描全Catalog。
         // 未支持的拓扑不在此伪造能力，具体选择/预算仍由prepare判定。
         let save_authorized = (reference.settings == reference.selected_settings
             || settings_authorized)
@@ -183,6 +270,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.authorize(principal, "project.resource.create").is_ok(),
             false,
         );
+        if !asset_creation.is_empty() {
+            let aggregate = commands
+                .last_mut()
+                .expect("create capability just appended");
+            aggregate.implemented = asset_creation.iter().any(|row| row.implemented);
+            aggregate.supported = asset_creation.iter().any(|row| row.supported);
+            aggregate.reason = if aggregate.supported {
+                None
+            } else {
+                asset_creation
+                    .iter()
+                    .find(|row| row.implemented)
+                    .or_else(|| asset_creation.first())
+                    .and_then(|row| row.reason.clone())
+            };
+        }
         push(
             &mut commands,
             "duplicate_assets",
@@ -342,6 +445,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             normal_project_ready: false,
             commands,
             domain_operations,
+            asset_creation,
             settings_fields: [
                 "name",
                 "author",
@@ -354,7 +458,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .collect(),
             unchanged_settings_fields: vec!["main".into(), "icon".into()],
             limitations: vec![
-                "two_active_two_selected_no_dependencies".into(),
+                "bounded_16_active_16_selected_no_dependencies".into(),
                 "asset_or_folder_homogeneous_path_targets".into(),
                 "asset_paths_save_all_only".into(),
                 "mixed_asset_folder_move_unsupported".into(),

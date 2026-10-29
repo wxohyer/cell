@@ -121,7 +121,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<(), ProjectCommandError> {
         self.authorize(principal, "project.view")?;
         let mut owners = BTreeSet::new();
-        // The scalar reference profile has at most two owners. Snapshot metadata
+        // The bounded reference profile caps its owner inventory. Snapshot metadata
         // is in the fact itself; expired Request/Diff bodies are never read here.
         owners.extend(terminal.snapshot_owners.iter().map(|row| row.owner));
         owners.extend(terminal.snapshot_saved.iter().map(|row| row.owner));

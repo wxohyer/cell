@@ -3,6 +3,7 @@
 pub(crate) mod closure;
 mod codec;
 mod declared;
+pub(crate) mod native_allocation;
 pub(crate) use declared::{ByteVerifiedCache, VerifiedDeclared, verify_declared};
 #[cfg(test)]
 mod closure_integrity_tests;
@@ -160,7 +161,7 @@ pub(crate) fn frozen_save_binding(
 ) -> Result<db::BlobId> {
     source.check(source.project, Role::StateRoot)?;
     require(
-        owners.len() <= 2 && owners.windows(2).all(|w| w[0] < w[1]),
+        owners.len() <= MAX_ACTIVE_AUTHORS && owners.windows(2).all(|w| w[0] < w[1]),
         "frozen Save K",
     )?;
     let bytes = encode(&("frozen-save/1", input, source, owners), CONTROL_BYTES, b)?;

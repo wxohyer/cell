@@ -66,17 +66,29 @@ impl ProjectBrowser {
                 if command == Some(ContextCommand::RevealInFileManager) {
                     return self.file_manager_action(&target).into_iter().collect();
                 }
+                if let Some(ContextCommand::Create(template)) = command
+                    && self
+                        .creation_disabled_reason(&target.source_id, template)
+                        .is_some()
+                {
+                    return Vec::new();
+                }
                 self.state.selected_entry = Some(target.clone());
                 self.state.selected_entries = vec![target.clone()];
                 match command {
-                    Some(ContextCommand::Create(template)) => self
-                        .creation_destination(&target)
-                        .map(|destination| ProjectBrowserAction::CreateAsset {
-                            destination,
-                            template,
-                        })
-                        .into_iter()
-                        .collect(),
+                    Some(ContextCommand::Create(template))
+                        if self
+                            .creation_disabled_reason(&target.source_id, template)
+                            .is_none() =>
+                    {
+                        self.creation_destination(&target)
+                            .map(|destination| ProjectBrowserAction::CreateAsset {
+                                destination,
+                                template,
+                            })
+                            .into_iter()
+                            .collect()
+                    }
                     Some(ContextCommand::ImportPackage) => self
                         .package_import_destination(&target)
                         .map(|destination| ProjectBrowserAction::ImportPackage { destination })

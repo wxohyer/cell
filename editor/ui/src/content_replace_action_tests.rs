@@ -84,10 +84,37 @@ fn content_replacement_preserves_container_and_reports_the_complete_removed_subt
         }
         let before = snapshot(asset, 5, &doc).unwrap();
         let after = snapshot(asset, 6, &next).unwrap();
-        assert_eq!(
-            result.diff,
-            cell_semantics::diff_complete_snapshots(&before, &after).unwrap()
+        let mut expected = cell_semantics::diff_complete_snapshots(&before, &after).unwrap();
+        expected.changes.insert(
+            0,
+            SemanticChange::PropertyChanged {
+                target: widget_ref(asset, doc.root),
+                property: name("ui.structure_record"),
+                before: Some(SemanticValue::Text(
+                    String::from_utf8(bytes.clone()).unwrap(),
+                )),
+                after: Some(SemanticValue::Text(
+                    String::from_utf8(result.bytes.clone()).unwrap(),
+                )),
+            },
         );
+        assert_eq!(result.diff, expected,);
+        let mut expected_reverse =
+            cell_semantics::diff_complete_snapshots(&after, &before).unwrap();
+        expected_reverse.changes.insert(
+            0,
+            SemanticChange::PropertyChanged {
+                target: widget_ref(asset, doc.root),
+                property: name("ui.structure_record"),
+                before: Some(SemanticValue::Text(
+                    String::from_utf8(result.bytes.clone()).unwrap(),
+                )),
+                after: Some(SemanticValue::Text(
+                    String::from_utf8(bytes.clone()).unwrap(),
+                )),
+            },
+        );
+        assert_eq!(result.reverse_diff, expected_reverse);
         let removed = result
             .diff
             .changes

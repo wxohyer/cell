@@ -1,5 +1,12 @@
 # Cell Editor
 
+文件菜单和资源浏览器右键统一提供蓝图、UI、场景、预设件与渲染配方创建，按各类型
+实际 producer、权限和当前容量显示可用状态。Prefab 使用空间编辑视图，但保留其
+独立 kind、唯一根和正式 prefab 命令。基础编辑、Undo/Redo、保存及冷重开范围见
+[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
+新建资源和目录元数据先通过“保存项目”发布，之后文档可独立保存；独立保存不会
+暗中发布其它资源的未保存修改。
+
 项目作者格式的显式升级与中断恢复入口见[项目格式升级](docs/project-format-upgrade.md)。Native 与 Web 选择已关闭项目，经只读计划和确认后使用统一生命周期命令；普通编辑不会隐式升级。
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。

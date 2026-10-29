@@ -226,3 +226,17 @@ Library/Shared 或内嵌作者能力，也不将正常项目全部能力标为�
 [第四版记录](blueprint-node-properties-v4.md)，决策见
 [ADR-0048](../adr/0048-blueprint-node-properties.md)。其它领域、Shared／内嵌行为、
 声明及图组织等 producer 不随本版放开，`normal_project_ready` 仍为 false。
+
+## 14. 有界多资源创建与基础编辑
+
+现有 Blueprint、UI、Scene、Prefab、RenderRecipe 模板统一接原 CreateAsset。
+active owner 按现有 canonical 单 leaf 证明扩至 16，Saved 来源／目标各不超过 16，
+稀疏差集可为 32；known identity、完整校验和原工作量／字节预算保持。类型能力
+按 Session 的 create_kinds／asset_creation 投影，不能由“某个 Adapter 可建”推断全部。
+
+UI 增加原 owning root 的有界结构变体，Scene／Prefab 可在无 Blueprint 附件时拥有
+真实 typed root，Recipe 使用原小正文 codec；各自只登记实际基础 producer。
+创建、编辑、历史、保存与冷开实际结果见
+[交付记录](resource-creation-basic-editing.md)，决策见
+[ADR-0050](../adr/0050-resource-creation-basic-editing.md)。导入和跨资源依赖拓扑未随
+本分片完成，`normal_project_ready` 保持 false。

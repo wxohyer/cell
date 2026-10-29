@@ -944,6 +944,7 @@ impl CellEditor {
                     ProjectBrowserAssetTemplate::Ui => CellEditorCommand::NewUi,
                     ProjectBrowserAssetTemplate::Scene => CellEditorCommand::NewScene,
                     ProjectBrowserAssetTemplate::Prefab => CellEditorCommand::NewPrefab,
+                    ProjectBrowserAssetTemplate::RenderRecipe => CellEditorCommand::NewRenderRecipe,
                 };
                 let context = CellEditorCommandContext {
                     destination: Some(destination),
@@ -1116,6 +1117,10 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
+        if outcome.asset_creation_capabilities_changed {
+            self.sync_command_states();
+            return;
+        }
         if outcome.blueprint_capabilities_changed {
             self.sync_blueprint_palette();
             // 能力是独立的只读完成事件；同时刷新已有属性行的可用状态，
@@ -1655,7 +1660,8 @@ impl CellEditor {
     fn hierarchy_key(kind: crate::editor_registry::EditorKind) -> &'static str {
         match kind {
             crate::editor_registry::EditorKind::RenderRecipe => "project",
-            crate::editor_registry::EditorKind::Scene => "scene-hierarchy-view",
+            crate::editor_registry::EditorKind::Scene
+            | crate::editor_registry::EditorKind::Prefab => "scene-hierarchy-view",
             crate::editor_registry::EditorKind::Ui => "ui-hierarchy-view",
             _ => "blueprint-hierarchy-view",
         }
@@ -1748,6 +1754,8 @@ impl CellEditor {
         self.show_hierarchy(
             if self.author_surface_is_blueprint() && kind != EditorKind::Ui {
                 crate::editor_registry::EditorKind::Blueprint
+            } else if kind == EditorKind::Prefab {
+                EditorKind::Scene
             } else {
                 kind
             },
@@ -2068,7 +2076,11 @@ impl CellEditor {
             self.presented_document = document;
             if let Some((_, _, kind)) = document {
                 self.show_author_hierarchy(kind);
-                if kind == crate::editor_registry::EditorKind::Scene {
+                if matches!(
+                    kind,
+                    crate::editor_registry::EditorKind::Scene
+                        | crate::editor_registry::EditorKind::Prefab
+                ) {
                     self.restore_scene_tool_state();
                 }
             }
@@ -3340,6 +3352,62 @@ impl CellEditor {
     }
 
     fn sync_command_states(&mut self) {
+        self.project_controller
+            .refresh_asset_creation_capabilities();
+        let creation = [
+            (
+                ProjectBrowserAssetTemplate::Blueprint,
+                crate::project_controller::ProjectAssetTemplate::Blueprint,
+            ),
+            (
+                ProjectBrowserAssetTemplate::Ui,
+                crate::project_controller::ProjectAssetTemplate::Ui,
+            ),
+            (
+                ProjectBrowserAssetTemplate::Scene,
+                crate::project_controller::ProjectAssetTemplate::Scene,
+            ),
+            (
+                ProjectBrowserAssetTemplate::Prefab,
+                crate::project_controller::ProjectAssetTemplate::Prefab,
+            ),
+            (
+                ProjectBrowserAssetTemplate::RenderRecipe,
+                crate::project_controller::ProjectAssetTemplate::RenderRecipe,
+            ),
+        ]
+        .into_iter()
+        .map(|(browser, template)| {
+            (
+                browser,
+                self.project_controller
+                    .asset_creation_disabled_reason(template),
+            )
+        })
+        .collect::<Vec<_>>();
+        let unchanged = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_browser, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .is_some_and(|browser| {
+                        browser.creation_availability_matches("project", &creation)
+                    })
+            })
+            .unwrap_or(false);
+        if !unchanged {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
+                    if let Some(browser) = widget.as_any_mut().downcast_mut::<ProjectBrowser>() {
+                        browser.set_creation_availability("project", creation);
+                    }
+                });
+        }
         self.sync_recent_project_menu();
         let context = self.command_context();
         let states = self
@@ -3349,7 +3417,28 @@ impl CellEditor {
             .flat_map(|group| group.commands.iter().copied())
             .map(|command| {
                 let enabled = self.command_enabled(command, &context);
-                let extra = if command == CellEditorCommand::Duplicate && !enabled {
+                let creation_template = match command {
+                    CellEditorCommand::NewBlueprint => {
+                        Some(crate::project_controller::ProjectAssetTemplate::Blueprint)
+                    }
+                    CellEditorCommand::NewUi => {
+                        Some(crate::project_controller::ProjectAssetTemplate::Ui)
+                    }
+                    CellEditorCommand::NewScene => {
+                        Some(crate::project_controller::ProjectAssetTemplate::Scene)
+                    }
+                    CellEditorCommand::NewPrefab => {
+                        Some(crate::project_controller::ProjectAssetTemplate::Prefab)
+                    }
+                    CellEditorCommand::NewRenderRecipe => {
+                        Some(crate::project_controller::ProjectAssetTemplate::RenderRecipe)
+                    }
+                    _ => None,
+                };
+                let extra = if let Some(template) = creation_template.filter(|_| !enabled) {
+                    self.project_controller
+                        .asset_creation_disabled_reason(template)
+                } else if command == CellEditorCommand::Duplicate && !enabled {
                     self.basic_command_disabled_reason(command)
                 } else {
                     command.title_shortcut().map(str::to_owned)

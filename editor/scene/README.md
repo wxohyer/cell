@@ -12,6 +12,40 @@
 投影、空间索引、选择、Gizmo 和 GPU Handle 都不进入持久文档或 Undo。
 所有作品修改经 ProjectSession 统一 Command；连续交互先建立临时 Draft，确认后提交一次完整候选。
 
+## 默认项目的空白创建与基础编辑
+
+Scene／Prefab 的正式创建现提供 canonical profile、64 KiB 初始正文上界及无附件的
+真实 immutable owning root。空 Scene 不分配实体；Prefab 保留 AssetId 派生的单根
+Entity／Transform。没有为了建立 working state 伪造 Blueprint 附件。
+
+普通无依赖空间编辑接入同一 Project Command：Entity 创建／删除／命名／启用和
+层级、局部 TRS、基础参数几何与曲线、灯光、Camera／控制器和安全组件字段。
+实际操作清单在 `blueprint_incremental::spatial_working` 的 Scene／Prefab profile，
+不把旧 schema 的全部操作冒充新持久 producer；Prefab 根、主相机及父子关系仍由
+原正式 Adapter／codec 验证。带资源来源的旧作品继续使用原 sources-aware 路径。
+
+空间修改使用原 working schema 下显式 `cell.scene.spatial_effect` 增量，冻结原请求、
+owner 和 canonical 前后正文；提交、Undo 和冷重放执行同一完整领域 reducer，
+再核对所有结果字节和资源引用集合。正文上界 64 MiB、单 Delta 4 MiB、正反 Diff
+合计 8 MiB，超限原子拒绝。它是有界完整候选，不宣称已完成大场景稀疏编辑优化。
+
+正式创建的局部 ID 按原请求、owner、实际作者 revision 和分配序号稳定派生，
+重新准备、确认及冷重放一致；旧 API 缺省 expected revision 时仍使用实际 revision，
+不改变原接口合同。组件的只读精确 `author_record` 使 `+0.0`／`-0.0` 等持久区别
+进入完整语义 Diff，Undo 恢复精确旧值。
+
+同值请求经完整 reducer 验证后，用当前 immutable root 内单槽、有界的验证缓存
+证明零修改；缓存仅保留不超过 1 MiB 的请求 metadata 和临时证明，不是作品／历史。
+no-op hook 不重新编码正文，临时证明不可持久化或重放。原内嵌 Blueprint root
+继续委派，未新增一份完整 Host 正文或原始字节副本，亦未扩大其 Reference producer。
+
+RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB 正文、
+1 MiB Delta／2 MiB 正反 Diff；camera／settings／environment／definition 修改保持
+原引用集合，`source_set` 和新增跨资产依赖本阶段未开放。未绑定 source 的配方
+是合法可保存作者正文，实际渲染仍须绑定来源。普通创建、编辑和 Native 的实际
+交付结果由本轮全局验收记录分别列出，源码入口不代替运行证明。
+完整范围、默认项目与 Native 门见[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
+
 ## 作者能力
 
 - 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。

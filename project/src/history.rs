@@ -133,8 +133,9 @@ pub use reference_folders::{
 #[path = "reference_settings.rs"]
 pub(crate) mod reference_settings;
 pub use reference_capabilities::{
-    ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
-    ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
+    ProjectEffectiveAssetCreationCapability, ProjectEffectiveCapabilities,
+    ProjectEffectiveCapabilitiesQuery, ProjectEffectiveCommandCapability,
+    ProjectEffectiveOperationCapability,
 };
 
 #[path = "reference_lifecycle.rs"]

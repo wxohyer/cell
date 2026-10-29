@@ -876,6 +876,23 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         if saved.command.status != ProjectCommandStatus::Applied {
+            if saved.command.status == ProjectCommandStatus::Validated {
+                return outcome(format!("{label} · 当前范围没有待保存改动"));
+            }
+            if saved.command.status == ProjectCommandStatus::ResultDetailsExpired {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::ResultDetailsExpired,
+                    format!("{label}结果详情已过期，需要核对原命令事实；没有重试保存"),
+                );
+            }
+            if saved.command.status == ProjectCommandStatus::Unsupported {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::Unsupported,
+                    format!(
+                        "{label}范围暂不支持：新建资源和目录变更请先使用“保存项目”，之后可单独保存文档"
+                    ),
+                );
+            }
             return scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
                 format!("{label} 未发布：{:?}", saved.command.status),

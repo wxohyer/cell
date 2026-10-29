@@ -1,6 +1,56 @@
 use super::*;
 
 impl ProjectBrowser {
+    pub fn creation_availability_matches(
+        &self,
+        source_id: &str,
+        values: &[(ProjectBrowserAssetTemplate, Option<String>)],
+    ) -> bool {
+        self.creation_availability
+            .get(source_id)
+            .is_some_and(|current| {
+                current.len() == values.len()
+                    && values
+                        .iter()
+                        .all(|(key, value)| current.get(key) == Some(value))
+            })
+    }
+    /// Host 提供当前来源的逐模板能力；不写入浏览器偏好，不参与作品授权。
+    pub fn set_creation_availability(
+        &mut self,
+        source_id: &str,
+        values: Vec<(ProjectBrowserAssetTemplate, Option<String>)>,
+    ) {
+        let next: BTreeMap<_, _> = values.into_iter().collect();
+        if self.creation_availability.get(source_id) == Some(&next) {
+            return;
+        }
+        self.creation_availability
+            .insert(source_id.to_owned(), next);
+        if self
+            .context_target
+            .as_ref()
+            .is_some_and(|target| target.source_id == source_id)
+        {
+            self.context_menu.set_visible(false);
+            self.context_target = None;
+            self.context_entries.clear();
+        }
+        self.dirty = true;
+    }
+    pub(super) fn creation_disabled_reason(
+        &self,
+        source_id: &str,
+        template: ProjectBrowserAssetTemplate,
+    ) -> Option<&str> {
+        self.creation_availability
+            .get(source_id)
+            .and_then(|states| {
+                states
+                    .get(&template)
+                    .map_or(Some("尚未支持此资源"), |reason| reason.as_deref())
+            })
+    }
     /// A host supplies the platform label and session epoch, never a path.
     /// The capability is transient, outside serialized browser preferences.
     pub fn set_file_manager_host(
@@ -429,13 +479,17 @@ impl ProjectBrowser {
         let mut delete_item = ContextMenuItem::new("删除");
         delete_item.id = self.context_delete;
         let mut menu_items = Vec::new();
-        let children = ["创建蓝图", "创建 UI", "创建场景", "创建预构建"]
+        let children = ProjectBrowserAssetTemplate::ALL
             .into_iter()
             .zip(self.context_create_items)
-            .map(|(label, id)| {
-                let mut item = ContextMenuItem::new(label);
+            .map(|(template, id)| {
+                let reason = self.creation_disabled_reason(&target.source_id, template);
+                let mut item = ContextMenuItem::new(reason.map_or_else(
+                    || template.label().into(),
+                    |reason| format!("{}（{}）", template.label(), reason),
+                ));
                 item.id = id;
-                item.enabled = create_enabled;
+                item.enabled = create_enabled && reason.is_none();
                 item
             });
         let mut create = ContextMenuItem::new("创建").with_children(children);

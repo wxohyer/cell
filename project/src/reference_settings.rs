@@ -3,6 +3,9 @@
 use super::*;
 use crate::reference_format as refs;
 
+#[path = "reference_settings/catalog_native.rs"]
+mod catalog_native;
+
 pub(crate) fn require_fields(
     before: &db::ProjectSettings,
     after: &db::ProjectSettings,
@@ -28,22 +31,59 @@ pub(crate) fn logical_id(
     )
 }
 
-/// Settings会克隆有限Catalog metadata；先按真实编码长度保守预留Rust容器/字符串峰值。
-/// 领域正文仍只共享原typed root，不物化或复制正文。
+/// 真正的Catalog克隆预付闭合原生分配上界；输入编码与原JSON×16工作预留保持。
+/// 领域正文仍只共享原typed root，不物化或复制正文；不是进程RSS或峰值替代累计费用。
 pub(crate) fn reserve_catalog_copy(
     catalog: &db::ResourceCatalog,
     copies: u64,
     b: &mut refs::Budget,
 ) -> Result<(), ProjectCommandError> {
+    reserve_catalog_allocation(catalog, copies, true, b)
+}
+
+/// 已解析Catalog的原生容器费用，不把serde容量增长冒充精确len克隆。
+/// 保留原JSON×16上界；仅真实额外clone可使用上面的闭合len walker。
+pub(crate) fn reserve_decoded_catalog_native(
+    catalog: &db::ResourceCatalog,
+    b: &mut refs::Budget,
+) -> Result<(), ProjectCommandError> {
+    reserve_catalog_allocation(catalog, 1, false, b)
+}
+
+fn reserve_catalog_allocation(
+    catalog: &db::ResourceCatalog,
+    copies: u64,
+    cloned: bool,
+    b: &mut refs::Budget,
+) -> Result<(), ProjectCommandError> {
     let bytes = refs::encode(catalog, refs::DATA_BYTES, b)?;
-    let upper = (bytes.len() as u64)
+    let original_single = (bytes.len() as u64)
         .checked_mul(16)
         .and_then(|n| n.checked_add(4096))
-        .and_then(|n| n.checked_mul(copies))
         .ok_or_else(|| refs::budget("Settings Catalog clone upper"))?;
-    b.work(upper)?;
+    let original = original_single
+        .checked_mul(copies)
+        .ok_or_else(|| refs::budget("Settings Catalog clone upper"))?;
+    drop(bytes);
+    // 原JSON×16 work先支付全部原生clone/比较和闭合walker循环；不借此省work。
+    b.work(original)?;
+    // 两个独立保守上界选较小者；闭合估计溢出/不适合时保留既有JSON×16上界。
+    let native_single = if cloned && copies != 0 {
+        catalog_clone_native_bound(catalog, original_single)
+    } else {
+        original_single
+    };
+    let upper = native_single
+        .checked_mul(copies)
+        .ok_or_else(|| refs::budget("Settings Catalog native clone upper"))?;
     b.stage(upper)?;
     b.resident(upper)
+}
+
+/// 同一完整编码守卫后的原生上界；溢出时沿既有可信JSON×16保守fallback。
+fn catalog_clone_native_bound(catalog: &db::ResourceCatalog, original_single: u64) -> u64 {
+    catalog_native::clone_bound(catalog)
+        .map_or(original_single, |native| native.min(original_single))
 }
 
 /// 从确切raw Catalog派生编码投影，只投影原作者reducer已确认的metadata。

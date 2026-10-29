@@ -10,6 +10,42 @@ pub(crate) struct ReferenceResourceCompletion {
     pub(super) input: Box<ResourcePreparationInput>,
     pub(super) result: Result<ResourceProposalOutput, ProjectCommandError>,
 }
+/// 只在原作业创建时消耗一次的分配器；续接拿到的是两个 Budget，不保留可再充值的 token。
+struct ResourcePreparationBudgets {
+    semantic: refs::Budget,
+    history: refs::Budget,
+}
+impl ResourcePreparationBudgets {
+    fn new() -> Result<Self, ProjectCommandError> {
+        let (semantic, history) = refs::Budget::reference_preparation()?;
+        Ok(Self { semantic, history })
+    }
+    fn allocate(
+        mut self,
+        metadata_owners: Option<(usize, usize)>,
+    ) -> Result<(refs::Budget, refs::Budget), ProjectCommandError> {
+        if let Some((active_bound, saved)) = metadata_owners {
+            if active_bound > refs::MAX_ACTIVE_AUTHORS || saved > refs::MAX_ACTIVE_AUTHORS {
+                return Err(refs::budget("resource metadata owner profile"));
+            }
+            // 仅新多 owner 资源元数据转移同一原池的 visit 额度；不改变 Hot、字节轴或总额。
+            if active_bound > 2 || saved > 2 {
+                let rows = active_bound
+                    .checked_add(saved)
+                    .ok_or_else(|| refs::budget("resource metadata row count"))?;
+                let visits = (rows as u64)
+                    .checked_mul(128)
+                    .and_then(|n| n.checked_add(256))
+                    .ok_or_else(|| refs::budget("resource metadata visit bound"))?;
+                refs::require(visits <= 4352, "resource metadata visit cap")?;
+                self.semantic
+                    .fund_from(&mut self.history, visits, 0, 0, 0, 0)?;
+            }
+        }
+        Ok((self.semantic, self.history))
+    }
+}
+
 pub(super) struct ResourcePreparationInput {
     pub ticket: super::reference_maintenance::ReferenceMaintenanceTicket,
     pub request: ProjectSessionEditRequest,
@@ -39,6 +75,15 @@ pub(super) struct ResourceProposalOutput {
     pub content_bytes: BTreeMap<db::BlobId, Arc<Vec<u8>>>,
 }
 impl ReferenceResourceTask {
+    #[cfg(test)]
+    pub(crate) fn preparation_allowance_for_test(
+        &self,
+    ) -> (refs::BudgetAllowance, refs::BudgetAllowance) {
+        (
+            self.input.budget.remaining_allowance(),
+            self.input.history_budget.remaining_allowance(),
+        )
+    }
     pub(crate) async fn run<S: AsyncStorage>(mut self, storage: &S) -> ReferenceResourceCompletion {
         let result = match bounded_resource_future(self.input.as_mut(), |input| {
             run_original(storage, input)
@@ -114,24 +159,34 @@ async fn run_original<S: AsyncStorage>(
         "resource original exact StateRoot context",
     )?;
     let mut proof_objects = refs::ObjectBatch::default();
-    let mut author = Vec::new();
-    for id in input.owners.keys() {
-        author.push(input.author.membership(
-            &id.to_string(),
-            project,
-            &mut proof_objects,
-            &mut input.budget,
-        )?);
-    }
-    let mut saved = Vec::new();
-    for id in input.selections.keys() {
-        saved.push(input.saved.membership(
-            &id.to_string(),
-            project,
-            &mut proof_objects,
-            &mut input.budget,
-        )?);
-    }
+    let author =
+        input
+            .author
+            .complete_leaf_memberships(project, &mut proof_objects, &mut input.budget)?;
+    let saved =
+        input
+            .saved
+            .complete_leaf_memberships(project, &mut proof_objects, &mut input.budget)?;
+    refs::require(
+        author.len() == input.owners.len() && saved.len() == input.selections.len(),
+        "resource complete owner membership source count",
+    )?;
+    input.budget.work(
+        ((author.len() + saved.len()) as u64)
+            .checked_mul(64)
+            .ok_or_else(|| refs::budget("resource membership key work"))?,
+    )?;
+    refs::require(
+        author
+            .iter()
+            .zip(input.owners.keys())
+            .all(|(proof, owner)| proof.key.parse::<AssetId>().ok() == Some(*owner))
+            && saved
+                .iter()
+                .zip(input.selections.keys())
+                .all(|(proof, owner)| proof.key.parse::<AssetId>().ok() == Some(*owner)),
+        "resource complete owner membership source keys",
+    )?;
     input
         .pending
         .merge_charged(&proof_objects, &mut input.budget)?;
@@ -187,7 +242,10 @@ async fn run_original<S: AsyncStorage>(
         }
         _ => {}
     }
-    refs::require(related.len() <= 4, "resource related source image bound")?;
+    refs::require(
+        related.len() <= refs::MAX_OWNER_SET_DIFFERENCES,
+        "resource related source image bound",
+    )?;
     let mut related_images = Vec::new();
     for image in related {
         related_images.push(input.images.membership(
@@ -442,7 +500,36 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .reference
             .as_ref()
             .ok_or_else(|| refs::invalid("resource authority missing"))?;
-        let (mut budget, history_budget) = refs::Budget::reference_preparation()?;
+        let metadata_owners =
+            if super::reference_resources::is_topology_command(&request.command.command) {
+                let active = runtime.owners.len();
+                let additional = match &request.command.command {
+                    ProjectCommand::CreateAsset { .. } => 1,
+                    ProjectCommand::DuplicateAssets { assets, .. } => assets.len(),
+                    ProjectCommand::RestoreEntries { targets } => {
+                        let mut count = 0usize;
+                        for tomb in &self.state.tombstones {
+                            if targets.contains(&tomb.target) {
+                                count = count
+                                    .checked_add(tomb.assets.len())
+                                    .ok_or_else(|| refs::budget("resource restore owner count"))?;
+                            }
+                        }
+                        count
+                    }
+                    _ => 0,
+                };
+                Some((
+                    active
+                        .checked_add(additional)
+                        .ok_or_else(|| refs::budget("resource target owner count"))?,
+                    runtime.selections.len(),
+                ))
+            } else {
+                None
+            };
+        let (mut budget, history_budget) =
+            ResourcePreparationBudgets::new()?.allocate(metadata_owners)?;
         super::reference_folders::reserve_state(&self.state, 2, &mut budget)?;
         super::reference_settings::reserve_catalog_copy(&self.state.catalog, 2, &mut budget)?;
         let request_bytes = refs::encode(request, refs::DATA_BYTES, &mut budget)?;
@@ -495,5 +582,56 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 history_budget,
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn multi_owner_metadata_visit_allocation_conserves_original_job_and_byte_axes() {
+        let expected = refs::Budget::cold().remaining_allowance();
+        let hot = refs::Budget::hot().remaining_allowance();
+        for counts in [None, Some((2, 2)), Some((5, 3)), Some((16, 16))] {
+            let original = ResourcePreparationBudgets::new().unwrap();
+            let history_before = original.history.remaining_allowance();
+            let (semantic, history) = original.allocate(counts).unwrap();
+            let a = semantic.remaining_allowance();
+            let b = history.remaining_allowance();
+            assert_eq!(a.checked_add(b).unwrap(), expected);
+            assert_eq!(
+                (a.logical_io, a.work, a.stage, a.resident),
+                (hot.logical_io, hot.work, hot.stage, hot.resident)
+            );
+            assert_eq!(
+                (b.logical_io, b.work, b.stage, b.resident),
+                (
+                    history_before.logical_io,
+                    history_before.work,
+                    history_before.stage,
+                    history_before.resident
+                )
+            );
+            assert!(a.visits <= 4352);
+            if matches!(counts, None | Some((2, 2))) {
+                assert_eq!(a, hot);
+            }
+        }
+        // 不足时拒绝，不能创建额外 cold 池或在耗尽后重置。
+        let mut original = refs::Budget::hot();
+        let tiny = original.take_allowance(1, 0, 0, 0, 0).unwrap();
+        let result = ResourcePreparationBudgets {
+            semantic: refs::Budget::hot(),
+            history: tiny,
+        }
+        .allocate(Some((16, 16)));
+        assert_eq!(result.err().unwrap().code, ProjectErrorCode::BudgetExceeded);
+        assert!(
+            ResourcePreparationBudgets::new()
+                .unwrap()
+                .allocate(Some((17, 0)))
+                .is_err()
+        );
     }
 }

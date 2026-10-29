@@ -9,6 +9,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+#[path = "spatial_working.rs"]
+pub(crate) mod spatial_working;
 
 fn invalid(message: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message.to_string())
@@ -357,6 +359,7 @@ fn count_encode() {
 
 pub const SCENE_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.scene.embedded-blueprint-working.v2";
 pub const PREFAB_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.prefab.embedded-blueprint-working.v2";
+#[derive(Clone)]
 enum HostDocument {
     Scene(cell_3d::document::SceneDocument),
     Prefab(cell_3d::document::PrefabDocument),
@@ -431,7 +434,7 @@ impl EmbeddedBlueprintHost for SceneShell {
         serde_json::to_vec_pretty(&wire).expect("validated immutable Scene/Prefab shell")
     }
 }
-fn open_host(
+fn open_host_embedded(
     asset: AssetId,
     bytes: &[u8],
     document: HostDocument,
@@ -467,14 +470,14 @@ pub(crate) fn open_scene(
     bytes: &[u8],
     document: cell_3d::document::SceneDocument,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
-    open_host(asset, bytes, HostDocument::Scene(document))
+    spatial_working::open(asset, bytes, HostDocument::Scene(document))
 }
 pub(crate) fn open_prefab(
     asset: AssetId,
     bytes: &[u8],
     document: cell_3d::document::PrefabDocument,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
-    open_host(asset, bytes, HostDocument::Prefab(document))
+    spatial_working::open(asset, bytes, HostDocument::Prefab(document))
 }
 
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]

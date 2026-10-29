@@ -304,7 +304,7 @@ pub(crate) fn seed(
     b: &mut refs::Budget,
 ) -> Result<refs::Folders, ProjectCommandError> {
     refs::require(
-        catalog.assets.len() <= 2,
+        catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS,
         "legacy folder seed owner profile",
     )?;
     // 在原seed helper分配前按实际父前缀上界预留；重复路径也保守收费。

@@ -596,6 +596,7 @@ fn effective_capabilities(
                     expected_revision: context.published_revision,
                     expected_cursor,
                     asset,
+                    create_kinds: Vec::new(),
                 },
             ))
             .map_err(BridgeError::from)

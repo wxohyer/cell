@@ -10,6 +10,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 const LEAF: usize = 16;
+const _: () = assert!(
+    MAX_ACTIVE_AUTHORS <= LEAF,
+    "owner profile requires complete single-leaf proofs"
+);
 const MAX_COUNT: u64 = 262_144;
 #[derive(Clone, Default)]
 pub(crate) struct Index(Option<Arc<Node>>);
@@ -518,6 +522,54 @@ impl Index {
             count: self.len(),
         })
     }
+    /// Bounded path witness; it does not enumerate or attest sibling subtrees.
+    /// 完整小 owner 表共用一个实际 leaf 来源，避免每行重新投影、查找同一根。
+    /// 输出仍是原 membership wire；接收方照常验证实际 leaf 全集和每个端点。
+    pub(crate) fn complete_leaf_memberships(
+        &self,
+        project: ProjectId,
+        objects: &mut ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<Vec<IndexMembership>> {
+        let Some(node) = &self.0 else {
+            return Ok(Vec::new());
+        };
+        let Body::Leaf(entries) = &node.body else {
+            return Err(invalid("complete owner membership requires canonical leaf"));
+        };
+        require(
+            entries.len() <= MAX_ACTIVE_AUTHORS,
+            "complete owner membership bound",
+        )?;
+        let root = self
+            .project(project, objects, b)?
+            .tree
+            .ok_or_else(|| invalid("complete owner membership root missing"))?;
+        let retained = entries.iter().try_fold(
+            std::mem::size_of::<Vec<IndexMembership>>() as u64,
+            |total, (key, _)| {
+                total
+                    .checked_add(
+                        (std::mem::size_of::<IndexMembership>()
+                            + std::mem::size_of::<ObjectRef>()
+                            + key.len()) as u64,
+                    )
+                    .ok_or_else(|| budget("complete owner membership allocation"))
+            },
+        )?;
+        b.work(retained)?;
+        b.stage(retained)?;
+        b.resident(retained)?;
+        Ok(entries
+            .iter()
+            .map(|(key, value)| IndexMembership {
+                key: key.clone(),
+                value: value.clone(),
+                path: vec![root.clone()],
+            })
+            .collect())
+    }
+
     /// Bounded path witness; it does not enumerate or attest sibling subtrees.
     pub(crate) fn membership(
         &self,

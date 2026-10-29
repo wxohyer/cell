@@ -4,6 +4,7 @@ mod entrypoints;
 mod file_manager;
 mod format_migration;
 mod lifecycle_guard;
+mod prefab_author;
 mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
@@ -32,6 +33,7 @@ use crate::session_recovery_host::SessionRecoveryHost;
 #[cfg(feature = "memory-authoring-test")]
 use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
+mod asset_creation;
 mod author_graph;
 mod behavior_author;
 mod blueprint_author;
@@ -200,6 +202,7 @@ pub struct ProjectController {
     ui_author: UiControllerState,
     blueprint_author: BlueprintControllerState,
     blueprint_capabilities: blueprint_capabilities::BlueprintCapabilityState,
+    asset_creation: asset_creation::AssetCreationState,
 }
 
 /// Transient editor selection and immutable display input. The project port owns all author data.
@@ -330,6 +333,7 @@ pub struct ProjectControllerOutcome {
     pub scene_residency_only: bool,
     /// 只读能力缓存刷新，不覆盖操作结果文案或触发作者文档重读。
     pub blueprint_capabilities_changed: bool,
+    pub asset_creation_capabilities_changed: bool,
     /// 仅真实蓝图编辑拒绝的原始展示来源；不参与授权或作者状态。
     pub blueprint_failure: Option<BlueprintFailurePresentation>,
     pub preview_pixels: Option<PreviewPixelsChange>,
@@ -737,6 +741,7 @@ impl ProjectController {
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
                 blueprint_capabilities: Default::default(),
+                asset_creation: Default::default(),
             };
             controller.refresh_recent_projects(None);
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
@@ -811,6 +816,7 @@ impl ProjectController {
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
                 blueprint_capabilities: Default::default(),
+                asset_creation: Default::default(),
             };
             controller.start_web_registry();
             controller
@@ -1194,6 +1200,7 @@ impl ProjectController {
             || !self.browser_state_writer.is_idle()
             || self.breakpoint_background_pending()
             || self.blueprint_capabilities.needs_poll()
+            || self.asset_creation.needs_poll()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
     }
@@ -1238,11 +1245,16 @@ impl ProjectController {
             self.invalidate_blueprint_work();
             self.active_editor = editor;
             self.active_document = match editor {
-                EditorKind::Scene => self.scene.asset.map(|asset| (asset, editor)),
+                EditorKind::Scene | EditorKind::Prefab => self.scene.asset.and_then(|asset| {
+                    self.document_metadata
+                        .iter()
+                        .any(|(id, _, kind)| *id == asset && *kind == editor)
+                        .then_some((asset, editor))
+                }),
                 EditorKind::Ui => self.ui_author.asset.map(|asset| (asset, editor)),
                 _ => None,
             };
-            if editor == EditorKind::Scene {
+            if matches!(editor, EditorKind::Scene | EditorKind::Prefab) {
                 let reusable = self.scene.asset.is_some_and(|asset| {
                     self.scene.snapshot.as_ref().is_some_and(|snapshot| {
                         self.session
@@ -1270,13 +1282,20 @@ impl ProjectController {
     }
 
     pub fn scene_editor_active(&self) -> bool {
-        !self.author_surface_suspended && self.active_editor == EditorKind::Scene
+        !self.author_surface_suspended
+            && matches!(self.active_editor, EditorKind::Scene | EditorKind::Prefab)
     }
 
     pub fn active_scene_asset(&self) -> Option<AssetId> {
-        self.scene_editor_active()
-            .then_some(self.scene.asset)
-            .flatten()
+        if !self.scene_editor_active() {
+            return None;
+        }
+        let (asset, kind) = self.active_document?;
+        // 共用空间缓存不代表当前作者目标；切换编辑器种类后不能借用上一文档。
+        (kind == self.active_editor
+            && matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+            && self.scene.asset == Some(asset))
+        .then_some(asset)
     }
 
     /// Metadata for document tabs comes from the full authorized catalog, not Browser paging.
@@ -2306,6 +2325,7 @@ impl ProjectController {
         }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
         self.blueprint_capabilities.retire();
+        self.asset_creation.retire();
         self.bind_breakpoint_session();
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
@@ -2346,6 +2366,14 @@ impl ProjectController {
             || snapshot.scene_asset != asset
             || current.project_id != snapshot.project
             || current.generation != snapshot.project_revision.value()
+            || snapshot.provenance.as_ref().is_some_and(|source| {
+                source.root_domain
+                    != if self.active_editor == EditorKind::Prefab {
+                        "cell.prefab"
+                    } else {
+                        "cell.scene"
+                    }
+            })
         {
             return Err(scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
@@ -2370,7 +2398,7 @@ impl ProjectController {
     fn scene_request_key(&self) -> Option<SceneRequestKey> {
         Some(SceneRequestKey {
             project: self.session.as_ref()?.manifest().project_id,
-            scene: self.scene.asset?,
+            scene: self.active_scene_asset()?,
             generation: self.scene.generation.load(Ordering::Acquire),
         })
     }
@@ -2497,6 +2525,10 @@ impl ProjectController {
         label: &str,
         select_created: bool,
     ) -> ProjectControllerOutcome {
+        let request = match self.normalize_prefab_edit(request) {
+            Ok(request) => request,
+            Err(error) => return error,
+        };
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
             return scene_port_outcome(error);
@@ -2847,8 +2879,8 @@ impl ProjectController {
         };
         let revision = cell_project::ProjectRevision::new(current.generation);
         let cursor = if self.active_document() == Some((key.scene, EditorKind::Prefab)) {
-            // Prefab author content is read through its own asset/codec path;
-            // it does not install a Scene viewport snapshot or its cursor.
+            // Prefab shares the spatial viewport but retains its own owning codec.
+            // Save uses the authoritative project cursor, never a new Session.
             match session.edit_cursor() {
                 Ok(cursor) => cursor,
                 Err(error) => return scene_port_outcome(error),
@@ -3006,7 +3038,12 @@ impl ProjectController {
         {
             self.scene.selected_prefab = None;
         }
-        if !contains(key.scene, AssetKind::Scene) {
+        let root_kind = if self.active_document() == Some((key.scene, EditorKind::Prefab)) {
+            AssetKind::Prefab
+        } else {
+            AssetKind::Scene
+        };
+        if !contains(key.scene, root_kind) {
             self.scene.refresh_requested = false;
             self.scene.asset = None;
             self.scene.selected_entity = None;
@@ -3205,7 +3242,7 @@ impl ProjectController {
                 "创建渲染配方",
             ),
             ProjectAssetTemplate::Prefab => {
-                ("New Prefab", ".prefab", AssetKind::Prefab, "创建预构建")
+                ("New Prefab", ".prefab", AssetKind::Prefab, "创建预设件")
             }
         };
         let name = self.unique_child_name(&parent_key, stem, extension);
@@ -3441,10 +3478,7 @@ impl ProjectController {
             .editor_registry
             .route_asset(&asset.kind, asset.path.as_str());
         if (is_raster_asset(&asset.kind)
-            || matches!(
-                descriptor.kind,
-                EditorKind::Model | EditorKind::Effect | EditorKind::Prefab
-            ))
+            || matches!(descriptor.kind, EditorKind::Model | EditorKind::Effect))
             && pinned
         {
             self.pin_image_document(id);
@@ -3489,7 +3523,7 @@ impl ProjectController {
                 self.start_blueprint_refresh();
             }
         }
-        if descriptor.kind == EditorKind::Scene {
+        if matches!(descriptor.kind, EditorKind::Scene | EditorKind::Prefab) {
             let changed_scene = self.scene.asset != Some(id);
             if changed_scene {
                 self.scene.selected_entity = None;
@@ -4407,6 +4441,7 @@ impl ProjectController {
                     .activate(self.session.as_ref().expect("installed session"));
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
                 self.blueprint_capabilities.retire();
+                self.asset_creation.retire();
                 self.bind_breakpoint_session();
                 #[cfg(feature = "memory-authoring-test")]
                 if let Err(error) = self.activate_production_authoring() {
@@ -5038,6 +5073,10 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        self.refresh_asset_creation_capabilities();
+        if let Some(outcome) = self.poll_asset_creation_capabilities() {
+            return Some(outcome);
+        }
         if let Some(outcome) = self.poll_blueprint_operation_capabilities() {
             return Some(outcome);
         }
@@ -5765,3 +5804,6 @@ mod cli_author_admission_tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/authoring_observation_tests.rs"]
 mod authoring_observation_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod resource_creation_qa_tests;

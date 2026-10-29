@@ -651,7 +651,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 requirements.insert(required);
             }
         }
-        refs::require(selected.len() <= 2, "Save K bound")?;
+        refs::require(selected.len() <= refs::MAX_ACTIVE_AUTHORS, "Save K bound")?;
         let logical_body_changed = selected.iter().any(|s| {
             s.before
                 .as_ref()
@@ -852,14 +852,14 @@ impl LiveSnapshot {
                 .ok_or_else(|| refs::invalid("reference Save source missing"))?,
         )?;
         refs::require(
-            session.state.catalog.assets.len() <= 2
+            session.state.catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS
                 && session
                     .state
                     .catalog
                     .assets
                     .len()
                     .checked_add(session.state.catalog.retired_assets.len())
-                    .is_some_and(|n| n <= 2048)
+                    .is_some_and(|n| n <= refs::MAX_KNOWN_RESOURCE_IDENTITIES)
                 && session.state.working_copies.len() == runtime.owners.len(),
             "Save live owner scope",
         )?;
@@ -1807,7 +1807,8 @@ impl ReferenceSaveFlight {
             }
         }
         refs::require(
-            selected.len() <= 4 && physical_selections.len() <= 2,
+            selected.len() <= refs::MAX_OWNER_SET_DIFFERENCES
+                && physical_selections.len() <= refs::MAX_ACTIVE_AUTHORS,
             "saved sparse difference/physical bound",
         )?;
         for (&owner, slot) in &physical_selections {
@@ -3289,7 +3290,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .assets
                         .len()
                         .checked_add(self.state.catalog.retired_assets.len())
-                        .is_some_and(|n| n <= 2048),
+                        .is_some_and(|n| n <= refs::MAX_KNOWN_RESOURCE_IDENTITIES),
                 "Save completion owner set changed",
             )?;
             for (owner, copy) in &candidate.live.copies {

@@ -21,6 +21,13 @@ use std::{
 pub const MAX_PROPERTY_EFFECT_BYTES: usize = 64 * 1024;
 pub const MAX_PROPERTY_DIFF_BYTES: usize = 128 * 1024;
 pub const MAX_PROPERTY_BATCH_DIFF_BYTES: usize = 1024 * 1024;
+#[path = "structure_effect.rs"]
+mod structure_effect;
+pub(crate) use structure_effect::UI_STRUCTURE_NOOP_SCHEMA;
+pub(crate) use structure_effect::is_structure_operation;
+pub use structure_effect::{
+    MAX_STRUCTURE_DIFF_BYTES, MAX_STRUCTURE_EFFECT_BYTES, UI_STRUCTURE_EFFECT_SCHEMA,
+};
 
 // Registered widget parsing uses the same public diagnostic as the full Adapter.
 fn validation_error(error: impl ToString) -> ProjectCommandError {
@@ -52,6 +59,13 @@ pub(crate) fn validate_persisted_ui_delta(
         return Err(invalid("persistent UI working schema differs"));
     }
     match delta.get("schema_id").and_then(serde_json::Value::as_str) {
+        Some(UI_STRUCTURE_EFFECT_SCHEMA) => {
+            structure_effect::validate_persisted(asset, delta)?;
+            Ok(&[effect::UI_AUTHOR_CAPABILITY])
+        }
+        Some(structure_effect::UI_STRUCTURE_NOOP_SCHEMA) => {
+            Err(invalid("UI no-op proof cannot enter persistent history"))
+        }
         Some(effect::UI_PROPERTY_EFFECT_SCHEMA) => {
             if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
                 return Err(budget("persistent UI property effect exceeds 64 KiB"));
@@ -234,7 +248,6 @@ impl<'a> Iterator for UiNodes<'a> {
 impl ExactSizeIterator for UiNodes<'_> {}
 pub const UI_OWNING_WORKING_COMPONENT: &str = "cell.ui.owning-working.v1";
 
-#[derive(Clone)]
 pub struct UiOwningWorking {
     asset: AssetId,
     base: Arc<LayoutDocument>,
@@ -249,6 +262,28 @@ pub struct UiOwningWorking {
     ui_bytes: usize,
     initial_embedded_bytes: usize,
     semantic_nodes: Arc<BTreeMap<UiNodeId, cell_semantics::SemanticNode>>,
+    /// 派生的一槽 no-op 证明；每个新的不可变作者根重新建立，不进入正文或历史。
+    structure_noop: std::sync::Mutex<Option<structure_effect::StructureNoopWitness>>,
+}
+impl Clone for UiOwningWorking {
+    fn clone(&self) -> Self {
+        Self {
+            asset: self.asset,
+            base: self.base.clone(),
+            nodes: self.nodes.clone(),
+            live_nodes: self.live_nodes,
+            collection_edit_stats: self.collection_edit_stats,
+            names: self.names.clone(),
+            embedded: self.embedded.clone(),
+            references: self.references.clone(),
+            styles: self.styles.clone(),
+            text_bytes: self.text_bytes,
+            ui_bytes: self.ui_bytes,
+            initial_embedded_bytes: self.initial_embedded_bytes,
+            semantic_nodes: self.semantic_nodes.clone(),
+            structure_noop: std::sync::Mutex::new(None),
+        }
+    }
 }
 impl UiOwningWorking {
     pub(crate) fn open(
@@ -313,6 +348,7 @@ impl UiOwningWorking {
             ui_bytes,
             initial_embedded_bytes,
             semantic_nodes,
+            structure_noop: std::sync::Mutex::new(None),
         }))
     }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
@@ -833,6 +869,9 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         if asset != self.asset {
             return Err(invalid("UI owning asset differs"));
         }
+        if is_structure_operation(request.operation.as_str()) {
+            return self.prepare_structure(asset, revision, request);
+        }
         if !matches!(
             request.operation.as_str(),
             "ui.property_set" | "ui.properties_set"
@@ -968,6 +1007,14 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             .delta
             .get("schema_id")
             .and_then(serde_json::Value::as_str)
+            == Some(structure_effect::UI_STRUCTURE_NOOP_SCHEMA)
+        {
+            return self.check_structure_noop(asset, revision, request, prepared);
+        }
+        if prepared
+            .delta
+            .get("schema_id")
+            .and_then(serde_json::Value::as_str)
             == Some(PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
         {
             let effect = self.plot_effect(&prepared.delta)?;
@@ -1019,6 +1066,11 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if delta.get("schema_id").and_then(serde_json::Value::as_str)
+            == Some(UI_STRUCTURE_EFFECT_SCHEMA)
+        {
+            return self.transition_structure(delta, reverse);
+        }
         if delta.get("schema_id").and_then(serde_json::Value::as_str)
             == Some(effect::UI_PROPERTY_EFFECT_SCHEMA)
         {

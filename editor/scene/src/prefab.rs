@@ -126,6 +126,31 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: "cell.prefab",
+            canonical_version: 1,
+            working_schema: crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA,
+            delta_version: 1,
+            operations: crate::blueprint_incremental::spatial_working::PREFAB_OPERATIONS,
+            max_body_bytes: crate::blueprint_incremental::spatial_working::MAX_BODY_BYTES as u64,
+            max_delta_bytes: 4 * 1024 * 1024,
+            max_paired_diff_bytes: 8 * 1024 * 1024,
+        })
+    }
+    fn canonical_image_bytes(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        crate::blueprint_incremental::spatial_working::canonical(true, bytes)
+    }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(64 * 1024)
+    }
+    fn duplicate_document_size_upper_bound(&self, input_len: usize) -> Option<usize> {
+        input_len.checked_mul(2)?.checked_add(65536)
+    }
     fn validate_persisted_delta(
         &self,
         asset: AssetId,
@@ -138,13 +163,21 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 "persistent working schema differs",
             ));
         }
-        blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
+        if crate::blueprint_incremental::spatial_working::is_delta(delta) {
+            crate::blueprint_incremental::spatial_working::validate_persisted(asset, true, delta)?;
+        } else {
+            blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
+        }
         Ok(&[])
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str() == "blueprint.library_error_mode"
+        crate::blueprint_incremental::spatial_working::allowed(true, request.operation.as_str())
+            || request.operation.as_str() == "blueprint.library_error_mode"
             || blueprint_editor::function_library::is_context_request(request)
+    }
+    fn supports_byte_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        crate::blueprint_incremental::spatial_working::allowed(true, request.operation.as_str())
     }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA)

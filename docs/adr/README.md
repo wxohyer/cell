@@ -95,3 +95,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0047：蓝图界面能力投影与节点搜索租约](0047-blueprint-ui-availability-and-search.md)
 
 - [ADR-0048：普通蓝图节点属性的统一确认与可逆增量](0048-blueprint-node-properties.md)
+
+- [ADR-0050：普通资源创建与基础编辑复用现有项目权威](0050-resource-creation-basic-editing.md)

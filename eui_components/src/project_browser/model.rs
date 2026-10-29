@@ -179,12 +179,31 @@ pub enum ProjectBrowserAction {
 }
 
 /// Resource creation intent; document defaults and persistence belong to the host.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ProjectBrowserAssetTemplate {
     Blueprint,
     Ui,
     Scene,
     Prefab,
+    RenderRecipe,
+}
+impl ProjectBrowserAssetTemplate {
+    pub const ALL: [Self; 5] = [
+        Self::Blueprint,
+        Self::Ui,
+        Self::Scene,
+        Self::Prefab,
+        Self::RenderRecipe,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blueprint => "创建蓝图",
+            Self::Ui => "创建 UI",
+            Self::Scene => "创建场景",
+            Self::Prefab => "创建预设件",
+            Self::RenderRecipe => "创建渲染配方",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]

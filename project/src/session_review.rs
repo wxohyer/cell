@@ -78,6 +78,13 @@ impl<G> ProjectPreparedSessionEdit<G> {
     pub fn preview(&self) -> &crate::ProjectCommandPreview {
         &self.preview
     }
+    /// 来自原已授权、已验证准备的事实；不是从空预览推断，也不替代 apply 来源检查。
+    pub fn is_verified_domain_noop(&self) -> bool {
+        match &self.body {
+            SessionReviewBody::Legacy(plan) => plan.is_verified_domain_noop(),
+            SessionReviewBody::Reference(plan) => plan.is_verified_domain_noop(),
+        }
+    }
     pub fn authorization_requirements(&self) -> &[crate::AuthorizationRequirement] {
         &self.requirements
     }

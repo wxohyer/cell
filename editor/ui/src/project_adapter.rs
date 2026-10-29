@@ -61,6 +61,40 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: crate::layout_document::UI_SCHEMA_ID,
+            canonical_version: crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION,
+            working_schema: crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA,
+            delta_version: 1,
+            operations: &[
+                "ui.property_set",
+                "ui.properties_set",
+                "ui.widget_create",
+                "ui.widget_replace_content",
+                "ui.widget_delete",
+                "ui.widget_reparent",
+                "ui.widget_reorder",
+                "ui.layout_set",
+            ],
+            max_body_bytes: crate::layout_document::LayoutBudget::default().max_bytes as u64,
+            max_delta_bytes: crate::owning_working::MAX_STRUCTURE_EFFECT_BYTES as u64,
+            max_paired_diff_bytes: crate::owning_working::MAX_STRUCTURE_DIFF_BYTES as u64,
+        })
+    }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(64 * 1024)
+    }
+    fn duplicate_document_size_upper_bound(&self, input_len: usize) -> Option<usize> {
+        input_len.checked_mul(2)?.checked_add(4096)
+    }
+    fn canonical_image_bytes(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.encode_layout(&self.decode_layout(bytes)?)
+    }
     fn validate_persisted_delta(
         &self,
         asset: AssetId,
@@ -80,7 +114,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         matches!(
             request.operation.as_str(),
             "ui.property_set" | "ui.properties_set"
-        ) || request.operation.as_str() == "blueprint.property_set"
+        ) || crate::owning_working::is_structure_operation(request.operation.as_str())
+            || request.operation.as_str() == "blueprint.property_set"
             || request.operation.as_str() == "blueprint.library_error_mode"
             || blueprint_editor::function_library::is_context_request(request)
     }
@@ -105,7 +140,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         matches!(
             request.operation.as_str(),
             "ui.property_set" | "ui.properties_set"
-        ) || request.operation.as_str().starts_with("behavior.")
+        ) || crate::owning_working::is_structure_operation(request.operation.as_str())
+            || request.operation.as_str().starts_with("behavior.")
             || request.target.kind.as_str().starts_with("blueprint.")
     }
     fn open_working_state(
@@ -126,6 +162,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     ) -> &'static [&'static str] {
         if delta.get("schema_id").and_then(serde_json::Value::as_str)
             == Some(crate::property_effect::UI_PROPERTY_EFFECT_SCHEMA)
+            || delta.get("schema_id").and_then(serde_json::Value::as_str)
+                == Some(crate::owning_working::UI_STRUCTURE_EFFECT_SCHEMA)
+            || delta.get("schema_id").and_then(serde_json::Value::as_str)
+                == Some(crate::owning_working::UI_STRUCTURE_NOOP_SCHEMA)
             || delta.get("schema_id").and_then(serde_json::Value::as_str)
                 == Some(crate::owning_working::PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
         {

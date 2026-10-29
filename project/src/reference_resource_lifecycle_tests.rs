@@ -1633,3 +1633,6 @@ fn integrated_physical_only_save_rechecks_owner_and_settings_permissions_atomica
         cold(&f).await;
     });
 }
+
+#[path = "reference_multi_owner_tests.rs"]
+mod multi_owner_tests;

@@ -63,9 +63,9 @@ impl CreationRegistry {
             return Err(store_error("invalid trusted template profile ID"));
         }
         let specs = factory.asset_specs();
-        if specs.is_empty() || specs.len() > 2 {
+        if specs.is_empty() || specs.len() > MAX_ACTIVE_AUTHORS {
             return Err(store_error(
-                "template is outside current two-owner scalar profile",
+                "template exceeds the bounded active owner profile",
             ));
         }
         let mut paths = BTreeSet::new();

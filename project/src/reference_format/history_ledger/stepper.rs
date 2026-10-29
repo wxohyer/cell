@@ -134,17 +134,25 @@ impl HistoryLedgerStepper {
         baseline: &[ObjectRef],
         b: &mut Budget,
     ) -> Result<Self> {
-        require(baseline.len() <= 2, "history baseline owner bound")?;
+        require(
+            baseline.len() <= MAX_ACTIVE_AUTHORS && source.baseline.len() <= MAX_ACTIVE_AUTHORS,
+            "history baseline owner bound",
+        )?;
         root.check(project, Role::HistoryRoot)?;
-        // baseline最多两个，差集最多四个。所有新容器先收费再分配。
+        // 两个各自有界 baseline 的差集；按实际来源上界收费，保守覆盖 Vec 几何扩容。
+        let changes = source
+            .baseline
+            .len()
+            .checked_add(baseline.len())
+            .ok_or_else(|| budget("history baseline change count"))?;
         let metadata = (std::mem::size_of::<Self>()
-            + 4 * std::mem::size_of::<(Key, u64)>()
-            + 8 * (std::mem::size_of::<Key>() + 4 * std::mem::size_of::<usize>())
-            + 2 * std::mem::size_of::<(Key, Fact)>()) as u64;
+            + 2 * changes * std::mem::size_of::<(Key, u64)>()
+            + 2 * baseline.len() * (std::mem::size_of::<Key>() + 4 * std::mem::size_of::<usize>())
+            + baseline.len() * std::mem::size_of::<(Key, Fact)>()) as u64;
         b.work(metadata)?;
         b.stage(metadata)?;
         let fact_storage = (facts.capacity() as u64)
-            .checked_add(2)
+            .checked_add(baseline.len() as u64)
             .and_then(|n| n.checked_mul(std::mem::size_of::<(Key, Fact)>() as u64))
             .ok_or_else(|| budget("history fact vector retained overflow"))?;
         // source、candidate及一次path-copy瞬态最多三份完整map；共享只会减少实际占用。
@@ -162,7 +170,7 @@ impl HistoryLedgerStepper {
                 .and_then(|n| n.checked_add(map_storage))
                 .ok_or_else(|| budget("history ledger retained overflow"))?,
         )?;
-        facts.reserve_exact(2);
+        facts.reserve_exact(baseline.len());
         let mut credited = BTreeSet::new();
         for reference in baseline {
             reference.check(project, Role::RawBody)?;

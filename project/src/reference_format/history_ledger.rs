@@ -247,7 +247,10 @@ impl HistoryLedger {
         baseline: &[ObjectRef],
         b: &mut Budget,
     ) -> Result<Self> {
-        require(baseline.len() <= 2, "history baseline owner bound")?;
+        require(
+            baseline.len() <= MAX_ACTIVE_AUTHORS && self.baseline.len() <= MAX_ACTIVE_AUTHORS,
+            "history baseline owner bound",
+        )?;
         root.check(project, Role::HistoryRoot)?;
         let mut next = self.clone();
         for (key, fact) in facts {

@@ -140,7 +140,7 @@ fn json(value: &SemanticValue) -> Result<serde_json::Value, ProjectCommandError>
         _ => return Err(invalid("unsupported recipe semantic value")),
     })
 }
-fn semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
+pub(super) fn semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
     use serde_json::Value as J;
     Ok(match value {
         J::Null => SemanticValue::Null,
@@ -169,6 +169,17 @@ pub(super) fn candidate(
     bytes: &[u8],
     request: &SemanticActionRequest,
 ) -> Result<RenderRecipeAsset, ProjectCommandError> {
+    // 外部请求先通过有界参数检查，再读取作者正文；typed root 路径无需正文 codec。
+    budget(request)?;
+    let document = RenderRecipeAsset::decode(bytes).map_err(recipe_error)?;
+    candidate_from_document(asset, &document, request)
+}
+/// 在已验证的 owning root 上规约请求；no-op 校验不重新编码或解码作者正文。
+pub(super) fn candidate_from_document(
+    asset: AssetId,
+    baseline: &RenderRecipeAsset,
+    request: &SemanticActionRequest,
+) -> Result<RenderRecipeAsset, ProjectCommandError> {
     budget(request)?;
     validate_domain_request(&schema(), request)?;
     if request.target != root_ref(asset) {
@@ -182,7 +193,7 @@ pub(super) fn candidate(
             "render recipe requires expected author revision; dry-run belongs to Project",
         ));
     }
-    let mut document = RenderRecipeAsset::decode(bytes).map_err(recipe_error)?;
+    let mut document = baseline.clone();
     let (key, value) = request.arguments.iter().next().unwrap();
     let value = json(value)?;
     match (request.operation.as_str(), key.as_str()) {
@@ -210,6 +221,11 @@ pub(super) fn candidate(
     }
     document.validate().map_err(recipe_error)?;
     Ok(document)
+}
+/// 保持原配方 reducer 的同值合同，精确重基准原点另以 f64 位比较。
+pub(super) fn same_author_candidate(a: &RenderRecipeAsset, b: &RenderRecipeAsset) -> bool {
+    a == b
+        && a.settings.camera.origin.map(f64::to_bits) == b.settings.camera.origin.map(f64::to_bits)
 }
 pub(super) fn snapshot(
     asset: AssetId,
@@ -263,10 +279,7 @@ pub(super) fn apply(
         ));
     }
     let before_document = RenderRecipeAsset::decode(bytes).map_err(recipe_error)?;
-    if candidate == before_document
-        && candidate.settings.camera.origin.map(f64::to_bits)
-            == before_document.settings.camera.origin.map(f64::to_bits)
-    {
+    if same_author_candidate(&candidate, &before_document) {
         return Err(invalid(NO_CHANGE));
     }
     let next = revision
@@ -367,6 +380,14 @@ pub(super) async fn prepare(
         .await;
     check(author.document.bytes.len() as u64)?;
     match result {
+        Ok(prepared)
+            if prepared.is_verified_domain_noop() == Some(true)
+                && prepared.preview().changes.is_empty() =>
+        {
+            // 只消费 Core 在完整授权/准备后给出的只读事实；不以空 Diff 自造成功。
+            // 丢弃无写入的已验证准备，保留公开 helper 原来的 None 合同。
+            Ok(None)
+        }
         Err(e)
             if e.code() == ProjectSessionErrorCode::InvalidRequest
                 && e.provider_message() == NO_CHANGE =>

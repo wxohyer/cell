@@ -78,6 +78,8 @@ async fn assert_cold(f: &Fixture) {
         assert_eq!(actual.folders, expected.folders);
         assert_eq!(actual.deleted_subtrees, expected.deleted_subtrees);
         assert_eq!(actual.source_token, expected.source_token);
+        assert_eq!(actual.folders_token, expected.folders_token);
+        assert_eq!(actual.archive_token, expected.archive_token);
         assert_eq!(actual.explicit_root, expected.explicit_root);
         assert_eq!(actual.seed_catalog_token, expected.seed_catalog_token);
         assert_eq!(
@@ -304,13 +306,38 @@ fn trash_frozen_delete_n_restore_tail_m_checkpoint_preserve_exact_cold() {
             );
             if policy == ProjectSessionSaveHistory::Checkpoint {
                 let undo = history_move(&mut f, true).await;
-                assert!(undo.changes.iter().any(|c|matches!(c,ProjectChange::FoldersSavedSelectionChanged{before,after} if *before==n.source_token&&*after==selected.source_token)));
+                // N删除Parent后与最初selected的活动目录相同，变化在归档墓碑层。
+                assert_eq!(n.folders_token, selected.folders_token);
+                assert_ne!(n.archive_token, selected.archive_token);
+                assert_ne!(n.source_token, selected.source_token);
+                assert!(
+                    !undo
+                        .changes
+                        .iter()
+                        .any(|c| matches!(c, ProjectChange::FoldersSavedSelectionChanged { .. }))
+                );
+                assert!(undo.changes.iter().any(|c| matches!(c, ProjectChange::ResourceArchiveSavedSelectionChanged { before, after }
+                    if *before == n.archive_token && *after == selected.archive_token)));
+                let restored_selection =
+                    folder_source(&f, ProjectFoldersSource::SelectedSaved).await;
+                assert_eq!(restored_selection.source_token, selected.source_token);
+                assert_eq!(restored_selection.folders_token, selected.folders_token);
+                assert_eq!(restored_selection.archive_token, selected.archive_token);
+                assert_eq!(restored_selection.folders, selected.folders);
+                assert_eq!(
+                    restored_selection.deleted_subtrees,
+                    selected.deleted_subtrees
+                );
                 assert_eq!(
                     folder_source(&f, ProjectFoldersSource::Published)
                         .await
                         .source_token,
                     n.source_token
                 );
+                let publication = folder_source(&f, ProjectFoldersSource::Published).await;
+                assert_eq!(publication.folders_token, n.folders_token);
+                assert_eq!(publication.archive_token, n.archive_token);
+                assert_eq!(publication.deleted_subtrees, n.deleted_subtrees);
                 f.session.flush_recovery().await.unwrap();
                 assert_cold(&f).await;
                 history_move(&mut f, false).await;
@@ -400,7 +427,26 @@ fn trash_delete_restore_prepare_apply_history_recheck_current_permissions() {
             f.session.state.catalog.policies.remove(rule).unwrap();
             assert_eq!(serde_json::to_value(&f.session.state).unwrap(), accepted);
             history_move(&mut f, true).await;
-            assert_eq!(serde_json::to_value(&f.session.state).unwrap(), before);
+            let mut restored = serde_json::to_value(&f.session.state).unwrap();
+            // topology Undo恢复作者值；原Catalog出版时间按max保持单调，不回拨。
+            let restored_time: chrono::DateTime<chrono::Utc> = restored["catalog"]["updated_at"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let accepted_time: chrono::DateTime<chrono::Utc> = accepted["catalog"]["updated_at"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let before_time: chrono::DateTime<chrono::Utc> = before["catalog"]["updated_at"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(restored_time >= accepted_time && accepted_time >= before_time);
+            restored["catalog"]["updated_at"] = before["catalog"]["updated_at"].clone();
+            assert_eq!(restored, before);
             let rule = SystemIdGenerator.generate();
             let scope = db::project_scope(&f.session.state.catalog).unwrap();
             f.session
@@ -455,9 +501,9 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
         let (undo, redo) = f.session.history.entries_for_backup();
         assert_eq!(redo.into_iter().count(), 0);
         let mut refs = None;
-        let deleted_token = folder_source(&f, ProjectFoldersSource::Author)
+        let deleted_folders_token = folder_source(&f, ProjectFoldersSource::Author)
             .await
-            .source_token;
+            .folders_token;
         for entry in undo {
             if let crate::reference_format::Effect::ResourceTopology {
                 before,
@@ -467,7 +513,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 ..
             } = &entry.reference_entry().unwrap().effect
             {
-                if after.folders.digest != deleted_token {
+                if after.folders.digest != deleted_folders_token {
                     continue;
                 }
                 assert!(refs.is_none(), "one exact delete effect");

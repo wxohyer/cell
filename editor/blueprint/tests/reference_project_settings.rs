@@ -219,6 +219,7 @@ async fn empty_case() {
             expected_revision: initial.revision,
             expected_cursor: initial.cursor,
             asset: None,
+            create_kinds: Vec::new(),
         })
         .await
         .unwrap();

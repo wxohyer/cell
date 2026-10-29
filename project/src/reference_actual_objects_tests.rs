@@ -4,29 +4,102 @@ use super::*;
 use crate::reference_format as refs;
 use std::{fs, path::Path};
 
-fn copy_tree(source: &Path, destination: &Path) {
-    fs::create_dir_all(destination).unwrap();
-    for entry in fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        let target = destination.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else if kind.is_file() {
-            fs::copy(entry.path(), target).unwrap();
-        } else {
-            panic!("unexpected non-file fixture entry: {:?}", entry.path());
+struct OriginalHeartbeatSampling {
+    temporary_prefix: String,
+}
+impl OriginalHeartbeatSampling {
+    fn for_owner(lease: crate::lease::ProjectLeaseId, process_id: u32) -> Self {
+        Self {
+            temporary_prefix: format!(".heartbeat-{}-{process_id}-", lease.as_raw()),
         }
+    }
+    fn read_active(root: &Path) -> Self {
+        let owner: crate::lease::ProjectWriteLeaseRecord =
+            serde_json::from_slice(&fs::read(root.join(".cell/session.lock")).unwrap()).unwrap();
+        assert_eq!(owner.version, 1);
+        assert_eq!(owner.process_id, std::process::id());
+        Self::for_owner(owner.lease_id, owner.process_id)
+    }
+    fn matches(&self, relative: &Path) -> bool {
+        if relative.parent() != Some(Path::new(".cell/journal/lease-heartbeats")) {
+            return false;
+        }
+        let Some(sequence) = relative
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix(&self.temporary_prefix))
+            .and_then(|n| n.strip_suffix(".tmp"))
+        else {
+            return false;
+        };
+        sequence
+            .parse::<u64>()
+            .is_ok_and(|n| n.to_string() == sequence)
+    }
+    fn skip_entry(&self, root: &Path, entry: &fs::DirEntry) -> bool {
+        if !self.matches(entry.path().strip_prefix(root).unwrap()) {
+            return false;
+        }
+        // 正式原子写临时文件可能在枚举后即rename；不读取partial JSON，也不吞掉其它错误。
+        match entry.file_type() {
+            Ok(kind) => assert!(kind.is_file(), "heartbeat temporary must be a regular file"),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        }
+        true
     }
 }
 
+fn copy_original_tree(source: &Path, destination: &Path) {
+    fn copy(root: &Path, source: &Path, destination: &Path, sampling: &OriginalHeartbeatSampling) {
+        fs::create_dir_all(destination).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            if sampling.skip_entry(root, &entry) {
+                continue;
+            }
+            let kind = entry.file_type().unwrap();
+            let target = destination.join(entry.file_name());
+            if kind.is_dir() {
+                copy(root, &entry.path(), &target, sampling);
+            } else if kind.is_file() {
+                fs::copy(entry.path(), target).unwrap();
+            } else {
+                panic!("unexpected non-file fixture entry: {:?}", entry.path());
+            }
+        }
+    }
+    copy(
+        source,
+        source,
+        destination,
+        &OriginalHeartbeatSampling::read_active(source),
+    );
+}
+
 fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn visit(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    snapshot_tree_with_original_sampling(root, None)
+}
+fn snapshot_original_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    snapshot_tree_with_original_sampling(root, Some(&OriginalHeartbeatSampling::read_active(root)))
+}
+fn snapshot_tree_with_original_sampling(
+    root: &Path,
+    sampling: Option<&OriginalHeartbeatSampling>,
+) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(
+        root: &Path,
+        dir: &Path,
+        files: &mut BTreeMap<PathBuf, Vec<u8>>,
+        sampling: Option<&OriginalHeartbeatSampling>,
+    ) {
         for entry in fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
+            if sampling.is_some_and(|s| s.skip_entry(root, &entry)) {
+                continue;
+            }
             let kind = entry.file_type().unwrap();
             if kind.is_dir() {
-                visit(root, &entry.path(), files);
+                visit(root, &entry.path(), files, sampling);
             } else if kind.is_file() {
                 files.insert(
                     entry.path().strip_prefix(root).unwrap().to_owned(),
@@ -38,8 +111,105 @@ fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     let mut files = BTreeMap::new();
-    visit(root, root, &mut files);
+    visit(root, root, &mut files, sampling);
     files
+}
+
+#[test]
+fn heartbeat_temporary_sampling_accepts_only_exact_active_source_name() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(0x716e1000);
+    let lease: crate::lease::ProjectLeaseId = ids.generate();
+    let other: crate::lease::ProjectLeaseId = ids.generate();
+    let pid = std::process::id();
+    let sampling = OriginalHeartbeatSampling::for_owner(lease, pid);
+    let name = format!(".heartbeat-{}-{pid}-42.tmp", lease.as_raw());
+    let valid = Path::new(".cell/journal/lease-heartbeats").join(&name);
+    assert!(sampling.matches(&valid));
+    for wrong in [
+        PathBuf::from(&name),
+        Path::new("Assets").join(&name),
+        Path::new(".cell/journal/lease-heartbeats")
+            .join(format!(".heartbeat-{}-{pid}-42.tmp", other.as_raw())),
+        Path::new(".cell/journal/lease-heartbeats").join(format!(
+            ".heartbeat-{}-{}-42.tmp",
+            lease.as_raw(),
+            pid + 1
+        )),
+    ] {
+        assert!(!sampling.matches(&wrong));
+    }
+    for sequence in [
+        "",
+        "-1",
+        "+1",
+        "042",
+        "1.tmp",
+        "18446744073709551616",
+        "text",
+    ] {
+        let wrong = Path::new(".cell/journal/lease-heartbeats").join(format!(
+            ".heartbeat-{}-{pid}-{sequence}.tmp",
+            lease.as_raw()
+        ));
+        assert!(!sampling.matches(&wrong));
+    }
+}
+
+// 原fixture仍持有活writer；其租约心跳是运行投影，不是作者修改。
+// 路径集合、完整lease身份与其余所有文件仍严格比较，只允许同lease时间前进。
+fn assert_original_author_files_unchanged(
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+) {
+    assert_eq!(
+        before.keys().collect::<Vec<_>>(),
+        after.keys().collect::<Vec<_>>()
+    );
+    for (path, original) in before {
+        let actual = &after[path];
+        if path.parent() == Some(Path::new(".cell/journal/lease-heartbeats"))
+            && path.extension() == Some(std::ffi::OsStr::new("json"))
+        {
+            let mut original: serde_json::Value = serde_json::from_slice(original).unwrap();
+            let mut actual: serde_json::Value = serde_json::from_slice(actual).unwrap();
+            assert_eq!(original["version"], serde_json::json!(1));
+            let lease: crate::lease::ProjectLeaseId =
+                serde_json::from_value(original["lease_id"].clone()).unwrap();
+            assert_eq!(
+                path.file_stem().unwrap().to_str().unwrap(),
+                lease.as_raw().to_string()
+            );
+
+            let before_ms = original
+                .as_object_mut()
+                .unwrap()
+                .remove("heartbeat_unix_ms")
+                .unwrap()
+                .as_u64()
+                .unwrap();
+            let after_ms = actual
+                .as_object_mut()
+                .unwrap()
+                .remove("heartbeat_unix_ms")
+                .unwrap()
+                .as_u64()
+                .unwrap();
+            assert!(
+                after_ms >= before_ms,
+                "lease heartbeat must be monotonic: {path:?}"
+            );
+            assert_eq!(
+                actual, original,
+                "complete heartbeat identity must stay fixed: {path:?}"
+            );
+        } else {
+            assert_eq!(
+                actual, original,
+                "test tamper must not touch original author file: {path:?}"
+            );
+        }
+    }
 }
 
 async fn open_readonly(root: &Path) -> Result<Session, ProjectResourceSessionError> {
@@ -93,9 +263,9 @@ async fn probe(tamper: Tamper) {
     let normal = copies.join("normal.cell");
     let altered = copies.join("tampered.cell");
     println!("R2b cold admission artifacts: {}", copies.display());
-    let original_files = snapshot_tree(&fixture.root);
-    copy_tree(&fixture.root, &normal);
-    copy_tree(&fixture.root, &altered);
+    let original_files = snapshot_original_tree(&fixture.root);
+    copy_original_tree(&fixture.root, &normal);
+    copy_original_tree(&fixture.root, &altered);
     let baseline = open_readonly(&normal)
         .await
         .expect("unmodified clone must cold-open");
@@ -162,11 +332,7 @@ async fn probe(tamper: Tamper) {
         before_open,
         "cold open must not modify tampered project"
     );
-    assert_eq!(
-        snapshot_tree(&fixture.root),
-        original_files,
-        "test tamper must not touch original project"
-    );
+    assert_original_author_files_unchanged(&original_files, &snapshot_original_tree(&fixture.root));
     assert!(
         rejected,
         "malformed new_objects must be rejected before any Session is returned"
@@ -291,9 +457,9 @@ async fn selective_required_leaf_probe(index_root: bool) {
     let copies = tempfile::tempdir_in(artifact_root).unwrap().keep();
     let normal = copies.join("normal.cell");
     let altered = copies.join("tampered.cell");
-    let original_files = snapshot_tree(&fixture.root);
-    copy_tree(&fixture.root, &normal);
-    copy_tree(&fixture.root, &altered);
+    let original_files = snapshot_original_tree(&fixture.root);
+    copy_original_tree(&fixture.root, &normal);
+    copy_original_tree(&fixture.root, &altered);
     let normal_before = snapshot_tree(&normal);
     let baseline = open_readonly(&normal)
         .await
@@ -339,7 +505,7 @@ async fn selective_required_leaf_probe(index_root: bool) {
     let rejected = result.is_err();
     drop(result);
     assert_eq!(snapshot_tree(&altered), before_open);
-    assert_eq!(snapshot_tree(&fixture.root), original_files);
+    assert_original_author_files_unchanged(&original_files, &snapshot_original_tree(&fixture.root));
     println!(
         "R2b selective required Delta artifacts: {}",
         copies.display()
@@ -462,9 +628,9 @@ async fn covered_save_required_effect_probe() {
     let copies = tempfile::tempdir_in(artifact_root).unwrap().keep();
     let normal = copies.join("normal.cell");
     let altered = copies.join("tampered.cell");
-    let original_files = snapshot_tree(&fixture.root);
-    copy_tree(&fixture.root, &normal);
-    copy_tree(&fixture.root, &altered);
+    let original_files = snapshot_original_tree(&fixture.root);
+    copy_original_tree(&fixture.root, &normal);
+    copy_original_tree(&fixture.root, &altered);
     let normal_before = snapshot_tree(&normal);
     let baseline = open_readonly(&normal)
         .await
@@ -558,7 +724,7 @@ async fn covered_save_required_effect_probe() {
     let rejected = result.is_err();
     drop(result);
     assert_eq!(snapshot_tree(&altered), before_open);
-    assert_eq!(snapshot_tree(&fixture.root), original_files);
+    assert_original_author_files_unchanged(&original_files, &snapshot_original_tree(&fixture.root));
     println!(
         "R2b covered Save required Effect artifacts: {}",
         copies.display()

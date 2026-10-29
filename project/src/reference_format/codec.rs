@@ -70,6 +70,8 @@ impl Budget {
     /// 一个接受前准备作业只建立一次总额度。领域语义仍使用原 Hot 上限；
     /// 历史精确准入在让出 Host 后消费该作业剩余额度，More、trim 与续接均不重置。
     /// 这不是已接受 pending/WAL 的额度，也不提高其驻留、逻辑字节或历史上限。
+    /// 新多 owner 资源元数据可在原作业捕获时，从此原池剩余额度一次重分配 visits；
+    /// 领域动作和后续 More/重试不借此重新获得 Hot/Cold 预算。
     pub(crate) fn reference_preparation() -> Result<(Self, Self)> {
         let mut original = Self::cold();
         let hot = Self::hot().remaining_allowance();

@@ -9,6 +9,8 @@ use db::{AssetId, AssetKind};
 
 #[path = "render_recipe_actions.rs"]
 mod actions;
+#[path = "recipe_working.rs"]
+mod working;
 
 #[derive(Default)]
 pub struct RenderRecipeProjectAdapter;
@@ -109,6 +111,56 @@ fn relations(
     })
 }
 impl ProjectDomainAdapter for RenderRecipeProjectAdapter {
+    fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
+        Some(ProjectDomainPersistenceDescriptor {
+            canonical_codec: RENDER_RECIPE_SCHEMA,
+            canonical_version: 1,
+            working_schema: working::SCHEMA,
+            delta_version: 1,
+            operations: working::OPERATIONS,
+            max_body_bytes: MAX_RENDER_RECIPE_BYTES as u64,
+            max_delta_bytes: working::MAX_DELTA as u64,
+            max_paired_diff_bytes: working::MAX_DIFF as u64,
+        })
+    }
+    fn canonical_image_bytes(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.decode(bytes)?.encode().map_err(recipe_error)
+    }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(16 * 1024)
+    }
+    fn duplicate_document_size_upper_bound(&self, input_len: usize) -> Option<usize> {
+        input_len.checked_mul(2)?.checked_add(4096)
+    }
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(working::SCHEMA)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<std::sync::Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+        working::open(asset, bytes).map(Some)
+    }
+    fn validate_persisted_delta(
+        &self,
+        asset: AssetId,
+        schema: &str,
+        delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str], ProjectCommandError> {
+        working::validate_persisted(asset, schema, delta)?;
+        Ok(&[])
+    }
+    fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
+        working::OPERATIONS.contains(&request.operation.as_str())
+    }
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        working::OPERATIONS.contains(&request.operation.as_str())
+    }
     fn domain(&self) -> SemanticName {
         actions::n(RENDER_RECIPE_SCHEMA)
     }

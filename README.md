@@ -10,6 +10,8 @@ Core/CLI/Agent以实际producer和当前权限的有效能力为准。普通独�
 节点、连线与第三版界面闭环已单独完成限定Native验收，见
 [蓝图界面交付记录](docs/development/blueprint-ui-workflow-v3.md)；常量和节点参数的
 统一属性编辑及本轮验证见[节点属性第四版](docs/development/blueprint-node-properties-v4.md)。
+普通 UI、场景、预设件和渲染配方的创建、基础编辑、历史与保存恢复按同一 Project
+Command 接入，范围及实际验证见[资源创建闭环](docs/development/resource-creation-basic-editing.md)。
 其它领域GUI及尚未接入的写能力继续按矩阵推进，Preview优化继续暂停。
 
 ## 快速开始

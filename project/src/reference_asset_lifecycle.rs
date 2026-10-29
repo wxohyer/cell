@@ -11,8 +11,8 @@ use crate::{
     ProjectCommandRequest, ProjectDependencyImpact, ProjectErrorCode, ProjectResourceState,
 };
 
-const ACTIVE_OWNERS: usize = 2;
-const KNOWN_OWNERS: usize = 2048;
+const ACTIVE_OWNERS: usize = refs::MAX_ACTIVE_AUTHORS;
+const KNOWN_OWNERS: usize = refs::MAX_KNOWN_RESOURCE_IDENTITIES;
 
 /// `at`/`change_id` 来自原 prepare 的冻结上下文；这里不读取时钟或生成新身份。
 pub(crate) fn prepare_reference_lifecycle(
@@ -213,7 +213,28 @@ fn reserve_candidate(
         _ => 1,
     };
     super::reference_folders::reserve_state(state, 6, budget)?;
-    super::reference_settings::reserve_catalog_copy(&state.catalog, 4, budget)?;
+    // transaction::prepare_resource_lifecycle_candidate 只 clone 一次完整 state；
+    // from_states 的 before/after 操作与 EntrySnapshot 只复制被影响的记录。
+    super::reference_settings::reserve_catalog_copy(&state.catalog, 1, budget)?;
+    match &request.command {
+        ProjectCommand::DeleteEntries { .. } => {
+            super::reference_resources::reserve_asset_record_payload_copies(
+                state.catalog.assets.values(),
+                4,
+                budget,
+            )?;
+        }
+        ProjectCommand::RestoreEntries { targets } => {
+            let records = state
+                .tombstones
+                .iter()
+                .filter(|tomb| targets.contains(&tomb.target))
+                .flat_map(|tomb| &tomb.assets)
+                .filter_map(|id| state.catalog.retired_assets.get(id));
+            super::reference_resources::reserve_asset_record_payload_copies(records, 4, budget)?;
+        }
+        _ => {}
+    }
     let rows = (state.folders.len() as u64)
         .checked_add(state.catalog.assets.len() as u64)
         .and_then(|count| count.checked_add(state.catalog.retired_assets.len() as u64))

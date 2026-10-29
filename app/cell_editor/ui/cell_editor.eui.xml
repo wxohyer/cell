@@ -29,7 +29,7 @@
               <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>
               <MenuItem key="file.new-ui" icon-ref="cell/resources/ui-scene" label="创建 UI" extra="Ctrl+Alt+U"/>
               <MenuItem key="file.new-scene" icon-ref="cell/resources/scene-3d" label="创建场景" extra="Ctrl+Alt+S"/>
-      <MenuItem key="file.new-prefab" icon-ref="cell/resources/prefab-3d" label="创建预构建"/>
+      <MenuItem key="file.new-prefab" icon-ref="cell/resources/prefab-3d" label="创建预设件"/>
               <MenuItem key="file.import-images" icon-ref="cell/actions/add" label="导入图片…"/>
               <MenuItem key="file.new-render-recipe" label="创建渲染配方"/>
               <MenuItem key="file.verify-render-recipe-write" label="核实配方写入结果"/>

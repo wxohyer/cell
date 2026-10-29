@@ -162,3 +162,39 @@ python3 scripts/test_verify_acceptance_ledger.py -v
 
 回归、真实历史导入核验、当前产品执行和视觉状态分别报告；合法 fixture 只是工具测试输入，
 不得作为 Cell 产品运行证据。
+
+
+## 当前 A0-2 证据的导入边界与后续采集
+
+A0-2 产品能力已按[原交付记录](p4-exact-saved-read-job.md)完成限定19项去重功能门，
+独立提交为 `9ce1a26e`。本次账本导入只抽样5个证据关联门；不重跑原产品命令，不把
+19项功能结果升级为P6-core、GUI或final通过。原始收据、成功日志、首红、来源指纹和
+最终提交映射按字节复制到 `/Volumes/App/codex/cell-p6-current-ledger-20261029/`，
+导入映射逐项保留原路径、复制路径和SHA。
+
+这些原回执存在明确的v1关联缺口：部分只有binary/name/sha256/exit_code，缺完整原argv；
+部分汇总使用argv与exit_code混合键或根数组；原artifact记录的键为binary而非path。
+它们仍是原人工复核和功能交付的证据，不能据此补造符合v1的过去执行。5门的账本关联
+维持BLOCKED，保留抽样的4个recorded FAIL：Web历史creation context误判、旧create夹具
+阻塞、format库存漂移和P5 holder闭集漏项。早期编译夹具错误等保留原文件，并未逐条
+转成attempt；4不是全部失败总数。没有executed/inherited PASS，不认证最终binary字节。
+
+后续执行应在启动时直接采集标准数据；无需修改原validator，也不为迁移账本重跑已绿门：
+
+1. 原命令使用argv数组，无shell拼接；预先确定cwd、输出目录、精确测试名及候选source
+   snapshot。将argv原值与cwd保存在新文件；构建配置、toolchain和feature另作绑定。
+2. stdout/stderr直接写新日志，等待原子进程的实际退出值；combined收据原生写
+   `{"argv": [...], "exit": 0}`，或原生写command/exit_code一组。exit取实际wait结果，
+   不能填预期值；中断、未取得退出或启动失败分别保留事实，不补成功、不自动重试writer。
+3. artifact metadata原生记录path和sha256，并关联该次执行；另记录实际文件是否仍在及
+   是否重新核字节。旧文件已被覆盖时保持actual_file=null，不能借相同路径继承新字节。
+4. 原收据及日志完成后才做SHA引用、逐门scope与影响继承；正常退出、测试成功行、真实
+   后端观察和GUI分别记账。命令退出0而oracle失败仍记FAIL，未知结果沿原CID/plan恢复。
+
+这些要求是后续证据采集配方，不是新执行器、过去回执转换器或产品通过证明。
+
+独立Sol低档QA仅运行既有validator一次，exit0、ledgerVerified=true：6候选/5门均保持
+BLOCKED，4个抽样历史FAIL、无executed/inherited PASS，artifactBytesRead=0。validator实际
+读取24个唯一文件，累计4,471,962字节；另独立复核136份复制文件共12,371,965字节与
+import-map匹配，145份冻结输入前后相同。收据位于同任务根qa/；未运行原产品命令，
+未重跑未变更的13项validator回归。结构验证通过不解除上述证据关联缺口。

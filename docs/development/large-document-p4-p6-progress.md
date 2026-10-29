@@ -186,3 +186,14 @@ exact-read holder；其余23旧hash不变。knownholder从15增16，仍无生产
 本片静态门fmt、current-format、portable32组、P5 inventory及3个定向holder回归通过，
 原9项codec保护逐字节保留，新增2helper精确绑定；未知/缺失holder仍拒绝。docs/diff通过，
 原format/holder首红和修后收据分别留存，不以静态PASS扩展19项功能范围。
+
+## 13. P6 当前 A0-2 证据导入审计
+
+[账本说明](acceptance-evidence-ledger.md#当前-a0-2-证据的导入边界与后续采集)记录5门最小
+抽样，保留6分代候选、136份原文件与4个抽样首红。现有validator只读CLI exit0，独立
+复制/冻结hash核验通过；5门仍因原始argv/metadata采集结构缺口而BLOCKED，未补造历史
+执行或放宽规则，不是A0-2已验19项功能门被重判失败。原binary历史多代不能拼为最终全测。
+
+本片不改产品/validator，不重跑既有产品绿门或工具13回归；给下一项新执行明确原生
+argv+exit、stdout/stderr及path+sha采集配方。全部artifactBytesVerified=false、无GUI/final
+升级。证据目录 `/Volumes/App/codex/cell-p6-current-ledger-20261029/qa/`。

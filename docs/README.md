@@ -88,6 +88,7 @@
 
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
+- [Cell 精简与全量 Release 实测对比](development/cell-release-feature-comparison-2026-10-29.md)
 - [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2/C3/C4a/C4b 已完成各自范围）](development/cell-editor-cli-plan.md)
 - [Cell Editor CLI 实施记录](development/cell-editor-cli-progress.md)
 - [Cell Editor CLI Agent 增强实施计划（A0–A2 已批准）](development/cell-editor-cli-agent-plan.md)

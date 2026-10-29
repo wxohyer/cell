@@ -52,6 +52,10 @@ macOS 打包同样可使用 `--widget-features color-picker,math-formula`，省�
 打包时选择的能力必须覆盖课件实际使用的控件，详见
 [EUI 条件编译合同](../../eui/docs/widget-features.md)。
 
+同源码、同 Release 配方的实际大小、启动和内存对比见
+[精简与全量 Release 对比（2026-10-29）](../../docs/development/cell-release-feature-comparison-2026-10-29.md)。
+结果区分程序包字节、项目安装终点、稳态内存和实际 UI 验收，不用体积降幅推算所有课件的运行收益。
+
 VS Code 可选择 `macOS: Debug Cell (.app)` 或 `macOS: Release Cell (.app)`，先调用共享
 macOS 打包脚本，再运行 `Cell.app` 内的 `cell`。Debug 包输出到
 `/Volumes/App/codex/cell-runtime/dev-app-bundles/Cell.app`，Release 包输出到

@@ -305,7 +305,15 @@ impl ProjectController {
         false
     }
     pub(super) fn render_recipe_author_read_requested(&self) -> bool {
-        self.render_recipe_author.wanted.is_some()
+        // wanted 是可保留的视图意图，不是后台任务。离开配方后不得反复读取，
+        // 否则完成端按 inactive 来源退休，snapshot 仍为空，又会重新排队并阻塞当前作者。
+        self.render_recipe_author
+            .wanted
+            .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::RenderRecipe)))
+            && self
+                .render_recipe_author
+                .lease
+                .is_some_and(|lease| lease.session_generation == self.session_binding_generation)
             && self.render_recipe_author.snapshot.is_none()
             && self.render_recipe_author.error.is_none()
     }

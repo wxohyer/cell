@@ -405,3 +405,49 @@ async_case!(
     stored_child_entries_still_need_real_project_visits,
     stored_children_visit_case
 );
+
+#[test]
+fn complete_owner_leaf_memberships_match_individual_wire_and_keep_original_visit_budget() {
+    let project = project_id();
+    let index = populated(project, (0..MAX_ACTIVE_AUTHORS).rev());
+    let mut b = Budget::cold();
+    let mut objects = ObjectBatch::default();
+    let actual = index
+        .complete_leaf_memberships(project, &mut objects, &mut b)
+        .unwrap();
+    assert_eq!(actual.len(), MAX_ACTIVE_AUTHORS);
+    assert!(actual.windows(2).all(|pair| pair[0].key < pair[1].key));
+    let mut oracle_objects = ObjectBatch::default();
+    let mut individual_budget = Budget::cold();
+    for (n, proof) in actual.iter().enumerate() {
+        let expected = index
+            .membership(
+                &format!("key-{n:04}"),
+                project,
+                &mut oracle_objects,
+                &mut individual_budget,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(proof).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+    }
+    assert_eq!(objects.refs, oracle_objects.refs);
+    assert!(index.get("missing-key", &mut b).unwrap().is_none());
+    assert!(!actual.iter().any(|proof| proof.key == "missing-key"));
+    let mut hot = Budget::hot();
+    let original_visits = hot.remaining_allowance().visits;
+    assert_eq!(original_visits, 256);
+    index
+        .complete_leaf_memberships(project, &mut ObjectBatch::default(), &mut hot)
+        .unwrap();
+    assert!(hot.remaining_allowance().visits < original_visits);
+    assert!(hot.remaining_allowance().visits > original_visits - MAX_ACTIVE_AUTHORS as u64);
+    let branch = populated(project, 0..MAX_ACTIVE_AUTHORS + 1);
+    assert!(
+        branch
+            .complete_leaf_memberships(project, &mut ObjectBatch::default(), &mut b)
+            .is_err()
+    );
+}

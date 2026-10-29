@@ -107,14 +107,7 @@ impl ProjectBrowser {
                 .context_create_items
                 .iter()
                 .position(|id| Some(*id) == selected)
-                .map(|index| {
-                    [
-                        ProjectBrowserAssetTemplate::Blueprint,
-                        ProjectBrowserAssetTemplate::Ui,
-                        ProjectBrowserAssetTemplate::Scene,
-                        ProjectBrowserAssetTemplate::Prefab,
-                    ][index]
-                });
+                .map(|index| ProjectBrowserAssetTemplate::ALL[index]);
             let command = if let Some(template) = create {
                 Some(ContextCommand::Create(template))
             } else if selected == Some(self.context_import_3d) {

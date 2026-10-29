@@ -544,6 +544,10 @@ pub(super) fn apply_with_sources(
         ));
     }
     let mut document = adapter.decode_layout(bytes)?;
+    let structure_before =
+        crate::owning_working::is_structure_operation(request.operation.as_str())
+            .then(|| adapter.encode_layout(&document))
+            .transpose()?;
     validate_ref(asset, &document, &request.target)?;
     let property_edits = if request.operation.as_str() == "ui.properties_set" {
         Some(parse_property_edits(asset, &document, request)?)
@@ -693,6 +697,7 @@ pub(super) fn apply_with_sources(
             )
             .ok_or_else(|| invalid("widget type is not supported by the author Palette"))?;
             let mut node = UiLayoutNode::new(&tag);
+            node.id = confirmed_widget_id(asset, request, "widget");
             node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
             node.text = match tag.as_str() {
                 "Button" => "按钮",
@@ -720,6 +725,7 @@ pub(super) fn apply_with_sources(
                 .is_some_and(|d| d.child_policy == eui::declarative::WidgetChildPolicy::Single)
             {
                 let mut content = UiLayoutNode::new("AnchorPanel");
+                content.id = confirmed_widget_id(asset, request, "content");
                 content.name = unique_author_name(&document, "content", Some(&node.name));
                 Some(content)
             } else {
@@ -927,12 +933,43 @@ pub(super) fn apply_with_sources(
         .checked_add(1)
         .ok_or_else(|| invalid("UI revision exhausted"))?;
     let after = snapshot(asset, next, &document)?;
+    let mut diff =
+        cell_semantics::diff_complete_snapshots(&before, &after).map_err(adapter_error)?;
+    let mut reverse_diff =
+        cell_semantics::diff_complete_snapshots(&after, &before).map_err(adapter_error)?;
+    if let Some(previous) = structure_before.filter(|previous| previous != &output) {
+        // 完整记录保留 Slot 的显式字段及浮点符号位，不能仅依赖数值 PartialEq。
+        let old = SemanticValue::Text(String::from_utf8(previous).map_err(adapter_error)?);
+        let new = SemanticValue::Text(String::from_utf8(output.clone()).map_err(adapter_error)?);
+        let change = |before, after| cell_semantics::SemanticChange::PropertyChanged {
+            target: widget_ref(asset, document.root),
+            property: name("ui.structure_record"),
+            before: Some(before),
+            after: Some(after),
+        };
+        diff.changes.insert(0, change(old.clone(), new.clone()));
+        reverse_diff.changes.insert(0, change(new, old));
+    }
     Ok(ProjectDomainApplyResult {
         bytes: output,
-        diff: cell_semantics::diff_complete_snapshots(&before, &after).map_err(adapter_error)?,
-        reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
-            .map_err(adapter_error)?,
+        diff,
+        reverse_diff,
     })
+}
+
+/// 同一正式请求重准备／冷恢复分配相同新身份；新作者基线不复用退休身份。
+fn confirmed_widget_id(
+    asset: AssetId,
+    request: &SemanticActionRequest,
+    role: &str,
+) -> crate::UiNodeId {
+    cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw()).derive(format!(
+        "ui/confirmed-widget/1/{asset}/{}/{}/{role}",
+        request
+            .expected_revision
+            .expect("validated author revision"),
+        request.operation,
+    ))
 }
 fn unique_author_name(document: &LayoutDocument, base: &str, reserved: Option<&str>) -> String {
     let used: BTreeSet<&str> = document
@@ -2057,7 +2094,7 @@ mod tests {
     fn default_names_and_text_are_readable_unique_and_separate_from_identity() {
         let (adapter, asset, mut doc, _) = fixture();
         let mut identities = BTreeSet::new();
-        for (kind, expected_name, expected_text, explicit) in [
+        for (revision, (kind, expected_name, expected_text, explicit)) in [
             ("Button", "button", "按钮", None),
             ("Button", "button_2", "按钮", None),
             ("Label", "label", "标签", None),
@@ -2065,14 +2102,26 @@ mod tests {
             ("TextInput", "textinput", "", None),
             ("Frame", "content", "", Some("content")),
             ("Frame", "frame", "", None),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let revision = revision as u64;
             let mut arguments = vec![("ui.widget_kind", SemanticValue::Text(kind.into()))];
             if let Some(explicit) = explicit {
                 arguments.push(("ui.name", SemanticValue::Text(explicit.into())));
             }
-            let action = request(asset, doc.root, "ui.widget_create", arguments);
+            let mut action = request(asset, doc.root, "ui.widget_create", arguments);
+            // 每次是新的已确认作者操作，不复用同一个 nonce 与旧作者 revision。
+            action.request_id = SequenceIdGenerator::new(910 + u128::from(revision)).generate();
+            action.expected_revision = Some(revision);
             let applied = adapter
-                .apply_action(asset, &adapter.encode_layout(&doc).unwrap(), 0, &action)
+                .apply_action(
+                    asset,
+                    &adapter.encode_layout(&doc).unwrap(),
+                    revision,
+                    &action,
+                )
                 .unwrap();
             let next = adapter.decode_layout(&applied.bytes).unwrap();
             let id = next.nodes[&next.root].children.last().unwrap().child;

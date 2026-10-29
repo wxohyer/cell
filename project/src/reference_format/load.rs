@@ -872,7 +872,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .await?;
-                crate::history::reference_settings::reserve_catalog_copy(&original_catalog, 1, b)?;
+                crate::history::reference_settings::reserve_decoded_catalog_native(
+                    &original_catalog,
+                    b,
+                )?;
                 let (_, tombstones) = self
                     .hydrate_archive(before_archive, &original_catalog, b)
                     .await?;
@@ -980,7 +983,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .await?;
-                crate::history::reference_settings::reserve_catalog_copy(&old_catalog, 1, b)?;
+                crate::history::reference_settings::reserve_decoded_catalog_native(
+                    &old_catalog,
+                    b,
+                )?;
                 let old_value = Arc::new(old_catalog.clone());
                 let (_, tombstones) = self
                     .hydrate_archive(before_archive, &old_catalog, b)
@@ -1090,12 +1096,12 @@ impl<S: AsyncStorage> Images<'_, S> {
                         .await?;
                 require(
                     old_catalog.project_id == self.project
-                        && old_catalog.assets.len() <= 2
+                        && old_catalog.assets.len() <= MAX_ACTIVE_AUTHORS
                         && old_catalog
                             .assets
                             .len()
                             .checked_add(old_catalog.retired_assets.len())
-                            .is_some_and(|n| n <= 2048)
+                            .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
                         && old_catalog.dependencies.is_empty()
                         && old.name == old_catalog.project_name
                         && old_catalog.project_metadata.as_ref() == Some(&old.metadata())
@@ -1469,12 +1475,12 @@ async fn state_with_prior<S: AsyncStorage>(
         codec::read(storage, &root.catalog, project, Role::Catalog, b).await?;
     require(
         catalog.project_id == project
-            && catalog.assets.len() <= 2
+            && catalog.assets.len() <= MAX_ACTIVE_AUTHORS
             && catalog
                 .assets
                 .len()
                 .checked_add(catalog.retired_assets.len())
-                .is_some_and(|n| n <= 2048)
+                .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
             && catalog.dependencies.is_empty(),
         "unsupported catalog topology/project",
     )?;
@@ -1526,7 +1532,7 @@ async fn state_with_prior<S: AsyncStorage>(
         .await?;
         db::validate_catalog(&selected).map_err(io)?;
         verify_settings_catalog_source(&selected, &catalog)?;
-        crate::history::reference_settings::reserve_catalog_copy(&selected, 1, b)?;
+        crate::history::reference_settings::reserve_decoded_catalog_native(&selected, b)?;
         Arc::new(selected)
     };
     require(
@@ -1679,9 +1685,9 @@ async fn state_with_prior<S: AsyncStorage>(
     }
     require(
         author.len() == author_state.catalog.assets.len() as u64
-            && author.len() <= 2
+            && author.len() <= MAX_ACTIVE_AUTHORS as u64
             && saved.len() == selected_resource_catalog_value.assets.len() as u64
-            && saved.len() <= 2,
+            && saved.len() <= MAX_ACTIVE_AUTHORS as u64,
         "exact author/saved owner sets",
     )?;
     let mut owners = BTreeMap::new();
@@ -1886,7 +1892,7 @@ async fn state_with_prior<S: AsyncStorage>(
     )
     .await?;
     require(
-        physical_slots.len() <= 2
+        physical_slots.len() <= MAX_ACTIVE_AUTHORS as u64
             && physical_slots.len()
                 == physical_catalog
                     .as_ref()
@@ -2039,9 +2045,9 @@ async fn state_with_prior<S: AsyncStorage>(
             reference.check(project, Role::Folders)?;
         }
         require(
-            terminal.snapshot_owners.len() <= 2
-                && terminal.snapshot_saved.len() <= 2
-                && terminal.changed_images.len() <= 2,
+            terminal.snapshot_owners.len() <= MAX_ACTIVE_AUTHORS
+                && terminal.snapshot_saved.len() <= MAX_ACTIVE_AUTHORS
+                && terminal.changed_images.len() <= MAX_ACTIVE_AUTHORS,
             "settled fact metadata bounds",
         )?;
         match terminal.outcome {
@@ -2299,13 +2305,13 @@ fn verify_settings_catalog_source(
             && current.dependencies.is_empty()
             && old.checkpoints == current.checkpoints
             && old.policies == current.policies
-            && old.assets.len() <= 2
-            && current.assets.len() <= 2
+            && old.assets.len() <= MAX_ACTIVE_AUTHORS
+            && current.assets.len() <= MAX_ACTIVE_AUTHORS
             && current
                 .assets
                 .len()
                 .checked_add(current.retired_assets.len())
-                .is_some_and(|n| n <= 2048)
+                .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
             && old
                 .revisions
                 .iter()
@@ -4188,7 +4194,8 @@ impl<S: AsyncStorage> Images<'_, S> {
         verify_settings_catalog_source(tables.catalog.as_ref(), &self.state.catalog)?;
         verify_settings_catalog_source(&after_catalog, &self.state.catalog)?;
         require(
-            after_owners.len() <= 2 && after_owners.windows(2).all(|w| w[0].owner < w[1].owner),
+            after_owners.len() <= MAX_ACTIVE_AUTHORS
+                && after_owners.windows(2).all(|w| w[0].owner < w[1].owner),
             "topology after owner table bound",
         )?;
         let target_owners: BTreeMap<_, _> =
@@ -4483,13 +4490,10 @@ impl<S: AsyncStorage> Images<'_, S> {
         )?;
         codec::expected_reference(self.project, Role::Catalog, raw.as_ref(), &after.catalog, b)
             .map_err(|error| exact_context(error, "cold load.rs original L4484: "))?;
-        let forward = proposal.forward_changes().to_vec();
-        let reverse = proposal.reverse_changes().to_vec();
-        let proposal =
-            proposal.rebuild_resource_proposal(&source_state, &candidate, forward, reverse)?;
-        let mut change = crate::history::reference_resources::finalize_reference_resource_change(
+        let mut change = crate::history::reference_resources::rebuild_and_finalize_owned_candidate(
             &source_state,
             proposal,
+            candidate,
             &tables.owners,
             &target_owners,
             &tables.saved,
@@ -4596,7 +4600,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 && frozen_saved
                     .iter()
                     .all(|o| tables.saved.get(&o.owner).is_some_and(|v| same_saved(o, v)))
-                && edges.len() <= 4
+                && edges.len() <= MAX_OWNER_SET_DIFFERENCES
                 && edges.windows(2).all(|w| w[0].owner < w[1].owner),
             "Saved checkpoint complete sparse source",
         )?;
@@ -4747,7 +4751,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             desired.insert(*id, after);
         }
         require(
-            witness.body_targets.len() <= 2
+            witness.body_targets.len() <= MAX_ACTIVE_AUTHORS
                 && witness
                     .body_targets
                     .iter()

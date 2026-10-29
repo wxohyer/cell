@@ -10,6 +10,36 @@
 JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点顺序与持久身份在重编码后保持。
 编码后的实际字节仍须满足预算。XML/CSS 属于 EUI 构建协议，不属于旧作者文档兼容入口。
 
+## 普通 Reference 资源创建与基础编辑
+
+`UiProjectAdapter` 提供正式 persistence descriptor、原 owning canonical codec 和
+64 KiB 初始工厂上界。空 UI 仍使用原 `OverlayPanel` 根和 AssetId 派生的稳定根 ID，
+直接进入既有 `UiOwningWorking`，不制造 Blueprint 附件或另一套会话／历史。
+
+Reference 基础作者操作包括 `ui.property_set`／`ui.properties_set`，以及
+`ui.widget_create`、`ui.widget_replace_content`、`ui.widget_delete`、
+`ui.widget_reparent`、`ui.widget_reorder`、`ui.layout_set`。属性保留原稀疏路径；
+结构编辑使用 `cell.ui.structure_effect`、版本 1 的可逆载荷，冻结原请求与完整
+canonical 前后像。冷准入、确认与 Undo 共用原完整 reducer，精确比较全部结果；
+结构新增 Widget 及 Single 默认 AnchorPanel 按原请求、owner、作者修订和角色派生，
+存活 ID 不变，删除后新建不复用原 ID。
+
+结构 delta 最多 4 MiB，正反 Diff 最多 8 MiB，正文仍为原 8 MiB；超限拒绝且不写
+作者状态。正式结构 Diff 的 `ui.structure_record` 完整记录 canonical 正文变化，
+包括 Slot 显式默认值及浮点正负零，不能因数值 `PartialEq` 相同而遗漏实际修改。
+结构路径会完整校验、编码和重建 owning 索引，不宣称大文档结构编辑的稀疏性能。
+
+同值结构先完整校验，再生成不可持久化的小 no-op 证明。证明验证只检查当前不可变
+root 的私有一槽 witness 与完整请求（最多 256 KiB），不编码作者正文；新 root 不
+继承旧 witness。它不拥有作者内容、历史或 Revision。真实保存和恢复仍由 Project
+统一处理。
+
+复制／粘贴、绑定、Plot、资源实例和公开 Slot 声明等其它 Reference producer 不因
+本阶段开放；既有完整 Adapter 与嵌入路径保留其原合同。特别是跨资源引用，不能把
+普通空 UI 创建成功当作依赖拓扑已经接通。实际 App／Native 验收由组合根交付记录
+单列，以下历史领域实现描述不等于本阶段所有操作都已开放。当前结果与未验门见
+[资源创建与基础编辑交付记录](../../docs/development/resource-creation-basic-editing.md)。
+
 作者 codec 的构建校验调用 EUI 正式 `UiDocument::validate_authoring`：保留结构、预算、
 style/binding 与 factory 诊断，但不加载运行字体或测量真实 glyph。此验证不产生作者几何或
 可用于 Runtime 的树；UI 预览/运行仍使用正常真实字体构建路径。

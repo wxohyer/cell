@@ -66,7 +66,7 @@ pub(crate) fn require_static_assets(
 ) -> Result<(), ProjectCommandError> {
     refs::require(
         a.project_id == b.project_id
-            && a.assets.len() <= 2
+            && a.assets.len() <= refs::MAX_ACTIVE_AUTHORS
             && a.assets.len() == b.assets.len()
             && a.dependencies.is_empty()
             && b.dependencies.is_empty()
@@ -87,7 +87,10 @@ fn records(
     catalog: &ResourceCatalog,
     b: &mut refs::Budget,
 ) -> Result<Vec<ProjectAssetPathRecord>, ProjectCommandError> {
-    refs::require(catalog.assets.len() <= 2, "asset path owner bound")?;
+    refs::require(
+        catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS,
+        "asset path owner bound",
+    )?;
     super::reference_settings::reserve_catalog_copy(catalog, 1, b)?;
     Ok(catalog
         .assets
@@ -234,7 +237,8 @@ pub(crate) fn change(
         }
     };
     refs::require(
-        state.catalog.assets.len() <= 2 && state.catalog.dependencies.is_empty(),
+        state.catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS
+            && state.catalog.dependencies.is_empty(),
         "asset path owner profile",
     )?;
     super::reference_folders::reserve_state(state, 4, b)?;
@@ -554,7 +558,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         db::validate_catalog(&catalog).map_err(|e| refs::invalid(e.to_string()))?;
         refs::require(
             catalog.project_id == self.state.catalog.project_id
-                && catalog.assets.len() <= 2
+                && catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS
                 && catalog.assets.iter().all(|(id, asset)| {
                     self.state
                         .catalog

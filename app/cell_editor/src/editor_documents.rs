@@ -31,6 +31,7 @@ type SceneHighlightState = (Option<SceneEntityId>, Option<(Vec2, math::Rect)>);
 
 struct Record {
     asset: AssetId,
+    kind: EditorKind,
     root: WidgetId,
     title: String,
     surface: Surface,
@@ -371,14 +372,13 @@ impl EditorDocuments {
                     | EditorKind::Effect
                     | EditorKind::Model
                     | EditorKind::Material
-                    | EditorKind::RenderRecipe
-                    | EditorKind::Prefab => {
+                    | EditorKind::RenderRecipe => {
                         let (content, document) =
                             asset_preview::document::PreviewDocument::create(kind)
                                 .expect("registered resource preview");
                         (content, Surface::Preview(Box::new(document)))
                     }
-                    EditorKind::Scene => {
+                    EditorKind::Scene | EditorKind::Prefab => {
                         let (root, document) = SceneDocumentView::new_with_theme(&ui.theme());
                         (root, Surface::Scene(Box::new(document)))
                     }
@@ -466,6 +466,7 @@ impl EditorDocuments {
                         key.clone(),
                         Record {
                             asset,
+                            kind,
                             root,
                             title,
                             surface,
@@ -478,10 +479,7 @@ impl EditorDocuments {
                 }
             }
         }
-        if let Some((
-            asset,
-            EditorKind::Asset | EditorKind::Model | EditorKind::Prefab | EditorKind::Effect,
-        )) = active
+        if let Some((asset, EditorKind::Asset | EditorKind::Model | EditorKind::Effect)) = active
             && !controller.image_document_is_pinned(asset)
             && let Some(key) = active_key
                 .as_ref()
@@ -1065,10 +1063,11 @@ impl EditorDocuments {
         let kind = match &record.surface {
             Surface::Blueprint(_) => EditorKind::Blueprint,
             Surface::Scene(_)
-                if record.spatial.as_ref().is_some_and(|spatial| {
-                    spatial.surface.get()
-                        == crate::spatial_author_document::SceneAuthorSurface::Logic
-                }) =>
+                if record.kind == EditorKind::Scene
+                    && record.spatial.as_ref().is_some_and(|spatial| {
+                        spatial.surface.get()
+                            == crate::spatial_author_document::SceneAuthorSurface::Logic
+                    }) =>
             {
                 EditorKind::Scene
             }
@@ -1134,7 +1133,7 @@ impl EditorDocuments {
         let active = self.active.as_ref()?;
         let record = self.records.get(active)?;
         let kind = match record.surface {
-            Surface::Scene(_) => EditorKind::Scene,
+            Surface::Scene(_) => record.kind,
             Surface::Ui(_) => EditorKind::Ui,
             Surface::Blueprint(_) => EditorKind::Blueprint,
             Surface::Preview(_) if record.spatial.is_some() => EditorKind::Prefab,

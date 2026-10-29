@@ -22,6 +22,12 @@ pub(crate) struct ReferenceReview<G> {
     next_epoch: Option<u64>,
 }
 impl<G> ReferenceReview<G> {
+    pub(super) fn is_verified_domain_noop(&self) -> bool {
+        matches!(
+            self.request.command.command,
+            ProjectCommand::ApplySemanticAction { .. }
+        ) && matches!(self.next, Next::Noop)
+    }
     pub(super) fn needs_exact_projection(&self) -> bool {
         self.event.reservation.is_none()
     }

@@ -1,0 +1,351 @@
+use super::*;
+use cell_3d::document::{PrefabDocument, SceneDocument, SceneEntityId};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_semantics::{SemanticName, SemanticValue};
+
+fn n(value: &str) -> SemanticName {
+    value.parse().unwrap()
+}
+fn request(
+    asset: AssetId,
+    prefab: bool,
+    target: SemanticRef,
+    revision: Option<u64>,
+    operation: &str,
+    arguments: Vec<(&str, SemanticValue)>,
+) -> SemanticActionRequest {
+    let mut ids = SequenceIdGenerator::new(0x987654);
+    let _ = (asset, prefab);
+    SemanticActionRequest {
+        request_id: ids.generate(),
+        target,
+        operation: n(operation),
+        arguments: arguments
+            .into_iter()
+            .map(|(key, value)| (n(key), value))
+            .collect(),
+        expected_revision: revision,
+        dry_run: false,
+    }
+}
+fn adapter(prefab: bool) -> Box<dyn ProjectDomainAdapter> {
+    if prefab {
+        Box::new(crate::PrefabProjectAdapter::new())
+    } else {
+        Box::new(crate::SceneProjectAdapter::new())
+    }
+}
+fn scene(prefab: bool, bytes: &[u8]) -> SceneDocument {
+    if prefab {
+        crate::PrefabProjectAdapter::new()
+            .decode(bytes)
+            .unwrap()
+            .scene
+    } else {
+        crate::SceneProjectAdapter::new().decode(bytes).unwrap()
+    }
+}
+fn op(prefab: bool, suffix: &str) -> String {
+    format!("{}.{suffix}", if prefab { "prefab" } else { "scene" })
+}
+fn entity_ref(prefab: bool, asset: AssetId, id: SceneEntityId) -> SemanticRef {
+    if prefab {
+        crate::prefab_entity_ref(asset, id)
+    } else {
+        crate::entity_ref(asset, id)
+    }
+}
+fn transform(
+    asset: AssetId,
+    prefab: bool,
+    id: SceneEntityId,
+    revision: u64,
+    x: f64,
+) -> SemanticActionRequest {
+    request(
+        asset,
+        prefab,
+        entity_ref(prefab, asset, id),
+        Some(revision),
+        &op(prefab, "transform_set"),
+        [
+            ("translation_x", x),
+            ("translation_y", 0.),
+            ("translation_z", 0.),
+            ("rotation_x", 0.),
+            ("rotation_y", 0.),
+            ("rotation_z", 0.),
+            ("rotation_w", 1.),
+            ("scale_x", 1.),
+            ("scale_y", 1.),
+            ("scale_z", 1.),
+        ]
+        .into_iter()
+        .map(|(key, value)| {
+            (
+                format!("{}.{key}", if prefab { "prefab" } else { "scene" }),
+                SemanticValue::Number(value),
+            )
+        })
+        .map(|(key, value)| (key, value))
+        .collect::<Vec<_>>()
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.clone()))
+        .collect(),
+    )
+}
+fn create_request(
+    asset: AssetId,
+    prefab: bool,
+    bytes: &[u8],
+    revision: Option<u64>,
+) -> SemanticActionRequest {
+    let target = if prefab {
+        let p: PrefabDocument = crate::PrefabProjectAdapter::new().decode(bytes).unwrap();
+        crate::prefab_entity_ref(asset, p.root)
+    } else {
+        crate::scene_root_ref(asset)
+    };
+    request(
+        asset,
+        prefab,
+        target,
+        revision,
+        &op(prefab, "entity_create"),
+        vec![(
+            if prefab { "prefab.name" } else { "scene.name" },
+            SemanticValue::Text("Box".into()),
+        )],
+    )
+}
+
+#[test]
+fn spatial_plain_scene_and_prefab_create_history_cold_and_noop_use_same_author_reducer() {
+    for prefab in [false, true] {
+        let mut ids = SequenceIdGenerator::new(0x5555);
+        let asset = ids.generate();
+        let a = adapter(prefab);
+        let bytes = a.create_document(asset).unwrap();
+        assert_eq!(a.canonical_image_bytes(asset, &bytes).unwrap(), bytes);
+        assert!(bytes.len() <= a.initial_document_size_upper_bound().unwrap());
+        let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+        assert!(state.component(state.schema()).is_some());
+        let create = create_request(asset, prefab, &bytes, Some(0));
+        let prepared = state.prepare_action(asset, 0, &create).unwrap().unwrap();
+        assert_eq!(
+            prepared.delta,
+            state
+                .prepare_action(asset, 0, &create)
+                .unwrap()
+                .unwrap()
+                .delta
+        );
+        let full = a.apply_action(asset, &bytes, 0, &create).unwrap();
+        assert_eq!(prepared.diff, full.diff);
+        assert_eq!(prepared.reverse_diff, full.reverse_diff);
+        a.validate_persisted_delta(asset, state.schema(), &prepared.delta)
+            .unwrap();
+        let next = state.transition(&prepared.delta, false).unwrap();
+        assert_eq!(next.encode(), full.bytes);
+        assert_eq!(
+            next.transition(&prepared.delta, true).unwrap().encode(),
+            bytes
+        );
+        let old = scene(prefab, &bytes);
+        let current = scene(prefab, &next.encode());
+        let entity = *current
+            .entities
+            .keys()
+            .find(|id| !old.entities.contains_key(id))
+            .unwrap();
+        let original_components = current.entities[&entity].components.clone();
+        let changed = next
+            .prepare_action(asset, 1, &transform(asset, prefab, entity, 1, 3.))
+            .unwrap()
+            .unwrap();
+        assert!(!changed.diff.changes.is_empty());
+        let moved = next.transition(&changed.delta, false).unwrap();
+        assert_eq!(
+            scene(prefab, &moved.encode()).entities[&entity].components,
+            original_components
+        );
+        assert_eq!(
+            moved.transition(&changed.delta, true).unwrap().encode(),
+            next.encode()
+        );
+        let cold = a
+            .open_working_state(asset, &moved.encode())
+            .unwrap()
+            .unwrap();
+        let same = transform(asset, prefab, entity, 2, 3.);
+        let proof = cold.prepare_action(asset, 2, &same).unwrap().unwrap();
+        assert!(proof.diff.changes.is_empty());
+        assert!(cold.is_noop_action(asset, 2, &same, &proof).unwrap());
+        assert!(cold.transition(&proof.delta, false).is_err());
+        assert!(
+            a.validate_persisted_delta(asset, cold.schema(), &proof.delta)
+                .is_err()
+        );
+        let mut forged = same.clone();
+        forged.arguments.insert(
+            n(if prefab {
+                "prefab.translation_x"
+            } else {
+                "scene.translation_x"
+            }),
+            SemanticValue::Number(8.),
+        );
+        assert!(!cold.is_noop_action(asset, 2, &forged, &proof).unwrap());
+        let delete = request(
+            asset,
+            prefab,
+            entity_ref(prefab, asset, entity),
+            Some(2),
+            &op(prefab, "entity_delete"),
+            vec![],
+        );
+        let deleted = cold.prepare_action(asset, 2, &delete).unwrap().unwrap();
+        let after = cold.transition(&deleted.delta, false).unwrap();
+        assert!(
+            !scene(prefab, &after.encode())
+                .entities
+                .contains_key(&entity)
+        );
+        assert_eq!(
+            after.transition(&deleted.delta, true).unwrap().encode(),
+            cold.encode()
+        );
+        if prefab {
+            let p = crate::PrefabProjectAdapter::new()
+                .decode(&after.encode())
+                .unwrap();
+            assert_eq!(p.root, *old.roots.first().unwrap());
+        }
+    }
+}
+
+#[test]
+fn spatial_negative_zero_has_complete_diff_and_exact_undo() {
+    for prefab in [false, true] {
+        let mut ids = SequenceIdGenerator::new(0x6666);
+        let asset = ids.generate();
+        let a = adapter(prefab);
+        let initial = a.create_document(asset).unwrap();
+        let state = a.open_working_state(asset, &initial).unwrap().unwrap();
+        let create = create_request(asset, prefab, &initial, Some(0));
+        let delta = state.prepare_action(asset, 0, &create).unwrap().unwrap();
+        let state = state.transition(&delta.delta, false).unwrap();
+        let old = scene(prefab, &initial);
+        let before = state.encode();
+        let current = scene(prefab, &before);
+        let entity = *current
+            .entities
+            .keys()
+            .find(|id| !old.entities.contains_key(id))
+            .unwrap();
+        let delta = state
+            .prepare_action(asset, 1, &transform(asset, prefab, entity, 1, -0.))
+            .unwrap()
+            .unwrap();
+        assert!(!delta.diff.changes.is_empty());
+        assert!(delta.delta.get("spatial_noop").is_none());
+        let next = state.transition(&delta.delta, false).unwrap();
+        assert_ne!(next.encode(), before);
+        assert_eq!(
+            next.transition(&delta.delta, true).unwrap().encode(),
+            before
+        );
+    }
+}
+
+#[test]
+fn spatial_forged_scope_image_and_prefab_root_edits_are_rejected_atomically() {
+    for prefab in [false, true] {
+        let mut ids = SequenceIdGenerator::new(0x7777);
+        let asset = ids.generate();
+        let a = adapter(prefab);
+        let bytes = a.create_document(asset).unwrap();
+        let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+        let create = create_request(asset, prefab, &bytes, Some(0));
+        let prepared = state.prepare_action(asset, 0, &create).unwrap().unwrap();
+        let mut changed = prepared.delta.clone();
+        changed["after"] = prepared.delta["before"].clone();
+        assert!(state.transition(&changed, false).is_err());
+        let mut changed = prepared.delta.clone();
+        changed["request"]["operation"] = op(prefab, "prefab_instantiate").into();
+        assert!(
+            a.validate_persisted_delta(asset, state.schema(), &changed)
+                .is_err()
+        );
+        let mut stale = create.clone();
+        stale.expected_revision = Some(1);
+        assert!(state.prepare_action(asset, 0, &stale).is_err());
+        assert_eq!(state.encode(), bytes);
+        if prefab {
+            let p = crate::PrefabProjectAdapter::new().decode(&bytes).unwrap();
+            let remove = request(
+                asset,
+                true,
+                crate::prefab_entity_ref(asset, p.root),
+                Some(0),
+                "prefab.entity_delete",
+                vec![],
+            );
+            assert!(state.prepare_action(asset, 0, &remove).is_err());
+        }
+    }
+}
+
+#[test]
+fn legacy_missing_expected_revision_still_allocates_distinct_ids_at_each_actual_revision() {
+    let mut ids = SequenceIdGenerator::new(0x8888);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let bytes = a.create_document(asset).unwrap();
+    let create = create_request(asset, false, &bytes, None);
+    let first = a.apply_action(asset, &bytes, 0, &create).unwrap();
+    let later = a.apply_action(asset, &bytes, 2, &create).unwrap();
+    let first = a.decode(&first.bytes).unwrap();
+    let later = a.decode(&later.bytes).unwrap();
+    assert_ne!(first.roots, later.roots);
+}
+
+#[test]
+fn spatial_request_budget_and_noop_cache_are_fail_closed() {
+    let mut ids = SequenceIdGenerator::new(0x9999);
+    let asset = ids.generate();
+    let a = crate::SceneProjectAdapter::new();
+    let bytes = a.create_document(asset).unwrap();
+    let state = a.open_working_state(asset, &bytes).unwrap().unwrap();
+    let create = create_request(asset, false, &bytes, Some(0));
+    let prepared = state.prepare_action(asset, 0, &create).unwrap().unwrap();
+    let state = state.transition(&prepared.delta, false).unwrap();
+    let before = state.encode();
+    let entity = a.decode(&before).unwrap().roots[0];
+    let same = transform(asset, false, entity, 1, 0.);
+    let proof = state.prepare_action(asset, 1, &same).unwrap().unwrap();
+    assert!(state.is_noop_action(asset, 1, &same, &proof).unwrap());
+    let mut huge = same.clone();
+    huge.arguments.insert(
+        n("scene.untrusted"),
+        SemanticValue::Text("x".repeat(MAX_REQUEST_BYTES)),
+    );
+    assert_eq!(
+        state.prepare_action(asset, 1, &huge).err().unwrap().code,
+        ProjectErrorCode::BudgetExceeded
+    );
+    assert!(state.is_noop_action(asset, 1, &huge, &proof).is_err());
+    // 缓存被另一项真实验证覆盖，旧请求不能仅凭相同的小 proof 借用它。
+    let rename = request(
+        asset,
+        false,
+        crate::entity_ref(asset, entity),
+        Some(1),
+        "scene.entity_rename",
+        vec![("scene.name", SemanticValue::Text("Box".into()))],
+    );
+    let other = state.prepare_action(asset, 1, &rename).unwrap().unwrap();
+    assert!(state.is_noop_action(asset, 1, &rename, &other).unwrap());
+    assert!(!state.is_noop_action(asset, 1, &same, &proof).unwrap());
+    assert_eq!(state.encode(), before);
+}

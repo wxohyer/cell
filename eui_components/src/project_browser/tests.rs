@@ -3,8 +3,68 @@ use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiModifiers, UiScene};
 
 #[test]
+fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    browser.layout(Vec2::ZERO, Vec2::new(900., 600.));
+    let target = ProjectBrowserEntryRef {
+        source_id: "project".into(),
+        entry_key: "assets".into(),
+    };
+    let states = ProjectBrowserAssetTemplate::ALL
+        .into_iter()
+        .map(|template| {
+            (
+                template,
+                (template != ProjectBrowserAssetTemplate::Ui).then(|| "此类型尚未就绪".into()),
+            )
+        })
+        .collect::<Vec<_>>();
+    browser.set_creation_availability("project", states.clone());
+    assert!(browser.creation_availability_matches("project", &states));
+    browser.open_context_menu(target.clone(), Vec2::ZERO);
+    assert!(browser.context_menu.is_visible());
+    let create = browser
+        .context_menu
+        .items()
+        .iter()
+        .find(|item| item.id == browser.context_create)
+        .unwrap();
+    assert_eq!(create.children.len(), 5);
+    assert_eq!(
+        create.children.iter().filter(|item| item.enabled).count(),
+        1
+    );
+    assert!(create.children[4].label.starts_with("创建渲染配方"));
+    let menu = browser.context_menu.id();
+    let action = |id| {
+        UiAction::new(menu, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(id)),
+        })
+    };
+    let disabled = action(browser.context_create_items[2]);
+    assert!(browser.actions_from_ui(&disabled).is_empty());
+    browser.open_context_menu(target.clone(), Vec2::ZERO);
+    let enabled = action(browser.context_create_items[1]);
+    assert_eq!(
+        browser.actions_from_ui(&enabled),
+        vec![ProjectBrowserAction::CreateAsset {
+            destination: target.clone(),
+            template: ProjectBrowserAssetTemplate::Ui
+        }]
+    );
+    browser.open_context_menu(target, Vec2::ZERO);
+    let old = action(browser.context_create_items[1]);
+    browser.set_creation_availability("project", Vec::new());
+    assert!(!browser.context_menu.is_visible());
+    assert!(browser.actions_from_ui(&old).is_empty());
+}
+
+#[test]
 fn file_manager_reveal_is_host_scoped_readonly_and_keeps_multiselection() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     let snapshot = model();
     let generation = snapshot.generation;
     browser.set_model(snapshot).unwrap();
@@ -996,6 +1056,7 @@ fn project_updates_preserve_mounted_library_and_library_drag_is_not_an_internal_
 #[test]
 fn rename_context_menu_and_immediate_delete_emit_complete_actions() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
     browser.navigate_to(ProjectBrowserLocation {
         source_id: DEFAULT_SOURCE_ID.into(),
@@ -1064,6 +1125,7 @@ fn rename_context_menu_and_immediate_delete_emit_complete_actions() {
 #[test]
 fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
     let folder = ProjectBrowserEntryRef {
         source_id: DEFAULT_SOURCE_ID.into(),
@@ -1143,6 +1205,7 @@ fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
 #[test]
 fn package_menu_import_resolves_parent_and_read_only_export_remains_available() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
     let entry = |key: &str| ProjectBrowserEntryRef {
         source_id: DEFAULT_SOURCE_ID.into(),
@@ -1211,6 +1274,7 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
 #[test]
 fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
     let entry = |key: &str| ProjectBrowserEntryRef {
         source_id: DEFAULT_SOURCE_ID.into(),
@@ -1534,6 +1598,7 @@ fn rendered_browser_does_not_relayout_on_unrelated_pointer_motion() {
 #[test]
 fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly() {
     let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
     for key in ["robot", "assets"] {
         let target = ProjectBrowserEntryRef {

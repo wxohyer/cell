@@ -165,7 +165,7 @@ impl Runtime {
             "cannot initialize over existing HEAD",
         )?;
         require(
-            state.catalog.assets.len() <= 2
+            state.catalog.assets.len() <= MAX_ACTIVE_AUTHORS
                 && state.catalog.retired_assets.is_empty()
                 && state.tombstones.is_empty()
                 && state.catalog.dependencies.is_empty(),

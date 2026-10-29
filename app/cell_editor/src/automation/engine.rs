@@ -2679,6 +2679,7 @@ fn query_effective_capabilities(
             expected_revision: source.published_revision,
             expected_cursor,
             asset,
+            create_kinds: Vec::new(),
         },
     ))
     .map_err(BridgeError::from)?;

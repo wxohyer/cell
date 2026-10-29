@@ -73,6 +73,8 @@ async fn assert_cold(f: &Fixture) {
             .unwrap();
         assert_eq!(actual.folders, expected.folders);
         assert_eq!(actual.source_token, expected.source_token);
+        assert_eq!(actual.folders_token, expected.folders_token);
+        assert_eq!(actual.archive_token, expected.archive_token);
         assert_eq!(actual.explicit_root, expected.explicit_root);
         assert_eq!(actual.seed_catalog_token, expected.seed_catalog_token);
         assert_eq!(
@@ -267,7 +269,7 @@ fn folders_frozen_n_tail_m_checkpoint_and_preserve_keep_exact_sources_history() 
             );
             if policy == ProjectSessionSaveHistory::Checkpoint {
                 let undone = history_move(&mut f, true).await;
-                assert!(undone.changes.iter().any(|c| matches!(c,ProjectChange::FoldersSavedSelectionChanged{before,after} if *before==n.source_token&&*after==initial.source_token)));
+                assert!(undone.changes.iter().any(|c| matches!(c,ProjectChange::FoldersSavedSelectionChanged{before,after} if *before==n.folders_token&&*after==initial.folders_token)));
                 assert_eq!(
                     folder_source(&f, ProjectFoldersSource::Author)
                         .await

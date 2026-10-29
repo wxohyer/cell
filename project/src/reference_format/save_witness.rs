@@ -136,15 +136,15 @@ async fn complete_tables<S: AsyncStorage>(
 ) -> Result<VerifiedResourceSource> {
     codec::expected_reference(project, Role::StateRoot, header, source, b)?;
     require(
-        author_proofs.len() <= 2
-            && saved_proofs.len() <= 2
+        author_proofs.len() <= MAX_ACTIVE_AUTHORS
+            && saved_proofs.len() <= MAX_ACTIVE_AUTHORS
             && author_proofs.len() as u64 == header.author.count
             && saved_proofs.len() as u64 == header.saved.count
             && author_proofs.windows(2).all(|w| w[0].key < w[1].key)
             && saved_proofs.windows(2).all(|w| w[0].key < w[1].key),
         "complete sparse owner tables",
     )?;
-    // 当前每层最多两owner，正式Index只会是empty或单leaf；实际读leaf全集证明Absent。
+    // 本阶段每层 owner 上限与 Index 单 leaf 容量一致；实际读 leaf 全集证明 Absent。
     for (root, proofs) in [
         (&header.author, author_proofs),
         (&header.saved, saved_proofs),
@@ -164,10 +164,11 @@ async fn complete_tables<S: AsyncStorage>(
             require(
                 entries.len() == proofs.len()
                     && entries.len() as u64 == root.count
-                    && entries
-                        .iter()
-                        .zip(proofs)
-                        .all(|((key, value), proof)| *key == proof.key && *value == proof.value),
+                    && entries.iter().zip(proofs).all(|((key, value), proof)| {
+                        *key == proof.key
+                            && *value == proof.value
+                            && proof.path.as_slice() == std::slice::from_ref(reference)
+                    }),
                 "complete source actual index inventory",
             )?;
         } else {
@@ -192,12 +193,12 @@ async fn complete_tables<S: AsyncStorage>(
         db::validate_catalog(value).map_err(io)?;
         require(
             value.project_id == project
-                && value.assets.len() <= 2
+                && value.assets.len() <= MAX_ACTIVE_AUTHORS
                 && value
                     .assets
                     .len()
                     .checked_add(value.retired_assets.len())
-                    .is_some_and(|n| n <= 2048)
+                    .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
                 && value.dependencies.is_empty(),
             "sparse source registered owner profile",
         )?;
@@ -309,16 +310,8 @@ async fn complete_tables<S: AsyncStorage>(
     let mut owners = BTreeMap::new();
     let mut saved = BTreeMap::new();
     for proof in author_proofs {
-        member(
-            storage,
-            pending,
-            project,
-            &header.author,
-            proof,
-            Role::AuthorOwner,
-            b,
-        )
-        .await?;
+        // 上方已经实际读取这个完整 leaf，并核对每个 key/value/path；
+        // 不逐行重复解码同一 leaf。仍逐个读取 owning 对象并核验角色和身份。
         let owner: AuthorOwner = read_mixed(
             storage,
             pending,
@@ -336,16 +329,6 @@ async fn complete_tables<S: AsyncStorage>(
         )?;
     }
     for proof in saved_proofs {
-        member(
-            storage,
-            pending,
-            project,
-            &header.saved,
-            proof,
-            Role::SavedOwner,
-            b,
-        )
-        .await?;
         let owner: SavedOwner =
             read_mixed(storage, pending, &proof.value, project, Role::SavedOwner, b).await?;
         let revision = catalog
@@ -360,8 +343,8 @@ async fn complete_tables<S: AsyncStorage>(
             "complete source sparse Saved identity",
         )?;
     }
-    crate::history::reference_settings::reserve_catalog_copy(&catalog, 1, b)?;
-    crate::history::reference_settings::reserve_catalog_copy(&selected_catalog, 1, b)?;
+    crate::history::reference_settings::reserve_decoded_catalog_native(&catalog, b)?;
+    crate::history::reference_settings::reserve_decoded_catalog_native(&selected_catalog, b)?;
     Ok(VerifiedResourceSource {
         physical: None,
         related: BTreeMap::new(),
@@ -387,7 +370,7 @@ pub(crate) async fn verify_related_metadata<S: AsyncStorage>(
     b: &mut Budget,
 ) -> Result<BTreeMap<ImageId, (ObjectRef, Image)>> {
     require(
-        proofs.len() <= 4 && proofs.windows(2).all(|w| w[0].key < w[1].key),
+        proofs.len() <= MAX_OWNER_SET_DIFFERENCES && proofs.windows(2).all(|w| w[0].key < w[1].key),
         "resource related membership finite unique set",
     )?;
     let mut result = BTreeMap::new();
@@ -484,7 +467,7 @@ pub(crate) async fn complete_save_source<S: AsyncStorage>(
     )
     .await?;
     require(
-        witness.images.len() <= 4,
+        witness.images.len() <= MAX_OWNER_SET_DIFFERENCES,
         "complete save image witness bound",
     )?;
     let mut expected = BTreeMap::new();
@@ -549,7 +532,7 @@ pub(crate) async fn complete_save_source<S: AsyncStorage>(
     .await?;
     require(
         publication.catalog == witness.physical.catalog
-            && publication.owners.count <= 2
+            && publication.owners.count <= MAX_ACTIVE_AUTHORS as u64
             && witness.physical.owners.len() as u64 == publication.owners.count
             && witness
                 .physical
@@ -646,7 +629,7 @@ pub(crate) async fn complete_save_source<S: AsyncStorage>(
             "Save duplicate physical owner",
         )?;
     }
-    crate::history::reference_settings::reserve_catalog_copy(&catalog, 1, b)?;
+    crate::history::reference_settings::reserve_decoded_catalog_native(&catalog, b)?;
     source.physical = Some(VerifiedPhysicalSource {
         publication,
         catalog: std::sync::Arc::new(catalog),

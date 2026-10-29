@@ -267,6 +267,7 @@ impl ProjectController {
                                 expected_revision: key.context.project_revision,
                                 expected_cursor: key.cursor,
                                 asset: Some(key.context.asset),
+                                create_kinds: Vec::new(),
                             },
                         )
                         .await?;

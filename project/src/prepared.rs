@@ -30,6 +30,9 @@ impl<G> PreparedProjectCommand<G> {
     pub fn changes(&self) -> &[ProjectChange] {
         self.change.forward_changes()
     }
+    pub fn is_verified_domain_noop(&self) -> bool {
+        self.change.is_verified_domain_noop()
+    }
     pub fn authorization_requirements(&self) -> &[AuthorizationRequirement] {
         self.change.authorization_requirements(false)
     }
@@ -93,6 +96,14 @@ impl ProjectPreparedCommand {
     pub fn preview(&self) -> &ProjectCommandPreview {
         &self.preview
     }
+    /// 仅暴露原本地准备已核验的领域 no-op 事实；空 Diff 本身不是此事实。
+    /// 远程协议未携带同等证据时返回 None，不替远程空预览背书。
+    pub fn is_verified_domain_noop(&self) -> Option<bool> {
+        match &self.body {
+            PreparedCommandBody::Local(plan) => Some(plan.is_verified_domain_noop()),
+            PreparedCommandBody::Remote { .. } => None,
+        }
+    }
     /// Complete local preparation requirements, including dependency reads. A Host may
     /// check these against its own narrower delegation grant before returning a preview.
     /// This observation is not permission to apply: the Session still reauthorizes the plan.
@@ -136,5 +147,33 @@ impl ProjectPreparedCommand {
                 "plan belongs to another provider",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn empty_remote_preview_does_not_imply_verified_domain_noop() {
+        let mut ids = SequenceIdGenerator::new(0x715eef);
+        let plan = ProjectPreparedCommand {
+            preview: ProjectCommandPreview {
+                command_id: ids.generate(),
+                expected_revision: ProjectRevision::INITIAL,
+                changes: Vec::new(),
+                affected_assets: Vec::new(),
+                semantic_mapping: Vec::new(),
+                imported_assets: Default::default(),
+            },
+            body: PreparedCommandBody::Remote {
+                session: "remote".into(),
+                token: "opaque".into(),
+                binding: db::BlobId::for_bytes(b"remote-no-local-proof"),
+            },
+        };
+        assert!(plan.preview().changes.is_empty());
+        assert_eq!(plan.is_verified_domain_noop(), None);
     }
 }

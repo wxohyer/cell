@@ -8,6 +8,12 @@ pub(crate) const CONTROL_BYTES: u64 = 1024 * 1024;
 pub(crate) const DATA_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const HISTORY_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const HISTORY_COUNT: u64 = 1000;
+
+/// 本阶段保持完整 owner proof 为 canonical 单 leaf；不能独立提高此界。
+pub(crate) const MAX_ACTIVE_AUTHORS: usize = 16;
+/// 两个各自有界的来源／目标 Saved 或 author-image 集合的最大并集。
+pub(crate) const MAX_OWNER_SET_DIFFERENCES: usize = 2 * MAX_ACTIVE_AUTHORS;
+pub(crate) const MAX_KNOWN_RESOURCE_IDENTITIES: usize = 2048;
 mod image_identity {
     use std::result::Result;
     cell_id::define_id!(pub struct ImageId("authorimage"));

@@ -165,7 +165,7 @@ impl CellEditorCommand {
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
-            Self::NewPrefab => "创建预构建",
+            Self::NewPrefab => "创建预设件",
             Self::NewRenderRecipe => "创建渲染配方",
             Self::VerifyRenderRecipeWrite => "核实配方写入结果",
             Self::VerifyMaterialWrite => "核实材质写入结果",
@@ -599,13 +599,17 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::OutputConsole
             | CellEditorCommand::Documentation
             | CellEditorCommand::About => true,
+            CellEditorCommand::NewBlueprint => {
+                project.can_create_asset(ProjectAssetTemplate::Blueprint)
+            }
+            CellEditorCommand::NewUi => project.can_create_asset(ProjectAssetTemplate::Ui),
+            CellEditorCommand::NewScene => project.can_create_asset(ProjectAssetTemplate::Scene),
+            CellEditorCommand::NewPrefab => project.can_create_asset(ProjectAssetTemplate::Prefab),
+            CellEditorCommand::NewRenderRecipe => {
+                project.can_create_asset(ProjectAssetTemplate::RenderRecipe)
+            }
             CellEditorCommand::SaveProject
             | CellEditorCommand::CreateCheckpoint
-            | CellEditorCommand::NewBlueprint
-            | CellEditorCommand::NewUi
-            | CellEditorCommand::NewScene
-            | CellEditorCommand::NewPrefab
-            | CellEditorCommand::NewRenderRecipe
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportAudio
             | CellEditorCommand::ImportFunctionPackage

@@ -50,8 +50,9 @@ pub use history::{
     ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
 };
 pub use history::{
-    ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
-    ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability,
+    ProjectEffectiveAssetCreationCapability, ProjectEffectiveCapabilities,
+    ProjectEffectiveCapabilitiesQuery, ProjectEffectiveCommandCapability,
+    ProjectEffectiveOperationCapability,
 };
 pub use history::{
     ProjectResourceArchiveCoverage, ProjectResourceArchiveEntrySummary,

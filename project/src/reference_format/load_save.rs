@@ -86,9 +86,9 @@ pub(super) async fn verify<S: AsyncStorage>(
         matches!(frame.kind, WalKind::Save)
             && after.root.expired_result_snapshots_through == frame.sequence
             && proof.tail.len() <= 256
-            && proof.selected.len() <= 4
+            && proof.selected.len() <= MAX_OWNER_SET_DIFFERENCES
             && proof.selected.windows(2).all(|w| w[0].owner < w[1].owner)
-            && proof.records.len() <= 2
+            && proof.records.len() <= MAX_ACTIVE_AUTHORS
             && frame.source == proof.through_state
             && frame.from == frame.to
             && frame.from == after.root.cursor
@@ -180,7 +180,8 @@ pub(super) async fn verify<S: AsyncStorage>(
     observed.record_verified(&previous.settings, b)?;
     let previous_index = Index::load(storage, &previous.owners, project, b).await?;
     require(
-        previous_index.len() == previous_catalog.assets.len() as u64 && previous_index.len() <= 2,
+        previous_index.len() == previous_catalog.assets.len() as u64
+            && previous_index.len() <= MAX_ACTIVE_AUTHORS as u64,
         "Save physical complete small inventory",
     )?;
     let mut physical_before = BTreeMap::new();
@@ -351,7 +352,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         chosen.insert(*owner, target);
     }
     require(
-        proof.body_targets.len() <= 2
+        proof.body_targets.len() <= MAX_ACTIVE_AUTHORS
             && proof
                 .body_targets
                 .iter()

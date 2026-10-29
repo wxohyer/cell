@@ -58,7 +58,7 @@ impl SelectionReplay {
                 || folders.is_some()
                 || resource_catalog.is_some()
                 || archive.is_some())
-                && owners.len() <= 4
+                && owners.len() <= refs::MAX_OWNER_SET_DIFFERENCES
                 && owners.windows(2).all(|w| w[0].owner < w[1].owner),
             "selection bounded sparse difference",
         )?;
@@ -138,7 +138,20 @@ impl SelectionReplay {
         };
         let mut saved = reference.saved.clone();
         let mut selections = reference.selections.clone();
-        for edge in owners {
+        // 先移除目标层中不存在的 owner，再安装目标值，避免 before/after 并集
+        // 暂时超过单 leaf 容量。历史边的原顺序不变；这里只组装未安装的索引候选。
+        let target_present = |edge: &&refs::SelectionChange| {
+            if undo {
+                edge.before.is_some()
+            } else {
+                edge.after.is_some()
+            }
+        };
+        for edge in owners
+            .iter()
+            .filter(|edge| !target_present(edge))
+            .chain(owners.iter().filter(target_present))
+        {
             refs::require(
                 edge.before.as_ref().is_none_or(|s| s.owner == edge.owner)
                     && edge.after.as_ref().is_none_or(|s| s.owner == edge.owner),
@@ -176,7 +189,7 @@ impl SelectionReplay {
             }
         }
         refs::require(
-            selections.len() <= 2
+            selections.len() <= refs::MAX_ACTIVE_AUTHORS
                 && selections
                     .keys()
                     .eq(selected_resource_catalog_value.assets.keys()),

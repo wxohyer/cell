@@ -73,6 +73,8 @@ async fn assert_cold(f: &Fixture) {
             .unwrap();
         assert_eq!(actual.folders, expected.folders);
         assert_eq!(actual.source_token, expected.source_token);
+        assert_eq!(actual.folders_token, expected.folders_token);
+        assert_eq!(actual.archive_token, expected.archive_token);
         assert_eq!(actual.explicit_root, expected.explicit_root);
         assert_eq!(actual.seed_catalog_token, expected.seed_catalog_token);
         assert_eq!(
@@ -307,7 +309,7 @@ fn folder_moves_frozen_n_tail_m_checkpoint_preserve_exact_cold() {
             );
             if policy == ProjectSessionSaveHistory::Checkpoint {
                 let undo_save = history_move(&mut f, true).await;
-                assert!(undo_save.changes.iter().any(|c|matches!(c,ProjectChange::FoldersSavedSelectionChanged {before,after} if *before==n.source_token && *after==initial.source_token)));
+                assert!(undo_save.changes.iter().any(|c|matches!(c,ProjectChange::FoldersSavedSelectionChanged {before,after} if *before==n.folders_token && *after==initial.folders_token)));
                 assert_eq!(
                     folder_source(&f, ProjectFoldersSource::Published)
                         .await
@@ -463,9 +465,9 @@ fn folder_moves_checkpoint_actual_effect_missing_corrupt_restores_exact_cold() {
         let (undo, redo) = f.session.history.entries_for_backup();
         assert_eq!(redo.into_iter().count(), 0);
         let mut refs = None;
-        let renamed_token = folder_source(&f, ProjectFoldersSource::Author)
+        let renamed_folders_token = folder_source(&f, ProjectFoldersSource::Author)
             .await
-            .source_token;
+            .folders_token;
         for entry in undo {
             if let crate::reference_format::Effect::Folders {
                 before,
@@ -475,7 +477,7 @@ fn folder_moves_checkpoint_actual_effect_missing_corrupt_restores_exact_cold() {
                 ..
             } = &entry.reference_entry().unwrap().effect
             {
-                if after.digest != renamed_token {
+                if after.digest != renamed_folders_token {
                     continue;
                 }
                 assert!(refs.is_none(), "one exact rename effect");

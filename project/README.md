@@ -1,5 +1,50 @@
 # cell_project
 
+## 当前普通多资源创建边界
+
+Reference 的普通资源生命周期已将创建、复制、路径、目录、选择保存、SaveAll、
+历史账本、witness 与冷恢复统一到同一个有界 owner 合同：活动作者、逻辑 Saved 和
+物理 Saved 每层最多 16 项；两个完整层的稀疏差异／image 并集最多 32 项；已知
+活动与退役身份总计仍最多 2048。16 与现有 canonical Index 单 leaf 容量一致，
+不是无限普通项目或多层 owner proof 已完成。原作业总访问、字节、工作与驻留预算保持，
+跨资源依赖和导入仍遵守各自尚未接入的范围。
+
+新多 owner 资源元数据作业在捕获时，从同一原 Cold 总池的历史余量中一次切分
+访问额度：按有界 active（含原请求可新增／恢复的目标上界）与 Saved 行数，最多
+4352 visits；不增加原总量，不改变字节轴，不在失败或续接时重置。旧不超过两
+owner 的有效路径分配不变，领域 ApplySemanticAction 仍使用原 Hot slice。完整
+单 leaf owner membership 批量生产复用同一根，输出 wire 与逐项证明相同，消费方
+仍全量校验实际 leaf、key/value 和每个 owning 端点。
+
+大集合历史的驻留计费保持原总额度，完整输入编码和原 JSON×16 工作预留不变。
+真正的完整 Catalog 克隆通过闭合原生字段树计算容器、字符串和节点上界：固定工具链
+Rust 1.99 的 BTree 节点布局／占用约束、Vec 实际 len、全部版本、权限和业务堆字段
+均计入。BTree 按 B=6 的 11 KV／12 子边完整节点计算，非空节点数上界为
+`1 + (len - 1) / 5`，空 clone 不分配根；固定头部与对齐余量单独计入。
+工具链或容器实现变化时须复核该数学边界；原 JSON×16 独立保守上界仍作 fallback。已解析 Catalog 的 typed 原生费用
+继续原 JSON×16，不能把 serde 容器容量当作精确 clone len。正文仍共享原 owning root，
+原始 Copy 新版本／较大已知身份集合也保留原保守费用。Archive hydration 另外按
+完整 `ProjectResourceTombstone` 输出计入目录、ID、依赖、入口和 working-copy 容器：
+不复制的归档 AssetRecord 字段只保留原输入审计费用，正文继续共享同一 Arc root。
+冷重放先核对原请求、全部来源与规范化候选，再把已拥有的候选移入同一 topology
+finalizer，避免再次克隆并计算相同候选；提交端与冷开仍比较相同 Diff、角色身份和
+完整资源状态。该计费是受控作业分配上界，不宣称等于进程 RSS 或仅以峰值替代累计费用。
+
+各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
+canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
+`create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示
+该 kind 的 producer 声明、当前授权和可用状态。Custom kind 名最多 128 UTF-8 字节，
+拒空和控制字符。查询不运行工厂、不读取正文或分配作品 ID；最终 prepare 仍复核
+目标目录、实际工厂、typed state 和预算。旧未请求类型的序列化字段保持省略，
+不能把聚合 `create_asset` 能力当作所有 kind 都可创建。
+
+`ProjectPreparedCommand::is_verified_domain_noop()` 仅观察已授权本地准备的正式
+领域 no-op 标志，远程缺同等事实返回 None；不能仅凭空 preview Diff 推断无变化，
+也不能拿该观察跳过原 apply 的来源和授权复核。
+
+本节描述当前源码合同；具体类型的创建、基础编辑和 Native/Web 验收须由各领域与
+应用的本轮结果单列，不能用通用 Core fixture 代替。
+
 当前P3-R2b已独立提交`4d0d85e5`，完成实际声明/角色闭包计费、latest Save proof及
 原预算内冷恢复，见[当前阶段记录](../docs/development/large-document-p2-p3-progress.md)。
 R3-A1已收口原失败完成回执与owning lane隔离，实际Native/Blueprint/Chrome分层门见

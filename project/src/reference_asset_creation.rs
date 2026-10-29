@@ -43,7 +43,7 @@ pub(crate) fn prepare_reference_create(
             format!("path {} already exists", path.as_str()),
         ));
     }
-    if state.catalog.assets.len() >= 2 {
+    if state.catalog.assets.len() >= refs::MAX_ACTIVE_AUTHORS {
         return Err(refs::budget("reference active author owner limit"));
     }
     let known = state
@@ -52,7 +52,7 @@ pub(crate) fn prepare_reference_create(
         .len()
         .checked_add(state.catalog.retired_assets.len())
         .ok_or_else(|| refs::budget("reference known identity count"))?;
-    if known >= 2048 {
+    if known >= refs::MAX_KNOWN_RESOURCE_IDENTITIES {
         return Err(refs::budget("reference known identity limit"));
     }
     let owner = super::reference_resources::reference_create_asset_id(request.command_id);
@@ -88,7 +88,9 @@ pub(crate) fn prepare_reference_create(
 
     // 在工厂、规范编码和整 state 克隆前消费同一个原预算。初始文档使用已登记的小上界，
     // 不把 32MiB 全文最大值当作固定空文档的分配量。解析/校验和两个 Vec 同时驻留均计入。
-    super::reference_settings::reserve_catalog_copy(&state.catalog, 4, budget)?;
+    // 下方只 clone 一次完整 state Catalog；from_states 只复制新增记录／EntrySnapshot，
+    // 其字段、路径和容器已由 metadata_bound 预留，不复制未变化的版本库／策略。
+    super::reference_settings::reserve_catalog_copy(&state.catalog, 1, budget)?;
     super::reference_folders::reserve_state(state, 4, budget)?;
     let metadata_bound = (path.as_str().len() as u64)
         .checked_add(name.len() as u64)

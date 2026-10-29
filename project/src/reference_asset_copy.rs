@@ -23,7 +23,7 @@ pub(crate) async fn prepare_reference_copy<S: AsyncStorage>(
         return Err(refs::invalid("reference Copy requires DuplicateAssets"));
     };
     refs::require(
-        !assets.is_empty() && assets.len() <= 2,
+        !assets.is_empty() && assets.len() <= refs::MAX_ACTIVE_AUTHORS,
         "reference Copy selection count",
     )?;
     let active = state
@@ -32,7 +32,7 @@ pub(crate) async fn prepare_reference_copy<S: AsyncStorage>(
         .len()
         .checked_add(assets.len())
         .ok_or_else(|| refs::budget("copy active owner count"))?;
-    if active > 2 {
+    if active > refs::MAX_ACTIVE_AUTHORS {
         return Err(refs::budget("reference active author owner limit"));
     }
     let known = state
@@ -42,7 +42,7 @@ pub(crate) async fn prepare_reference_copy<S: AsyncStorage>(
         .checked_add(state.catalog.retired_assets.len())
         .and_then(|n| n.checked_add(assets.len()))
         .ok_or_else(|| refs::budget("copy known owner count"))?;
-    if known > 2048 {
+    if known > refs::MAX_KNOWN_RESOURCE_IDENTITIES {
         return Err(refs::budget("reference known identity limit"));
     }
     // 目录依赖也属于原来源；不悄悄抹去外部、Library、Shared边来让validator通过。

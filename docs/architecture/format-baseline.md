@@ -1,5 +1,12 @@
 # Cell 当前格式基线
 
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0049-bounded-domain-full-candidates.md)
+及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
+allocation key/无delta、确定身份和全消费者同片。**这是批准设计，D1实现与登记尚未交付**；
+本文下方既有版本/历史段落不因此成为新版能力证明，正式源码/registry事实在实现后同候选更新。
+旧项目兼容/迁移及旧writer握手不恢复，RawBody/领域codec/API/IDB版本不一律改3。
+
 R3-C新增输出专用`cell.command_result` v1，Native与显式Web诊断桥使用同一转换函数，
 完整保留原Core结果事实和Available/Expired详情状态。它不是作者正文、持久结果索引、
 执行授权或重试凭据。原Terminal/StateRoot/WAL/Role及版本不变；只有已验证Terminal派生

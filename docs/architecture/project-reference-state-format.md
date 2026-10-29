@@ -1,5 +1,12 @@
 # 项目引用状态格式
 
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0049-bounded-domain-full-candidates.md)
+及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
+allocation key/无delta、确定身份和全消费者同片。**这是批准设计，D1实现与登记尚未交付**；
+本文下方既有版本/历史段落不因此成为新版能力证明，正式源码/registry事实在实现后同候选更新。
+旧项目兼容/迁移及旧writer握手不恢复，RawBody/领域codec/API/IDB版本不一律改3。
+
 2026-10-28当前补充：C2–C5联合资源生命周期候选已统一ResourceArchive与稀疏Saved；
 具体字段、原预算及兼容拒绝边界见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
 下文保留早期纵切片设计，不能以旧owner等集或Folders trash约定解释当前候选；

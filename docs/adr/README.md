@@ -95,3 +95,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0047：蓝图界面能力投影与节点搜索租约](0047-blueprint-ui-availability-and-search.md)
 
 - [ADR-0048：普通独立蓝图的受限属性 producer](0048-restricted-blueprint-properties.md)
+
+- [ADR-0049：有界完整领域候选与单一 Reference v3 基线](0049-bounded-domain-full-candidates.md)

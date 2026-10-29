@@ -1,9 +1,10 @@
 # R4D 有界完整领域候选提案
 
-> 状态：**Proposed / 待用户具体审阅**，2026-10-29。源码核查基线：
-> `3128b08ca843fc8376828642469849fd647b0495`（`codex/large-document-p1`）。
-> R4D 总方向已批准；本文提出的新持久 effect、身份派生、full-only root 与 profile 数值
-> 尚未获具体批准。本稿不是实现、当前格式登记或验收记录。
+> 状态：**Accepted / G0 合同已批准，D1 实现与验收 NOT RUN**，2026-10-29。
+> 当前事实基线 `3908fa3e7dbf1363e03ef37c32a7f6b1d8339931`（`codex/large-document-p1`）。
+> 用户已具体批准本提案与实施计划；版本、nonce、Full 路由和首片范围按
+> [ADR-0049](../adr/0049-bounded-domain-full-candidates.md)及下文 G0 精确冻结。
+> 当前源码/正式 registry 仍是变更前事实；本稿不把批准的 VERSION 3 或新 producer 写成已交付。
 
 ## 1. 目标、范围与决策边界
 
@@ -11,7 +12,7 @@
 Project Command、原完整 Adapter/reducer、Full Image、历史、WAL、保存与恢复。已交付的
 Blueprint 节点、连线和受限属性仍走原增量 producer，不切换成全文编辑。
 
-第一包建议为共享 DomainFull 基础与 UI Builtin 树、文本及真实父边布局的 CLI/无窗口闭环；
+第一包 D1 为共享 DomainFull 基础与 UI Builtin 树、文本及真实父边布局的 CLI/无窗口闭环；
 第二包为无外部资源 Scene 的普通创建、实体层级与 TRS。Prefab 和 Blueprint fragment
 分别后置审阅。完整模型保持现状：不建立简化 UI 树、精简 Scene JSON 或第二套正文权威。
 
@@ -25,7 +26,7 @@ P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优
 
 2026-10-29后续[Effect消费者审计](../development/r4d-effect-consumer-audit.md)已把
 当前六变体的热接受、冷重放、双栈、Save proof、闭包计费和权限重算落到具体符号；
-实施清单据此补齐选择性match/let-else路径。该静态准备不批准本提案的新wire或profile。
+实施清单据此补齐选择性 match/let-else 路径。该审计只提供源码事实；本次新 wire/profile 的批准来自本轮 G0，动态门仍 NOT RUN。
 
 ## 2. 当前事实与缺口
 
@@ -43,12 +44,13 @@ P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优
 拓扑规则。也不在 Domain.delta 中新增“全文替换 delta”，避免平行表示与旧 transition
 恢复假设混用。当前 Full 存储表示可复用，不等于新增 effect 不改变 wire。
 
-## 3. 持久字段映射与不兼容策略（待审）
+## 3. G0 已批准的持久字段与单基线
 
-建议新增 sibling `Effect::DomainFull`，Serde tag 为 `domain_full`；名称与以下字段均为
-具体提案。after 正文仅由 Image→RawBody 持有，不再嵌入 Effect。
+新增 sibling `Effect::DomainFull`，Serde tag 为 `domain_full`；下表是 G0 冻结的 wire 字段。
+after 正文仅由 Image→RawBody 持有，不在 Effect 再嵌一份。所有字段 key 必填；allocation 是
+Option 但 key 不得缺失，非创建写 null，创建写派生 CellId，不能由 Serde 缺省成 None。
 
-| 旧 `Domain` / 现有状态 | 拟议 `DomainFull` | 约束 |
+| 旧 `Domain` / 现有状态 | 已批准 `DomainFull` | 约束 |
 | --- | --- | --- |
 | owner | owner | 同一真实 owning AssetId，不借此改资产种类或库存 |
 | before / after | before / after | before 可为既有 Full/Delta 链端点；after 必须为 canonical Full |
@@ -67,37 +69,87 @@ operation 及前后状态，不接受 Adapter 随意返回的 ProjectState。log
 复用原 `derive_change/derive_image` 的 project、原 command、author_binding、owner、before
 绑定，不改用资源拓扑的 resource-image 分配规则。
 
-用户已取消旧项目兼容要求，沿[单一基线政策](../adr/0035-single-project-format-baseline.md)
-不承诺旧项目读取、迁移或旧 writer 续写；旧数据保留，必要时重新创建项目，不隐式改写。
-字段映射是实现审阅材料，不构成旧项目迁移承诺。具体选择“新的明确版本基线”还是
-“现版本增加 strict variant 并设置 writer 拒绝门”尚待批准；批准记录必须给出受影响
-Envelope/Role/version/capability 与旧 reader/writer 的拒绝时点，不能只依赖未知 variant
-到冷开才报错。新 writer 安装前严格拒绝未知/缺失/重复字段、role/version/codec 和旧形状；
-不默认补 source/allocation，不增加兼容 decoder。本稿不分配正式版本号或修改登记。
+新单基线冻结为 **VERSION 3**：`project/src/reference_format/schema.rs::VERSION` 与
+`db::PROJECT_FORMAT_VERSION` 计划改为 3，Reference Envelope、ObjectRef、Head 及 db
+ProjectBootstrap/ProjectManifest 均只接受新基线 3。format 字符串和 22 Role 保留；不新增 Role。
+RawBody 原始正文没有额外信封，其 ObjectRef 跟随 reference version 3；领域 canonical codec、
+working schema、delta version、Catalog 内部领域版本、API/IDB 版本不一律改成 3。
 
-## 4. 路由、完整 root 与确定性身份（待审）
+ProjectManifest 的 `format_version=3` 且 `required_capabilities=None`；现 helper 只新增
+`(3,None)` 合法、`(3,Some(_))` 拒绝。历史 capability envelope v2 的常量、工具或 helper 可暂存，
+但不重赋其语义，不作为新 Reference dispatch、兼容读取或迁移入口；旧 1/2 bootstrap 在安装前拒绝。
+当前正式 registry 还未更新，D1 实现时与所有读写消费者、严格拒绝和绑定同候选同步。
 
-建议在 Adapter 增加默认关闭的精确 full-action 准入与有界准备 hook（API 名称待定）。
+沿[ADR-0035](../adr/0035-single-project-format-baseline.md)，不读/迁移旧项目、不造双 writer、
+旧客户端能力握手或旧 writer 拒绝演练门。这里的“拒绝”指新 reader/writer 对未知、旧、缺失/重复字段、
+role/version/codec 的安装前严格拒绝，不对旧应用追加承诺。旧材料保持原字节，不覆盖、删除、
+重建成空工程；验证使用独立新建 VERSION 3 项目。
+
+## 4. G0 已批准路由、完整 root 与确定性身份
+
+在原 Adapter 增加默认关闭的精确 Full-action 准入与有界准备接缝；具体 Rust 签名由 Core/UI
+接口冻结记录，必须保持本节语义。Full opt-in 默认 false、费用 upper 默认 None，不能默认接完整回退。
 有效能力须知道每个 operation 的 producer 路径，不能凭 descriptor.operations 通配放开。
 优先走已支持 typed delta；只有原请求被 full hook 明确承认且 typed prepare 不适用/返回
-None 时才走完整准备。typed 的身份、参数、冲突或预算错误不得被 fallback 吞掉。
+None 时才走完整准备；请求被 typed 明确判不适用也必须经过同一合法准入，而非错误回退。
+typed 的身份、参数、冲突或预算错误不得被 fallback 吞掉；Full upper 缺失在原 reducer/分配前拒绝。
 preview、Checked prepare 与 accept 使用相同限制；正式 apply 安装同一密封候选。
+Core 从现 transaction 抽窄私有候选构造接缝，使用原 `derive_change` 的固定ID，避免重进
+重复 typed/no-op 路由或随机 ChangeID 分配；canonical 后同 owning root 形成完整
+SetWorkingCopy/原 `ProjectChangeSet::from_domain_edit`。复用原校验与完整模型，不再写一套 validator。
+
+
+原 Adapter 新增 `validate_persistent_action(asset, &dyn WorkingState, revision, request)`
+进程内接缝，默认 Ok；仅 Reference prepare/preview/cold 在 typed/Full 分派前调用同一准入。
+UI override 核完整 Builtin 首 profile、完整 Ref/revision 与 property_set 仅 text/name/visible，
+不因 descriptor 的同名 operation 放开 attribute.*。不改变全局 supports_incremental_action，
+保留原非 Reference/P1 路径；typed Err 仍不可 fallback。
+准入需要的遍历、编码或扩张也须先按借用原 root/request 的 upper 在原预算预收，不能把
+全树/profile扫描放进“纯准入”逃费；缺upper或超限在执行前拒绝。具体Rust签名非wire。
 
 UI 继续使用 UiOwningWorking；完整候选 canonical 后重新打开同种 root，包含所有已接受
 overlay，不退回旧 canonical baseline。Scene 新 root 应持有完整校验的 SceneDocument
 或 canonical body、保守 encoded bound 与完整 referenced_assets；确定编码不分配身份。
 root 仍由 ProjectDocumentBytes/working copy 唯一拥有，不是另一个作者仓库。
 
-Scene 首片建议登记真实 working schema 与封闭的 delta contract version，但不开放任何
-Scene delta；prepare_action 返回 None，transition 拒绝所有未登记载荷。该“有完整 root、
-空 delta 语言”需 ADR 和具体 schema/version 审阅，禁止假 delta、空 schema 或零版本绕过。
+Scene 仅在 D2 登记真实 working schema 与封闭的 delta contract version，D1 不开放任何
+Scene delta；prepare_action 返回 None，transition 拒绝所有未登记载荷。“有完整 root、
+空 delta 语言”的方向已批准，具体 Scene schema/实现门在 D2 冻结；禁止假 delta、空 schema 或零版本绕过。
 若改为拆开 descriptor 的 canonical/root/delta 轴，属于更大 API/格式调整，另案审阅。
 
-Core 使用既有 `ProjectDomainActionContext.allocated_identity` 传递受控 nonce。建议 nonce
-以固定版本域名绑定 project、原 Project command ID、author_binding、owner、before Image；
-精确派生函数、编码与 namespace 必须在批准稿固定，不能由客户端语义参数选择。
-各域从 nonce 按稳定语义键/遍历序号分配类型化 ID，例如 UI node/default content、Scene
-entity/transform；核与存量身份冲突。不先随机生成再重写 JSON。
+Core 继续用 `ProjectDomainActionContext.allocated_identity` 传受控 nonce；只有原可信 Adapter
+的 `requires_local_identity_allocation(request)` 承认创建才给 Some，否则必须 None。
+nonce 的精确字节合同如下，客户端不能传入/选择 nonce，也不能用 JSON/Display 字符串替代：
+
+```text
+SHA256(b"cell.project.domain-full-allocation.v1\0"
+       || project.UUID[16] || original_command_id.UUID[16]
+       || author_binding.digest[32] || owner.UUID[16] || before_image.UUID[16])
+raw = digest[0..16]
+raw[6] = (raw[6] & 0x0f) | 0x80
+raw[8] = (raw[8] & 0x3f) | 0x80
+nonce = CellId::from_bytes(raw)
+```
+
+UUID 使用 `CellId::as_bytes/to_bytes` 的网络字节顺序，binding 使用 `BlobId::as_bytes`。
+不走 `as_u128` 端序、不拼 typed ID 前缀或十六进制。原 `derive_image/derive_change` 仍是
+project namespace 下的 UUIDv5 和现 `reference-image/1/...`、`reference-change/1/...` 文本域；
+它们不是 SHA-256，也不因外层 VERSION 3 改 `/1` 身份合同。
+
+Core/UI 共用 `derive_domain_local_identity` 的受信语义键派生：
+
+```text
+SHA256(b"cell.project.domain-full-local-id.v1\0"
+       || nonce.UUID[16] || key_utf8_length.u32BE || key.UTF8 || ordinal.u64BE)
+```
+
+同样取前16字节并设上述 UUIDv8/RFC variant 位，再构造 CellId。key 由受信领域实现选择，
+是有限 ASCII 语义键，非外部 action 参数；长度非零且可无损编码 u32，ordinal 为稳定 u64。
+D1 仅 `ui.widget_create` 要求 nonce Some：主节点 key=`ui/widget/node`、ordinal=0；
+若正式 registry 的 Single child policy 要求默认 AnchorPanel，则其 key=`ui/widget/default-content`、
+ordinal=0；均转为真实 UiNodeId。没有默认内容就不分配该第二 ID。创建前核存量及彼此碰撞，
+必须 `new_with_id`/等价受控构造，不先随机 `new` 再重写。其余 D1 操作 allocation=null。
+初始 UI root 仍由 AssetId 和现 `ui/document/root` 工厂确定，不使用本 nonce。
 
 prepare 计算一次；让出、history admission、投影、维护和确认保留原 nonce/request/body。
 Undo/Redo 移动原 entry 并恢复原端点，不重跑创建工厂。cold 用原 source/request/context/
@@ -113,15 +165,14 @@ attachment/资源 binding 或其它外部依赖。完整正文或请求不符即
 单独持久 `ChildLinkSlot` 类型。布局写父边 slot，root 尺寸来自宿主；不加 node.position/size
 或 attribute.width 旁路。[UI 模型](../../ui/src/model.rs)及[Slot](../../ui/src/slot.rs)不改版。
 
-拟开放普通 CreateAsset(UI)、widget_create/delete/reorder/reparent、layout_set，以及严格
-text/name/visible 的 property_set。创建包含正式必需默认内容面板；删除包含全子树和父边；
+D1 开放普通 CreateAsset(UI)、widget_create/delete/reorder/reparent、layout_set，以及严格
+text/name/visible 的单 property_set。创建包含正式必需默认内容面板；删除包含全子树和父边；
 reparent 保留原 preserve/reset/explicit 和循环、父 child policy 校验；布局沿原 typed
-StoredSlot 的 Overlay/Anchor/Linear/Grid/Dock/Wrap/Content 规则。properties_set 可同片
-显式接原有界批次，也可独立后置，不能扩成任意 attribute/source/binding。replace_content、
+StoredSlot 的 Overlay/Anchor/Linear/Grid/Dock/Wrap/Content 规则。properties_set 在本 D1 后置，不能扩成任意 attribute/source/binding。replace_content、
 clone/duplicate/paste 在多 ID 分配/fragment 映射专门覆盖前关闭。新 born 无伪 Saved revision，
 首次 Document save 仍 requires_SaveAll；copy/delete/restore 不因 descriptor 出现自动开放。
 
-Scene 次片仅真实无附件、无 prefab_source、无资源 AssetRef 的 SceneDocument；保留
+D2 Scene 次片仅真实无附件、无 prefab_source、无资源 AssetRef 的 SceneDocument；保留
 entities/roots/components、Transform、main_camera/main_audio_listener 等完整字段。
 拟开放普通 CreateAsset(Scene)、entity_create/delete/rename/active_set/reparent/reorder 和
 完整 transform_set。entity+Transform 一事务确定分配，保原 TRS 单位/四元数/缩放与校验。
@@ -143,17 +194,25 @@ allowance，History 使用原剩余额度。超 Hot 不换 Cold、不重开额�
 Arc/树索引等实际临时峰值；len/capacity 分别核，Arc 共享不授予 CAS 存在或验证信用。
 受控 native producer 不是任意 Adapter allocator 沙箱。同步完整计算的取消粒度也应如实记录。
 
-| 预算来源 | 当前事实 / 拟议值 | 批准边界 |
+| 预算来源 | 当前领域上限 / G0 批准参数 | 批准边界 |
 | --- | --- | --- |
 | UI 完整作者模型 | 现 8 MiB 正文、10k 节点、depth 128、4 MiB 文本、每节点128属性 | 现领域拒绝上限，不是新 Reference profile 已交付证明，也不等于逐次预收最大值 |
-| UI Full paired Diff | 建议合计 1 MiB | **新建议、待审**；完整大子树超限拒绝，不能截断 |
-| Scene 首 Reference profile | 建议 canonical≤1 MiB、实体≤1024、组件≤4096、depth≤128、request≤64 KiB、双 Diff 合计≤1 MiB | **全部待审**；当前 Scene serde+validate 没有这套普通作者准入门 |
+| UI Full paired Diff | 合计 1 MiB | **G0 已批准**；D1 实现/实测 NOT RUN，完整大子树超限拒绝，不能截断 |
+| Scene 首 Reference profile | canonical≤1 MiB、实体≤1024、组件≤4096、depth≤128、request≤64 KiB、双 Diff 合计≤1 MiB | **G0 参数已批准，D1 不启用**；具体 root/schema/producer 在 D2，当前代码不冒称具备该准入门 |
 | Scene fragment / runtime | fragment 输入/实体/输出与 runtime projection 各有自己的预算 | 不能移作普通作者额度，也不能照抄 Blueprint 额度 |
 
 合法正文仍可能因原 Hot/History 准备额度拒绝；本文不承诺最大领域规模均可编辑，也不声称
 常数热路径、P4 分页、零全文编码或 RSS 改善。数值不接受时先审预算政策，不暗中扩池。
 
 Diff 复用现 `diff_complete_snapshots`，不能来自公开分页 Query/可见节点/Inspector。
+D1 必须独立证明完整 snapshot/精确字段见证覆盖所有 canonical 持久变化：SemanticValue::Number
+的 f64 PartialEq 会折叠 ±0，StoredSlot 的浮点位、显式默认/省略与 ChildLink 次序不能丢。
+canonical 字节已变化而双 Diff 为空时拒绝该候选，不当作真修改放行或伪 no-op；需要时在
+领域 snapshot/Diff 补精确持久字段见证，不修改全局 semantics 相等规则。
+UI 已选最小见证为每父一次只读 `ui.child_links_canonical: Text`，值是原真实 children 的
+`serde_json::to_string`，保 ±0/Slot字段/顺序；与原 snapshot 共同做完整字段覆盖。
+这是公开 Query 增一个只读属性的明确语义 API 变化，不是新持久信封，不复制整正文到每个节点；
+见证生成、转义及 Diff 编码容量计入同一费用上界，独立 oracle 仍须证明真实字段覆盖。
 核完整 ProjectChange、源/目标 revision 和 exact raw 编码，保浮点位、文本、有序 ChildLink
 及显式/缺省语义；snapshot 若不能完整表达持久变化，先补 snapshot。no-op 仅在完整权限/
 Ref/revision、reducer、正文/引用验证后，字节相同、双 Diff 空、依赖/domain 不变、关系
@@ -194,21 +253,21 @@ A−C⊆D、C∪A∪D 与完整 ObjectRef 身份核验；logical ImageID 不代�
 prepared/pending/projection/SaveFlight/Unknown/原 plan 是真实 holder，未写 journal 不等于 orphan。
 
 按[对象生存合同](project-object-liveness-contract.md)及[P5-A 工具](../development/p5-typed-retention-preparation.md)
-同步审核 `Role` 闭集和所有 effect variant/边；DomainFull 本身建议复用现 Effect/Image/RawBody
+同步审核 `Role` 闭集和所有 effect variant/边；DomainFull 复用现 Effect/Image/RawBody
 角色，不凭空增加 Role。现 closed Role 枚举、格式登记、P5 source-binding/inventory/checker
 均需逐项复核；未知 variant/role 不能默认叶子，不能只刷 hash 让门转绿。P5 根覆盖仍 BLOCKED、
 deletion_authorized=false；本片不接 remove、sweep、quarantine 或删除授权。
 
-## 8. 待批准清单与主要风险
+## 8. G0 状态、D1 风险与退出
 
-需用户具体审阅：DomainFull 字段与版本/旧 writer 拒绝门；full-action hook/路由；nonce
-精确派生与注入规则；Scene full-only schema/空 delta 语言；UI/Scene profile 数值及完整
-source witness 的费用。改变 CodecIdentity 轴、source witness 格式或扩大资源拓扑另审。
+G0 已批准本节列明的 DomainFull 字段、VERSION 3 单基线、精确 nonce/local ID、默认关闭
+Full 路由、UI D1 profile 及后续 Scene 参数。具体入口与实现签名冻结后由 Core/UI 分工推进，
+但尚无本新能力的编译、测试、Native/IDB/CLI、保存冷恢复或 GUI/视觉通过。
+Scene/Prefab/fragment 本 D1 不启用；Scene root/schema 在 D2，Prefab/fragment 各自合同与
+producer 继续分片，不能以 G0 或 D1 继承为已完成。改 CodecIdentity 轴/source witness 或
+资源拓扑、预算政策仍须先列新范围，不能夹入本包。
 
-主要风险及退出要求：新 variant 漏消费者导致漏保活/冷开失败，须全量 match/walker 清单；
-随机创建使 cold 不可复算，须固定 nonce 的独立完整 reducer oracle；全文准备超额，须接受前
-保守预留及拒绝纯度；Save tail 混淆来源，须 N/M、Preserve/UndoSave 和精确 Saved oracle；
-能力误扩权，须原正文/精确请求拒绝负例。具体执行与证据门见实施计划。
-
-本稿仅完成源码与合同整理；新 Full 能力的编译、测试、Native/IDB/CLI 实际运行、GUI/视觉、
-保存冷恢复均为 **NOT RUN**，不能以本稿落盘标记任何能力完成。
+主要硬门：新 effect 全消费者闭合；nonce/local ID/cold cause 精确复算；原池接受前 upper；
+UI canonical 与全双 Diff 的持久完备性（含 ±0）；N/M、Preserve/UndoSave 与精确 Saved；
+当前权限/取消/Unknown/原 CID。超限或缺 upper 稳定拒绝，保留已确认修改，不截断 Diff、
+不清历史、不开第二 writer。执行和状态见[实施计划](../development/r4d-full-candidate-plan.md)。

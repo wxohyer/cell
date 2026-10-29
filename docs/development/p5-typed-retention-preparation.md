@@ -152,4 +152,4 @@ GUI/视觉和真实删除的实际执行状态，由统一 QA 在 Root release �
 11项定向回归、当前源码inventory及显式published_commit/checkpoint真实Native探针均通过，
 证据位于`/Volumes/App/codex/cell-p4-p6-prep-20261029/qa/p5-r1/`。实际读2对象2252字节，
 原275项目文件含HEAD内容hash前后不变。登记及探针PASS不改变BLOCKED/false，未验证
-全根/领域语义/canonical/真实IDB/GUI/删除；graph oracle目前是待实现规格。
+全根/领域语义/canonical/真实IDB/GUI/删除；本prep1片的graph oracle仅为规格；后续独立实现见[显式声明图oracle](p5-declared-graph-oracle.md)，仍不代表生产全图已接。

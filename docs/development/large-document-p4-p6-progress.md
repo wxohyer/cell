@@ -152,3 +152,16 @@ UI真实父边Slot、Scene无Inline完整root及新profile数值的具体待定�
 这些新增持久wire/nonce/root/profile尚无G0具体批准，不因持续后台工作自动启用。
 文档交付不算实现/测试/Native或IDB通过。已批准的A0精确Saved读取和P5独立只读准备
 继续推进，真实删除、GUI/属性/渲染和Preview边界不变。
+
+## 11. P5 声明图独立 oracle 已验
+
+[显式图oracle](p5-declared-graph-oracle.md)只接受完整ObjectRef+context与显式强/浅/弱/
+验证依赖及原因。独立算法不调用HistoryLedger或生产walker；不同原因按各自强度传播，
+浅后升强/晚到原因重新排队，物理按(project,digest)去重保role别名，长度冲突拒绝。
+输入8MiB/node10000/edge50000/visit200000为工具硬前门，不是项目容量开放。
+
+Sol低档QA19项及正反CLI均通过，预算/非法文本在JSON编码前拒绝，失败清空union及
+相应计数。正例仅为显式模型1物理对象17字节，不是真CAS验证。源码SHA
+5bc6d1998b848cbc851408e62b9e6342f4adba6c6ab01aa594862702a1623fc5，原日志与来源
+快照在`/Volumes/App/codex/cell-p5-graph-oracle-20261029/qa/`。生产root覆盖、reader/维护
+屏障与删除仍未实现；所有结果固定BLOCKED/false，后续完整walker另验。

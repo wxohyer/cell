@@ -15,6 +15,11 @@ Command 接入，范围及实际验证见[资源创建闭环](docs/development/r
 其它领域GUI及尚未接入的写能力继续按矩阵推进，Preview优化继续暂停。
 DomainFull D1 与现有 typed 作者能力的集成范围、分层验证和已知容量问题见
 [集成记录](docs/development/domain-full-d1-main-integration.md)。
+文件存储后续以当前新格式 600～700 节点蓝图为首个交付目标，具体
+[设计](docs/architecture/blueprint-storage-700-design.md)与
+[实施计划](docs/development/blueprint-storage-700-implementation-plan.md)已整理；
+2026-10-30 用户已授权按阶段实施，当前启动 S0 基线；新增局部拓扑、持久页与回收能力
+尚未交付，不做旧文档格式兼容。
 
 ## 快速开始
 

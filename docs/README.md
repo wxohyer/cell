@@ -26,6 +26,7 @@
 
 ## 架构
 
+- [600～700 节点蓝图编辑与存储设计（当前接续）](architecture/blueprint-storage-700-design.md)
 - [大文档编辑与存储统一重构方案（已批准）](architecture/large-document-authoring-and-storage-design.md)
 
 - [系统概览](architecture/overview.md)
@@ -74,6 +75,7 @@
 
 ## 开发
 
+- [600～700 节点蓝图存储分阶段实施计划（S0 进行中）](development/blueprint-storage-700-implementation-plan.md)
 - [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)
 - [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
 - [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)

@@ -157,3 +157,43 @@ fn actual_native_save_verify_future_fits_original_cold_container_limit() {
         "production Native Save verifier future container exceeds the original 32 KiB limit: {bytes}"
     );
 }
+
+/// 只绑定生产函数项的真实单态 Future 类型，不创建 Future、Session 或存储 IO。
+/// 原 None checkpoint+40 WAL 在本机实测每条 entry 容器为 24,104 B，
+/// 即使未执行 Full 分支也累计消耗约 205 MB resident；这个回归防止重新内嵌。
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn actual_native_entry_future_separates_domain_full_state() {
+    type Native = crate::project_storage_host::ProjectStorageHost<cell_storage::DesktopFsStorage>;
+    fn entry<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(&'a mut super::Images<'a, S>, &'a super::ObjectRef, &'a mut Budget) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    fn full<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a mut super::Images<'a, S>,
+            &'a super::ObjectRef,
+            &'a super::Entry,
+            &'a super::Effect,
+            &'a crate::ProjectSessionEditRequest,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    let ordinary = entry(super::Images::<Native>::entry);
+    let domain_full = full(super::Images::<Native>::domain_full_entry);
+    println!("actual Native ordinary Images::entry Future plus Pin<Box>: {ordinary} bytes");
+    println!("actual Native DomainFull child Future plus Pin<Box>: {domain_full} bytes");
+    assert!(ordinary > size_of::<Pin<Box<()>>>());
+    assert!(domain_full > size_of::<Pin<Box<()>>>());
+    assert!(
+        ordinary < 24_104,
+        "ordinary entry must not retain the measured Full-sized state: {ordinary}"
+    );
+    assert!(
+        ordinary <= 32 * 1024 && domain_full <= 32 * 1024,
+        "both actual production future containers retain the original 32 KiB gate"
+    );
+}

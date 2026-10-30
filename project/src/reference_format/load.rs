@@ -2,6 +2,24 @@
 //! of semantic equality. Real registered domain reducers rebuild the endpoints.
 use super::closure::{RequiredCollector, VerifiedCoverage, VerifiedRequired};
 use super::*;
+#[path = "cold_catalog.rs"]
+pub(super) mod cold_catalog;
+#[path = "load_diff_loan.rs"]
+mod diff_loan;
+#[path = "load_domain_full.rs"]
+mod domain_full;
+#[path = "load_entry_reuse.rs"]
+mod entry_reuse;
+#[path = "load_full_open.rs"]
+mod full_open;
+#[cfg(test)]
+pub(crate) fn cold_reuse_probe() -> (u64, u64, u64) {
+    entry_reuse::probe()
+}
+#[cfg(test)]
+pub(crate) fn reset_cold_reuse_probe() {
+    entry_reuse::reset_probe();
+}
 #[cfg(test)]
 #[path = "load_future_budget_tests.rs"]
 mod future_budget_tests;
@@ -29,6 +47,14 @@ struct ResolvedImage {
     record: Image,
     body: ProjectDocumentBytes,
     canonical_len: Option<u64>,
+    opened_by: Option<Arc<dyn ProjectDomainAdapter>>,
+}
+// 只留已完整验证exact表示的opening元数据；不延长独立typed payload生命周期。
+struct ExactImageProfile {
+    reference: ObjectRef,
+    record: Image,
+    body_upper: u64,
+    canonical_len: Option<u64>,
 }
 #[derive(Clone)]
 struct ResolvedSaved {
@@ -41,15 +67,54 @@ struct Images<'a, S> {
     project: db::ProjectId,
     state: &'a ProjectResourceState,
     domains: &'a [Arc<dyn ProjectDomainAdapter>],
-    index: &'a Index,
+    index: Option<&'a Index>,
+    // 暖查找和Cold整Index/entry reuse互斥；pending仍是本次已捕获对象批。
+    warm_images: Option<(
+        Box<super::warm_image_lookup::WarmImageLookup>,
+        &'a ObjectBatch,
+    )>,
+    catalogs: Option<cold_catalog::ColdCatalogs>,
     resolved: BTreeMap<ImageId, ResolvedImage>,
     exact: BTreeMap<BlobId, (ObjectRef, ResolvedImage)>,
     saved: BTreeMap<(AssetId, db::AssetRevisionId), ResolvedSaved>,
     ledger: ObjectBatch,
     retained_images: BTreeMap<ImageId, (ObjectRef, u64)>,
     retained_canonical_bytes: u64,
+    causes: entry_reuse::RetainedCauses,
+    entry_reuse: Option<entry_reuse::EntryReuse<'a>>,
+    // 仅独立Save N借同job已验证M的Diff数据；不参与EntryReuse或作者准入。
+    diff_source: Option<&'a ValidatedState>,
 }
 impl<S: AsyncStorage> Images<'_, S> {
+    fn cold_index(&self) -> Result<&Index> {
+        require(
+            self.warm_images.is_none(),
+            "Cold image reuse excludes warm lookup",
+        )?;
+        self.index
+            .ok_or_else(|| invalid("Cold image index missing"))
+    }
+    async fn image_reference(&self, id: ImageId, b: &mut Budget) -> Result<ObjectRef> {
+        if let Some((lookup, pending)) = &self.warm_images {
+            require(
+                self.index.is_none() && self.entry_reuse.is_none(),
+                "warm Images excludes Cold index/reuse",
+            )?;
+            let key = super::warm_image_lookup::image_key(id, b)?;
+            return lookup.lookup_bounded(self.storage, pending, &key, b)?.await;
+        }
+        if let Some(reuse) = &self.entry_reuse {
+            let reference = {
+                let key = super::warm_image_lookup::image_key(id, b)?;
+                reuse.current_image_reference(self.cold_index()?, &key, b)?
+            };
+            return reference.ok_or_else(|| invalid("missing image index entry"));
+        }
+        self.cold_index()?
+            .get(&id.to_string(), b)?
+            .cloned()
+            .ok_or_else(|| invalid("missing image index entry"))
+    }
     async fn canonical_bytes(
         &self,
         owner: AssetId,
@@ -73,11 +138,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         b: &mut Budget,
     ) -> Result<ResolvedImage> {
         reference.check(self.project, Role::Image)?;
-        let current_ref = self
-            .index
-            .get(&id.to_string(), b)?
-            .ok_or_else(|| invalid("exact image missing current semantic index"))?
-            .clone();
+        let current_ref = self.image_reference(id, b).await?;
         let current = self.get(id, owner, b).await?;
         if current_ref == *reference {
             return Ok(current);
@@ -116,29 +177,47 @@ impl<S: AsyncStorage> Images<'_, S> {
                 b.resident(body.length)?;
                 let bytes =
                     codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
-                adapter.validate_document(&bytes)?;
-                let upper = (bytes.len() as u64)
-                    .checked_mul(16)
-                    .and_then(|n| n.checked_add(65536))
-                    .ok_or_else(|| budget("exact Full typed upper"))?;
-                b.work(upper)?;
-                b.stage(upper)?;
-                b.resident(upper)?;
-                let typed = adapter
-                    .open_working_state(owner, &bytes)?
-                    .ok_or_else(|| invalid("exact Full typed root unavailable"))?;
-                require(
-                    typed.schema() == record.codec.working_schema
-                        && typed.referenced_assets().is_empty(),
-                    "exact Full codec/topology",
-                )?;
-                let value = ProjectDocumentBytes::with_baseline(typed, bytes);
-                let canonical = self.canonical_bytes(owner, &value, b).await?;
-                require(
-                    BlobId::for_bytes(&canonical) == *semantic_digest,
-                    "exact Full semantic digest",
-                )?;
-                value
+                crate::domain_preparation::with_open_budget(
+                    adapter.as_ref(),
+                    owner,
+                    bytes,
+                    b,
+                    |b, bytes, bounded| {
+                        adapter.validate_document(&bytes)?;
+                        if !bounded {
+                            let upper = (bytes.len() as u64)
+                                .checked_mul(16)
+                                .and_then(|n| n.checked_add(65536))
+                                .ok_or_else(|| budget("exact Full typed upper"))?;
+                            b.work(upper)?;
+                            b.stage(upper)?;
+                            b.resident(upper)?;
+                        }
+                        let typed = adapter
+                            .open_working_state(owner, &bytes)?
+                            .ok_or_else(|| invalid("exact Full typed root unavailable"))?;
+                        require(
+                            typed.schema() == record.codec.working_schema
+                                && typed.referenced_assets().is_empty(),
+                            "exact Full codec/topology",
+                        )?;
+                        let metrics = typed.preparation_metrics();
+                        let value = ProjectDocumentBytes::with_baseline(typed, bytes);
+                        // 原 async canonical_bytes 是同一纯 helper 的薄委托；scope 内不 await。
+                        let canonical =
+                            crate::history::reference_resource_save::canonical_typed_body(
+                                adapter.as_ref(),
+                                owner,
+                                &value,
+                                b,
+                            )?;
+                        require(
+                            BlobId::for_bytes(&canonical) == *semantic_digest,
+                            "exact Full semantic digest",
+                        )?;
+                        Ok((value, metrics))
+                    },
+                )?
             }
             Representation::Delta {
                 base,
@@ -185,6 +264,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             record,
             body,
             canonical_len: Some(old.len() as u64),
+            opened_by: None,
         };
         let metadata = (4 * std::mem::size_of::<(ObjectRef, ResolvedImage)>()) as u64;
         b.work(metadata)?;
@@ -394,11 +474,11 @@ impl<S: AsyncStorage> Images<'_, S> {
             if self.resolved.contains_key(&at) {
                 break;
             }
-            let reference = self
-                .index
-                .get(&at.to_string(), b)?
-                .ok_or_else(|| invalid("missing image index entry"))?
-                .clone();
+            if let Some(retained) = self.try_reuse_image(at, owner, b).await? {
+                self.resolved.insert(at, retained);
+                break;
+            }
+            let reference = self.image_reference(at, b).await?;
             let image: Image =
                 codec::read(self.storage, &reference, self.project, Role::Image, b).await?;
             self.ledger.ledger_image(&reference, &image);
@@ -422,30 +502,75 @@ impl<S: AsyncStorage> Images<'_, S> {
                     )?;
                     let bytes =
                         codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
-                    adapter.validate_document(&bytes)?;
-                    b.work(bytes.len() as u64)?;
-                    let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
-                    require(
-                        canonical.len() as u64 <= limits.max_body_bytes,
-                        "canonical body budget",
+                    if let Some((body_value, canonical_len)) = self.retained_full_open(
+                        owner,
+                        &image.codec,
+                        body,
+                        *semantic_digest,
+                        &bytes,
+                        adapter,
+                        b,
+                    )? {
+                        let found = ResolvedImage {
+                            record: image,
+                            body: body_value,
+                            canonical_len: Some(canonical_len),
+                            opened_by: Some(adapter.clone()),
+                        };
+                        self.resolved.insert(at, found);
+                        break;
+                    }
+                    let (body_value, canonical_len) = crate::domain_preparation::with_open_budget(
+                        adapter.as_ref(),
+                        owner,
+                        bytes,
+                        b,
+                        |b, bytes, _bounded| {
+                            adapter.validate_document(&bytes)?;
+                            b.work(bytes.len() as u64)?;
+                            let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
+                            require(
+                                canonical.len() as u64 <= limits.max_body_bytes,
+                                "canonical body budget",
+                            )?;
+                            b.work(canonical.len() as u64)?;
+                            require(
+                                BlobId::for_bytes(&canonical) == *semantic_digest,
+                                "full semantic image digest",
+                            )?;
+                            let reducer = adapter
+                                .open_working_state(owner, &bytes)?
+                                .ok_or_else(|| invalid("persistent domain reducer missing"))?;
+                            require(
+                                reducer.schema() == image.codec.working_schema
+                                    && reducer.referenced_assets().is_empty(),
+                                "unsupported typed source topology",
+                            )?;
+                            let metrics = reducer.preparation_metrics();
+                            Ok((
+                                (
+                                    ProjectDocumentBytes::with_baseline(reducer, bytes),
+                                    canonical.len() as u64,
+                                ),
+                                metrics,
+                            ))
+                        },
                     )?;
-                    b.work(canonical.len() as u64)?;
-                    require(
-                        BlobId::for_bytes(&canonical) == *semantic_digest,
-                        "full semantic image digest",
-                    )?;
-                    let reducer = adapter
-                        .open_working_state(owner, &bytes)?
-                        .ok_or_else(|| invalid("persistent domain reducer missing"))?;
-                    require(
-                        reducer.schema() == image.codec.working_schema
-                            && reducer.referenced_assets().is_empty(),
-                        "unsupported typed source topology",
-                    )?;
+                    let opened_by = if self.index.is_some() && self.warm_images.is_none() {
+                        let metadata =
+                            (std::mem::size_of::<Arc<dyn ProjectDomainAdapter>>() + 32) as u64;
+                        b.work(metadata)?;
+                        b.stage(metadata)?;
+                        b.resident(metadata)?;
+                        Some(adapter.clone())
+                    } else {
+                        None
+                    };
                     let found = ResolvedImage {
                         record: image,
-                        body: ProjectDocumentBytes::with_baseline(reducer, bytes),
-                        canonical_len: Some(canonical.len() as u64),
+                        body: body_value,
+                        canonical_len: Some(canonical_len),
+                        opened_by,
                     };
                     self.resolved.insert(at, found);
                     break;
@@ -503,6 +628,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                     record: image,
                     body: ProjectDocumentBytes::from_working_state(next),
                     canonical_len: None,
+                    opened_by: None,
                 },
             );
         }
@@ -519,16 +645,18 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     storage: &S,
     pending: &ObjectBatch,
     project: db::ProjectId,
+    source: &ObjectRef,
     header: &StateRoot,
     catalog: &db::ResourceCatalog,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     related_images: &[IndexMembership],
+    warm_images: Box<super::warm_image_lookup::WarmImageLookup>,
     b: &mut Budget,
 ) -> Result<ObjectBatch> {
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
+    warm_images.matches_source(project, source, &header.images)?;
     let view = super::resource_archive::PendingObjects { storage, pending };
-    let index = Index::load(&view, &header.images, project, b).await?;
     let (folders, _) = read_folders(&view, project, header.folders.as_ref(), catalog, b).await?;
     crate::history::reference_settings::reserve_catalog_copy(catalog, 1, b)?;
     let context = ProjectResourceState {
@@ -544,13 +672,18 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
         project,
         state: &context,
         domains,
-        index: &index,
+        index: None,
+        warm_images: Some((warm_images, pending)),
+        catalogs: None,
         resolved: BTreeMap::new(),
         exact: BTreeMap::new(),
         saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
+        causes: Default::default(),
+        entry_reuse: None,
+        diff_source: None,
     };
     let related = save_witness::verify_related_metadata(
         storage,
@@ -746,22 +879,84 @@ impl<S: AsyncStorage> Images<'_, S> {
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
-                let prepared = body
-                    .prepare_action(*owner, *before_revision, action)?
-                    .ok_or_else(|| invalid("entry original action unsupported"))?;
-                codec::expected_reference(self.project, Role::Delta, &prepared.delta, delta, b)
-                    .map_err(|error| exact_context(error, "cold load.rs original L743: "))?;
-                require(
-                    !crate::domain::verified_noop_action(
-                        body.as_ref(),
-                        *owner,
-                        *before_revision,
-                        action,
-                        &prepared,
-                    )?,
-                    "no-op cannot mint history entry",
+                let action_bytes = if adapter.supports_full_action(action)
+                    || adapter.supports_incremental_action(action)
+                {
+                    codec::encode(&original, DATA_BYTES, b)?.len() as u64
+                } else {
+                    0
+                };
+                let change = crate::history::reference_domain_full::replay_typed_cause(
+                    adapter.as_ref(),
+                    *owner,
+                    body.as_ref(),
+                    *before_revision,
+                    action,
+                    action_bytes,
+                    b,
+                    |b, bounded| {
+                        let prepared = body
+                            .prepare_action(*owner, *before_revision, action)?
+                            .ok_or_else(|| invalid("entry original action unsupported"))?;
+                        let temporary =
+                            crate::history::reference_domain_full::temporary_delta_allocation(
+                                &prepared.delta,
+                                bounded,
+                            )?;
+                        codec::expected_reference(
+                            self.project,
+                            Role::Delta,
+                            &prepared.delta,
+                            delta,
+                            b,
+                        )
+                        .map_err(|error| exact_context(error, "cold load.rs original L743: "))?;
+                        require(
+                            !crate::domain::verified_noop_action(
+                                body.as_ref(),
+                                *owner,
+                                *before_revision,
+                                action,
+                                &prepared,
+                            )?,
+                            "no-op cannot mint history entry",
+                        )?;
+                        let old_meta = crate::session_recovery::RecoveryCopyMeta {
+                            domain: codec.domain.clone(),
+                            revision: *before_revision,
+                            dirty: saved_image_at_creation.is_none_or(|saved| *before != saved),
+                        };
+                        let new_meta = crate::session_recovery::RecoveryCopyMeta {
+                            domain: codec.domain.clone(),
+                            revision: *after_revision,
+                            dirty: saved_image_at_creation.is_none_or(|saved| *after != saved),
+                        };
+                        let change = crate::ProjectChangeSet::from_domain_delta(
+                            entry.logical_id,
+                            &entry.label,
+                            &self.state.catalog,
+                            crate::ProjectResourceOperation::ApplyDomainDelta {
+                                asset: *owner,
+                                schema: codec.working_schema.clone(),
+                                before: old_meta,
+                                after: new_meta,
+                                delta: value,
+                                reversed: false,
+                            },
+                            *owner,
+                            prepared,
+                        );
+                        Ok((change, temporary))
+                    },
                 )?;
-                let next = body.transition(&value, false)?;
+                // 原codec读入的delta已移入operation；不克隆第二份，也不在A结算
+                // 中重复认其或已缓存old/new root为新留存。transition保原独立验证。
+                let [crate::ProjectResourceOperation::ApplyDomainDelta { delta: value, .. }] =
+                    change.operations()
+                else {
+                    return Err(invalid("typed cause operation shape"));
+                };
+                let next = body.transition(value, false)?;
                 match &new.record.representation {
                     Representation::Delta {
                         base,
@@ -788,31 +983,6 @@ impl<S: AsyncStorage> Images<'_, S> {
                         )?;
                     }
                 }
-                let old_meta = crate::session_recovery::RecoveryCopyMeta {
-                    domain: codec.domain.clone(),
-                    revision: *before_revision,
-                    dirty: saved_image_at_creation.is_none_or(|saved| *before != saved),
-                };
-                let new_meta = crate::session_recovery::RecoveryCopyMeta {
-                    domain: codec.domain.clone(),
-                    revision: *after_revision,
-                    dirty: saved_image_at_creation.is_none_or(|saved| *after != saved),
-                };
-                let change = crate::ProjectChangeSet::from_domain_delta(
-                    entry.logical_id,
-                    &entry.label,
-                    &self.state.catalog,
-                    crate::ProjectResourceOperation::ApplyDomainDelta {
-                        asset: *owner,
-                        schema: codec.working_schema.clone(),
-                        before: old_meta,
-                        after: new_meta,
-                        delta: value,
-                        reversed: false,
-                    },
-                    *owner,
-                    prepared,
-                );
                 // Original bytes are authenticated before expected re-encoding.
                 // PartialEq on Value/f64 would incorrectly equate +0 and -0.
                 codec::read_raw(self.storage, forward_diff, self.project, Role::Diff, b).await?;
@@ -834,6 +1004,14 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )
                 .map_err(|error| exact_context(error, "cold load.rs original L817: "))?;
                 change
+            }
+            Effect::DomainFull { .. } => {
+                // 与普通 entry 分开储存 Full 的完整局部状态；只有真实 Full
+                // 才创建此额外容器，并先用原 32 KiB 门与同一预算收费。
+                boxed_cold_state_future(b, |b| {
+                    self.domain_full_entry(reference, &entry, &effect, &original, b)
+                })?
+                .await?
             }
             Effect::Folders {
                 before_archive,
@@ -1204,6 +1382,9 @@ impl<S: AsyncStorage> Images<'_, S> {
         if let Some((before, after)) = path_catalogs {
             change.with_asset_path_catalogs(before, after, b)
         } else {
+            // 只有此处完整原因、双Diff、授权、CID和原字节验证全部完成后
+            // 才能保留原Action；只是当前cold job的可选派生引用。
+            self.remember_cause(original, &change, b)?;
             Ok(change)
         }
     }
@@ -1284,8 +1465,17 @@ async fn load_history<S: AsyncStorage>(
                     )?;
                     // 叶任务不内嵌到每层递归walk，避免Web恢复时累计撑满线性栈。
                     // 仍由原预算在构造前预留，并沿用32KiB容器上限。
-                    let operation =
-                        boxed_cold_state_future(b, |b| images.entry(&entry, b))?.await?;
+                    // 先结束持有images/b借用的Future临时值，再进入原fallback。
+                    // 返回值是owned ChangeSet，不把任何borrow带出此scope。
+                    let reused = {
+                        let future =
+                            boxed_cold_state_future(b, |b| images.try_reuse_entry(&entry, b))?;
+                        future.await?
+                    };
+                    let operation = match reused {
+                        Some(retained) => retained,
+                        None => boxed_cold_state_future(b, |b| images.entry(&entry, b))?.await?,
+                    };
                     let charge = db::ReversibleOperation::<ProjectResourceState>::estimated_bytes(
                         &operation,
                     ) as u64;
@@ -1406,6 +1596,11 @@ struct ValidatedState {
     owners: BTreeMap<AssetId, AuthorOwner>,
     selections: BTreeMap<AssetId, SavedOwner>,
     history: db::OperationHistory<crate::ProjectChangeSet>,
+    causes: entry_reuse::RetainedCauses,
+    resolved_images: Arc<BTreeMap<ImageId, ResolvedImage>>,
+    /// exact历史替代表示未并入resolved；未知其当前profile资格时不得借整state。
+    exact_profiles: Vec<ExactImageProfile>,
+    domain_registry: Vec<Arc<dyn ProjectDomainAdapter>>,
     save_receipts: Arc<SavedReceipts>,
     receipts: Vec<Arc<AuthorReceipt>>,
 }
@@ -1449,6 +1644,35 @@ async fn state<S: AsyncStorage>(
             domains,
             limits,
             None,
+            None,
+            b,
+        )
+    })?
+    .await
+}
+// 独立N仍从头执行同一state内核，prior=None；M只供最终已验证双Diff数据借用。
+async fn state_for_save_diff_loan<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    reference: &ObjectRef,
+    publication: &ObjectRef,
+    generation: u64,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    verified_m: &ValidatedState,
+    b: &mut Budget,
+) -> Result<ValidatedState> {
+    boxed_cold_state_future(b, |b| {
+        state_with_prior(
+            storage,
+            project,
+            reference,
+            publication,
+            generation,
+            domains,
+            limits,
+            None,
+            Some(verified_m),
             b,
         )
     })?
@@ -1463,6 +1687,7 @@ async fn state_with_prior<S: AsyncStorage>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
     prior: Option<(&ValidatedState, &WalFrame)>,
+    diff_source: Option<&ValidatedState>,
     b: &mut Budget,
 ) -> Result<ValidatedState> {
     let root: StateRoot = codec::read(storage, reference, project, Role::StateRoot, b).await?;
@@ -1720,18 +1945,36 @@ async fn state_with_prior<S: AsyncStorage>(
     }
     crate::history::reference_folders::reserve_state(&author_state, 1, b)?;
     let domain_catalog = author_state.clone();
+    let entry_reuse = match prior {
+        Some((before, frame)) => entry_reuse::EntryReuse::new(
+            before,
+            frame,
+            &root,
+            publication,
+            generation,
+            domains,
+            &image_index,
+            b,
+        )?,
+        None => None,
+    };
     let mut images = Images {
         storage,
         project,
         state: &domain_catalog,
         domains,
-        index: &image_index,
+        index: Some(&image_index),
+        warm_images: None,
+        catalogs: Some(cold_catalog::ColdCatalogs::default()),
         resolved: BTreeMap::new(),
         exact: BTreeMap::new(),
         saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
+        causes: Default::default(),
+        entry_reuse,
+        diff_source,
     };
     for (&owner, slot) in &owners {
         let image = images.get(slot.image, owner, b).await?;
@@ -1792,6 +2035,8 @@ async fn state_with_prior<S: AsyncStorage>(
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;
     required.record_verified(publication, b)?;
+    // 新 baseline 的 Full writer 始终产生显式 Settings selection；该旧缺省形状
+    // 不给 DomainFull 放宽名单，避免以 fallback 丢失独立选择。
     if root.selected_settings.is_none() {
         require(
             root.settings == publication_record.settings
@@ -2220,6 +2465,25 @@ async fn state_with_prior<S: AsyncStorage>(
     b.work(binding_bytes)?;
     b.stage(binding_bytes)?;
     b.resident(binding_bytes)?;
+    let registry_bytes = (domains.len() as u64)
+        .checked_mul(std::mem::size_of::<Arc<dyn ProjectDomainAdapter>>() as u64)
+        .and_then(|n| {
+            n.checked_add(
+                (std::mem::size_of::<Vec<Arc<dyn ProjectDomainAdapter>>>()
+                    + std::mem::size_of::<BTreeMap<ImageId, ResolvedImage>>()
+                    + std::mem::size_of::<Vec<ExactImageProfile>>()
+                    + 4 * std::mem::size_of::<usize>()
+                    + 128) as u64,
+            )
+        })
+        .ok_or_else(|| budget("validated replay carrier metadata"))?;
+    b.work(registry_bytes)?;
+    b.stage(registry_bytes)?;
+    b.resident(registry_bytes)?;
+    let domain_registry = domains.to_vec();
+    let exact_profiles = entry_reuse::retain_exact_profiles(images.exact, b)?;
+    let resolved_images = Arc::new(images.resolved);
+    let causes = images.causes;
     Ok(ValidatedState {
         required,
         coverage: None,
@@ -2251,6 +2515,10 @@ async fn state_with_prior<S: AsyncStorage>(
         owners,
         selections,
         history,
+        causes,
+        resolved_images,
+        exact_profiles,
+        domain_registry,
         save_receipts,
         receipts,
     })
@@ -2534,6 +2802,14 @@ async fn validate_stack_endpoints<S: AsyncStorage>(
                     settings = target.clone();
                 }
                 Effect::Domain {
+                    owner,
+                    before,
+                    after,
+                    before_revision,
+                    after_revision,
+                    ..
+                }
+                | Effect::DomainFull {
                     owner,
                     before,
                     after,
@@ -3466,14 +3742,22 @@ async fn verify_frame<S: AsyncStorage>(
                         == after.root.selected_resource_catalog,
                 "domain replay changed Saved interpretation",
             )?;
-            let Effect::Domain {
+            let (Effect::Domain {
                 owner,
                 before: old_image,
                 after: new_image,
                 before_revision,
                 after_revision,
                 ..
-            } = effect
+            }
+            | Effect::DomainFull {
+                owner,
+                before: old_image,
+                after: new_image,
+                before_revision,
+                after_revision,
+                ..
+            }) = effect
             else {
                 return Err(invalid("selection replay verifier not installed"));
             };
@@ -3487,6 +3771,15 @@ async fn verify_frame<S: AsyncStorage>(
                         source.source == before.reference
                             && source.header.cursor == before.root.cursor,
                         "domain Execute actual original Absent source",
+                    )?;
+                }
+            }
+            if matches!(frame.kind, WalKind::Execute) {
+                if let Effect::DomainFull { source, .. } = effect {
+                    require(
+                        source.source == before.reference
+                            && source.header.cursor == before.root.cursor,
+                        "Full Execute actual original source",
                     )?;
                 }
             }
@@ -3712,17 +4005,41 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     .is_some_and(|v| v.published_commit == head.root_view.published_commit),
             "checkpoint exact latest physical Save proof",
         )?;
-        let proof_state = state(
-            storage,
-            project,
+        let reuse_exact = entry_reuse::exact_state_reuse_qualified(
+            &current,
             &frame.state,
             &head.root_view.published_commit,
             published.publication_generation,
             domains,
-            limits,
             &mut b,
-        )
-        .await?;
+        )?;
+        let refreshed = if reuse_exact {
+            entry_reuse::refresh_exact_state(storage, &current, domains, &mut b).await?
+        } else {
+            false
+        };
+        let separate_proof_state = if refreshed {
+            None
+        } else {
+            Some(
+                state(
+                    storage,
+                    project,
+                    &frame.state,
+                    &head.root_view.published_commit,
+                    published.publication_generation,
+                    domains,
+                    limits,
+                    &mut b,
+                )
+                .await?,
+            )
+        };
+        #[cfg(debug_assertions)]
+        if refreshed && std::env::var("CELL_REFERENCE_BUDGET_TRACE").as_deref() == Ok("1") {
+            eprintln!("COLD_EXACT_STATE_BORROWED");
+        }
+        let proof_state = separate_proof_state.as_ref().unwrap_or(&current);
         // Save proof future 的union布局也会抬高初始冷开的调用栈；
         // 沿原固定容器上限，先在同预算付费，再构造和轮询该验证器。
         let verified_save = boxed_cold_state_future(&mut b, |b| {
@@ -3731,7 +4048,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 project,
                 reference,
                 &frame,
-                &proof_state,
+                proof_state,
                 domains,
                 limits,
                 b,
@@ -3750,11 +4067,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     || current.root.selected_folders.is_some()),
             "checkpoint cannot erase explicit Folders roots established by Save",
         )?;
-        current
-            .coverage
-            .as_mut()
-            .ok_or_else(|| invalid("checkpoint coverage missing"))?
-            .include_verified(verified_save.refs(), &mut b)?;
         // Ordinary checkpointing changes representation, never an already
         // accepted operation fact. Snapshot expiry does not retire this CID /
         // terminal commitment; a future detail-retirement relation must prove
@@ -3779,6 +4091,11 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 "checkpoint cannot bypass covered Save proof",
             )?;
         }
+        current
+            .coverage
+            .as_mut()
+            .ok_or_else(|| invalid("checkpoint coverage missing"))?
+            .include_verified(verified_save.refs(), &mut b)?;
     } else {
         require(
             published.parent.is_none() && current.root.expired_result_snapshots_through == 0,
@@ -3858,6 +4175,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             domains,
             limits,
             prior,
+            None,
             &mut b,
         )
         .await?;
@@ -3951,13 +4269,18 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         project,
         state: &image_catalog,
         domains,
-        index: &current.images,
+        index: Some(&current.images),
+        warm_images: None,
+        catalogs: Some(cold_catalog::ColdCatalogs::default()),
         resolved: BTreeMap::new(),
         exact: BTreeMap::new(),
         saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
+        causes: Default::default(),
+        entry_reuse: None,
+        diff_source: None,
     };
     let mut physical_selections = BTreeMap::new();
     for (key, reference) in physical_owners.entries(&mut b)? {

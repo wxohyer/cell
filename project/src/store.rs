@@ -1001,12 +1001,14 @@ mod desktop {
                     error,
                 )
             })?;
+            let mut creation_budget = crate::reference_format::Budget::cold();
             crate::reference_format::populate_template(
                 &mut initial_state,
                 template.as_ref(),
                 &domains,
                 &principal,
                 &mut ids,
+                &mut creation_budget,
             )
             .map_err(|error| {
                 ProjectStoreError::provider_with_code(
@@ -1019,7 +1021,7 @@ mod desktop {
             let staging_owner = Arc::new(std::sync::Mutex::new(staging));
             let guard =
                 crate::ProjectReferenceWriterGuard::unpublished_workspace(staging_owner.clone());
-            let created = crate::ProjectResourceSession::create_with_domains(
+            let created = crate::ProjectResourceSession::create_with_domains_budgeted(
                 root_storage,
                 initial_state,
                 settings,
@@ -1028,6 +1030,7 @@ mod desktop {
                 domains,
                 principal,
                 guard,
+                creation_budget,
             )
             .await;
             let publication = match created {

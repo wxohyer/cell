@@ -368,6 +368,50 @@ pub trait ProjectSessionQueryPort {
         ))
     }
 
+    /// 原 Session 的 exact-known-revision 凭证；不自动选择 logical/Published Saved。
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_saved_root_lease(
+        &self,
+        _request: crate::ProjectFullSavedReadRequest,
+        _max_retained_bytes: u64,
+    ) -> Result<crate::ProjectSavedRootLease, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "session saved root lease",
+            "provider has no exact Saved root lease",
+        ))
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn validate_saved_root_lease<'a>(
+        &'a self,
+        _lease: &'a crate::ProjectSavedRootLease,
+        _context: &'a cell_storage::OperationContext,
+        _meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "validate saved root lease",
+                "provider has no exact Saved root validator",
+            ))
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn read_saved_root_full<'a>(
+        &'a self,
+        _lease: &'a crate::ProjectSavedRootLease,
+        _context: &'a cell_storage::OperationContext,
+        _meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, crate::ProjectResourceBlob> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read saved root full",
+                "provider has no exact Saved Full reader",
+            ))
+        })
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,

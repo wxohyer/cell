@@ -240,3 +240,41 @@ UI 增加原 owning root 的有界结构变体，Scene／Prefab 可在无 Bluepr
 [交付记录](resource-creation-basic-editing.md)，决策见
 [ADR-0050](../adr/0050-resource-creation-basic-editing.md)。导入和跨资源依赖拓扑未随
 本分片完成，`normal_project_ready` 保持 false。
+
+## 历史记录：R4D-P1 受限属性分支
+
+以下保留原分支的阶段证据。当前能力以上述第四版为准，合并不恢复旧的四标量限制。
+
+2026-10-29 用户授权从 `07b90056` 接入默认 Reference 普通独立 Inline Blueprint Program 的
+受限 `blueprint.property_set`。本节记录当前片已验核心范围；第 1 节仍保留最初基线，
+第 10–12 节的节点／连线／GUI 局部通过不自动成为本片属性证据。
+
+| 字段 | resident 模板／NodeProperty | 请求 SemanticValue | 当前状态 |
+| --- | --- | --- | --- |
+| `blueprint.title` | 沿原目标范围／标题规则 | Text | 核心/Native/真实IDB/CLI通过；GUI后置 |
+| `blueprint.enabled` | 沿原目标范围，required_enabled 函数入口／返回不得禁用 | Bool | 核心/Native/真实IDB/CLI通过；GUI后置 |
+| `blueprint.value` | Float／Float | Number | 核心/Native/真实IDB/CLI通过；GUI后置 |
+| `blueprint.value` | Integer／Integer | Integer | 核心/Native/真实IDB/CLI通过；GUI后置 |
+| `blueprint.value` | Boolean／Boolean | Bool | 核心/Native/真实IDB/CLI通过；GUI后置 |
+| `blueprint.value` | Text／Text | Text | 核心/Native/真实IDB/CLI通过；GUI后置 |
+
+Descriptor 登记 operation 不放开同名所有字段：supports_incremental_action 核请求限制，
+resident Working 核 value 三元组及完整 Asset／Definition／Graph／Node Ref、原 revision。
+String／Name 即使共用 Text property 也不在本片，Object／Color／Vector／Duration、Library
+输入／参数／上下文、Library／Shared 和内嵌作者继续按原限制，不因 scalar() 或 descriptor 扩权。
+
+真实修改保原 NodeDelta schema／wire、完整正反 Diff／历史／保存恢复。受支持精确同值用
+临时 property_noop 封存 revision／request／NodeDelta、双空 Diff，64 KiB 内重算精确比对，
+只走原 ResultOnly；持久 validator／transition 拒绝 proof。最大 revision 下合法同值可核验，
+真变化 checked_add；负零不归一，+0→-0 是作者变化。Core command preview 同准入且
+verified no-op 先于持久 delta 校验，不能把临时 proof 当历史 delta。
+
+原 32 MiB 正文、owner／身份／quota 不变，属性快路仍受 64 KiB delta／proof 与 128 KiB
+正反 Diff 合计等原限制。有效能力在现 limitations 注明受限字段／三元组／请求与节点准入，
+不增 capability wire；normal_project_ready 继续 false。
+
+三项编译、独立oracle4项、Native public1项与真实Chrome IDB public1项已通过；
+实际CLI同项目28原CID、三owned进程正常close及两次新PID冷开继续写均通过。
+Provider重开与实际进程冷开分别记账，未变化证据按分支复用；长期合同见[ADR-0052](../adr/0052-restricted-blueprint-properties.md)，候选与分层
+记录见[本片交付记录](blueprint-restricted-properties.md)。GUI／属性面板／渲染后置，Preview
+继续暂停，R4E/F、P4 容量及 P5 删除不随本片开放。

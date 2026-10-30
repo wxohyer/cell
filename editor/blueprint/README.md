@@ -59,6 +59,11 @@ transition 在完整 owning Definition 上重执行同一 reducer，比对全部
 归一规则独立保留。单次参数拓扑仍受 4 MiB delta／8 MiB 配对 Diff 预算，超限原子拒绝，
 并非大图结构编辑的稀疏性能优化。验收见[节点属性第四版](../../docs/development/blueprint-node-properties-v4.md)。
 
+DomainFull 集成继续保留上述第四版 typed producer，不以早期四种常量的受限属性门槛
+覆盖当前能力。精确同值仍执行完整字段 reducer、身份和基线校验，不要求分配下一个
+作者 revision；因此 revision 已到上限时只允许经验证的同值，实际变化仍原子拒绝。
+同值证明绑定请求和 revision，仅在当前会话内重算验证，持久校验与 transition 明确拒绝。
+
 ## 身份与编辑
 
 `GraphTarget::Definition { definition, graph }` 是唯一目标。所有 Command 规划、语义查询、

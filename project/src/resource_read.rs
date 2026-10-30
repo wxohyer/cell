@@ -123,6 +123,31 @@ where
         context: &OperationContext,
         saved: bool,
     ) -> Result<ProjectResourceBlob, ProjectSessionPortError> {
+        self.read_resource_blob_with_storage(
+            principal,
+            request,
+            context,
+            saved,
+            self.storage(),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// 同一 exact read 算法；受控 reader 只替换原 Storage 的只读 view 和原作业预算。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn read_resource_blob_with_storage<R: AsyncStorage>(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectResourceBlobRequest,
+        context: &OperationContext,
+        saved: bool,
+        storage: &R,
+        mut budget: Option<&mut crate::reference_format::Budget>,
+        mut source_attempts: Option<&mut u64>,
+    ) -> Result<ProjectResourceBlob, ProjectSessionPortError> {
+        let metered = budget.is_some();
         let state = if saved {
             self.saved_publication_state()
         } else {
@@ -218,7 +243,13 @@ where
                     "session has no verified Head",
                 )
             })?;
-        self.verify_read_authority(context).await?;
+        self.verify_resource_read_source(
+            storage,
+            context,
+            budget.as_deref_mut(),
+            source_attempts.as_deref_mut(),
+        )
+        .await?;
 
         if request.role == "content"
             && let Some(runtime) = self.reference_runtime()
@@ -230,18 +261,35 @@ where
                 self.known_adapter_for(request.asset)
             }
             .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
-            runtime
-                .validate_saved_binding(self.storage(), request.asset, revision, adapter.as_ref())
-                .await
+            if metered {
+                context.check(0).map_err(storage_error)?;
+            }
+            let binding = if let Some(budget) = budget.as_deref_mut() {
+                runtime
+                    .validate_saved_binding_with_budget(
+                        storage,
+                        request.asset,
+                        revision,
+                        adapter.as_ref(),
+                        budget,
+                        context,
+                    )
+                    .await
+            } else {
+                // 原 API 继续逐次创建原 cold，不把旧行为偷偷改成同一合并预算。
+                runtime
+                    .validate_saved_binding(storage, request.asset, revision, adapter.as_ref())
+                    .await
+            };
+            if metered {
+                context.check(0).map_err(storage_error)?;
+            }
+            binding
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }
         let path =
             crate::publication::resource_object_path(reference.blob).map_err(storage_error)?;
-        let metadata = self
-            .storage()
-            .metadata_async(&path)
-            .await
-            .map_err(storage_error)?;
+        let metadata = storage.metadata_async(&path).await.map_err(storage_error)?;
         context.check(0).map_err(storage_error)?;
         if metadata.is_directory || metadata.len != reference.len {
             return Err(error(
@@ -252,13 +300,20 @@ where
         // As in db::ResourceRepository::load_revision_blob, the declared length bounds the
         // allocation even if the object grows after metadata was checked.
         let bounded = context.clone().with_budget(reference.len);
-        let bytes = self
-            .storage()
+        let bytes = storage
             .read_async(&path, &bounded)
             .await
             .map_err(storage_error)?;
         bounded.check(bytes.len() as u64).map_err(storage_error)?;
-        if bytes.len() as u64 != reference.len || BlobId::for_bytes(&bytes) != reference.blob {
+        let verified = if metered {
+            context.check(0).map_err(storage_error)?;
+            let digest = BlobId::for_bytes(&bytes);
+            context.check(0).map_err(storage_error)?;
+            bytes.len() as u64 == reference.len && digest == reference.blob
+        } else {
+            bytes.len() as u64 == reference.len && BlobId::for_bytes(&bytes) == reference.blob
+        };
+        if !verified {
             return Err(error(
                 ProjectSessionErrorCode::StorageUnavailable,
                 "resource block failed length or digest verification",
@@ -267,11 +322,25 @@ where
         // A read-only session may share storage with another writer. Reject a Head switch
         // during I/O; never return bytes labelled with the old project generation.
         if request.role == "content" {
-            self.validate_resource_document(state, request.asset, &bytes)
-                .await
+            if metered {
+                context.check(0).map_err(storage_error)?;
+            }
+            let validated = self
+                .validate_resource_document(state, request.asset, &bytes)
+                .await;
+            if metered {
+                context.check(0).map_err(storage_error)?;
+            }
+            validated
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }
-        self.verify_read_authority(context).await?;
+        self.verify_resource_read_source(
+            storage,
+            context,
+            budget.as_deref_mut(),
+            source_attempts.as_deref_mut(),
+        )
+        .await?;
         context.check(bytes.len() as u64).map_err(storage_error)?;
         Ok(ProjectResourceBlob {
             project: request.project,
@@ -282,6 +351,28 @@ where
             blob: reference.blob,
             bytes,
         })
+    }
+    async fn verify_resource_read_source<R: AsyncStorage>(
+        &self,
+        storage: &R,
+        context: &OperationContext,
+        budget: Option<&mut crate::reference_format::Budget>,
+        source_attempts: Option<&mut u64>,
+    ) -> Result<(), ProjectSessionPortError> {
+        if let Some(budget) = budget {
+            let attempts = source_attempts.ok_or_else(|| {
+                error(
+                    ProjectSessionErrorCode::Internal,
+                    "saved source accounting is missing",
+                )
+            })?;
+            reserve_saved_source_phase(budget, attempts)?;
+            self.verify_read_authority_with_storage(storage, context, Some(budget))
+                .await
+        } else {
+            self.verify_read_authority_with_storage(storage, context, None)
+                .await
+        }
     }
 }
 
@@ -327,6 +418,43 @@ pub(crate) async fn verify_head<S: AsyncStorage>(
         ));
     }
     Ok(())
+}
+
+/// 控制扫描失败前预扣输入投影；不改变 codec 全局收费/保护规则。
+pub(crate) fn reserve_saved_source_phase(
+    budget: &mut crate::reference_format::Budget,
+    attempts: &mut u64,
+) -> Result<(), ProjectSessionPortError> {
+    let next = attempts.checked_add(1);
+    *attempts = next.unwrap_or(u64::MAX);
+    if next.is_none() {
+        return Err(error(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "source attempts overflow",
+        ));
+    }
+    let controls = 4096u64.checked_add(1024 * 1024).ok_or_else(|| {
+        error(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "source projection overflow",
+        )
+    })?;
+    let work = (1024u64 * 1024 + 100_000)
+        .checked_mul(4)
+        .and_then(|n| controls.checked_mul(2).and_then(|m| n.checked_add(m)))
+        .ok_or_else(|| {
+            error(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "source projection overflow",
+            )
+        })?;
+    let port = |e: crate::ProjectCommandError| {
+        ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
+    };
+    budget.io(controls).map_err(port)?;
+    budget.work(work).map_err(port)?;
+    budget.stage(controls).map_err(port)?;
+    budget.resident(controls).map_err(port)
 }
 
 fn error(code: ProjectSessionErrorCode, message: &str) -> ProjectSessionPortError {

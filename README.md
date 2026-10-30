@@ -13,6 +13,8 @@ Core/CLI/Agent以实际producer和当前权限的有效能力为准。普通独�
 普通 UI、场景、预设件和渲染配方的创建、基础编辑、历史与保存恢复按同一 Project
 Command 接入，范围及实际验证见[资源创建闭环](docs/development/resource-creation-basic-editing.md)。
 其它领域GUI及尚未接入的写能力继续按矩阵推进，Preview优化继续暂停。
+DomainFull D1 与现有 typed 作者能力的集成范围、分层验证和已知容量问题见
+[集成记录](docs/development/domain-full-d1-main-integration.md)。
 
 ## 快速开始
 
@@ -137,7 +139,7 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。项目默认创建格式 1；P1 的显式作者能力升级采用 Manifest/Head 格式 2，旧版 writer 在写入前拒绝。原作者正文与各领域独立格式不随项目升级一并改版，也不恢复任意旧 decoder。升级范围、恢复与保留约束见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)，实施与验收状态见[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
+各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。当前 Reference 集成候选默认创建 Bootstrap/Manifest/Head 格式 3，严格拒绝旧项目；范围与验收限制见[集成记录](docs/development/domain-full-d1-main-integration.md)。原作者正文与各领域独立格式不随项目升级一并改版，也不恢复任意旧 decoder。P1 当时的 Manifest/Head 格式 2 显式升级仅作历史记录，见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)及[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
 
 ## 文档导航
 

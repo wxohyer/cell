@@ -4,7 +4,7 @@ use super::*;
 use cell_storage::AsyncStorage;
 use std::collections::{BTreeMap, BTreeSet};
 
-async fn member<S: AsyncStorage>(
+pub(super) async fn member<S: AsyncStorage>(
     storage: &S,
     pending: &ObjectBatch,
     project: db::ProjectId,
@@ -118,6 +118,8 @@ pub(crate) struct VerifiedResourceSource {
     pub saved: BTreeMap<db::AssetId, SavedOwner>,
     pub catalog: std::sync::Arc<db::ResourceCatalog>,
     pub selected_catalog: std::sync::Arc<db::ResourceCatalog>,
+    /// 同一次Cold来源校验已实际计算的selected业务投影；默认/Warm不携带。
+    pub selected_layer: Option<std::sync::Arc<db::ResourceCatalog>>,
     pub folders: Folders,
     pub archive: ResourceArchive,
     pub selected_archive: ResourceArchive,
@@ -132,9 +134,11 @@ async fn complete_tables<S: AsyncStorage>(
     header: &StateRoot,
     author_proofs: &[IndexMembership],
     saved_proofs: &[IndexMembership],
+    mut catalogs: Option<&mut super::load::cold_catalog::ColdCatalogs>,
     b: &mut Budget,
 ) -> Result<VerifiedResourceSource> {
     codec::expected_reference(project, Role::StateRoot, header, source, b)?;
+    let cached_catalogs = catalogs.is_some();
     require(
         author_proofs.len() <= MAX_ACTIVE_AUTHORS
             && saved_proofs.len() <= MAX_ACTIVE_AUTHORS
@@ -178,19 +182,26 @@ async fn complete_tables<S: AsyncStorage>(
             )?;
         }
     }
-    let catalog: db::ResourceCatalog =
-        read_mixed(storage, pending, &header.catalog, project, Role::Catalog, b).await?;
-    let selected_catalog: db::ResourceCatalog = read_mixed(
+    let catalog = super::load::cold_catalog::read(
         storage,
         pending,
-        &header.selected_resource_catalog,
         project,
-        Role::Catalog,
+        &header.catalog,
+        catalogs.as_deref_mut(),
+        b,
+    )
+    .await?;
+    let selected_catalog = super::load::cold_catalog::read(
+        storage,
+        pending,
+        project,
+        &header.selected_resource_catalog,
+        catalogs.as_deref_mut(),
         b,
     )
     .await?;
     for value in [&catalog, &selected_catalog] {
-        db::validate_catalog(value).map_err(io)?;
+        value.validate(b)?;
         require(
             value.project_id == project
                 && value.assets.len() <= MAX_ACTIVE_AUTHORS
@@ -231,12 +242,17 @@ async fn complete_tables<S: AsyncStorage>(
         b,
     )
     .await?;
-    settings.validate().map_err(io)?;
-    require(
-        settings.name == catalog.project_name
-            && catalog.project_metadata.as_ref() == Some(&settings.metadata()),
-        "frozen source complete Settings metadata",
-    )?;
+    if cached_catalogs {
+        super::load::cold_catalog::validate_settings(&settings, b)?;
+        super::load::cold_catalog::validate_settings_metadata(&settings, &catalog, b)?;
+    } else {
+        settings.validate().map_err(io)?;
+        require(
+            settings.name == catalog.project_name
+                && catalog.project_metadata.as_ref() == Some(&settings.metadata()),
+            "frozen source complete Settings metadata",
+        )?;
+    }
     require(
         settings
             .main
@@ -256,7 +272,11 @@ async fn complete_tables<S: AsyncStorage>(
         b,
     )
     .await?;
-    selected_settings.validate().map_err(io)?;
+    if cached_catalogs {
+        super::load::cold_catalog::validate_settings(&selected_settings, b)?;
+    } else {
+        selected_settings.validate().map_err(io)?;
+    }
     require(
         selected_settings
             .main
@@ -343,15 +363,27 @@ async fn complete_tables<S: AsyncStorage>(
             "complete source sparse Saved identity",
         )?;
     }
-    crate::history::reference_settings::reserve_decoded_catalog_native(&catalog, b)?;
-    crate::history::reference_settings::reserve_decoded_catalog_native(&selected_catalog, b)?;
+    let catalog = catalog.into_arc(b)?;
+    let selected_catalog = selected_catalog.into_arc(b)?;
+    let selected_layer = if cached_catalogs {
+        // payload和Arc已由原project_resource_metadata构造/付费；只move现有Arc，
+        // 不clone版本库、不分配新root。新可选carrier槽仍先付固定元数据费用。
+        let metadata = std::mem::size_of::<Option<std::sync::Arc<db::ResourceCatalog>>>() as u64;
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(metadata)?;
+        Some(selected_layer)
+    } else {
+        None
+    };
     Ok(VerifiedResourceSource {
         physical: None,
         related: BTreeMap::new(),
         owners,
         saved,
-        catalog: std::sync::Arc::new(catalog),
-        selected_catalog: std::sync::Arc::new(selected_catalog),
+        catalog,
+        selected_catalog,
+        selected_layer,
         folders,
         archive,
         selected_archive,
@@ -410,6 +442,17 @@ pub(crate) async fn verify_resource_source<S: AsyncStorage>(
     witness: &FrozenResourceSource,
     b: &mut Budget,
 ) -> Result<VerifiedResourceSource> {
+    verify_resource_source_with_catalogs(storage, pending, project, witness, None, b).await
+}
+
+pub(super) async fn verify_resource_source_with_catalogs<S: AsyncStorage>(
+    storage: &S,
+    pending: &ObjectBatch,
+    project: db::ProjectId,
+    witness: &FrozenResourceSource,
+    catalogs: Option<&mut super::load::cold_catalog::ColdCatalogs>,
+    b: &mut Budget,
+) -> Result<VerifiedResourceSource> {
     let actual: StateRoot = read_mixed(
         storage,
         pending,
@@ -432,6 +475,7 @@ pub(crate) async fn verify_resource_source<S: AsyncStorage>(
         &witness.header,
         &witness.author,
         &witness.saved,
+        catalogs,
         b,
     )
     .await?;
@@ -463,6 +507,7 @@ pub(crate) async fn complete_save_source<S: AsyncStorage>(
         &witness.header,
         &witness.author,
         &witness.saved,
+        None,
         b,
     )
     .await?;
@@ -667,4 +712,41 @@ pub(crate) async fn verify<S: AsyncStorage>(
     )
     .await?;
     Ok((source.owners, source.saved, folders, selected_folders))
+}
+
+/// Full 原原因的物理发布基线，只读两个已存在 metadata 对象；不递归历史或 parent。
+pub(crate) async fn verify_full_source_publication<S: AsyncStorage>(
+    storage: &S,
+    pending: &ObjectBatch,
+    project: db::ProjectId,
+    source: &FrozenResourceSource,
+    expected: crate::ProjectRevision,
+    b: &mut Budget,
+) -> Result<ObjectBatch> {
+    let history: HistoryRoot = read_mixed(
+        storage,
+        pending,
+        &source.header.history,
+        project,
+        Role::HistoryRoot,
+        b,
+    )
+    .await?;
+    let publication: PublishedCommit = read_mixed(
+        storage,
+        pending,
+        &history.publication_context,
+        project,
+        Role::PublishedCommit,
+        b,
+    )
+    .await?;
+    require(
+        publication.publication_generation > 0
+            && publication.publication_generation == expected.value(),
+        "Full original source publication revision",
+    )?;
+    let mut verified = ObjectBatch::default();
+    verified.ledger_full_source_publication(&source.header.history, &history.publication_context);
+    Ok(verified)
 }

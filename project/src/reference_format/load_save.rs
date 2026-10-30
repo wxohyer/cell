@@ -37,13 +37,18 @@ async fn verify_body<S: AsyncStorage>(
         project,
         state: &after.state,
         domains,
-        index: &after.images,
+        index: Some(&after.images),
+        warm_images: None,
+        catalogs: Some(cold_catalog::ColdCatalogs::default()),
         resolved: BTreeMap::new(),
         exact: BTreeMap::new(),
         saved: BTreeMap::new(),
         ledger: ObjectBatch::default(),
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
+        causes: Default::default(),
+        entry_reuse: None,
+        diff_source: None,
     };
     let resolved = images.saved_content(target, b).await?;
     record_ledger(&images.ledger, observed, b)?;
@@ -146,7 +151,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let binding = save_binding(&request, expected, policy, b)?;
     require(binding == frame.binding, "Save original binding")?;
-    let frozen = state(
+    let frozen = state_for_save_diff_loan(
         storage,
         project,
         &proof.frozen_state,
@@ -154,6 +159,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         previous.publication_generation,
         domains,
         limits,
+        after,
         b,
     )
     .await?;
@@ -325,13 +331,18 @@ pub(super) async fn verify<S: AsyncStorage>(
                 project,
                 state: &after.state,
                 domains,
-                index: &after.images,
+                index: Some(&after.images),
+                warm_images: None,
+                catalogs: Some(cold_catalog::ColdCatalogs::default()),
                 resolved: BTreeMap::new(),
                 exact: BTreeMap::new(),
                 saved: BTreeMap::new(),
                 ledger: ObjectBatch::default(),
                 retained_images: BTreeMap::new(),
                 retained_canonical_bytes: 0,
+                causes: Default::default(),
+                entry_reuse: None,
+                diff_source: None,
             };
             resolver
                 .verify_saved_body_proof(row, original_ref, author, &target, b)
@@ -609,13 +620,18 @@ pub(super) async fn verify<S: AsyncStorage>(
                 project,
                 state: &after.state,
                 domains,
-                index: &after.images,
+                index: Some(&after.images),
+                warm_images: None,
+                catalogs: Some(cold_catalog::ColdCatalogs::default()),
                 resolved: BTreeMap::new(),
                 exact: BTreeMap::new(),
                 saved: BTreeMap::new(),
                 ledger: ObjectBatch::default(),
                 retained_images: BTreeMap::new(),
                 retained_canonical_bytes: 0,
+                causes: Default::default(),
+                entry_reuse: None,
+                diff_source: None,
             };
             // 原Entry验证是父future最大variant；同预算先收容器费，再构造child。
             let entry = boxed_cold_state_future(b, |b| images.entry(reference, b))?.await?;

@@ -64,6 +64,15 @@ fn apply(
         .unwrap();
     let next = state.transition(&prepared.delta, false).unwrap();
     assert_eq!(next.encode(), full.bytes);
+    let cold = adapter
+        .open_working_state(asset, &next.encode())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        next.preparation_metrics(),
+        cold.preparation_metrics(),
+        "typed structure must rebuild the complete Full preparation metadata",
+    );
     (next, prepared)
 }
 

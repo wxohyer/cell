@@ -1,0 +1,274 @@
+//! 有界同步领域阶段：原 Budget escrow 保峰值，成功只消耗实际已验证输入投影。
+use crate::reference_format::{Budget, BudgetAllowance};
+use crate::{
+    ProjectCommandError, ProjectDomainAdapter, ProjectDomainPreparationBudget,
+    ProjectDomainPreparationMetrics,
+};
+
+struct Sink<'a>(&'a mut Budget);
+impl ProjectDomainPreparationBudget for Sink<'_> {
+    fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
+        self.0.work(work)?;
+        self.0.stage(stage)?;
+        self.0.resident(resident)
+    }
+}
+pub(crate) fn checked_sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
+    values.iter().try_fold(0u64, |a, v| {
+        a.checked_add(*v)
+            .ok_or_else(|| crate::reference_format::budget("domain projection addition overflow"))
+    })
+}
+pub(crate) fn checked_mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
+    a.checked_mul(b)
+        .ok_or_else(|| crate::reference_format::budget("domain projection multiplication overflow"))
+}
+/// 失败时不归还已锁定阶段的剩余额度；成功 unused 只是从未消费的峰值预留。
+#[cfg_attr(
+    all(any(test, debug_assertions), not(target_arch = "wasm32")),
+    track_caller
+)]
+pub(crate) fn burn_remaining(b: &mut Budget) -> Result<(), ProjectCommandError> {
+    let left = b.remaining_allowance();
+    b.work(left.work)?;
+    b.stage(left.stage)?;
+    b.resident(left.resident)?;
+    b.io(left.logical_io)
+}
+#[cfg_attr(
+    all(any(test, debug_assertions), not(target_arch = "wasm32")),
+    track_caller
+)]
+pub(crate) fn charge(
+    b: &mut Budget,
+    work: u64,
+    stage: u64,
+    resident: u64,
+) -> Result<(), ProjectCommandError> {
+    b.work(work)?;
+    b.stage(stage)?;
+    b.resident(resident)
+}
+/// 唯一同步范围；不在 await 后回填预算，也不允许失败退款。
+#[cfg_attr(
+    all(any(test, debug_assertions), not(target_arch = "wasm32")),
+    track_caller
+)]
+pub(crate) fn escrow<T>(
+    b: &mut Budget,
+    upper: BudgetAllowance,
+    run: impl FnOnce(&mut Budget) -> Result<T, ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    b.with_escrow(upper, |scope| {
+        let result = run(scope);
+        if result.is_err() {
+            burn_remaining(scope)?;
+        }
+        result
+    })
+}
+/// 从 raw bytes 到首个领域 decode 之前调用；None 的 Adapter 保持原完整算法/费用。
+pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: B,
+    b: &mut Budget,
+    run: impl FnOnce(
+        &mut Budget,
+        B,
+        bool,
+    ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    let upper = adapter.working_state_open_upper_bound(asset, bytes.as_ref(), &mut Sink(b))?;
+    let Some(upper) = upper else {
+        return run(b, bytes, false).map(|value| value.0);
+    };
+    let input = bytes.as_ref().len() as u64;
+    escrow(
+        b,
+        BudgetAllowance {
+            visits: 0,
+            logical_io: 0,
+            work: upper.work_units,
+            stage: upper.staged_bytes,
+            resident: upper.resident_bytes,
+        },
+        |scope| {
+            let (value, metrics) = run(scope, bytes, true)?;
+            let metrics = metrics
+                .ok_or_else(|| crate::reference_format::invalid("bounded root metrics missing"))?;
+            crate::reference_format::require(
+                metrics.canonical_bytes > 0 && metrics.snapshot_rows > 0,
+                "bounded root metrics/source mismatch",
+            )?;
+            let work = checked_sum(&[
+                checked_mul(input, 8)?,
+                checked_mul(metrics.snapshot_bytes, 8)?,
+                checked_mul(metrics.static_schema_bytes, 4)?,
+                checked_mul(metrics.style_work_units, 8)?,
+            ])?;
+            let stage = checked_sum(&[
+                checked_mul(input, 16)?,
+                checked_mul(metrics.snapshot_bytes, 4)?,
+                checked_mul(metrics.static_schema_bytes, 4)?,
+                checked_mul(metrics.style_staged_bytes, 8)?,
+            ])?;
+            charge(
+                scope,
+                work,
+                stage,
+                checked_sum(&[metrics.retained_bytes, metrics.style_projection_bytes])?,
+            )?;
+            Ok(value)
+        },
+    )
+}
+
+/// 同一Images/state内完整Full身份已匹配后，重核显式retained-opener合同。
+/// 这里只省确实未再构造/保留的owning root；原scanner及临时峰值额度均保留。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_retained_open(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: &[u8],
+    retained: &dyn crate::ProjectDomainWorkingState,
+    expected_semantic_digest: db::BlobId,
+    b: &mut Budget,
+) -> Result<bool, ProjectCommandError> {
+    if !adapter.supports_retained_working_state_open() {
+        return Ok(false);
+    }
+    let Some(metrics) = retained.preparation_metrics() else {
+        return Ok(false);
+    };
+    let Some(profile) = adapter.persistence_descriptor() else {
+        return Ok(false);
+    };
+    let Some(upper) = adapter.working_state_open_upper_bound(asset, bytes, &mut Sink(b))? else {
+        return Ok(false);
+    };
+    let input = bytes.len() as u64;
+    escrow(
+        b,
+        BudgetAllowance {
+            visits: 0,
+            logical_io: 0,
+            work: upper.work_units,
+            stage: upper.staged_bytes,
+            resident: upper.resident_bytes,
+        },
+        |scope| {
+            crate::reference_format::require(
+                input > 0
+                    && input <= profile.max_body_bytes
+                    && retained.schema() == profile.working_schema
+                    && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
+                    && retained.referenced_assets().is_empty(),
+                "retained opening current input/schema/topology bound",
+            )?;
+            let Some(report) =
+                adapter.validate_retained_working_state_open_with_usage(asset, bytes, retained)?
+            else {
+                // hook已执行；None既不是旧成功的信用，也不能把未知临时工作视作免费。
+                burn_remaining(scope)?;
+                return Ok(false);
+            };
+            crate::reference_format::require(
+                adapter.persistence_descriptor() == Some(profile)
+                    && retained.schema() == profile.working_schema
+                    && input <= profile.max_body_bytes
+                    && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
+                    && retained.referenced_assets().is_empty()
+                    && retained.preparation_metrics() == Some(metrics),
+                "retained opening current profile/root changed during validation",
+            )?;
+            crate::reference_format::require(
+                report.canonical_digest == expected_semantic_digest
+                    && report.canonical_bytes > 0
+                    && report.canonical_bytes <= profile.max_body_bytes
+                    && report.canonical_bytes == metrics.canonical_bytes
+                    && metrics.snapshot_rows > 0,
+                "retained opening complete current canonical report differs",
+            )?;
+            // 没有新费用证明时保守沿原work/stage结算；显式Some只消费已闭合的
+            // 同次实际临时投影。两条路径都不重复收取没有新增的owning root留存。
+            let original_work = checked_sum(&[
+                checked_mul(input, 8)?,
+                checked_mul(metrics.snapshot_bytes, 8)?,
+                checked_mul(metrics.static_schema_bytes, 4)?,
+                checked_mul(metrics.style_work_units, 8)?,
+            ])?;
+            let original_stage = checked_sum(&[
+                checked_mul(input, 16)?,
+                checked_mul(metrics.snapshot_bytes, 4)?,
+                checked_mul(metrics.static_schema_bytes, 4)?,
+                checked_mul(metrics.style_staged_bytes, 8)?,
+            ])?;
+            let (work, stage) = if let Some(usage) = report.usage {
+                crate::reference_format::require(
+                    usage.work_units > 0
+                        && usage.staged_bytes > 0
+                        && usage.work_units <= upper.work_units
+                        && usage.staged_bytes <= upper.staged_bytes,
+                    "retained opening usage report is incomplete or exceeds original peak",
+                )?;
+                // 此片只允许Stage的闭合临时分配退款。字体全局retire_idle等
+                // work仍沿原成功费用；报告不能为未证明的全局工作授予信用。
+                let work = original_work.max(usage.work_units);
+                crate::reference_format::require(
+                    work <= upper.work_units,
+                    "retained opening original work exceeds original peak",
+                )?;
+                (work, usage.staged_bytes)
+            } else {
+                (original_work, original_stage)
+            };
+            charge(scope, work, stage, 0)?;
+            Ok(true)
+        },
+    )
+}
+
+/// 原 canonical codec 与 owning opener 的唯一组合；调用方须先用原预算准入。
+/// 不分配作者身份、资源、Revision，也不替代领域完整校验。
+pub(crate) fn open_canonical_root(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    source: &[u8],
+    output_bound: u64,
+) -> Result<
+    (
+        std::sync::Arc<dyn crate::ProjectDomainWorkingState>,
+        Vec<u8>,
+    ),
+    ProjectCommandError,
+> {
+    let descriptor = adapter
+        .persistence_descriptor()
+        .ok_or_else(|| crate::reference_format::invalid("canonical root descriptor missing"))?;
+    crate::reference_format::require(
+        output_bound > 0 && output_bound <= descriptor.max_body_bytes,
+        "canonical root output bound",
+    )?;
+    let bytes = crate::reference_format::canonical_author_content(adapter, asset, source)?;
+    let capacity = output_bound
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(128))
+        .ok_or_else(|| crate::reference_format::budget("canonical root capacity bound"))?;
+    crate::reference_format::require(
+        bytes.len() as u64 <= output_bound && bytes.capacity() as u64 <= capacity,
+        "canonical root controlled capacity",
+    )?;
+    let root = adapter
+        .open_working_state(asset, &bytes)?
+        .ok_or_else(|| crate::reference_format::invalid("canonical owning root unavailable"))?;
+    crate::reference_format::require(
+        root.schema() == descriptor.working_schema && root.referenced_assets().is_empty(),
+        "canonical root codec/no-dependencies",
+    )?;
+    Ok((root, bytes))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "retained_open_budget_tests.rs"]
+mod retained_open_budget_tests;

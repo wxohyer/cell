@@ -216,6 +216,97 @@ impl VerifiedRefs {
     pub(crate) fn project(&self) -> db::ProjectId {
         self.project
     }
+    /// 借用同一已验证库存的完整Ref列表；不读取payload或授予任何新语义/存储信用。
+    pub(crate) fn collect_exact_refs(&self, b: &mut Budget) -> Result<Vec<ObjectRef>> {
+        const _: () = assert!(!std::mem::needs_drop::<ObjectRef>());
+        fn count(
+            at: Option<&Node>,
+            project: db::ProjectId,
+            depth: u16,
+            b: &mut Budget,
+        ) -> Result<(usize, u16)> {
+            let Some(at) = at else { return Ok((0, depth)) };
+            require(depth <= 128, "verified inventory collection depth")?;
+            b.work((std::mem::size_of::<Node>() + std::mem::size_of::<ObjectRef>()) as u64)?;
+            let Node {
+                value,
+                left,
+                right,
+                height: stored_height,
+            } = at;
+            value.check(project, value.role)?;
+            let expected_height = height(left)
+                .max(height(right))
+                .checked_add(1)
+                .ok_or_else(|| budget("verified inventory collection height overflow"))?;
+            require(
+                *stored_height == expected_height,
+                "verified inventory collection height",
+            )?;
+            let (left_count, left_depth) = count(left.as_deref(), project, depth + 1, b)?;
+            let (right_count, right_depth) = count(right.as_deref(), project, depth + 1, b)?;
+            Ok((
+                left_count
+                    .checked_add(right_count)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or_else(|| budget("verified inventory collection count"))?,
+                left_depth.max(right_depth),
+            ))
+        }
+        fn collect(at: Option<&Node>, values: &mut Vec<ObjectRef>) {
+            if let Some(at) = at {
+                collect(at.left.as_deref(), values);
+                values.push(at.value.clone());
+                collect(at.right.as_deref(), values);
+            }
+        }
+        let (count, depth) = count(self.root.as_deref(), self.project, 0, b)?;
+        let slots = if count == 0 {
+            0
+        } else {
+            count
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(8))
+                .ok_or_else(|| budget("verified inventory Vec capacity"))?
+        };
+        let mut native = super::native_allocation::Native(0);
+        native
+            .vector::<ObjectRef>(slots)
+            .ok_or_else(|| budget("verified inventory Vec native allocation"))?;
+        let traversal = (count as u64)
+            .checked_mul(
+                (std::mem::size_of::<Node>() + 2 * std::mem::size_of::<ObjectRef>()) as u64,
+            )
+            .ok_or_else(|| budget("verified inventory collection traversal"))?;
+        let stack = u64::from(depth)
+            .checked_mul((4 * std::mem::size_of::<usize>()) as u64)
+            .ok_or_else(|| budget("verified inventory collection stack"))?;
+        let allocation = native
+            .0
+            .checked_add(stack)
+            .ok_or_else(|| budget("verified inventory collection metadata"))?;
+        b.work(
+            traversal
+                .checked_add(allocation)
+                .ok_or_else(|| budget("verified inventory collection work"))?,
+        )?;
+        b.stage(allocation)?;
+        resident_context(b, allocation, "complete Ref Vec")?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| budget("verified inventory collection allocation failed"))?;
+        require(
+            values.capacity() <= slots,
+            "verified inventory collection controlled capacity",
+        )?;
+        collect(self.root.as_deref(), &mut values);
+        require(
+            values.len() == count,
+            "verified inventory collection count changed",
+        )?;
+        Ok(values)
+    }
     /// 仅是已经校验字节/类型的完整身份membership，不展开children，也不授予语义信用。
     pub(crate) fn contains_exact(&self, reference: &ObjectRef, b: &mut Budget) -> Result<bool> {
         reference.check(self.project, reference.role)?;
@@ -361,6 +452,11 @@ impl RequiredCollector {
 impl VerifiedRequired {
     pub(crate) fn observed(&self) -> &VerifiedRefs {
         &self.observed
+    }
+    /// 原reader没有借用旧库存时，observed才列出该次完整验证的全部材料。
+    /// 这只是内部来源形状guard；不替代当前逐Ref鲜读、权限或领域准入验证。
+    pub(crate) fn has_complete_inventory(&self) -> bool {
+        !self.borrowed_source && self.source.root.is_none()
     }
 }
 #[derive(Clone)]

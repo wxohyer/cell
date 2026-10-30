@@ -1,0 +1,1315 @@
+//! 同一次 cold open、严格不变上下文下已验证原因/owning root 的借用。
+//! 命中仍鲜读并hash全部闭合材料，当前权限/validator仍执行；无持久标记或CAS存在信用。
+use super::*;
+use crate::reference_format::history_ledger::{
+    AppendOnlyReuseMap, Fact, Key, ReuseCauseScratch, reserve_reuse_tree_insert,
+    reserve_reuse_vec_push,
+};
+use cell_permission::{PrincipalContext, PrincipalId};
+use cell_semantics::SemanticActionRequest;
+use std::mem::size_of;
+
+#[cfg(test)]
+thread_local! {
+    static PROBE: std::cell::Cell<(u64,u64,u64)> = const { std::cell::Cell::new((0,0,0)) };
+}
+#[cfg(test)]
+pub(super) fn probe() -> (u64, u64, u64) {
+    PROBE.with(std::cell::Cell::get)
+}
+#[cfg(test)]
+pub(super) fn reset_probe() {
+    PROBE.with(|p| p.set((0, 0, 0)));
+}
+#[cfg(test)]
+fn probe_attempt() {
+    PROBE.with(|p| {
+        let (a, b, c) = p.get();
+        p.set((a.saturating_add(1), b, c));
+    });
+}
+#[cfg(test)]
+fn probe_entry_hit() {
+    PROBE.with(|p| {
+        let (a, b, c) = p.get();
+        p.set((a, b.saturating_add(1), c));
+    });
+}
+#[cfg(test)]
+fn probe_image_hit() {
+    PROBE.with(|p| {
+        let (a, b, c) = p.get();
+        p.set((a, b, c.saturating_add(1)));
+    });
+}
+
+pub(super) struct RetainedCause {
+    reference: ObjectRef,
+    principal: PrincipalId,
+    action: Arc<SemanticActionRequest>,
+    owner: AssetId,
+    before: ImageId,
+    revision: u64,
+    before_root: ProjectDocumentBytes,
+    full: bool,
+    output_bytes: u64,
+    paired_diff_bytes: u64,
+}
+pub(super) type RetainedCauses = AppendOnlyReuseMap<BlobId, Arc<RetainedCause>>;
+
+pub(super) struct EntryReuse<'a> {
+    prior: &'a ValidatedState,
+    image_mappings: RetainedImageMappings<'a>,
+    entries: AppendOnlyReuseMap<BlobId, &'a crate::ProjectChangeSet>,
+    // 三种本state信用仅在scratch的同源密集标记中记录，绝不从prior复制。
+    scratch: ReuseCauseScratch,
+}
+
+fn metadata(bytes: usize, b: &mut Budget) -> Result<()> {
+    let bytes = (bytes as u64)
+        .checked_add(64)
+        .ok_or_else(|| budget("reuse metadata header"))?;
+    b.work(bytes)?;
+    b.stage(bytes)?;
+    b.resident(bytes)
+}
+
+/// 两份已验证Index的完整旧映射子集比较。线性归并避免每个旧key都重新
+/// 从当前树根查找；不是省略节点费用，实际entries遍历仍逐节点消费visit。
+/// 只移动保留本state已付费的旧行载体，并绑定原两份不可变Index借用；
+/// 不复制节点、跨state保留证明，或为物理材料读取提供信用。
+struct RetainedImageMappings<'a> {
+    before: &'a Index,
+    current: &'a Index,
+    rows: Vec<(&'a str, &'a ObjectRef)>,
+}
+impl RetainedImageMappings<'_> {
+    fn old_reference_copy(&self, key: &str, b: &mut Budget) -> Result<Option<ObjectRef>> {
+        let levels = u64::from(usize::BITS - self.rows.len().leading_zeros()) + 2;
+        let work = (key.len() as u64)
+            .checked_add(256 + size_of::<ObjectRef>() as u64 + 32)
+            .and_then(|n| n.checked_mul(levels))
+            .ok_or_else(|| budget("retained image reference lookup work"))?;
+        b.work(work)?;
+        let Ok(at) = self.rows.binary_search_by(|(old, _)| old.cmp(&key)) else {
+            return Ok(None);
+        };
+        // 闭合ObjectRef无heap字段；读取与固定副本在复制前付费。
+        b.work((2 * size_of::<ObjectRef>()) as u64)?;
+        Ok(Some(self.rows[at].1.clone()))
+    }
+    fn exact_reference(
+        &self,
+        before: &Index,
+        current: &Index,
+        key: &str,
+        b: &mut Budget,
+    ) -> Result<Option<ObjectRef>> {
+        b.work((4 * size_of::<&Index>()) as u64)?;
+        if std::ptr::eq(self.before, before) && std::ptr::eq(self.current, current) {
+            // 旧行不存在时不具备可复用的prior表示，即便current刚新增了同名key。
+            return self.old_reference_copy(key, b);
+        }
+        let Some(actual) = current.get(key, b)? else {
+            return Ok(None);
+        };
+        let prior = before.get(key, b)?;
+        b.work((3 * size_of::<ObjectRef>() + 32) as u64)?;
+        if prior == Some(actual) {
+            Ok(Some(actual.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+    fn current_reference(
+        &self,
+        current: &Index,
+        key: &str,
+        b: &mut Budget,
+    ) -> Result<Option<ObjectRef>> {
+        b.work((2 * size_of::<&Index>()) as u64)?;
+        if std::ptr::eq(self.current, current) {
+            if let Some(reference) = self.old_reference_copy(key, b)? {
+                return Ok(Some(reference));
+            }
+        }
+        let actual = current.get(key, b)?;
+        b.work((2 * size_of::<ObjectRef>()) as u64)?;
+        Ok(actual.cloned())
+    }
+    fn matches(&self, before: &Index, current: &Index, key: &str, b: &mut Budget) -> Result<bool> {
+        b.work((4 * size_of::<&Index>()) as u64)?;
+        if !std::ptr::eq(self.before, before) || !std::ptr::eq(self.current, current) {
+            return Ok(current.get(key, b)? == before.get(key, b)?);
+        }
+        // 只复用刚刚完成的同一对不可变Index子集证明，不再重复访问两棵树。
+        // 输入key按实际长度计费；已验证行的key仍受原256-byte上限约束。
+        let levels = u64::from(usize::BITS - self.rows.len().leading_zeros()) + 2;
+        let work = (key.len() as u64)
+            .checked_add(256 + size_of::<ObjectRef>() as u64 + 32)
+            .and_then(|n| n.checked_mul(levels))
+            .ok_or_else(|| budget("retained image mapping lookup work"))?;
+        b.work(work)?;
+        if self.rows.binary_search_by(|(old, _)| old.cmp(&key)).is_ok() {
+            return Ok(true);
+        }
+        // 旧表无此键并不证明当前表也没有；保持原None==None的精确含义。
+        Ok(current.get(key, b)?.is_none())
+    }
+}
+
+fn retain_exact_image_mappings<'a>(
+    before: &'a Index,
+    current: &'a Index,
+    b: &mut Budget,
+) -> Result<Option<RetainedImageMappings<'a>>> {
+    if before.len() == 0 {
+        return Ok(Some(RetainedImageMappings {
+            before,
+            current,
+            rows: Vec::new(),
+        }));
+    }
+    let row = size_of::<(&str, &ObjectRef)>() as u64;
+    let mut carriers = 0u64;
+    for count in [before.len(), current.len()] {
+        // 锁定std Vec增长：最终capacity≤2len+8，几何增长的所有buffer
+        // 累计≤两倍最终容量。完整预收两Vec累计分配，保留entries原stage；
+        // 不因函数结束丢弃buffer退resident，也不把旧carrier当已付款。
+        let growths = u64::from(u64::BITS - count.max(1).leading_zeros()) + 2;
+        let headers = growths
+            .checked_mul(128)
+            .and_then(|n| n.checked_add(size_of::<Vec<(&str, &ObjectRef)>>() as u64))
+            .ok_or_else(|| budget("image subset carrier growth headers"))?;
+        let bytes = count
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(16))
+            .and_then(|n| n.checked_mul(row))
+            .and_then(|n| n.checked_add(headers))
+            .ok_or_else(|| budget("image subset carrier allocation"))?;
+        carriers = carriers
+            .checked_add(bytes)
+            .ok_or_else(|| budget("image subset paired carriers"))?;
+    }
+    b.work(carriers)?;
+    b.stage(carriers)?;
+    b.resident(carriers)?;
+    // Index key最多256 UTF-8 bytes；每步至多两次key比较及完整固定Ref比较。
+    let comparison = before
+        .len()
+        .checked_add(current.len())
+        .and_then(|n| n.checked_mul(512 + 2 * size_of::<ObjectRef>() as u64 + 32))
+        .ok_or_else(|| budget("image subset comparison work"))?;
+    b.work(comparison)?;
+    let old = before.entries(b)?;
+    let new = current.entries(b)?;
+    for (values, count) in [(&old, before.len()), (&new, current.len())] {
+        let slots = count
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(8))
+            .ok_or_else(|| budget("image subset carrier capacity"))?;
+        require(
+            values.len() as u64 == count && values.capacity() as u64 <= slots,
+            "image subset controlled enumeration",
+        )?;
+    }
+    let mut at = 0;
+    for &(key, reference) in &old {
+        while at < new.len() && new[at].0 < key {
+            at += 1;
+        }
+        if new
+            .get(at)
+            .is_none_or(|(actual_key, actual)| *actual_key != key || *actual != reference)
+        {
+            return Ok(None);
+        }
+        at += 1;
+    }
+    Ok(Some(RetainedImageMappings {
+        before,
+        current,
+        rows: old,
+    }))
+}
+
+#[cfg(test)]
+fn retains_exact_image_mappings(before: &Index, current: &Index, b: &mut Budget) -> Result<bool> {
+    Ok(retain_exact_image_mappings(before, current, b)?.is_some())
+}
+
+fn stable_roots(a: &StateRoot, c: &StateRoot) -> bool {
+    a.catalog == c.catalog
+        && a.selected_resource_catalog == c.selected_resource_catalog
+        && a.settings == c.settings
+        && a.selected_settings == c.selected_settings
+        && a.folders == c.folders
+        && a.selected_folders == c.selected_folders
+        && a.archive == c.archive
+        && a.selected_archive == c.selected_archive
+        && same_index(&a.saved, &c.saved)
+        && a.saved_through == c.saved_through
+        && a.cursor.session == c.cursor.session
+        && a.expired_result_snapshots_through == c.expired_result_snapshots_through
+}
+
+/// 当前collector从同一prior.coverage继承库存；完整Object在账本和该库存中
+/// 都已精确存在，才省去重复carrier。该判断不提供本state物理读取/hash信用。
+#[cfg(test)]
+fn inherited_object_fact_is_redundant(
+    prior: &ValidatedState,
+    key: Key,
+    fact: &crate::reference_format::history_ledger::Fact,
+    b: &mut Budget,
+) -> Result<bool> {
+    let Some(coverage) = &prior.coverage else {
+        return Ok(false);
+    };
+    if !prior
+        .history_ledger
+        .inherited_object_fact_is_noop(key, fact, b)?
+    {
+        return Ok(false);
+    }
+    let Some(reference) = &fact.reference else {
+        return Ok(false);
+    };
+    // 对应原末尾record_verified的固定work；contains_exact另收实际lookup工作。
+    b.work(size_of::<ObjectRef>() as u64)?;
+    if !coverage.refs().contains_exact(reference, b)? {
+        return Ok(false);
+    }
+    // 原define对相同fact也会先消费一次visit，不因省去carrier而获得该信用。
+    b.visit()?;
+    Ok(true)
+}
+
+impl<'a> EntryReuse<'a> {
+    pub(super) fn current_image_reference(
+        &self,
+        current: &Index,
+        key: &str,
+        b: &mut Budget,
+    ) -> Result<Option<ObjectRef>> {
+        self.image_mappings.current_reference(current, key, b)
+    }
+    pub(super) fn new(
+        before: &'a ValidatedState,
+        frame: &WalFrame,
+        root: &StateRoot,
+        publication: &ObjectRef,
+        generation: u64,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        if !matches!(
+            frame.kind,
+            WalKind::Execute | WalKind::Undo | WalKind::Redo | WalKind::ResultOnly
+        ) || frame.source != before.reference
+            || before.publication != *publication
+            || before.generation != generation
+            || !stable_roots(&before.root, root)
+            || before.domain_registry.len() != domains.len()
+            || !before
+                .domain_registry
+                .iter()
+                .zip(domains)
+                .all(|(a, c)| Arc::ptr_eq(a, c))
+        {
+            return Ok(None);
+        }
+        // append/Undo/Redo可共享旧原因；任何旧ImageId换了完整表示都保留原完整验证。
+        let Some(image_mappings) = retain_exact_image_mappings(&before.images, images, b)? else {
+            return Ok(None);
+        };
+        metadata(size_of::<Self>(), b)?;
+        let mut entries = AppendOnlyReuseMap::default();
+        for change in before.history.iter_undo().chain(before.history.iter_redo()) {
+            let Some(stored) = change.reference_entry() else {
+                continue;
+            };
+            let Some(cause) = before.causes.get(&stored.reference.digest) else {
+                continue;
+            };
+            if cause.reference != stored.reference
+                || !matches!(
+                    stored.effect,
+                    Effect::Domain { .. } | Effect::DomainFull { .. }
+                )
+            {
+                continue;
+            }
+            entries
+                .insert_new(stored.reference.digest, change, b)
+                .map_err(|mut error| {
+                    // insert_new唯一InvalidRequest是重复key；保留原调用方的稳定诊断。
+                    if error.code == crate::ProjectErrorCode::InvalidRequest {
+                        error.message = "duplicate reusable cause".into();
+                    }
+                    error
+                })?;
+        }
+        Ok(Some(Self {
+            prior: before,
+            image_mappings,
+            entries,
+            scratch: ReuseCauseScratch::default(),
+        }))
+    }
+
+    async fn refresh<S: AsyncStorage>(
+        &mut self,
+        storage: &S,
+        project: db::ProjectId,
+        root: Key,
+        reference: &ObjectRef,
+        into: &mut ObjectBatch,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        if !self.prior.history_ledger.reuse_cause_plan(
+            root,
+            reference,
+            &BTreeMap::new(),
+            &mut self.scratch,
+            b,
+        )? {
+            return Ok(false);
+        }
+        // 每份ObjectRef都有实际本state物理读取/hash；只省重复领域解码/纯原因重算。
+        for at in 0..self.scratch.planned_facts().len() {
+            // ObjectRef为闭合无heap字段；复制本项以结束只读Fact借用，再更新独立marker。
+            b.work(size_of::<ObjectRef>() as u64)?;
+            let reference = self
+                .scratch
+                .planned_facts()
+                .get(at)
+                .ok_or_else(|| invalid("readonly reuse plan length changed"))?
+                .1
+                .reference
+                .clone();
+            if let Some(reference) = reference {
+                if !self.scratch.markers.bytes_were_read(
+                    &self.prior.history_ledger,
+                    &reference,
+                    b,
+                )? {
+                    codec::read_raw(storage, &reference, project, reference.role, b).await?;
+                    if !self.scratch.markers.record_fresh_bytes(
+                        &self.prior.history_ledger,
+                        &reference,
+                        b,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        // 只有整计划鲜读成功后才升级已验证强/浅事实；失败scratch永不授信。
+        let Some(committed) = self
+            .scratch
+            .commit_verified_plan(&self.prior.history_ledger, b)?
+        else {
+            return Ok(false);
+        };
+        for verified in committed.iter() {
+            // receipt已在上方对这批不可变Fact完成同源完整Eq；这里不再运行
+            // 第二次define查找/比较，其visit也不再发生。coverage仍独立精确验证。
+            if let Some(reference) =
+                verified.complete_object_reference_for(&self.prior.history_ledger, b)?
+            {
+                if let Some(coverage) = &self.prior.coverage {
+                    b.work(size_of::<ObjectRef>() as u64)?;
+                    if coverage.refs().contains_exact(reference, b)? {
+                        continue;
+                    }
+                }
+            }
+            let (key, fact) = verified.pair();
+            reserve_reuse_vec_push(&mut into.ledger_facts, b)?;
+            into.ledger_facts.push((key, fact.clone()));
+        }
+        Ok(true)
+    }
+}
+
+fn current_codec(
+    adapter: &dyn ProjectDomainAdapter,
+    expected: &CodecIdentity,
+    b: &mut Budget,
+) -> Result<bool> {
+    let Some(d) = adapter.persistence_descriptor() else {
+        return Ok(false);
+    };
+    // 原已验证codec给出同一注册身份的字符串长度；只为小型身份返回值预收，
+    // 不clone领域正文，也不把此受控Adapter接缝声称成任意allocator沙箱。
+    let identity = expected
+        .domain
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(size_of::<cell_semantics::SemanticName>() + 64))
+        .ok_or_else(|| budget("retained registered identity metadata"))?;
+    metadata(identity, b)?;
+    Ok(adapter.domain().as_str() == expected.domain
+        && d.canonical_codec == expected.canonical_codec
+        && d.canonical_version == expected.canonical_version
+        && d.working_schema == expected.working_schema
+        && d.delta_version == expected.delta_version)
+}
+
+impl<S: AsyncStorage> Images<'_, S> {
+    pub(super) fn remember_cause(
+        &mut self,
+        original: crate::ProjectSessionEditRequest,
+        change: &crate::ProjectChangeSet,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let Some(stored) = change.reference_entry() else {
+            return Ok(());
+        };
+        let (owner, before, revision, full) = match &stored.effect {
+            Effect::Domain {
+                owner,
+                before,
+                before_revision,
+                ..
+            } => (*owner, *before, *before_revision, false),
+            Effect::DomainFull {
+                owner,
+                before,
+                before_revision,
+                ..
+            } => (*owner, *before, *before_revision, true),
+            _ => return Ok(()),
+        };
+        let principal = original.command.principal.principal();
+        if original.command.principal != PrincipalContext::new(principal) {
+            return Ok(());
+        }
+        let crate::ProjectCommand::ApplySemanticAction {
+            asset,
+            request: action,
+        } = original.command.command
+        else {
+            return Ok(());
+        };
+        require(
+            asset == owner && action.expected_revision == Some(revision),
+            "retained cause original owner/revision",
+        )?;
+        let (output_bytes, paired_diff_bytes) = match &stored.effect {
+            Effect::DomainFull {
+                forward_diff,
+                reverse_diff,
+                ..
+            } => {
+                let [
+                    crate::ProjectResourceOperation::SetWorkingCopy {
+                        after: Some(after), ..
+                    },
+                ] = change.operations()
+                else {
+                    return Ok(());
+                };
+                if !after.bytes.is_materialized() {
+                    return Ok(());
+                }
+                (
+                    after.bytes.size_upper_bound() as u64,
+                    forward_diff
+                        .length
+                        .checked_add(reverse_diff.length)
+                        .ok_or_else(|| budget("retained Full paired Diff"))?,
+                )
+            }
+            _ => (0, 0),
+        };
+        let before_root = if full {
+            let [
+                crate::ProjectResourceOperation::SetWorkingCopy {
+                    before: Some(old), ..
+                },
+            ] = change.operations()
+            else {
+                return Ok(());
+            };
+            old.bytes.clone()
+        } else {
+            let Some(old) = self.resolved.get(&before) else {
+                return Ok(());
+            };
+            require(
+                old.record.owner == owner && old.record.author_revision == revision,
+                "retained typed source root identity",
+            )?;
+            old.body.clone()
+        };
+        // 只读资格查询先于保留Action；未知者原样不优化，不改变原作者资格。
+        let adapter = runtime::adapter(self.state, owner, self.domains)?;
+        let Some(body) = before_root.working_state() else {
+            return Ok(());
+        };
+        metadata(256, b)?;
+        let typed = if adapter.supports_incremental_action(&action) {
+            match adapter.typed_action_upper_bound(
+                owner,
+                body.as_ref(),
+                revision,
+                &action,
+                stored.request.length,
+            ) {
+                Ok(upper) => upper,
+                Err(_) => return Ok(()),
+            }
+        } else {
+            None
+        };
+        if typed.is_some() {
+            if !adapter.supports_retained_cause_validation() || body.preparation_metrics().is_none()
+            {
+                return Ok(());
+            }
+        } else if full {
+            return Ok(());
+        }
+        // 已认证Request的wire长度覆盖每个原字符串字节和每个值/字段visit；
+        // 先收两次wire的借用walk上界，再计数，不能先遍历后充值。
+        let walk_upper = stored
+            .request
+            .length
+            .checked_mul(2)
+            .ok_or_else(|| budget("retained action walk upper"))?;
+        b.work(walk_upper)?;
+        let allocation =
+            crate::history::reference_domain_full::measure_cached_action_request(&action)?;
+        require(
+            allocation.work <= walk_upper,
+            "retained action walk exceeds wire proof",
+        )?;
+        b.stage(allocation.bytes)?;
+        b.resident(allocation.bytes)?;
+        metadata(size_of::<RetainedCause>() + 2 * size_of::<usize>(), b)?;
+        let retained = Arc::new(RetainedCause {
+            reference: stored.reference.clone(),
+            principal,
+            action: Arc::new(action),
+            owner,
+            before,
+            revision,
+            before_root,
+            full,
+            output_bytes,
+            paired_diff_bytes,
+        });
+        self.causes
+            .insert_new(stored.reference.digest, retained, b)
+            .map_err(|mut error| {
+                if error.code == crate::ProjectErrorCode::InvalidRequest {
+                    error.message = "repeated retained cause".into();
+                }
+                error
+            })
+    }
+
+    pub(super) async fn try_reuse_entry(
+        &mut self,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<crate::ProjectChangeSet>> {
+        reference.check(self.project, Role::HistoryEntry)?;
+        if self.entry_reuse.is_none() {
+            return Ok(None);
+        }
+        require(
+            self.warm_images.is_none(),
+            "Cold entry reuse excludes warm lookup",
+        )?;
+        let index = self
+            .index
+            .ok_or_else(|| invalid("Cold entry reuse index missing"))?;
+        let reuse = self.entry_reuse.as_mut().expect("checked Cold entry reuse");
+        let prior = reuse.prior;
+        let Some(change) = reuse.entries.get(&reference.digest).copied() else {
+            return Ok(None);
+        };
+        let Some(cause) = prior.causes.get(&reference.digest) else {
+            return Ok(None);
+        };
+        if cause.reference != *reference {
+            return Ok(None);
+        }
+        let Some(stored) = change.reference_entry() else {
+            return Ok(None);
+        };
+        let codec = match &stored.effect {
+            Effect::Domain { codec, .. } | Effect::DomainFull { codec, .. } => codec,
+            _ => return Ok(None),
+        };
+        let adapter = runtime::adapter(self.state, cause.owner, self.domains)?;
+        if !current_codec(adapter.as_ref(), codec, b)? {
+            return Ok(None);
+        }
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(None);
+        };
+        metadata(128, b)?;
+        let before_key = cause.before.to_string();
+        if !reuse
+            .image_mappings
+            .matches(&prior.images, index, &before_key, b)?
+        {
+            return Ok(None);
+        }
+        if cause.before_root.size_upper_bound() as u64 > profile.max_body_bytes {
+            return Ok(None);
+        }
+        if let Effect::Domain {
+            delta,
+            forward_diff,
+            reverse_diff,
+            ..
+        } = &stored.effect
+        {
+            let max_delta = profile
+                .max_delta_bytes
+                .checked_add(1024)
+                .ok_or_else(|| budget("retained Delta bound"))?;
+            if delta.length > max_delta
+                || forward_diff
+                    .length
+                    .checked_add(reverse_diff.length)
+                    .is_none_or(|n| n > profile.max_paired_diff_bytes)
+            {
+                return Ok(None);
+            }
+        }
+        if !profile
+            .operations
+            .contains(&cause.action.operation.as_str())
+            || (cause.full && !adapter.supports_full_action(&cause.action))
+            || (!cause.full && !adapter.supports_incremental_action(&cause.action))
+        {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        probe_attempt();
+        if !reuse
+            .refresh(
+                self.storage,
+                self.project,
+                Key::Object(Role::HistoryEntry, reference.digest),
+                reference,
+                &mut self.ledger,
+                b,
+            )
+            .await?
+        {
+            return Ok(None);
+        }
+        if let Effect::DomainFull { source, .. } = &stored.effect {
+            // 原Full get_exact读取这个旧表示的完整输入；liveness中的浅membership
+            // 不等于可省去该验证材料。仅这一个真实before proof展开，其它浅边不提升。
+            let mut proofs = source.related_images.iter().filter(|m| m.key == before_key);
+            let Some(exact) = proofs.next() else {
+                return Ok(None);
+            };
+            if proofs.next().is_some() {
+                return Ok(None);
+            }
+            if !reuse
+                .refresh(
+                    self.storage,
+                    self.project,
+                    Key::Object(Role::Image, exact.value.digest),
+                    &exact.value,
+                    &mut self.ledger,
+                    b,
+                )
+                .await?
+            {
+                return Ok(None);
+            }
+        }
+        // 原Actor输入也必须是本state实读的确切Request，不从旧principal/opaque ID授信。
+        if !reuse
+            .scratch
+            .markers
+            .bytes_were_read(&prior.history_ledger, &stored.request, b)?
+        {
+            return Ok(None);
+        }
+        let principal = PrincipalContext::new(cause.principal);
+        authorize_entry(self.state, &principal, change, false)?;
+        let Some(root) = cause.before_root.working_state() else {
+            return Ok(None);
+        };
+        require(
+            root.schema() == codec.working_schema,
+            "retained cause root codec",
+        )?;
+        if !crate::history::reference_domain_full::validate_retained_cause(
+            adapter.as_ref(),
+            cause.owner,
+            root.as_ref(),
+            cause.revision,
+            &cause.action,
+            stored.request.length,
+            cause
+                .full
+                .then_some(crate::history::reference_domain_full::RetainedFullBounds {
+                    codec,
+                    output_bytes: cause.output_bytes,
+                    paired_diff_bytes: cause.paired_diff_bytes,
+                }),
+            b,
+        )? {
+            return Ok(None);
+        }
+        self.causes
+            .insert_or_replace(reference.digest, cause.clone(), b)?;
+        // 只有Arc/固定引用，不重新留存或克隆完整ChangeSet/Diff/Action。
+        metadata(size_of::<crate::ProjectChangeSet>(), b)?;
+        #[cfg(test)]
+        probe_entry_hit();
+        Ok(Some(change.clone()))
+    }
+
+    pub(super) async fn try_reuse_image(
+        &mut self,
+        id: ImageId,
+        owner: AssetId,
+        b: &mut Budget,
+    ) -> Result<Option<ResolvedImage>> {
+        if self.entry_reuse.is_none() {
+            return Ok(None);
+        }
+        require(
+            self.warm_images.is_none(),
+            "Cold entry reuse excludes warm lookup",
+        )?;
+        let index = self
+            .index
+            .ok_or_else(|| invalid("Cold entry reuse index missing"))?;
+        let reuse = self.entry_reuse.as_mut().expect("checked Cold entry reuse");
+        let prior = reuse.prior;
+        let Some(found) = prior.resolved_images.get(&id) else {
+            return Ok(None);
+        };
+        let reference = {
+            let key = super::super::warm_image_lookup::image_key(id, b)?;
+            reuse
+                .image_mappings
+                .exact_reference(&prior.images, index, &key, b)?
+        }; // 受控临时key在后续refresh.await之前释放，不持有新String跨await。
+        let Some(reference) = reference else {
+            return Ok(None);
+        };
+        require(
+            found.record.id == id && found.record.owner == owner,
+            "retained image exact owner/id",
+        )?;
+        let adapter = runtime::adapter(self.state, owner, self.domains)?;
+        if !current_codec(adapter.as_ref(), &found.record.codec, b)? {
+            return Ok(None);
+        }
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(None);
+        };
+        let Some(root) = found.body.working_state() else {
+            return Ok(None);
+        };
+        if root.schema() != profile.working_schema
+            || found.body.size_upper_bound() as u64 > profile.max_body_bytes
+        {
+            return Ok(None);
+        }
+        match &found.record.representation {
+            Representation::Full { body, .. } if body.length > profile.max_body_bytes => {
+                return Ok(None);
+            }
+            Representation::Delta { delta, .. }
+                if delta.length
+                    > profile
+                        .max_delta_bytes
+                        .checked_add(1024)
+                        .ok_or_else(|| budget("retained image Delta bound"))? =>
+            {
+                return Ok(None);
+            }
+            _ => {}
+        }
+        if !reuse
+            .refresh(
+                self.storage,
+                self.project,
+                Key::Image(owner, id),
+                &reference,
+                &mut self.ledger,
+                b,
+            )
+            .await?
+        {
+            return Ok(None);
+        }
+        let Image {
+            id: _,
+            owner: _,
+            codec,
+            author_revision: _,
+            representation: _,
+        } = &found.record;
+        let CodecIdentity {
+            domain,
+            canonical_codec,
+            working_schema,
+            canonical_version: _,
+            delta_version: _,
+        } = codec;
+        let strings = [domain, canonical_codec, working_schema]
+            .iter()
+            .try_fold(0usize, |a, s| a.checked_add(s.len() + 32))
+            .ok_or_else(|| budget("retained image record clone"))?;
+        metadata(size_of::<ResolvedImage>() + strings, b)?;
+        reserve_reuse_tree_insert::<ImageId, ResolvedImage>(self.resolved.len(), b)?;
+        #[cfg(test)]
+        probe_image_hit();
+        Ok(Some(found.clone()))
+    }
+}
+
+#[cfg(test)]
+#[path = "load_entry_reuse_boundary_tests.rs"]
+mod boundary_tests;
+
+/// 当前typed/Full producer资格只借用数字/Ref；不合格走原完整state，
+/// 不为量长度物化正文，也不让同registry指针替代当前descriptor。
+fn current_cause_profile(
+    adapter: &dyn ProjectDomainAdapter,
+    codec: &CodecIdentity,
+    cause: &RetainedCause,
+    effect: &Effect,
+    b: &mut Budget,
+) -> Result<bool> {
+    if !current_codec(adapter, codec, b)? {
+        return Ok(false);
+    }
+    let Some(profile) = adapter.persistence_descriptor() else {
+        return Ok(false);
+    };
+    let Some(body) = cause.before_root.working_state() else {
+        return Ok(false);
+    };
+    if !profile
+        .operations
+        .contains(&cause.action.operation.as_str())
+        || body.schema() != profile.working_schema
+        || cause.before_root.size_upper_bound() as u64 > profile.max_body_bytes
+        || (cause.full && !adapter.supports_full_action(&cause.action))
+        || (!cause.full && !adapter.supports_incremental_action(&cause.action))
+    {
+        return Ok(false);
+    }
+    if let Effect::Domain {
+        delta,
+        forward_diff,
+        reverse_diff,
+        ..
+    } = effect
+    {
+        let limit = profile
+            .max_delta_bytes
+            .checked_add(1024)
+            .ok_or_else(|| budget("exact state typed Delta bound"))?;
+        if delta.length > limit
+            || forward_diff
+                .length
+                .checked_add(reverse_diff.length)
+                .is_none_or(|n| n > profile.max_paired_diff_bytes)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// 消费已验证map，只移动Ref/record及固定数值，独立body在此释放。
+/// 先收受控Vec容量；不能拿metadata保留尚未证明驻留费用的typed root。
+pub(super) fn retain_exact_profiles(
+    exact: BTreeMap<BlobId, (ObjectRef, ResolvedImage)>,
+    b: &mut Budget,
+) -> Result<Vec<ExactImageProfile>> {
+    let count = exact.len();
+    let mut profiles = Vec::new();
+    if count == 0 {
+        return Ok(profiles);
+    }
+    let slots = count
+        .checked_mul(2)
+        .ok_or_else(|| budget("exact profile capacity"))?;
+    let bytes = slots
+        .checked_mul(size_of::<ExactImageProfile>())
+        .and_then(|n| n.checked_add(64))
+        .ok_or_else(|| budget("exact profile allocation"))?;
+    metadata(bytes, b)?;
+    profiles
+        .try_reserve_exact(count)
+        .map_err(|_| budget("exact profile allocation failed"))?;
+    require(
+        profiles.capacity() <= slots,
+        "exact profile controlled capacity",
+    )?;
+    for (digest, (reference, image)) in exact {
+        reference.check(reference.project, Role::Image)?;
+        require(
+            digest == reference.digest,
+            "exact profile original key identity",
+        )?;
+        let typed = image
+            .body
+            .working_state()
+            .ok_or_else(|| invalid("verified exact profile typed root missing"))?;
+        require(
+            typed.schema() == image.record.codec.working_schema,
+            "verified exact profile schema identity",
+        )?;
+        let upper = image
+            .body
+            .size_upper_bound()
+            .max(typed.encoded_size_upper_bound());
+        let body_upper = u64::try_from(upper).map_err(|_| budget("exact profile body upper"))?;
+        profiles.push(ExactImageProfile {
+            reference,
+            record: image.record,
+            body_upper,
+            canonical_len: image.canonical_len,
+        });
+        // image.body和typed在本轮尾部drop；不移入ValidatedState。
+    }
+    Ok(profiles)
+}
+
+fn current_exact_profile(
+    project: db::ProjectId,
+    exact: &ExactImageProfile,
+    current: &ResolvedImage,
+    adapter: &dyn ProjectDomainAdapter,
+    b: &mut Budget,
+) -> Result<bool> {
+    exact.reference.check(project, Role::Image)?;
+    let compare = [
+        &exact.record.codec.domain,
+        &exact.record.codec.canonical_codec,
+        &exact.record.codec.working_schema,
+    ]
+    .into_iter()
+    .try_fold(0usize, |n, s| n.checked_add(s.len()))
+    .and_then(|n| n.checked_mul(2))
+    .ok_or_else(|| budget("exact profile codec comparison"))?;
+    b.work(u64::try_from(compare).map_err(|_| budget("exact profile codec work"))?)?;
+    if exact.record.id != current.record.id
+        || exact.record.owner != current.record.owner
+        || exact.record.author_revision != current.record.author_revision
+        || exact.record.codec != current.record.codec
+        || !current_codec(adapter, &exact.record.codec, b)?
+    {
+        return Ok(false);
+    }
+    let Some(profile) = adapter.persistence_descriptor() else {
+        return Ok(false);
+    };
+    if exact.body_upper > profile.max_body_bytes
+        || exact
+            .canonical_len
+            .is_none_or(|n| n > profile.max_body_bytes)
+    {
+        return Ok(false);
+    }
+    match &exact.record.representation {
+        Representation::Full { body, .. } => {
+            body.check(project, Role::RawBody)?;
+            Ok(body.length <= profile.max_body_bytes)
+        }
+        Representation::Delta { delta, .. } => {
+            delta.check(project, Role::Delta)?;
+            Ok(delta.length
+                <= profile
+                    .max_delta_bytes
+                    .checked_add(1024)
+                    .ok_or_else(|| budget("exact profile current Delta bound"))?)
+        }
+    }
+}
+
+fn current_resolved_profiles(
+    current: &ValidatedState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<bool> {
+    // 所有已解owning根都重核当前opening资格，包含typed after和没有Domain
+    // 历史的初始根；不能只检查before再借旧profile绕过收窄后的最大正文。
+    for (id, image) in current.resolved_images.iter() {
+        if image.record.id != *id {
+            return Ok(false);
+        }
+        let adapter = runtime::adapter(&current.state, image.record.owner, domains)?;
+        if !current_codec(adapter.as_ref(), &image.record.codec, b)? {
+            return Ok(false);
+        }
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(false);
+        };
+        let Some(body) = image.body.working_state() else {
+            return Ok(false);
+        };
+        if body.schema() != profile.working_schema
+            || image.body.size_upper_bound() as u64 > profile.max_body_bytes
+        {
+            return Ok(false);
+        }
+        match &image.record.representation {
+            Representation::Full { body, .. } if body.length > profile.max_body_bytes => {
+                return Ok(false);
+            }
+            Representation::Delta { delta, .. }
+                if delta.length
+                    > profile
+                        .max_delta_bytes
+                        .checked_add(1024)
+                        .ok_or_else(|| budget("exact state current image Delta bound"))? =>
+            {
+                return Ok(false);
+            }
+            _ => {}
+        }
+    }
+    for exact in &current.exact_profiles {
+        if !current
+            .required
+            .observed()
+            .contains_exact(&exact.reference, b)?
+        {
+            return Ok(false);
+        }
+        let Some(image) = current.resolved_images.get(&exact.record.id) else {
+            return Ok(false);
+        };
+        let adapter = runtime::adapter(&current.state, exact.record.owner, domains)?;
+        if !current_exact_profile(current.reference.project, exact, image, adapter.as_ref(), b)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// 只有完整同StateRef和同publisher/registry的二次用途可以借用已完成的state。
+/// 初筛不运行validator/reducer；任何Domain材料不可保留时直接走原完整state。
+pub(super) fn exact_state_reuse_qualified(
+    current: &ValidatedState,
+    target: &ObjectRef,
+    publication: &ObjectRef,
+    generation: u64,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<bool> {
+    if !current.required.has_complete_inventory()
+        || current.reference != *target
+        || current.publication != *publication
+        || current.generation != generation
+        || current.domain_registry.len() != domains.len()
+        || !current
+            .domain_registry
+            .iter()
+            .zip(domains)
+            .all(|(a, c)| Arc::ptr_eq(a, c))
+    {
+        return Ok(false);
+    }
+    if !current_resolved_profiles(current, domains, b)? {
+        return Ok(false);
+    }
+    for change in current
+        .history
+        .iter_undo()
+        .chain(current.history.iter_redo())
+    {
+        let Some(stored) = change.reference_entry() else {
+            return Ok(false);
+        };
+        if !matches!(
+            stored.effect,
+            Effect::Domain { .. } | Effect::DomainFull { .. }
+        ) {
+            continue;
+        }
+        let Some(cause) = current.causes.get(&stored.reference.digest) else {
+            return Ok(false);
+        };
+        if cause.reference != stored.reference {
+            return Ok(false);
+        }
+        let (after_id, after_revision, codec) = match &stored.effect {
+            Effect::Domain {
+                after,
+                after_revision,
+                codec,
+                ..
+            }
+            | Effect::DomainFull {
+                after,
+                after_revision,
+                codec,
+                ..
+            } => (*after, *after_revision, codec),
+            _ => return Ok(false),
+        };
+        let Some(after) = current.resolved_images.get(&after_id) else {
+            return Ok(false);
+        };
+        if after.record.owner != cause.owner
+            || after.record.author_revision != after_revision
+            || &after.record.codec != codec
+        {
+            return Ok(false);
+        }
+        let Some(body) = cause.before_root.working_state() else {
+            return Ok(false);
+        };
+        let adapter = runtime::adapter(&current.state, cause.owner, domains)?;
+        let codec = match &stored.effect {
+            Effect::Domain { codec, .. } | Effect::DomainFull { codec, .. } => codec,
+            _ => return Ok(false),
+        };
+        if !current_cause_profile(adapter.as_ref(), codec, cause, &stored.effect, b)? {
+            return Ok(false);
+        }
+        metadata(256, b)?;
+        let upper = match adapter.typed_action_upper_bound(
+            cause.owner,
+            body.as_ref(),
+            cause.revision,
+            &cause.action,
+            stored.request.length,
+        ) {
+            Ok(upper) => upper,
+            Err(_) => return Ok(false),
+        };
+        if upper.is_some() {
+            if !adapter.supports_retained_cause_validation() || body.preparation_metrics().is_none()
+            {
+                return Ok(false);
+            }
+        } else if cause.full {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// 先对完整已验证材料重新核物理存在/hash，再逐原因重核当前权限及Domain hook。
+/// 不复制state/history/Doc/Diff，不接受不同Saved或不同根的近似相等。
+pub(super) async fn refresh_exact_state<S: AsyncStorage>(
+    storage: &S,
+    current: &ValidatedState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<bool> {
+    let materials = current.required.observed().collect_exact_refs(b)?;
+    require(
+        materials.iter().any(|r| r == &current.reference),
+        "exact state inventory lacks its own root",
+    )?;
+    #[cfg(test)]
+    probe_attempt();
+    for reference in &materials {
+        codec::read_raw(
+            storage,
+            reference,
+            current.reference.project,
+            reference.role,
+            b,
+        )
+        .await?;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var("CELL_REFERENCE_BUDGET_TRACE").as_deref() == Ok("1") {
+        eprintln!("COLD_EXACT_STATE_MATERIALS_VERIFIED");
+    }
+    // 物理读取可能让Host观察到配置变化；再次核当前全根profile，
+    // 不能只依赖鲜读前的资格，更不能只核较小before漏掉较大typed after。
+    if !current_resolved_profiles(current, domains, b)? {
+        return Ok(false);
+    }
+    for change in current
+        .history
+        .iter_undo()
+        .chain(current.history.iter_redo())
+    {
+        let stored = change
+            .reference_entry()
+            .ok_or_else(|| invalid("exact state cause missing stored entry"))?;
+        let codec = match &stored.effect {
+            Effect::Domain { codec, .. } | Effect::DomainFull { codec, .. } => Some(codec),
+            _ => None,
+        };
+        if let Some(codec) = codec {
+            let cause = current
+                .causes
+                .get(&stored.reference.digest)
+                .ok_or_else(|| invalid("exact state cause unavailable"))?;
+            require(
+                cause.reference == stored.reference,
+                "exact state retained cause identity",
+            )?;
+            let principal = PrincipalContext::new(cause.principal);
+            authorize_entry(&current.state, &principal, change, false)?;
+            let adapter = runtime::adapter(&current.state, cause.owner, domains)?;
+            if !current_cause_profile(adapter.as_ref(), codec, cause, &stored.effect, b)? {
+                return Ok(false);
+            }
+            let Some(body) = cause.before_root.working_state() else {
+                return Ok(false);
+            };
+            if !crate::history::reference_domain_full::validate_retained_cause(
+                adapter.as_ref(),
+                cause.owner,
+                body.as_ref(),
+                cause.revision,
+                &cause.action,
+                stored.request.length,
+                cause
+                    .full
+                    .then_some(crate::history::reference_domain_full::RetainedFullBounds {
+                        codec,
+                        output_bytes: cause.output_bytes,
+                        paired_diff_bytes: cause.paired_diff_bytes,
+                    }),
+                b,
+            )? {
+                return Ok(false);
+            }
+        } else {
+            // 少量非Domain原请求照原codec重解以取得完整principal；不以历史ID猜授权。
+            let data: RequestData = codec::read(
+                storage,
+                &stored.request,
+                current.reference.project,
+                Role::Request,
+                b,
+            )
+            .await?;
+            match data {
+                RequestData::Author { value } => {
+                    authorize_entry(&current.state, &value.command.principal, change, false)?;
+                }
+                RequestData::Save { value, .. } => {
+                    authorize_entry(&current.state, &value.principal, change, false)?;
+                }
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var("CELL_REFERENCE_BUDGET_TRACE").as_deref() == Ok("1") {
+        eprintln!("COLD_EXACT_STATE_CURRENT_RULES_VERIFIED");
+    }
+    Ok(true)
+}

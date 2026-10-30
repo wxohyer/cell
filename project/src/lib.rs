@@ -15,8 +15,22 @@ mod desktop_startup;
 pub mod diagnostics;
 mod diff;
 #[cfg(feature = "memory-first-authoring")]
+mod document_read_meter;
+#[cfg(feature = "memory-first-authoring")]
 mod document_root_reader;
+#[cfg(feature = "memory-first-authoring")]
+mod saved_document_root_reader;
+#[cfg(feature = "memory-first-authoring")]
+pub use document_read_meter::ProjectSavedDocumentReadMeter;
+#[cfg(feature = "memory-first-authoring")]
+pub use history::ProjectSavedRootLease;
+#[cfg(feature = "memory-first-authoring")]
+pub use saved_document_root_reader::{
+    ProjectExactSavedSource, ProjectFullSavedReadRequest, ProjectFullSavedReader,
+    ProjectSavedDocumentReadLimits, ProjectSavedDocumentReadUsage,
+};
 mod domain;
+mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]
 pub use document_root_reader::{
     ProjectConfirmedAuthorSource, ProjectDocumentReadLimits, ProjectDocumentReadUsage,
@@ -200,7 +214,12 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainPersistenceDescriptor, ProjectDomainWorkingState, ProjectImportBlobValidator,
+    ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
+    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics,
+    ProjectDomainRetainedOpenReport, ProjectDomainRetainedOpenUsage,
+    ProjectDomainTypedActionUpperBound, ProjectDomainWorkingState,
+    ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
+    derive_domain_local_identity,
 };
 pub use domain_extraction::*;
 pub use domain_query::{

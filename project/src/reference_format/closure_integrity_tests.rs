@@ -308,3 +308,93 @@ fn closure_batch_union_preserves_independent_fullref_map_across_key_extremes_and
         }
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn collect_exact_inventory_preserves_complete_refs_and_charges_before_vec_allocation() {
+    use super::closure::VerifiedRefs;
+    let values: Vec<_> = (0..257)
+        .map(|n| {
+            reference(
+                if n % 2 == 0 {
+                    Role::Image
+                } else {
+                    Role::RawBody
+                },
+                format!("inventory-{n}").as_bytes(),
+            )
+        })
+        .collect();
+    let mut expected = values.clone();
+    expected.sort_unstable_by_key(|value| (value.role, value.digest));
+    let mut refs = VerifiedRefs::new(project());
+    for value in values.iter().rev() {
+        refs.record_verified(value, &mut Budget::cold()).unwrap();
+    }
+    let mut budget = Budget::cold();
+    let before = budget.remaining_allowance();
+    assert_eq!(refs.collect_exact_refs(&mut budget).unwrap(), expected);
+    let after = budget.remaining_allowance();
+    assert_eq!(
+        (before.visits, before.logical_io),
+        (after.visits, after.logical_io)
+    );
+    assert!(
+        after.work < before.work && after.stage < before.stage && after.resident < before.resident
+    );
+    let mut starved = Budget::cold()
+        .take_allowance(0, 0, 1 << 20, 1 << 20, 0)
+        .unwrap();
+    let error = refs.collect_exact_refs(&mut starved).unwrap_err();
+    assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+    assert!(error.message.contains("complete Ref Vec"));
+    assert_eq!(
+        refs.collect_exact_refs(&mut Budget::cold()).unwrap(),
+        expected
+    );
+    let mut wrong_project = expected[0].clone();
+    wrong_project.project = SequenceIdGenerator::new(0x5232b299).generate();
+    assert!(
+        refs.record_verified(&wrong_project, &mut Budget::cold())
+            .is_err()
+    );
+    assert_eq!(
+        refs.collect_exact_refs(&mut Budget::cold()).unwrap(),
+        expected
+    );
+    assert!(
+        VerifiedRefs::new(project())
+            .collect_exact_refs(&mut Budget::cold())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn complete_inventory_guard_rejects_borrowed_sources_even_when_the_source_is_empty() {
+    let first = reference(Role::StateRoot, b"complete inventory original state");
+    let second = reference(Role::Image, b"complete inventory image");
+    let complete = required(None, std::slice::from_ref(&first));
+    assert!(complete.has_complete_inventory());
+    let empty = super::closure::VerifiedRefs::new(project());
+    let borrowed_empty = required(Some(&empty), std::slice::from_ref(&first));
+    assert!(!borrowed_empty.has_complete_inventory());
+    assert!(
+        borrowed_empty
+            .observed()
+            .contains_exact(&first, &mut Budget::cold())
+            .unwrap()
+    );
+    let borrowed = required(Some(complete.observed()), std::slice::from_ref(&second));
+    assert!(!borrowed.has_complete_inventory());
+    for value in [&first, &second] {
+        assert!(
+            borrowed
+                .observed()
+                .contains_exact(value, &mut Budget::cold())
+                .unwrap()
+        );
+    }
+    assert!(complete.has_complete_inventory());
+}

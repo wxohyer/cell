@@ -2087,7 +2087,7 @@
     },
     {
       "schema_id": "cell.project.reference.catalog",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2120,7 +2120,7 @@
     },
     {
       "schema_id": "cell.project.reference.settings",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2153,7 +2153,7 @@
     },
     {
       "schema_id": "cell.project.reference.folders",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2186,7 +2186,7 @@
     },
     {
       "schema_id": "cell.project.reference.resource_archive",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2219,7 +2219,7 @@
     },
     {
       "schema_id": "cell.project.reference.published_commit",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2252,7 +2252,7 @@
     },
     {
       "schema_id": "cell.project.reference.image",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2285,7 +2285,7 @@
     },
     {
       "schema_id": "cell.project.reference.index_node",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2318,7 +2318,7 @@
     },
     {
       "schema_id": "cell.project.reference.author_owner",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2351,7 +2351,7 @@
     },
     {
       "schema_id": "cell.project.reference.saved_owner",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2384,7 +2384,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_entry",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2417,7 +2417,7 @@
     },
     {
       "schema_id": "cell.project.reference.effect",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2450,7 +2450,7 @@
     },
     {
       "schema_id": "cell.project.reference.delta",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2483,7 +2483,7 @@
     },
     {
       "schema_id": "cell.project.reference.diff",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2516,7 +2516,7 @@
     },
     {
       "schema_id": "cell.project.reference.request",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2549,7 +2549,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_node",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2582,7 +2582,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_root",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2615,7 +2615,7 @@
     },
     {
       "schema_id": "cell.project.reference.terminal_result",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2648,7 +2648,7 @@
     },
     {
       "schema_id": "cell.project.reference.state_root",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2681,7 +2681,7 @@
     },
     {
       "schema_id": "cell.project.reference.wal_frame",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2714,7 +2714,7 @@
     },
     {
       "schema_id": "cell.project.reference.checkpoint",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2747,7 +2747,7 @@
     },
     {
       "schema_id": "cell.project.reference.publication_plan",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2780,7 +2780,7 @@
     },
     {
       "schema_id": "cell-project-refs",
-      "schema_version": 1,
+      "schema_version": 3,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2995,6 +2995,26 @@
       "owner": "db/src/project_layout.rs",
       "type": "ProjectManifest",
       "reason": "Metadata-shaped model used by current reference-session API projections and residual managed/import/migration parsing code. It is not the sole reference project.json file writer (ProjectBootstrap); this review does not claim all residual readers are removed or that legacy project import is supported. No fake retired schema identity is introduced."
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "type": "Delta",
+      "reason": "Strict schema-1 cell.render_recipe.edit payload nested in Project Domain delta/history, not a standalone author envelope. Validates exact asset/request/revision, canonical full before/after, unchanged resource refs and original RenderRecipe reducer, with 1 MiB delta and 2 MiB paired Diff budgets."
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "type": "Noop",
+      "reason": "Strict schema-1 cell.render_recipe.noop ephemeral request-bound proof generated only after original reducer validation; not persistent author data or a standalone envelope. is_noop_action binds asset/request and rejects forged proof; transition accepts only the edit Delta."
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "type": "SpatialDelta",
+      "reason": "Strict schema-1 cell.scene.spatial_effect nested Scene/Prefab typed delta inside Project history. Exact asset/prefab/request/canonical before-after images are re-executed through the original spatial reducer; dependency-changing results rejected; 4 MiB delta and 8 MiB paired Diff remain bounded, no standalone Scene/Prefab author codec."
+    },
+    {
+      "owner": "editor/ui/src/structure_effect.rs",
+      "type": "StructureEffect",
+      "reason": "Strict schema-1 cell.ui.structure_effect nested reversible UI structure payload in Project typed history. Original request, exact asset/revision and canonical before/after are validated through the full UI reducer; same-value proof is ephemeral, 4 MiB delta/8 MiB paired Diff do not create a second author envelope."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3793,6 +3813,56 @@
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.command_result",
       "policy": "command_result_wire projects the exact typed ProjectCommandResultState into a bounded output-only observation. Available preserves original details; Expired preserves fact and marks body unavailable; Unknown preserves reconciliation requirement. Native and opt-in browser callers share this converter; input/current permissions remain ProjectSession-owned."
+    },
+    {
+      "owner": "editor/ui/src/domain_full.rs",
+      "format": "cell.ui",
+      "policy": "Bounded non-AST source-shape preflight only. Original byte/depth limits and a controlled lexical/source-allocation prepass precede the unchanged serde_json::Deserializer::from_slice with original DeserializeSeed/Visitors. Current nodes/classes/stylesheet are counted; duplicate/unknown top-level fields, incomplete nodes and decoder.end remain rejected. Structural-string errors are fixed bounded diagnostics rather than Debug copies of author input. The new helper does not accept JSON/domain syntax or replace schema/complete author validation; CountingWriter still serializes nested metrics DTOs only, with no independent envelope or write authority."
+    },
+    {
+      "owner": "project/src/domain_preparation.rs",
+      "format": "cell.ui",
+      "policy": "Process-only retained opener with optional runtime-only usage report. Default new hook wraps old digest/length validation and usageNone with original successful settlement. Some may only prove complete same-call temporary stage usage, nonzero and within unchanged opening upper; actual work=max(old fee,reported), never discounted. Original source scan/peak/pool/current descriptor/schema/topology/canonical/metrics and Err/executedNoneburn remain. No Serde call, persisted stamp, wire, author/reader credit or new pool. The domain contract explicitly permits a closed pure semantic rule family only through unforgeable full-opener success bound to complete immutable AST/input/owner/codec/schema/current full rule/budget context; Clone or modified roots cannot inherit it. This does not waive physical/source hash/permission/original upper/work or complete cause/Diff checks; mutable/unknown adapters retain default full validation."
+    },
+    {
+      "owner": "editor/ui/src/project_adapter.rs",
+      "format": "cell.ui",
+      "policy": "Retained opening first checks exact immutable owning owner/schema/metrics/references. Only the explicitly closed fixed pure-rule family may use root-local fully completed opening success under current RuleKey and fresh full input hash/length; it retains original work plus hash/frame fee, original stage bound and all Core upper/physical/source/permission/cause/Diff gates. Any unknown/mismatch uses the current complete A fallback: fresh sealed decode, same registry/budget, one-tree/two-lower/one native Widget build, full profile/canonical/current author equality; custom preserves original full validations and usageNone. Pure proof is process-only, not a persisted marker, external reader lease, CAS existence result or author permission."
+    },
+    {
+      "owner": "editor/ui/src/source_shape_allocation.rs",
+      "format": "cell.ui",
+      "policy": "Process-only no-allocation lexical/depth counting for the original SourceShape Visitor allocation upper; no Serde call, header, schema acceptance, author DTO or writer. The literal active-key union mirrors only fields the existing Visitors actually deserialize; inactive literal values follow IgnoredAny and escaped keys stay conservative. Locked serde_json 1.0.151/serde_core 1.0.229 fast64/float-roundtrip scratch/Bigint bounds and needs_drop<Number> guard qualify PRECISE targets; unsupported targets retain the original full-source prefee and original Some opening upper. Original byte/depth/work pools and the real Serde/domain rejection remain unchanged; mathematical/runtime validity needs independent QA."
+    },
+    {
+      "owner": "editor/ui/src/retained_open_usage.rs",
+      "format": "cell.ui",
+      "policy": "Borrowed intraprocess temporary allocation projection only, not JSON acceptance, validation seal, author codec or persistent DTO. Counts original same-call IR plus current registry/native factory identity and qualified style/callback registration, actual typed-ID/Serde Content strings, pending/lower/tree/source-key/layout/Builder/Slot/widget/empty-font/LRU/canonical families. Only fixed empty-CSS simple Label/layout subset is opt-in; unsupported/custom or unclosed growth returns None and original fees. Original upper/peak/pool, workmax and Errburn are unchanged; mathematical proof needs independent Astra/unique Sol QA. Only the two shared append-only canonical output buffers may use actual single-allocation capacity credit after actual initial==final capacity and raw==canonical, while caller has checked canonical==current owning bytes. General Vec cumulative growth formula and original staged_bytes<=old_stage guard remain. Any growth/noncanonical/unknown result returns None/original fees; this is not serialized evidence or a new pool. Numeric allocation is counted from all named validated typed StoredSlot/Item/Length/Axis/Dock fields (including optional max values), retaining the original 2480 worst-case bytes per actual wire number; no JSON rescan or syntax acceptance change. Only the fresh lowered-IR and Widget children Vec use zero allocation for empty children, with unchanged cumulative 2cap charge for nonempty vectors. SourceShape, original guard/qualification/upper and all writer/Core/Cold/pool behavior remain unchanged. Current sealed native path pays the actual one tree/two lower/one Widget build, and each real edge clones its actual parent descriptor (parent tag, not child tag). The source closure includes composition private construction and public validate-then-split entry. This removes actual duplicate work only, without new acceptance authority, fee-guard credit, cache, pool or persistent field."
+    },
+    {
+      "owner": "editor/ui/src/retained_open_proof.rs",
+      "format": "cell.ui",
+      "policy": "Runtime-only fixed pure opening rules: RuleKey binds rule TypeIds, actual registry and default Theme recipe identities/types, compiled feature set, full persistence descriptor/schema and original LayoutBudget. Eligibility is the closed resource-free/empty-CSS/attrs/slots/attachment/Plot simple native subset. FullyValidatedOpening can only mint after original complete decode and Widget validation. Canonical Compare plus complete root construction/metadata/budget success issues inline OnceLock root evidence; ordinary opens/Clone/derived roots do not inherit it. Current matches recompute full raw hash and match owner/schema/length/current rules; fixed frame and hash work are explicitly paid, original work/upper/peak/pools/Errburn remain. No Serde DTO, wire/version, physical existence/permission credit, arbitrary mint, cache of another root or persistent marker."
+    },
+    {
+      "owner": "project/src/change_set.rs",
+      "format": "cell.project.reference.diff",
+      "policy": "Intraprocess dual-Diff Arc<Vec<ProjectChange>> ownership only. Original constructors independently Arc-wrap vectors; Clone shares immutable payload; writes use COW or local handle replacement. Backup/recovery/public logical slices are unchanged. Domain-only data alias requires unique outer data, same logical ID and complete native paired contents; operations/permission/origin/root do not share via this operation. Full shell counts two new Arc owners; shared shell excludes only actual shared Diff owners/deep payload. No new Serde boundary, wire/version or validation authority."
+    },
+    {
+      "owner": "project/src/domain_result_allocation.rs",
+      "format": "cell.project.reference.diff",
+      "policy": "Closed process-only Native Projection of independently reconstructed N paired Diff and local shell. Complete pre-alias N capacity/deep projection remains original work/stage input. Optional lookup/Eq/drop/shell/refcount separately prepaid above success floor with max(projection.work,projection.bytes)*4. Only actual inner Arc alias allows incremental resident=independent shell. No refund/new pool/upper reduction/persistent codec."
+    },
+    {
+      "owner": "project/src/reference_format/load_diff_loan.rs",
+      "format": "cell.project.reference.diff",
+      "policy": "Same-Cold-job data candidate from validated current M history only, after independent original N reducer/after/paired Diff expectedRef checks. Complete project/role/version/Entry Ref/Request Ref/both Diff Ref/logical identity required. No encoding M to manufacture a match or N validation credit. Bounded count/height precharges borrowed DB indexed get scan, no Vec HistoryIter/collect/cache/payload copy. Unknown/mismatch/optional-work shortage retains original N. No wire/version/Role/holder/physical-source/permission credit."
+    },
+    {
+      "owner": "project/src/reference_format/history_ledger/reuse.rs",
+      "format": "cell.project.reference.history_root",
+      "policy": "Process-only node-prefix allocation accounting for exactly three same-state new-empty append-only maps: ReuseCauseScratch.visited and EntryReuse.bytes_read/facts_read. Actual Vacant insertion prepays cumulative Native node-prefix stage and unchanged resident delta; old worst split/search work remains. Existing-key replace allocates no nodes. Wrapper no Clone/import/remove/clear/mutable-map API; readonly Deref can clone a separate bare map but cannot import paid nodes/capacity back. Same-table epoch allocation is not fresh/strong fact credit; original epochs/read/hash rules remain. Entries/causes/resolved, generic reserve helper, IO/current hooks/None/upper/pools/wire unchanged. No new Serde/DTO/version/family/Role/holder/cross-state credit."
     }
   ],
   "serialization_boundary_audit": [
@@ -4061,10 +4131,10 @@
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
-      "function": "flush",
+      "function": "encode_bounded",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "review": "owned_envelope_codec_or_nested_payload Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": [
         "cell.automation_request",
         "cell.automation_reply",
@@ -4644,7 +4714,7 @@
     },
     {
       "owner": "editor/blueprint/src/embedded_incremental_adapter.rs",
-      "function": "validate_embedded_blueprint_delta",
+      "function": "validate_scoped_blueprint_delta",
       "serde_call": "serde_json::from_value",
       "count": 3,
       "review": "nested_dto_or_third_party; MoveBatch, MemberDelta and NodeDelta remain schema-1 internal deltas; validates owning asset/definition, complete refs, budgets and scalar/member-kind constraints before an embedded transition",
@@ -4728,10 +4798,10 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "scope",
+      "function": "prepare_moves_with_noop",
       "serde_call": "serde_json::to_string",
       "count": 4,
-      "review": "nested_dto_or_third_party; move preparation emits before/after node and GroupMoveImage presentation DTOs in forward/reverse semantic diffs; current lexical inventory attributes these outer preparation calls to its preceding inner scope helper",
+      "review": "nested_dto_or_third_party; prepare_moves_with_noop emits before/after node and GroupMoveImage presentation DTOs in forward/reverse semantic diffs. These calls belong to the actual outer preparation body after the local scope helper has ended.",
       "families": []
     },
     {
@@ -5040,7 +5110,7 @@
     },
     {
       "owner": "editor/scene/src/blueprint_incremental.rs",
-      "function": "open_host",
+      "function": "open_host_embedded",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload; captures the wire shell of the owning adapter-decoded host only after behavior/location/reference validation; parsing Value does not admit arbitrary author bytes",
@@ -5211,10 +5281,10 @@
     },
     {
       "owner": "editor/scene/src/project_adapter.rs",
-      "function": "convert",
+      "function": "author_value",
       "serde_call": "serde_json::to_value",
       "count": 1,
-      "review": "nested_dto_or_third_party; encodes a typed component DTO for recursive canonical SemanticValue projection; current lexical inventory attributes the enclosing encoder to its inner convert helper",
+      "review": "nested_dto_or_third_party; author_value encodes a typed component DTO for recursive canonical SemanticValue projection. This call belongs to the actual enclosing encoder body after the local convert helper has ended.",
       "families": []
     },
     {
@@ -5283,10 +5353,10 @@
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
-      "function": "apply_with_sources",
+      "function": "apply_with_allocation",
       "serde_call": "serde_json::from_value",
       "count": 2,
-      "review": "nested_dto_or_third_party; decodes namespaced ui.edits Slot DTOs with complete widget references for the existing bounded batch layout command; the document operation validates Slot/layout policy",
+      "review": "nested_dto_or_third_party; the existing full UI reducer moved behind apply_with_allocation, decoding the original Plot binding and namespaced ui.edits StoredSlot DTOs with complete owning widget references; apply_with_sources delegates without allocation, while Reference uses the pre-admitted nonce path. No new document format or broader operation profile.",
       "families": []
     },
     {
@@ -5538,10 +5608,10 @@
     },
     {
       "owner": "project/src/asset_query.rs",
-      "function": "flush",
+      "function": "bounded_json",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_or_third_party Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": []
     },
     {
@@ -6444,7 +6514,7 @@
     },
     {
       "owner": "editor/scene/src/render_recipe_actions.rs",
-      "function": "candidate",
+      "function": "candidate_from_document",
       "serde_call": "serde_json::from_value",
       "count": 5,
       "review": "nested_dto_or_third_party",
@@ -6552,10 +6622,10 @@
     },
     {
       "owner": "blueprint_function/src/wire.rs",
-      "function": "flush",
+      "function": "serialize_bounded",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits; the same bounded writer also encodes the distinct buffer control role, never binary payload; typed messages reuse this byte bounded writer after actual library validation and pass the same strict typed JSON node/depth/string/allocation gate after encoding",
+      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits; the same bounded writer also encodes the distinct buffer control role, never binary payload; typed messages reuse this byte bounded writer after actual library validation and pass the same strict typed JSON node/depth/string/allocation gate after encoding Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": [
         "cell.scalar_wire",
         "cell.buffer_wire",
@@ -6699,18 +6769,18 @@
     },
     {
       "owner": "editor/blueprint/src/public_interface.rs",
-      "function": "flush",
+      "function": "bounded_readonly_metadata",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes",
+      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": []
     },
     {
       "owner": "editor/blueprint/src/public_interface.rs",
-      "function": "flush",
+      "function": "bounded_readonly_metadata",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes",
+      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": []
     },
     {
@@ -7459,10 +7529,10 @@
     },
     {
       "owner": "editor/ui/src/author_codec.rs",
-      "function": "encode_nodes_with_definition",
+      "function": "encode_nodes_with_definition_capacity",
       "serde_call": "serde_json::to_writer_pretty",
       "count": 1,
-      "review": "borrowed owning cell.ui canonical full document writer and bounded encoded-length sink; exact same field order for overlays and base",
+      "review": "Shared borrowed owning cell.ui canonical document writer and bounded append-only encoded-length sink; original public entry passes None/Vec::new. Private fallible capacity hint preserves every field/order/node-overlay/Inline/Shared attachment branch and byte bound, returns actual initial capacity, and supplies no identity or result-length authority.",
       "families": [
         "cell.ui"
       ]
@@ -7608,10 +7678,10 @@
     },
     {
       "owner": "publish/src/input.rs",
-      "function": "flush",
+      "function": "encoded_size_within",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "derived opt-in publication performance JSONL output; no author source or project envelope serializer",
+      "review": "derived opt-in publication performance JSONL output; no author source or project envelope serializer Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
       "families": []
     },
     {
@@ -8304,10 +8374,10 @@
     },
     {
       "owner": "project/src/reference_format/codec.rs",
-      "function": "encode",
+      "function": "encode_profile",
       "serde_call": "serde_json::to_writer",
       "count": 2,
-      "purpose": "Actual free Serde call only; declaration binding is not behavior/admission proof."
+      "purpose": "Shared bounded original formatter: actual Count/Buffer to_writer passes after native shape audit, exact byte-count/stability and lexical checks. encode_for_role selects profile(role) with cap<=role.cap; legacy encode retains Control choice. This call-site registration is not runtime admission proof."
     },
     {
       "owner": "project/src/reference_format/codec.rs",
@@ -8522,6 +8592,168 @@
       "review": "nested_dto_or_third_party",
       "families": [],
       "purpose": "Serialize original complete metadata_only ProjectResourceArchiveSourceView under exact project, PR, cursor, source and head guards after all archived asset.view permissions are rechecked. No body, local CAS or Restore authority is inferred."
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party; serialize the real ordered ChildLink/StoredSlot array once per parent into readonly ui.child_links_canonical Text, preserving exact JSON float spelling including signed zero and explicit Slot fields for complete Diff. This is a source-bound semantic witness, not a document writer or new envelope; its string/escaping costs remain in the original preparation budget.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/domain_full.rs",
+      "function": "count_json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party; stream existing complete snapshot/schema/node DTO serialization into a checked CountingWriter that retains only a u64 byte count, rejects checked_add overflow and writes no author bytes. Used for original-root cached preparation metrics; it does not publish a document, validate source authority or create a new format.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/project_adapter.rs",
+      "function": "confirmed_property_pin",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Serializes exact target SemanticRef only as deterministic local Pin derivation input with request ID and expected revision; no persisted envelope or relaxed target identity.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "snapshot_for_owner_with_source",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Read-only complete component author_record witness in SemanticSnapshot preserves exact persistent fields and signed zero; this is query/Diff data, not author storage.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "new",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "ConfirmedSceneIds local allocation domain includes the complete validated SemanticRef; existing asset/revision/request namespace is retained, not a new storage envelope.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "function": "bounded_json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Lexically attributed nested Count writer in bounded_json counts request/delta/paired Diff without constructing an oversized Vec; no author serialization or separate format. Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "function": "validate_persisted",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Decodes only strict bounded nested Delta; validate binds schema/version/asset/request/revision and canonical images then compares original RenderRecipe reducer result and references.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "function": "prepare_action",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "Encodes request-bound ephemeral Noop or reversible nested Delta after original reducer/unchanged refs and size checks; only changed Delta enters Project Domain history.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "function": "is_noop_action",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Exact equality against regenerated private Noop binds same original asset/request/revision after reducer validation; does not publish a new envelope.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/recipe_working.rs",
+      "function": "transition",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Strict Delta decode revalidates source image and original reducer before selecting forward/reverse canonical result; not an alternate author decoder.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "function": "json_len",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Lexically attributed Count/Output writer paths bound spatial Delta/Diff/request encoding before allocation; they are nested payload budget helpers, not file writers. One existing call in this actual Rust body; the former flush/count2 entry joined two completed local-impl contexts and is now split without changing total calls.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "function": "bounded_request",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Lexically attributed Count/Output writer paths bound spatial Delta/Diff/request encoding before allocation; they are nested payload budget helpers, not file writers. One existing call in this actual Rust body; the former flush/count2 entry joined two completed local-impl contexts and is now split without changing total calls.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "function": "validate_persisted",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Strict SpatialDelta verifies exact asset/prefab/request/revision, canonical images, unchanged refs and original spatial reducer under existing budgets.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "function": "prepare_action",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Serializes validated nested SpatialDelta with complete request and exact before/after; current source/references and Diff budgets precede admission.",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/spatial_working.rs",
+      "function": "transition",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Decodes only strict internal SpatialDelta, checks owner/source and verifies original reducer before reopening the same Scene/Prefab codec.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/structure_effect.rs",
+      "function": "bounded_request",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Lexically attributed Buffer writer in bounded_request caps the ephemeral request witness at 256 KiB, no new format or author storage. Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/structure_effect.rs",
+      "function": "decode",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Counts the nested structure effect and exact paired Diff against original 4/8 MiB limits, before accepting its source/request identity and reducer equivalence.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/structure_effect.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Strict nested StructureEffect rejects unknown fields/schema/version/asset/operation and re-executes the unchanged full UI reducer on canonical source bytes.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/structure_effect.rs",
+      "function": "prepare_structure",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "Encodes either validated reversible StructureEffect or ephemeral exact-request proof only after full UI reducer; zero-change proof is not allowed as persistent history.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "measured_len_nodes_compare",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "Private full-opener measurement uses the original borrowed DocumentView and BoundedWriter with a nonallocating full raw Compare sink. Every output chunk and final raw length must match; noncanonical input returns false while the original canonical count/error rules remain. It substitutes the original measurement sink, not a second wire format or author root. No output Vec is allocated.",
+      "families": [
+        "cell.ui"
+      ]
     }
   ]
 }

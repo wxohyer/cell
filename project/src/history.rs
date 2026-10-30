@@ -68,11 +68,16 @@ mod import_prepare;
 mod import_staging;
 #[path = "relation_validation.rs"]
 mod relation_validation;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "saved_document_root_lease.rs"]
+mod saved_document_root_lease;
 pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
 };
+#[cfg(feature = "memory-first-authoring")]
+pub use saved_document_root_lease::ProjectSavedRootLease;
 #[path = "content_replace.rs"]
 mod content_replace;
 #[path = "save_all.rs"]
@@ -110,6 +115,8 @@ pub use reference_resource_archive::{
     ProjectResourceArchiveSourceView,
 };
 #[cfg(feature = "memory-first-authoring")]
+#[path = "reference_domain_full.rs"]
+pub(crate) mod reference_domain_full;
 #[path = "reference_resource_prepare.rs"]
 pub(crate) mod reference_resource_prepare;
 #[path = "reference_resource_save.rs"]

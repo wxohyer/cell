@@ -135,10 +135,15 @@ fn borrowed_canonical_matches_prior_wire_for_composition_variants() {
         domain: Some([-2., 2.]),
     });
     let compare = |doc: &LayoutDocument| {
+        let original = encode_document(doc, usize::MAX).unwrap();
         assert_eq!(
-            encode_document(doc, usize::MAX).unwrap(),
+            original,
             crate::layout_document::composition::legacy_encode_oracle(doc)
         );
+        let (hinted, initial) =
+            encode_document_with_capacity(doc, original.len(), original.len()).unwrap();
+        assert_eq!(hinted, original);
+        assert_eq!(initial, hinted.capacity());
     };
     compare(&doc);
     let mut replacement = definition.clone();
@@ -151,6 +156,17 @@ fn borrowed_canonical_matches_prior_wire_for_composition_variants() {
         usize::MAX,
     )
     .unwrap();
+    let (hinted, initial) = encode_nodes_with_definition_capacity(
+        &doc,
+        doc.nodes.values(),
+        doc.attachment.as_ref(),
+        Some(&replacement),
+        actual.len(),
+        Some(actual.len()),
+    )
+    .unwrap();
+    assert_eq!(hinted, actual);
+    assert_eq!(initial, hinted.capacity());
     let mut expected = doc.clone();
     if let BehaviorSource::Inline { definition } = &mut expected.attachment.as_mut().unwrap().source
     {
@@ -178,4 +194,23 @@ fn borrowed_canonical_matches_prior_wire_for_composition_variants() {
     doc.attachment = None;
     doc.plot_curves.clear();
     compare(&doc);
+}
+
+#[test]
+fn retained_capacity_hint_preserves_canonical_limits_and_records_actual_growth() {
+    let mut doc = LayoutDocument::new("hint writer", UiLayoutNode::new("OverlayPanel"));
+    doc.nodes.get_mut(&doc.root).unwrap().text = "q\n".repeat(4096);
+    let original = encode_document(&doc, usize::MAX).unwrap();
+    for hint in [0, 1, original.len()] {
+        let (hinted, initial) = encode_document_with_capacity(&doc, original.len(), hint).unwrap();
+        assert_eq!(hinted, original);
+        if hint < original.len() {
+            assert!(hinted.capacity() > initial);
+        } else {
+            assert_eq!(hinted.capacity(), initial);
+        }
+    }
+    assert!(encode_document_with_capacity(&doc, original.len(), original.len() + 1).is_err());
+    assert!(encode_document_with_capacity(&doc, original.len() - 1, original.len() - 1).is_err());
+    assert_eq!(encode_document(&doc, usize::MAX).unwrap(), original);
 }

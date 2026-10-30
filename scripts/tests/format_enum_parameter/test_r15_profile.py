@@ -46,8 +46,8 @@ class R15ProfileTests(unittest.TestCase):
   self.assertEqual(self.errors(),[])
   self.assertIn(CFG,self.original[SCHEMA]);self.assertIn(MERGE,self.original[CODEC])
   self.assertEqual(set(CHECKER._EPH_METHOD_PROFILE)-{'Budget.visit','Budget.maintenance_slice'},
-                   {'require','ObjectRef.check','ObjectBatch.put','ObjectBatch.raw','read_raw','read','derive_image','derive_change'})
-  self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE),10)
+                   {'require','ObjectRef.check','ObjectBatch.put','ObjectBatch.raw','read_raw','read','decode_envelope','read_with_context','derive_image','derive_change','derive_domain_allocation','required_option','Budget.resident','Budget.stage','Budget.with_escrow','Budget.take_allowance','profile','encode','encode_for_role','encode_profile'})
+  self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE),22)
   self.replace(SCHEMA,'pub image: ImageId,','pub /* same field */ image : ImageId,');self.assertEqual(self.errors(),[])
   self.replace(SCHEMA,'#[cfg(feature = "memory-first-authoring")]','#[cfg ( feature = "memory-first-authoring" )]');self.assertEqual(self.errors(),[])
  def test_22_feature_cfg_is_one_exact_direct_conversion_only(self):

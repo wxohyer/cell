@@ -1,5 +1,17 @@
 # 项目引用状态格式
 
+> 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
+> 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
+> 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
+
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
+及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
+allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
+D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成记录。本文下方既有版本／历史
+段落只保留阶段决策，不能覆盖当前源码／registry，也不能作为新版能力通过证明。
+旧项目兼容/迁移及旧writer握手不恢复，RawBody/领域codec/API/IDB版本不一律改3。
+
 2026-10-28当前补充：C2–C5联合资源生命周期候选已统一ResourceArchive与稀疏Saved；
 具体字段、原预算及兼容拒绝边界见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
 下文保留早期纵切片设计，不能以旧owner等集或Folders trash约定解释当前候选；

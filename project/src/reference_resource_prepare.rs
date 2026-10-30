@@ -8,7 +8,7 @@ pub(crate) struct ReferenceResourceTask {
 }
 pub(crate) struct ReferenceResourceCompletion {
     pub(super) input: Box<ResourcePreparationInput>,
-    pub(super) result: Result<ResourceProposalOutput, ProjectCommandError>,
+    pub(super) result: Result<ResourcePreparationOutput, ProjectCommandError>,
 }
 /// 只在原作业创建时消耗一次的分配器；续接拿到的是两个 Budget，不保留可再充值的 token。
 struct ResourcePreparationBudgets {
@@ -49,6 +49,7 @@ impl ResourcePreparationBudgets {
 pub(super) struct ResourcePreparationInput {
     pub ticket: super::reference_maintenance::ReferenceMaintenanceTicket,
     pub request: ProjectSessionEditRequest,
+    pub request_bytes: u64,
     pub source: ProjectResourceState,
     pub domains: Vec<Arc<dyn ProjectDomainAdapter>>,
     pub at: chrono::DateTime<chrono::Utc>,
@@ -65,9 +66,59 @@ pub(super) struct ResourcePreparationInput {
     pub roots_archive: Arc<refs::ResourceArchive>,
     pub budget: refs::Budget,
     pub history_budget: refs::Budget,
+    pub physical_read: Option<refs::PhysicalReadCapture>,
+}
+pub(super) enum ResourcePreparationOutput {
+    /// 无CAS/成员证明信用，仅原RAM typed语义；完整Saved身份在完成端再核。
+    SavedPresentTyped(SavedPresentTypedProposal),
+    /// 其它所有路径沿原完整witness，不能用OptionNone绕过。
+    WithWitness(ResourceProposalOutput),
+}
+pub(super) struct SavedPresentTypedProposal {
+    pub owner: AssetId,
+    pub author: refs::AuthorOwner,
+    pub saved: refs::SavedOwner,
+    pub root: crate::ProjectDocumentRootId,
+    pub applied: Option<crate::ProjectDomainDeltaResult>,
+    pub physical: refs::PhysicalReadObservation,
+}
+impl ResourcePreparationOutput {
+    pub(super) fn into_witness(self) -> Result<ResourceProposalOutput, ProjectCommandError> {
+        match self {
+            Self::WithWitness(output) => Ok(output),
+            Self::SavedPresentTyped(_) => Err(refs::invalid(
+                "typed RAM proposal cannot replace mandatory resource witness",
+            )),
+        }
+    }
+    pub(super) fn witness(&self) -> Result<&ResourceProposalOutput, ProjectCommandError> {
+        match self {
+            Self::WithWitness(output) => Ok(output),
+            Self::SavedPresentTyped(_) => Err(refs::invalid(
+                "SavedAbsent requires original complete witness",
+            )),
+        }
+    }
+    pub(super) fn take_domain(
+        &mut self,
+    ) -> Result<Option<super::reference_domain_full::PreparedDomainAction>, ProjectCommandError>
+    {
+        match self {
+            Self::WithWitness(output) => Ok(output.domain.take()),
+            Self::SavedPresentTyped(output) => Ok(Some(
+                super::reference_domain_full::PreparedDomainAction::Typed(
+                    output
+                        .applied
+                        .take()
+                        .ok_or_else(|| refs::invalid("typed RAM proposal already consumed"))?,
+                ),
+            )),
+        }
+    }
 }
 pub(super) struct ResourceProposalOutput {
     pub proposal: Option<ProjectChangeSet>,
+    pub domain: Option<super::reference_domain_full::PreparedDomainAction>,
     pub verified_sources: refs::ObjectBatch,
     pub witness: refs::FrozenResourceSource,
     pub allocation: Option<refs::ResourceAllocation>,
@@ -119,8 +170,52 @@ fn bounded_resource_future<'a, F: std::future::Future>(
 async fn run_original<S: AsyncStorage>(
     storage: &S,
     input: &mut ResourcePreparationInput,
-) -> Result<ResourceProposalOutput, ProjectCommandError> {
+) -> Result<ResourcePreparationOutput, ProjectCommandError> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let _trace_scope = refs::Budget::visit_scope_for_test("resource.prepare");
     let project = input.source.catalog.project_id;
+    let attempt = super::reference_domain_full::try_typed_before_witness(input)?;
+    let attempt = match attempt {
+        super::reference_domain_full::DomainTypedAttempt::Typed(applied) => {
+            let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
+            else {
+                return Err(refs::invalid("typed attempt action"));
+            };
+            let owner = *asset;
+            if let Some(saved) = input.selections.get(&owner).cloned() {
+                let author = input
+                    .owners
+                    .get(&owner)
+                    .cloned()
+                    .ok_or_else(|| refs::invalid("typed RAM author owner"))?;
+                let root = input
+                    .source
+                    .working_copies
+                    .get(&owner)
+                    .ok_or_else(|| refs::invalid("typed RAM source root"))?
+                    .bytes
+                    .root_identity();
+                let capture = input
+                    .physical_read
+                    .clone()
+                    .ok_or_else(|| refs::invalid("typed RAM physical capture missing"))?;
+                let physical = capture.observe(storage, &mut input.budget).await?;
+                return Ok(ResourcePreparationOutput::SavedPresentTyped(
+                    SavedPresentTypedProposal {
+                        owner,
+                        author,
+                        saved,
+                        root,
+                        applied: Some(applied),
+                        physical,
+                    },
+                ));
+            }
+            // Absent仍须完整来源证明，但保留同一次prepare结果/A，不二次调用。
+            super::reference_domain_full::DomainTypedAttempt::Typed(applied)
+        }
+        other => other,
+    };
     let completion = input
         .prefix
         .take()
@@ -246,18 +341,42 @@ async fn run_original<S: AsyncStorage>(
         related.len() <= refs::MAX_OWNER_SET_DIFFERENCES,
         "resource related source image bound",
     )?;
+    // source已由原prefix完成端和实际StateRoot绑定；Images只查真实需要的CAS路径，
+    // 不把RAM索引投影的字节混入原pending，也不加载无关历史Images sibling。
+    let warm_images = refs::warm_image_lookup::WarmImageLookup::new(
+        project,
+        &source,
+        &header.images,
+        &mut input.budget,
+    )?;
+    let proof_slots = related
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(8))
+        .ok_or_else(|| refs::budget("resource related proof capacity"))?;
+    let mut proof_native = refs::native_allocation::Native(0);
+    proof_native
+        .vector::<refs::IndexMembership>(proof_slots)
+        .ok_or_else(|| refs::budget("resource related proof allocation"))?;
+    input.budget.work(proof_native.0)?;
+    input.budget.stage(proof_native.0)?;
+    input.budget.resident(proof_native.0)?;
     let mut related_images = Vec::new();
+    related_images
+        .try_reserve_exact(related.len())
+        .map_err(|_| refs::budget("resource related proof allocation failed"))?;
+    refs::require(
+        related_images.capacity() <= proof_slots,
+        "resource related proof controlled capacity",
+    )?;
     for image in related {
-        related_images.push(input.images.membership(
-            &image.to_string(),
-            project,
-            &mut proof_objects,
-            &mut input.budget,
-        )?);
+        let key = refs::warm_image_lookup::image_key(image, &mut input.budget)?;
+        related_images.push(
+            warm_images
+                .proof_bounded(storage, &input.pending, &key, &mut input.budget)?
+                .await?,
+        );
     }
-    input
-        .pending
-        .merge_charged(&proof_objects, &mut input.budget)?;
     let witness = refs::FrozenResourceSource {
         source,
         header,
@@ -265,37 +384,60 @@ async fn run_original<S: AsyncStorage>(
         saved,
         related_images,
     };
-    let verified = refs::verify_resource_source(
-        storage,
-        &input.pending,
-        project,
-        &witness,
-        &mut input.budget,
-    )
-    .await?;
-    let verified_sources = refs::verify_resource_archive_context(
-        storage,
-        &input.pending,
-        project,
-        &witness.header,
-        verified.catalog.as_ref(),
-        &input.domains,
-        &witness.related_images,
-        &mut input.budget,
-    )
-    .await?;
+    let verified = {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _scope = refs::Budget::visit_scope_for_test("resource.verify_source");
+        refs::verify_resource_source(
+            storage,
+            &input.pending,
+            project,
+            &witness,
+            &mut input.budget,
+        )
+        .await?
+    };
+    let mut verified_sources = {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _scope = refs::Budget::visit_scope_for_test("resource.archive_context");
+        refs::verify_resource_archive_context(
+            storage,
+            &input.pending,
+            project,
+            &witness.source,
+            &witness.header,
+            verified.catalog.as_ref(),
+            &input.domains,
+            &witness.related_images,
+            warm_images,
+            &mut input.budget,
+        )
+        .await?
+    };
     if matches!(
         input.request.command.command,
         ProjectCommand::ApplySemanticAction { .. }
     ) {
-        return Ok(ResourceProposalOutput {
-            proposal: None,
-            verified_sources,
-            witness,
-            allocation: None,
-            copy: None,
-            content_bytes: BTreeMap::new(),
-        });
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _scope = refs::Budget::visit_scope_for_test("resource.domain_prepare");
+        let domain = super::reference_domain_full::prepare_after_witness(
+            storage,
+            input,
+            &witness,
+            &mut verified_sources,
+            attempt,
+        )
+        .await?;
+        return Ok(ResourcePreparationOutput::WithWitness(
+            ResourceProposalOutput {
+                proposal: None,
+                domain,
+                verified_sources,
+                witness,
+                allocation: None,
+                copy: None,
+                content_bytes: BTreeMap::new(),
+            },
+        ));
     }
     let (proposal, allocation, copy) = match &input.request.command.command {
         ProjectCommand::CreateAsset { .. } => {
@@ -464,14 +606,17 @@ async fn run_original<S: AsyncStorage>(
             content_bytes.insert(row.content.blob, Arc::new(bytes));
         }
     }
-    Ok(ResourceProposalOutput {
-        proposal: Some(proposal),
-        verified_sources,
-        witness,
-        allocation,
-        copy,
-        content_bytes,
-    })
+    Ok(ResourcePreparationOutput::WithWitness(
+        ResourceProposalOutput {
+            domain: None,
+            proposal: Some(proposal),
+            verified_sources,
+            witness,
+            allocation,
+            copy,
+            content_bytes,
+        },
+    ))
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(crate) fn capture_reference_resource_task(
@@ -542,6 +687,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         budget.work(overhead)?;
         budget.stage(overhead)?;
         budget.resident(overhead)?;
+        let physical_read = if matches!(&request.command.command,
+            ProjectCommand::ApplySemanticAction { asset, .. } if runtime.selections.contains_key(asset))
+        {
+            Some(runtime.capture_physical_read(&mut budget)?)
+        } else {
+            None
+        };
         let mut pending = refs::ObjectBatch::default();
         pending.merge_charged(&runtime.pending, &mut budget)?;
         let rows = runtime.pending_reservations.ordered(&mut budget)?;
@@ -555,6 +707,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             input: Box::new(ResourcePreparationInput {
                 ticket,
                 request: request.clone(),
+                request_bytes: request_bytes.len() as u64,
                 source: self.state.clone(),
                 domains: self.domain_adapters.clone(),
                 at: if super::reference_resources::is_topology_command(&request.command.command) {
@@ -580,6 +733,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 },
                 budget,
                 history_budget,
+                physical_read,
             }),
         })
     }

@@ -140,6 +140,7 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     principal: &cell_permission::PrincipalContext,
     ids: &mut G,
+    creation_budget: &mut Budget,
 ) -> Result<()> {
     let Some(template) = template else {
         return Ok(());
@@ -173,7 +174,31 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
         require(source_total <= 64 << 20, "template aggregate bodies")?;
         // 身份由原 Core 候选分配；只规范化目标正文，不重写工厂的外部来源。
         // 输入与实际入库输出各受原 64MiB 容量上限约束，不能只核原排版长度。
-        let bytes = canonical_author_content(domain.as_ref(), owner, &source)?;
+        let (working, bytes) = crate::domain_preparation::with_open_budget(
+            domain.as_ref(),
+            owner,
+            source.as_slice(),
+            creation_budget,
+            |budget, source, bounded| {
+                if !bounded {
+                    let upper = (source.len() as u64)
+                        .checked_mul(16)
+                        .and_then(|n| n.checked_add(65536))
+                        .ok_or_else(|| super::budget("template canonical/open upper"))?;
+                    budget.work(upper)?;
+                    budget.stage(upper)?;
+                    budget.resident(upper)?;
+                }
+                let (working, bytes) = crate::domain_preparation::open_canonical_root(
+                    domain.as_ref(),
+                    owner,
+                    source,
+                    descriptor.max_body_bytes,
+                )?;
+                let metrics = working.preparation_metrics();
+                Ok(((working, bytes), metrics))
+            },
+        )?;
         content_total = content_total
             .checked_add(bytes.len() as u64)
             .ok_or_else(|| budget("template canonical total body bytes"))?;
@@ -217,7 +242,7 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
             crate::ProjectWorkingCopy {
                 domain: domain.domain().to_string(),
                 revision: 0,
-                bytes: bytes.into(),
+                bytes: crate::ProjectDocumentBytes::with_baseline(working, bytes),
                 dirty: false,
             },
         );

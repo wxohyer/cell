@@ -110,7 +110,22 @@ pub(crate) fn prepare_reference_create(
 
     let source = adapter.create_document(owner)?;
     require_initial_buffer(&source, initial_bound, capacity_bound)?;
-    let canonical = refs::canonical_author_content(adapter.as_ref(), owner, &source)?;
+    let (working, canonical) = crate::domain_preparation::with_open_budget(
+        adapter.as_ref(),
+        owner,
+        source.as_slice(),
+        budget,
+        |_budget, source, _bounded| {
+            let (working, canonical) = crate::domain_preparation::open_canonical_root(
+                adapter.as_ref(),
+                owner,
+                source,
+                initial_bound,
+            )?;
+            let metrics = working.preparation_metrics();
+            Ok(((working, canonical), metrics))
+        },
+    )?;
     require_initial_buffer(&canonical, initial_bound, capacity_bound)?;
     drop(source);
 
@@ -134,7 +149,7 @@ pub(crate) fn prepare_reference_create(
         ProjectWorkingCopy {
             domain: adapter.domain().to_string(),
             revision: 0,
-            bytes: canonical.into(),
+            bytes: crate::ProjectDocumentBytes::with_baseline(working, canonical),
             dirty: true,
         },
     );

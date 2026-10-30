@@ -132,13 +132,14 @@ impl Runtime {
         principal: &cell_permission::PrincipalContext,
         fence: PublicationFence,
         history: &OperationHistory<crate::ProjectChangeSet>,
+        mut b: Budget,
     ) -> std::result::Result<Self, crate::creation_recovery::InitializationError> {
         fence.check(state.catalog.project_id)?;
         let bootstrap_path =
             cell_storage::VirtualPath::new(cell_storage::StorageScheme::Project, "project.json")
                 .map_err(io)?;
         let bootstrap = Bootstrap::new(state.catalog.project_id);
-        let bootstrap_bytes = encode(&bootstrap, CONTROL_BYTES, &mut Budget::cold())?;
+        let bootstrap_bytes = encode(&bootstrap, CONTROL_BYTES, &mut b)?;
         match storage.metadata_async(&bootstrap_path).await {
             Ok(meta) => {
                 require(
@@ -178,7 +179,6 @@ impl Runtime {
         state.validate().map_err(io)?;
         settings.validate().map_err(io)?;
         let project = state.catalog.project_id;
-        let mut b = Budget::cold();
         let mut objects = ObjectBatch::default();
         let mut images = Index::default();
         let mut author = Index::default();
@@ -229,57 +229,84 @@ impl Runtime {
                     .and_then(|n| n.checked_add(512))
                     .ok_or_else(|| budget("initial canonical resident upper"))?,
             };
-            let (body, reducer, canonical) = b.with_escrow(upper, |scope| {
-                scope.stage(input_bound)?;
-                scope.work(
-                    input_bound
-                        .checked_mul(3)
-                        .and_then(|n| n.checked_add(output.checked_mul(2)?))
-                        .ok_or_else(|| budget("initial canonical passes"))?,
-                )?;
-                let original = copy.bytes.materialize(output as usize)?;
-                scope.resident(original.len() as u64)?;
-                let canonical = match canonical_author_content(domain.as_ref(), owner, original) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        scope.stage(
-                            output
-                                .checked_mul(2)
-                                .ok_or_else(|| budget("failed canonical staging"))?,
+            // 物化前先收输入投影；领域首次 decode/canonical/open 由同一原 Budget
+            // 的 scanner + root upper 覆盖，不能只按正文长度给 UI 元数据免费信用。
+            b.work(input_bound)?;
+            b.stage(input_bound)?;
+            let original = copy.bytes.materialize(output as usize)?;
+            let (body, reducer, canonical) = crate::domain_preparation::with_open_budget(
+                domain.as_ref(),
+                owner,
+                original,
+                &mut b,
+                |b, original, bounded| {
+                    if bounded {
+                        let (root, canonical) = crate::domain_preparation::open_canonical_root(
+                            domain.as_ref(),
+                            owner,
+                            original,
+                            output,
                         )?;
-                        scope.resident(output)?;
-                        return Err(error);
+                        let metrics = root.preparation_metrics();
+                        let raw = objects.raw(project, Arc::from(canonical.as_slice()), b)?;
+                        return Ok(((raw, root, canonical), metrics));
                     }
-                };
-                scope.stage(
-                    (canonical.capacity() as u64)
-                        .checked_mul(2)
-                        .ok_or_else(|| budget("canonical vector staging"))?,
-                )?;
-                scope.resident(canonical.capacity() as u64)?;
-                let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
-                    + 8 * std::mem::size_of::<usize>()) as u64;
-                scope.stage(metadata)?;
-                scope.resident(
-                    (canonical.len() as u64)
-                        .checked_add(metadata)
-                        .ok_or_else(|| budget("canonical RawBody resident"))?,
-                )?;
-                scope.work(canonical.len() as u64)?;
-                let reducer = domain
-                    .open_working_state(owner, &canonical)?
-                    .ok_or_else(|| invalid("initial typed reducer unavailable"))?;
-                require(
-                    reducer.schema() == codec.working_schema,
-                    "initial working schema",
-                )?;
-                require(
-                    reducer.referenced_assets().is_empty(),
-                    "initial scalar profile has external references",
-                )?;
-                let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
-                Ok((raw, reducer, canonical))
-            })?;
+                    let legacy = |scope: &mut Budget| {
+                        scope.stage(input_bound)?;
+                        scope.work(
+                            input_bound
+                                .checked_mul(3)
+                                .and_then(|n| n.checked_add(output.checked_mul(2)?))
+                                .ok_or_else(|| budget("initial canonical passes"))?,
+                        )?;
+                        let original = copy.bytes.materialize(output as usize)?;
+                        scope.resident(original.len() as u64)?;
+                        let canonical =
+                            match canonical_author_content(domain.as_ref(), owner, original) {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    scope.stage(
+                                        output
+                                            .checked_mul(2)
+                                            .ok_or_else(|| budget("failed canonical staging"))?,
+                                    )?;
+                                    scope.resident(output)?;
+                                    return Err(error);
+                                }
+                            };
+                        scope.stage(
+                            (canonical.capacity() as u64)
+                                .checked_mul(2)
+                                .ok_or_else(|| budget("canonical vector staging"))?,
+                        )?;
+                        scope.resident(canonical.capacity() as u64)?;
+                        let metadata = (std::mem::size_of::<crate::ProjectDocumentBytes>()
+                            + 8 * std::mem::size_of::<usize>())
+                            as u64;
+                        scope.stage(metadata)?;
+                        scope.resident(
+                            (canonical.len() as u64)
+                                .checked_add(metadata)
+                                .ok_or_else(|| budget("canonical RawBody resident"))?,
+                        )?;
+                        scope.work(canonical.len() as u64)?;
+                        let reducer = domain
+                            .open_working_state(owner, &canonical)?
+                            .ok_or_else(|| invalid("initial typed reducer unavailable"))?;
+                        require(
+                            reducer.schema() == codec.working_schema,
+                            "initial working schema",
+                        )?;
+                        require(
+                            reducer.referenced_assets().is_empty(),
+                            "initial scalar profile has external references",
+                        )?;
+                        let raw = objects.raw(project, Arc::from(canonical.as_slice()), scope)?;
+                        Ok((raw, reducer, canonical))
+                    };
+                    b.with_escrow(upper, legacy).map(|value| (value, None))
+                },
+            )?;
             let semantic_digest = body.digest;
             // 规范化只改这次新项目候选的实际内容，不分配第二个revision/ID。
             let saved_revision = candidate.catalog.assets[&owner]
@@ -1223,8 +1250,29 @@ impl Runtime {
         storage: &S,
         context: &cell_storage::OperationContext,
     ) -> Result<()> {
+        self.verify_read_source_in(storage, context, None).await
+    }
+    pub(crate) async fn verify_read_source_with_budget<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        context: &cell_storage::OperationContext,
+        budget: &mut Budget,
+    ) -> Result<()> {
+        self.verify_read_source_in(storage, context, Some(budget))
+            .await
+    }
+    async fn verify_read_source_in<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        context: &cell_storage::OperationContext,
+        budget: Option<&mut Budget>,
+    ) -> Result<()> {
         context.check(0).map_err(io)?;
-        codec::verify_bootstrap(storage, self.project, context).await?;
+        if let Some(budget) = budget {
+            codec::verify_bootstrap_with_budget(storage, self.project, context, budget).await?;
+        } else {
+            codec::verify_bootstrap(storage, self.project, context).await?;
+        }
         let actual = codec::head_bytes(storage)
             .await?
             .ok_or_else(|| invalid("project HEAD missing"))?;
@@ -1248,6 +1296,31 @@ impl Runtime {
         record: &db::AssetRevision,
         domain: &dyn crate::ProjectDomainAdapter,
     ) -> Result<()> {
+        let mut budget = Budget::cold();
+        self.validate_saved_binding_in(storage, owner, record, domain, &mut budget, None)
+            .await
+    }
+    pub(crate) async fn validate_saved_binding_with_budget<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        owner: db::AssetId,
+        record: &db::AssetRevision,
+        domain: &dyn crate::ProjectDomainAdapter,
+        budget: &mut Budget,
+        context: &cell_storage::OperationContext,
+    ) -> Result<()> {
+        self.validate_saved_binding_in(storage, owner, record, domain, budget, Some(context))
+            .await
+    }
+    async fn validate_saved_binding_in<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        owner: db::AssetId,
+        record: &db::AssetRevision,
+        domain: &dyn crate::ProjectDomainAdapter,
+        b: &mut Budget,
+        reader_context: Option<&cell_storage::OperationContext>,
+    ) -> Result<()> {
         require(record.asset_id == owner, "Saved read exact revision owner")?;
         let Some(selected) = self.selections.get(&owner) else {
             // SparseSaved没有当前选择时仍是原精确版本读；底层owner/hash/domain校验保持。
@@ -1257,13 +1330,251 @@ impl Runtime {
         if record.id != selected.revision {
             return Ok(());
         }
-        let mut b = Budget::cold();
-        let content = saved_content_reference(self.project, selected, record, &mut b)?;
+        let content = saved_content_reference(self.project, selected, record, b)?;
         let r = self
             .images
-            .get(&selected.image.to_string(), &mut b)?
+            .get(&selected.image.to_string(), b)?
             .ok_or_else(|| invalid("selected image missing"))?;
-        let image: Image = codec::read(storage, r, self.project, Role::Image, &mut b).await?;
-        verify_saved_image(self.project, selected, &content, &image, domain, &mut b)
+        let image: Image = if let Some(context) = reader_context {
+            // 原 lexical preflight 失败不会返回已用 work；先扣其最大控制输入投影。
+            b.work(
+                CONTROL_BYTES
+                    .checked_add(100_000)
+                    .ok_or_else(|| budget("Saved Image projection overflow"))?,
+            )?;
+            codec::read_with_context(storage, r, self.project, Role::Image, b, context).await?
+        } else {
+            codec::read(storage, r, self.project, Role::Image, b).await?
+        };
+        verify_saved_image(self.project, selected, &content, &image, domain, b)
     }
+}
+
+/// 原 owning source 的只读冻结输入；不是第二个 Runtime 或 Session。
+pub(crate) struct DomainFullSource<'a> {
+    pub project: ProjectId,
+    pub author: &'a Index,
+    pub images: &'a Index,
+    pub owners: &'a BTreeMap<AssetId, AuthorOwner>,
+    pub selections: &'a BTreeMap<AssetId, SavedOwner>,
+    pub witness: &'a FrozenResourceSource,
+    pub verified: &'a ObjectBatch,
+}
+/// 在原 owned prepare 内编码完整候选；交还 Session 后只做来源重验和原子安装。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_domain_full(
+    source: DomainFullSource<'_>,
+    state: &ProjectResourceState,
+    request: &ProjectSessionEditRequest,
+    change: crate::ProjectChangeSet,
+    domain: &dyn ProjectDomainAdapter,
+    allocation: Option<cell_id::CellId>,
+    upper: crate::ProjectDomainFullActionUpperBound,
+    b: &mut Budget,
+) -> Result<DomainStage> {
+    use db::ReversibleOperation;
+    let crate::ProjectCommand::ApplySemanticAction {
+        asset,
+        request: action,
+    } = &request.command.command
+    else {
+        return Err(invalid("Full event request"));
+    };
+    require(
+        domain.supports_full_action(action),
+        "Full producer is not enabled",
+    )?;
+    require(
+        change.label == request.command.label,
+        "Full original command label",
+    )?;
+    let profile = domain
+        .persistence_descriptor()
+        .ok_or_else(|| invalid("Full domain descriptor"))?;
+    let current = source
+        .owners
+        .get(asset)
+        .ok_or_else(|| invalid("Full current owner"))?;
+    let selection = source.selections.get(asset);
+    let [
+        crate::ProjectResourceOperation::SetWorkingCopy {
+            asset: operation_owner,
+            before: Some(before),
+            after: Some(after),
+        },
+    ] = change.operations()
+    else {
+        return Err(invalid(
+            "Full must be one owning SetWorkingCopy without topology edits",
+        ));
+    };
+    require(
+        asset == operation_owner
+            && before.revision == current.revision
+            && state.working_copies.get(asset) == Some(before.as_ref())
+            && after.revision
+                == before
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| budget("Full author revision"))?
+            && before.domain == domain.domain().as_str()
+            && after.domain == before.domain,
+        "Full owning source/revision/domain",
+    )?;
+    require(
+        source.witness.header.cursor == request.expected
+            && source.witness.header.catalog.project == source.project,
+        "Full original source cursor/project",
+    )?;
+    let binding = author_binding(request, b)?;
+    let expected_allocation = domain.requires_local_identity_allocation(action).then(|| {
+        super::derive_domain_allocation(
+            source.project,
+            &request.command,
+            binding,
+            *asset,
+            current.image,
+        )
+    });
+    require(
+        allocation == expected_allocation,
+        "Full deterministic allocation",
+    )?;
+    let id = derive_image(
+        source.project,
+        &request.command,
+        binding,
+        *asset,
+        current.image,
+    );
+    require(
+        change.id
+            == derive_change(
+                source.project,
+                &request.command,
+                binding,
+                *asset,
+                current.image,
+            )
+            && source.images.get(&id.to_string(), b)?.is_none(),
+        "Full original logical identities",
+    )?;
+    let codec = descriptor(domain)?;
+    require(
+        after.bytes.working_state().is_some_and(|root| {
+            root.schema() == codec.working_schema && root.referenced_assets().is_empty()
+        }),
+        "Full after owning root",
+    )?;
+    let bytes = after.bytes.materialize(profile.max_body_bytes as usize)?;
+    require(
+        bytes.len() as u64 <= upper.output_bytes,
+        "Full actual canonical body bound",
+    )?;
+    // Vec→Arc 的重叠投影在实际复制前收费；原 Full upper 仍留在同一作业账。
+    let overlap = (bytes.len() as u64)
+        .checked_mul(2)
+        .ok_or_else(|| budget("Full raw overlap"))?;
+    b.work(overlap)?;
+    b.stage(overlap)?;
+    b.resident(overlap)?;
+    let mut objects = ObjectBatch::default();
+    objects.merge_charged(source.verified, b)?;
+    let body = objects.raw(source.project, Arc::from(bytes), b)?;
+    // 在 put 的完整 Envelope 之前先用原有限 cap 检查全部 ProjectChange，不截断。
+    let forward_bytes = encode_for_role(
+        &change.forward_changes(),
+        Role::Diff,
+        upper.paired_diff_bytes,
+        b,
+    )?;
+    let reverse_bytes = encode_for_role(
+        &change.reverse_changes(),
+        Role::Diff,
+        upper.paired_diff_bytes,
+        b,
+    )?;
+    require(
+        (forward_bytes.len() as u64)
+            .checked_add(reverse_bytes.len() as u64)
+            .is_some_and(|n| n <= upper.paired_diff_bytes),
+        "Full complete paired Diff bound",
+    )?;
+    let forward = objects.put(source.project, Role::Diff, &change.forward_changes(), b)?;
+    let reverse = objects.put(source.project, Role::Diff, &change.reverse_changes(), b)?;
+    // Cold及后续精确Entry复用都以完整Envelope长度准入；作者安装前采用同一口径。
+    require(
+        forward
+            .length
+            .checked_add(reverse.length)
+            .is_some_and(|n| n <= upper.paired_diff_bytes && n <= profile.max_paired_diff_bytes),
+        "Full persisted paired Diff bound",
+    )?;
+    let image = Image {
+        author_revision: after.revision,
+        id,
+        owner: *asset,
+        codec: codec.clone(),
+        representation: Representation::Full {
+            semantic_digest: body.digest,
+            body,
+        },
+    };
+    let image_ref = objects.put(source.project, Role::Image, &image, b)?;
+    objects.ledger_image(&image_ref, &image);
+    let images = source.images.put(id.to_string(), image_ref, b)?;
+    let owner = AuthorOwner {
+        owner: *asset,
+        image: id,
+        revision: after.revision,
+    };
+    let owner_ref = objects.put(source.project, Role::AuthorOwner, &owner, b)?;
+    let author = source.author.put(asset.to_string(), owner_ref, b)?;
+    let mut owners = source.owners.clone();
+    owners.insert(*asset, owner);
+    let original = objects.put(
+        source.project,
+        Role::Request,
+        &RequestDataBorrowed::Author { value: request },
+        b,
+    )?;
+    let effect = Effect::DomainFull {
+        owner: *asset,
+        before: current.image,
+        after: id,
+        before_revision: before.revision,
+        after_revision: after.revision,
+        saved_image_at_creation: selection.map(|s| s.image),
+        source: source.witness.clone(),
+        codec,
+        allocation,
+        forward_diff: forward,
+        reverse_diff: reverse,
+    };
+    let effect_ref = objects.put(source.project, Role::Effect, &effect, b)?;
+    let entry = Entry {
+        logical_id: change.id,
+        label: change.label.clone(),
+        origin: Origin::Single {
+            request: original.clone(),
+        },
+        effect: effect_ref,
+        forward_requirements: change.authorization_requirements(false).to_vec(),
+        reverse_requirements: change.authorization_requirements(true).to_vec(),
+        charge: change.estimated_bytes() as u64,
+    };
+    let entry_ref = objects.put(source.project, Role::HistoryEntry, &entry, b)?;
+    objects.ledger_entry(&entry_ref, &entry, &effect);
+    let change = change.with_reference_entry(history::StoredEntry {
+        reference: entry_ref,
+        effect,
+        request: original,
+    });
+    Ok(DomainStage {
+        change,
+        author,
+        images,
+        owners,
+        objects,
+    })
 }

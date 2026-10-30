@@ -130,3 +130,124 @@ P5-A全图、真实IDB、GC或删除通过。该registry依赖已审P4源码，P
 family/配额不变。说明与证据见[连线V2后续审计](blueprint-wire-editing-v2.md)。
 当前6项Core及双端reader、P5探针和P6工具绿不替代这个机器门；修后current-format、
 docs与diff回执独立保存，原红不覆盖。后续R4D受限属性、R4E引用和R4F接入仍按NEXT推进。
+
+## 9. R4D-P1 受限属性核心门已验
+
+[属性交付](blueprint-restricted-properties.md)及[ADR-0052](../adr/0052-restricted-blueprint-properties.md)
+记录title/enabled和Float/Integer/Boolean/Text的严格value三元组、同值proof/ResultOnly、
+原NodeDelta/预算/身份不变及能力limitations。Core preview与accept同准入，真实delta仍严格
+持久校验。领域oracle4、真实Native/Chrome公共case各1及实际CLI核心链均通过，分别计证据。
+CLI同一项目28原CID，三进程均正常close，两次新PID冷开继续编辑保存；保存来源按明确
+Published/Selected身份/精确CAS证据分开。测试原红与配方Source纠正保留，不重发writer。
+
+此片当时安排独立提交后继续P4-A0与只读准备，R4D具体新Effect/wire/UI/Scene profile待审；
+该历史状态由第16节用户具体G0批准更新，不因后台推进自动启用。真实删除和GUI/渲染、Preview
+边界不变，normal_project_ready仍false。下一片源码/预算/lifecycle问题按已批准合同冻结。
+
+## 10. 后续有界完整候选提案（当时待审，现 G0 见第16节）
+
+[架构提案](../architecture/r4d-bounded-full-candidates-proposal.md)与
+[实施拆分](r4d-full-candidate-plan.md)已形成Proposed稿，包含DomainFull、受控身份派生、
+UI真实父边Slot、Scene无Inline完整root及新profile数值的具体待定项。总体R4D方向已批准，
+该记录当时新增持久wire/nonce/root/profile尚无G0具体批准；2026-10-29后续具体批准与实施边界见第16节，不由后台推进自动启用。
+文档交付不算实现/测试/Native或IDB通过。已批准的A0精确Saved读取和P5独立只读准备
+继续推进，真实删除、GUI/属性/渲染和Preview边界不变。
+
+## 11. P5 声明图独立 oracle 已验
+
+[显式图oracle](p5-declared-graph-oracle.md)只接受完整ObjectRef+context与显式强/浅/弱/
+验证依赖及原因。独立算法不调用HistoryLedger或生产walker；不同原因按各自强度传播，
+浅后升强/晚到原因重新排队，物理按(project,digest)去重保role别名，长度冲突拒绝。
+输入8MiB/node10000/edge50000/visit200000为工具硬前门，不是项目容量开放。
+
+Sol低档QA19项及正反CLI均通过，预算/非法文本在JSON编码前拒绝，失败清空union及
+相应计数。正例仅为显式模型1物理对象17字节，不是真CAS验证。源码SHA
+5bc6d1998b848cbc851408e62b9e6342f4adba6c6ab01aa594862702a1623fc5，原日志与来源
+快照在`/Volumes/App/codex/cell-p5-graph-oracle-20261029/qa/`。生产root覆盖、reader/维护
+屏障与删除仍未实现；所有结果固定BLOCKED/false，后续完整walker另验。
+
+## 12. P4-A0-2 精确 Saved Full 接口片已验
+
+[交付说明](p4-exact-saved-read-job.md)记录opaque exact revision lease、当前可信Blueprint
+Fullprofile、严格Session PR、两项view/Principal/Weak/idle lane、长期原Budget与只读meter。
+原算法通过private storage/budget委托共用，旧None路径保原cold与错误顺序；旧codec read
+可逆抽取证明等价，read_raw逐字节未改。费用公式在设计/源码独立审核，drop后仍在job。
+
+Core9、新完整Native/真实IDB各1、正式旧None路径新增Native/真实IDB各1、原A0-1六项
+精确回归通过，按受影响分支去重共19。首次Web历史creation context误判Busy修后复验，
+原失败profile保留；真实active publisher/unknown/recovery守卫未弱化。旧5个resource_read
+fixture在原create入口基线阻塞，不计通过，由新正式None正负例补可执行范围，不修无关旧夹具。
+
+P5登记从27扩为30source证据，已审4处旧helper/注册差分，增加lease/job/meter及volatile
+exact-read holder；其余23旧hash不变。knownholder从15增16，仍无生产完整root快照，
+覆盖BLOCKED/删除false。A0-2没有新wire/GCpin/生产消费者/分页或容量；后续仍按相关
+领域/来源前置推进；此处当时DomainFull G0待审状态由第16节后续具体批准更新，不将持续任务本身视为批准。
+
+本片静态门fmt、current-format、portable32组、P5 inventory及3个定向holder回归通过，
+原9项codec保护逐字节保留，新增2helper精确绑定；未知/缺失holder仍拒绝。docs/diff通过，
+原format/holder首红和修后收据分别留存，不以静态PASS扩展19项功能范围。
+
+## 13. P6 当前 A0-2 证据导入审计
+
+[账本说明](acceptance-evidence-ledger.md#当前-a0-2-证据的导入边界与后续采集)记录5门最小
+抽样，保留6分代候选、136份原文件与4个抽样首红。现有validator只读CLI exit0，独立
+复制/冻结hash核验通过；5门仍因原始argv/metadata采集结构缺口而BLOCKED，未补造历史
+执行或放宽规则，不是A0-2已验19项功能门被重判失败。原binary历史多代不能拼为最终全测。
+
+本片不改产品/validator，不重跑既有产品绿门或工具13回归；给下一项新执行明确原生
+argv+exit、stdout/stderr及path+sha采集配方。全部artifactBytesVerified=false、无GUI/final
+升级。证据目录 `/Volumes/App/codex/cell-p6-current-ledger-20261029/qa/`。
+
+## 14. P4 三类生产消费者静态接线复核
+
+[源码复核](p4-consumer-source-audit.md)绑定9ce1a26e的40文件/69符号区间，逐字节核基线。
+CLI/Agent分页在Full正文/关系/snapshot之后；当前query context未贯穿正文阶段。Run保完整
+冻结bytes和后续exact payload，SavedPublished metadata与交换SavedOnly的current metadata
+不同。三链未调用A0 Full job，不能宣称生产局部读取或容量收益。
+
+无新wire的有限候选与作者元数据/外层累计预算前置已列明，未改变既有阶段依赖或接生产；
+本片仅静态审计及文档，未跑产品测试/后端/性能/GUI，相关已绿门不重复。
+
+## 15. R4D 完整候选的持久消费者准备
+
+[Effect审计](r4d-effect-consumer-audit.md)绑定9ce1a26e的36文件/64符号段，六变体闭集
+及73生产variant命中逐项有源hash。补充明确WAL最后Domain-only路径、Undo/Redo双栈、
+旧Settings形状白名单、单delta断言、真实ledger/source边与历史权限重算六检查点；
+save_replay/declared通用消费者也须同候选验证。待审提案与计划同步导航/具体清单。
+
+本审计片不新增DomainFull、nonce/root/profile或格式版本；当时G0待审，后续具体批准见第16节。只读审计不替代
+编译、核心测试、Native/真实IDB和CLI验收，生产源码未改，既有绿门不重跑。
+
+
+## 16. R4D DomainFull G0 合同已批准
+
+2026-10-29用户具体批准[提案](../architecture/r4d-bounded-full-candidates-proposal.md)与
+[实施计划](r4d-full-candidate-plan.md)，[ADR-0051](../adr/0051-bounded-domain-full-candidates.md)
+以`3908fa3e`源码事实收口G0。该状态替代上文当时待审指针；仅合同Accepted，D1生产实现/
+编译/测试/Native真实IDB/CLI/保存冷恢复均NOT RUN，不先改当前行为或正式registry事实。
+
+新单基线为VERSION3：refs Envelope/ObjectRef/Head及dbBootstrap/Manifest3，22Role不变。
+新Manifest required_capabilities=None、Some拒绝；历史cap2语义/工具可留但不参与新Reference
+兼容读取/迁移，旧1/2bootstrap安装前拒绝。按ADR35不加旧writer握手/旧应用验收门，旧材料不改。
+领域codec/working schema/RawBody原文/API/IDB等不一律改3。
+
+DomainFull必填完整source、allocation Option的key（None写null）、owner/端点/codec/revision/
+creationSaved/全双Diff，无delta，after canonicalFull。原Image/Change UUIDv5身份规则不改；
+新增nonce按冻结SHA256域+project16/CID16/authorbinding32/owner16/before16，首16设UUIDv8/
+RFCvariant。局部ID共用derive_domain_local_identity，以nonce16+keylen u32BE+ASCIIkey+
+ordinalu64BE；UI keys ui/widget/node与ui/widget/default-content，各ordinal0，构造前注入，
+仅widget_create需要Some，初始root仍AssetId工厂。完整字节/位规则见ADR，不用Display/as_u128。
+
+Full默认关闭、无upper拒绝，typed优先且Err不可fallback，合法None才经精确Full准入；
+prepare/preview/accept同原候选。Core/UI完整reducer复用原apply_action_with_context，原
+preparation/Hot/History池不扩，Effect全部持久消费者、权限/闭包/最新proof必须同D1闭合。
+
+D1只开无外部依赖UI Builtin创建/树操作/真实StoredSlot与单property text/name/visible；
+properties_set/replace_content/clone/duplicate/paste后置。UI完整双Diff合计1MiB已批，正文原
+上限不扩；canonical字节变化而双Diff空必须拒绝，含±0/显式默认/ChildLink序完整见证门，
+不改semantics全局eq。Scene参数已批但D1不开Scene/Prefab/fragment，Scene具体root/schema
+留D2；normal_project_ready=false/ownerquota、GUI后置/Preview暂停/删除不开。
+
+G0文档由主线独立review、唯一QA做docs/diff后单独提交，随后Core+UI按文件所有权实施。
+本节不登记未来执行PASS；生成物 `/Volumes/App/codex/cell-r4d-domain-full-20261029/contracts/`，
+实际后端/CLI/故障/性能等收据按D1阶段另补。

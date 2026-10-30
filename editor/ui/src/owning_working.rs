@@ -248,6 +248,13 @@ impl<'a> Iterator for UiNodes<'a> {
 impl ExactSizeIterator for UiNodes<'_> {}
 pub const UI_OWNING_WORKING_COMPONENT: &str = "cell.ui.owning-working.v1";
 
+struct OpeningRuleSuccess {
+    owner: AssetId,
+    digest: db::BlobId,
+    canonical_bytes: usize,
+    rules: crate::project_adapter::retained_open_proof::RuleKey,
+}
+
 pub struct UiOwningWorking {
     asset: AssetId,
     base: Arc<LayoutDocument>,
@@ -262,8 +269,11 @@ pub struct UiOwningWorking {
     ui_bytes: usize,
     initial_embedded_bytes: usize,
     semantic_nodes: Arc<BTreeMap<UiNodeId, cell_semantics::SemanticNode>>,
+    full_metadata: crate::project_adapter::domain_full::UiFullMetadata,
     /// 派生的一槽 no-op 证明；每个新的不可变作者根重新建立，不进入正文或历史。
     structure_noop: std::sync::Mutex<Option<structure_effect::StructureNoopWitness>>,
+    // 只由完整Adapter opener专线末尾发行；值Clone/derived不继承。
+    opening_rule_success: std::sync::OnceLock<OpeningRuleSuccess>,
 }
 impl Clone for UiOwningWorking {
     fn clone(&self) -> Self {
@@ -281,16 +291,68 @@ impl Clone for UiOwningWorking {
             ui_bytes: self.ui_bytes,
             initial_embedded_bytes: self.initial_embedded_bytes,
             semantic_nodes: self.semantic_nodes.clone(),
+            full_metadata: self.full_metadata.clone(),
             structure_noop: std::sync::Mutex::new(None),
+            opening_rule_success: std::sync::OnceLock::new(),
         }
     }
 }
 impl UiOwningWorking {
+    fn encode_current(
+        &self,
+        capacity: Option<usize>,
+    ) -> Result<(Vec<u8>, usize), eui::layout::LayoutError> {
+        record_work(|s| s.materializations += 1);
+        let definition = self
+            .embedded
+            .as_ref()
+            .and_then(|body| blueprint_editor::working_definition_from_state(body.as_ref()))
+            .map(|d| d.materialize());
+        crate::author_codec::encode_nodes_with_definition_capacity(
+            &self.base,
+            self.nodes(),
+            self.base.attachment.as_ref(),
+            definition.as_ref(),
+            LayoutBudget::default().max_bytes,
+            capacity,
+        )
+    }
+    /// 与原trait encode共用全部current/embedded/attachment分支，只更改Vec初始容量。
+    pub(crate) fn encode_retained_validation(
+        &self,
+        capacity: usize,
+    ) -> Result<(Vec<u8>, usize), eui::layout::LayoutError> {
+        self.encode_current(Some(capacity))
+    }
     pub(crate) fn open(
         asset: AssetId,
         bytes: &[u8],
         document: LayoutDocument,
         references: Vec<ProjectDomainAssetReference>,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        Self::open_in(
+            asset,
+            bytes,
+            document,
+            references,
+            None,
+            LayoutBudget::default(),
+        )
+    }
+    /// 唯一完整opener专线：不可替换opaque输入中的owner/raw/Doc/refs。
+    pub(crate) fn open_completed(
+        input: crate::project_adapter::FullyValidatedOpening<'_>,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        let (asset, raw, document, references, rules, budget) = input.into_parts();
+        Self::open_in(asset, raw, document, references, rules, budget)
+    }
+    fn open_in(
+        asset: AssetId,
+        bytes: &[u8],
+        document: LayoutDocument,
+        references: Vec<ProjectDomainAssetReference>,
+        rules: Option<crate::project_adapter::retained_open_proof::RuleKey>,
+        budget: LayoutBudget,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         record_work(|s| s.cold_opens += 1);
         let base = Arc::new(document);
@@ -311,16 +373,40 @@ impl UiOwningWorking {
         let text_bytes = base.title.len()
             + base.stylesheet.len()
             + base.nodes.values().map(effect::text_len).sum::<usize>();
-        let ui_bytes = crate::author_codec::measured_len_nodes(
+        // 闭集无embedded且Doc不可替换：下面baseline membership恰为该Doc完整
+        // ID集合，之后不再改author字段。原测量视图与新root当前nodes/attachment
+        // 完全相同；只替换原sink，不额外Vec或serializer遍历。
+        let (ui_bytes, canonical_matches) = if rules.is_some() {
+            crate::author_codec::measured_len_nodes_compare(
+                &base,
+                base.nodes.values(),
+                base.attachment.as_ref(),
+                None,
+                budget.max_bytes,
+                bytes,
+            )
+            .map_err(invalid)?
+        } else {
+            (
+                crate::author_codec::measured_len_nodes(
+                    &base,
+                    base.nodes.values(),
+                    base.attachment.as_ref(),
+                    None,
+                    LayoutBudget::default().max_bytes,
+                )
+                .map_err(invalid)?,
+                false,
+            )
+        };
+        let full_snapshot = crate::UiProjectAdapter::owning_snapshot(asset, &base)?;
+        let full_metadata = crate::project_adapter::domain_full::UiFullMetadata::new(
             &base,
-            base.nodes.values(),
-            base.attachment.as_ref(),
-            None,
-            LayoutBudget::default().max_bytes,
-        )
-        .map_err(invalid)?;
+            &references,
+            &full_snapshot,
+        )?;
         let semantic_nodes = Arc::new(
-            crate::UiProjectAdapter::owning_snapshot(asset, &base)?
+            full_snapshot
                 .nodes
                 .into_iter()
                 .filter_map(|node| {
@@ -334,7 +420,7 @@ impl UiOwningWorking {
             .as_ref()
             .map_or(0, |e| e.encoded_size_upper_bound());
         let live_nodes = base.nodes.len();
-        Ok(Arc::new(Self {
+        let root = Self {
             asset,
             base,
             nodes,
@@ -349,7 +435,54 @@ impl UiOwningWorking {
             initial_embedded_bytes,
             semantic_nodes,
             structure_noop: std::sync::Mutex::new(None),
-        }))
+            opening_rule_success: std::sync::OnceLock::new(),
+            full_metadata,
+        };
+        // 所有root构造/metadata/预算成功后才消费原writer的完整比较结果。
+        // 非canonical仍是原合法root，只不发行证明；普通open从来没有rules。
+        // 没有额外serializer/输出buffer；比较和这一次完整hash属于原预付全文
+        // work与原opening成功保守work，未授予work退款。proof槽另计retained。
+        if let Some(rules) = rules.filter(|_| canonical_matches) {
+            if root.embedded.is_none()
+                && root.references.is_empty()
+                && root.full_metadata.supported()
+                && root.total_bytes()? == bytes.len()
+                && root.schema() == rules.schema()
+            {
+                let _ = root.opening_rule_success.set(OpeningRuleSuccess {
+                    owner: asset,
+                    digest: db::BlobId::for_bytes(bytes),
+                    canonical_bytes: bytes.len(),
+                    rules,
+                });
+            }
+        }
+        Ok(Arc::new(root))
+    }
+    pub(crate) fn opening_rule_match(
+        &self,
+        owner: AssetId,
+        bytes: &[u8],
+        current: crate::project_adapter::retained_open_proof::RuleKey,
+    ) -> Option<db::BlobId> {
+        let proof = self.opening_rule_success.get()?;
+        if self.asset != owner
+            || proof.owner != owner
+            || proof.rules != current
+            || self.schema() != current.schema()
+            || proof.canonical_bytes != bytes.len()
+            || self.total_bytes().ok()? != bytes.len()
+            || self.embedded.is_some()
+            || !self.references.is_empty()
+        {
+            return None;
+        }
+        let actual = db::BlobId::for_bytes(bytes);
+        (actual == proof.digest).then_some(actual)
+    }
+    #[cfg(test)]
+    pub(crate) fn has_opening_rule_success(&self) -> bool {
+        self.opening_rule_success.get().is_some()
     }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         match self.nodes.get(&id)? {
@@ -363,6 +496,12 @@ impl UiOwningWorking {
     }
     pub fn stylesheet(&self) -> &str {
         &self.base.stylesheet
+    }
+    pub(crate) fn full_metadata(&self) -> &crate::project_adapter::domain_full::UiFullMetadata {
+        &self.full_metadata
+    }
+    pub(crate) fn owning_asset(&self) -> AssetId {
+        self.asset
     }
     pub fn nodes(&self) -> impl Clone + ExactSizeIterator<Item = &UiLayoutNode> {
         UiNodes {
@@ -807,6 +946,12 @@ impl UiOwningWorking {
                 .map_err(|_| budget("collection work overflow"))?;
             self.validate_node(node)?;
             let old = self.node(*id).unwrap();
+            next.full_metadata.replace_node(
+                old,
+                node,
+                &self.semantic_node(old)?,
+                &self.semantic_node(node)?,
+            )?;
             next.text_bytes = next
                 .text_bytes
                 .checked_sub(effect::text_len(old))
@@ -839,6 +984,16 @@ impl UiOwningWorking {
     }
 }
 impl ProjectDomainWorkingState for UiOwningWorking {
+    fn preparation_metrics(&self) -> Option<cell_project::ProjectDomainPreparationMetrics> {
+        let mut metrics = self
+            .full_metadata
+            .preparation_metrics(self.total_bytes().ok()? as u64)?;
+        // inline OnceLock槽增大每个RootArc，不仅Some才占空间；原upper仍保守覆盖。
+        metrics.retained_bytes = metrics
+            .retained_bytes
+            .checked_add(std::mem::size_of::<std::sync::OnceLock<OpeningRuleSuccess>>() as u64)?;
+        Some(metrics)
+    }
     fn schema(&self) -> &str {
         crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA
     }
@@ -1116,26 +1271,21 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         }
     }
     fn encode(&self) -> Vec<u8> {
-        record_work(|s| s.materializations += 1);
-        let definition = self
-            .embedded
-            .as_ref()
-            .and_then(|body| blueprint_editor::working_definition_from_state(body.as_ref()))
-            .map(|d| d.materialize());
-        crate::author_codec::encode_nodes_with_definition(
-            &self.base,
-            self.nodes(),
-            self.base.attachment.as_ref(),
-            definition.as_ref(),
-            LayoutBudget::default().max_bytes,
-        )
-        .expect("validated UI owning root")
+        self.encode_current(None)
+            .map(|(bytes, _)| bytes)
+            .expect("validated UI owning root")
     }
 }
 /// Read-only typed lease. Its immutable root remains exact while newer roots commit.
 #[derive(Clone)]
 pub struct UiWorkingLayout {
     state: UiOwningWorking,
+}
+#[cfg(test)]
+impl UiWorkingLayout {
+    pub(crate) fn has_opening_rule_success_for_test(&self) -> bool {
+        self.state.has_opening_rule_success()
+    }
 }
 pub fn project_working_layout(bytes: &ProjectDocumentBytes) -> Option<UiWorkingLayout> {
     let state = bytes.working_state()?;

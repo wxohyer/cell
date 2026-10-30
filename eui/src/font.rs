@@ -41,6 +41,7 @@ pub use manager::{
 pub use measurement::LogicalMeasurementResidency;
 #[cfg(test)]
 pub(crate) use measurement::MeasuredSourceDiagnostic;
+pub use measurement::author_validation_empty_font_allocation;
 pub(crate) use measurement::{LogicalMeasurementService, MeasuredText, MeasurementStamp};
 use measurement::{SharedFontError, backend_error};
 

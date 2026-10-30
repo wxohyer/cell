@@ -693,3 +693,8 @@ Principal 授权及跨资源关系仍由正式 Undo/恢复验证，不将此窄�
 opaque author lease上提供累计额度、逐次授权与取消检查；当前只支持已有working copy的
 ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6进展](../docs/development/large-document-p4-p6-progress.md)
 分别记录接口、只读保留准备和证据账本的验收，不据此开放正常项目容量或真实删除。
+
+[精确Saved读作业A0-2](../docs/development/p4-exact-saved-read-job.md)固定历史AssetRevision
+与内容锚点，原Session权限/生命周期/严格PR和含cache的source检查，以及同一Budget/IO
+累计收费均经限定Native/真实IDB验收。它不自动选择Selected/Published，不提供GC pin，
+当前只支持已登记Blueprint Fullprofile且未接生产消费者；旧API补验及基线阻塞见交付记录。

@@ -1,7 +1,7 @@
 {
   "inventory_version": 1,
   "purpose": "P5-A-prep1 source inventory and explicit Native ObjectRef byte probe; not a full typed walker",
-  "reviewed_commit": "9f878a8448eb8755bf2edcdb68d26f6995cced71",
+  "reviewed_commit": "7955a848fa729f4e9c9ec219f9a7b333a7264e07 + 122b8c6ee9b85f39aa2b8cf3c0912b9392f070b9; r46 user-approved merge closeout, only two controlled scratch Vec successful retained-capacity settlement, exact source Astra NoP0/P1; broad review/P4P5P6 deferred; short actual acceptance pending",
   "root_coverage": "BLOCKED",
   "deletion_authorized": false,
   "binding_policy": "Full reviewed source bytes are SHA256-bound. Any shape/Role/context/source change requires manual review; never auto-refresh expected hashes.",
@@ -9,19 +9,22 @@
     {
       "id": "schema",
       "path": "project/src/reference_format/schema.rs",
-      "sha256": "4ad5d54d3f18bbfba05cc8b9137f0ab1f651ec20fb8212d6c73a88f13729a282",
+      "sha256": "46e3e284dbcbdf39d0f7dc8e43f8ce47cfba1c717ec594ac2aad5dba35fb96d0",
       "anchors": [
         "pub(crate) enum Role {",
         "pub(crate) struct ObjectRef {",
         "pub(crate) struct StateRoot {",
         "pub(crate) enum Effect {",
-        "pub(crate) struct FrozenSaveWitness {"
+        "pub(crate) struct FrozenSaveWitness {",
+        "pub(crate) const VERSION: u32 = 3;",
+        "    DomainFull {",
+        "fn required_option"
       ]
     },
     {
       "id": "codec",
       "path": "project/src/reference_format/codec.rs",
-      "sha256": "1e453b23391cf1fc09858151b07f85c4e75bb7b403141ddc2a0604ad561b2c60",
+      "sha256": "1acae5552662d8e034498db3e1d4322c585df7957cf5735da89807537688c4bc",
       "anchors": [
         "pub(crate) async fn read_raw",
         "pub(crate) async fn read<",
@@ -49,7 +52,7 @@
     {
       "id": "folders_cap",
       "path": "project/src/reference_folders.rs",
-      "sha256": "b0328ea2b8cb2d819d49cb408e5c82815d39c6235a284b186d11516fd2b02232",
+      "sha256": "7c03872e859da42d557d876f239781672ada646fcde7e07723e5bd6342cd000b",
       "anchors": [
         "pub const PROJECT_FOLDERS_OBJECT_BYTES: u64 = 8 * 1024 * 1024;"
       ]
@@ -74,10 +77,14 @@
     {
       "id": "load",
       "path": "project/src/reference_format/load.rs",
-      "sha256": "eb47ec62d9a0c354db33ba24ef08ce0858c3067bea06048abaa21c5ea7c19e52",
+      "sha256": "aae15ff13855f5ffa1109986e6028abbc4d3bc2db5f0cb15bbb19660cf0a88ee",
       "anchors": [
         "async fn hydrate_archive",
-        "if terminal.wal_sequence < root.expired_result_snapshots_through {"
+        "if terminal.wal_sequence < root.expired_result_snapshots_through {",
+        "struct ExactImageProfile",
+        "mod diff_loan;",
+        "async fn state_for_save_diff_loan",
+        "diff_source: Option<&ValidatedState>"
       ]
     },
     {
@@ -92,27 +99,30 @@
     {
       "id": "load_save",
       "path": "project/src/reference_format/load_save.rs",
-      "sha256": "5fb7159a6e14d575a24dd2faf4bee4f1e4641d08000d58fdc38d8b1fb76763cc",
+      "sha256": "9d231aa84f9ac0c261f3782cfacdba20c55a6737bcfa90c62b8787aa289c81f2",
       "anchors": [
         "pub(super) async fn verify",
         "&proof.frozen_state",
         "&proof.original",
-        "let parent = published"
+        "let parent = published",
+        "let frozen = state_for_save_diff_loan("
       ]
     },
     {
       "id": "save_witness",
       "path": "project/src/reference_format/save_witness.rs",
-      "sha256": "728ea8ca41023bc66a97f87ab7b9c8c183971ce72ec18961474d05ce3587fb54",
+      "sha256": "5b32e8ddadb24025a86ca0f9ca46a0ccb89ff43e59af7e5c2d7a67a6aa4f0477",
       "anchors": [
         "pub(crate) struct VerifiedResourceSource",
-        "pub(crate) async fn verify_resource_source"
+        "pub(crate) async fn verify_resource_source",
+        "pub(crate) async fn verify_full_source_publication",
+        "pub selected_layer: Option<std::sync::Arc<db::ResourceCatalog>>"
       ]
     },
     {
       "id": "archive",
       "path": "project/src/reference_format/resource_archive.rs",
-      "sha256": "72f3956839de4319a5feda34eb01c1e789681da4d44c984e5fed01c3e04ac9ed",
+      "sha256": "5e40a71da9922c5d675be8e6060fe6d429289a91f7986523c89b382bbe38032b",
       "anchors": [
         "pub(crate) struct PendingObjects",
         "pub(crate) async fn read_mixed_raw"
@@ -121,29 +131,34 @@
     {
       "id": "history_ledger",
       "path": "project/src/reference_format/history_ledger.rs",
-      "sha256": "1b0fa700d84f1dfa22ee9d14ea8c3083dbb5d53a61be1b5f84c609bc5f9c841e",
+      "sha256": "de5600dc4b9d147740f844be0db895ca91da4774875803ffbdb65193e3a698d6",
       "anchors": [
         "pub(crate) struct HistoryLedger",
-        "ArchivePart"
+        "ArchivePart",
+        "FullSourcePublication",
+        "Effect::DomainFull",
+        "AppendOnlyReuseMap, ReuseCauseScratch, reserve_reuse_tree_insert, reserve_reuse_vec_push,"
       ]
     },
     {
       "id": "closure",
       "path": "project/src/reference_format/closure.rs",
-      "sha256": "e727c5f7d5703f5d9f5dc26736ec28eb6a2429b924d29c6f37b9e6802e84ce4e",
+      "sha256": "67d3ccd40cf71a5d9283185009efa1cec93053850ae657cfd1cdabfb357ff569",
       "anchors": [
         "pub(crate) struct VerifiedRefs",
-        "pub(crate) struct VerifiedCoverage"
+        "pub(crate) struct VerifiedCoverage",
+        "pub(crate) fn collect_exact_refs"
       ]
     },
     {
       "id": "runtime",
       "path": "project/src/reference_format/runtime.rs",
-      "sha256": "d11e8b43f429da99ba97152835f85cacd4973125a36893027141e319c07f3dc6",
+      "sha256": "5b615df6d4cf76a5fde9c12e5612dc2a6d74e5f876f6b3a7c0712eec0673bfe4",
       "anchors": [
         "pub(crate) struct Runtime {",
         "pub pending_reservations: PendingReservations,",
-        "pub unknown: Option<Arc<publication::PreparedPublication>>,"
+        "pub unknown: Option<Arc<publication::PreparedPublication>>,",
+        "pub(crate) fn stage_domain_full"
       ]
     },
     {
@@ -167,7 +182,7 @@
     {
       "id": "flush",
       "path": "project/src/reference_format/flush.rs",
-      "sha256": "40b5421d6090a565b88d0ea2068cd856e4c71207ce09e3243ed96af4bc2111a5",
+      "sha256": "adffb8eb66c0209d308c0812906d87233d425f2f199bef8f25c8ce786408bc09",
       "anchors": [
         "pub(crate) struct Lane {",
         "struct Flight {",
@@ -178,7 +193,7 @@
     {
       "id": "save",
       "path": "project/src/reference_save.rs",
-      "sha256": "8ad2626204f01f12180b03c2bd1312b5bc991a25f6ed50efe3c9e2ffbea82f7d",
+      "sha256": "2f2985d01d7b528b15e8fa05999b4434272141f0aea58f818a11ac7b21d4c37a",
       "anchors": [
         "struct RuntimeCapture {",
         "enum ReferenceSavePhase {",
@@ -208,7 +223,7 @@
     {
       "id": "old_report",
       "path": "project/src/history.rs",
-      "sha256": "e2bf8ed0c108241cdfd1eb7a7b5c07abf1518f23ff14ce39781879d8ebcc585f",
+      "sha256": "ea05188b9c481da02dd7655d11c91e2da145ef90ad1f783f1c46ea753e8173aa",
       "anchors": [
         "pub async fn retention_report",
         "roots.extend(self.save_flight_retention_roots()?);"
@@ -243,7 +258,7 @@
     {
       "id": "lifecycle",
       "path": "project/src/reference_lifecycle.rs",
-      "sha256": "a37994bce301fbca53fef3dee32c864fd6d0a98cead67220efca231d4cddd97e",
+      "sha256": "720888a8f5bf21331eed119cc441754dfccf6dabdfa3ae1168de846569f1ee46",
       "anchors": [
         "pub(crate) struct ReferenceReadAuthority {",
         "pub(crate) async fn open_confirmed_creation"
@@ -252,10 +267,594 @@
     {
       "id": "results",
       "path": "project/src/reference_result.rs",
-      "sha256": "9bcd0b624a69fd63f167540755510ed353706a423446a22e34700e9cc1314ff7",
+      "sha256": "d27562100f19458970bed9461f6dd6c8e42e261c62182cf7fca5a95a48123c45",
       "anchors": [
         "ResultDetailsExpired",
         "pub struct ProjectSettledCommandFact"
+      ]
+    },
+    {
+      "id": "saved_read_lease",
+      "path": "project/src/saved_document_root_lease.rs",
+      "sha256": "c73a02bb2646581956b00e9604bbdff11b8628f18b14ccf460bf32405f9ab9ee",
+      "anchors": [
+        "pub struct ProjectSavedRootLease",
+        "fn saved_reader_credential",
+        "reference.unknown.is_some()"
+      ]
+    },
+    {
+      "id": "saved_read_job",
+      "path": "project/src/saved_document_root_reader.rs",
+      "sha256": "56e3b610579214ead1e1fbf586436fdefd56e521dade80f629206504fe7145f3",
+      "anchors": [
+        "pub struct ProjectFullSavedReader",
+        "validate_saved_root_lease",
+        "BlobId::for_bytes"
+      ]
+    },
+    {
+      "id": "saved_read_meter",
+      "path": "project/src/document_read_meter.rs",
+      "sha256": "ce9346f346060a3e391599f286de16ec05c97e9fd4f48406f4e391a0578812d4",
+      "anchors": [
+        "pub struct ProjectSavedDocumentReadMeter",
+        "payload_phase",
+        "with_budget(upper)"
+      ]
+    },
+    {
+      "id": "domain_full_prepare",
+      "path": "project/src/reference_domain_full.rs",
+      "sha256": "75f1fbc18959607032654f0d4ad4c84547443f0c8754fab5b848bfa874a07093",
+      "anchors": [
+        "pub(crate) enum PreparedDomainAction",
+        "pub(crate) fn upper_plan",
+        "pub(super) fn try_typed_before_witness",
+        "pub(crate) async fn prepare_after_witness",
+        "pub(crate) fn validate_retained_cause",
+        "pub(crate) fn settle_cold_replay",
+        "let retained = result_allocation::diffs(change)?;",
+        "retained.work.max(retained.bytes).checked_mul(4)",
+        "result_allocation::shared_diff_shell(change)?.bytes"
+      ]
+    },
+    {
+      "id": "domain_preparation",
+      "path": "project/src/domain_preparation.rs",
+      "sha256": "dc7dcc9ec805fe659b070dc5b63f131269a4c22be28181f1960f1a3c8440d31d",
+      "anchors": [
+        "pub(crate) fn with_open_budget",
+        "pub(crate) fn open_canonical_root"
+      ]
+    },
+    {
+      "id": "save_replay",
+      "path": "project/src/reference_format/save_replay.rs",
+      "sha256": "47c93047b367162448d45a832381f5d141eab2c97272ce9c146094c68babb977",
+      "anchors": [
+        "Effect::DomainFull",
+        "pub(crate) fn interpret_effect"
+      ]
+    },
+    {
+      "id": "ledger_stepper",
+      "path": "project/src/reference_format/history_ledger/stepper.rs",
+      "sha256": "f46c252f03f0439571d760a06b411b1fda9ad97e5b151695ecfc5705a2240768",
+      "anchors": [
+        "pub(crate) struct HistoryLedgerStepper",
+        "Key::FullSourcePublication"
+      ]
+    },
+    {
+      "id": "physical_read_lineage",
+      "path": "project/src/reference_format/read_lineage.rs",
+      "sha256": "de1bbc476f25d059b7a9f2671f8d6d2bf9e763d4047eb35713ae4cde64a6d5a9",
+      "anchors": [
+        "pub(crate) struct ReadLineage",
+        "pub(crate) struct PhysicalReadCapture",
+        "pub(crate) struct PhysicalReadObservation",
+        "confirm_read_lineages",
+        "typed read completion exact ACK lineage changed"
+      ]
+    },
+    {
+      "id": "resource_prepare",
+      "path": "project/src/reference_resource_prepare.rs",
+      "sha256": "bda97455e4a0761c7af6060af3670f056b9673dc06b44f8940f42b0a7f019ac5",
+      "anchors": [
+        "pub(super) enum ResourcePreparationOutput",
+        "SavedPresentTyped(SavedPresentTypedProposal)",
+        "typed RAM proposal cannot replace mandatory resource witness",
+        "capture.observe(storage"
+      ]
+    },
+    {
+      "id": "domain_session",
+      "path": "project/src/reference_session.rs",
+      "sha256": "29c5a6bffc16b694ee1864863b98b4c04f4cb461f8fec658ed0d1857c480aeeb",
+      "anchors": [
+        "fn validate_saved_present_typed",
+        "RAM typed captured/current full identity changed",
+        "RAM typed registered adapter changed",
+        "tag.physical.validate(runtime)"
+      ]
+    },
+    {
+      "id": "load_full_cause",
+      "path": "project/src/reference_format/load_domain_full.rs",
+      "sha256": "30bf79b8cd0eae050bfeaaea2a5204dc30c68cf9d20ab01c582656714f183bd0",
+      "anchors": [
+        "pub(super) async fn domain_full_entry",
+        "Full complete original source and Saved interpretation",
+        "Full original deterministic allocation",
+        "Full original reducer exact canonical after bytes",
+        "tables.selected_layer.is_none()",
+        "&mut change,",
+        "diff_loan::candidate("
+      ]
+    },
+    {
+      "id": "load_cause_reuse",
+      "path": "project/src/reference_format/load_entry_reuse.rs",
+      "sha256": "1a28d6d4bef052469b6e8fbcf9df5a66b422f771b3eaf12a2d59e16adf96d372",
+      "anchors": [
+        "pub(super) struct RetainedCause",
+        "pub(super) struct EntryReuse",
+        "pub(super) fn exact_state_reuse_qualified",
+        "pub(super) async fn refresh_exact_state",
+        "exact state inventory lacks its own root",
+        "pub(super) fn retain_exact_profiles",
+        "fn current_exact_profile",
+        "fn current_resolved_profiles",
+        "fn inherited_object_fact_is_redundant(",
+        "coverage.refs().contains_exact(reference, b)?",
+        "fn retains_exact_image_mappings(",
+        "struct RetainedImageMappings",
+        "fn retain_exact_image_mappings",
+        "image_mappings: RetainedImageMappings",
+        "std::ptr::eq(self.before, before)",
+        "self.rows.binary_search_by",
+        "Ok(current.get(key, b)?.is_none())",
+        "&BTreeMap::new()",
+        "markers.bytes_were_read(",
+        "markers.record_fresh_bytes(",
+        ".commit_verified_plan(&self.prior.history_ledger, b)?",
+        "for verified in committed.iter()",
+        "verified.complete_object_reference_for(&self.prior.history_ledger, b)?",
+        "pub(super) type RetainedCauses = AppendOnlyReuseMap",
+        "entries: AppendOnlyReuseMap",
+        ".insert_or_replace(reference.digest, cause.clone(), b)?",
+        "fn exact_reference(",
+        "fn current_reference(",
+        "pub(super) fn current_image_reference(",
+        ".exact_reference(&prior.images, index, &key, b)?"
+      ]
+    },
+    {
+      "id": "ledger_cause_reuse",
+      "path": "project/src/reference_format/history_ledger/reuse.rs",
+      "sha256": "09b121b93357ec33a4bc5c195c90062d3f91d296c32341b51f32b6ee1ec98200",
+      "anchors": [
+        "pub(crate) struct ReuseCauseScratch",
+        "pub(crate) fn reuse_cause_plan",
+        "if (strong && !fact.complete)",
+        "pub(crate) fn visited_now",
+        "pub(crate) struct AppendOnlyReuseMap<K, V>",
+        "impl<K, V> Default for AppendOnlyReuseMap<K, V>",
+        "pub(crate) fn insert_new(",
+        "pub(crate) fn replace_existing(",
+        "b.stage(growth)?;",
+        "pub(crate) struct ScratchVec<T>",
+        "fn prepare_push(&mut self, b: &mut Budget)",
+        "fn prepare_push_with(",
+        "actual >= old && actual == target && actual <= slots",
+        "peak.resident(peak.remaining_allowance().resident)?;",
+        "pending: ScratchVec<(Key, bool, u32)>",
+        "pub(crate) fn inherited_object_fact_is_noop(",
+        "b.work(self.map.allocation_bound())?;",
+        "old.fact.complete && old.fact.as_ref() == fact",
+        "pub(crate) struct CurrentReuseMarkers",
+        "struct CurrentMarker",
+        "fn begin_plan(",
+        "pub(crate) fn bytes_were_read(",
+        "pub(crate) fn record_fresh_bytes(",
+        "fn commit_fresh_plan(",
+        "self.source.shares_root(&source.map)",
+        "rows.resize(count, CurrentMarker::default());",
+        "facts: ScratchVec<(Key, Fact)>",
+        "pub(crate) struct CommittedPlan",
+        "pub(crate) struct CommittedFact",
+        "pub(crate) fn commit_verified_plan(",
+        "pub(crate) fn complete_object_reference_for(",
+        "pub(crate) fn planned_facts(",
+        "pub(crate) fn insert_or_replace("
+      ]
+    },
+    {
+      "id": "native_debug_resident_trace",
+      "path": "project/src/reference_format/codec/resident_trace.rs",
+      "sha256": "909dfdcd9d2e3cedb6ef9aaf177e1d1981ed2381d7efcb0d3e59b1809cd062a4",
+      "anchors": [
+        "CELL_REFERENCE_BUDGET_TRACE",
+        "fn enable(slot:",
+        "pub(crate) fn record_stage",
+        "trace.len() >= 127",
+        "into_iter().take(12)",
+        "pub(crate) fn record_decode("
+      ]
+    },
+    {
+      "id": "warm_image_lookup",
+      "path": "project/src/reference_format/warm_image_lookup.rs",
+      "sha256": "cd295a4b9183761cb379c4f9d45963c9ba99fb3109980c88a4317594a9f54bab",
+      "anchors": [
+        "pub(crate) struct WarmImageLookup",
+        "pub(crate) fn image_key",
+        "pub(crate) fn matches_source",
+        "pub(crate) fn proof_bounded",
+        "pub(crate) fn lookup_bounded",
+        "warm lookup Future exceeds original 32KiB limit",
+        "super::save_witness::member"
+      ]
+    },
+    {
+      "id": "images_index",
+      "path": "project/src/reference_format/index.rs",
+      "sha256": "b8187b22516fef520b95f9e5a863dd46594db4c0ebb3470bf24744f1f3a1d408",
+      "anchors": [
+        "pub(super) const MAX_COUNT: u64 = 262_144;",
+        "pub(crate) fn complete_leaf_memberships",
+        "pub(crate) fn membership"
+      ]
+    },
+    {
+      "id": "cold_full_open",
+      "path": "project/src/reference_format/load_full_open.rs",
+      "sha256": "ba955938d0d717a517e9a660116aa991c9eed09dadcba0536dd6cb5995020c44",
+      "anchors": [
+        "pub(super) fn retained_full_open",
+        "supports_retained_working_state_open",
+        "retained Full requires freshly verified complete raw bytes",
+        "Arc::ptr_eq(known, adapter)",
+        "validate_retained_open"
+      ]
+    },
+    {
+      "id": "cold_catalog",
+      "path": "project/src/reference_format/cold_catalog.rs",
+      "sha256": "9f36c76dbcc924f35291e785050eecb081f9a05dcf1c54995b85f5d4355d49ea",
+      "anchors": [
+        "pub(in super::super) struct ColdCatalogs",
+        "pub(in super::super) struct ValidationFee",
+        "pub(in super::super) enum CatalogRead",
+        "Cold Catalog cache complete Ref identity",
+        "codec::read_raw",
+        "fee.reserve(b)?",
+        "db::validate_catalog",
+        "validate_settings_metadata"
+      ]
+    },
+    {
+      "id": "domain_contract",
+      "path": "project/src/domain.rs",
+      "sha256": "1cf2759f515b0f969d109b224c34e8c3ad7ba1d3669f66cf50e6c128e59f39b8",
+      "anchors": [
+        "pub struct ProjectDomainRetainedOpenUsage",
+        "pub struct ProjectDomainRetainedOpenReport",
+        "fn validate_retained_working_state_open_with_usage",
+        "usage: None",
+        "一个显式封闭的纯语义规则族可以用不可伪造的本进程成功证据证明当前"
+      ]
+    },
+    {
+      "id": "domain_exports",
+      "path": "project/src/lib.rs",
+      "sha256": "356179961d7475ea77853f78bf9ccde7166a5859efbfd26900881c379a951651",
+      "anchors": [
+        "ProjectDomainRetainedOpenReport",
+        "ProjectDomainRetainedOpenUsage"
+      ]
+    },
+    {
+      "id": "ui_retained_adapter",
+      "path": "editor/ui/src/project_adapter.rs",
+      "sha256": "cac09d21237582e58f2bee41416f36da4fd9cdcfbcc0a057346f2eac98f71cf4",
+      "anchors": [
+        "fn validate_retained_working_state_open_with_usage",
+        "registry.is_builtin",
+        "usage: None",
+        "retained_open_usage::stage",
+        "composition::RetainedDecoded::decode(",
+        "retained_open_proof::current_rules(self)",
+        "owning.opening_rule_match(asset, bytes, rules)",
+        "FullyValidatedOpening::decode(self, asset, bytes)?"
+      ]
+    },
+    {
+      "id": "ui_layout_retained",
+      "path": "editor/ui/src/layout_adapter.rs",
+      "sha256": "95856789dc5b505a2c9d0deb42fc48a1f4c764e74c3abf5b4654dc313ef8c54b",
+      "anchors": [
+        "pub(super) fn validate_build_with_stage",
+        "fn validate_build_parts",
+        "decoded.builtin_parts()",
+        "super::retained_open_usage::ir_stage",
+        "pub(crate) struct FullyValidatedOpening",
+        "fn decode_layout_with_registry(",
+        "validate_build(&document, registry)?;"
+      ]
+    },
+    {
+      "id": "ui_retained_usage",
+      "path": "editor/ui/src/retained_open_usage.rs",
+      "sha256": "19d8ad709435312775a2504731354a2dc5f1e00546aacebbf6db36d2d1f9118e",
+      "anchors": [
+        "pub(super) fn ir_stage",
+        "pub(super) fn stage",
+        "registration_allocation_usage",
+        "author_validation_empty_font_allocation",
+        "fn slot_number_fields(slot: StoredSlot)",
+        "fn growth_capacity(len: usize)"
+      ]
+    },
+    {
+      "id": "eui_retained_builder",
+      "path": "eui/src/declarative/builder.rs",
+      "sha256": "2d5b5fcd3d014f03fd91639c988cbc14e20bc102b04d9ed3aecb0c91efe2fbd3",
+      "anchors": [
+        "pub fn author_validation_builder_allocation",
+        "size_of::<Builder",
+        "size_of::<SlotStyleBinding>"
+      ]
+    },
+    {
+      "id": "eui_retained_registry",
+      "path": "eui/src/declarative/builder/registry.rs",
+      "sha256": "29b40f8bfa22b2d252e406e5780302a00c1f24bed2551cd5be2bf02744d6548c",
+      "anchors": [
+        "pub fn is_builtin",
+        "RegisteredFactory::Builtin",
+        "pub fn descriptor_clone_allocation",
+        "pub fn registration_allocation_usage"
+      ]
+    },
+    {
+      "id": "eui_retained_style",
+      "path": "eui/src/declarative/style_adapter.rs",
+      "sha256": "7b57b1ba21de0baa10b3b6889e057c3425c249acc0845364d0ef8aa7d45a5e07",
+      "anchors": [
+        "pub struct WidgetStyleAdapter",
+        "registration_allocation: Option<u64>",
+        "pub(super) fn registration_allocation",
+        "std::mem::size_of_val"
+      ]
+    },
+    {
+      "id": "eui_retained_slots",
+      "path": "eui/src/declarative/builder/slot_style_bindings.rs",
+      "sha256": "16960b4adff5011f11ff8c1439e05623e1b78b3b39842e5b35279ed588754656",
+      "anchors": [
+        "pub(super) struct SlotStyleBinding",
+        "let mut element = UiElement",
+        "children: Vec::new()"
+      ]
+    },
+    {
+      "id": "eui_retained_declarative_exports",
+      "path": "eui/src/declarative/mod.rs",
+      "sha256": "3f37e044da1bffb488dd0bfa80c4f38eeedb36aab408effca4573b5d1e5ebe5b",
+      "anchors": [
+        "pub use builder::{",
+        "author_validation_builder_allocation",
+        "WidgetFactoryRegistry"
+      ]
+    },
+    {
+      "id": "eui_component_registration",
+      "path": "eui_components/src/declarative.rs",
+      "sha256": "c58ec20b9a8a7086455dcf44489b21478b87e7ddfe74d8ec7628844c27e7181b",
+      "anchors": [
+        "WidgetFactoryRegistry",
+        "register_composite_descriptor",
+        "WidgetStyleAdapter::stateful_with_static_context"
+      ]
+    },
+    {
+      "id": "eui_author_font_allocation",
+      "path": "eui/src/font/measurement.rs",
+      "sha256": "27cdf0f2a130a27813dfa985c39e44176e9a5e6d2d3f8befc19a9fc67eb1c3c3",
+      "anchors": [
+        "pub fn author_validation_empty_font_allocation",
+        "size_of::<CachedMeasurement>",
+        "FontManager.empty"
+      ]
+    },
+    {
+      "id": "eui_author_font_exports",
+      "path": "eui/src/font.rs",
+      "sha256": "e6af5470d6fcf451bdd52f066550c362a529996c66b9e8ea06b480bc57f6a63e",
+      "anchors": [
+        "mod measurement;",
+        "pub use measurement::author_validation_empty_font_allocation;"
+      ]
+    },
+    {
+      "id": "eui_author_root_exports",
+      "path": "eui/src/lib.rs",
+      "sha256": "5692dfa5fef579dd9aecda2cde8320652fe6143cba985b0bb7d30aeb5ce524c3",
+      "anchors": [
+        "pub use font::{",
+        "author_validation_empty_font_allocation"
+      ]
+    },
+    {
+      "id": "ui_author_canonical_writer",
+      "path": "editor/ui/src/author_codec.rs",
+      "sha256": "75e3fafbed084d12275a558ee2c1e3790478f11e0dcf890074835765bd05bd92",
+      "anchors": [
+        "pub(crate) fn encode_nodes_with_definition_capacity",
+        "try_reserve_exact(capacity)",
+        "let initial_capacity = inner.capacity();",
+        "serde_json::to_writer_pretty(&mut output, &view)",
+        "self.inner.write_all(bytes)?;",
+        "pub(crate) fn measured_len_nodes_compare",
+        "struct Compare",
+        "output.inner.equal && output.inner.cursor == raw.len()"
+      ]
+    },
+    {
+      "id": "ui_owning_canonical_writer",
+      "path": "editor/ui/src/owning_working.rs",
+      "sha256": "d38b22828ac555ce25309eb8254190c7a0da349d5eae67cda098e7b7d6c16043",
+      "anchors": [
+        "fn encode_current(",
+        "pub(crate) fn encode_retained_validation(",
+        "self.encode_current(Some(capacity))",
+        "self.encode_current(None)",
+        "working_definition_from_state",
+        "pub(crate) fn open_completed(",
+        "opening_rule_success: std::sync::OnceLock<OpeningRuleSuccess>",
+        "opening_rule_success: std::sync::OnceLock::new()",
+        "root.opening_rule_success.set(OpeningRuleSuccess",
+        "pub(crate) fn opening_rule_match(",
+        "size_of::<std::sync::OnceLock<OpeningRuleSuccess>>()"
+      ]
+    },
+    {
+      "id": "ui_retained_decoded_composition",
+      "path": "editor/ui/src/layout_document/composition.rs",
+      "sha256": "c14f5a7a5e968865699b99032de7133261bcc51331e1fb4040cad0ce01606316",
+      "anchors": [
+        "pub(crate) struct RetainedDecoded",
+        "registry: &'r WidgetFactoryRegistry",
+        "let document = LayoutDocument::decode(bytes, registry, budget)?;",
+        "fn builtin_ir_parts_validated(&self)",
+        "self.validate_tree(registry, budget)?;",
+        "document.validate_tree(registry, budget)?;"
+      ]
+    },
+    {
+      "id": "ui_fixed_opening_rules",
+      "path": "editor/ui/src/retained_open_proof.rs",
+      "sha256": "35304a2f2e5d23b9ffe5e101e71165f1c7678c1d75bc8464f04cd159f635becd",
+      "anchors": [
+        "pub(crate) struct RuleKey",
+        "pub(super) fn current_rules",
+        "let UiProjectAdapter { font_cache: _ } = adapter;",
+        "pub(super) fn eligible(",
+        "registry.is_builtin(&node.tag)",
+        "pub(super) fn check_frame_bytes()"
+      ]
+    },
+    {
+      "id": "ui_author_registry_recipe",
+      "path": "ui_eui/src/lib.rs",
+      "sha256": "cf00769a8b905e38a551e8a86c573a6682c07239f0856277e1d30e55638c9f31",
+      "anchors": [
+        "pub fn widget_registry()",
+        "eui_components::register_declarative_factories(&mut registry)?;",
+        "pub fn author_registry()",
+        "widget_registry().expect(\"valid code-owned widget registrations\")"
+      ]
+    },
+    {
+      "id": "eui_fixed_default_theme_recipe",
+      "path": "eui/src/style.rs",
+      "sha256": "3e505f79dfb69396bc7f62d241fc0474cb05ae796f8a4c835603d8245ada44d4",
+      "anchors": [
+        "impl Theme {",
+        "pub fn dark() -> Self",
+        "ThemeDefinition::dark()",
+        "impl Default for Theme {",
+        "Self::dark()"
+      ]
+    },
+    {
+      "id": "domain_change_payload",
+      "path": "project/src/change_set.rs",
+      "sha256": "4c024e0f474b12c9e0e083d7e6e2c353edbe44e1040c52090b372887f671fb37",
+      "anchors": [
+        "pub struct ProjectChangeSetData",
+        "forward_changes: Arc<Vec<ProjectChange>>",
+        "reverse_changes: Arc<Vec<ProjectChange>>",
+        "pub(crate) fn share_domain_diff_payloads",
+        "Arc::get_mut(&mut self.data)",
+        "for change in Arc::make_mut(changes)",
+        "Arc::make_mut(&mut self.forward_changes)",
+        "fn domain_replay_shell_allocation_in",
+        "if include_diff_owners {"
+      ]
+    },
+    {
+      "id": "domain_result_projection",
+      "path": "project/src/domain_result_allocation.rs",
+      "sha256": "ff426cb3cdb314b0a0f6e68377cfd7a0e63a0d9ef38a5cc66abcd4478c2eeabd",
+      "anchors": [
+        "pub(crate) fn diffs(change: &ProjectChangeSet)",
+        "pub(crate) fn shared_diff_shell",
+        ".shared_domain_replay_shell_allocation()",
+        "const _: () = assert!(!std::mem::needs_drop::<serde_json::Number>());"
+      ]
+    },
+    {
+      "id": "db_indexed_history",
+      "path": "db/src/operation_history.rs",
+      "sha256": "5dd2b3d77d0af431a0e19e61326035af2927aec04625add733e8d97367d4b41f",
+      "anchors": [
+        "pub struct HistoryEntries<'a, O>",
+        "pub fn get(&self, index: usize) -> Option<&'a O>",
+        "self.sequence.get(index)",
+        "pub fn entries_for_backup(&self)"
+      ]
+    },
+    {
+      "id": "db_history_sequence",
+      "path": "db/src/operation_history/persistent_sequence.rs",
+      "sha256": "03dce260b2bd609abd4c53ac25428173040c08cd2014624f83c38df20371d828",
+      "anchors": [
+        "pub(super) fn get(&self, index: usize) -> Option<&O>",
+        "let mut current = self.root.as_deref()?;",
+        "Node::Leaf(entry) => return Some(&entry.operation)",
+        "pub struct HistoryIter<'a, O>",
+        "front: Vec<&'a Node<O>>"
+      ]
+    },
+    {
+      "id": "db_history_exports",
+      "path": "db/src/lib.rs",
+      "sha256": "95adf9fc3ce10d8baa4f9fe98144e65946a089a1bca47d0b22d72872d8c89f40",
+      "anchors": [
+        "pub mod operation_history;",
+        "pub use operation_history::{",
+        "ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,"
+      ]
+    },
+    {
+      "id": "cold_diff_data_loan",
+      "path": "project/src/reference_format/load_diff_loan.rs",
+      "sha256": "9014b44aa7b60f447fc1c534d6c9c87f3c3b0c10811e537c76474094125323b3",
+      "anchors": [
+        "pub(super) fn candidate<'m>",
+        "source: Option<&'m ValidatedState>",
+        "fn scan_work(history: &db::OperationHistory<crate::ProjectChangeSet>)",
+        "let change = entries.get(index)?;",
+        "stored.reference != *reference",
+        "stored.request != *request",
+        "forward_diff == forward && reverse_diff == reverse",
+        "fn pay_optional("
+      ]
+    },
+    {
+      "id": "history_ledger_rank_map",
+      "path": "project/src/reference_format/history_ledger/map.rs",
+      "sha256": "0353f9291e03f808b71143b66affc9a66d8d1631acbb82d6f27d79decb0feb08",
+      "anchors": [
+        "pub(super) fn shares_root(",
+        "pub(super) fn rank_lookup_work_upper(",
+        "pub(super) fn get_ranked(",
+        "offset.checked_add(node.left.len())?",
+        "Arc::ptr_eq(a, b)"
       ]
     }
   ],
@@ -267,12 +866,16 @@
       "cap_bytes": 536870912,
       "payload": "exact_byte_leaf",
       "edge_contexts": [
-        "Full Image.body and immutable Saved revision.content retain exact bytes; external source originals require their own policy."
+        "Full Image.body and immutable Saved revision.content retain exact bytes; external source originals require their own policy.",
+        "Sharing an already-opened immutable Cold owning root never suppresses the new exact RawBody read/hash or current complete opener/codec checks; it only avoids constructing another retained root after those controlled checks."
       ],
       "evidence": [
         "schema",
         "codec",
-        "saved_anchor"
+        "saved_anchor",
+        "domain_full_prepare",
+        "cold_full_open",
+        "domain_preparation"
       ]
     },
     {
@@ -283,14 +886,18 @@
       "payload": "db::ResourceCatalog",
       "edge_contexts": [
         "Current/selected/physical catalog roots; witness header catalog may be shallow.",
-        "Revision content and exact dependency/user pins require usage context; do not retain every revision body or discard pins implicitly."
+        "Revision content and exact dependency/user pins require usage context; do not retain every revision body or discard pins implicitly.",
+        "A same-Cold-Images/state cache may share only parsed immutable Catalog Arc under the same project and exact complete Catalog Ref. Every hit still physically rereads/hashes that Ref; actual DB/settings/source/owner validations remain, with closed temporary validation allocation/work prefees before execution. None/Warm retains original strict read_mixed/codec behavior; parsed Arc grants no source, permission, CAS-presence or GC credit.",
+        "Cold complete source verification may move its already constructed and selectedArchive-validated selected metadata projection Arc into an optional local selected_layer carrier. The same Full-cause call may borrow it instead of reconstructing the identical projection; absence uses the original full fallback. This process-only projection is not a new Catalog Ref, persisted field, author state or source/CAS authority."
       ],
       "evidence": [
         "schema",
         "catalog",
         "load",
         "saved_anchor",
-        "save_witness"
+        "save_witness",
+        "cold_catalog",
+        "load_full_cause"
       ]
     },
     {
@@ -347,12 +954,15 @@
       "payload": "PublishedCommit",
       "edge_contexts": [
         "HEAD publication retains metadata and physical owners.",
-        "Latest Save proof reads the direct parent; parent is not an unbounded permanent strong chain."
+        "Latest Save proof reads the direct parent; parent is not an unbounded permanent strong chain.",
+        "DomainFull original expected Published revision reads source.header.history then HistoryRoot.publication_context. Both headers are shallow verification dependencies, not recursive retention of every owner reachable from PublishedCommit."
       ],
       "evidence": [
         "schema",
         "load_save",
-        "load"
+        "load",
+        "save_witness",
+        "history_ledger"
       ]
     },
     {
@@ -363,12 +973,40 @@
       "payload": "Image",
       "edge_contexts": [
         "Full body is a strong raw leaf; Delta resolves base ImageId in the owning index context plus delta.",
-        "Archive exact ImageRef cannot be replaced by the current ImageId alias; verify owner/codec/revision."
+        "Archive exact ImageRef cannot be replaced by the current ImageId alias; verify owner/codec/revision.",
+        "DomainFull after is a canonical Full image with strong RawBody; before/creation-Saved may differ from current selection and use exact owner/ImageRef context.",
+        "Cold retained cause/root reuse is intra-job only: exact immutable Entry/ImageRef and registry/profile context must match; all required materials are physically reread and hashed before complete/strong/shallow facts can be reused. Current authorization and domain hooks still run; unknown or incomplete material falls back.",
+        "Warm Images context cannot coexist with Cold loaded-index/entry-reuse context. Historical exact representations require retained checked opening metadata and fresh current qualification; otherwise the complete original verifier is used.",
+        "Private ExactImageProfile retains the complete historical ObjectRef and moved original Image record plus checked body upper/canonical length, not an independent typed payload. Before and after fresh material hashes, the exact Ref must exist in the original observed inventory and match current Image owner/id/revision/codec and current Full RawBody/Delta/body limits. Metadata alone is not a serialized acceptance stamp or semantic/CAS credit.",
+        "Cold Full opening reuse requires same owner/complete codec/RawBody Ref/semantic digest and the Adapter Arc that actually opened the existing root. Independent default-off current-opener validation reruns under the original source scan/open upper and checks current canonical digest/len; every Image/RawBody remains freshly read/hashed. Warm and unsupported domains use original opening; no serialized seal or action opt-in substitutes the opener contract.",
+        "Optional retained-opening usage/getters are intraprocess and defaultNone, not persisted validation seals. Same-call current complete canonical/build checks remain; only controlled empty-CSS/no-resource native simple Label/layout may prove temporary stage usage. Unknown/custom uses original settlement without author rejection. Core keeps original source scan/upper/peak/pool/Errburn and work=max(old,reported); getter and public re-export sources are all exact bound."
       ],
       "evidence": [
         "schema",
         "load",
-        "archive"
+        "archive",
+        "load_full_cause",
+        "load_cause_reuse",
+        "ledger_cause_reuse",
+        "warm_image_lookup",
+        "images_index",
+        "resource_prepare",
+        "cold_full_open",
+        "domain_preparation",
+        "domain_contract",
+        "domain_exports",
+        "ui_retained_adapter",
+        "ui_layout_retained",
+        "ui_retained_usage",
+        "eui_retained_builder",
+        "eui_retained_registry",
+        "eui_retained_style",
+        "eui_retained_slots",
+        "eui_retained_declarative_exports",
+        "eui_component_registration",
+        "eui_author_font_allocation",
+        "eui_author_font_exports",
+        "eui_author_root_exports"
       ]
     },
     {
@@ -379,12 +1017,16 @@
       "payload": "IndexNode",
       "edge_contexts": [
         "Whole author/saved/images/results/physical trees expand typed values in their own context.",
-        "Membership proof paths/value are shallow reads; sibling refs are weak only for that proof use."
+        "Membership proof paths/value are shallow reads; sibling refs are weak only for that proof use.",
+        "Warm image lookup reads only the actual mixed CAS/pending search path from the exact original source StateRoot/IndexRoot, then rereads through the original membership verifier. No RAM/memo/Weak substitution, sibling expansion, semantic or storage-existence credit is granted."
       ],
       "evidence": [
         "schema",
         "save_witness",
-        "load"
+        "load",
+        "warm_image_lookup",
+        "images_index",
+        "resource_prepare"
       ]
     },
     {
@@ -427,11 +1069,16 @@
       "payload": "Entry",
       "edge_contexts": [
         "Retained undo/redo entries retain effect and Single origin request.",
-        "charge and label do not authorize retirement."
+        "charge and label do not authorize retirement.",
+        "Full original request/CID/revision and nonce remain cause-verification inputs across Undo/Redo and Save tail; format registration alone does not establish causal correctness.",
+        "Cold retained cause/root reuse is intra-job only: exact immutable Entry/ImageRef and registry/profile context must match; all required materials are physically reread and hashed before complete/strong/shallow facts can be reused. Current authorization and domain hooks still run; unknown or incomplete material falls back."
       ],
       "evidence": [
         "schema",
-        "load"
+        "load",
+        "load_full_cause",
+        "load_cause_reuse",
+        "ledger_cause_reuse"
       ]
     },
     {
@@ -441,15 +1088,24 @@
       "cap_bytes": 1048576,
       "payload": "Effect",
       "edge_contexts": [
-        "Register Domain, SavedSelection, ResourceTopology, AssetPaths, Folders and Settings independently.",
+        "Register Domain, DomainFull, SavedSelection, ResourceTopology, AssetPaths, Folders and Settings independently; their complete source/dependency cases remain closed.",
         "Retain required metadata endpoints, exact archive images, delta/diffs and selected proof targets.",
-        "Frozen witness header/source and membership siblings use proof context, not full recursive StateRoot expansion."
+        "Frozen witness header/source and membership siblings use proof context, not full recursive StateRoot expansion.",
+        "DomainFull retains exact before/after/creation-Saved Image identities, both Diffs and mandatory FrozenResourceSource; no Delta edge. FullSourcePublication retains HistoryRoot and its PublishedCommit only shallowly for actual original publication-generation verification.",
+        "Cold retained cause/root reuse is intra-job only: exact immutable Entry/ImageRef and registry/profile context must match; all required materials are physically reread and hashed before complete/strong/shallow facts can be reused. Current authorization and domain hooks still run; unknown or incomplete material falls back."
       ],
       "evidence": [
         "schema",
         "load",
         "save_witness",
-        "archive"
+        "archive",
+        "history_ledger",
+        "domain_full_prepare",
+        "save_replay",
+        "ledger_stepper",
+        "load_full_cause",
+        "load_cause_reuse",
+        "ledger_cause_reuse"
       ]
     },
     {
@@ -558,13 +1214,16 @@
       "payload": "StateRoot",
       "edge_contexts": [
         "Current CP/WAL/frozen candidate/latest proof N-tail-M roots retain exact indexes/history/metadata per use.",
-        "Embedded witness header is interpreted only in its witness context."
+        "Embedded witness header is interpreted only in its witness context.",
+        "An exactly identical current state may be borrowed for latest Save proof only with a complete original material inventory; all full refs are freshly reread/hashed and all retained/current domain qualifications/hooks rechecked. Arc/state equality alone grants no credit."
       ],
       "evidence": [
         "schema",
         "load",
         "load_save",
-        "save_witness"
+        "save_witness",
+        "closure",
+        "load_cause_reuse"
       ]
     },
     {
@@ -646,41 +1305,92 @@
       "owner": "reference_format::Runtime",
       "states": [
         "accepted",
-        "unknown"
+        "unknown",
+        "within-one-cold-job certified cause/root reuse",
+        "private checked historical exact-image opening metadata; independent payload dropped",
+        "same-Cold-state qualified Full opening reuse",
+        "same-Cold-state parsed immutable Catalog sharing",
+        "same-call verified selected metadata layer Arc, optional process-only carrier",
+        "root-local fixed pure-rule opening success; no physical existence or authorization credit",
+        "same-Cold-job independently reconstructed N with immutable validated M dual-Diff payload aliases only",
+        "same-Cold-state source-bound dense markers; fresh bytes and committed shallow/strong facts remain separate",
+        "same-Cold-state opaque committed-fact receipt borrows the already validated immutable source and facts; no extra physical read credit"
       ],
       "generation": "sequence/state_root/live_source; original pending ordinal",
       "acquisition": "Owning Session accepted state",
       "handoff": "Original lane owns ACK and installs completed prefix",
       "storage": "volatile plus persistent confirmed roots",
-      "future_cas_reads": "Yes; indexes, state, unknown and metadata",
+      "future_cas_reads": "Yes; indexes, state, unknown and metadata; retained causes/roots do not replace fresh physical material reads or current authorization/profile hooks. Retained opening/Catalog sharing never replaces Image/RawBody/Catalog fresh reads or current opener/DB/source/permission checks; no new external lease or root enumeration is implied. Optional selected_layer only reuses the exact projection already used to verify this call's selectedArchive; it does not supply missing raw/source objects or replace the default/Warm complete fallback.",
       "coverage": "DOCUMENTED_ONLY",
       "evidence": [
         "runtime",
         "pending",
-        "flush"
+        "flush",
+        "load_cause_reuse",
+        "ledger_cause_reuse",
+        "closure",
+        "native_debug_resident_trace",
+        "cold_full_open",
+        "cold_catalog",
+        "domain_preparation",
+        "domain_contract",
+        "ui_retained_adapter",
+        "ui_retained_usage",
+        "eui_retained_registry",
+        "eui_author_font_allocation",
+        "ui_author_canonical_writer",
+        "ui_owning_canonical_writer",
+        "ui_retained_decoded_composition",
+        "ui_fixed_opening_rules",
+        "ui_author_registry_recipe",
+        "eui_fixed_default_theme_recipe",
+        "domain_change_payload",
+        "domain_result_projection",
+        "db_indexed_history",
+        "db_history_sequence",
+        "db_history_exports",
+        "cold_diff_data_loan",
+        "history_ledger_rank_map"
       ],
       "blockers": [
-        "No unified retention root enumeration"
+        "No unified retention root enumeration",
+        "Cold historical exact-image metadata needs complete original observed Ref and current Image/profile/RawBody/Delta qualification both before and after fresh reads; missing or stale qualification falls back. It does not retain an independent unproved typed payload; reuse and Warm actual-path context stay mutually exclusive.",
+        "Optional usage and sizeof/registration/font getters are controlled temporary projections, not author permission, reader leases or expanded root coverage.",
+        "Private canonical capacity hints change only transient output allocation. Shared append-only writer and current owning overlays retain complete author rules; actual initial==final capacity plus raw/canonical/current-root equality permits one-allocation credit only for those two buffers. Growth/unknown/noncanonical use original fees; no reader/root/holder authority or new pool follows.",
+        "RetainedDecoded only owns the freshly decoded immutable document plus same-call borrowed actual registry and original budget. Its private fields, sole original decode constructor and shared lower loop provide no persistent validation marker, arbitrary mint, mutable access, cache or additional root/holder authority.",
+        "Fixed pure-rule success is issued only after complete opaque full opening and canonical Compare, bound to the immutable current root/owner/full input hash and length/current codec-schema/registry-theme-feature/budget RuleKey. Ordinary low-level opens, clones and derived author roots do not inherit it; every root pays inline OnceLock. Hits still hash fresh complete input and retain physical/source/permission/upper/work/Full cause/Diff checks. It is not a persistent marker, reader lease, CAS retention root or GC authorization.",
+        "Dual-Diff alias never loans validation credit: N runs original reducer/after/fresh paired-Diff expectedRef before data matching; complete Entry/Request/both Diff Ref and logical ID plus native Diff equality are required. Validated current M history only, never global cache/Warm/unknown source. Indexed borrowed lookup and native Eq/drop consume optional work above original success floor. Pre-alias N full Projection always pays work/stage; only actual shared inner Arc excludes deep payload from incremental resident. Constructor/COW keep mutations local; no refund, pool/upper/wire/Role/holder/root-coverage change.",
+        "Only same-state new-empty scratch.visited/EntryReuse.bytes_read/facts_read use private AppendOnlyReuseMap. Before actual Vacant.insert, cumulative Native node-prefix stage and unchanged resident delta are prepaid, original worst work remains. Existing updates do not allocate nodes; allocation payment across epochs belongs only to this same live table, fresh/strong facts still require original successful reads/epoch checks. Wrapper has no Clone/import/delete/mutable-map API; readonly Deref may clone a separate bare map but cannot import paid nodes back. New state starts empty. Other entries/causes/resolved/generic helpers, IO/hooks/None/pools/upper/wire/root coverage unchanged; no new holder or validation credit.",
+        "r46 only two new-empty owned ScratchVec buffers facts/pending use controlled prepare/push. Original fullnew work/stage and fullpeak resident escrow precede reserve. Successful exact target capacity charges only actual new-minus-old retained bytes plus first128; old capacity comes exclusively from this same owner prior successful payment. Reserve/guard/accounting Err burns the entire original resident escrow. No wrapper Clone/import/mutable-vector API; clear/pop keep actual capacity. Generic/mixed Vec helper, visited-map/fresh/epoch rules and all pools/upper/IO/hooks remain. No cross-state capacity credit, new holder/wire/Role or deletion authorization."
       ]
     },
     {
       "id": "pending",
-      "owner": "PendingReservations / WalReservation",
+      "owner": "PendingReservations / WalReservation / ReferenceResourceTask",
       "states": [
         "reserved",
         "projected",
-        "accepted"
+        "accepted",
+        "preparing original typed task",
+        "captured physical HEAD observation",
+        "bounded actual-path Warm image proof future"
       ],
       "generation": "original WAL sequence, not only edit cursor",
-      "acquisition": "Accepted original fact/objects under original reservation",
-      "handoff": "ACK moves only original prefix; later tail remains held",
+      "acquisition": "Original task/source capture before acceptance is separate from accepted original fact/objects under the original reservation; SavedPresentTyped carries no CAS or SavedAbsent witness credit.",
+      "handoff": "ACK moves only original prefix; later tail remains held; completion rechecks original maintenance ticket, exact author/Saved/root/asset/adapter identities and physical ACK lineage, then current permission.",
       "storage": "volatile",
-      "future_cas_reads": "Yes, mixed pending and original CAS",
+      "future_cas_reads": "Yes, mixed pending and original CAS WarmImageLookup retains only the exact original StateRoot Ref/IndexRoot and performs actual mixed path reads plus original membership rereads under the same job; a box/proof is not root coverage or author authority.",
       "coverage": "DOCUMENTED_ONLY",
       "evidence": [
         "pending",
         "runtime",
-        "projection"
+        "projection",
+        "resource_prepare",
+        "domain_session",
+        "physical_read_lineage",
+        "warm_image_lookup",
+        "images_index",
+        "save_witness"
       ],
       "blockers": [
         "Runtime enumerator and no-gap handoff unimplemented"
@@ -719,17 +1429,19 @@
         "Writing",
         "KnownFailed",
         "Unknown",
-        "Confirmed"
+        "Confirmed",
+        "weak read-lineage observer registry"
       ],
       "generation": "through_sequence, original HEAD/state/tip",
       "acquisition": "Freeze original source/pending prefix and writer fence",
-      "handoff": "Confirmed original outcome consumed before ACK",
+      "handoff": "Confirmed original outcome consumed before ACK; only an exact validated successful original ACK extends the bounded observer HEAD sequence; stale/window/Unknown refuses.",
       "storage": "volatile plus pre-journal immutable objects",
       "future_cas_reads": "Yes: original source/projection/job/plan",
       "coverage": "DOCUMENTED_ONLY",
       "evidence": [
         "flush",
-        "publication"
+        "publication",
+        "physical_read_lineage"
       ],
       "blockers": [
         "No GC-visible root registration before object writes"
@@ -896,7 +1608,8 @@
         "resident_lease"
       ],
       "blockers": [
-        "No cross-process or Web Tab GC-visible lease"
+        "No cross-process or Web Tab GC-visible lease",
+        "Cold explicit current-opener reuse is not a reader registration/lease and does not confer future CAS or deletion protection."
       ]
     },
     {
@@ -920,7 +1633,8 @@
         "resident_lease"
       ],
       "blockers": [
-        "Consumer inventory, no-gap registration and renewal missing"
+        "Consumer inventory, no-gap registration and renewal missing",
+        "ACK-bound physical HEAD observation is not a cross-process reader/GC lease or unified root enumeration."
       ]
     },
     {
@@ -962,6 +1676,32 @@
       ],
       "blockers": [
         "Any new schema, holder or reader blocks progression"
+      ]
+    },
+    {
+      "id": "exact_saved_read_jobs",
+      "owner": "Original Session exact-revision credentials, metered pending reads and private Full cache",
+      "states": [
+        "metadata credential",
+        "pending source/payload verification",
+        "verified private cache",
+        "cancelled/dropped"
+      ],
+      "generation": "Original Weak Session lifecycle, strict observed Published PR and current Principal; no persistent reader generation",
+      "acquisition": "Metadata lease after project.view/asset.view; exact immutable revision/content/profile, actual source checked on reads",
+      "handoff": "Awaited original Port/source checks; local result installed only after digest/authority/cancellation; drop releases RAM only",
+      "storage": "volatile",
+      "future_cas_reads": "bootstrap/HEAD and selected binding; payload on miss; cached hit still checks source; no durable CAS pin",
+      "coverage": "BLOCKED",
+      "evidence": [
+        "saved_read_lease",
+        "saved_read_job",
+        "saved_read_meter"
+      ],
+      "blockers": [
+        "No cross-process reader registration or maintenance fence",
+        "Immutable content observation is not a global retention root snapshot",
+        "No GC/deletion authorization"
       ]
     }
   ]

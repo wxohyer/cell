@@ -7,6 +7,12 @@ use std::{collections::BTreeMap, io::Write, sync::Arc};
 #[cfg(test)]
 mod escrow_tests;
 mod projection_commitment;
+#[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+mod resident_trace;
+#[cfg(test)]
+mod role_encode_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod visit_trace;
 pub(crate) use projection_commitment::{
     JsonShapeBounds, LockedProjectionBudgets, RegularEventProjectionCommitment, RegularWalShape,
 };
@@ -111,18 +117,27 @@ impl Budget {
     }
     /// 同一原作业的同步有限scope。先原子锁定上界；成功或失败都只归还
     /// 尚未消费的余额，实际work/stage/resident及visit诊断始终留在原作业。
+    #[cfg_attr(
+        all(any(test, debug_assertions), not(target_arch = "wasm32")),
+        track_caller
+    )]
     pub(crate) fn with_escrow<T>(
         &mut self,
         upper: BudgetAllowance,
         run: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        let mut scoped = self.take_allowance(
-            upper.visits,
-            upper.logical_io,
-            upper.work,
-            upper.stage,
-            upper.resident,
-        )?;
+        let mut scoped = self
+            .take_allowance(
+                upper.visits,
+                upper.logical_io,
+                upper.work,
+                upper.stage,
+                upper.resident,
+            )
+            .map_err(|mut error| {
+                error.message.insert_str(0, "synchronous domain escrow: ");
+                error
+            })?;
         scoped.phase = self.phase;
         let result = run(&mut scoped);
         let unused = scoped.remaining_allowance();
@@ -238,7 +253,14 @@ impl Budget {
     pub(crate) fn phase(&mut self, phase: VisitPhase) {
         self.phase = phase;
     }
+    #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
     pub fn visit(&mut self) -> Result<()> {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if self.visits.checked_add(self.visit_charged) == Some(256)
+            || self.visits.checked_add(self.visit_charged) == Some(1_000_000)
+        {
+            visit_trace::record(std::panic::Location::caller(), self.visits == 0);
+        }
         let index = self.phase as usize;
         self.visit_attempts[index] = self.visit_attempts[index]
             .checked_add(1)
@@ -259,6 +281,14 @@ impl Budget {
                 )))
             }
         }
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn trace_visits_for_test() -> visit_trace::Guard {
+        visit_trace::begin()
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn visit_scope_for_test(label: &'static str) -> visit_trace::Scope {
+        visit_trace::scope(label)
     }
     /// Borrow a bounded metadata slice from this SAME job budget. Unused
     /// escrow is returned; actually consumed visits/work/staging are never reset.
@@ -301,6 +331,10 @@ impl Budget {
             .ok_or_else(|| budget("maintenance visit accounting"))?;
         result.map(|value| (value, used))
     }
+    #[cfg_attr(
+        all(any(test, debug_assertions), not(target_arch = "wasm32")),
+        track_caller
+    )]
     pub(crate) fn take_allowance(
         &mut self,
         visits: u64,
@@ -315,7 +349,31 @@ impl Budget {
             || self.staged < stage
             || self.resident < resident
         {
-            return Err(budget("job phase escrow unavailable"));
+            #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+            resident_trace::escrow_failure(
+                self.phase,
+                [visits, io, work, stage, resident],
+                [
+                    self.visits,
+                    self.logical_io,
+                    self.work,
+                    self.staged,
+                    self.resident,
+                ],
+                std::panic::Location::caller(),
+            );
+            return Err(budget(format!(
+                "job phase escrow unavailable; phase={:?}; requested[visits,logical_io,work,stage,resident]={:?}; remaining[visits,logical_io,work,stage,resident]={:?}",
+                self.phase,
+                [visits, io, work, stage, resident],
+                [
+                    self.visits,
+                    self.logical_io,
+                    self.work,
+                    self.staged,
+                    self.resident
+                ],
+            )));
         }
         self.visits -= visits;
         self.logical_io -= io;
@@ -384,11 +442,31 @@ impl Budget {
     pub fn work(&mut self, n: u64) -> Result<()> {
         Self::take(&mut self.work, n, "object pass work")
     }
+    #[cfg_attr(
+        all(any(test, debug_assertions), not(target_arch = "wasm32")),
+        track_caller
+    )]
     pub fn stage(&mut self, n: u64) -> Result<()> {
+        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        resident_trace::record_stage(n, self.staged, std::panic::Location::caller());
         Self::take(&mut self.staged, n, "staging")
     }
+    #[cfg_attr(
+        all(any(test, debug_assertions), not(target_arch = "wasm32")),
+        track_caller
+    )]
     pub fn resident(&mut self, n: u64) -> Result<()> {
+        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        resident_trace::record(n, self.resident, std::panic::Location::caller());
         Self::take(&mut self.resident, n, "decoded resident")
+    }
+    pub(crate) fn note_decode<T>(&self, _role: Role, _bytes: u64) {
+        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        resident_trace::record_decode(std::any::type_name::<T>(), _role, _bytes, self.resident);
+    }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn trace_resident_for_test() -> resident_trace::Guard {
+        resident_trace::begin()
     }
 }
 struct Count {
@@ -465,12 +543,43 @@ pub(crate) fn encode<T: Serialize + ?Sized>(
     cap: u64,
     b: &mut Budget,
 ) -> Result<Vec<u8>> {
-    require(cap > 0 && cap <= 512 << 20, "JSON encode cap")?;
-    let (depth, items) = if cap == CONTROL_BYTES {
-        (32, 100_000)
+    // 无角色的既有metadata/机械入口保持原Control约束。
+    let limits = if cap == CONTROL_BYTES {
+        (32, 100_000, 4096)
     } else {
-        (96, 16_000_000)
+        (96, 16_000_000, cap as usize)
     };
+    encode_profile(value, cap, limits, b)
+}
+
+/// 总字节cap与角色的分项profile独立。1MiB的Diff仍是Data而非Control；
+/// 不改变serde canonical字节、角色总上限或原作业池。
+pub(crate) fn encode_for_role<T: Serialize + ?Sized>(
+    value: &T,
+    role: Role,
+    cap: u64,
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    require(
+        role != Role::RawBody && cap <= role.cap(),
+        "typed role encode cap",
+    )?;
+    let (depth, items, string_bytes) = profile(role);
+    // 分项string上界不能大于本次更紧的总cap；这不提高任何角色限制。
+    encode_profile(
+        value,
+        cap,
+        (depth, items, string_bytes.min(cap as usize)),
+        b,
+    )
+}
+fn encode_profile<T: Serialize + ?Sized>(
+    value: &T,
+    cap: u64,
+    (depth, items, string_bytes): (u16, u64, usize),
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    require(cap > 0 && cap <= 512 << 20, "JSON encode cap")?;
     let audit_work =
         crate::recovery_record_transport::audit_native_json(value, cap, depth, items, b.work)?;
     b.work(audit_work)?;
@@ -497,11 +606,7 @@ pub(crate) fn encode<T: Serialize + ?Sized>(
             depth,
             items,
             work: b.work.min(cap.saturating_add(items)),
-            string_bytes: if cap == CONTROL_BYTES {
-                4096
-            } else {
-                cap as usize
-            },
+            string_bytes,
         },
     )
     .map_err(io)?;
@@ -532,6 +637,7 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
         .checked_mul(2)
         .ok_or_else(|| budget("decode pass overflow"))?;
     b.work(parse_and_compare)?;
+    b.note_decode::<T>(role, bytes.len() as u64);
     b.resident(bytes.len() as u64)?;
     if role == Role::Folders || role == Role::ResourceArchive {
         // scanner严格返回bytes+items；按实际语法项在serde分配前预留typed节点。
@@ -893,7 +999,7 @@ impl ObjectBatch {
             project,
             payload: value,
         };
-        let bytes = encode(&envelope, role.cap(), b)?;
+        let bytes = encode_for_role(&envelope, role, role.cap(), b)?;
         b.work(bytes.len() as u64)?;
         let reference = ObjectRef {
             role,
@@ -992,13 +1098,42 @@ pub(crate) async fn read<S: AsyncStorage, T: DeserializeOwned + Serialize>(
         "raw body cannot be decoded as typed envelope",
     )?;
     let bytes = read_raw(storage, reference, project, role, b).await?;
-    let envelope: Envelope<T> = decode(&bytes, role, b)?;
+    decode_envelope(&bytes, project, role, b)
+}
+/// 仅受控 reader 增加同步 decode 前后取消点，仍使用原 raw 读/hash 与同一 envelope 校验。
+pub(crate) async fn read_with_context<S: AsyncStorage, T: DeserializeOwned + Serialize>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+    context: &OperationContext,
+) -> Result<T> {
+    context.check(0).map_err(io)?;
+    require(
+        role != Role::RawBody,
+        "raw body cannot be decoded as typed envelope",
+    )?;
+    let bytes = read_raw(storage, reference, project, role, b).await?;
+    context.check(0).map_err(io)?;
+    let decoded = decode_envelope(&bytes, project, role, b);
+    context.check(0).map_err(io)?;
+    decoded
+}
+fn decode_envelope<T: DeserializeOwned + Serialize>(
+    bytes: &[u8],
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    let envelope: Envelope<T> = decode(bytes, role, b)?;
     require(
         envelope.role == role && envelope.version == VERSION && envelope.project == project,
         "object envelope identity",
     )?;
     Ok(envelope.payload)
 }
+
 pub(super) async fn head_bytes<S: AsyncStorage>(storage: &S) -> Result<Option<Vec<u8>>> {
     let path = VirtualPath::new(
         StorageScheme::Project,
@@ -1043,6 +1178,23 @@ pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
     project: ProjectId,
     context: &OperationContext,
 ) -> Result<()> {
+    verify_bootstrap_in(storage, project, context, None).await
+}
+pub(crate) async fn verify_bootstrap_with_budget<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    context: &OperationContext,
+    budget: &mut Budget,
+) -> Result<()> {
+    verify_bootstrap_in(storage, project, context, Some(budget)).await
+}
+async fn verify_bootstrap_in<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    context: &OperationContext,
+    budget: Option<&mut Budget>,
+) -> Result<()> {
+    let metered = budget.is_some();
     context.check(0).map_err(io)?;
     let path = VirtualPath::new(StorageScheme::Project, "project.json").map_err(io)?;
     let metadata = storage.metadata_async(&path).await.map_err(io)?;
@@ -1054,7 +1206,17 @@ pub(crate) async fn verify_bootstrap<S: AsyncStorage>(
         .read_async(&path, &context.clone().with_budget(4096))
         .await
         .map_err(io)?;
-    let expected = encode(&Bootstrap::new(project), CONTROL_BYTES, &mut Budget::cold())?;
+    if metered {
+        context.check(0).map_err(io)?;
+    }
+    let expected = if let Some(budget) = budget {
+        encode(&Bootstrap::new(project), CONTROL_BYTES, budget)?
+    } else {
+        encode(&Bootstrap::new(project), CONTROL_BYTES, &mut Budget::cold())?
+    };
+    if metered {
+        context.check(0).map_err(io)?;
+    }
     require(
         bytes == expected,
         "project bootstrap identity/source changed",

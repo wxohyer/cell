@@ -1633,51 +1633,58 @@ fn patch_adapter<W: Widget + PatchOwner<P>, P: PatchFields + Clone + 'static>(
     parse: fn(&UiElement, &eui::ResolvedStyle) -> Result<P, DeclarativeError>,
     apply: fn(&mut W, P),
 ) -> eui::declarative::WidgetStyleAdapter {
-    eui::declarative::WidgetStyleAdapter::stateful(move |widget, style, theme, previous| {
-        let widget =
-            widget
-                .as_any()
-                .downcast_ref::<W>()
-                .ok_or_else(|| DeclarativeError::Build {
-                    tag: tag.into(),
-                    message: "style adapter target mismatch".into(),
-                })?;
-        let element = UiElement {
-            source_key: None,
-            tag: tag.into(),
-            attributes: Default::default(),
-            children: Vec::new(),
-            text: String::new(),
-        };
-        let mut patch = parse(&element, style)?;
-        type Owned = std::collections::HashSet<&'static str>;
-        // The cell is filled only by commit; failed preparation never changes it.
-        type State<P> = std::rc::Rc<std::cell::RefCell<(P, Owned)>>;
-        let previous = previous.and_then(|value| value.downcast_ref::<State<P>>());
-        let mut owned = previous
-            .map(|state| state.borrow().1.clone())
-            .unwrap_or_default();
-        if let Some(previous) = previous {
-            patch.retain_declarative(&previous.borrow().0, &widget.declared_patch(), &mut owned);
-        }
-        let whole_owned = previous.is_some() && widget.whole_style_owned();
-        if !whole_owned {
-            widget.validate_patch(&patch, theme)?;
-        }
-        let state = std::rc::Rc::new(std::cell::RefCell::new((widget.declared_patch(), owned)));
-        let committed = state.clone();
-        Ok(eui::declarative::PreparedWidgetStyle::new(move |widget| {
-            let widget = widget
-                .as_any_mut()
-                .downcast_mut::<W>()
-                .expect("validated style target");
-            if !whole_owned {
-                apply(widget, patch);
+    eui::declarative::WidgetStyleAdapter::stateful_with_static_context(
+        (tag, parse, apply),
+        |(tag, parse, apply), widget, style, theme, previous| {
+            let widget =
+                widget
+                    .as_any()
+                    .downcast_ref::<W>()
+                    .ok_or_else(|| DeclarativeError::Build {
+                        tag: tag.into(),
+                        message: "style adapter target mismatch".into(),
+                    })?;
+            let element = UiElement {
+                source_key: None,
+                tag: tag.into(),
+                attributes: Default::default(),
+                children: Vec::new(),
+                text: String::new(),
+            };
+            let mut patch = parse(&element, style)?;
+            type Owned = std::collections::HashSet<&'static str>;
+            // The cell is filled only by commit; failed preparation never changes it.
+            type State<P> = std::rc::Rc<std::cell::RefCell<(P, Owned)>>;
+            let previous = previous.and_then(|value| value.downcast_ref::<State<P>>());
+            let mut owned = previous
+                .map(|state| state.borrow().1.clone())
+                .unwrap_or_default();
+            if let Some(previous) = previous {
+                patch.retain_declarative(
+                    &previous.borrow().0,
+                    &widget.declared_patch(),
+                    &mut owned,
+                );
             }
-            committed.borrow_mut().0 = widget.declared_patch();
-        })
-        .with_state(state))
-    })
+            let whole_owned = previous.is_some() && widget.whole_style_owned();
+            if !whole_owned {
+                widget.validate_patch(&patch, theme)?;
+            }
+            let state = std::rc::Rc::new(std::cell::RefCell::new((widget.declared_patch(), owned)));
+            let committed = state.clone();
+            Ok(eui::declarative::PreparedWidgetStyle::new(move |widget| {
+                let widget = widget
+                    .as_any_mut()
+                    .downcast_mut::<W>()
+                    .expect("validated style target");
+                if !whole_owned {
+                    apply(widget, patch);
+                }
+                committed.borrow_mut().0 = widget.declared_patch();
+            })
+            .with_state(state))
+        },
+    )
 }
 
 impl PatchOwner<ProjectBrowserStylePatch> for ProjectBrowser {

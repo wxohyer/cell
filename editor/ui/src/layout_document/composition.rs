@@ -5,6 +5,40 @@ use crate::layout_document::IntoStoredSlot;
 use blueprint_definition::{BehaviorAttachment, BehaviorSource, DefinitionLimits};
 use db::AssetKind;
 
+/// 仅同次retained验证使用：移动原fresh Doc，不复制正文；registry/budget均绑定
+/// 这次真实decode。私有字段、无Clone/可变访问/mint-from-Doc，不是持久成功标记。
+pub(crate) struct RetainedDecoded<'r> {
+    document: LayoutDocument,
+    registry: &'r WidgetFactoryRegistry,
+    budget: LayoutBudget,
+}
+impl<'r> RetainedDecoded<'r> {
+    pub(crate) fn decode(
+        bytes: &[u8],
+        registry: &'r WidgetFactoryRegistry,
+        budget: LayoutBudget,
+    ) -> Result<Self, LayoutError> {
+        let document = LayoutDocument::decode(bytes, registry, budget)?;
+        Ok(Self {
+            document,
+            registry,
+            budget,
+        })
+    }
+    pub(crate) fn document(&self) -> &LayoutDocument {
+        &self.document
+    }
+    pub(crate) fn registry(&self) -> &WidgetFactoryRegistry {
+        self.registry
+    }
+    pub(crate) fn budget(&self) -> LayoutBudget {
+        self.budget
+    }
+    pub(crate) fn builtin_parts(&self) -> Vec<LoweredLayoutDocument> {
+        self.document.builtin_ir_parts_validated()
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceDocument {
@@ -132,6 +166,10 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<LoweredLayoutDocument>, LayoutError> {
         self.validate_tree(registry, budget)?;
+        Ok(self.builtin_ir_parts_validated())
+    }
+    /// 只能由同模块的完整validate入口或sealed fresh decode调用，不能外传Doc。
+    fn builtin_ir_parts_validated(&self) -> Vec<LoweredLayoutDocument> {
         let keys = self.source_keys();
         let mut pending = vec![self.root];
         let mut parts = Vec::new();
@@ -144,7 +182,7 @@ impl LayoutDocument {
             );
             parts.push(part);
         }
-        Ok(parts)
+        parts
     }
     pub fn validate_public_slot_contents(
         &self,

@@ -26,6 +26,32 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_with_domains(
         storage: S,
+        state: ProjectResourceState,
+        settings: db::ProjectSettings,
+        ids: G,
+        limits: HistoryLimits,
+        domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+        principal: PrincipalContext,
+        guard: crate::ProjectReferenceWriterGuard,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        Self::create_with_domains_budgeted(
+            storage,
+            state,
+            settings,
+            ids,
+            limits,
+            domains,
+            principal,
+            guard,
+            refs::Budget::cold(),
+        )
+        .await
+    }
+    /// Host template 与初始 reference 发布共用一个原创建作业，不能在完成
+    /// populate 后重新获得 Cold 额度。外部调用仍使用原公开 create_with_domains。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_with_domains_budgeted(
+        storage: S,
         mut state: ProjectResourceState,
         settings: db::ProjectSettings,
         ids: G,
@@ -33,6 +59,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         domains: Vec<Arc<dyn ProjectDomainAdapter>>,
         principal: PrincipalContext,
         guard: crate::ProjectReferenceWriterGuard,
+        budget: refs::Budget,
     ) -> Result<Self, ProjectResourceSessionError> {
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
         settings
@@ -59,6 +86,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &principal,
             guard,
             &session.history,
+            budget,
         )
         .await
         .map_err(|failure| match failure.recovery {
@@ -182,21 +210,34 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
         context: &cell_storage::OperationContext,
     ) -> Result<(), crate::ProjectSessionPortError> {
+        self.verify_read_authority_with_storage(&self.storage, context, None)
+            .await
+    }
+    pub(crate) async fn verify_read_authority_with_storage<R: AsyncStorage>(
+        &self,
+        storage: &R,
+        context: &cell_storage::OperationContext,
+        budget: Option<&mut refs::Budget>,
+    ) -> Result<(), crate::ProjectSessionPortError> {
         if let Some(reference) = &self.reference {
-            return reference
-                .verify_read_source(&self.storage, context)
-                .await
-                .map_err(|e| {
-                    crate::ProjectSessionPortError::from_command(
-                        "verify project read source",
-                        if e.code == ProjectErrorCode::InvalidRequest {
-                            ProjectErrorCode::RevisionConflict
-                        } else {
-                            e.code
-                        },
-                        e.message,
-                    )
-                });
+            let verified = if let Some(budget) = budget {
+                reference
+                    .verify_read_source_with_budget(storage, context, budget)
+                    .await
+            } else {
+                reference.verify_read_source(storage, context).await
+            };
+            return verified.map_err(|e| {
+                crate::ProjectSessionPortError::from_command(
+                    "verify project read source",
+                    if e.code == ProjectErrorCode::InvalidRequest {
+                        ProjectErrorCode::RevisionConflict
+                    } else {
+                        e.code
+                    },
+                    e.message,
+                )
+            });
         }
         let expected = self
             .last_publication
@@ -209,7 +250,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "no verified HEAD",
                 )
             })?;
-        crate::resource_read::verify_head(&self.storage, expected, context).await
+        crate::resource_read::verify_head(storage, expected, context).await
     }
     pub(crate) fn require_reference_configuration_idle(&self) -> Result<(), ProjectCommandError> {
         #[cfg(feature = "memory-first-authoring")]
@@ -338,7 +379,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         })?;
         if !profile.operations.contains(&action.operation.as_str())
-            || adapter.requires_local_identity_allocation(action)
+            || (!adapter.supports_incremental_action(action)
+                && !adapter.supports_full_action(action))
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
@@ -355,19 +397,117 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .working_state()
             .filter(|s| s.schema() == profile.working_schema)
             .ok_or_else(|| refs::invalid("resident reducer unavailable"))?;
+        let mut budget = refs::Budget::hot();
+        let request_bytes = if adapter.supports_full_action(action)
+            || adapter.supports_incremental_action(action)
+        {
+            refs::encode(request, refs::DATA_BYTES, &mut budget)?.len() as u64
+        } else {
+            0
+        };
+        let typed_upper = super::reference_domain_full::reserve_typed_try(
+            adapter.as_ref(),
+            *asset,
+            body.as_ref(),
+            copy.revision,
+            action,
+            request_bytes,
+            &mut budget,
+        )?;
+        // 请求复制也在 A 预收之后；None 的旧 Adapter 保留其原预览路径。
         let mut input = action.clone();
         input.dry_run = false;
-        let applied = body
-            .prepare_action(*asset, copy.revision, &input)?
-            .ok_or_else(|| {
-                ProjectCommandError::new(ProjectErrorCode::Unsupported, "domain action unsupported")
-            })?;
-        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
-        let mut budget = refs::Budget::hot();
-        let delta = refs::encode(&applied.delta, profile.max_delta_bytes, &mut budget)?;
-        let forward = refs::encode(&applied.diff, profile.max_paired_diff_bytes, &mut budget)?;
-        let reverse = refs::encode(
+        let applied = if adapter.supports_incremental_action(&input) {
+            body.prepare_action(*asset, copy.revision, &input)?
+        } else {
+            None
+        };
+        let Some(applied) = applied else {
+            let upper = super::reference_domain_full::admit_full_after_typed(
+                adapter.as_ref(),
+                *asset,
+                body.as_ref(),
+                copy.revision,
+                &input,
+                request_bytes,
+                typed_upper,
+                &mut budget,
+            )?;
+            super::reference_domain_full::reserve(upper, &mut budget)?;
+            copy.bytes.materialize(profile.max_body_bytes as usize)?;
+            let current = self
+                .reference
+                .as_ref()
+                .ok_or_else(|| refs::invalid("reference source missing"))?;
+            let before = current
+                .owners
+                .get(asset)
+                .ok_or_else(|| refs::invalid("Full preview owner missing"))?
+                .image;
+            let mut original = ProjectSessionEditRequest {
+                command: request.clone(),
+                expected: self.edit_cursor(),
+            };
+            original.command.dry_run = false;
+            original.command.command = ProjectCommand::ApplySemanticAction {
+                asset: *asset,
+                request: input.clone(),
+            };
+            let binding = refs::author_binding(&original, &mut budget)?;
+            let id =
+                refs::derive_change(current.project, &original.command, binding, *asset, before);
+            let kind = &self
+                .state
+                .catalog
+                .assets
+                .get(asset)
+                .ok_or_else(|| refs::invalid("Full preview asset missing"))?
+                .kind;
+            let mut context = crate::ProjectDomainActionContext::new(
+                current.project,
+                *asset,
+                kind,
+                self.revision,
+            )?;
+            if adapter.requires_local_identity_allocation(&input) {
+                context = context.with_allocated_identity(refs::derive_domain_allocation(
+                    current.project,
+                    &original.command,
+                    binding,
+                    *asset,
+                    before,
+                ));
+            }
+            // 仅原同步 preview 的 immutable RAM 验证；正式 Checked 使用 owned source/witness。
+            return crate::transaction::prepare_reference_full_change_set(
+                &self.state,
+                *asset,
+                &input,
+                &request.label,
+                adapter.as_ref(),
+                &request.principal,
+                &Default::default(),
+                &context,
+                id,
+                upper,
+                None,
+            );
+        };
+        let delta = refs::encode_for_role(
+            &applied.delta,
+            refs::Role::Delta,
+            profile.max_delta_bytes,
+            &mut budget,
+        )?;
+        let forward = refs::encode_for_role(
+            &applied.diff,
+            refs::Role::Diff,
+            profile.max_paired_diff_bytes,
+            &mut budget,
+        )?;
+        let reverse = refs::encode_for_role(
             &applied.reverse_diff,
+            refs::Role::Diff,
             profile.max_paired_diff_bytes,
             &mut budget,
         )?;
@@ -409,6 +549,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 *asset,
             ));
         }
+        // 临时同值证明先由原来源重算，不能当持久delta解码；真实修改仍完整校验。
+        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
         let next = body.transition(&applied.delta, false)?;
         refs::require(
             next.referenced_assets() == body.referenced_assets(),

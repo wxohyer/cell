@@ -1,0 +1,501 @@
+//! 只验证Cold Full opener接线与完整资格；不冒称作者/历史/实际存储证明。
+use super::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_storage::{MemoryStorage, OperationContext, Storage};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+struct Body;
+impl crate::ProjectDomainWorkingState for Body {
+    fn schema(&self) -> &str {
+        "test.full-open.working"
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        4
+    }
+    fn encode(&self) -> Vec<u8> {
+        b"body".to_vec()
+    }
+    fn referenced_assets(&self) -> &[crate::ProjectDomainAssetReference] {
+        &[]
+    }
+    fn preparation_metrics(&self) -> Option<crate::ProjectDomainPreparationMetrics> {
+        Some(crate::ProjectDomainPreparationMetrics {
+            canonical_bytes: 4,
+            snapshot_bytes: 8,
+            snapshot_rows: 1,
+            retained_bytes: 128,
+            static_schema_bytes: 8,
+            style_projection_bytes: 0,
+            style_work_units: 0,
+            style_staged_bytes: 0,
+        })
+    }
+    fn prepare_action(
+        &self,
+        _: AssetId,
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<Option<crate::ProjectDomainDeltaResult>> {
+        Ok(None)
+    }
+    fn transition(
+        &self,
+        _: &serde_json::Value,
+        _: bool,
+    ) -> Result<Arc<dyn crate::ProjectDomainWorkingState>> {
+        Err(invalid("not an author fixture"))
+    }
+}
+struct OpeningAdapter {
+    calls: Arc<AtomicUsize>,
+    denied: Arc<AtomicBool>,
+    enabled: bool,
+}
+impl ProjectDomainAdapter for OpeningAdapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        "test.full_open".parse().unwrap()
+    }
+    fn supports(&self, _: &db::AssetKind) -> bool {
+        true
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>> {
+        Err(invalid("not an author fixture"))
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<()> {
+        require(bytes == b"body", "test opener complete bytes")
+    }
+    fn open_working_state(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<Arc<dyn crate::ProjectDomainWorkingState>>> {
+        self.validate_document(bytes)?;
+        if self.denied.load(Ordering::SeqCst) {
+            return Err(invalid("current opener revoked"));
+        }
+        Ok(Some(Arc::new(Body)))
+    }
+    fn canonical_image_bytes(&self, _: AssetId, bytes: &[u8]) -> Result<Vec<u8>> {
+        self.validate_document(bytes)?;
+        Ok(bytes.to_vec())
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<crate::ProjectDomainApplyResult> {
+        Err(invalid("not an author fixture"))
+    }
+    fn persistence_descriptor(&self) -> Option<crate::ProjectDomainPersistenceDescriptor> {
+        Some(crate::ProjectDomainPersistenceDescriptor {
+            canonical_codec: "test.full-open.codec",
+            canonical_version: 1,
+            working_schema: "test.full-open.working",
+            delta_version: 1,
+            operations: &[],
+            max_body_bytes: 64,
+            max_delta_bytes: 64,
+            max_paired_diff_bytes: 64,
+        })
+    }
+    fn supports_retained_working_state_open(&self) -> bool {
+        self.enabled
+    }
+    fn working_state_open_upper_bound(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        budget: &mut dyn crate::ProjectDomainPreparationBudget,
+    ) -> Result<Option<crate::ProjectDomainWorkingStateOpenUpperBound>> {
+        budget.reserve(1, 1, 1)?;
+        Ok(Some(crate::ProjectDomainWorkingStateOpenUpperBound {
+            work_units: 1 << 20,
+            staged_bytes: 1 << 20,
+            resident_bytes: 1 << 20,
+        }))
+    }
+    fn validate_retained_working_state_open(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        root: &dyn crate::ProjectDomainWorkingState,
+    ) -> Result<Option<(BlobId, u64)>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.denied.load(Ordering::SeqCst) {
+            return Err(invalid("current opener revoked"));
+        }
+        require(bytes == root.encode(), "actual current bytes differ")?;
+        Ok(Some((BlobId::for_bytes(bytes), bytes.len() as u64)))
+    }
+}
+struct Fixture {
+    storage: MemoryStorage,
+    project: db::ProjectId,
+    state: ProjectResourceState,
+    index: Index,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    owner: AssetId,
+    raw: ObjectRef,
+    codec: CodecIdentity,
+    calls: Arc<AtomicUsize>,
+    denied: Arc<AtomicBool>,
+}
+impl Fixture {
+    fn new(enabled: bool) -> Self {
+        let mut ids = SequenceIdGenerator::new(0x0f011);
+        let project = ids.generate();
+        let owner = ids.generate();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let denied = Arc::new(AtomicBool::new(false));
+        let domains: Vec<Arc<dyn ProjectDomainAdapter>> = vec![Arc::new(OpeningAdapter {
+            calls: calls.clone(),
+            denied: denied.clone(),
+            enabled,
+        })];
+        let codec = runtime::descriptor(domains[0].as_ref()).unwrap();
+        let mut catalog = db::ResourceCatalog::new(project, "primitive");
+        catalog.assets.insert(
+            owner,
+            db::AssetRecord {
+                id: owner,
+                kind: db::AssetKind::Binary,
+                path: db::AssetPath::new("memory.bin").unwrap(),
+                display_name: "memory".into(),
+                tags: Default::default(),
+                current_revision: None,
+                created_at: catalog.created_at,
+                updated_at: catalog.updated_at,
+            },
+        );
+        Self {
+            storage: MemoryStorage::default(),
+            project,
+            state: ProjectResourceState::new(catalog, BTreeMap::new()).unwrap(),
+            index: Index::default(),
+            domains,
+            owner,
+            raw: ObjectRef {
+                role: Role::RawBody,
+                version: VERSION,
+                project,
+                length: 4,
+                digest: BlobId::for_bytes(b"body"),
+            },
+            codec,
+            calls,
+            denied,
+        }
+    }
+    fn images(&self) -> Images<'_, MemoryStorage> {
+        let id = SequenceIdGenerator::new(0x0f012).generate();
+        let body = ProjectDocumentBytes::with_baseline(Arc::new(Body), b"body".to_vec());
+        let found = ResolvedImage {
+            record: Image {
+                id,
+                owner: self.owner,
+                author_revision: 1,
+                codec: self.codec.clone(),
+                representation: Representation::Full {
+                    body: self.raw.clone(),
+                    semantic_digest: self.raw.digest,
+                },
+            },
+            body,
+            canonical_len: Some(4),
+            opened_by: Some(self.domains[0].clone()),
+        };
+        Images {
+            storage: &self.storage,
+            project: self.project,
+            state: &self.state,
+            domains: &self.domains,
+            index: Some(&self.index),
+            warm_images: None,
+            catalogs: Some(cold_catalog::ColdCatalogs::default()),
+            resolved: BTreeMap::from([(id, found)]),
+            exact: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            ledger: ObjectBatch::default(),
+            retained_images: BTreeMap::new(),
+            retained_canonical_bytes: 0,
+            causes: Default::default(),
+            entry_reuse: None,
+            diff_source: None,
+        }
+    }
+}
+#[test]
+fn cold_full_same_complete_body_uses_current_opener_and_keeps_same_root_identity() {
+    let f = Fixture::new(true);
+    let images = f.images();
+    let before = images
+        .resolved
+        .values()
+        .next()
+        .unwrap()
+        .body
+        .root_identity();
+    let found = images
+        .retained_full_open(
+            f.owner,
+            &f.codec,
+            &f.raw,
+            f.raw.digest,
+            b"body",
+            &f.domains[0],
+            &mut Budget::cold(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.0.root_identity(), before);
+    assert_eq!(found.1, 4);
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    f.denied.store(true, Ordering::SeqCst);
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &f.codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .is_err()
+    );
+    assert_eq!(f.calls.load(Ordering::SeqCst), 2);
+}
+#[test]
+fn cold_full_complete_owner_codec_raw_ref_semantic_and_adapter_identity_are_required() {
+    let f = Fixture::new(true);
+    let images = f.images();
+    let other: Arc<dyn ProjectDomainAdapter> = Arc::new(OpeningAdapter {
+        calls: f.calls.clone(),
+        denied: f.denied.clone(),
+        enabled: true,
+    });
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &f.codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &other,
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    let wrong_owner = SequenceIdGenerator::new(0x0f013).generate();
+    assert!(
+        images
+            .retained_full_open(
+                wrong_owner,
+                &f.codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    let mut codec = f.codec.clone();
+    codec.delta_version += 1;
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &f.codec,
+                &f.raw,
+                BlobId::for_bytes(b"other-semantic"),
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    for field in 0..5 {
+        let mut raw = f.raw.clone();
+        match field {
+            0 => raw.length += 1,
+            1 => raw.role = Role::Image,
+            2 => raw.version += 1,
+            3 => raw.project = SequenceIdGenerator::new(0x0f014).generate(),
+            _ => raw.digest = BlobId::for_bytes(b"other-raw"),
+        }
+        assert!(
+            images
+                .retained_full_open(
+                    f.owner,
+                    &f.codec,
+                    &raw,
+                    f.raw.digest,
+                    b"body",
+                    &f.domains[0],
+                    &mut Budget::cold()
+                )
+                .unwrap_or(None)
+                .is_none()
+        );
+    }
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+}
+#[test]
+fn cold_full_default_off_and_warm_paths_do_not_borrow_roots() {
+    let f = Fixture::new(false);
+    let images = f.images();
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &f.codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    let f = Fixture::new(true);
+    let mut images = f.images();
+    images.index = None;
+    assert!(
+        images
+            .retained_full_open(
+                f.owner,
+                &f.codec,
+                &f.raw,
+                f.raw.digest,
+                b"body",
+                &f.domains[0],
+                &mut Budget::cold()
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_root() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(true);
+        let mut ids = SequenceIdGenerator::new(0x0f016);
+        let mut batch = ObjectBatch::default();
+        let raw = batch
+            .raw(
+                f.project,
+                Arc::from(b"body".as_slice()),
+                &mut Budget::cold(),
+            )
+            .unwrap();
+        assert_eq!(raw, f.raw);
+        let mut slots = Vec::new();
+        for revision in 2..=4 {
+            let id: ImageId = ids.generate();
+            let record = Image {
+                id,
+                owner: f.owner,
+                author_revision: revision,
+                codec: f.codec.clone(),
+                representation: Representation::Full {
+                    body: raw.clone(),
+                    semantic_digest: raw.digest,
+                },
+            };
+            let reference = batch
+                .put(f.project, Role::Image, &record, &mut Budget::cold())
+                .unwrap();
+            f.index = f
+                .index
+                .put(id.to_string(), reference.clone(), &mut Budget::cold())
+                .unwrap();
+            slots.push((id, reference));
+        }
+        batch
+            .persist(&f.storage, &mut Budget::cold())
+            .await
+            .unwrap();
+        let mut images = f.images();
+        let old_identity = images
+            .resolved
+            .values()
+            .next()
+            .unwrap()
+            .body
+            .root_identity();
+        let first = images
+            .get(slots[0].0, f.owner, &mut Budget::cold())
+            .await
+            .unwrap();
+        assert_eq!(first.body.root_identity(), old_identity);
+        assert_eq!(first.record.author_revision, 2);
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+        let raw_path = crate::publication::resource_object_path(raw.digest).unwrap();
+        f.storage.remove(&raw_path).unwrap();
+        assert!(
+            images
+                .get(slots[1].0, f.owner, &mut Budget::cold())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            1,
+            "missing physical RawBody fails before the retained opener"
+        );
+        f.storage
+            .write_atomic(&raw_path, b"b0dy", &OperationContext::default())
+            .unwrap();
+        assert!(
+            images
+                .get(slots[1].0, f.owner, &mut Budget::cold())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            1,
+            "same-length corrupt RawBody cannot use RAM bytes"
+        );
+        f.storage
+            .write_atomic(&raw_path, b"body", &OperationContext::default())
+            .unwrap();
+        let image_path = crate::publication::resource_object_path(slots[2].1.digest).unwrap();
+        f.storage.remove(&image_path).unwrap();
+        assert!(
+            images
+                .get(slots[2].0, f.owner, &mut Budget::cold())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            1,
+            "a missing new Image cannot be fabricated from an old owning root"
+        );
+    });
+}

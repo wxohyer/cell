@@ -14,7 +14,7 @@ const _: () = assert!(
     MAX_ACTIVE_AUTHORS <= LEAF,
     "owner profile requires complete single-leaf proofs"
 );
-const MAX_COUNT: u64 = 262_144;
+pub(super) const MAX_COUNT: u64 = 262_144;
 #[derive(Clone, Default)]
 pub(crate) struct Index(Option<Arc<Node>>);
 pub(super) struct Node {
@@ -444,6 +444,7 @@ impl Index {
     pub fn len(&self) -> u64 {
         self.0.as_ref().map_or(0, |n| n.count)
     }
+    #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
     pub fn get(&self, key: &str, b: &mut Budget) -> Result<Option<&ObjectRef>> {
         let mut at = self.0.as_ref();
         while let Some(node) = at {

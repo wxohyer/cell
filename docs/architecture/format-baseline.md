@@ -1,5 +1,17 @@
 # Cell 当前格式基线
 
+> 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
+> 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
+> 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
+
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
+及[实施计划](../development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
+Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
+allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
+D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成记录。本文下方既有版本／历史
+段落只保留阶段决策，不能覆盖当前源码／registry，也不能作为新版能力通过证明。
+旧项目兼容/迁移及旧writer握手不恢复，RawBody/领域codec/API/IDB版本不一律改3。
+
 R3-C新增输出专用`cell.command_result` v1，Native与显式Web诊断桥使用同一转换函数，
 完整保留原Core结果事实和Available/Expired详情状态。它不是作者正文、持久结果索引、
 执行授权或重试凭据。原Terminal/StateRoot/WAL/Role及版本不变；只有已验证Terminal派生

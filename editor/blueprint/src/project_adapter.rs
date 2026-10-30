@@ -272,6 +272,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         schema: &str,
         delta: &serde_json::Value,
     ) -> Result<&'static [&'static str], ProjectCommandError> {
+        if delta.get("property_noop").is_some() {
+            return Err(invalid_request(
+                "property no-op proof cannot enter persistent history",
+            ));
+        }
         if schema != crate::program_adapter::incremental::PROGRAM_SCHEMA {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,

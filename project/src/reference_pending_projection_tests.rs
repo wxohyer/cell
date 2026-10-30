@@ -584,6 +584,12 @@ struct FaultFs {
     gate: Arc<HeadGate>,
     fault: Arc<AtomicU8>,
     head_written: Arc<AtomicBool>,
+    /// 精确 PublishedCommit 读拒绝，用于区分 typed 来源和 Full 特有来源证明。
+    full_publication_read_guard: Arc<Mutex<Option<VirtualPath>>>,
+    full_publication_read_attempts: Arc<std::sync::atomic::AtomicUsize>,
+    block_cas_reads: Arc<AtomicBool>,
+    blocked_cas_attempts: Arc<std::sync::atomic::AtomicUsize>,
+    head_during_read: Arc<Mutex<Option<Vec<u8>>>>,
 }
 impl FaultFs {
     fn new(root: &std::path::Path) -> Self {
@@ -597,7 +603,29 @@ impl FaultFs {
             gate: Arc::new(HeadGate::default()),
             fault: Arc::new(AtomicU8::new(0)),
             head_written: Arc::new(AtomicBool::new(false)),
+            full_publication_read_guard: Arc::new(Mutex::new(None)),
+            full_publication_read_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            block_cas_reads: Arc::new(AtomicBool::new(false)),
+            blocked_cas_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            head_during_read: Arc::new(Mutex::new(None)),
         }
+    }
+    fn check_publication_read(&self, path: &VirtualPath) -> Result<(), StorageError> {
+        if self.block_cas_reads.load(Ordering::SeqCst) && path.path().starts_with(".cell/objects/")
+        {
+            self.blocked_cas_attempts.fetch_add(1, Ordering::SeqCst);
+            return Err(StorageError::InjectedFailure(
+                "typed worker unexpectedly read a CAS object",
+            ));
+        }
+        if self.full_publication_read_guard.lock().unwrap().as_ref() == Some(path) {
+            self.full_publication_read_attempts
+                .fetch_add(1, Ordering::SeqCst);
+            return Err(StorageError::InjectedFailure(
+                "Full-only PublishedCommit read",
+            ));
+        }
+        Ok(())
     }
     fn fail(&self, mode: u8) {
         self.head_written.store(false, Ordering::SeqCst);
@@ -616,6 +644,12 @@ impl Storage for FaultFs {
         p: &VirtualPath,
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
+        self.check_publication_read(p)?;
+        if p.path() == crate::publication::PROJECT_HEAD_PATH {
+            if let Some(bytes) = self.head_during_read.lock().unwrap().take() {
+                self.fs.write_atomic(p, &bytes, c)?;
+            }
+        }
         if p.path() == crate::publication::PROJECT_HEAD_PATH
             && self.fault.load(Ordering::SeqCst) == 2
             && self.head_written.load(Ordering::SeqCst)
@@ -632,6 +666,7 @@ impl Storage for FaultFs {
         r: ByteRange,
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
+        self.check_publication_read(p)?;
         self.fs.read_range(p, r, c)
     }
     fn write_atomic(
@@ -2139,3 +2174,6 @@ mod reference_asset_paths_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "reference_resource_lifecycle_tests.rs"]
 mod reference_resource_lifecycle_tests;
+
+#[path = "reference_domain_full_tests.rs"]
+mod reference_domain_full_tests;

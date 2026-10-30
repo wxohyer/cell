@@ -690,6 +690,29 @@ struct SourceKeys {
     next: u64,
 }
 
+/// 作者验证的固定Builder/节点payload尺寸。owned String、容器桶、sources/attrs
+/// 和回调capture不在此值内；调用者须另外逐项支付。只读sizeof/align，无分配。
+pub fn author_validation_builder_allocation() -> (u64, u64) {
+    use std::mem::{align_of, size_of};
+    let fixed = size_of::<Builder<'static>>()
+        + size_of::<BuildOutput>()
+        + size_of::<SourceKeys>()
+        + size_of::<Theme>();
+    let node = size_of::<ThemeStyleBinding>()
+        + size_of::<SlotStyleBinding>()
+        + size_of::<layout_validation::ValidatedLayoutNode>()
+        + size_of::<WidgetDescriptor>()
+        + size_of::<WidgetLayoutDescriptor>()
+        + size_of::<(String, WidgetId)>()
+        + size_of::<(SourceElementKey, WidgetId)>();
+    (
+        fixed as u64,
+        node as u64
+            + align_of::<ThemeStyleBinding>() as u64
+            + align_of::<SlotStyleBinding>() as u64,
+    )
+}
+
 impl SourceKeys {
     /// 从尚未预留的 key 空间分配后备身份；耗尽时返回错误，不复用已预留身份。
     fn allocate(&mut self) -> Result<SourceElementKey, DeclarativeError> {
@@ -766,19 +789,25 @@ impl SourceKeys {
 
 impl Builder<'_> {
     /// 先解析父节点拥有的 Slot 字段，再让子工厂消费自己的属性。
-    fn resolve_layout_attributes(
+    fn resolve_layout_attributes<'e>(
         &self,
-        element: &UiElement,
-    ) -> Result<UiElement, DeclarativeError> {
+        element: &'e UiElement,
+    ) -> Result<std::borrow::Cow<'e, UiElement>, DeclarativeError> {
         let (mut resolved, _, _) = layout_validation::resolve_layout(
             element,
             self.styles,
             self.theme,
             self.factories.descriptor(&element.tag).as_ref(),
         )?;
+        if resolved.attributes == element.attributes
+            && resolved.tag == element.tag
+            && resolved.source_key == element.source_key
+        {
+            return Ok(std::borrow::Cow::Borrowed(element));
+        }
         resolved.children = element.children.clone();
         resolved.text = element.text.clone();
-        Ok(resolved)
+        Ok(std::borrow::Cow::Owned(resolved))
     }
 
     /// 按 CSS、XML 覆盖、工厂、样式适配、元数据与变换的顺序构建单个源控件。
@@ -2020,3 +2049,7 @@ mod source_keys_tests;
 #[cfg(test)]
 #[path = "builder/container_slot_tests.rs"]
 mod container_slot_tests;
+
+#[cfg(test)]
+#[path = "builder/retained_projection_tests.rs"]
+mod retained_projection_tests;

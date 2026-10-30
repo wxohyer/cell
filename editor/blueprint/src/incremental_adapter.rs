@@ -2381,25 +2381,6 @@ impl ProjectDomainWorkingState for Working {
         }
         // Prepare validates the exact reversible payload before any Project mutation.
         self.apply(&delta, false)?;
-        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
-            asset.into_raw(),
-            target,
-            revision
-                .checked_add(1)
-                .ok_or_else(|| invalid("author revision exhausted"))?,
-            &editor,
-            registry,
-        )
-        .node_family_snapshot(id)
-        .expect("scalar reducer retains node");
-        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
-            behavior::normalize_graph_node(node);
-        }
-        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
-            .map_err(|error| invalid(error.to_string()))?;
-        let mut reverse_diff =
-            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
-                .map_err(|error| invalid(error.to_string()))?;
         let (field, old, new) = match &delta.edit {
             FieldDelta::Title { before, after } => {
                 ("behavior.node_title", json(before)?, json(after)?)
@@ -2417,7 +2398,40 @@ impl ProjectDomainWorkingState for Working {
                 ("behavior.node_presentation", json(before)?, json(after)?)
             }
         };
-        if !exact_json_eq(&old, &new) {
+        let unchanged = exact_json_eq(&old, &new);
+        let property_noop = unchanged
+            && matches!(self.base.document, Document::Program(_))
+            && request.operation.as_str() == "blueprint.property_set"
+            && !crate::function_library::is_override_request(request)
+            && !crate::function_library::is_context_request(request)
+            && exact_json_eq(before.node.as_ref(), &crate::NodeData::from(edited));
+        // An exact no-op needs no successor revision. The full reducer and identity
+        // checks above still run at the revision ceiling; actual edits must advance.
+        let next_revision = if property_noop {
+            revision
+        } else {
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?
+        };
+        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            next_revision,
+            &editor,
+            registry,
+        )
+        .node_family_snapshot(id)
+        .expect("scalar reducer retains node");
+        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
+            behavior::normalize_graph_node(node);
+        }
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        if !unchanged {
             let change = |before, after| SemanticChange::PropertyChanged {
                 target: request.target.clone(),
                 property: name(field),
@@ -2434,14 +2448,20 @@ impl ProjectDomainWorkingState for Working {
         if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
             return self.prepare_topology(asset, revision, request);
         }
-        if matches!(self.base.document, Document::Program(_))
-            && request.operation.as_str() == "blueprint.property_set"
-            && diff.changes.is_empty()
-            && reverse_diff.changes.is_empty()
-            && exact_json_eq(before.node.as_ref(), &crate::NodeData::from(edited))
-        {
+        if property_noop {
+            if !diff.changes.is_empty() || !reverse_diff.changes.is_empty() {
+                return Err(invalid("unchanged property has nonempty semantic diff"));
+            }
+            // This transient proof is bound to the request and author revision.
+            // It is re-executed by is_noop_action and never enters history.
+            let proof = serde_json::json!({"property_noop": {
+                "revision": revision, "request": request, "delta": delta,
+            }});
+            if json_len(&proof) > MAX_DELTA_BYTES {
+                return self.prepare_topology(asset, revision, request);
+            }
             return Ok(Some(ProjectDomainDeltaResult {
-                delta: serde_json::json!({"property_noop": delta}),
+                delta: proof,
                 diff,
                 reverse_diff,
             }));
@@ -2457,6 +2477,9 @@ impl ProjectDomainWorkingState for Working {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if delta.get("property_noop").is_some() {
+            return Err(invalid("property no-op proof cannot be replayed"));
+        }
         if delta.get("topology").is_some() {
             topology::validate_persisted(self.base.asset, delta)?;
             let delta =

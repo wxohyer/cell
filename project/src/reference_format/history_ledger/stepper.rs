@@ -321,8 +321,11 @@ impl HistoryLedgerStepper {
             )?;
         } else {
             require(
-                matches!(key, Key::Image(_, _) | Key::ArchivePart(_, _)),
-                "ledger virtual image/archive key",
+                matches!(
+                    key,
+                    Key::Image(_, _) | Key::ArchivePart(_, _) | Key::FullSourcePublication(_)
+                ),
+                "ledger virtual image/archive/Full-source key",
             )?;
         }
         require(fact.edges.len() <= 512, "ledger fact fanout")?;

@@ -23,7 +23,7 @@ class InventoryTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.payload = b'independent raw body oracle\x00\xff'
         self.digest = hashlib.sha256(self.payload).hexdigest()
-        self.ref = dict(role='raw_body', version=1, project=PROJECT,
+        self.ref = dict(role='raw_body', version=3, project=PROJECT,
                         digest='blob:' + self.digest, length=len(self.payload))
         self.path = self.root / '.cell' / 'objects' / self.digest[:2] / self.digest
         self.path.parent.mkdir(parents=True)
@@ -55,7 +55,7 @@ class InventoryTests(unittest.TestCase):
                 MODULE.loads_strict(text)
 
     def test_ref_identity_and_schema_fail_closed(self):
-        mutations = [dict(version=True), dict(version=2), dict(length=True), dict(length=0),
+        mutations = [dict(version=True), dict(version=1), dict(version=2), dict(version=4), dict(version="3"), dict(length=True), dict(length=0),
                      dict(length=-1), dict(project='../escape'), dict(role='../raw_body'),
                      dict(digest='blob:' + self.digest.upper()), dict(extra='forbidden')]
         for mutation in mutations:
@@ -102,13 +102,13 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result['objects'], [])
 
     def test_typed_envelope_binds_role_project_and_version(self):
-        envelope = dict(role='checkpoint', version=1, project=PROJECT, payload={})
+        envelope = dict(role='checkpoint', version=3, project=PROJECT, payload={})
         data = json.dumps(envelope).encode()
         digest = hashlib.sha256(data).hexdigest()
         path = self.root/'.cell'/'objects'/digest[:2]/digest
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        ref = dict(role='checkpoint', version=1, project=PROJECT, digest='blob:'+digest, length=len(data))
+        ref = dict(role='checkpoint', version=3, project=PROJECT, digest='blob:'+digest, length=len(data))
         self.assertEqual(self.probe([ref])['probe_status'], 'PASS')
         ref['role'] = 'published_commit'
         self.assertEqual(self.probe([ref])['probe_status'], 'FAIL')
@@ -124,6 +124,28 @@ class InventoryTests(unittest.TestCase):
                 registry.write_text(json.dumps(mutated))
                 result = MODULE.check_inventory(ROOT, registry)
                 self.assertEqual(result['inventory_status'], 'FAIL', result)
+                self.assert_closed(result)
+
+    def test_exact_saved_holder_closed_set_rejects_missing_duplicate_and_unknown(self):
+        original = json.loads((ROOT/'scripts/data/reference-liveness-inventory.json').read_text())
+        baseline = MODULE.check_inventory(ROOT)
+        self.assertEqual(baseline['inventory_status'], 'PASS', baseline)
+        self.assert_closed(baseline)
+        holders = original['root_holders']
+        selected = [row for row in holders if row['id'] == 'exact_saved_read_jobs']
+        self.assertEqual(len(selected), 1)
+        variants = {
+            'missing': [row for row in holders if row['id'] != 'exact_saved_read_jobs'],
+            'duplicate': holders + [dict(selected[0])],
+            'unknown': [dict(row, id='unknown_saved_holder') if row['id'] == 'exact_saved_read_jobs' else row for row in holders],
+        }
+        for name, changed in variants.items():
+            with self.subTest(mutation=name):
+                registry = self.root/('holder-' + name + '.json')
+                registry.write_text(json.dumps(dict(original, root_holders=changed)))
+                result = MODULE.check_inventory(ROOT, registry)
+                self.assertEqual(result['inventory_status'], 'FAIL', result)
+                self.assertIn('INCOMPLETE_HOLDER_REGISTRY', [row['code'] for row in result['blockers']])
                 self.assert_closed(result)
 
     def test_repository_inventory_never_authorizes_deletion(self):

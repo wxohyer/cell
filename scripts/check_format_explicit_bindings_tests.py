@@ -133,7 +133,9 @@ class ExplicitBindings(unittest.TestCase):
         expected={('encode_payload','serde_json::to_writer'):1,('decode_preflighted','serde_json::from_slice'):1}
         self.assertEqual(PROTOTYPE.token_serialization_calls(self.source[PARENT]),expected)
         self.assertEqual(PROTOTYPE.token_serialization_calls(self.source[SEQUENCE]),{})
-        self.assertIn(('validate','serde_json::from_str'),PROTOTYPE.serialization_calls(self.source[SEQUENCE]))
+        # Legacy regex still sees module-level rustdoc text; no function body owns it.
+        # The token inventory above must continue excluding this fake call entirely.
+        self.assertIn(('<module>','serde_json::from_str'),PROTOTYPE.serialization_calls(self.source[SEQUENCE]))
         for label,text in [('comment',self.source[PARENT].replace('serde_json::to_writer(&mut writer, value)','/* serde_json::to_writer(&mut writer, value) */ Ok::<(), serde_json::Error>(())')),
                            ('literal',self.source[PARENT].replace('serde_json::from_slice(bytes)?','{let fake="serde_json::from_slice(bytes)"; unreachable!()}')),
                            ('test-only',self.source[PARENT].replace('pub fn encode_payload','#[cfg(test)] pub fn encode_payload'))]:
@@ -146,7 +148,7 @@ class ExplicitBindings(unittest.TestCase):
             return PROTOTYPE.check(root=PRIVATE,registry_path=file)[0]
         candidate=copy.deepcopy(REGISTRY);next(r for r in candidate['formats'] if r['schema_id']=='cell.project.history.entry_with_origin')['codec_sources'].append('project/src/history_objects.rs')
         self.assertTrue(any('override any legacy' in error for error in run(candidate)))
-        candidate=copy.deepcopy(REGISTRY);candidate['serialization_boundary_audit'].append(dict(owner='project/src/history_payloads/sequence.rs',function='validate',serde_call='serde_json::from_str',count=1,review='fake rustdoc call'))
+        candidate=copy.deepcopy(REGISTRY);candidate['serialization_boundary_audit'].append(dict(owner='project/src/history_payloads/sequence.rs',function='<module>',serde_call='serde_json::from_str',count=1,review='fake rustdoc call'))
         self.assertTrue(any('stale JSON' in error or 'override any legacy' in error for error in run(candidate)))
         candidate=copy.deepcopy(REGISTRY);candidate['serialization_boundary_audit'].append(dict(owner='project/src/history_payloads/bounded.rs',function='strict_object_preflight',serde_call='serde_json::from_slice',count=1,review='fake free call for associated Deserializer'))
         self.assertTrue(any('stale JSON' in error for error in run(candidate)))

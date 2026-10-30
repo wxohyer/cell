@@ -589,6 +589,68 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn session_saved_root_lease(
+        &self,
+        request: crate::ProjectFullSavedReadRequest,
+        max_retained_bytes: u64,
+    ) -> Result<crate::ProjectSavedRootLease, ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "session saved root lease",
+                "resource session is busy",
+            )
+        })?;
+        resource.session_saved_root_lease(&self.principal, request, max_retained_bytes)
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn validate_saved_root_lease<'a>(
+        &'a self,
+        lease: &'a crate::ProjectSavedRootLease,
+        context: &'a cell_storage::OperationContext,
+        meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "validate saved root lease",
+                    "resource session is busy",
+                )
+            })?;
+            pollster::block_on(resource.validate_saved_root_lease(
+                &self.principal,
+                lease,
+                context,
+                meter,
+            ))
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn read_saved_root_full<'a>(
+        &'a self,
+        lease: &'a crate::ProjectSavedRootLease,
+        context: &'a cell_storage::OperationContext,
+        meter: &'a mut crate::ProjectSavedDocumentReadMeter,
+    ) -> ProjectSessionFuture<'a, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read saved root full",
+                    "resource session is busy",
+                )
+            })?;
+            pollster::block_on(resource.read_saved_root_full(
+                &self.principal,
+                lease,
+                context,
+                meter,
+            ))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         project: db::ProjectId,

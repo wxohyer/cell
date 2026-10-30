@@ -15,13 +15,26 @@ use crate::NodeId;
 
 #[path = "layout_adapter.rs"]
 mod layout_adapter;
+#[path = "retained_open_proof.rs"]
+pub(crate) mod retained_open_proof;
+#[path = "retained_open_usage.rs"]
+mod retained_open_usage;
+pub(crate) use layout_adapter::FullyValidatedOpening;
 pub use layout_adapter::LabelFontPatch;
 #[path = "attachment_adapter.rs"]
 mod attachment_adapter;
+#[path = "domain_full.rs"]
+pub(crate) mod domain_full;
+#[cfg(test)]
+#[path = "domain_full_oracle_tests.rs"]
+mod domain_full_oracle_tests;
 #[path = "font_edit_cache.rs"]
 mod font_edit_cache;
 #[path = "resource_relations.rs"]
 mod resource_relations;
+#[cfg(test)]
+#[path = "retained_open_tests.rs"]
+mod retained_open_tests;
 pub use font_edit_cache::FontEditStats;
 
 pub(crate) fn query_projection_value(
@@ -95,6 +108,236 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         self.encode_layout(&self.decode_layout(bytes)?)
     }
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+    {
+        domain_full::working_open_upper(bytes, budget)
+    }
+    fn supports_retained_working_state_open(&self) -> bool {
+        true
+    }
+    fn validate_retained_working_state_open(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        retained: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> Result<Option<(db::BlobId, u64)>, ProjectCommandError> {
+        let Some(owning) = retained
+            .as_any()
+            .and_then(|value| value.downcast_ref::<crate::owning_working::UiOwningWorking>())
+        else {
+            return Ok(None);
+        };
+        if owning.owning_asset() != asset {
+            return Err(invalid("UI retained opening owner differs"));
+        }
+        if retained.schema() != crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA
+            || !owning.full_metadata().supported()
+            || !retained.referenced_assets().is_empty()
+        {
+            return Ok(None);
+        }
+        // 与当前opener共用完整decode/tree/build/CSS规则；只支持无附件的Builtin，
+        // open_shared必None，其余maps/names/snapshot/metadata是同一不可变Doc+owner
+        // 与代码内registry/discovery的纯投影。font_cache不参与open_working_state。
+        let document = self.decode_layout(bytes)?;
+        domain_full::validate_profile(&document)?;
+        let canonical = self.encode_layout(&document)?;
+        // 当前canonical规则和全部作者字段都重核，不靠旧hash/长度近似等价。
+        // 这里编码既有根，不构造第二份UiOwningWorking或语义snapshot。
+        if canonical != retained.encode() {
+            return Err(invalid("UI retained opening complete author body differs"));
+        }
+        Ok(Some((
+            db::BlobId::for_bytes(&canonical),
+            canonical.len() as u64,
+        )))
+    }
+    fn validate_retained_working_state_open_with_usage(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        retained: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> Result<Option<cell_project::ProjectDomainRetainedOpenReport>, ProjectCommandError> {
+        let Some(owning) = retained
+            .as_any()
+            .and_then(|value| value.downcast_ref::<crate::owning_working::UiOwningWorking>())
+        else {
+            return Ok(None);
+        };
+        if owning.owning_asset() != asset {
+            return Err(invalid("UI retained opening owner differs"));
+        }
+        if retained.schema() != crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA
+            || !owning.full_metadata().supported()
+            || !retained.referenced_assets().is_empty()
+        {
+            return Ok(None);
+        }
+        if let Some(rules) = retained_open_proof::current_rules(self)
+            && let Some(digest) = owning.opening_rule_match(asset, bytes, rules)
+            && let Some(metrics) = retained.preparation_metrics()
+            && let Some(work_units) = retained_open_proof::work(metrics, bytes.len())
+            && let Some(old_stage) = retained_open_proof::old_stage(metrics, bytes.len())
+            && retained_open_proof::check_frame_bytes() <= old_stage
+        {
+            return Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
+                canonical_digest: digest,
+                canonical_bytes: bytes.len() as u64,
+                usage: Some(cell_project::ProjectDomainRetainedOpenUsage {
+                    work_units,
+                    staged_bytes: retained_open_proof::check_frame_bytes(),
+                }),
+            }));
+        }
+        let registry = cell_ui_eui::author_registry();
+        let retained_native = owning.nodes().all(|node| registry.is_builtin(&node.tag));
+        let decoded = crate::layout_document::composition::RetainedDecoded::decode(
+            bytes,
+            &registry,
+            crate::layout_document::LayoutBudget::default(),
+        )
+        .map_err(adapter_error)?;
+        let document = decoded.document();
+        let native = retained_native
+            && document
+                .nodes
+                .values()
+                .all(|node| registry.is_builtin(&node.tag));
+        // 已构造这份registry就是原decode侧，fallback不能再解码/构造第三份registry。
+        let ir_stage = if native {
+            layout_adapter::validate_build_with_stage(&decoded)?
+        } else {
+            layout_adapter::validate_build(&document, &registry)?;
+            None
+        };
+        domain_full::validate_profile(&document)?;
+        if !native {
+            // 保原custom两build/两registry语义：本侧decode/build已完成，后半原public encode。
+            let canonical = self.encode_layout(&document)?;
+            if canonical != retained.encode() {
+                return Err(invalid("UI retained opening complete author body differs"));
+            }
+            return Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
+                canonical_digest: db::BlobId::for_bytes(&canonical),
+                canonical_bytes: canonical.len() as u64,
+                usage: None,
+            }));
+        }
+        // 同次同registry、Doc未修改，当前原生完整build只执行一次。
+        // decode+build已经完整校验这个未修改Doc；沿原author writer，不再重复tree/lower。
+        let (canonical, canonical_initial) = crate::author_codec::encode_document_with_capacity(
+            &document,
+            decoded.budget().max_bytes,
+            bytes.len(),
+        )
+        .map_err(adapter_error)?;
+        let (previous, previous_initial) = owning
+            .encode_retained_validation(bytes.len())
+            .map_err(adapter_error)?;
+        if canonical != previous {
+            return Err(invalid("UI retained opening complete author body differs"));
+        }
+        // 不可证明/投影比原成功费用更大时沿原结算，不改变合法作者的能力。
+        let usage = retained.preparation_metrics().and_then(|metrics| {
+            let staged_bytes = retained_open_usage::stage(
+                bytes,
+                &document,
+                &registry,
+                &canonical,
+                &previous,
+                ir_stage?,
+                (canonical_initial, previous_initial),
+            )?;
+            let old_stage = (bytes.len() as u64)
+                .checked_mul(16)?
+                .checked_add(metrics.snapshot_bytes.checked_mul(4)?)?
+                .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
+                .checked_add(metrics.style_staged_bytes.checked_mul(8)?)?;
+            let original_work = (bytes.len() as u64)
+                .checked_mul(8)?
+                .checked_add(metrics.snapshot_bytes.checked_mul(8)?)?
+                .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
+                .checked_add(metrics.style_work_units.checked_mul(8)?)?;
+            (staged_bytes > 0 && staged_bytes <= old_stage).then_some(
+                cell_project::ProjectDomainRetainedOpenUsage {
+                    work_units: original_work,
+                    staged_bytes,
+                },
+            )
+        });
+        Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
+            canonical_digest: db::BlobId::for_bytes(&canonical),
+            canonical_bytes: canonical.len() as u64,
+            usage,
+        }))
+    }
+    fn typed_action_upper_bound(
+        &self,
+        asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        if !self.supports_incremental_action(request) {
+            return Ok(None);
+        }
+        let owning = source
+            .as_any()
+            .and_then(|value| value.downcast_ref::<crate::owning_working::UiOwningWorking>())
+            .ok_or_else(|| invalid("UI typed source is not its owning root"))?;
+        if owning.owning_asset() != asset {
+            return Err(invalid("UI typed source owner differs"));
+        }
+        // 本片只为同一可证明 Builtin profile 增加 A/escrow 预算合同。
+        // 宽 typed 根在任何 A 算术之前沿原路径，既不被 Full 预算拒绝，也不
+        // 在 cold history 中借 metrics=None 触发逐条 burn 的新计费。
+        if !owning.full_metadata().supported() {
+            return Ok(None);
+        }
+        Ok(Some(domain_full::typed_upper_bound(
+            source,
+            request,
+            request_bytes,
+        )?))
+    }
+    fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
+        domain_full::OPERATIONS.contains(&request.operation.as_str())
+    }
+    fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "ui.widget_create"
+    }
+    fn full_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        domain_full::upper_bound(source, request, request_bytes)
+    }
+    fn validate_full_action(
+        &self,
+        asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        domain_full::validate_action(asset, source, revision, request)
+    }
+    fn supports_retained_cause_validation(&self) -> bool {
+        // 通用准入沿 Trait 默认 Ok；Full 仅检查缓存资格、当前 request schema 与
+        // 本地 Ref 查找，不执行 reducer、不扫描完整作者正文或构造新 Root/Diff。
+        // Core 仍先锁原 A 峰值，并仅在同一 Builtin metricsSome 资格下结算；
+        // 宽 typed 的 A/metrics None 路径不因这个 validator opt-in 获得信用。
+        true
+    }
     fn validate_persisted_delta(
         &self,
         asset: AssetId,
@@ -152,9 +395,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
         ProjectCommandError,
     > {
-        let document = self.decode_layout(bytes)?;
-        let references = resource_relations::references(&document);
-        crate::owning_working::UiOwningWorking::open(asset, bytes, document, references).map(Some)
+        let input = FullyValidatedOpening::decode(self, asset, bytes)?;
+        crate::owning_working::UiOwningWorking::open_completed(input).map(Some)
     }
     fn required_capabilities_for_delta(
         &self,
@@ -465,6 +707,41 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             return Ok(result);
         }
         layout_adapter::apply_with_sources(self, asset, bytes, revision, request, Some(descriptors))
+    }
+    fn apply_action_with_context(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+        context: &cell_project::ProjectDomainActionContext<'_>,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        if context.asset() != asset || !self.supports(context.asset_kind()) {
+            return Err(invalid("UI action context owner or kind differs"));
+        }
+        if request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint.")
+        {
+            return self.apply_ui_attachment(asset, bytes, revision, request, descriptors);
+        }
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if context.allocated_identity().is_none() {
+            if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
+                return Ok(result);
+            }
+        } else if request.operation.as_str() != "ui.widget_create" {
+            return Err(invalid("UI allocation is only valid for widget_create"));
+        }
+        layout_adapter::apply_with_allocation(
+            self,
+            asset,
+            bytes,
+            revision,
+            request,
+            Some(descriptors),
+            context.allocated_identity(),
+        )
     }
     fn prepare_extraction(
         &self,

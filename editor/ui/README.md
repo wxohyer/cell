@@ -44,6 +44,65 @@ root 的私有一槽 witness 与完整请求（最多 256 KiB），不编码作�
 style/binding 与 factory 诊断，但不加载运行字体或测量真实 glyph。此验证不产生作者几何或
 可用于 Runtime 的树；UI 预览/运行仍使用正常真实字体构建路径。
 
+## DomainFull 完整候选与既有 typed 路由
+
+本轮集成保留上面的八项 typed 操作、4 MiB 结构 Delta／8 MiB 正反 Diff 和原完整
+canonical 校验。typed prepare 优先，合法 `Some` 使用原 Delta，原 `Err` 原样拒绝；
+只有合法 `None` 且 Adapter 显式支持该操作时，才进入同一 Project Command 的
+DomainFull 准备。不能用 Full 吞掉 typed 校验或预算错误。
+
+Full 首片仅接受无外部来源／附件／公开 Slot 的 Builtin 文档，操作集合为
+create／delete／reorder／reparent／layout_set 和 text／name／visible 的 property_set。
+这些限制通过 Full 专用准入执行，不缩窄 typed 批量属性、内容替换或原属性范围。
+Full 正反 Diff 合计最多 1 MiB；它独立于仍有效的 typed 8 MiB descriptor 上限，
+正文继续使用同一 8 MiB UI 格式和原完整 reducer，不新增简化作者树。
+
+原 owning root 同时缓存已有完整 snapshot、CSS、类名及节点数的数值投影。typed 属性
+按真实旧／新行更新，typed 结构与历史 transition 经原 root opener 重建；这些缓存
+在可证明 Builtin profile 中用于独立 typed 尝试 A 的原池预收，不创建第二份作者正文。
+Full F、profile 或其上界失败不参与合法 typed Some 的准入；合法 None 后再按同一冻结
+A 的差额和 F 扣费。A 同时覆盖候选 class 的 CSS 匹配扩张：单属性仅 class 计入新
+class 输入，批量保守计入请求字节，create／replace 最多加两行；原／候选投影逐轴取最大，
+普通 text 不被误当作 class。宽 typed 在计算 A 之前返回 None，保持 main 原有受控路径，
+不因新 A 溢出或 cold history 逐条 burn 而收窄已有编辑／保存恢复能力。
+
+本片新的 root-open escrow 只对流式预检可证明的普通 Builtin profile 开放；metadata
+提供结算投影的资格与该预检一致。附件、公开 Slot、Plot、资源实例、caller Slot 边、
+敏感绑定／来源属性或 CSS URL 等宽 typed 文档保留原作者模型和受控路径，返回 None
+而不取得新 typed A／root-open／Full 退款信用。本片不宣称证明整个嵌入语言的 root-open 上界，
+也不因 Full profile 将这些已有 typed 编辑改为 Unsupported。
+
+当前 UI Adapter 显式开启受控 retained-cause validator 结算：通用准入沿原默认 Ok，
+Full validator 只读取缓存的 Builtin 资格、完整当前请求的 schema 和本地 Ref 查找；
+不执行 reducer、不扫描完整作者正文、不构造候选 Root／Diff 或新 retained 数据。
+
+UI retained-opening 另有严格的进程内纯规则成功证明，仅覆盖全 visible 的
+`OverlayPanel`／`AnchorPanel`／`HBox`／`VBox`／`Label` 实际 Native 工厂，且
+CSS、作者 attributes、附件、public slots、Plot、资源与引用均为空。只有完整
+Adapter opener 的不可替换输入通过原文档／Widget 检查、Root 构造全部成功，
+再由原 canonical 测量写流逐字节等于原输入后发行；低层 open 与派生不发行。
+证明不序列化，值 Clone／修改清除，同一不可变 Root 的 Arc 句柄保留。
+命中仍核完整当前字节 hash／长度、owner、codec／schema、Budget、编译 recipe
+与 ThemeDefault 规则身份；不匹配一律回原 A 重核。它证明相同纯语义规则的
+可建性，不模拟临时 Widget UUID 或分配失败；通用可变 Adapter 的 Err／None
+路径不变。物理鲜读／hash、当前权限、原 upper／work、Full reducer／双 Diff
+均保留，新增定长证明元数据使用原预算计量，没有新池或持久成功标记。
+Core 仍先锁定原 A 峰值，Full 另核当前 codec／输入输出／双 Diff 与 A＋F 原 Hot
+可行性，并只在同一已证明 Builtin metricsSome 根上结算已执行的受控分项。
+这个 opt-in 不扩大领域 profile；宽 typed 的 A／metrics None 仍保留原费用路径，
+其它 Adapter 没有同样证明时默认关闭，不能通配使用 UI 的小费用公式。
+
+普通结构编辑继续使用原确定性 typed 身份。Full create 的可信上下文才使用 Core
+分配 nonce 派生 Widget 和必需默认内容身份；源码中的完整 reducer oracle 核对这条
+路径，不能把默认结构操作的 typed 结果称作实际 DomainFull。正式生产可达 fallback
+包括超过原 64 KiB typed effect、但仍满足 Full 双 Diff 和原总池的大文本修改。
+超限仍原子拒绝，不扩大原 Hot／History 池。长 Full 配方也受原 result details
+16 MiB 和历史 64 MiB／1000 项政策约束：普通 recovery flush 先独立观察自然 CP，
+再正式 Preserve 退休旧展示详情，Save 自己产生的 CP 不计为自然证据；Preserve 前后
+完整剩余 EntryRef／producer CID 保持。正常历史准入可裁旧前缀，原 CID 终态事实和
+明确 Expired 状态独立核验，不把详情退休当作重新执行或丢失原事实。实现与验收门分别见
+[完整领域候选计划](../../docs/development/r4d-full-candidate-plan.md)。
+
 ## 作者结构与布局
 
 `layout_document::LayoutDocument` 保存稳定 `UiNodeId`、根节点、标题、CSS、公开 Slot 与行为

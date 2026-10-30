@@ -430,6 +430,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         ] {
             push(&mut commands, tag, false, false, false);
         }
+        let limitations = vec![
+            "bounded_16_active_16_selected_no_dependencies".into(),
+            "asset_or_folder_homogeneous_path_targets".into(),
+            "asset_paths_save_all_only".into(),
+            "mixed_asset_folder_move_unsupported".into(),
+            "request_admission_required".into(),
+            "known_identities_2048".into(),
+            "born_or_physical_absent_document_requires_save_all".into(),
+            "original_identity_resource_lifecycle".into(),
+            "folder_identity_is_path".into(),
+            "standard_folders_seed_only".into(),
+        ];
         Ok(ProjectEffectiveCapabilities {
             project: query.project,
             revision: self.revision,
@@ -457,18 +469,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .map(str::to_owned)
             .collect(),
             unchanged_settings_fields: vec!["main".into(), "icon".into()],
-            limitations: vec![
-                "bounded_16_active_16_selected_no_dependencies".into(),
-                "asset_or_folder_homogeneous_path_targets".into(),
-                "asset_paths_save_all_only".into(),
-                "mixed_asset_folder_move_unsupported".into(),
-                "request_admission_required".into(),
-                "known_identities_2048".into(),
-                "born_or_physical_absent_document_requires_save_all".into(),
-                "original_identity_resource_lifecycle".into(),
-                "folder_identity_is_path".into(),
-                "standard_folders_seed_only".into(),
-            ],
+            limitations,
         })
     }
 }

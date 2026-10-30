@@ -1,5 +1,34 @@
 use super::*;
 
+#[cfg(test)]
+mod allocation_usage_tests {
+    use super::*;
+    #[test]
+    fn allocation_projection_uses_actual_factory_and_rejects_opaque_registration() {
+        let mut registry = WidgetFactoryRegistry::new();
+        assert!(registry.is_builtin("Label"));
+        assert!(registry.registration_allocation_usage().is_some());
+        assert!(registry.descriptor_clone_allocation("Label").unwrap() > 0);
+        let capture = String::from("owned native registration capture");
+        registry
+            .register_descriptor(WidgetDescriptor::custom("ReceiptCustom"), move |_, _| {
+                Ok(Box::new(crate::Label::new(capture.clone())))
+            })
+            .unwrap();
+        registry
+            .registrations
+            .get_mut("ReceiptCustom")
+            .unwrap()
+            .descriptor
+            .builtin = true;
+        assert!(
+            !registry.is_builtin("ReceiptCustom"),
+            "descriptor flag cannot turn Custom into a native factory"
+        );
+        assert!(registry.registration_allocation_usage().is_none());
+    }
+}
+
 type Factory = dyn Fn(
     &mut dyn WidgetBuildContext,
     &UiElement,
@@ -633,6 +662,125 @@ impl WidgetFactoryRegistry {
         self.registrations
             .get(tag)
             .map(|entry| entry.descriptor.clone())
+    }
+
+    /// 借用当前注册项检查原生工厂身份，不克隆描述、不构建控件或分配查询结果。
+    /// wire节点的Builtin分类不替代此判断，自定义组合工厂仍返回false。
+    pub fn is_builtin(&self, tag: &str) -> bool {
+        self.registrations.get(tag).is_some_and(|entry| {
+            entry.descriptor.builtin && matches!(&entry.build, RegisteredFactory::Builtin(_))
+        })
+    }
+
+    /// 借用当前描述的clone分配投影；不创建描述副本或调用工厂。
+    pub fn descriptor_clone_allocation(&self, tag: &str) -> Option<u64> {
+        use std::mem::size_of;
+        fn text(value: &str) -> Option<u64> {
+            if value.is_empty() {
+                Some(0)
+            } else {
+                (value.len() as u64).checked_add(32)
+            }
+        }
+        fn vector<T>(len: usize) -> Option<u64> {
+            if len == 0 {
+                Some(0)
+            } else {
+                (len as u64)
+                    .checked_mul(size_of::<T>() as u64)?
+                    .checked_add(32)
+            }
+        }
+        let d = &self.registrations.get(tag)?.descriptor;
+        let mut bytes = text(&d.tag)?;
+        bytes = bytes
+            .checked_add(vector::<BindingProperty>(d.binding_properties.len())?)?
+            .checked_add(vector::<String>(d.properties.len())?)?
+            .checked_add(vector::<String>(d.style_properties.len())?)?
+            .checked_add(vector::<UiActionKind>(d.actions.len())?)?;
+        for value in d.properties.iter().chain(&d.style_properties) {
+            bytes = bytes.checked_add(text(value)?)?;
+        }
+        Some(bytes)
+    }
+
+    /// 新建代码注册表的受控构造分配投影，不调用工厂或回调、不克隆描述。
+    /// 包含HashMap/Vec增长及当前String/Arc存储；调用者须是未删除/替换入参的
+    /// 代码内注册配方，不推断任意Native调用方在登记前已丢弃的临时对象。
+    /// 未知捕获或图片表不授予新的费用证明。
+    pub fn registration_allocation_usage(&self) -> Option<(u64, u64)> {
+        use std::mem::size_of;
+        const _: () = assert!(!std::mem::needs_drop::<UiActionKind>());
+        const _: () = assert!(!std::mem::needs_drop::<BindingProperty>());
+        fn text(value: &String) -> Option<u64> {
+            if value.capacity() == 0 {
+                Some(0)
+            } else {
+                (value.capacity() as u64).checked_add(32)
+            }
+        }
+        fn vector<T>(capacity: usize) -> Option<u64> {
+            if capacity == 0 {
+                return Some(0);
+            }
+            // 构造的所有2倍growth累计容量<2*final，逐次allocation头单列。
+            let grows = u64::from(usize::BITS - capacity.leading_zeros()) + 1;
+            (capacity as u64)
+                .checked_mul(2)?
+                .checked_mul(size_of::<T>() as u64)?
+                .checked_add(grows.checked_mul(32)?)?
+                .checked_add(size_of::<Vec<T>>() as u64)
+        }
+        if !self.images.is_empty() || self.images.capacity() != 0 {
+            return None;
+        }
+        let mut bytes = size_of::<Self>() as u64;
+        let capacity = self.registrations.capacity();
+        if capacity > 0 {
+            // hashbrown有效capacity为raw buckets的7/8；小表分别3/7。
+            let buckets = capacity.checked_add(1)?.checked_next_power_of_two()? as u64;
+            let grows = u64::from(usize::BITS - (buckets as usize).leading_zeros()) + 1;
+            let bucket = size_of::<(String, FactoryRegistration)>() as u64 + 1;
+            bytes = bytes
+                .checked_add(buckets.checked_mul(2)?.checked_mul(bucket)?)?
+                .checked_add(grows.checked_mul(
+                    16 + 32 + std::mem::align_of::<(String, FactoryRegistration)>() as u64,
+                )?)?;
+        }
+        for (key, registration) in &self.registrations {
+            let WidgetDescriptor {
+                tag,
+                default_binding: _,
+                binding_properties,
+                properties,
+                style_properties,
+                actions,
+                child_policy: _,
+                builtin: _,
+            } = &registration.descriptor;
+            bytes = bytes
+                .checked_add(text(key)?)?
+                .checked_add(text(tag)?)?
+                .checked_add(vector::<BindingProperty>(binding_properties.capacity())?)?
+                .checked_add(vector::<String>(properties.capacity())?)?
+                .checked_add(vector::<String>(style_properties.capacity())?)?
+                .checked_add(vector::<UiActionKind>(actions.capacity())?)?;
+            for value in properties.iter().chain(style_properties) {
+                bytes = bytes.checked_add(text(value)?)?;
+            }
+            if let RegisteredFactory::Custom(factory) = &registration.build {
+                if std::mem::size_of_val(factory.as_ref()) != 0
+                    || std::mem::align_of_val(factory.as_ref()) > std::mem::align_of::<usize>()
+                {
+                    return None;
+                }
+                bytes = bytes.checked_add(2 * size_of::<usize>() as u64 + 32)?;
+            }
+            if let Some(style) = &registration.style {
+                bytes = bytes.checked_add(style.registration_allocation()?)?;
+            }
+        }
+        Some((bytes.checked_mul(4)?, bytes))
     }
 
     /// 无需构建控件即可查询其原地更新支持的样式字段。

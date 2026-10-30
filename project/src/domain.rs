@@ -14,6 +14,11 @@ pub struct ProjectDomainApplyResult {
 /// Implementations use structural sharing and local validation for supported edits.
 /// Returning None explicitly requests the existing full byte adapter path.
 pub trait ProjectDomainWorkingState: Send + Sync {
+    /// 已验证 owning root 的缓存输入/留存投影；不得为查询这些数值编码正文。
+    fn preparation_metrics(&self) -> Option<ProjectDomainPreparationMetrics> {
+        None
+    }
+
     fn schema(&self) -> &str;
     /// A domain may expose a read-only typed lease without encoding its body.
     /// Project never downcasts or depends on the concrete type.
@@ -218,11 +223,264 @@ pub struct ProjectDomainPersistenceDescriptor {
     pub max_paired_diff_bytes: u64,
 }
 
+/// 受控根已经维护的数值投影，不是授权、实际 RSS 或可转移的费用信用。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainPreparationMetrics {
+    pub canonical_bytes: u64,
+    pub snapshot_bytes: u64,
+    pub snapshot_rows: u64,
+    /// 根结构与字符串的留存投影；CSS 规则扩张另列，不重复纳入此项。
+    pub retained_bytes: u64,
+    pub static_schema_bytes: u64,
+    pub style_projection_bytes: u64,
+    pub style_work_units: u64,
+    pub style_staged_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainWorkingStateOpenUpperBound {
+    pub work_units: u64,
+    pub staged_bytes: u64,
+    pub resident_bytes: u64,
+}
+
+/// 显式retained-opening验证过程的受控成功费用；不改变原opening峰值上界。
+/// Some只能来自已闭合的同次实际验证，不是作者参数或可转移的预算信用。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainRetainedOpenUsage {
+    pub work_units: u64,
+    pub staged_bytes: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainRetainedOpenReport {
+    pub canonical_digest: db::BlobId,
+    pub canonical_bytes: u64,
+    /// None沿原完整结算；未知Factory/Profile不得推断廉价临时费用。
+    pub usage: Option<ProjectDomainRetainedOpenUsage>,
+}
+/// 只消费原作业的三轴额度；没有 Clone、退款或增发预算能力。
+pub trait ProjectDomainPreparationBudget {
+    fn reserve(
+        &mut self,
+        work_units: u64,
+        staged_bytes: u64,
+        resident_bytes: u64,
+    ) -> Result<(), ProjectCommandError>;
+}
+
+/// 单次 typed prepare 尝试的独立预收上界。它只读取当前 owning root/request，
+/// 不计算 Full 候选、检查 Full 首片资格或访问来源。None 保原既有 typed 路线。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProjectDomainTypedActionUpperBound {
+    pub work_units: u64,
+    pub staged_bytes: u64,
+    pub resident_bytes: u64,
+}
+
+/// 原完整候选各阶段的保守上界。只由可信 Adapter 根据已有根的缓存计数返回，
+/// 不能为了计算它先编码/克隆全文。work 是输入/语法项投影，不是 CPU 或 allocator 沙箱。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainFullActionUpperBound {
+    /// 精确 Reference 准入/请求校验的 work；Core 在调用 validator 前扣除。
+    pub admission_work_units: u64,
+    pub admission_staged_bytes: u64,
+    pub admission_resident_bytes: u64,
+    /// 完整 reducer 与 canonical 输出长度上界；每个返回 Vec 另核 2*bound+128 容量。
+    pub output_bytes: u64,
+    pub paired_diff_bytes: u64,
+    /// 后续 materialize/reducer/snapshot/Diff/canonical/root 的总 work 投影。
+    pub work_units: u64,
+    /// 后续阶段的累计分配投影与保守驻留投影，非实测 RSS/峰值。
+    pub staged_bytes: u64,
+    pub resident_bytes: u64,
+}
+
+/// 持久局部身份只从原 nonce 和封闭语义键派生；不会产生写入或授权凭证。
+/// 调用方应使用本领域已登记的静态 ASCII key 与稳定 ordinal，并检查已有身份冲突。
+pub fn derive_domain_local_identity<T: cell_id::TypedCellId>(
+    nonce: cell_id::CellId,
+    key: &str,
+    ordinal: u64,
+) -> Result<T, ProjectCommandError> {
+    let domain = b"cell.project.domain-full-local-id.v1\0";
+    if key.is_empty() || !key.is_ascii() {
+        return Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::InvalidRequest,
+            "domain local identity key must be nonempty ASCII",
+        ));
+    }
+    let length = u32::try_from(key.len()).map_err(|_| {
+        ProjectCommandError::new(
+            crate::ProjectErrorCode::BudgetExceeded,
+            "domain local identity key length",
+        )
+    })?;
+    let capacity = domain
+        .len()
+        .checked_add(16 + 4 + 8)
+        .and_then(|n| n.checked_add(key.len()))
+        .ok_or_else(|| {
+            ProjectCommandError::new(
+                crate::ProjectErrorCode::BudgetExceeded,
+                "domain local identity hash input",
+            )
+        })?;
+    let mut input = Vec::new();
+    input.try_reserve_exact(capacity).map_err(|_| {
+        ProjectCommandError::new(
+            crate::ProjectErrorCode::BudgetExceeded,
+            "domain local identity allocation",
+        )
+    })?;
+    input.extend_from_slice(domain);
+    input.extend_from_slice(nonce.as_bytes());
+    input.extend_from_slice(&length.to_be_bytes());
+    input.extend_from_slice(key.as_bytes());
+    input.extend_from_slice(&ordinal.to_be_bytes());
+    let digest = db::BlobId::for_bytes(&input);
+    let mut raw = [0u8; 16];
+    raw.copy_from_slice(&digest.as_bytes()[..16]);
+    raw[6] = (raw[6] & 0x0f) | 0x80;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    cell_id::CellId::from_bytes(raw)
+        .map(T::from_raw)
+        .map_err(|e| {
+            ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, e.to_string())
+        })
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
     /// Closed persistent operation profile. Unsupported domains cannot accept
     /// author changes in a reference-format session.
     fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
         None
+    }
+
+    /// 默认 None 保原根打开费用路径。启用者先通过 sink 收有限 scanner 输入，
+    /// 再无 AST 预检精确节点数，返回后续 validate/canonical/open 的 peak 上界。
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// 默认关闭的同一读取作业内完整owning root复用合同；独立于action准入。
+    /// 只有已证明当前opener全部规则可在不再构造owning root时重核的Adapter启用。
+    /// Core仍调用原working_state_open_upper_bound并在同一同步escrow内执行下方hook；
+    /// 不免除RawBody鲜读/hash、完整codec/owner身份、当前权限或Image元数据费用。
+    fn supports_retained_working_state_open(&self) -> bool {
+        false
+    }
+
+    /// 返回Some仅表示当前validate/canonical/opener全部规则仍接受这个完整不可变根。
+    /// `(canonical_digest, canonical_bytes)`必须来自当前规则，不得沿用未重核的旧结果。
+    /// canonical_bytes须等于该已验证根preparation_metrics中的完整canonical字节数。
+    /// 不得构造新的owning root或返回新的作者权威；其当前完整正文必须与retained一致。
+    /// 当前opener会Err时原样Err，会None或缺少闭合证明时返回None，不能借action hook放行。
+    /// 一个显式封闭的纯语义规则族可以用不可伪造的本进程成功证据证明当前
+    /// 逻辑可建性：证据须只由完整opener成功发行，绑定不可替换AST、owner、
+    /// 完整当前canonical输入/hash/长度、codec/schema版本、全部规则/预算上下文；
+    /// 值Clone或修改不得继承，未知/失配仍执行当前完整重核。旧摘要、ptr_eq、
+    /// 裸bool或单纯metrics不是此证据。该例外不声称重采样临时随机ID或资源失败，
+    /// 也不免物理读取/hash、当前权限、原upper/work或后续完整原因/双Diff检查。
+    /// 有可变逻辑输入的通用Adapter不能借此复用旧成功；默认行为保持。
+    /// Core仅在显式opt-in、原opening upper和完整preparation_metrics均成立时消费Some；
+    /// Err/执行后的None不获得未证明的费用退款。默认保持原完整open_working_state路径。
+    fn validate_retained_working_state_open(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _retained: &dyn ProjectDomainWorkingState,
+    ) -> Result<Option<(db::BlobId, u64)>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// 兼容现有opening验证；默认没有新费用证明，保留原work/stage结算。
+    /// usage.staged_bytes必须覆盖同次registry/IR/控件/CSS/编码等全部真实临时分配，
+    /// 不能仅因没有新owning root就省掉其它仍发生的临时对象。work_units仅可增加
+    /// 保守work：Core取max(原结算,报告)，不为共享cache Drop等授予新的work信用。
+    /// 原peak/失败烧尽不变。
+    fn validate_retained_working_state_open_with_usage(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        retained: &dyn ProjectDomainWorkingState,
+    ) -> Result<Option<ProjectDomainRetainedOpenReport>, ProjectCommandError> {
+        Ok(self
+            .validate_retained_working_state_open(asset, bytes, retained)?
+            .map(
+                |(canonical_digest, canonical_bytes)| ProjectDomainRetainedOpenReport {
+                    canonical_digest,
+                    canonical_bytes,
+                    usage: None,
+                },
+            ))
+    }
+
+    /// 显式为原 typed reducer/合法 None 尝试提供独立费用。Full 的缺失上界、
+    /// F 阶段溢出或窄 profile 不得阻止已具备此上界的合法 typed Some。
+    fn typed_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        _source: &dyn ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+        _request_bytes: u64,
+    ) -> Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// 默认关闭的同一Cold作业精确Entry复用费用合同；不授予作者操作或CAS信用。
+    /// 启用者仅在已有preparation_metrics证明的受控根上结算当前准入validator：
+    /// generic/Full hook不得构造候选Root/Diff或扫描未计量作者正文，其实际工作
+    /// 必须由完整request/reference查找、static_schema及style分项覆盖。Core仍先
+    /// 锁定原typed A；Full另核当前完整A/F资格并锁定max(Atyped,Afull)。
+    /// 未证明此validator闭集的Adapter保持false，沿原完整cause及费用。
+    fn supports_retained_cause_validation(&self) -> bool {
+        false
+    }
+
+    /// 默认关闭的完整候选 producer。这里只声明操作路由；精确参数由下面的
+    /// Reference 准入验证。typed prepare 的错误不能被完整 fallback 吞掉。
+    fn supports_full_action(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// 只读已有根缓存计数；默认 None 不准入完整候选。不得物化正文计算上界。
+    fn full_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        _source: &dyn ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+        _request_bytes: u64,
+    ) -> Result<Option<ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+    /// 仅 Reference 的 typed/full 分派前统一执行。Core 先预扣 admission_work_units；
+    /// 默认无额外限制，保留已登记 Adapter 的原 typed 规则，不授予新 producer。
+    fn validate_persistent_action(
+        &self,
+        _asset: AssetId,
+        _source: &dyn ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        Ok(())
+    }
+
+    /// 仅在合法 typed prepare 返回 None 后，或冷重放既有 DomainFull cause 时执行。
+    /// Full 首片的领域范围不得缩窄已登记 typed producer；对应费用由 Full upper 预收。
+    /// 默认复用通用准入，保持既有显式 Full opt-in Adapter 的验证合同。
+    fn validate_full_action(
+        &self,
+        asset: AssetId,
+        source: &dyn ProjectDomainWorkingState,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        self.validate_persistent_action(asset, source, revision, request)
     }
 
     /// 校验并规范编码本领域作者正文；同一语义输入的规范输出必须稳定且幂等。

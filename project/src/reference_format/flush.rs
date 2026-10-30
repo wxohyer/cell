@@ -11,12 +11,13 @@ use cell_storage::AsyncStorage;
 use db::{AssetId, BlobId, OperationHistory};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 #[derive(Default)]
 pub(crate) struct Lane {
     pub(crate) projections: Vec<Arc<PrefixProjectionCarrier>>,
+    pub(crate) read_lineages: Vec<Weak<super::read_lineage::ReadLineage>>,
     #[cfg(feature = "memory-first-authoring")]
     pub(crate) save: Option<Arc<crate::history::reference_save::ReferenceSaveFlight>>,
     flight: Option<Arc<Flight>>,
@@ -543,7 +544,9 @@ impl Runtime {
             // 已确认Archive的旧完整事实留在原history ledger/CP基账，不永久留pending。
             let pending_archive_group = match key {
                 history_ledger::Key::ArchivePart(digest, _) => pending_objects.contains_key(digest),
-                history_ledger::Key::Object(_, _) | history_ledger::Key::Image(_, _) => false,
+                history_ledger::Key::Object(_, _)
+                | history_ledger::Key::Image(_, _)
+                | history_ledger::Key::FullSourcePublication(_) => false,
             };
             if pending_archive_group {
                 return true;
@@ -556,7 +559,8 @@ impl Runtime {
                     history_ledger::Key::ArchivePart(digest, _) => {
                         pending_objects.contains_key(&digest)
                     }
-                    history_ledger::Key::Image(_, _) => false,
+                    history_ledger::Key::Image(_, _)
+                    | history_ledger::Key::FullSourcePublication(_) => false,
                 })
             }
         });
@@ -581,6 +585,7 @@ impl Runtime {
                 .is_some_and(|active| Arc::ptr_eq(active, &frozen.flight)),
             "flush ACK flight identity",
         )?;
+        lane.confirm_read_lineages(&source.head.bytes, &self.head.bytes, self.sequence);
         frozen
             .flight
             .acknowledged

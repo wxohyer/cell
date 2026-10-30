@@ -7,6 +7,80 @@ use crate::layout_document::{
     LayoutBudget, LayoutDocument, LayoutFragment, ReparentLayout, StoredSlot, UiLayoutNode,
 };
 use eui::WidgetFactoryRegistry;
+#[cfg(test)]
+thread_local! {static AUTHOR_BUILD_PASSES:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};}
+#[cfg(test)]
+pub(super) fn reset_author_build_passes() {
+    AUTHOR_BUILD_PASSES.with(|value| value.set(0));
+}
+#[cfg(test)]
+pub(super) fn author_build_passes() -> u64 {
+    AUTHOR_BUILD_PASSES.with(std::cell::Cell::get)
+}
+
+/// 完整Adapter opener的唯一输入专线。只能从原始bytes实际decode+Widget检查
+/// 构造，独占Doc/refs且保留raw借用；不接受替换Doc、无Clone/可变或Serde入口。
+pub(crate) struct FullyValidatedOpening<'raw> {
+    owner: AssetId,
+    raw: &'raw [u8],
+    document: LayoutDocument,
+    references: Vec<cell_project::ProjectDomainAssetReference>,
+    rules: Option<super::retained_open_proof::RuleKey>,
+    budget: LayoutBudget,
+}
+impl<'raw> FullyValidatedOpening<'raw> {
+    pub(super) fn decode(
+        adapter: &UiProjectAdapter,
+        owner: AssetId,
+        raw: &'raw [u8],
+    ) -> Result<Self, ProjectCommandError> {
+        let registry = cell_ui_eui::author_registry();
+        let budget = LayoutBudget::default();
+        let document = decode_layout_with_registry(raw, &registry, budget)?;
+        let references = super::resource_relations::references(&document);
+        let rules = super::retained_open_proof::current_rules(adapter).filter(|rules| {
+            rules.budget() == budget
+                && super::retained_open_proof::eligible(&document, &registry, &references)
+        });
+        Ok(Self {
+            owner,
+            raw,
+            document,
+            references,
+            rules,
+            budget,
+        })
+    }
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        AssetId,
+        &'raw [u8],
+        LayoutDocument,
+        Vec<cell_project::ProjectDomainAssetReference>,
+        Option<super::retained_open_proof::RuleKey>,
+        LayoutBudget,
+    ) {
+        (
+            self.owner,
+            self.raw,
+            self.document,
+            self.references,
+            self.rules,
+            self.budget,
+        )
+    }
+}
+
+fn decode_layout_with_registry(
+    bytes: &[u8],
+    registry: &WidgetFactoryRegistry,
+    budget: LayoutBudget,
+) -> Result<LayoutDocument, ProjectCommandError> {
+    let document = LayoutDocument::decode(bytes, registry, budget).map_err(adapter_error)?;
+    validate_build(&document, registry)?;
+    Ok(document)
+}
 #[path = "resource_actions.rs"]
 mod resource_actions;
 use resource_actions::apply_resource_request;
@@ -157,18 +231,14 @@ impl UiProjectAdapter {
     pub fn create_layout_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         // User-authored UI documents start with an OverlayPanel, matching the
         // runtime composition used by the editor preview and UE-style widget roots.
-        let mut root = UiLayoutNode::new("OverlayPanel");
-        root.id = Self::initial_root(asset);
+        let mut root = UiLayoutNode::new_with_id("OverlayPanel", Self::initial_root(asset));
         root.name = "root".into();
         let document = LayoutDocument::new("UI Document", root);
         self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
         let registry = cell_ui_eui::author_registry();
-        let document = LayoutDocument::decode(bytes, &registry, LayoutBudget::default())
-            .map_err(adapter_error)?;
-        validate_build(&document, &registry)?;
-        Ok(document)
+        decode_layout_with_registry(bytes, &registry, LayoutBudget::default())
     }
     pub fn encode_layout(&self, document: &LayoutDocument) -> Result<Vec<u8>, ProjectCommandError> {
         let registry = cell_ui_eui::author_registry();
@@ -202,21 +272,50 @@ fn semantic_attributes(
     Ok(attributes)
 }
 
-fn validate_build(
+pub(super) fn validate_build(
     document: &LayoutDocument,
     registry: &WidgetFactoryRegistry,
 ) -> Result<(), ProjectCommandError> {
     let parts = document
         .builtin_ir_parts(registry, LayoutBudget::default())
         .map_err(adapter_error)?;
+    validate_build_parts(document, registry, parts, false).map(|_| ())
+}
+
+/// sealed fresh decode已经完成同Doc/registry/budget的tree检查；只复用该
+/// 完整结果，不略过下面的原Widget/factory/style author build。
+pub(super) fn validate_build_with_stage(
+    decoded: &crate::layout_document::composition::RetainedDecoded<'_>,
+) -> Result<Option<u64>, ProjectCommandError> {
+    validate_build_parts(
+        decoded.document(),
+        decoded.registry(),
+        decoded.builtin_parts(),
+        true,
+    )
+}
+
+fn validate_build_parts(
+    document: &LayoutDocument,
+    registry: &WidgetFactoryRegistry,
+    parts: Vec<crate::layout_document::LoweredLayoutDocument>,
+    project_stage: bool,
+) -> Result<Option<u64>, ProjectCommandError> {
     let styles = eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
+    let stage = if project_stage && parts.len() == 1 {
+        super::retained_open_usage::ir_stage(&parts[0].document.root, registry)
+    } else {
+        None
+    };
     let mut pending = parts;
     while let Some(part) = pending.pop() {
+        #[cfg(test)]
+        AUTHOR_BUILD_PASSES.with(|value| value.set(value.get() + 1));
         part.document
             .validate_authoring(&styles, registry)
             .map_err(adapter_error)?;
     }
-    Ok(())
+    Ok(stage)
 }
 
 fn validate_ref(
@@ -277,6 +376,12 @@ pub(super) fn snapshot(
             property(
                 "ui.child_links",
                 json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
+            ),
+            // 直接序列化真实父边。语义 Number 的相等比较会合并 ±0，
+            // 此精确文本见证保留所有 f32 位对应的规范字节及显式 Slot 字段。
+            readonly_property(
+                "ui.child_links_canonical",
+                SemanticValue::Text(serde_json::to_string(&node.children).map_err(adapter_error)?),
             ),
         ]);
         if let Some(instance) = &node.resource_instance {
@@ -532,6 +637,18 @@ pub(super) fn apply_with_sources(
     request: &SemanticActionRequest,
     sources: Option<&cell_project::ProjectDomainDescriptors>,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    apply_with_allocation(adapter, asset, bytes, revision, request, sources, None)
+}
+
+pub(super) fn apply_with_allocation(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    sources: Option<&cell_project::ProjectDomainDescriptors>,
+    allocation: Option<cell_id::CellId>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
     if request.expected_revision != Some(revision) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::RevisionConflict,
@@ -696,17 +813,20 @@ pub(super) fn apply_with_sources(
                 argument_text(request, "ui.widget_kind")?,
             )
             .ok_or_else(|| invalid("widget type is not supported by the author Palette"))?;
-            let mut node = UiLayoutNode::new(&tag);
-            node.id = confirmed_widget_id(asset, request, "widget");
-            node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
-            node.text = match tag.as_str() {
-                "Button" => "按钮",
-                "Label" => "标签",
-                "Typography" => "段落文本",
-                "MathFormula" => "y=ax^2+bx+c",
-                _ => "",
+            let mut node = UiLayoutNode::new_with_id(
+                &tag,
+                match allocation {
+                    Some(nonce) => {
+                        cell_project::derive_domain_local_identity(nonce, "ui/widget/node", 0)?
+                    }
+                    None => confirmed_widget_id(asset, request, "widget"),
+                },
+            );
+            if document.nodes.contains_key(&node.id) {
+                return Err(invalid("allocated UI node identity already exists"));
             }
-            .into();
+            node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
+            node.text = default_widget_text(&tag).into();
             if let Some(SemanticValue::Text(value)) = request.arguments.get(&name("ui.name")) {
                 node.name = value.clone();
             }
@@ -724,8 +844,22 @@ pub(super) fn apply_with_sources(
                 .descriptor(&tag)
                 .is_some_and(|d| d.child_policy == eui::declarative::WidgetChildPolicy::Single)
             {
-                let mut content = UiLayoutNode::new("AnchorPanel");
-                content.id = confirmed_widget_id(asset, request, "content");
+                let mut content = UiLayoutNode::new_with_id(
+                    "AnchorPanel",
+                    match allocation {
+                        Some(nonce) => cell_project::derive_domain_local_identity(
+                            nonce,
+                            "ui/widget/default-content",
+                            0,
+                        )?,
+                        None => confirmed_widget_id(asset, request, "content"),
+                    },
+                );
+                if content.id == node.id || document.nodes.contains_key(&content.id) {
+                    return Err(invalid(
+                        "allocated UI default content identity already exists",
+                    ));
+                }
                 content.name = unique_author_name(&document, "content", Some(&node.name));
                 Some(content)
             } else {
@@ -929,9 +1063,15 @@ pub(super) fn apply_with_sources(
         _ => return Err(invalid("unsupported current UI operation")),
     }
     let output = adapter.encode_layout(&document)?;
-    let next = revision
-        .checked_add(1)
-        .ok_or_else(|| invalid("UI revision exhausted"))?;
+    // 仅已显式登记的完整字节 no-op 可以不消耗作者版本；此时原请求、引用、
+    // 完整 reducer 和 canonical codec 均已执行。Core 仍须核双空 Diff/依赖等证明。
+    let next = if adapter.supports_byte_noop_action(request) && output.as_slice() == bytes {
+        revision
+    } else {
+        revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("UI revision exhausted"))?
+    };
     let after = snapshot(asset, next, &document)?;
     let mut diff =
         cell_semantics::diff_complete_snapshots(&before, &after).map_err(adapter_error)?;
@@ -970,6 +1110,15 @@ fn confirmed_widget_id(
             .expect("validated author revision"),
         request.operation,
     ))
+}
+pub(super) fn default_widget_text(tag: &str) -> &'static str {
+    match tag {
+        "Button" => "按钮",
+        "Label" => "标签",
+        "Typography" => "段落文本",
+        "MathFormula" => "y=ax^2+bx+c",
+        _ => "",
+    }
 }
 fn unique_author_name(document: &LayoutDocument, base: &str, reserved: Option<&str>) -> String {
     let used: BTreeSet<&str> = document

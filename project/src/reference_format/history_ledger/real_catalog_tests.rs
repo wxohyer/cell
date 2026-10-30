@@ -569,6 +569,30 @@ impl<'a> Oracle<'a> {
                         self.object(&r);
                     }
                 }
+                Effect::DomainFull {
+                    owner,
+                    before,
+                    after,
+                    saved_image_at_creation,
+                    source,
+                    forward_diff,
+                    reverse_diff,
+                    ..
+                } => {
+                    self.source(&source);
+                    self.shallow(&source.header.history);
+                    let history: HistoryRoot = self.read(&source.header.history, Role::HistoryRoot);
+                    self.shallow(&history.publication_context);
+                    for image in [Some(before), Some(after), saved_image_at_creation]
+                        .into_iter()
+                        .flatten()
+                    {
+                        self.image(owner, image);
+                    }
+                    for object in [forward_diff, reverse_diff] {
+                        self.object(&object);
+                    }
+                }
                 Effect::SavedSelection {
                     owners,
                     witness,

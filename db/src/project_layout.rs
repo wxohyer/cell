@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::{AssetId, ProjectId};
 
 pub const PROJECT_FORMAT: &str = "cell-project-refs";
-pub const PROJECT_FORMAT_VERSION: u32 = 1;
+pub const PROJECT_FORMAT_VERSION: u32 = 3;
 
 /// Sole on-disk project bootstrap. Settings live in the HEAD-selected CAS graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -106,6 +106,10 @@ pub fn validate_envelope_capabilities(
     capabilities: Option<&[String]>,
 ) -> Result<(), String> {
     match (version, capabilities) {
+        (PROJECT_FORMAT_VERSION, None) => Ok(()),
+        (PROJECT_FORMAT_VERSION, Some(_)) => {
+            Err("reference baseline v3 has no capability envelope".into())
+        }
         (1, None) => Ok(()),
         (PROJECT_CAPABILITY_FORMAT_VERSION, Some(values))
             if values.len() == 1 && values[0] == UI_AUTHOR_DELTA_CAPABILITY =>
@@ -846,7 +850,7 @@ mod tests {
 
     // 固定wire字段与顺序的独立oracle，不调用被测bootstrap serializer。
     fn canonical_bootstrap_bytes(project: ProjectId) -> Vec<u8> {
-        format!(r#"{{"format":"cell-project-refs","version":1,"project":"{project}"}}"#)
+        format!(r#"{{"format":"cell-project-refs","version":3,"project":"{project}"}}"#)
             .into_bytes()
     }
 
@@ -859,14 +863,14 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, vec!["format", "project", "version"]);
         assert_eq!(object["format"], "cell-project-refs");
-        assert_eq!(object["version"], 1);
+        assert_eq!(object["version"], 3);
         assert_eq!(object["project"], project.to_string());
     }
 
     fn assert_identity(view: &ProjectManifest, project: ProjectId) {
         assert_eq!(view.project_id, project);
         assert_eq!(view.format, "cell-project-refs");
-        assert_eq!(view.format_version, 1);
+        assert_eq!(view.format_version, 3);
         assert_eq!(view.required_capabilities, None);
     }
 
@@ -967,12 +971,14 @@ mod tests {
         let identity = expected.project_id;
         let invalid = [
             format!(
-                r#"{{"format":"cell-project-refs","version":1,"project":"{identity}","vendor.large":"x"}}"#
+                r#"{{"format":"cell-project-refs","version":3,"project":"{identity}","vendor.large":"x"}}"#
             ),
             format!(" {}", String::from_utf8(bytes.clone()).unwrap()),
-            format!(r#"{{"project":"{identity}","version":1,"format":"cell-project-refs"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":3,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"unknown","version":1,"project":"{identity}"}}"#),
+            format!(r#"{{"project":"{identity}","version":3,"format":"cell-project-refs"}}"#),
+            format!(r#"{{"format":"cell-project-refs","version":1,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"unknown","version":3,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"cell-project-refs","version":2,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"cell-project-refs","version":4,"project":"{identity}"}}"#),
         ];
         for (case, raw) in invalid.into_iter().enumerate() {
             let rejected =
@@ -985,7 +991,7 @@ mod tests {
                 1 | 2 => assert!(
                     matches!(rejected, Err(ProjectLayoutError::Io(ref error)) if error.to_string() == "project bootstrap is not canonical")
                 ),
-                3 | 4 => assert!(matches!(
+                3..=6 => assert!(matches!(
                     rejected,
                     Err(ProjectLayoutError::UnsupportedFormat(_))
                 )),
@@ -1140,7 +1146,7 @@ mod tests {
     #[test]
     fn current_manifest_rejects_legacy_capability_envelopes() {
         let current = manifest();
-        assert_eq!(current.format_version, 1);
+        assert_eq!(current.format_version, 3);
         assert_eq!(current.required_capabilities, None);
         current.validate().unwrap();
         // 当前单一格式拒绝旧v2，即使旧capability集合本身精确合法。
@@ -1160,7 +1166,7 @@ mod tests {
             assert!(matches!(
                 invalid.validate(),
                 Err(ProjectLayoutError::UnsupportedVersion {
-                    expected: 1,
+                    expected: 3,
                     actual: 2
                 })
             ));
@@ -1188,12 +1194,15 @@ mod tests {
 
     #[test]
     fn validates_manifest_format_and_entrypoint_roles() {
-        let mut invalid_version = manifest();
-        invalid_version.format_version = 3;
-        assert!(matches!(
-            invalid_version.validate(),
-            Err(ProjectLayoutError::UnsupportedVersion { .. })
-        ));
+        for version in [0, 1, 2, 4, u32::MAX] {
+            let mut invalid_version = manifest();
+            invalid_version.format_version = version;
+            assert!(matches!(
+                invalid_version.validate(),
+                Err(ProjectLayoutError::UnsupportedVersion { expected: 3, actual })
+                    if actual == version
+            ));
+        }
 
         let mut generator = SequenceIdGenerator::new(10);
         let mut invalid_role = manifest();

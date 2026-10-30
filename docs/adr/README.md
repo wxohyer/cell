@@ -97,3 +97,7 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0048：普通蓝图节点属性的统一确认与可逆增量](0048-blueprint-node-properties.md)
 
 - [ADR-0050：普通资源创建与基础编辑复用现有项目权威](0050-resource-creation-basic-editing.md)
+
+- [ADR-0051：有界完整领域候选与单一 Reference v3 基线](0051-bounded-domain-full-candidates.md)
+
+- [ADR-0052：普通独立蓝图受限属性的历史分支方案](0052-restricted-blueprint-properties.md)

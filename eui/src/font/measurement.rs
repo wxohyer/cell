@@ -210,6 +210,39 @@ pub(crate) struct LogicalMeasurementService {
     state: Arc<Mutex<State>>,
     error: SharedFontError,
 }
+
+/// 作者无字体校验作用域的固定分配与每次empty测量分配投影。
+/// 只读sizeof/align；不创建服务、不加载字体、不访问全局缓存或改变Drop。
+/// 不承诺共享BackendFaceCache::retire_idle的work费用。
+pub fn author_validation_empty_font_allocation() -> Option<(u64, u64)> {
+    use std::mem::{align_of, size_of};
+    fn arc<T>() -> Option<u64> {
+        (size_of::<T>() as u64)
+            .checked_add(2 * size_of::<usize>() as u64)?
+            .checked_add(align_of::<T>().saturating_sub(1) as u64)?
+            .checked_add(32)
+    }
+    // lru0.18.4 sparse无HashMap桶，但construct仍分配两个LruEntry哨兵Box。
+    // 私有节点=MaybeUninit<Key>+MaybeUninit<Value>+prev/next，逐字段并加对齐余量。
+    let node_align = align_of::<Arc<TextLayoutKey>>()
+        .max(align_of::<CachedMeasurement>())
+        .max(align_of::<usize>());
+    let sigil = (size_of::<Arc<TextLayoutKey>>() as u64)
+        .checked_add(size_of::<CachedMeasurement>() as u64)?
+        .checked_add(2 * size_of::<usize>() as u64)?
+        .checked_add(4 * node_align as u64)?
+        .checked_add(32)?;
+    let fixed = arc::<Mutex<State>>()?
+        .checked_add(arc::<Mutex<Option<FontLoadError>>>()?)?
+        // FontManager.empty:3个system_ui Vec(各2枚)、2个mono Vec(各1枚)，没有Named String。
+        .checked_add(8 * size_of::<super::FontFamily>() as u64 + 5 * 32)?
+        .checked_add(2 * sigil)?
+        // 保守支付shared BackendFaceCache首次Arc；默认State的BTreeMap为空。
+        .checked_add(arc::<super::cache::BackendFaceCache>()?)?;
+    // empty manager在TextLayoutKey/LRU插入之前早退，只有这两个空Arc，没有glyph Vec。
+    let measured = arc::<MeasuredText>()?.checked_add(arc::<TextGeometry>()?)?;
+    Some((fixed, measured))
+}
 /// 逻辑测量服务的唯一可变状态，串行维护目录戳、LRU 与字形/字节预算。
 struct State {
     manager: FontManager,

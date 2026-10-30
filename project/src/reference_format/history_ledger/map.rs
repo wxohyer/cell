@@ -15,6 +15,37 @@ struct Node {
     retained: u128,
 }
 impl Map {
+    /// 保活的不可变根身份，不能用相同len或逻辑key集合替代。
+    pub(super) fn shares_root(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+    /// 排名查找只读每层key、child/count及最终Value；调用前预付整个高度上界。
+    pub(super) fn rank_lookup_work_upper(&self) -> u64 {
+        (u64::from(self.height()) + 1)
+            * (2 * std::mem::size_of::<Key>() + 4 * std::mem::size_of::<usize>()) as u64
+            + std::mem::size_of::<Value>() as u64
+    }
+    /// 返回真实inorder位置及同一次查找的值。唯一排名算法；调用者须先付上界work。
+    pub(super) fn get_ranked(&self, key: &Key) -> Option<(usize, &Value)> {
+        let mut at = self.0.as_deref();
+        let mut offset = 0usize;
+        while let Some(node) = at {
+            if key == &node.key {
+                return Some((offset.checked_add(node.left.len())?, &node.value));
+            }
+            if key < &node.key {
+                at = node.left.0.as_deref();
+            } else {
+                offset = offset.checked_add(node.left.len())?.checked_add(1)?;
+                at = node.right.0.as_deref();
+            }
+        }
+        None
+    }
     pub(super) fn allocation_bound(&self) -> u64 {
         (u64::from(self.height()) + 3) * 3 * std::mem::size_of::<Node>() as u64
     }

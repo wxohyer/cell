@@ -215,15 +215,59 @@ pub fn encode_nodes_with_definition<'a, I>(
 where
     I: Iterator<Item = &'a UiLayoutNode> + Clone,
 {
+    encode_nodes_with_definition_capacity(document, nodes, attachment, definition, max_bytes, None)
+        .map(|(bytes, _)| bytes)
+}
+
+/// retained验证的私有容量hint；所有字段/serializer/上限与普通writer相同。
+/// 返回真实初始capacity供append-only费用证明；hint不是正文身份或结果长度。
+pub(crate) fn encode_nodes_with_definition_capacity<'a, I>(
+    document: &'a LayoutDocument,
+    nodes: I,
+    attachment: Option<&'a Attachment>,
+    definition: Option<&'a BlueprintDefinition>,
+    max_bytes: usize,
+    capacity: Option<usize>,
+) -> Result<(Vec<u8>, usize), LayoutError>
+where
+    I: Iterator<Item = &'a UiLayoutNode> + Clone,
+{
     crate::owning_working::record_work(|s| s.full_encodes += 1);
     let view = document_view(document, nodes, attachment, definition)?;
+    if capacity.is_some_and(|capacity| capacity > max_bytes) {
+        return Err(codec_error(
+            "canonical capacity hint exceeds encoded byte budget",
+        ));
+    }
+    let mut inner = Vec::new();
+    if let Some(capacity) = capacity {
+        inner
+            .try_reserve_exact(capacity)
+            .map_err(|_| codec_error("canonical capacity allocation failed"))?;
+    }
+    let initial_capacity = inner.capacity();
     let mut output = BoundedWriter {
-        inner: Vec::new(),
+        inner,
         written: 0,
         max_bytes,
     };
     serde_json::to_writer_pretty(&mut output, &view).map_err(|e| codec_error(e.to_string()))?;
-    Ok(output.inner)
+    Ok((output.inner, initial_capacity))
+}
+
+pub(crate) fn encode_document_with_capacity(
+    document: &LayoutDocument,
+    max_bytes: usize,
+    capacity: usize,
+) -> Result<(Vec<u8>, usize), LayoutError> {
+    encode_nodes_with_definition_capacity(
+        document,
+        document.nodes.values(),
+        document.attachment.as_ref(),
+        None,
+        max_bytes,
+        Some(capacity),
+    )
 }
 
 pub fn encode_document(
@@ -259,6 +303,56 @@ where
     };
     serde_json::to_writer_pretty(&mut output, &view).map_err(|e| codec_error(e.to_string()))?;
     Ok(output.written)
+}
+
+/// 专用完整opener复用原canonical测量遍历：同view/serializer，只把原sink
+/// 换成完整raw比较。非canonical只返回false，不改变原成功/失败规则。
+pub(crate) fn measured_len_nodes_compare<'a, I>(
+    document: &'a LayoutDocument,
+    nodes: I,
+    attachment: Option<&'a Attachment>,
+    definition: Option<&'a BlueprintDefinition>,
+    max_bytes: usize,
+    raw: &[u8],
+) -> Result<(usize, bool), LayoutError>
+where
+    I: Iterator<Item = &'a UiLayoutNode> + Clone,
+{
+    crate::owning_working::record_work(|s| s.full_encode_measurements += 1);
+    struct Compare<'a> {
+        raw: &'a [u8],
+        cursor: usize,
+        equal: bool,
+    }
+    impl io::Write for Compare<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let next = self
+                .cursor
+                .checked_add(bytes.len())
+                .ok_or_else(|| io::Error::other("canonical comparison length overflow"))?;
+            self.equal &= self.raw.get(self.cursor..next) == Some(bytes);
+            self.cursor = next;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let view = document_view(document, nodes, attachment, definition)?;
+    let mut output = BoundedWriter {
+        inner: Compare {
+            raw,
+            cursor: 0,
+            equal: true,
+        },
+        written: 0,
+        max_bytes,
+    };
+    serde_json::to_writer_pretty(&mut output, &view).map_err(|e| codec_error(e.to_string()))?;
+    Ok((
+        output.written,
+        output.inner.equal && output.inner.cursor == raw.len(),
+    ))
 }
 
 struct BoundedWriter<W> {

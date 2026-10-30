@@ -40,6 +40,29 @@ fn every_insufficient_axis_is_atomic_and_never_calls_the_callback() {
             Ok(())
         });
         assert!(result.is_err());
+        let diagnostic = result.err().unwrap().message;
+        assert!(diagnostic.contains("synchronous domain escrow: job phase escrow unavailable"));
+        assert!(diagnostic.contains("phase=Domain"));
+        assert!(diagnostic.contains(&format!(
+            "requested[visits,logical_io,work,stage,resident]={:?}",
+            [
+                need.visits,
+                need.logical_io,
+                need.work,
+                need.stage,
+                need.resident
+            ],
+        )));
+        assert!(diagnostic.contains(&format!(
+            "remaining[visits,logical_io,work,stage,resident]={:?}",
+            [
+                before.visits,
+                before.logical_io,
+                before.work,
+                before.stage,
+                before.resident
+            ],
+        )));
         assert!(!called);
         assert_eq!(budget.remaining_allowance(), before);
         assert_eq!(budget.visit_attempts, attempts);

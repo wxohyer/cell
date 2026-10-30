@@ -69,8 +69,8 @@ pub struct ProjectChangeSetData {
     pub affected_assets: Vec<AssetId>,
     pub dependency_impact: ProjectDependencyImpact,
     operations: ChangeSet<ProjectResourceOperation>,
-    forward_changes: Vec<ProjectChange>,
-    reverse_changes: Vec<ProjectChange>,
+    forward_changes: Arc<Vec<ProjectChange>>,
+    reverse_changes: Arc<Vec<ProjectChange>>,
     capability: String,
     new_objects: Arc<BTreeMap<db::BlobId, Vec<u8>>>,
     pub(crate) staged_objects: Arc<BTreeMap<db::BlobId, u64>>,
@@ -388,8 +388,8 @@ impl ProjectChangeSet {
                 blocking_dependents: Vec::new(),
             },
             operations: ChangeSet::new(id, label),
-            forward_changes: forward,
-            reverse_changes: reverse,
+            forward_changes: Arc::new(forward),
+            reverse_changes: Arc::new(reverse),
             capability: "project.domain.commit".into(),
             new_objects: Arc::new(BTreeMap::new()),
             staged_objects: Arc::new(BTreeMap::new()),
@@ -455,6 +455,38 @@ impl ProjectChangeSet {
     #[cfg(test)]
     pub(crate) fn shares_payload_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
+    }
+    /// 仅数据别名。调用方必须已完成独立N验证和完整Entry/request/双DiffRef匹配；
+    /// 此方法不复用权限/operations/root，也不发行任何验证信用。
+    pub(crate) fn share_domain_diff_payloads(&mut self, prior: &Self) -> bool {
+        let Some(data) = Arc::get_mut(&mut self.data) else {
+            return false;
+        };
+        let domain = |changes: &[ProjectChange]| {
+            !changes.is_empty()
+                && changes.iter().all(|change| {
+                    matches!(
+                        change,
+                        ProjectChange::Semantic { .. } | ProjectChange::WorkingCopyChanged { .. }
+                    )
+                })
+        };
+        if data.id != prior.id
+            || !domain(data.forward_changes.as_slice())
+            || !domain(data.reverse_changes.as_slice())
+            || data.forward_changes.as_slice() != prior.forward_changes()
+            || data.reverse_changes.as_slice() != prior.reverse_changes()
+        {
+            return false;
+        }
+        data.forward_changes = prior.forward_changes.clone();
+        data.reverse_changes = prior.reverse_changes.clone();
+        true
+    }
+    #[cfg(test)]
+    pub(crate) fn shares_domain_diff_payloads_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.forward_changes, &other.forward_changes)
+            && Arc::ptr_eq(&self.reverse_changes, &other.reverse_changes)
     }
     /// Rebase save-only metadata while preserving the original command identity,
     /// payloads, mappings and permission requirements. No author effect is replayed.
@@ -578,7 +610,29 @@ impl ProjectChangeSet {
             (&mut next_data.forward_changes, &dirty_after),
             (&mut next_data.reverse_changes, &dirty_before),
         ] {
-            for change in changes {
+            let changed = changes.iter().any(|change| match change {
+                ProjectChange::WorkingCopyChanged { asset, dirty } => {
+                    flags.get(asset).is_some_and(|value| value != dirty)
+                }
+                ProjectChange::AssetRevisionChanged {
+                    asset,
+                    before,
+                    after,
+                } => author
+                    .catalog
+                    .assets
+                    .get(asset)
+                    .zip(published.catalog.assets.get(asset))
+                    .is_some_and(|(old, saved)| {
+                        (*before == old.current_revision && *before != saved.current_revision)
+                            || (*after == old.current_revision && *after != saved.current_revision)
+                    }),
+                _ => false,
+            });
+            if !changed {
+                continue;
+            }
+            for change in Arc::make_mut(changes) {
                 match change {
                     ProjectChange::WorkingCopyChanged { asset, dirty } => {
                         if let Some(value) = flags.get(asset) {
@@ -654,8 +708,8 @@ impl ProjectChangeSet {
             merge_key: self.merge_key.clone(),
             affected_assets: self.affected_assets.clone(),
             operations: self.operations().to_vec(),
-            forward_changes: self.forward_changes.clone(),
-            reverse_changes: self.reverse_changes.clone(),
+            forward_changes: self.forward_changes().to_vec(),
+            reverse_changes: self.reverse_changes().to_vec(),
             capability: self.capability.clone(),
             forward_requirements: self.forward_requirements.clone(),
             reverse_requirements: self.reverse_requirements.clone(),
@@ -706,8 +760,8 @@ impl ProjectChangeSet {
             },
             affected_assets: record.affected_assets,
             operations,
-            forward_changes: record.forward_changes,
-            reverse_changes: record.reverse_changes,
+            forward_changes: Arc::new(record.forward_changes),
+            reverse_changes: Arc::new(record.reverse_changes),
             capability: record.capability,
             new_objects: Arc::new(BTreeMap::new()),
             staged_objects: Arc::new(BTreeMap::new()),
@@ -773,8 +827,8 @@ impl ProjectChangeSet {
                 true,
             ),
             operations,
-            forward_changes,
-            reverse_changes,
+            forward_changes: Arc::new(forward_changes),
+            reverse_changes: Arc::new(reverse_changes),
             capability: capability.into(),
             new_objects: Arc::new(BTreeMap::new()),
             staged_objects: Arc::new(BTreeMap::new()),
@@ -805,8 +859,8 @@ impl ProjectChangeSet {
                 blocking_dependents: Vec::new(),
             },
             operations: ChangeSet::new(id, label),
-            forward_changes: Vec::new(),
-            reverse_changes: Vec::new(),
+            forward_changes: Arc::new(Vec::new()),
+            reverse_changes: Arc::new(Vec::new()),
             capability: "project.domain.edit".into(),
             forward_requirements: vec![required.clone()],
             reverse_requirements: vec![required],
@@ -895,8 +949,8 @@ impl ProjectChangeSet {
             affected_assets,
             dependency_impact,
             operations,
-            forward_changes,
-            reverse_changes,
+            forward_changes: Arc::new(forward_changes),
+            reverse_changes: Arc::new(reverse_changes),
             capability,
             forward_requirements,
             reverse_requirements,
@@ -1334,8 +1388,8 @@ impl ProjectChangeSet {
             affected_assets,
             dependency_impact,
             operations,
-            forward_changes,
-            reverse_changes,
+            forward_changes: Arc::new(forward_changes),
+            reverse_changes: Arc::new(reverse_changes),
             capability,
             forward_requirements,
             reverse_requirements,
@@ -1518,9 +1572,9 @@ impl ProjectChangeSet {
                 before: None,
                 after: Some(Box::new(copy)),
             });
-        self.forward_changes
+        Arc::make_mut(&mut self.forward_changes)
             .push(ProjectChange::WorkingCopyChanged { asset, dirty: true });
-        self.reverse_changes.insert(
+        Arc::make_mut(&mut self.reverse_changes).insert(
             0,
             ProjectChange::WorkingCopyChanged {
                 asset,
@@ -1539,16 +1593,166 @@ impl ProjectChangeSet {
         self.reverse_requirements.dedup();
     }
 
+    /// 仅冷重放的原单领域constructor，尚未附加StoredEntry/外部来源的局部包装。
+    /// 双Diff的深堆另行穷举；typed delta来自已收费codec输入，Full文档须另核共享Arc。
+    pub(crate) fn domain_replay_shell_allocation(&self) -> Option<u64> {
+        self.domain_replay_shell_allocation_in(true)
+    }
+    pub(crate) fn shared_domain_replay_shell_allocation(&self) -> Option<u64> {
+        self.domain_replay_shell_allocation_in(false)
+    }
+    fn domain_replay_shell_allocation_in(&self, include_diff_owners: bool) -> Option<u64> {
+        use crate::reference_format::native_allocation::Native;
+        use std::mem::size_of;
+        let Self {
+            data,
+            origin,
+            reference_entry,
+            asset_path_catalogs,
+            resource_archives,
+            resource_settings,
+            resource_folders,
+        } = self;
+        if reference_entry.is_some()
+            || asset_path_catalogs.is_some()
+            || resource_archives.is_some()
+            || resource_settings.is_some()
+            || resource_folders.is_some()
+            || !matches!(origin, crate::entry_origin::EntryOrigin::Unproven(_))
+        {
+            return None;
+        }
+        let ProjectChangeSetData {
+            id: _,
+            label,
+            merge_key,
+            affected_assets,
+            dependency_impact,
+            operations,
+            forward_changes,
+            reverse_changes,
+            capability,
+            new_objects,
+            staged_objects,
+            forward_requirements,
+            reverse_requirements,
+            external_inputs,
+            relation_evidence,
+            semantic_mapping,
+            verified_domain_noop: _,
+        } = data.as_ref();
+        if merge_key.is_some()
+            || external_inputs.is_some()
+            || !new_objects.is_empty()
+            || !staged_objects.is_empty()
+            || !relation_evidence.objects.is_empty()
+            || !relation_evidence.assets.is_empty()
+            || !semantic_mapping.is_empty()
+        {
+            return None;
+        }
+        let [operation] = operations.operations() else {
+            return None;
+        };
+        let mut n = Native(
+            (size_of::<Self>() as u64)
+                .checked_add(size_of::<ProjectChangeSetData>() as u64)?
+                .checked_add(2 * size_of::<usize>() as u64)?
+                .checked_add(256)?,
+        );
+        // from_domain_delta/from_domain_edit从ChangeSet::new空Vec做唯一push；
+        // 固定Rust1.99 RawVec::MIN_NON_ZERO_CAP为size<=1024时4，否则1。
+        // 原Reference拒绝merge，operations未走reserve/合并，不猜任意Vec的spare。
+        let slots = if size_of::<ProjectResourceOperation>() <= 1024 {
+            4
+        } else {
+            1
+        };
+        n.vector::<ProjectResourceOperation>(slots)?;
+        n.add((operations.label.capacity() as u64).checked_add(32)?)?;
+        n.add((label.capacity() as u64).checked_add(32)?)?;
+        n.add((capability.capacity() as u64).checked_add(32)?)?;
+        n.vector::<AssetId>(affected_assets.capacity())?;
+        let ProjectDependencyImpact {
+            affected_assets,
+            blocking_dependents,
+        } = dependency_impact;
+        n.vector::<AssetId>(affected_assets.capacity())?;
+        n.vector::<AssetId>(blocking_dependents.capacity())?;
+        if include_diff_owners {
+            n.vector::<ProjectChange>(forward_changes.capacity())?;
+            n.vector::<ProjectChange>(reverse_changes.capacity())?;
+            // Vec结构头已由vector计；两个独立Arc owner另有refcounts/对齐/alloc头。
+            // 首持M与共享前N临时都实际分配，不能只计共享后的两pointer。
+            n.add(
+                (2 * std::mem::size_of::<usize>() as u64
+                    + std::mem::align_of::<Vec<ProjectChange>>() as u64
+                    + 32)
+                    .checked_mul(2)?,
+            )?;
+        }
+        for requirements in [forward_requirements, reverse_requirements] {
+            n.vector::<crate::AuthorizationRequirement>(requirements.capacity())?;
+            for requirement in requirements {
+                let crate::AuthorizationRequirement { capability, scope } = requirement;
+                n.text(capability.as_str())?;
+                // db::asset_scope由有限固定前缀/typed ID做child，最后一步push
+                // 的Vec增长不超过2*depth；每段string均为受控clone/format。
+                n.vector::<String>(scope.depth().checked_mul(2)?)?;
+                for segment in scope.segments() {
+                    n.text(segment)?;
+                }
+            }
+        }
+        for bytes in [
+            size_of::<BTreeMap<db::BlobId, Vec<u8>>>(),
+            size_of::<BTreeMap<db::BlobId, u64>>(),
+        ] {
+            n.add(
+                (bytes as u64)
+                    .checked_add(2 * size_of::<usize>() as u64)?
+                    .checked_add(32)?,
+            )?;
+        }
+        match operation {
+            ProjectResourceOperation::ApplyDomainDelta {
+                asset: _,
+                schema,
+                before,
+                after,
+                delta: _,
+                reversed: _,
+            } => {
+                for value in [schema, &before.domain, &after.domain] {
+                    n.add((value.capacity() as u64).checked_add(32)?)?;
+                }
+            }
+            ProjectResourceOperation::SetWorkingCopy {
+                asset: _,
+                before,
+                after,
+            } => {
+                for copy in [before, after].into_iter().flatten() {
+                    n.add((size_of::<ProjectWorkingCopy>() as u64).checked_add(32)?)?;
+                    n.add((copy.domain.capacity() as u64).checked_add(32)?)?;
+                    // ProjectDocumentBytes仅Clone已有Arc；由调用方验证ptr_eq。
+                }
+            }
+            _ => return None,
+        }
+        Some(n.0)
+    }
+
     pub fn operations(&self) -> &[ProjectResourceOperation] {
         self.operations.operations()
     }
 
     pub fn forward_changes(&self) -> &[ProjectChange] {
-        &self.forward_changes
+        self.forward_changes.as_slice()
     }
 
     pub fn reverse_changes(&self) -> &[ProjectChange] {
-        &self.reverse_changes
+        self.reverse_changes.as_slice()
     }
 
     pub fn capability(&self) -> &str {
@@ -1634,7 +1838,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
             + self
                 .forward_changes
                 .iter()
-                .chain(&self.reverse_changes)
+                .chain(self.reverse_changes.iter())
                 .map(|change| match change {
                     ProjectChange::Semantic { diff, .. } => {
                         serde_json::to_vec(diff).map_or(usize::MAX / 2, |bytes| bytes.len())
@@ -1692,3 +1896,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
         true
     }
 }
+
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "domain_diff_sharing_tests.rs"]
+mod domain_diff_sharing_tests;

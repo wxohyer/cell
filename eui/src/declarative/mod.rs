@@ -16,7 +16,7 @@ pub use builder::{
     SlotFieldType, SlotParentKind, UiBinding, UiValue, ValidatedLayoutNode, ValidatedSlot,
     WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
     WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
-    validate_layout_document,
+    author_validation_builder_allocation, validate_layout_document,
 };
 pub use document::{DeclarativeError, SourceElementKey, UiDocument, UiElement};
 pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};

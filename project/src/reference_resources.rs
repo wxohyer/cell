@@ -1164,21 +1164,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 b.stage(upper)?;
                 b.resident(upper)?;
                 let original = copy.bytes.materialize(d.max_body_bytes as usize)?;
-                let canonical = refs::canonical_author_content(adapter.as_ref(), owner, original)?;
-                refs::require(
-                    canonical.len() as u64 <= canonical_bound
-                        && (canonical.capacity() as u64)
-                            <= canonical_bound
-                                .checked_mul(2)
-                                .and_then(|n| n.checked_add(128))
-                                .ok_or_else(|| {
-                                    refs::budget("resource canonical vector capacity")
-                                })?,
-                    "resource canonical capacity",
+                let (working, canonical) = crate::domain_preparation::with_open_budget(
+                    adapter.as_ref(),
+                    owner,
+                    original,
+                    b,
+                    |_b, original, _bounded| {
+                        let (working, canonical) = crate::domain_preparation::open_canonical_root(
+                            adapter.as_ref(),
+                            owner,
+                            original,
+                            canonical_bound,
+                        )?;
+                        let metrics = working.preparation_metrics();
+                        Ok(((working, canonical), metrics))
+                    },
                 )?;
-                let working = adapter
-                    .open_working_state(owner, &canonical)?
-                    .ok_or_else(|| refs::invalid("resource full typed state missing"))?;
                 refs::require(
                     working.schema() == codec.working_schema
                         && working.referenced_assets().is_empty(),

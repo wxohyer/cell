@@ -91,7 +91,7 @@ pub use font::{
     BackendCacheStats, FontAtlas, FontAtlasLimits, FontDatabase, FontFamily, FontFamilyList,
     FontId, FontLoadError, FontManager, FontRegistrationReport, FontRequest, FontResolution,
     FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight, SharedFontAtlas,
-    TextLayoutOptions,
+    TextLayoutOptions, author_validation_empty_font_allocation,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{

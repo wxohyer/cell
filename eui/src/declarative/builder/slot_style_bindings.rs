@@ -10,6 +10,29 @@ pub(super) struct SlotStyleBinding {
     element: UiElement,
 }
 
+#[cfg(test)]
+mod shallow_binding_tests {
+    use super::*;
+    #[test]
+    fn slot_binding_keeps_full_non_slot_attributes_without_retaining_subtree_or_text() {
+        let document=UiDocument::parse("<OverlayPanel><OverlayPanel id='child' text='author attribute text' slot-width='50%'><Label text='descendant'/></OverlayPanel></OverlayPanel>").unwrap();
+        let output = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .unwrap();
+        let child = output.id("child").unwrap();
+        let stored = &output.slot_style_bindings.get(&child).unwrap().element;
+        assert_eq!(stored.attribute("id"), Some("child"));
+        assert_eq!(stored.attribute("text"), Some("author attribute text"));
+        assert!(!stored.attributes.keys().any(|k| k.starts_with("slot-")));
+        assert!(stored.children.is_empty() && stored.text.is_empty());
+        assert_eq!(
+            output.slot_style_source(child, "slot-width"),
+            StyleSource::Literal("50%".into())
+        );
+        assert_eq!(document.root.children[0].children.len(), 1);
+    }
+}
+
 /// 已校验的控件样式与父 Slot 补丁集合，供同一次主题更新统一应用。
 pub(crate) struct PreparedThemeStyles {
     pub(super) widgets: Vec<(WidgetId, PreparedWidgetStyle)>,
@@ -43,9 +66,13 @@ impl Builder<'_> {
             self.factories.descriptor(&element.tag).as_ref(),
         )?;
         layout_validation::validate_incoming_slot(&resolved, Some(kind), widget_layout(child))?;
-        let mut element = element.clone();
-        element.children.clear();
-        element.text.clear();
+        let mut element = UiElement {
+            source_key: element.source_key,
+            tag: element.tag.clone(),
+            attributes: element.attributes.clone(),
+            children: Vec::new(),
+            text: String::new(),
+        };
         // 仅为跨字段校验保留非 Slot 属性，例如旧 width 字段。
         element
             .attributes

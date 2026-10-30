@@ -4,8 +4,12 @@
 use super::*;
 use std::{collections::BTreeSet, sync::Arc};
 mod map;
+mod reuse;
 mod stepper;
 use map::Map;
+pub(crate) use reuse::{
+    AppendOnlyReuseMap, ReuseCauseScratch, reserve_reuse_tree_insert, reserve_reuse_vec_push,
+};
 pub(crate) use stepper::HistoryLedgerStepper;
 const FACTS: usize = 65_536;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -14,6 +18,8 @@ pub(crate) enum Key {
     Image(db::AssetId, ImageId),
     // Archive canonical条目顺序的固定512边分组；不是持久对象或Blob信用。
     ArchivePart(db::BlobId, u32),
+    // Full 原 cause 的两个浅 metadata 验证依赖；非 wire、非历史树递归边。
+    FullSourcePublication(db::BlobId),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Edge {
@@ -122,8 +128,11 @@ impl HistoryLedger {
             )?;
         } else {
             require(
-                matches!(key, Key::Image(_, _) | Key::ArchivePart(_, _)),
-                "ledger virtual image/archive key",
+                matches!(
+                    key,
+                    Key::Image(_, _) | Key::ArchivePart(_, _) | Key::FullSourcePublication(_)
+                ),
+                "ledger virtual image/archive/Full-source key",
             )?;
         }
         require(fact.edges.len() <= 512, "ledger fact fanout")?;
@@ -428,6 +437,22 @@ impl ObjectBatch {
         self.ledger_shallow(reference);
         edges.push(Edge::shallow(reference));
     }
+    pub(crate) fn ledger_full_source_publication(
+        &mut self,
+        history: &ObjectRef,
+        publication: &ObjectRef,
+    ) {
+        self.ledger_shallow(history);
+        self.ledger_shallow(publication);
+        self.ledger_facts.push((
+            Key::FullSourcePublication(history.digest),
+            Fact {
+                reference: None,
+                edges: vec![Edge::shallow(history), Edge::shallow(publication)].into(),
+                complete: true,
+            },
+        ));
+    }
     fn ledger_resource_source(&mut self, source: &FrozenResourceSource, edges: &mut Vec<Edge>) {
         // 原StateRoot自身bytes是强浅proof；不能沿header的全部index展开ACTIVE B正文。
         self.ledger_shallow_ref(&source.source, edges);
@@ -590,6 +615,31 @@ impl ObjectBatch {
                     self.ledger_resource_source(source, &mut effect_edges);
                 }
                 for value in [delta, forward_diff, reverse_diff] {
+                    self.ledger_strong_ref(value, &mut effect_edges);
+                }
+            }
+            Effect::DomainFull {
+                owner,
+                before,
+                after,
+                saved_image_at_creation,
+                source,
+                forward_diff,
+                reverse_diff,
+                ..
+            } => {
+                for image in [before, after]
+                    .into_iter()
+                    .chain(saved_image_at_creation.iter())
+                {
+                    effect_edges.push(Edge::image(*owner, *image));
+                }
+                self.ledger_resource_source(source, &mut effect_edges);
+                effect_edges.push(Edge {
+                    key: Key::FullSourcePublication(source.header.history.digest),
+                    shallow: false,
+                });
+                for value in [forward_diff, reverse_diff] {
                     self.ledger_strong_ref(value, &mut effect_edges);
                 }
             }

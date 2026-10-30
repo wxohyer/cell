@@ -75,7 +75,8 @@
 
 ## 开发
 
-- [600～700 节点蓝图存储分阶段实施计划（S0 进行中）](development/blueprint-storage-700-implementation-plan.md)
+- [600～700 节点蓝图存储分阶段实施计划（Native 基线已采集）](development/blueprint-storage-700-implementation-plan.md)
+- [600～700 节点蓝图存储实施与基线记录](development/blueprint-storage-700-progress.md)
 - [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)
 - [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
 - [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)

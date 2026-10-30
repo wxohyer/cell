@@ -155,12 +155,191 @@ NodeDelta、移动、声明/Library/embedded 既有规则保持能力边界；QA
 能力上限，完整 S1 候选仍须覆盖所有现有合法创建。单一新 schema 的具体字段与解码分派
 经 Astra 复核冻结后再实现，不增加旧文档兼容或允许不完整 Diff。
 
+### 5.1 S1a NodeInsert 内部候选合同
+
+以下 delta2/schema1 是首轮内部候选，已被第 5.3 节的出生身份合同替代；不作为当前格式入口。
+
+在 `702b6609` 上开始编码。局部插入 r1/r2 已完成编译和下述定向功能测试；
+预算接线仍在实现，尚未达到首片退出条件。Astra 复核的局部载荷为：
+`schema_version`、asset、完整 graph Ref，以及 node_insert 中完整原请求、正式默认节点、
+可选 presentation、before_count 和前一个稳定 NodeId（空图为 None）。只追加到当前末尾，
+逆操作核验完整局部记录、末尾和实际附属后退休；不能把 undo 本身当作任意删除权限。
+内部 ordinal 不写入 wire；跨 Save、冷开及 create A→Undo→create B 必须保持顺序一致。
+
+版本映射采用最小必要变化：standalone Blueprint descriptor 的 delta_version 从 1 切为 2，
+canonical program v1、working schema v2、Project Reference v3 不因正文未变而一起升版；
+Library/embedded 的版本和准入边界不变。最终 standalone decoder 不接受旧 topology
+node_create 载荷，也不按失败回退旧 parser。未变的字段/移动/其它拓扑仍是该当前 codec
+中的明确变体，不是旧项目兼容入口。具体反例、registry 和消费者在同片核验。
+
+此片由同一代码 owner 整合 Working 当前成员、创建规则、delta decoder 和旧 create 路由，
+不并行改相同文件。字段/移动快路要能编辑新节点，encode/materialize 输出当前成员；
+先取得可编译内部片，随后覆盖全部合法创建和恢复链，不能把七种 QA 模板当产品能力上限。
+
+### 5.2 初轮功能门与新增预算边界
+
+r1 Release lib no-run 通过；新插入、property、拓扑全模板 oracle、wire 和部分 typed
+回归通过。五个旧会话 fixture 在初始化调用废弃 `create` API 时 Unsupported，尚未进入
+业务断言，原首红保留，不恢复旧 reader，也不将它们记为通过。随后正式 Provider 的
+`property_reference_oracle` 四项及普通属性保存/重开链一项通过，作为实际业务补证。
+r2 只补局部 family 准入归一、完整新增 family 与原完整 oracle 相等、pretty 编码六支、
+真实 Comment/冻结绑定负例和 100/700 相同局部载荷路径断言；精确六项新测试加四项
+topology 均通过。来源、完整名单与原始日志在任务目录 `s1`，不将这些拼作最终同候选通过。
+
+Astra 审查确认，仅增加 collection stats 不能证明新索引已预付：原 Reference forward、
+Undo 和 cold transition 并无新 COW/退休元数据的独立预收。因此首片增加窄 opt-in 合同：
+
+- `requires_transition_budget` 默认 false；旧 Adapter 保留原 validator/编码顺序与收费。
+- opt-in root 必须返回缓存的 transition 三轴 upper 与整个当前根的 retained upper；
+  在执行 validator/reducer 前从同一原 Budget 预收，缺失、额度不足或超过单次 Hot profile 均拒绝。
+- forward 只预收，沿原唯一 `history.prepare_execute` 执行；Undo/preview/cold helper
+  预收后只执行一次 transition，安装前核候选根。失败不退款，不新增预算池。
+- Hot 64 MiB resident 仍只约束本次新增分配；整个 typed root 的保留上界单独比较原 Cold
+  resident 数值 256 MiB。这是新增准入合同，不能把原 per-op 64 MiB 偷换成总根上限，
+  也不宣称不影响所有大文档。新上界不授予额度、不等于 RSS、不保证完整冷恢复闭包能装入余额。
+- Blueprint 的 cold opener 显式完整预付，不填写虚假的 snapshot metrics 或启用 retained
+  省费；旧 UI 等 metrics 结算路径保持原状。root/native 上界从真实结构与缓存计数推导，
+  不用正文大小任意乘数代替退休槽和 COW 实际成本。
+
+上述 API、真实分配上界、较大合法文档边界与原配方重跑仍待共同冻结和测试；在完成前
+不将首片或 700 节点容量标为通过。格式守卫仅为已有预算常量提取维护精确 source profile，
+不改变 Role/Envelope 或降低未知声明、别名、常量篡改的拒绝要求。
+
+### 5.3 联合预算门与跨冷开身份首红
+
+联合 r4 dev 构建与源码指纹一致，43 项精确测试通过：Core transition18、opener5、原
+metrics8，加 Blueprint native2/insert6/topology4。此时仍未运行 Release 性能配方。
+随后正式 Provider 身份 regression 的 hot case 通过，fresh Provider case 实际失败：
+create A→Undo→Preserve Save→释放 Session/Provider→新 Provider 打开，以新 Project CID
+重发原 semantic request_id，在回退的作者 revision 上 Accepted 并复用了 A 的 NodeId。
+该首红为产品身份缺陷，不是 fixture；原日志 `s1/joint-r4-identity-1.*` 保留。
+
+修复不依赖永久驻留墓碑、扫描全部历史或扩 CID 配额。新增无权限含义的 prepare 数据上下文：
+project、asset、原 ProjectCommandId 和原 ProjectEditCursor；Core 正式 prepare、preview 与
+cold cause 只从真实原请求重建。纯 byte/no-op 无此上下文可继续默认行为，新节点创建则必须
+显式取得上下文，不能拿客户端 semantic request_id 冒充 Project birth 来源。
+
+NodeInsert 新增必填 birth（原 CID 与 source cursor），NodeId 派生纳入 CID、cursor 的 session/
+seq 及原完整图身份、请求和作者基线。schema 改为 2，standalone descriptor.delta_version
+改为 3；canonical program1/working2/Project Reference3/Library/embedded 版本不联动。
+只支持新当前 decoder，明确拒绝此前内部 delta2/schema1 候选；QA 项目重建，不增加兼容。
+新增身份 API 不调用 publication revision.next()，避免为内存编辑引入新的发布版本溢出条件。
+
+S4 后续即使退休结果事实，也不得重新开放旧 CID 作为新命令；同一作者 epoch 的 cursor
+不可复用，恢复/Discard 若安装较旧作者状态须有新 epoch。出生键不是 CID 幂等协议的替代品。
+真实 GUI palette 仍走 Project Command；不修改临时 NodeData/绘图模型构造，纯 EditSession
+只增加必要的显式上下文入口，不为这项修复改写无关 Draft 和旧格式数据。
+
+联合 r6 dev 编译、52 项定向预算/插入/语义回归及两项正式身份用例共 54 项通过，
+原 fresh Provider 身份首红转绿。完整源码指纹一致；这还不包含 Release 原配方跨越，S1 未完成。
+
+### 5.4 Release cold-100 首红与 Native 同作业复用
+
+r6 Release 原 formal100/12 完成造图和全部操作，冷子进程在 419.68 ms 返回 decoded
+resident BudgetExceeded；600/700 依赖立即停止。完整 r6 binary 已保全在 `s1/artifacts/r6`。
+同源码 dev 在全新副本复现，原件全文件 hash 前后不变。截止拒绝，transition 738 次收费
+123,921,592 B，typed cause prepare420 次收费82,311,816 B，opener11 次收费35,429,713 B。
+这些是累计费用，不是 RSS；未通过的打开不能当作快速冷开。
+
+只读对照排除“当前 WAL 尾更长”：两边冷开前均 covered107/last113、六帧尾。
+局部载荷确实减少了造图期自然 CP，但两次 Save 后覆盖边界相同。真正回归是 typed upper
+由 None 变 Some 后，metricsNone 的 Blueprint 不再满足原 cause 缓存资格，重复验证已闭合历史。
+
+r7 只恢复闭集 Native 资格：现有私有完整验证 Cause、exact Entry/原Request/birth、
+same adapter/codec/source、鲜读 hash 与当前权限均保留；Native 数值不授语义信用。
+BP 显式只读 validator 成功无候选/Root/Diff/JSON/全局留存。原 UI metrics 和 Full 路线不变。
+五个数值门及三个真四 WAL Native 复用/缺材料/同长损坏/validator撤销用例通过。
+但同原件新副本仍在开根 escrow 拒绝：resident need3,623,824 B / remaining1,270,459 B。
+此时 transition435 次累计159,558,390 B、prepare216次60,431,166 B、opening8次26,033,643 B。
+原件仍全 hash 一致；没有以新样本替代失败。
+
+r8 进一步仅修 `replay_typed_cause` Native metricsNone 成功结算。原 A/Hot 峰值、work/stage
+及失败烧费不变；输出必须唯一 ApplyDomainDelta，原 decoded Value 移动而非新 clone，
+用现有 projector 计真实新双 Diff/label/requirements/Arc/Vec shell；run 已消费的 resident 不退。
+没有新留存的 resident 峰值预留自然返回。未知 adapter、UI metrics、direct/forward收费及cap不变。
+新增五项成功/失败/输出形状/峰值/旧分支费用用例通过，与 native cause 八项共13项通过。
+
+同 r6 原件的新副本 dev cold-100 转绿，打开约5.74秒（仅诊断耗时），核完整作者/ID、
+Saved字节、session/cursor、history counts及继续标题编辑。原件全文件hash无变化。
+原始证据在 `s1/diagnostics`、`diagnostics-r7`、`diagnostics-r8`；r6/r7首红完整保留。
+r8 随后完成下述 Release 正式原配方复验，副本正确性与各规模产品结果分别登记。
+
+### 5.5 正式 600 造图跨越与旧 wire 首红
+
+r8 Release formal100/12 全链通过，运行约 54.22 秒，新 PID 冷开约 686.26 ms。
+formal600/12 完成全部 600 节点构造，跨过 S0 的 index124 详情账本拒绝；随后编辑
+index5 的 connect 被 `bounded transition exceeds original Hot profile` 拒绝。
+cursor 保持 604，拒绝没有新增文件，目录逻辑字节约 39.23 MB，作者正文 570,922 B。
+700 按前置失败停止，没有以 seeded 成功代替正式造图与编辑。原始运行收据为
+任务目录 `s1/s1a-formal-{100,600}-r8-result.json`，600 运行约 376.35 秒。
+
+connect 仍使用旧完整 topology 候选，其完整图/附属记录和 Diff 的费用真实超过原 Hot
+限制。本轮没有增加 cap 或降低该完整候选的收费；它是后续 S1b 局部 wire 的明确边界。
+S1a 只能按“逐节点构造、保存与恢复”的子门验收，不代表完整 12 编辑矩阵通过。
+
+### 5.6 扩展回归与单资产 shell 上界
+
+r9–r11 扩展验证发现并修复三个本片回归：Library 无上下文创建应保留 Unsupported
+边界；相同 native-size 缓存不应触发额外路径复制；节点属性归一后的 family 和 Pin/payload
+开销必须完整预付。已有 move no-op fixture 同步当前正式操作列表，未降低作品断言。
+大 Print 的配对 wire 确实超出原快路界，保持正式 fallback；没有修改生产限制强行走快路。
+
+Core 新增由 `ProjectChangeSet::from_domain_delta` 所有者维护的纯数值
+`project_domain_delta_shell_upper_bound`，直接覆盖私有容器、label、requirement、scope、
+schema/domain 等真实 shell；Blueprint 以合法 label 上限 4096 分别预付三轴。不构造 dummy
+ChangeSet，不把 delta wire 乘数当私有对象大小。4 个 owning golden 覆盖 27 种构造组合、
+ASCII/UTF-8 label、真实 sizeof 和 checked 溢出，均通过。
+
+r11 精确组合 22 项通过；公开属性 oracle4、格式集成5、move no-op10、正式属性冷开1、
+身份2，以及 `cell_project`/`blueprint_editor` 的 wasm 编译通过。完整 Blueprint lib 运行
+134 通过、10 失败：9 项在旧初始化入口 Unsupported，另 1 项 function package import
+预期 RecoveryRequired、实际 Internal，在独立 `702b6609` checkout 原样复现。
+它们不记作通过，也不作为本片新缺陷；基线对照位于 `s1/baseline-702b`。
+以上是各次指纹绑定的结果，后续源码改变不能自动继承整套绿色。
+
+### 5.7 600 构造子门冷开与集合所有者费用
+
+r11 Release 另跑明确标记的 construction-only600（EDITS=0）：600 节点创建及 Save
+完成，冷开在 resident escrow 预留 189,468 B、只余 164,922 B 时失败，约 378.53 秒。
+该子配方不代替前述失败的 12 编辑矩阵；700 仍未运行。全新副本 dev 复现，原件全部
+文件 SHA 前后相同。此时 checkpoint 已覆盖 last600，未遗留 WAL 尾；失败不是遗漏 flush。
+诊断累计 transition 2087 次 171,316,424 B、typed replay 889 次 41,467,503 B、
+opener3 次 15,321,517 B、boxed future1783 次 20,126,200 B。这些是累计费用，不是 RSS。
+
+原 NodeInsert 的 COW 数值按统一最大树高与固定分支尺寸过度保守，累积消耗了共享 Cold
+额度。r12 改由 `blueprint_definition::author_collections` 提供只读、无分配的浅布局上界：
+使用私有 Node/Slot 的实际 sizeof 和每棵树的缓存高度，区分插入、已证存在的替换和删除；
+批量 Pin 插入对第 i 步高度最多增加 i 的情况计价。所有可能的旋转中间分配仍同时计入
+stage/resident，深堆和外层根由调用方另付，不提高 cap、不返回已消费费用。
+Blueprint 将节点插入涉及的 11 类真实树更新逐一接到该接口。
+
+r12 首轮编译发现三处 tuple 泛型调用拼写错误，已定点修正，首红 stderr 保留。
+修后 r13 三库 dev 编译通过，集合8、NodeInsert7、topology4 共19项通过；实际分配
+统计受上界覆盖，100节点声明84/实际76分支，700节点声明102/实际69分支。
+相应浅分配上界分别13,483/16,129 B。Astra 只读复核插入/替换/删除数学界、批量闭式、
+已存在 key 前提与具体布局，未发现容器 helper 内的 clone、iterator 或 dummy 分配。
+
+同一 600 原件的新副本冷开仍失败，已越过原 typed-cause 点，到
+`reference_resource_save.rs` 的 canonical typed body escrow：resident 请求9,200,272 B，
+当前scope仅余4,903,650 B，其他轴足够；原件全部文件 SHA 前后一致。
+此请求为正文570,921 B对应的既有 `bound*16+65536` 峰值，并非已经累计扣除此数值。
+3次此前成功的同类调用实际累计 resident 4,858,491 B；不能把峰值预留当作重复消耗，
+也不能为了通过本样本直接删减该预留。Save闭包与同作业验证复用的边界继续只读分析。
+
+r13再完成身份2、move10、公开属性oracle4及正式属性保存冷开1，共17项，定向合计
+36通过/0失败；三库共享wasm检查通过，仅计编译。Core文件与r11逐SHA相同，原Core
+定向结果按来源继承，不称新执行全库。受改Rust fmt、文档988、格式基线、P5来源绑定
+及diff检查通过，源码守卫无变化。未新跑Release600/700；不能将600 cold记为通过。
+原始证据位于 `s1/diagnostics-r11-construction-600`、
+`s1/diagnostics-r13-construction-600`、`s1/r13-target-summary.json` 及
+`s1/joint-r13-final-source-confirmation.json`；编译首红仍为 `s1/joint-r12-compile.stderr`。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | READY FOR FIRST SLICE | 先 node_create；新增 Working 成员根、局部 delta 和完整局部 Diff 待实现 |
+| S1 | IN PROGRESS（S1a） | 局部 node_create 已跨原 index124，100/12 完整通过；600 造图完成但冷开子门仍在修复；旧 wire 的 600/12 首红待 S1b，700 未通过 |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |

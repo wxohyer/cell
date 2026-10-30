@@ -26,24 +26,31 @@ fn request(
         dry_run: false,
     }
 }
-fn create(asset: AssetId, target: GraphTarget, template: NodeTemplate) -> SemanticActionRequest {
-    request(
+fn create(
+    asset: AssetId,
+    target: GraphTarget,
+    template: NodeTemplate,
+) -> super::super::node_insert::tests::Creation {
+    super::super::node_insert::tests::contextual(
         asset,
-        target,
-        "blueprint.node_create",
-        BTreeMap::from([
-            (
-                name("blueprint.node_kind"),
-                SemanticValue::Text(
-                    BlueprintNodeRegistry::new()
-                        .definition(template)
-                        .kind
-                        .to_string(),
+        request(
+            asset,
+            target,
+            "blueprint.node_create",
+            BTreeMap::from([
+                (
+                    name("blueprint.node_kind"),
+                    SemanticValue::Text(
+                        BlueprintNodeRegistry::new()
+                            .definition(template)
+                            .kind
+                            .to_string(),
+                    ),
                 ),
-            ),
-            (name("blueprint.position_x"), SemanticValue::Number(27.)),
-            (name("blueprint.position_y"), SemanticValue::Number(53.)),
-        ]),
+                (name("blueprint.position_x"), SemanticValue::Number(27.)),
+                (name("blueprint.position_y"), SemanticValue::Number(53.)),
+            ]),
+        ),
     )
 }
 #[test]
@@ -54,25 +61,49 @@ fn every_template_matches_the_official_create_admission_and_roundtrips() {
     let mut accepted = 0;
     for template in NodeTemplate::ALL {
         let action = create(asset, target, template);
-        let full = crate::program_adapter::apply(asset, &bytes, 0, &action, &Default::default());
-        let typed = working.prepare_action(asset, 0, &action);
+        let full = super::super::node_insert::tests::full_creation(asset, &bytes, 0, &action);
+        let typed = super::super::node_insert::tests::prepare_creation(&working, asset, 0, &action);
         if full.is_ok() {
             let prepared = typed
                 .unwrap_or_else(|e| panic!("{template:?}: {e:?}"))
                 .unwrap();
-            let repeated = working.prepare_action(asset, 0, &action).unwrap().unwrap();
+            let repeated =
+                super::super::node_insert::tests::prepare_creation(&working, asset, 0, &action)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(
                 prepared.delta, repeated.delta,
                 "{template:?} replan identity"
             );
             assert_eq!(
-                prepared.diff,
-                full.as_ref().unwrap().diff,
-                "{template:?} complete diff"
+                super::super::node_insert::tests::apply_records(&bytes, &prepared.diff),
+                full.as_ref().unwrap().bytes,
+                "{template:?} complete local author records"
             );
-            assert_eq!(prepared.reverse_diff, full.as_ref().unwrap().reverse_diff);
+            assert_eq!(
+                super::super::node_insert::tests::apply_records(
+                    &full.as_ref().unwrap().bytes,
+                    &prepared.reverse_diff
+                ),
+                bytes,
+                "{template:?} complete inverse author records"
+            );
+            let added = |diff: &SemanticDiff| {
+                diff.changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        SemanticChange::NodeAdded { node } => Some(node.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                added(&prepared.diff),
+                added(&full.as_ref().unwrap().diff),
+                "{template:?} exact added Node/Pin family metadata and contained_by relations"
+            );
             assert_eq!(prepared.diff, repeated.diff);
-            validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
+            super::super::node_insert::validate_persisted(asset, &prepared.delta).unwrap();
             let next = working.transition(&prepared.delta, false).unwrap();
             assert_eq!(
                 next.encode(),
@@ -221,7 +252,9 @@ fn create_preserves_other_graph_overlays_and_new_nodes_accept_move_and_delete() 
     let body = body.transition(&moved.delta, false).unwrap();
     let mut creation = create(asset, target, NodeTemplate::Float);
     creation.expected_revision = Some(1);
-    let created = body.prepare_action(asset, 1, &creation).unwrap().unwrap();
+    let created = super::super::node_insert::tests::prepare_creation(&body, asset, 1, &creation)
+        .unwrap()
+        .unwrap();
     let next = body.transition(&created.delta, false).unwrap();
     let graph_view = working_definition_from_state(next.as_ref())
         .unwrap()
@@ -274,15 +307,17 @@ fn topology_rejects_tampering_wrong_scope_and_stale_base() {
     let bytes = encode_program(&document).unwrap();
     let body = open_program(asset, &bytes).unwrap().unwrap();
     let action = create(asset, target, NodeTemplate::Float);
-    let prepared = body.prepare_action(asset, 0, &action).unwrap().unwrap();
+    let prepared = super::super::node_insert::tests::prepare_creation(&body, asset, 0, &action)
+        .unwrap()
+        .unwrap();
     let mut tampered = prepared.delta.clone();
-    tampered["after"]["data"]["nodes"][0]["title"] = serde_json::json!("unrelated");
-    assert!(validate_persisted_blueprint_delta(asset, &tampered).is_err());
+    tampered["node_insert"]["node"]["title"] = serde_json::json!("unrelated");
+    assert!(super::super::node_insert::validate_persisted(asset, &tampered).is_err());
     let foreign: AssetId = cell_id::SystemIdGenerator.generate();
-    assert!(validate_persisted_blueprint_delta(foreign, &prepared.delta).is_err());
+    assert!(super::super::node_insert::validate_persisted(foreign, &prepared.delta).is_err());
     let next = body.transition(&prepared.delta, false).unwrap();
     assert!(next.transition(&prepared.delta, false).is_err());
     let mut stale = action;
     stale.expected_revision = Some(9);
-    assert!(body.prepare_action(asset, 0, &stale).is_err());
+    assert!(super::super::node_insert::tests::prepare_creation(&body, asset, 0, &stale).is_err());
 }

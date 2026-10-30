@@ -157,7 +157,8 @@ fn prepare_domain_change_set_with_sources_in(
             validate_domain_reference_list(state, principal, body.referenced_assets())?;
             if adapter.validate_relations(asset, &before_copy.bytes, descriptors)?
                 == crate::ProjectDomainRelationCheck::Complete
-                && let Some(prepared) = body.prepare_action(asset, before_copy.revision, request)?
+                && let Some(prepared) =
+                    body.prepare_action_with_context(asset, before_copy.revision, request, None)?
                 && crate::domain::verified_noop_action(
                     body.as_ref(),
                     asset,

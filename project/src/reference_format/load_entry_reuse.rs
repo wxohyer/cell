@@ -551,6 +551,9 @@ impl<S: AsyncStorage> Images<'_, S> {
         };
         metadata(256, b)?;
         let typed = if adapter.supports_incremental_action(&action) {
+            if body.requires_transition_budget() {
+                b.work(stored.request.length)?;
+            }
             match adapter.typed_action_upper_bound(
                 owner,
                 body.as_ref(),
@@ -565,9 +568,18 @@ impl<S: AsyncStorage> Images<'_, S> {
             None
         };
         if typed.is_some() {
-            if !adapter.supports_retained_cause_validation() || body.preparation_metrics().is_none()
+            if crate::history::reference_domain_full::native_retained_cause_root_upper(
+                adapter.as_ref(),
+                body.as_ref(),
+                full,
+            )
+            .is_none()
             {
-                return Ok(());
+                if !adapter.supports_retained_cause_validation()
+                    || body.preparation_metrics().is_none()
+                {
+                    return Ok(());
+                }
             }
         } else if full {
             return Ok(());
@@ -1183,6 +1195,9 @@ pub(super) fn exact_state_reuse_qualified(
             return Ok(false);
         }
         metadata(256, b)?;
+        if body.requires_transition_budget() {
+            b.work(stored.request.length)?;
+        }
         let upper = match adapter.typed_action_upper_bound(
             cause.owner,
             body.as_ref(),
@@ -1194,9 +1209,18 @@ pub(super) fn exact_state_reuse_qualified(
             Err(_) => return Ok(false),
         };
         if upper.is_some() {
-            if !adapter.supports_retained_cause_validation() || body.preparation_metrics().is_none()
+            if crate::history::reference_domain_full::native_retained_cause_root_upper(
+                adapter.as_ref(),
+                body.as_ref(),
+                cause.full,
+            )
+            .is_none()
             {
-                return Ok(false);
+                if !adapter.supports_retained_cause_validation()
+                    || body.preparation_metrics().is_none()
+                {
+                    return Ok(false);
+                }
             }
         } else if cause.full {
             return Ok(false);

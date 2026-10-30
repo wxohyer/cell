@@ -690,14 +690,25 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             request_bytes,
                             &mut b,
                         )?;
+                        let context = crate::ProjectDomainPrepareContext::new(
+                            self.state.catalog.project_id,
+                            *asset,
+                            command.command_id,
+                            request.expected,
+                        );
                         Some(
-                            body.prepare_action(*asset, copy.revision, action)?
-                                .ok_or_else(|| {
-                                    ProjectCommandError::new(
-                                        ProjectErrorCode::Unsupported,
-                                        "unsupported typed action",
-                                    )
-                                })?,
+                            body.prepare_action_with_context(
+                                *asset,
+                                copy.revision,
+                                action,
+                                Some(&context),
+                            )?
+                            .ok_or_else(|| {
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::Unsupported,
+                                    "unsupported typed action",
+                                )
+                            })?,
                         )
                     }
                 };
@@ -824,6 +835,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .history
                         .prepare_execute(&mut candidate, stage.change)
                         .map_err(history_error)?;
+                    if let Some(reservation) = stage.transition_reservation {
+                        let next = candidate
+                            .working_copies
+                            .get(asset)
+                            .and_then(|copy| copy.bytes.working_state())
+                            .ok_or_else(|| {
+                                refs::invalid("domain transition candidate root missing")
+                            })?;
+                        reservation.validate_candidate(next.as_ref())?;
+                    }
                     folders_value =
                         Arc::new(super::reference_folders::from_state(&candidate, &mut b)?);
                     (
@@ -1126,6 +1147,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         before_revision,
                         after_revision,
                         codec,
+                        delta: delta_ref,
                         ..
                     } => {
                         let (source, target, source_revision, target_revision) = if undo {
@@ -1156,8 +1178,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             .ok_or_else(|| refs::invalid("replay reducer schema"))?;
                         let adapter = self.adapter_for(*owner)?;
                         refs::descriptor_matches(&refs::descriptor(adapter.as_ref())?, codec)?;
-                        adapter.validate_persisted_delta(*owner, &codec.working_schema, delta)?;
-                        let next = body.transition(delta, undo)?;
+                        let next =
+                            crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                                body.as_ref(),
+                                delta,
+                                undo,
+                                delta_ref.length,
+                                &mut b,
+                                || adapter.validate_persisted_delta(*owner, &codec.working_schema, delta).map(|_| ()),
+                            )?;
                         let dirty = reference
                             .selections
                             .get(owner)

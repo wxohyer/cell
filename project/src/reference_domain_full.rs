@@ -53,6 +53,9 @@ pub(crate) fn reserve_typed_try(
     b: &mut refs::Budget,
 ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
     let upper = if adapter.supports_incremental_action(action) {
+        if body.requires_transition_budget() {
+            b.work(request_bytes)?;
+        }
         adapter.typed_action_upper_bound(asset, body, revision, action, request_bytes)?
     } else {
         None
@@ -113,6 +116,23 @@ pub(crate) struct RetainedFullBounds<'a> {
     pub(crate) paired_diff_bytes: u64,
 }
 
+/// Numeric eligibility only. The caller must already own the private same-job
+/// fully validated cause and recheck its exact fresh material and authority.
+pub(crate) fn native_retained_cause_root_upper(
+    adapter: &dyn ProjectDomainAdapter,
+    source: &dyn crate::ProjectDomainWorkingState,
+    full: bool,
+) -> Option<u64> {
+    if full || !adapter.supports_retained_cause_validation() || !source.requires_transition_budget()
+    {
+        return None;
+    }
+    source.retained_root_upper_bound().filter(|bound| {
+        *bound > 0
+            && *bound <= crate::domain_preparation::transition_budget::TYPED_ROOT_RETAINED_MAX_BYTES
+    })
+}
+
 /// 同一Cold内复用精确Entry的纯cause结果，仍重核当前Adapter的两个准入hook。
 /// false要求调用方回到原完整cause算法；不运行reducer、不构造Diff或Root。
 #[allow(clippy::too_many_arguments)]
@@ -127,6 +147,9 @@ pub(crate) fn validate_retained_cause(
     b: &mut refs::Budget,
 ) -> Result<bool, ProjectCommandError> {
     let upper = if adapter.supports_incremental_action(action) {
+        if source.requires_transition_budget() {
+            b.work(request_bytes)?;
+        }
         adapter.typed_action_upper_bound(asset, source, revision, action, request_bytes)?
     } else {
         None
@@ -140,6 +163,28 @@ pub(crate) fn validate_retained_cause(
         adapter.validate_persistent_action(asset, source, revision, action)?;
         return Ok(true);
     };
+    if source.preparation_metrics().is_none()
+        && let Some(retained_upper) =
+            native_retained_cause_root_upper(adapter, source, full.is_some())
+    {
+        let allowance = typed_allowance(upper)?;
+        return crate::domain_preparation::escrow(b, allowance, |scope| {
+            refs::require(
+                request_bytes > 0,
+                "retained native cause request length missing",
+            )?;
+            // Explicit native opt-in promises a successful borrowed validator:
+            // no heap allocation, JSON, candidate/root/Diff or retained effects.
+            adapter.validate_persistent_action(asset, source, revision, action)?;
+            // Retained bytes conservatively bound searchable reference count;
+            // this only widens lookup work, never grants semantic/root credit.
+            let request_work = result_allocation::action_validation_work(action, retained_upper)?;
+            use crate::domain_preparation::{checked_mul as mul, checked_sum as sum};
+            let work = sum(&[mul(request_bytes, 4)?, mul(request_work, 4)?])?;
+            crate::domain_preparation::charge(scope, work, 0, 0)?;
+            Ok(true)
+        });
+    }
     let Some(metrics) = source.preparation_metrics() else {
         return Ok(false);
     };
@@ -240,6 +285,9 @@ pub(crate) fn replay_typed_cause(
     ) -> Result<(ProjectChangeSet, DomainResultAllocation), ProjectCommandError>,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let upper = if adapter.supports_incremental_action(action) {
+        if body.requires_transition_budget() {
+            b.work(request_bytes)?;
+        }
         adapter.typed_action_upper_bound(asset, body, revision, action, request_bytes)?
     } else {
         None
@@ -252,6 +300,28 @@ pub(crate) fn replay_typed_cause(
         adapter.validate_persistent_action(asset, body, revision, action)?;
         let (change, temporary) = run(scope, true)?;
         let Some(metrics) = body.preparation_metrics() else {
+            if native_retained_cause_root_upper(adapter, body, false).is_some() {
+                // Closed typed replay returns only this one DomainDelta shell
+                // and its paired Diff. The original decoded delta was already
+                // charged by the outer codec and moved into the operation;
+                // prepared.delta is temporary and dropped by the sole caller.
+                // Native prepare must retain nothing outside its returned data.
+                refs::require(
+                    matches!(
+                        change.operations(),
+                        [ProjectResourceOperation::ApplyDomainDelta { .. }]
+                    ),
+                    "native typed replay must return one domain delta",
+                )?;
+                let retained = result_allocation::diffs(&change)?;
+                scope.resident(retained.bytes)?;
+                // Keep all work/stage costs and every resident charge already
+                // made by run. Only never-consumed resident peak is released.
+                let left = scope.remaining_allowance();
+                scope.work(left.work)?;
+                scope.stage(left.stage)?;
+                return Ok(change);
+            }
             // 宽typed或未给完整受控投影的Adapter不获得新结算信用。
             crate::domain_preparation::burn_remaining(scope)?;
             return Ok(change);
@@ -402,6 +472,9 @@ pub(super) fn try_typed_before_witness(
         .filter(|s| s.schema() == profile.working_schema)
         .ok_or_else(|| refs::invalid("Full source owning schema unavailable"))?;
     let typed_upper = if adapter.supports_incremental_action(action) {
+        if body.requires_transition_budget() {
+            input.budget.work(input.request_bytes)?;
+        }
         adapter.typed_action_upper_bound(
             *asset,
             body.as_ref(),
@@ -428,7 +501,15 @@ pub(super) fn try_typed_before_witness(
     adapter.validate_persistent_action(*asset, body.as_ref(), copy.revision, action)?;
     if adapter.supports_incremental_action(action) {
         // 唯一 typed prepare；任何 Err 原样返回，只有合法 None 可走 Full。
-        if let Some(applied) = body.prepare_action(*asset, copy.revision, action)? {
+        let context = crate::ProjectDomainPrepareContext::new(
+            input.source.catalog.project_id,
+            *asset,
+            input.request.command.command_id,
+            input.request.expected,
+        );
+        if let Some(applied) =
+            body.prepare_action_with_context(*asset, copy.revision, action, Some(&context))?
+        {
             return Ok(DomainTypedAttempt::Typed(applied));
         }
     }
@@ -704,3 +785,7 @@ pub(crate) fn cold_diff_projection_for_test(
         result_allocation::diffs(change)
     }
 }
+
+#[cfg(test)]
+#[path = "native_retained_cause_tests.rs"]
+mod native_retained_cause_tests;

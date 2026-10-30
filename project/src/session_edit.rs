@@ -706,7 +706,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let incremental = if matches!(command.command, ProjectCommand::ApplySemanticAction { .. })
             && prepared.is_none()
         {
-            match self.prepare_incremental_edit(command).await {
+            match self
+                .prepare_incremental_edit(command, request.expected)
+                .await
+            {
                 Ok(Some(edit)) if edit.no_op => return self.accept_noop(request),
                 Ok(edit) => edit,
                 Err(error) => return self.edit_failure(command, error),
@@ -1526,6 +1529,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(super) async fn prepare_incremental_edit(
         &mut self,
         command: &ProjectCommandRequest,
+        source_cursor: ProjectEditCursor,
     ) -> Result<Option<PreparedIncrementalEdit>, ProjectCommandError> {
         use crate::diagnostics::{
             ProjectPerformanceSpan, ProjectPerformanceStage, ProjectTypedAdmission,
@@ -1609,7 +1613,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &command.principal,
             body.referenced_assets(),
         )?;
-        let Some(applied) = body.prepare_action(*asset, copy.revision, request)? else {
+        let prepare_context = crate::ProjectDomainPrepareContext::new(
+            self.state.catalog.project_id,
+            *asset,
+            command.command_id,
+            source_cursor,
+        );
+        let Some(applied) = body.prepare_action_with_context(
+            *asset,
+            copy.revision,
+            request,
+            Some(&prepare_context),
+        )?
+        else {
             span.set_typed_admission(ProjectTypedAdmission::UnsupportedTransition);
             return Ok(None);
         };

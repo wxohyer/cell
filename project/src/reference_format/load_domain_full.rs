@@ -191,6 +191,9 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?
             .ok_or_else(|| invalid("Full cause upper missing"))?;
             let typed_upper = if adapter.supports_incremental_action(action) {
+                if root.requires_transition_budget() {
+                    b.work(request_bytes)?;
+                }
                 adapter.typed_action_upper_bound(
                     *owner,
                     root.as_ref(),
@@ -223,9 +226,20 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 adapter.validate_full_action(*owner, root.as_ref(), *before_revision, action)?;
                 if adapter.supports_incremental_action(action) {
+                    let context = crate::ProjectDomainPrepareContext::new(
+                        self.project,
+                        *owner,
+                        original.command.command_id,
+                        original.expected,
+                    );
                     require(
-                        root.prepare_action(*owner, *before_revision, action)?
-                            .is_none(),
+                        root.prepare_action_with_context(
+                            *owner,
+                            *before_revision,
+                            action,
+                            Some(&context),
+                        )?
+                        .is_none(),
                         "Full cause cannot replace available typed producer",
                     )?;
                 }

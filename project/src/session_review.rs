@@ -318,7 +318,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             _ => None,
         };
         let incremental = if history_undo.is_none() {
-            snapshot.prepare_incremental_edit(command).await?
+            snapshot
+                .prepare_incremental_edit(command, request.expected)
+                .await?
         } else {
             None
         };

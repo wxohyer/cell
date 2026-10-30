@@ -117,7 +117,7 @@ impl ProjectDomainWorkingState for Body {
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool> {
         let fresh = self
-            .prepare_action(asset, revision, request)?
+            .prepare_action_with_context(asset, revision, request, None)?
             .ok_or_else(|| error("scalar preparation"))?;
         Ok(fresh.delta == prepared.delta && prepared.delta["before"] == prepared.delta["after"])
     }

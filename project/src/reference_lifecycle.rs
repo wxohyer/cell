@@ -417,8 +417,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // 请求复制也在 A 预收之后；None 的旧 Adapter 保留其原预览路径。
         let mut input = action.clone();
         input.dry_run = false;
+        let prepare_context = crate::ProjectDomainPrepareContext::new(
+            self.state.catalog.project_id,
+            *asset,
+            request.command_id,
+            self.edit_cursor(),
+        );
         let applied = if adapter.supports_incremental_action(&input) {
-            body.prepare_action(*asset, copy.revision, &input)?
+            body.prepare_action_with_context(*asset, copy.revision, &input, Some(&prepare_context))?
         } else {
             None
         };
@@ -550,8 +556,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         // 临时同值证明先由原来源重算，不能当持久delta解码；真实修改仍完整校验。
-        adapter.validate_persisted_delta(*asset, profile.working_schema, &applied.delta)?;
-        let next = body.transition(&applied.delta, false)?;
+        let next =
+            crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                body.as_ref(),
+                &applied.delta,
+                false,
+                delta.len() as u64,
+                &mut budget,
+                || {
+                    adapter
+                        .validate_persisted_delta(*asset, profile.working_schema, &applied.delta)
+                        .map(|_| ())
+                },
+            )?;
         refs::require(
             next.referenced_assets() == body.referenced_assets(),
             "scalar preview changed source topology",

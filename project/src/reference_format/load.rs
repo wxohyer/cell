@@ -239,12 +239,18 @@ impl<S: AsyncStorage> Images<'_, S> {
                 )?;
                 let value: serde_json::Value =
                     codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
-                adapter.validate_persisted_delta(owner, &record.codec.working_schema, &value)?;
                 let root = previous
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("exact delta typed base absent"))?;
-                let next = root.transition(&value, *reverse)?;
+                let next = crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                    root.as_ref(),
+                    &value,
+                    *reverse,
+                    delta.length,
+                    b,
+                    || adapter.validate_persisted_delta(owner, &record.codec.working_schema, &value).map(|_| ()),
+                )?;
                 require(
                     next.schema() == record.codec.working_schema
                         && next.referenced_assets() == root.referenced_assets(),
@@ -607,12 +613,18 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?;
             let value: serde_json::Value =
                 codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
-            adapter.validate_persisted_delta(owner, &image.codec.working_schema, &value)?;
             let reducer = base
                 .body
                 .working_state()
                 .ok_or_else(|| invalid("image base reducer"))?;
-            let next = reducer.transition(&value, *reverse)?;
+            let next = crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                reducer.as_ref(),
+                &value,
+                *reverse,
+                delta.length,
+                b,
+                || adapter.validate_persisted_delta(owner, &image.codec.working_schema, &value).map(|_| ()),
+            )?;
             require(
                 next.schema() == image.codec.working_schema
                     && next.referenced_assets() == reducer.referenced_assets(),
@@ -874,11 +886,19 @@ impl<S: AsyncStorage> Images<'_, S> {
                 }
                 let value: serde_json::Value =
                     codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
-                adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
                 let body = old
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
+                let transition_reservation =
+                    crate::domain_preparation::transition_budget::reserve_transition(
+                        body.as_ref(),
+                        &value,
+                        false,
+                        delta.length,
+                        b,
+                    )?;
+                adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
                 let action_bytes = if adapter.supports_full_action(action)
                     || adapter.supports_incremental_action(action)
                 {
@@ -895,8 +915,19 @@ impl<S: AsyncStorage> Images<'_, S> {
                     action_bytes,
                     b,
                     |b, bounded| {
+                        let context = crate::ProjectDomainPrepareContext::new(
+                            self.project,
+                            *owner,
+                            original.command.command_id,
+                            original.expected,
+                        );
                         let prepared = body
-                            .prepare_action(*owner, *before_revision, action)?
+                            .prepare_action_with_context(
+                                *owner,
+                                *before_revision,
+                                action,
+                                Some(&context),
+                            )?
                             .ok_or_else(|| invalid("entry original action unsupported"))?;
                         let temporary =
                             crate::history::reference_domain_full::temporary_delta_allocation(
@@ -957,6 +988,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                     return Err(invalid("typed cause operation shape"));
                 };
                 let next = body.transition(value, false)?;
+                if let Some(reservation) = transition_reservation {
+                    reservation.validate_candidate(next.as_ref())?;
+                }
                 match &new.record.representation {
                     Representation::Delta {
                         base,
@@ -3169,8 +3203,19 @@ async fn verify_frame<S: AsyncStorage>(
                 adapter.supports_noop_action(request),
                 "domain did not opt in to no-op proof",
             )?;
+            let prepare_context = crate::ProjectDomainPrepareContext::new(
+                project,
+                *asset,
+                original.command.command_id,
+                original.expected,
+            );
             let prepared = reducer
-                .prepare_action(*asset, copy.revision, request)?
+                .prepare_action_with_context(
+                    *asset,
+                    copy.revision,
+                    request,
+                    Some(&prepare_context),
+                )?
                 .ok_or_else(|| invalid("no-op action unsupported"))?;
             require(
                 crate::domain::verified_noop_action(

@@ -35,6 +35,71 @@ pub enum CollectionError {
     Ordinal,
 }
 
+/// Shallow allocation policy for immutable collection updates. This does not
+/// include heap owned by K/V, an externally supplied Arc<V>, or caller roots.
+/// It is neither allocator usable size nor RSS and grants no author permission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CollectionAllocationUpper {
+    pub branch_allocations: usize,
+    pub owned_value_allocations: usize,
+    pub staged_shallow_bytes: u64,
+    pub retained_shallow_bytes: u64,
+}
+impl CollectionAllocationUpper {
+    pub fn checked_add(self, other: Self) -> Result<Self, CollectionError> {
+        Ok(Self {
+            branch_allocations: self
+                .branch_allocations
+                .checked_add(other.branch_allocations)
+                .ok_or(CollectionError::Budget)?,
+            owned_value_allocations: self
+                .owned_value_allocations
+                .checked_add(other.owned_value_allocations)
+                .ok_or(CollectionError::Budget)?,
+            staged_shallow_bytes: self
+                .staged_shallow_bytes
+                .checked_add(other.staged_shallow_bytes)
+                .ok_or(CollectionError::Budget)?,
+            retained_shallow_bytes: self
+                .retained_shallow_bytes
+                .checked_add(other.retained_shallow_bytes)
+                .ok_or(CollectionError::Budget)?,
+        })
+    }
+}
+fn arc_shallow_upper<T>() -> Result<u64, CollectionError> {
+    let bytes = std::mem::size_of::<T>()
+        .checked_add(2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>())
+        .and_then(|n| n.checked_add(std::mem::align_of::<T>() - 1))
+        .and_then(|n| n.checked_add(64))
+        .ok_or(CollectionError::Budget)?;
+    u64::try_from(bytes).map_err(|_| CollectionError::Budget)
+}
+fn shallow_upper<K, V>(
+    branches: usize,
+    owned: usize,
+) -> Result<CollectionAllocationUpper, CollectionError> {
+    let bytes = (branches as u64)
+        .checked_mul(arc_shallow_upper::<Node<K, V>>()?)
+        .and_then(|n| n.checked_add((owned as u64).checked_mul(arc_shallow_upper::<V>().ok()?)?))
+        .ok_or(CollectionError::Budget)?;
+    Ok(CollectionAllocationUpper {
+        branch_allocations: branches,
+        owned_value_allocations: owned,
+        staged_shallow_bytes: bytes,
+        retained_shallow_bytes: bytes,
+    })
+}
+fn insertion_branches(height: usize) -> Result<usize, CollectionError> {
+    // A valid AVL insertion visits at most h+1 nodes. At most one ancestor
+    // rebalances: single rotation adds 3 constructors, double adds 5. For h<2
+    // the inserted leaf cannot produce an imbalance. All new allocations are
+    // conservatively retained here, including rotation intermediates.
+    height
+        .checked_add(if height < 2 { 1 } else { 6 })
+        .ok_or(CollectionError::Budget)
+}
+
 pub struct PersistentAuthorMap<K, V>(Option<Arc<Node<K, V>>>);
 struct Node<K, V> {
     key: K,
@@ -76,6 +141,48 @@ impl<K, V> PersistentAuthorMap<K, V> {
             _ => false,
         }
     }
+    /// Upper for inserted(key,V), including the new shallow Arc<V>.
+    pub fn insert_value_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
+        shallow_upper::<K, V>(insertion_branches(self.height())?, 1)
+    }
+    /// Upper for inserted_arc; the supplied Arc<V> is caller-owned and excluded.
+    pub fn insert_arc_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
+        shallow_upper::<K, V>(insertion_branches(self.height())?, 0)
+    }
+    /// Same-tree batch: each preceding fresh insertion may raise height by one.
+    /// No fake collection or payload is constructed. count=0 has zero cost.
+    pub fn insert_values_upper(
+        &self,
+        count: usize,
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
+        if count == 0 {
+            return Ok(CollectionAllocationUpper::default());
+        }
+        self.height()
+            .checked_add(count - 1)
+            .ok_or(CollectionError::Budget)?;
+        let first = self
+            .height()
+            .checked_add(6)
+            .ok_or(CollectionError::Budget)?;
+        let line = count.checked_mul(first).ok_or(CollectionError::Budget)?;
+        let triangle = count
+            .checked_mul(count - 1)
+            .and_then(|n| n.checked_div(2))
+            .ok_or(CollectionError::Budget)?;
+        let small = if self.height() == 0 {
+            count.min(2)
+        } else if self.height() == 1 {
+            1
+        } else {
+            0
+        };
+        let branches = line
+            .checked_add(triangle)
+            .and_then(|n| n.checked_sub(small * 5))
+            .ok_or(CollectionError::Budget)?;
+        shallow_upper::<K, V>(branches, count)
+    }
     pub fn iter(&self) -> MapIter<'_, K, V> {
         let mut iter = MapIter {
             stack: Vec::with_capacity(self.height()),
@@ -86,6 +193,37 @@ impl<K, V> PersistentAuthorMap<K, V> {
     }
 }
 impl<K: Ord, V> PersistentAuthorMap<K, V> {
+    /// Exact existing-key replacement does not alter heights or rotate. The
+    /// presence check is mandatory; missing keys must use insertion's upper.
+    pub fn replace_value_upper(
+        &self,
+        key: &K,
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
+        if self.get(key).is_none() {
+            return Err(CollectionError::Missing);
+        }
+        shallow_upper::<K, V>(self.height(), 1)
+    }
+    pub fn replace_arc_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+        if self.get(key).is_none() {
+            return Err(CollectionError::Missing);
+        }
+        shallow_upper::<K, V>(self.height(), 0)
+    }
+    /// A removal follows one root-to-target/successor path of at most h levels.
+    /// Each level constructs one node and at most five rotation intermediates.
+    /// Removed value Arcs are shared/dropped; no replacement V is allocated.
+    pub fn remove_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+        if self.get(key).is_none() || self.height() < 2 {
+            return Ok(CollectionAllocationUpper::default());
+        }
+        shallow_upper::<K, V>(
+            self.height()
+                .checked_mul(6)
+                .ok_or(CollectionError::Budget)?,
+            0,
+        )
+    }
     pub fn get(&self, key: &K) -> Option<&V> {
         self.get_arc(key).map(Arc::as_ref)
     }
@@ -386,6 +524,95 @@ impl<K, V> Default for OrderedAuthorMembers<K, V> {
     }
 }
 impl<K: Ord + Clone, V> OrderedAuthorMembers<K, V> {
+    pub fn append_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
+        let mut upper = self
+            .slots
+            .insert_arc_upper()?
+            .checked_add(self.order.insert_arc_upper()?)?;
+        let owned = arc_shallow_upper::<Slot<V>>()?
+            .checked_add(arc_shallow_upper::<(K, Arc<V>)>()?)
+            .ok_or(CollectionError::Budget)?;
+        upper.owned_value_allocations = upper
+            .owned_value_allocations
+            .checked_add(2)
+            .ok_or(CollectionError::Budget)?;
+        upper.staged_shallow_bytes = upper
+            .staged_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        upper.retained_shallow_bytes = upper
+            .retained_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        Ok(upper)
+    }
+    pub fn replace_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+        let slot = self.slots.get(key).ok_or(CollectionError::Missing)?;
+        if slot.value.is_none() {
+            return Err(CollectionError::Retired);
+        }
+        let mut upper = self
+            .slots
+            .replace_arc_upper(key)?
+            .checked_add(self.order.replace_arc_upper(&slot.ordinal)?)?;
+        let owned = arc_shallow_upper::<Slot<V>>()?
+            .checked_add(arc_shallow_upper::<(K, Arc<V>)>()?)
+            .ok_or(CollectionError::Budget)?;
+        upper.owned_value_allocations += 2;
+        upper.staged_shallow_bytes = upper
+            .staged_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        upper.retained_shallow_bytes = upper
+            .retained_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        Ok(upper)
+    }
+    pub fn retire_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+        let slot = self.slots.get(key).ok_or(CollectionError::Missing)?;
+        if slot.value.is_none() {
+            return Err(CollectionError::Retired);
+        }
+        let mut upper = self
+            .slots
+            .replace_arc_upper(key)?
+            .checked_add(self.order.remove_upper(&slot.ordinal)?)?;
+        let owned = arc_shallow_upper::<Slot<V>>()?;
+        upper.owned_value_allocations += 1;
+        upper.staged_shallow_bytes = upper
+            .staged_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        upper.retained_shallow_bytes = upper
+            .retained_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        Ok(upper)
+    }
+    pub fn restore_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+        let slot = self.slots.get(key).ok_or(CollectionError::Missing)?;
+        if slot.value.is_some() {
+            return Err(CollectionError::AlreadyKnown);
+        }
+        let mut upper = self
+            .slots
+            .replace_arc_upper(key)?
+            .checked_add(self.order.insert_arc_upper()?)?;
+        let owned = arc_shallow_upper::<Slot<V>>()?
+            .checked_add(arc_shallow_upper::<(K, Arc<V>)>()?)
+            .ok_or(CollectionError::Budget)?;
+        upper.owned_value_allocations += 2;
+        upper.staged_shallow_bytes = upper
+            .staged_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        upper.retained_shallow_bytes = upper
+            .retained_shallow_bytes
+            .checked_add(owned)
+            .ok_or(CollectionError::Budget)?;
+        Ok(upper)
+    }
     pub fn len(&self) -> usize {
         self.order.len()
     }

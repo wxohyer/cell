@@ -991,5 +991,290 @@ fn cold_exact_state_current_after_body_limit_narrowing_during_fresh_read_cannot_
     });
 }
 
+// Test-only native opt-in for the same strict scalar domain. This exercises
+// Core's private cause/material checks, not Blueprint allocation or birth bounds.
+#[derive(Default)]
+struct NativeCauseCounters {
+    prepares: std::sync::atomic::AtomicUsize,
+    transitions: std::sync::atomic::AtomicUsize,
+    validations: std::sync::atomic::AtomicUsize,
+}
+struct NativeCauseBody {
+    body: Body,
+    counters: Arc<NativeCauseCounters>,
+}
+impl ProjectDomainWorkingState for NativeCauseBody {
+    fn schema(&self) -> &str {
+        WORKING
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        MAX as usize
+    }
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+        &[]
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.body.encode()
+    }
+    fn requires_transition_budget(&self) -> bool {
+        true
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        // The closed Body has exactly two heap strings. Include both Arc
+        // allocations and the shared counters in full, with alignment allowance.
+        Some(
+            (std::mem::size_of::<Self>()
+                + std::mem::size_of::<NativeCauseCounters>()
+                + self.body.schema.capacity()
+                + self.body.sentinel.capacity()
+                + 128) as u64,
+        )
+    }
+    fn transition_upper_bound(
+        &self,
+        _: &serde_json::Value,
+        _: bool,
+        _: u64,
+    ) -> std::result::Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        Ok(Some(ProjectDomainTypedActionUpperBound {
+            work_units: 1 << 20,
+            staged_bytes: 1 << 20,
+            resident_bytes: 1 << 20,
+        }))
+    }
+    fn prepare_action(
+        &self,
+        a: AssetId,
+        r: u64,
+        q: &SemanticActionRequest,
+    ) -> std::result::Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        self.counters.prepares.fetch_add(1, Ordering::SeqCst);
+        self.body.prepare_action(a, r, q)
+    }
+    fn transition(
+        &self,
+        v: &serde_json::Value,
+        reverse: bool,
+    ) -> std::result::Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        self.counters.transitions.fetch_add(1, Ordering::SeqCst);
+        // Keep the original exact-old-value reducer and codec. The test's
+        // 1 MiB upper covers these small transient scalar encode/decode copies.
+        let bytes = self.body.transition(v, reverse)?.encode();
+        Ok(Arc::new(Self {
+            body: Body::checked(&bytes)?,
+            counters: self.counters.clone(),
+        }))
+    }
+}
+struct NativeCauseAdapter {
+    counters: Arc<NativeCauseCounters>,
+    reject: Arc<AtomicBool>,
+}
+impl ProjectDomainAdapter for NativeCauseAdapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        Adapter.domain()
+    }
+    fn supports(&self, k: &AssetKind) -> bool {
+        Adapter.supports(k)
+    }
+    fn create_document(&self, a: AssetId) -> std::result::Result<Vec<u8>, ProjectCommandError> {
+        Adapter.create_document(a)
+    }
+    fn validate_document(&self, b: &[u8]) -> std::result::Result<(), ProjectCommandError> {
+        Adapter.validate_document(b)
+    }
+    fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
+        Adapter.persistence_descriptor()
+    }
+    fn working_state_schema(&self) -> Option<&str> {
+        Adapter.working_state_schema()
+    }
+    fn canonical_image_bytes(
+        &self,
+        a: AssetId,
+        b: &[u8],
+    ) -> std::result::Result<Vec<u8>, ProjectCommandError> {
+        Adapter.canonical_image_bytes(a, b)
+    }
+    fn open_working_state(
+        &self,
+        a: AssetId,
+        b: &[u8],
+    ) -> std::result::Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+        let body = Body::checked(b)?;
+        if body.owner != a {
+            return Err(bad());
+        }
+        Ok(Some(Arc::new(NativeCauseBody {
+            body,
+            counters: self.counters.clone(),
+        })))
+    }
+    fn apply_action(
+        &self,
+        a: AssetId,
+        b: &[u8],
+        r: u64,
+        q: &SemanticActionRequest,
+    ) -> std::result::Result<ProjectDomainApplyResult, ProjectCommandError> {
+        Adapter.apply_action(a, b, r, q)
+    }
+    fn validate_persisted_delta(
+        &self,
+        a: AssetId,
+        s: &str,
+        v: &serde_json::Value,
+    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+        Adapter.validate_persisted_delta(a, s, v)
+    }
+    fn typed_action_upper_bound(
+        &self,
+        _: AssetId,
+        _: &dyn ProjectDomainWorkingState,
+        _: u64,
+        _: &SemanticActionRequest,
+        _: u64,
+    ) -> std::result::Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        Ok(Some(ProjectDomainTypedActionUpperBound {
+            work_units: 1 << 20,
+            staged_bytes: 1 << 20,
+            resident_bytes: 1 << 20,
+        }))
+    }
+    fn supports_retained_cause_validation(&self) -> bool {
+        true
+    }
+    fn validate_persistent_action(
+        &self,
+        a: AssetId,
+        source: &dyn ProjectDomainWorkingState,
+        r: u64,
+        q: &SemanticActionRequest,
+    ) -> std::result::Result<(), ProjectCommandError> {
+        self.counters.validations.fetch_add(1, Ordering::SeqCst);
+        if self.reject.load(Ordering::SeqCst) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                "native current validator revoked",
+            ));
+        }
+        let body = source
+            .as_any()
+            .and_then(|v| v.downcast_ref::<NativeCauseBody>())
+            .ok_or_else(bad)?;
+        if body.body.owner != a
+            || q.expected_revision != Some(r)
+            || q.dry_run
+            || q.operation.as_str() != OP
+        {
+            return Err(bad());
+        }
+        Ok(())
+    }
+}
+
+async fn assert_native_cause_fresh_failure(mode: u8) {
+    let f = four_wal_fixture(false).await;
+    let reference = request_of_first_entry(&f);
+    let target = crate::publication::resource_object_path(reference.digest).unwrap();
+    let original = f
+        .session
+        .storage
+        .read(&target, &OperationContext::default())
+        .unwrap();
+    let objects_before = full_tree_hashes(&f.root.join(".cell/objects"));
+    let head_path = f.root.join(crate::publication::PROJECT_HEAD_PATH);
+    let head_before = std::fs::read(&head_path).unwrap();
+    // Each negative has a genuine same-domain positive control using the exact
+    // same files. No synthetic cause/entry is inserted into the private cache.
+    for fault in [0, mode] {
+        let fs = ReuseFaultFs {
+            inner: FaultFs::new(&f.root),
+            target: target.clone(),
+            mode: fault,
+            fired: Arc::new(AtomicBool::new(false)),
+            reject_validator: Arc::new(AtomicBool::new(false)),
+        };
+        let counters = Arc::new(NativeCauseCounters::default());
+        refs::reset_cold_reuse_probe();
+        let opened = ProjectResourceSession::open_with_domains(
+            fs.clone(),
+            ProjectAccessMode::ReadOnly,
+            SystemIdGenerator,
+            db::HistoryLimits::default(),
+            vec![Arc::new(NativeCauseAdapter {
+                counters: counters.clone(),
+                reject: fs.reject_validator.clone(),
+            })],
+            None,
+        )
+        .await;
+        let probe = refs::cold_reuse_probe();
+        assert!(probe.0 > 0, "real native reuse attempt required: {probe:?}");
+        if fault == 0 {
+            let opened = opened.unwrap();
+            assert!(
+                probe.1 > 0 && probe.2 > 0,
+                "native entry/root reuse must be exercised: {probe:?}"
+            );
+            assert_eq!(identities(&opened), identities(&f.session));
+            assert_eq!(
+                counters.prepares.load(Ordering::SeqCst),
+                4,
+                "old prefix causes must not be re-prepared"
+            );
+            assert_eq!(
+                counters.transitions.load(Ordering::SeqCst),
+                8,
+                "only four new image reducers plus their independent cause checks"
+            );
+        } else {
+            assert!(
+                fs.fired.load(Ordering::SeqCst),
+                "fault must fire during the real later-state reuse read"
+            );
+            assert!(
+                opened.is_err(),
+                "native qualification cannot excuse fresh material/current validator failure"
+            );
+        }
+        assert!(counters.validations.load(Ordering::SeqCst) > 0);
+        assert_eq!(std::fs::read(&head_path).unwrap(), head_before);
+        if fault == 1 || fault == 2 {
+            fs.inner
+                .fs
+                .write_atomic(&target, &original, &OperationContext::default())
+                .unwrap();
+        }
+        assert_eq!(
+            full_tree_hashes(&f.root.join(".cell/objects")),
+            objects_before,
+            "reader must not repair or alter original CAS"
+        );
+        println!(
+            "native_cause fault={fault} reuse={probe:?} prepare={} transition={} validator={}",
+            counters.prepares.load(Ordering::SeqCst),
+            counters.transitions.load(Ordering::SeqCst),
+            counters.validations.load(Ordering::SeqCst)
+        );
+    }
+}
+
+#[test]
+fn native_cause_reuse_fresh_missing_material_is_rejected() {
+    pollster::block_on(assert_native_cause_fresh_failure(1));
+}
+#[test]
+fn native_cause_reuse_fresh_same_length_corruption_is_rejected() {
+    pollster::block_on(assert_native_cause_fresh_failure(2));
+}
+#[test]
+fn native_cause_reuse_current_validator_revocation_is_rejected() {
+    pollster::block_on(assert_native_cause_fresh_failure(3));
+}
+
 #[path = "load_diff_loan_full_cold_tests.rs"]
 mod diff_loan_full_cold_tests;

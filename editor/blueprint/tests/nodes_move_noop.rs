@@ -350,8 +350,20 @@ fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
         ("cell.blueprint_program", 1)
     );
     assert_eq!(d.working_schema, "cell.blueprint.program-working.v2");
-    assert_eq!(d.delta_version, 1);
-    assert_eq!(d.operations, &["blueprint.nodes_move"]);
+    assert_eq!(d.delta_version, 3);
+    assert_eq!(
+        d.operations,
+        &[
+            "blueprint.node_create",
+            "blueprint.node_move",
+            "blueprint.nodes_move",
+            "blueprint.node_delete",
+            "blueprint.nodes_delete",
+            "blueprint.pin_connect",
+            "blueprint.pin_disconnect",
+            "blueprint.property_set",
+        ]
+    );
     assert_eq!(
         (d.max_body_bytes, d.max_delta_bytes, d.max_paired_diff_bytes),
         (32 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024)

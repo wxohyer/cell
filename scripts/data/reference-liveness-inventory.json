@@ -1,7 +1,7 @@
 {
   "inventory_version": 1,
   "purpose": "P5-A-prep1 source inventory and explicit Native ObjectRef byte probe; not a full typed walker",
-  "reviewed_commit": "7955a848fa729f4e9c9ec219f9a7b333a7264e07 + 122b8c6ee9b85f39aa2b8cf3c0912b9392f070b9; r46 user-approved merge closeout, only two controlled scratch Vec successful retained-capacity settlement, exact source Astra NoP0/P1; broad review/P4P5P6 deferred; short actual acceptance pending",
+  "reviewed_commit": "7955a848fa729f4e9c9ec219f9a7b333a7264e07 + 122b8c6ee9b85f39aa2b8cf3c0912b9392f070b9; r46 user-approved merge closeout, only two controlled scratch Vec successful retained-capacity settlement, exact source Astra NoP0/P1; broad review/P4P5P6 deferred; short actual acceptance pending; S1 2026-10-30 on 702b6609: codec only extracts original four Hot/Cold constants at identical values, exact construction/role/hash methods unchanged, independently Astra-reviewed; no liveness graph or deletion credit; S1 joint-r4: nine exact budget-dispatch/opener/contract bindings re-reviewed, input scan fees only in reuse/full-cause, no new CAS edges/holders; per-path diff/hash manifest in task s1/liveness-review-r4; S1 joint-r5 birth-context eight exact bindings reviewed (session_edit original expected only; lib reexport only), no CAS edge/Role/holder; per-path diff/source hashes s1/liveness-review-birth-r5; coverage/deletion unchanged; S1 r7 native same-job cause eligibility exact three source review, same existing cause holder and no new CAS edges; evidence s1/liveness-review-native-cause-r7, deletion remains false; S1 r8 single domain_full_prepare binding reviewed for native successful replay retained-only settlement, no closure/holder changes; evidence s1/liveness-review-replay-r8; S1 r11 change_set pure checked shell upper and lib numeric reexport exact review, constructor/postmeter unchanged, no allocation/CAS edge/holder; s1/liveness-review-shell-r11",
   "root_coverage": "BLOCKED",
   "deletion_authorized": false,
   "binding_policy": "Full reviewed source bytes are SHA256-bound. Any shape/Role/context/source change requires manual review; never auto-refresh expected hashes.",
@@ -24,7 +24,7 @@
     {
       "id": "codec",
       "path": "project/src/reference_format/codec.rs",
-      "sha256": "1acae5552662d8e034498db3e1d4322c585df7957cf5735da89807537688c4bc",
+      "sha256": "036db8f78b4d23dd0dae4c9e3d690fc9c7932cb96154db5e314cd8f8c99dfb19",
       "anchors": [
         "pub(crate) async fn read_raw",
         "pub(crate) async fn read<",
@@ -77,7 +77,7 @@
     {
       "id": "load",
       "path": "project/src/reference_format/load.rs",
-      "sha256": "aae15ff13855f5ffa1109986e6028abbc4d3bc2db5f0cb15bbb19660cf0a88ee",
+      "sha256": "7e0cd90e166a87071f64671dab18b23cc566e965ca99e3c12132d87c93a0fc3a",
       "anchors": [
         "async fn hydrate_archive",
         "if terminal.wal_sequence < root.expired_result_snapshots_through {",
@@ -153,7 +153,7 @@
     {
       "id": "runtime",
       "path": "project/src/reference_format/runtime.rs",
-      "sha256": "5b615df6d4cf76a5fde9c12e5612dc2a6d74e5f876f6b3a7c0712eec0673bfe4",
+      "sha256": "fcb91b59d091a2f9316ba39877c0c15f5551239fb6256578bd47fe1705cc2bf4",
       "anchors": [
         "pub(crate) struct Runtime {",
         "pub pending_reservations: PendingReservations,",
@@ -215,7 +215,7 @@
     {
       "id": "resident_lease",
       "path": "project/src/session_edit.rs",
-      "sha256": "7ff2b4b85f3a420bcfddb8d8e1c97ab8172d42cacdc659ec1eb173d941fc7850",
+      "sha256": "7f21759e958551aa3dc731e535b6ca214f78c0c67b39abe1d9b5ef057d32d3f8",
       "anchors": [
         "pub struct ProjectAuthorRootLease {"
       ]
@@ -258,7 +258,7 @@
     {
       "id": "lifecycle",
       "path": "project/src/reference_lifecycle.rs",
-      "sha256": "720888a8f5bf21331eed119cc441754dfccf6dabdfa3ae1168de846569f1ee46",
+      "sha256": "b90b400bf754e84c16db2d873cda09685da91d21ee1976709a56e150304353ca",
       "anchors": [
         "pub(crate) struct ReferenceReadAuthority {",
         "pub(crate) async fn open_confirmed_creation"
@@ -306,7 +306,7 @@
     {
       "id": "domain_full_prepare",
       "path": "project/src/reference_domain_full.rs",
-      "sha256": "75f1fbc18959607032654f0d4ad4c84547443f0c8754fab5b848bfa874a07093",
+      "sha256": "d9e8339ce048d4ae618f5639f4f881c5e94cb9e69fe5831c8b053f62c572c0b0",
       "anchors": [
         "pub(crate) enum PreparedDomainAction",
         "pub(crate) fn upper_plan",
@@ -322,7 +322,7 @@
     {
       "id": "domain_preparation",
       "path": "project/src/domain_preparation.rs",
-      "sha256": "dc7dcc9ec805fe659b070dc5b63f131269a4c22be28181f1960f1a3c8440d31d",
+      "sha256": "45dfb5d0422263f896aee2d8b983dfb9562c85017cbf8a19d2ff358abcf00567",
       "anchors": [
         "pub(crate) fn with_open_budget",
         "pub(crate) fn open_canonical_root"
@@ -372,7 +372,7 @@
     {
       "id": "domain_session",
       "path": "project/src/reference_session.rs",
-      "sha256": "29c5a6bffc16b694ee1864863b98b4c04f4cb461f8fec658ed0d1857c480aeeb",
+      "sha256": "c9d0be1071ef6ee62a3f231fa69cf17791070882bc6bed7023513db59a5b1ab6",
       "anchors": [
         "fn validate_saved_present_typed",
         "RAM typed captured/current full identity changed",
@@ -383,7 +383,7 @@
     {
       "id": "load_full_cause",
       "path": "project/src/reference_format/load_domain_full.rs",
-      "sha256": "30bf79b8cd0eae050bfeaaea2a5204dc30c68cf9d20ab01c582656714f183bd0",
+      "sha256": "36e372f405450307b3c4edd1a7a836ba57049f3e8899132672207ab1e0d402b2",
       "anchors": [
         "pub(super) async fn domain_full_entry",
         "Full complete original source and Saved interpretation",
@@ -397,7 +397,7 @@
     {
       "id": "load_cause_reuse",
       "path": "project/src/reference_format/load_entry_reuse.rs",
-      "sha256": "1a28d6d4bef052469b6e8fbcf9df5a66b422f771b3eaf12a2d59e16adf96d372",
+      "sha256": "9681dbfddb5676c14725b681ae58f4904d373d5992b9d9f4c9b47e013ed7ac00",
       "anchors": [
         "pub(super) struct RetainedCause",
         "pub(super) struct EntryReuse",
@@ -538,7 +538,7 @@
     {
       "id": "domain_contract",
       "path": "project/src/domain.rs",
-      "sha256": "1cf2759f515b0f969d109b224c34e8c3ad7ba1d3669f66cf50e6c128e59f39b8",
+      "sha256": "f6e3a58961912d2bf47bb8de9d9bc95a6c2669c1753a5708c1210ce5289c517b",
       "anchors": [
         "pub struct ProjectDomainRetainedOpenUsage",
         "pub struct ProjectDomainRetainedOpenReport",
@@ -550,7 +550,7 @@
     {
       "id": "domain_exports",
       "path": "project/src/lib.rs",
-      "sha256": "356179961d7475ea77853f78bf9ccde7166a5859efbfd26900881c379a951651",
+      "sha256": "d6b38d6fa0603e0758acf7a1600af6b7b1f2bcb21ce120529388e294666b4ce1",
       "anchors": [
         "ProjectDomainRetainedOpenReport",
         "ProjectDomainRetainedOpenUsage"
@@ -773,7 +773,7 @@
     {
       "id": "domain_change_payload",
       "path": "project/src/change_set.rs",
-      "sha256": "4c024e0f474b12c9e0e083d7e6e2c353edbe44e1040c52090b372887f671fb37",
+      "sha256": "242adef3ad4c342ea175066c35c927600ba2eaf91b11112341c8fe6c63a3595c",
       "anchors": [
         "pub struct ProjectChangeSetData",
         "forward_changes: Arc<Vec<ProjectChange>>",

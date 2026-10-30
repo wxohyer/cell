@@ -14,6 +14,113 @@ pub struct ProjectDependencyImpact {
     pub blocking_dependents: Vec<AssetId>,
 }
 
+/// Pure numeric upper for the fresh, single-asset `from_domain_delta` shell.
+/// Excludes delta input ownership, paired semantic Diff payloads, document roots,
+/// source reads, StoredEntry and every other later wrapper. Domain/schema strings
+/// must be fresh `str` copies or `String::clone` copies, not arbitrary spare
+/// capacities. The two labels come from the constructor's `&str` argument.
+/// This computes no builder, scope, ID string or allocation to estimate its size.
+pub fn project_domain_delta_shell_upper_bound(
+    domain: &str,
+    working_schema: &str,
+    label_bytes_upper: usize,
+) -> Result<u64, crate::ProjectCommandError> {
+    use crate::reference_format::native_allocation::Native;
+    use std::mem::{align_of, size_of};
+
+    // A new explicit string/Arc allocation gets a 64-byte header/alignment guard.
+    // Existing Native::vector's Vec header + 256-byte conservative container
+    // projection and the post-meter's root +256 remain unchanged. These are
+    // controlled allocation bounds, not claims about allocator RSS or mallocs.
+    const ALLOCATION_GUARD_BYTES: u64 = 64;
+    const EXISTING_ROOT_PROJECTION_GUARD_BYTES: u64 = 256;
+    const CAPABILITY: &str = "project.domain.edit";
+    const UUID_HYPHENATED_BYTES: usize = 36;
+    const SCOPE_DEPTH: usize = 4;
+    let calculate = || -> Option<u64> {
+        let mut n = Native(
+            (size_of::<ProjectChangeSet>() as u64)
+                .checked_add(size_of::<ProjectChangeSetData>() as u64)?
+                .checked_add(2 * size_of::<usize>() as u64)?
+                .checked_add(EXISTING_ROOT_PROJECTION_GUARD_BYTES)?,
+        );
+        let text = |n: &mut Native, length: usize| -> Option<()> {
+            n.add(
+                u64::try_from(length)
+                    .ok()?
+                    .checked_add(ALLOCATION_GUARD_BYTES)?,
+            )
+        };
+        // Display formats into String by geometric growth. Each final typed ID
+        // is PREFIX + ':' + a fixed 36-byte UUID; 2*len covers that growth.
+        let formatted_id = |n: &mut Native, prefix: &str| -> Option<()> {
+            let length = prefix
+                .len()
+                .checked_add(1)?
+                .checked_add(UUID_HYPHENATED_BYTES)?;
+            n.add(
+                u64::try_from(length)
+                    .ok()?
+                    .checked_mul(2)?
+                    .checked_add(ALLOCATION_GUARD_BYTES)?,
+            )
+        };
+        // One push into ChangeSet::new's empty Vec uses RawVec's fixed minimum.
+        let operation_slots = if size_of::<ProjectResourceOperation>() <= 1024 {
+            4
+        } else {
+            1
+        };
+        n.vector::<ProjectResourceOperation>(operation_slots)?;
+        text(&mut n, label_bytes_upper)?; // ChangeSet::label
+        text(&mut n, label_bytes_upper)?; // ProjectChangeSetData::label
+        text(&mut n, CAPABILITY.len())?;
+        n.vector::<AssetId>(1)?; // affected_assets
+        n.vector::<AssetId>(1)?; // dependency_impact.affected_assets
+        n.vector::<AssetId>(0)?; // dependency_impact.blocking_dependents
+        for _ in 0..2 {
+            // Each direction is vec![Semantic, WorkingCopyChanged], then Arc.
+            // Deep semantic payloads are separately covered by the domain bound.
+            n.vector::<ProjectChange>(2)?;
+            n.add(
+                (2 * size_of::<usize>() as u64)
+                    .checked_add(align_of::<Vec<ProjectChange>>() as u64)?
+                    .checked_add(ALLOCATION_GUARD_BYTES)?,
+            )?;
+        }
+        for _ in 0..2 {
+            // Each side has exactly one asset-scoped domain.edit requirement.
+            // Exact-size collect uses one slot; even a first-push Vec fallback
+            // uses at most the fixed four-slot minimum for this element size.
+            n.vector::<crate::AuthorizationRequirement>(4)?;
+            text(&mut n, CAPABILITY.len())?;
+            // db::asset_scope = project / ProjectId / asset / AssetId. The last
+            // ScopePath::child clones three entries and pushes one: <=2*depth.
+            n.vector::<String>(SCOPE_DEPTH.checked_mul(2)?)?;
+            text(&mut n, "project".len())?;
+            formatted_id(&mut n, db::ProjectId::PREFIX)?;
+            text(&mut n, "asset".len())?;
+            formatted_id(&mut n, AssetId::PREFIX)?;
+        }
+        // Empty object maps allocate only their own Arc bodies, no BTree nodes.
+        for bytes in [
+            size_of::<BTreeMap<db::BlobId, Vec<u8>>>(),
+            size_of::<BTreeMap<db::BlobId, u64>>(),
+        ] {
+            n.add(
+                (bytes as u64)
+                    .checked_add(2 * size_of::<usize>() as u64)?
+                    .checked_add(ALLOCATION_GUARD_BYTES)?,
+            )?;
+        }
+        text(&mut n, working_schema.len())?; // operation.schema
+        text(&mut n, domain.len())?; // operation.before.domain
+        text(&mut n, domain.len())?; // operation.after.domain
+        Some(n.0)
+    };
+    calculate().ok_or_else(|| crate::reference_format::budget("domain delta shell upper overflow"))
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectChangeSet {
     data: Arc<ProjectChangeSetData>,
@@ -1900,3 +2007,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "domain_diff_sharing_tests.rs"]
 mod domain_diff_sharing_tests;
+
+#[cfg(test)]
+#[path = "domain_delta_shell_upper_tests.rs"]
+mod domain_delta_shell_upper_tests;

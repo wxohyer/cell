@@ -122,6 +122,60 @@ impl BlueprintEditSession {
     }
 }
 
+impl BlueprintEditSession {
+    /// Pure caller-supplied identity data; publishing still requires Project Command.
+    pub fn apply_action_with_context(
+        &mut self,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        self.apply_with_context(request, Some(context))
+    }
+    fn apply_with_context(
+        &mut self,
+        request: &SemanticActionRequest,
+        context: Option<&cell_project::ProjectDomainPrepareContext>,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        let validation = self.validate_action(request)?;
+        if validation.status != ActionStatus::Validated || request.dry_run {
+            return Ok(validation);
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
+        let before = self.adapter().complete_snapshot();
+        if let Some(context) = context {
+            crate::project_adapter::apply_semantic_request_for_graph_with_context(
+                &mut self.editor,
+                &self.registry,
+                self.document,
+                self.graph,
+                request,
+                context,
+            )
+        } else {
+            crate::project_adapter::apply_semantic_request_for_graph(
+                &mut self.editor,
+                &self.registry,
+                self.document,
+                self.graph,
+                request,
+            )
+        }
+        .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
+        self.revision = next_revision;
+        let after = self.adapter().complete_snapshot();
+        Ok(SemanticActionResult {
+            request_id: request.request_id,
+            status: ActionStatus::Applied,
+            revision: Some(self.revision),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)?,
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
 impl SemanticProvider for BlueprintEditSession {
     fn domain(&self) -> SemanticName {
         self.adapter().domain()
@@ -142,32 +196,7 @@ impl SemanticProvider for BlueprintEditSession {
         &mut self,
         request: &SemanticActionRequest,
     ) -> Result<SemanticActionResult, SemanticProviderError> {
-        let validation = self.validate_action(request)?;
-        if validation.status != ActionStatus::Validated || request.dry_run {
-            return Ok(validation);
-        }
-        let next_revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
-        let before = self.adapter().complete_snapshot();
-        crate::project_adapter::apply_semantic_request_for_graph(
-            &mut self.editor,
-            &self.registry,
-            self.document,
-            self.graph,
-            request,
-        )
-        .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
-        self.revision = next_revision;
-        let after = self.adapter().complete_snapshot();
-        Ok(SemanticActionResult {
-            request_id: request.request_id,
-            status: ActionStatus::Applied,
-            revision: Some(self.revision),
-            diff: cell_semantics::diff_complete_snapshots(&before, &after)?,
-            diagnostics: Vec::new(),
-        })
+        self.apply_with_context(request, None)
     }
 }
 
@@ -1798,7 +1827,7 @@ pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
 
 #[cfg(test)]
 mod tests {
-    use cell_id::{IdGenerator, SequenceIdGenerator};
+    use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
     use cell_semantics::{
         ActionStatus, SemanticActionRequest, SemanticProvider, SemanticQuery, SemanticRequestId,
     };
@@ -1989,7 +2018,23 @@ mod tests {
             dry_run: false,
         };
 
-        let result = session.apply_action(&request).unwrap();
+        assert!(
+            session.apply_action(&request).is_err(),
+            "creating identities requires Project preparation context"
+        );
+        let mut ids = cell_id::SequenceIdGenerator::new(777_333_000);
+        let context = cell_project::ProjectDomainPrepareContext::new(
+            ids.generate(),
+            db::AssetId::from_raw(document_id()),
+            ids.generate(),
+            cell_project::ProjectEditCursor {
+                session: ids.generate(),
+                seq: 0,
+            },
+        );
+        let result = session
+            .apply_action_with_context(&request, &context)
+            .unwrap();
 
         assert_eq!(result.status, ActionStatus::Applied);
         assert_eq!(result.revision, Some(1));

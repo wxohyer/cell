@@ -1,0 +1,960 @@
+//! Standalone current-protocol node insertion. Only stable identities enter wire;
+//! collection ordinals are resident implementation details and may change on Save.
+use super::*;
+use blueprint_definition::author_collections::MemberStatus;
+
+#[derive(Clone)]
+struct IdentitySlot<T> {
+    owner: T,
+    live: bool,
+}
+#[derive(Clone, Default)]
+pub(super) struct NodeIndexes {
+    nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
+    pins: PersistentAuthorMap<BlueprintPinId, IdentitySlot<NodeKey>>,
+    tails: PersistentAuthorMap<GraphId, Option<NodeId>>,
+    previous: PersistentAuthorMap<NodeKey, Option<NodeId>>,
+    references: PersistentAuthorMap<NodeKey, usize>,
+    function_graphs: PersistentAuthorMap<GraphId, bool>,
+    presentations: PersistentAuthorMap<GraphId, usize>,
+    insertions: PersistentAuthorMap<NodeKey, db::BlobId>,
+    live_nodes: usize,
+    live_pins: usize,
+    work: CollectionEditStats,
+    payloads: PersistentAuthorMap<NodeKey, u64>,
+    payload_native: u64,
+}
+impl NodeIndexes {
+    pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
+        let mut result = Self::default();
+        for graph in &definition.graphs {
+            let mut previous = None;
+            result.function_graphs = result
+                .function_graphs
+                .inserted(
+                    graph.id,
+                    graph
+                        .data
+                        .nodes
+                        .iter()
+                        .any(|n| n.template == NodeTemplate::FunctionEntry),
+                )
+                .0;
+            for node in &graph.data.nodes {
+                result = result.replaced((graph.id, node.id), None, Some(node), false)?;
+                result.previous = result.previous.inserted((graph.id, node.id), previous).0;
+                previous = Some(node.id);
+            }
+            result.tails = result.tails.inserted(graph.id, previous).0;
+            result.presentations = result
+                .presentations
+                .inserted(graph.id, graph.data.presentation.nodes.len())
+                .0;
+            for edge in &graph.data.connections {
+                result.reference((graph.id, edge.from_node))?;
+                result.reference((graph.id, edge.to_node))?;
+            }
+            for route in graph.data.presentation.routes.values() {
+                result.reference((graph.id, route.connection.from_node))?;
+                result.reference((graph.id, route.connection.to_node))?;
+            }
+            for comment in graph.data.presentation.comments.values() {
+                for node in &comment.members {
+                    result.reference((graph.id, *node))?;
+                }
+            }
+            for group in graph.data.presentation.groups.values() {
+                for node in &group.members {
+                    result.reference((graph.id, *node))?;
+                }
+            }
+            for pins in graph.data.presentation.group_pins.values() {
+                for pin in pins {
+                    result.reference((graph.id, pin.node))?;
+                }
+            }
+        }
+        for handler in &definition.handlers {
+            result.reference((handler.graph, handler.entry))?;
+        }
+        for event in &definition.events {
+            if let (Some(graph), Some(entry)) = (definition.main_event_graph, event.entry) {
+                result.reference((graph, entry))?;
+            }
+        }
+        Ok(result)
+    }
+    fn reference(&mut self, key: NodeKey) -> Result<(), ProjectCommandError> {
+        let count = self
+            .references
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| invalid("node reference count overflow"))?;
+        self.references = self.references.inserted(key, count).0;
+        Ok(())
+    }
+    pub(super) fn replaced(
+        &self,
+        key: NodeKey,
+        old: Option<&NodeData>,
+        new: Option<&NodeData>,
+        restore: bool,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut next = self.clone();
+        next.work = CollectionEditStats::default();
+        macro_rules! put {
+            ($field:ident,$key:expr,$value:expr) => {{
+                let (root, work) = next.$field.inserted($key, $value);
+                next.$field = root;
+                next.work = next
+                    .work
+                    .checked_add(work)
+                    .map_err(|_| invalid("identity index work overflow"))?;
+            }};
+        }
+        if old.is_some_and(|o| new.is_some_and(|n| o.id == n.id && o.pins == n.pins)) {
+            if !self
+                .nodes
+                .get(&key.1)
+                .is_some_and(|s| s.live && s.owner == key.0)
+            {
+                return Err(invalid("current node identity index differs"));
+            }
+            if let (Some(old), Some(new)) = (old, new) {
+                if !std::ptr::eq(old, new) {
+                    next.payload(key, new)?;
+                }
+            }
+            return Ok(next);
+        }
+        if let Some(old) = old {
+            if old.id != key.1
+                || !self
+                    .nodes
+                    .get(&key.1)
+                    .is_some_and(|s| s.live && s.owner == key.0)
+            {
+                return Err(invalid("current node identity index differs"));
+            }
+            for pin in &old.pins {
+                if !self.pins.get(pin).is_some_and(|s| s.live && s.owner == key) {
+                    return Err(invalid("current Pin identity index differs"));
+                }
+                put!(
+                    pins,
+                    *pin,
+                    IdentitySlot {
+                        owner: key,
+                        live: false
+                    }
+                );
+            }
+            put!(
+                nodes,
+                key.1,
+                IdentitySlot {
+                    owner: key.0,
+                    live: false
+                }
+            );
+            next.live_nodes = next
+                .live_nodes
+                .checked_sub(1)
+                .ok_or_else(|| invalid("node count underflow"))?;
+            next.live_pins = next
+                .live_pins
+                .checked_sub(old.pins.len())
+                .ok_or_else(|| invalid("Pin count underflow"))?;
+        }
+        if let Some(new) = new {
+            if new.id != key.1 {
+                return Err(invalid("replacement node identity differs"));
+            }
+            if let Some(slot) = next.nodes.get(&key.1) {
+                if slot.live || slot.owner != key.0 || (old.is_none() && !restore) {
+                    return Err(invalid("fresh node identity already known"));
+                }
+            }
+            let mut seen = BTreeSet::new();
+            for pin in &new.pins {
+                if !seen.insert(*pin) {
+                    return Err(invalid("node duplicates a Pin identity"));
+                }
+                if let Some(slot) = next.pins.get(pin) {
+                    if slot.live || slot.owner != key || (old.is_none() && !restore) {
+                        return Err(invalid("fresh Pin identity already known"));
+                    }
+                }
+                put!(
+                    pins,
+                    *pin,
+                    IdentitySlot {
+                        owner: key,
+                        live: true
+                    }
+                );
+            }
+            put!(
+                nodes,
+                key.1,
+                IdentitySlot {
+                    owner: key.0,
+                    live: true
+                }
+            );
+            next.live_nodes = next
+                .live_nodes
+                .checked_add(1)
+                .filter(|n| *n <= DefinitionLimits::default().nodes)
+                .ok_or_else(|| invalid("definition node budget exceeded"))?;
+            next.live_pins = next
+                .live_pins
+                .checked_add(new.pins.len())
+                .filter(|n| *n <= DefinitionLimits::default().ports)
+                .ok_or_else(|| invalid("definition Pin budget exceeded"))?;
+        }
+        if let Some(new) = new {
+            next.payload(key, new)?;
+        }
+        Ok(next)
+    }
+    fn payload(&mut self, key: NodeKey, node: &NodeData) -> Result<(), ProjectCommandError> {
+        let native = node_budget::native(node, true)?
+            .checked_add(std::mem::size_of::<NodeImage>() as u64 + 64)
+            .ok_or_else(|| invalid("node payload native overflow"))?;
+        if self.payloads.get(&key) == Some(&native) {
+            return Ok(());
+        }
+        self.payload_native = self
+            .payload_native
+            .checked_sub(self.payloads.get(&key).copied().unwrap_or(0))
+            .and_then(|n| n.checked_add(native))
+            .ok_or_else(|| invalid("node payload cache overflow"))?;
+        let (root, work) = self.payloads.inserted(key, native);
+        self.payloads = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("payload index work overflow"))?;
+        Ok(())
+    }
+    pub(super) fn live_count(&self) -> usize {
+        self.live_nodes
+    }
+    pub(super) fn known_count(&self) -> usize {
+        self.nodes.len()
+    }
+    pub(super) fn node_payload(&self, key: NodeKey) -> Option<u64> {
+        self.payloads.get(&key).copied()
+    }
+    pub(super) fn payload_native(&self) -> u64 {
+        self.payload_native
+    }
+    pub(super) fn retained_native(&self) -> Result<u64, ProjectCommandError> {
+        node_budget::sum(&[
+            self.payload_native,
+            node_budget::map::<NodeId, IdentitySlot<GraphId>>(self.nodes.len())?,
+            node_budget::map::<BlueprintPinId, IdentitySlot<NodeKey>>(self.pins.len())?,
+            node_budget::map::<GraphId, Option<NodeId>>(self.tails.len())?,
+            node_budget::map::<NodeKey, Option<NodeId>>(self.previous.len())?,
+            node_budget::map::<NodeKey, usize>(self.references.len())?,
+            node_budget::map::<GraphId, bool>(self.function_graphs.len())?,
+            node_budget::map::<GraphId, usize>(self.presentations.len())?,
+            node_budget::map::<NodeKey, db::BlobId>(self.insertions.len())?,
+            node_budget::map::<NodeKey, u64>(self.payloads.len())?,
+        ])
+    }
+    pub(super) fn insertion_paths_upper(
+        &self,
+        graph: GraphId,
+        pins: usize,
+        presentation: bool,
+        key: Option<NodeKey>,
+        reverse: bool,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        use blueprint_definition::author_collections::CollectionAllocationUpper as Upper;
+        let mut upper = Upper::default();
+        let mut add = |part: Result<
+            Upper,
+            blueprint_definition::author_collections::CollectionError,
+        >|
+         -> Result<(), ProjectCommandError> {
+            upper = upper
+                .checked_add(part.map_err(|_| invalid("identity allocation query invalid"))?)
+                .map_err(|_| invalid("identity allocation sum overflow"))?;
+            Ok(())
+        };
+        if reverse {
+            let key = key.ok_or_else(|| invalid("inverse identity key missing"))?;
+            add(self.nodes.replace_value_upper(&key.1))?;
+            // Retired IDs retain their existing per-Pin owner slots. All Pins
+            // of this node are current and cannot move to another graph.
+            for _ in 0..pins {
+                add(self.pins.insert_value_upper())?;
+            }
+            add(self.tails.replace_value_upper(&graph))?;
+            if self.insertions.get(&key).is_some() {
+                add(self.insertions.replace_value_upper(&key))?;
+            } else {
+                add(self.insertions.insert_value_upper())?;
+            }
+        } else {
+            add(self.nodes.insert_value_upper())?;
+            add(self.pins.insert_values_upper(pins))?;
+            add(self.payloads.insert_value_upper())?;
+            add(self.tails.replace_value_upper(&graph))?;
+            add(self.previous.insert_value_upper())?;
+            if let Some(key) = key.filter(|key| self.insertions.get(key).is_some()) {
+                add(self.insertions.replace_value_upper(&key))?;
+            } else {
+                add(self.insertions.insert_value_upper())?;
+            }
+        }
+        if presentation {
+            add(self.presentations.replace_value_upper(&graph))?;
+        }
+        Ok(upper)
+    }
+    pub(super) fn existing_field_paths_upper(
+        &self,
+        pins: usize,
+    ) -> Result<u64, ProjectCommandError> {
+        let known = self.nodes.len().max(self.pins.len()).max(1) as u64;
+        let log = 64 - (known + 1).leading_zeros() as u64;
+        let height = log
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(2))
+            .ok_or_else(|| invalid("identity path height overflow"))?;
+        (pins as u64)
+            .checked_add(12)
+            .and_then(|n| n.checked_mul(height))
+            .and_then(|n| n.checked_mul(256))
+            .ok_or_else(|| invalid("identity path bound overflow"))
+    }
+    pub(super) fn update_presentation(
+        &mut self,
+        graph: GraphId,
+        old: bool,
+        new: bool,
+    ) -> Result<(), ProjectCommandError> {
+        if old == new {
+            return Ok(());
+        }
+        let count = self
+            .presentations
+            .get(&graph)
+            .copied()
+            .ok_or_else(|| invalid("graph presentation index missing"))?;
+        let count = count
+            .checked_sub(usize::from(old))
+            .and_then(|n| n.checked_add(usize::from(new)))
+            .ok_or_else(|| invalid("presentation count overflow"))?;
+        let (root, work) = self.presentations.inserted(graph, count);
+        self.presentations = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("presentation index work overflow"))?;
+        Ok(())
+    }
+    fn set_tail(
+        &mut self,
+        graph: GraphId,
+        tail: Option<NodeId>,
+    ) -> Result<(), ProjectCommandError> {
+        let (root, work) = self.tails.inserted(graph, tail);
+        self.tails = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("tail index work overflow"))?;
+        Ok(())
+    }
+    fn set_previous(
+        &mut self,
+        key: NodeKey,
+        previous: Option<NodeId>,
+    ) -> Result<(), ProjectCommandError> {
+        let (root, work) = self.previous.inserted(key, previous);
+        self.previous = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("order index work overflow"))?;
+        Ok(())
+    }
+    fn bind_insert(&mut self, key: NodeKey, digest: db::BlobId) -> Result<(), ProjectCommandError> {
+        let (root, work) = self.insertions.inserted(key, digest);
+        self.insertions = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("insert binding index work overflow"))?;
+        Ok(())
+    }
+    pub(super) fn work(&self) -> CollectionEditStats {
+        self.work
+    }
+    // Existing full topology transitions already validate the complete before/after
+    // closure. Rebuild their current indexes, retaining resident retired identities.
+    pub(super) fn retain_known_from(&mut self, previous: &Self) -> Result<(), ProjectCommandError> {
+        for (id, slot) in previous.nodes.iter() {
+            if let Some(current) = self.nodes.get(id) {
+                if current.owner != slot.owner {
+                    return Err(invalid("node identity changed owning graph"));
+                }
+            } else {
+                self.nodes = self
+                    .nodes
+                    .inserted(
+                        *id,
+                        IdentitySlot {
+                            owner: slot.owner,
+                            live: false,
+                        },
+                    )
+                    .0;
+            }
+        }
+        for (id, slot) in previous.pins.iter() {
+            if let Some(current) = self.pins.get(id) {
+                if current.owner != slot.owner {
+                    return Err(invalid("Pin identity changed owning node"));
+                }
+            } else {
+                self.pins = self
+                    .pins
+                    .inserted(
+                        *id,
+                        IdentitySlot {
+                            owner: slot.owner,
+                            live: false,
+                        },
+                    )
+                    .0;
+            }
+        }
+        for (key, digest) in previous.insertions.iter() {
+            self.insertions = self.insertions.inserted(*key, *digest).0;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NodeCreateBirth {
+    pub(crate) command_id: cell_project::ProjectCommandId,
+    pub(crate) source_cursor: cell_project::ProjectEditCursor,
+}
+impl NodeCreateBirth {
+    pub(crate) fn from_context(context: &cell_project::ProjectDomainPrepareContext) -> Self {
+        Self {
+            command_id: context.command_id(),
+            source_cursor: context.source_cursor(),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NodeInsert {
+    schema_version: u32,
+    asset: AssetId,
+    graph: SemanticRef,
+    node_insert: InsertImage,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InsertImage {
+    birth: NodeCreateBirth,
+    request: SemanticActionRequest,
+    node: NodeData,
+    presentation: Option<NodePresentation>,
+    before_count: usize,
+    previous: Option<NodeId>,
+}
+impl NodeInsert {
+    fn target(&self) -> Result<GraphTarget, ProjectCommandError> {
+        let (owner, target) = parse_graph_target(&self.graph)
+            .ok_or_else(|| invalid("insert requires complete graph Ref"))?;
+        if owner != self.asset.into_raw() {
+            return Err(invalid("insert owner differs"));
+        }
+        Ok(target)
+    }
+    fn validate(&self, asset: AssetId) -> Result<(), ProjectCommandError> {
+        if self.schema_version != 2 || self.asset != asset || json_len(self) > MAX_MOVE_DELTA_BYTES
+        {
+            return Err(invalid("insert identity/version/budget differs"));
+        }
+        let request = &self.node_insert.request;
+        if request.target != self.graph
+            || request.operation.as_str() != "blueprint.node_create"
+            || request.expected_revision.is_none()
+            || request.dry_run
+        {
+            return Err(invalid("insert request binding differs"));
+        }
+        self.target()?;
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (node, presentation) = crate::project_adapter::planned_node_create(
+            &BlueprintNodeRegistry::new(),
+            request,
+            false,
+            &self.node_insert.birth,
+        )?;
+        if !exact_json_eq(&node, &self.node_insert.node)
+            || !exact_json_eq(&presentation, &self.node_insert.presentation)
+        {
+            return Err(invalid("insert differs from its confirmed default node"));
+        }
+        node.validate().map_err(|e| invalid(e.to_string()))?;
+        if self.node_insert.before_count >= DefinitionLimits::default().nodes
+            || (self.node_insert.before_count == 0) != self.node_insert.previous.is_none()
+            || self.node_insert.previous == Some(node.id)
+        {
+            return Err(invalid("insert stable order anchor differs"));
+        }
+        Ok(())
+    }
+}
+/// Only the standalone Project Adapter calls this decoder. Embedded/Library
+/// generic validation rejects node_insert instead of expanding their capabilities.
+pub(crate) fn validate_persisted(
+    asset: AssetId,
+    delta: &serde_json::Value,
+) -> Result<(), ProjectCommandError> {
+    if json_len(delta) > MAX_MOVE_DELTA_BYTES {
+        return Err(invalid("insert delta exceeds budget"));
+    }
+    let insert: NodeInsert =
+        serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+    insert.validate(asset)
+}
+
+impl Working {
+    pub(super) fn node_insert_paths_upper(
+        &self,
+        graph: GraphId,
+        pins: usize,
+        presentation: bool,
+        key: Option<NodeId>,
+        reverse: bool,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        let members = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("allocation graph missing"))?;
+        let complete = key.map(|node| (graph, node));
+        let mut upper =
+            self.indexes()
+                .insertion_paths_upper(graph, pins, presentation, complete, reverse)?;
+        let member = if reverse {
+            members.retire_upper(&key.ok_or_else(|| invalid("inverse allocation node missing"))?)
+        } else if let Some(node) =
+            key.filter(|id| matches!(members.status(id), MemberStatus::Retired { .. }))
+        {
+            members.restore_upper(&node)
+        } else {
+            members.append_upper()
+        }
+        .map_err(|_| invalid("member allocation query invalid"))?;
+        upper = upper
+            .checked_add(member)
+            .map_err(|_| invalid("member allocation overflow"))?;
+        upper = upper
+            .checked_add(
+                self.node_tables
+                    .replace_value_upper(&graph)
+                    .map_err(|_| invalid("graph allocation query invalid"))?,
+            )
+            .map_err(|_| invalid("graph allocation overflow"))?;
+        let changed = if let Some(node) = key {
+            let key = (graph, node);
+            // Before wire parsing, either outcome can be legal across canonical
+            // rebasing. Bound both actual cached-tree operations, not a fake tree.
+            let insertion = if self.changed_nodes.get(&key).is_some() {
+                self.changed_nodes.replace_value_upper(&key)
+            } else {
+                self.changed_nodes.insert_value_upper()
+            }
+            .map_err(|_| invalid("changed insert allocation query invalid"))?;
+            let removal = self
+                .changed_nodes
+                .remove_upper(&key)
+                .map_err(|_| invalid("changed remove allocation query invalid"))?;
+            if insertion.staged_shallow_bytes >= removal.staged_shallow_bytes {
+                insertion
+            } else {
+                removal
+            }
+        } else {
+            self.changed_nodes
+                .insert_value_upper()
+                .map_err(|_| invalid("changed allocation query invalid"))?
+        };
+        upper
+            .checked_add(changed)
+            .map_err(|_| invalid("changed allocation sum overflow"))
+    }
+    pub(super) fn prepare_node_insert(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA {
+            return Ok(None);
+        }
+        if context.asset() != asset {
+            return Err(invalid("create context asset differs"));
+        }
+        let birth = NodeCreateBirth::from_context(context);
+        let (owner, target) = parse_graph_target(&request.target)
+            .ok_or_else(|| invalid("create requires complete graph Ref"))?;
+        let GraphTarget::Definition { definition, graph } = target;
+        if owner != asset.into_raw()
+            || asset != self.base.asset
+            || definition != self.base.document.definition().id
+            || request.expected_revision != Some(revision)
+            || request.dry_run
+        {
+            return Err(invalid("create request owner/author baseline differs"));
+        }
+        revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("author revision exhausted"))?;
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let members = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("create graph missing"))?;
+        let function_graph = *self
+            .indexes()
+            .function_graphs
+            .get(&graph)
+            .expect("cold graph metadata");
+        let (node, presentation) = crate::project_adapter::planned_node_create(
+            &self.base.registry,
+            request,
+            function_graph,
+            &birth,
+        )?;
+        // Prepare is always fresh. Only replay of this exact accepted patch can
+        // restore a retired collection slot and its retained exact value.
+        if !matches!(members.status(&node.id), MemberStatus::Missing)
+            || self.indexes().nodes.get(&node.id).is_some()
+        {
+            return Err(invalid("create request identity already known"));
+        }
+        let delta = NodeInsert {
+            schema_version: 2,
+            asset,
+            graph: request.target.clone(),
+            node_insert: InsertImage {
+                birth,
+                request: request.clone(),
+                node,
+                presentation,
+                before_count: members.len(),
+                previous: *self.indexes().tails.get(&graph).expect("cold graph tail"),
+            },
+        };
+        delta.validate(asset)?;
+        self.apply_node_insert(&delta, false)?;
+        let (diff, reverse_diff) = self.node_insert_diffs(&delta, revision)?;
+        if json_len(&diff) + json_len(&reverse_diff) > MAX_MOVE_DIFF_BYTES {
+            return Err(invalid("insert paired diff exceeds budget"));
+        }
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+    fn node_insert_diffs(
+        &self,
+        delta: &NodeInsert,
+        revision: u64,
+    ) -> Result<(SemanticDiff, SemanticDiff), ProjectCommandError> {
+        let target = delta.target()?;
+        let image = &delta.node_insert;
+        let editor = self.editor(&NodeImage {
+            node: Arc::new(image.node.clone()),
+            presentation: image.presentation.clone(),
+        });
+        let mut snapshot = BlueprintSemanticAdapter::new_for_graph(
+            delta.asset.into_raw(),
+            target,
+            revision + 1,
+            &editor,
+            &self.base.registry,
+        )
+        .node_family_snapshot(image.node.id)
+        .expect("created node family");
+        for node in &mut snapshot.nodes {
+            behavior::normalize_graph_node(node);
+            if parse_node_target(&node.reference).is_some() {
+                let eligible = crate::library_error_authoring::error_mode_eligible(
+                    self.base.document.definition(),
+                    &image.node,
+                );
+                if !eligible {
+                    node.affordances
+                        .retain(|a| a.operation.as_str() != "blueprint.library_error_mode");
+                }
+                if let Some(property) = node
+                    .properties
+                    .get_mut(&name("blueprint.library_error_mode"))
+                {
+                    property.mutable = eligible;
+                }
+            }
+        }
+        let empty = cell_semantics::SemanticSnapshot::new(snapshot.domain.clone(), revision);
+        let mut forward = cell_semantics::diff_complete_snapshots(&empty, &snapshot)
+            .map_err(|e| invalid(e.to_string()))?;
+        let mut reverse = cell_semantics::diff_complete_snapshots(&snapshot, &empty)
+            .map_err(|e| invalid(e.to_string()))?;
+        let node_ref = node_semantic_ref(delta.asset.into_raw(), target, image.node.id);
+        let anchor = serde_json::json!({"previous":image.previous,"next":null});
+        for (property, value) in [
+            ("behavior.node_record", json(&image.node)?),
+            ("behavior.node_presentation", json(&image.presentation)?),
+            ("behavior.node_order_anchor", anchor),
+        ] {
+            let value = SemanticValue::Text(value.to_string());
+            forward.changes.push(SemanticChange::PropertyChanged {
+                target: node_ref.clone(),
+                property: name(property),
+                before: None,
+                after: Some(value.clone()),
+            });
+            reverse.changes.insert(
+                0,
+                SemanticChange::PropertyChanged {
+                    target: node_ref.clone(),
+                    property: name(property),
+                    before: Some(value),
+                    after: None,
+                },
+            );
+        }
+        forward.changes.push(SemanticChange::PropertyChanged {
+            target: delta.graph.clone(),
+            property: name("blueprint.node_count"),
+            before: Some(SemanticValue::Integer(image.before_count as i64)),
+            after: Some(SemanticValue::Integer(image.before_count as i64 + 1)),
+        });
+        reverse.changes.push(SemanticChange::PropertyChanged {
+            target: delta.graph.clone(),
+            property: name("blueprint.node_count"),
+            before: Some(SemanticValue::Integer(image.before_count as i64 + 1)),
+            after: Some(SemanticValue::Integer(image.before_count as i64)),
+        });
+        Ok((forward, reverse))
+    }
+    pub(super) fn apply_node_insert(
+        &self,
+        delta: &NodeInsert,
+        reverse: bool,
+    ) -> Result<Self, ProjectCommandError> {
+        if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA {
+            return Err(invalid("node insert only supports standalone programs"));
+        }
+        delta.validate(self.base.asset)?;
+        let GraphTarget::Definition { definition, graph } = delta.target()?;
+        if definition != self.base.document.definition().id {
+            return Err(invalid("insert definition differs"));
+        }
+        let members = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("insert graph missing"))?;
+        let image = &delta.node_insert;
+        let key = (graph, image.node.id);
+        let planned = crate::project_adapter::planned_node_create(
+            &self.base.registry,
+            &image.request,
+            *self
+                .indexes()
+                .function_graphs
+                .get(&graph)
+                .expect("cold graph metadata"),
+            &image.birth,
+        )?;
+        if !exact_json_eq(&planned.0, &image.node)
+            || !exact_json_eq(&planned.1, &image.presentation)
+        {
+            return Err(invalid("insert node differs from owning rules"));
+        }
+        if image.node.template.has_dynamic_signature()
+            && (image.node.template != NodeTemplate::BeginPlay
+                || !image.node.dynamic_pins.is_empty())
+        {
+            let signature = blueprint_definition::node_signature(
+                self.base.document.definition(),
+                graph,
+                &image.node,
+                &[],
+            )
+            .map_err(|e| invalid(e.to_string()))?;
+            if signature != image.node.dynamic_pins {
+                return Err(invalid("created node signature NeedsRebind"));
+            }
+        }
+        let expected_image = NodeImage {
+            node: Arc::new(image.node.clone()),
+            presentation: image.presentation.clone(),
+        };
+        let tail = *self.indexes().tails.get(&graph).expect("cold graph tail");
+        let digest =
+            db::BlobId::for_bytes(&serde_json::to_vec(delta).map_err(|e| invalid(e.to_string()))?);
+        if self
+            .indexes()
+            .insertions
+            .get(&key)
+            .is_some_and(|known| *known != digest)
+        {
+            return Err(invalid("insert differs from the retained accepted patch"));
+        }
+        let mut indexes = self.indexes().clone();
+        let (members, work) = if reverse {
+            if members.len() != image.before_count + 1
+                || tail != Some(image.node.id)
+                || self.indexes().previous.get(&key) != Some(&image.previous)
+                || members.get(&image.node.id) != Some(&expected_image)
+                || self.indexes().references.get(&key).copied().unwrap_or(0) != 0
+            {
+                return Err(invalid(
+                    "insert inverse current value/order/references differ",
+                ));
+            }
+            indexes = indexes.replaced(key, Some(&image.node), None, false)?;
+            indexes.set_tail(graph, image.previous)?;
+            members
+                .retire_exact(&image.node.id, &expected_image, MemberBudget::UNRESTRICTED)
+                .map_err(|_| invalid("insert inverse member differs"))?
+        } else {
+            if members.len() != image.before_count || tail != image.previous {
+                return Err(invalid("insert current stable anchor differs"));
+            }
+            let restore = matches!(members.status(&image.node.id), MemberStatus::Retired { .. });
+            if restore
+                && (self.indexes().insertions.get(&key) != Some(&digest)
+                    || self.indexes().previous.get(&key) != Some(&image.previous))
+            {
+                return Err(invalid(
+                    "retired insert has no exact accepted patch/order proof",
+                ));
+            }
+            indexes = indexes.replaced(key, None, Some(&image.node), restore)?;
+            indexes.set_tail(graph, Some(image.node.id))?;
+            indexes.set_previous(key, image.previous)?;
+            match members.status(&image.node.id) {
+                MemberStatus::Missing => members.append_new(
+                    image.node.id,
+                    Arc::new(expected_image.clone()),
+                    MemberBudget::UNRESTRICTED,
+                ),
+                MemberStatus::Retired { ordinal } => members.restore_exact(
+                    &image.node.id,
+                    ordinal,
+                    Arc::new(expected_image.clone()),
+                    MemberBudget::UNRESTRICTED,
+                ),
+                _ => return Err(invalid("insert node already live")),
+            }
+            .map_err(|_| invalid("insert member freshness/exact restoration differs"))?
+        };
+        indexes.bind_insert(key, digest)?;
+        let text = node_text(&image.node);
+        let text_bytes = if reverse {
+            self.text_bytes.checked_sub(text)
+        } else {
+            self.text_bytes.checked_add(text)
+        }
+        .filter(|n| *n <= DefinitionLimits::default().text_bytes)
+        .ok_or_else(|| invalid("insert text budget exceeded"))?;
+        // Exact pretty expansion of the local node and optional map entry at
+        // the standalone codec's fixed indentation; independent of all other
+        // members and stable after canonical Save/cold reconstruction.
+        let body = serde_json::to_string_pretty(&image.node).map_err(|e| invalid(e.to_string()))?;
+        let mut contribution = body.len()
+            + body.bytes().filter(|b| *b == b'\n').count() * 16
+            + if image.before_count == 0 { 32 } else { 18 };
+        if let Some(presentation) = &image.presentation {
+            let before_presentations = self
+                .indexes()
+                .presentations
+                .get(&graph)
+                .copied()
+                .expect("cold presentation count")
+                .checked_sub(usize::from(reverse))
+                .ok_or_else(|| invalid("inverse presentation count differs"))?;
+            let body =
+                serde_json::to_string_pretty(presentation).map_err(|e| invalid(e.to_string()))?;
+            let key = serde_json::to_string(&image.node.id).map_err(|e| invalid(e.to_string()))?;
+            contribution = contribution
+                .checked_add(
+                    body.len()
+                        + body.bytes().filter(|b| *b == b'\n').count() * 18
+                        + key.len()
+                        + if before_presentations == 0 { 38 } else { 22 },
+                )
+                .ok_or_else(|| invalid("insert byte contribution overflow"))?;
+        }
+        indexes.update_presentation(
+            graph,
+            reverse && image.presentation.is_some(),
+            !reverse && image.presentation.is_some(),
+        )?;
+        let encoded_upper_bound = if reverse {
+            self.encoded_upper_bound.checked_sub(contribution)
+        } else {
+            self.encoded_upper_bound.checked_add(contribution)
+        }
+        .filter(|n| *n <= MAX_BODY_BYTES)
+        .ok_or_else(|| invalid("insert document byte budget exceeded"))?;
+        let (node_tables, graph_work) = self.node_tables.inserted(graph, members);
+        let changed = if reverse {
+            self.base_image(key).is_some()
+        } else {
+            self.base_image(key) != Some(&expected_image)
+        };
+        let (changed_nodes, changed_work) = if changed {
+            self.changed_nodes.inserted(key, ())
+        } else {
+            self.changed_nodes.removed(&key)
+        };
+        let index_work = indexes.work();
+        let mut state = Self {
+            node_tables,
+            node_indexes: Some(indexes),
+            changed_nodes,
+            text_bytes,
+            encoded_upper_bound,
+            collection_edit_stats: work
+                .checked_add(graph_work)
+                .and_then(|w| w.checked_add(changed_work))
+                .and_then(|w| w.checked_add(index_work))
+                .map_err(|_| invalid("insert collection work overflow"))?,
+            ..self.clone()
+        };
+        state.refresh_retained_native()?;
+        Ok(state)
+    }
+}
+
+#[cfg(test)]
+#[path = "node_insert_tests.rs"]
+pub(super) mod tests;

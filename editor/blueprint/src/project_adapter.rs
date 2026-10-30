@@ -266,6 +266,47 @@ impl BlueprintProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn supports_retained_cause_validation(&self) -> bool {
+        true
+    }
+    fn validate_persistent_action(
+        &self,
+        asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        crate::program_adapter::incremental::node_budget::validate_program_action_source(
+            asset, source, revision, request,
+        )
+    }
+    fn conservative_working_state_open_budget(&self) -> bool {
+        true
+    }
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+    {
+        crate::program_adapter::incremental::node_budget::opening_upper(bytes, budget).map(Some)
+    }
+    fn typed_action_upper_bound(
+        &self,
+        asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        crate::program_adapter::incremental::node_budget::prepare_for_source(
+            asset,
+            source,
+            request,
+            request_bytes,
+        )
+    }
     fn validate_persisted_delta(
         &self,
         asset: AssetId,
@@ -283,7 +324,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "persistent working schema differs",
             ));
         }
-        crate::validate_persisted_blueprint_delta(asset, delta)?;
+        if delta.get("node_insert").is_some() {
+            crate::program_adapter::incremental::node_insert::validate_persisted(asset, delta)?;
+        } else {
+            crate::validate_persisted_blueprint_delta(asset, delta)?;
+        }
         Ok(&[])
     }
 
@@ -292,7 +337,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 1,
+            delta_version: 3,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.node_move",
@@ -554,7 +599,30 @@ pub fn apply_semantic_request_for_graph(
 ) -> Result<(), ProjectCommandError> {
     validate_scoped_request(editor, document, graph, request)?;
     let mut candidate = editor.clone();
-    apply_scoped_reducer(&mut candidate, registry, request)?;
+    apply_scoped_reducer(&mut candidate, registry, request, None)?;
+    *editor = candidate;
+    Ok(())
+}
+
+/// Explicit pure reference reducer for a caller-supplied Project preparation
+/// context. The data context grants no publication rights; Core supplies its
+/// original CID/cursor on the actual persistent producer path.
+pub(crate) fn apply_semantic_request_for_graph_with_context(
+    editor: &mut BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+    context: &cell_project::ProjectDomainPrepareContext,
+) -> Result<(), ProjectCommandError> {
+    if context.asset().into_raw() != document {
+        return Err(invalid_request("create context asset differs"));
+    }
+    validate_scoped_request(editor, document, graph, request)?;
+    let birth =
+        crate::program_adapter::incremental::node_insert::NodeCreateBirth::from_context(context);
+    let mut candidate = editor.clone();
+    apply_scoped_reducer(&mut candidate, registry, request, Some(&birth))?;
     *editor = candidate;
     Ok(())
 }
@@ -570,7 +638,7 @@ pub(crate) fn apply_semantic_request_to_owned_candidate(
     request: &SemanticActionRequest,
 ) -> Result<BlueprintEditor, ProjectCommandError> {
     validate_scoped_request(&editor, document, graph, request)?;
-    apply_scoped_reducer(&mut editor, registry, request)?;
+    apply_scoped_reducer(&mut editor, registry, request, None)?;
     Ok(editor)
 }
 
@@ -673,10 +741,73 @@ fn validate_scoped_request(
     Ok(())
 }
 
+/// One default-node constructor for both full and indexed author reducers.
+/// Graph membership/identity freshness remain the owning reducer's responsibility.
+pub(crate) fn planned_node_create(
+    registry: &BlueprintNodeRegistry,
+    request: &SemanticActionRequest,
+    function_graph: bool,
+    birth: &crate::program_adapter::incremental::node_insert::NodeCreateBirth,
+) -> Result<(crate::NodeData, Option<crate::NodePresentation>), ProjectCommandError> {
+    let kind =
+        SemanticName::new(argument_text(request, "blueprint.node_kind")?).map_err(adapter_error)?;
+    let template = registry
+        .find_kind(&kind)
+        .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
+        .template;
+    if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
+        || (function_graph
+            && matches!(
+                template,
+                NodeTemplate::BeginPlay | NodeTemplate::EventParameter
+            ))
+    {
+        return Err(invalid_request(
+            "函数入口和返回节点由函数声明管理；请从入口引脚读取参数",
+        ));
+    }
+    let position = match (
+        request
+            .arguments
+            .get(&semantic_name("blueprint.position_x")),
+        request
+            .arguments
+            .get(&semantic_name("blueprint.position_y")),
+    ) {
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            let p = [
+                argument_number(request, "blueprint.position_x")? as f32,
+                argument_number(request, "blueprint.position_y")? as f32,
+            ];
+            if p.iter().any(|v| !v.is_finite() || v.abs() > 10_000_000.) {
+                return Err(invalid_request("invalid create position"));
+            }
+            Some(p)
+        }
+        _ => return Err(invalid_request("supply both layout coordinates or neither")),
+    };
+    let (owner, crate::GraphTarget::Definition { definition, graph }) =
+        crate::parse_graph_target(&request.target)
+            .ok_or_else(|| invalid_request("complete create graph target required"))?;
+    let ids = cell_id::NamespacedIdGenerator::new(*birth.command_id.as_raw());
+    let id = ids.derive(format!(
+        "blueprint/node-create/v2/{owner}/{definition}/{graph}/{}/{:?}/{}/{}",
+        request.request_id,
+        request.expected_revision,
+        birth.source_cursor.session,
+        birth.source_cursor.seq
+    ));
+    let node = crate::NodeData::new(id, template);
+    let presentation = position.map(|position| crate::NodePresentation::for_node(&node, position));
+    Ok((node, presentation))
+}
+
 fn apply_scoped_reducer(
     editor: &mut BlueprintEditor,
     registry: &BlueprintNodeRegistry,
     request: &SemanticActionRequest,
+    birth: Option<&crate::program_adapter::incremental::node_insert::NodeCreateBirth>,
 ) -> Result<(), ProjectCommandError> {
     match request.operation.as_str() {
         "blueprint.organize" => {
@@ -688,58 +819,30 @@ fn apply_scoped_reducer(
             crate::organization::apply_organization(editor, &operation).map_err(invalid_request)?;
         }
         "blueprint.node_create" => {
-            let kind = argument_text(request, "blueprint.node_kind")?;
-            let kind = SemanticName::new(kind).map_err(adapter_error)?;
-            let template = registry
-                .find_kind(&kind)
-                .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
-                .template;
-            if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
-                || (template == NodeTemplate::BeginPlay
-                    && editor
-                        .nodes
-                        .iter()
-                        .any(|node| node.template == NodeTemplate::FunctionEntry))
-                || (template == NodeTemplate::EventParameter
-                    && editor
-                        .nodes
-                        .iter()
-                        .any(|node| node.template == NodeTemplate::FunctionEntry))
-            {
-                return Err(invalid_request(
-                    "函数入口和返回节点由函数声明管理；请从入口引脚读取参数",
-                ));
-            }
-            let x = request
-                .arguments
-                .get(&semantic_name("blueprint.position_x"));
-            let y = request
-                .arguments
-                .get(&semantic_name("blueprint.position_y"));
-            let position = match (x, y) {
-                (None, None) => None,
-                (Some(_), Some(_)) => Some(Vec2::new(
-                    argument_number(request, "blueprint.position_x")? as f32,
-                    argument_number(request, "blueprint.position_y")? as f32,
-                )),
-                _ => return Err(invalid_request("supply both layout coordinates or neither")),
-            };
-            // 同一冻结语义请求在准备、校验和冷恢复时必须生成同一身份；
-            // revision 参与名字，防止调用者在新的作者基线上复用 request_id 复活旧对象。
-            let (owner, crate::GraphTarget::Definition { definition, graph }) =
-                crate::parse_graph_target(&request.target)
-                    .ok_or_else(|| invalid_request("complete create graph target required"))?;
-            let ids = cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw());
-            let id = ids.derive(format!(
-                "blueprint/node-create/v1/{owner}/{definition}/{graph}/{:?}",
-                request.expected_revision
-            ));
-            if editor.node(id).is_some() {
+            let function_graph = editor
+                .nodes
+                .iter()
+                .any(|node| node.template == NodeTemplate::FunctionEntry);
+            let (node, presentation) = planned_node_create(
+                registry,
+                request,
+                function_graph,
+                birth.ok_or_else(|| {
+                    invalid_request("node_create requires Project preparation context")
+                })?,
+            )?;
+            if editor.node(node.id).is_some() {
                 return Err(invalid_request("create request identity already exists"));
             }
-            let id = editor.add_node_with_id(id, template, position.unwrap_or(Vec2::ZERO));
-            if position.is_none() {
-                editor.presentation.nodes.remove(&id);
+            editor.add_node_with_id(
+                node.id,
+                node.template,
+                presentation
+                    .as_ref()
+                    .map_or(Vec2::ZERO, |p| Vec2::new(p.position[0], p.position[1])),
+            );
+            if presentation.is_none() {
+                editor.presentation.nodes.remove(&node.id);
             }
         }
         "blueprint.node_move" => {

@@ -1042,6 +1042,8 @@ pub(crate) struct DomainStage {
     pub images: Index,
     pub owners: BTreeMap<AssetId, AuthorOwner>,
     pub objects: ObjectBatch,
+    pub transition_reservation:
+        Option<crate::domain_preparation::transition_budget::TransitionReservation>,
 }
 impl Runtime {
     pub(crate) fn stage_domain<G: IdGenerator + Clone>(
@@ -1128,16 +1130,35 @@ impl Runtime {
                     .ok_or_else(|| budget("author revision"))?,
             "domain next revision",
         )?;
-        domain.validate_persisted_delta(*asset, schema, delta)?;
+        let body = state
+            .working_copies
+            .get(asset)
+            .and_then(|copy| copy.bytes.working_state())
+            .ok_or_else(|| invalid("domain transition source root missing"))?;
         let mut objects = ObjectBatch::default();
-        if let Some((_, verified)) = sparse_source {
-            objects.merge_charged(verified, b)?;
-        }
-        let delta_ref = objects.put(self.project, Role::Delta, delta, b)?;
-        require(
-            delta_ref.length <= limits.max_delta_bytes,
-            "domain delta byte budget",
-        )?;
+        let (delta_ref, transition_reservation) =
+            crate::domain_preparation::transition_budget::prepare_forward_transition(
+                body.as_ref(),
+                delta,
+                b,
+                |b| {
+                    if let Some((_, verified)) = sparse_source {
+                        objects.merge_charged(verified, b)?;
+                    }
+                    let delta_ref = objects.put(self.project, Role::Delta, delta, b)?;
+                    require(
+                        delta_ref.length <= limits.max_delta_bytes,
+                        "domain delta byte budget",
+                    )?;
+                    let length = delta_ref.length;
+                    Ok((delta_ref, length))
+                },
+                || {
+                    domain
+                        .validate_persisted_delta(*asset, schema, delta)
+                        .map(|_| ())
+                },
+            )?;
         let forward = objects.put(self.project, Role::Diff, &change.forward_changes(), b)?;
         let reverse = objects.put(self.project, Role::Diff, &change.reverse_changes(), b)?;
         require(
@@ -1238,6 +1259,7 @@ impl Runtime {
             images,
             owners,
             objects,
+            transition_reservation,
         })
     }
 }
@@ -1576,5 +1598,6 @@ pub(crate) fn stage_domain_full(
         images,
         owners,
         objects,
+        transition_reservation: None,
     })
 }

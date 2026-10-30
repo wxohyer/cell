@@ -203,7 +203,9 @@ mod web_resource_cell;
 mod web_session;
 
 pub use access::ProjectAccessMode;
-pub use change_set::{ProjectChangeSet, ProjectDependencyImpact};
+pub use change_set::{
+    ProjectChangeSet, ProjectDependencyImpact, project_domain_delta_shell_upper_bound,
+};
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
     ProjectCommandStatus, ProjectImportFile,
@@ -215,7 +217,7 @@ pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
     ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
-    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics,
+    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics, ProjectDomainPrepareContext,
     ProjectDomainRetainedOpenReport, ProjectDomainRetainedOpenUsage,
     ProjectDomainTypedActionUpperBound, ProjectDomainWorkingState,
     ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,

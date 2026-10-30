@@ -120,53 +120,9 @@ impl TopologyDelta {
         let mut expected = self.before.clone();
         match self.topology.as_str() {
             "node_create" => {
-                if !before_ids.is_subset(&after_ids) || after_ids.len() != before_ids.len() + 1 {
-                    return Err(invalid("topology create must append one fresh node"));
-                }
-                let node = self
-                    .after
-                    .data
-                    .nodes
-                    .last()
-                    .ok_or_else(|| invalid("created node missing"))?;
-                if before_ids.contains(&node.id)
-                    || matches!(
-                        node.template,
-                        NodeTemplate::FunctionEntry | NodeTemplate::Return
-                    )
-                    || (matches!(
-                        node.template,
-                        NodeTemplate::BeginPlay | NodeTemplate::EventParameter
-                    ) && self
-                        .before
-                        .data
-                        .nodes
-                        .iter()
-                        .any(|n| n.template == NodeTemplate::FunctionEntry))
-                {
-                    return Err(invalid("invalid topology create template/identity"));
-                }
-                // 创建命令仅接受节点种类与位置；字段和签名必须为该种类的正式初始值。
-                let default = NodeData::new(node.id, node.template);
-                if !exact_json_eq(&default, node) {
-                    return Err(invalid("created node differs from template defaults"));
-                }
-                expected.data.nodes.push(node.clone());
-                if let Some(layout) = self.after.data.presentation.nodes.get(&node.id) {
-                    if layout
-                        .position
-                        .iter()
-                        .any(|v| !v.is_finite() || v.abs() > 10_000_000.)
-                        || layout.size != NodePresentation::for_node(node, layout.position).size
-                    {
-                        return Err(invalid("created node presentation differs"));
-                    }
-                    expected
-                        .data
-                        .presentation
-                        .nodes
-                        .insert(node.id, layout.clone());
-                }
+                return Err(invalid(
+                    "full-image node_create is not a current delta variant",
+                ));
             }
             "nodes_delete" => {
                 if !after_ids.is_subset(&before_ids) || after_ids.len() == before_ids.len() {
@@ -365,6 +321,9 @@ impl Working {
         if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA {
             return Ok(None);
         }
+        if request.operation.as_str() == "blueprint.node_create" {
+            return Err(invalid("node_create requires the local insert producer"));
+        }
         if request.expected_revision != Some(revision) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -402,7 +361,6 @@ impl Working {
             asset,
             graph: graph_semantic_ref(asset.into_raw(), target),
             topology: match request.operation.as_str() {
-                "blueprint.node_create" => "node_create",
                 "blueprint.pin_connect" => "pin_connect",
                 "blueprint.pin_disconnect" => "pin_disconnect",
                 "blueprint.property_set" => "property_set",
@@ -526,8 +484,20 @@ impl Working {
             definition.handlers.clone_from(&after.handlers);
         });
         // 与冷重开共用完整校验；重建后的 stable-ID 索引可继续接受移动和删除。
-        open_program(self.base.asset, &bytes)?
-            .ok_or_else(|| invalid("topology resident state missing"))
+        let opened = open_program(self.base.asset, &bytes)?
+            .ok_or_else(|| invalid("topology resident state missing"))?;
+        let mut current = opened
+            .as_any()
+            .and_then(|a| a.downcast_ref::<Working>())
+            .ok_or_else(|| invalid("topology resident type differs"))?
+            .clone();
+        if let (Some(current_indexes), Some(previous)) =
+            (&mut current.node_indexes, &self.node_indexes)
+        {
+            current_indexes.retain_known_from(previous)?;
+        }
+        current.refresh_retained_native()?;
+        Ok(Arc::new(current))
     }
 }
 

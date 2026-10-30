@@ -26,8 +26,17 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 新增节点保留真实 Node/Pin 身份，可继续移动、删除；函数入口／返回仍由声明管理。
 删除同事务清理关联连线、展示引用、事件 Handler 与保留入口；Undo 恢复原身份和顺序。
 
-结构修改使用带版本的可逆拓扑前后像，严格校验目标图、默认新节点、现有节点／边、
-展示及事件附属变化；旧字段和移动 Delta 保持原格式。单次拓扑 Delta 最多 4 MiB，
+普通独立 Program 的节点创建使用局部 NodeInsert（schema2），以原 Project CID 和
+source cursor 绑定出生身份，只记录真实新增节点／Pin、presentation 与稳定末尾锚；
+正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
+显式物化与保存使用。当前 standalone descriptor.delta_version 为3，只接受该当前
+codec，不读取此前内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
+canonical program1、working2、Project Reference3 保持，Library/embedded 不联动升版。
+具体已验结果与600冷开、连线剩余首红见
+[700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
+
+其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
+展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
 正反语义 Diff 合计最多 8 MiB，超限拒绝且不修改作者状态。结构操作复用完整领域校验并
 重建有界 resident 索引，保证保存、重开和继续编辑一致；它不是大图结构编辑的稀疏性能优化。
 已有字段／移动操作继续使用稀疏路径。Library、Shared 和 UI／Scene 内嵌行为不开放本拓扑变体。

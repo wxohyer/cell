@@ -216,3 +216,167 @@ fn ordered_deterministic_trajectory_matches_live_order_oracle() {
     assert_eq!(retained.len(), 96);
     assert_eq!(retained.retired_len(), 0);
 }
+
+#[test]
+fn shallow_allocation_owner_bounds_cover_rotations_and_known_replacements() {
+    for (prefix, last, expected) in [
+        ([3u16, 2], 1u16, 6usize),
+        ([1, 2], 3, 6),
+        ([3, 1], 2, 8),
+        ([1, 3], 2, 8),
+    ] {
+        let mut map = PersistentAuthorMap::<u16, u64>::default();
+        for key in prefix {
+            map = map.inserted(key, key as u64).0;
+        }
+        let upper = map.insert_value_upper().unwrap();
+        let (next, stats) = map.inserted(last, last as u64);
+        assert_eq!(stats.branch_nodes_created, expected);
+        assert!(upper.branch_allocations >= stats.branch_nodes_created);
+        assert_eq!(upper.staged_shallow_bytes, upper.retained_shallow_bytes);
+        let allocated = stats.branch_nodes_created as u64
+            * arc_shallow_upper::<Node<u16, u64>>().unwrap()
+            + arc_shallow_upper::<u64>().unwrap();
+        assert!(upper.staged_shallow_bytes >= allocated);
+        for key in [1, 2, 3] {
+            let replace = next.replace_value_upper(&key).unwrap();
+            let (updated, s) = next.inserted(key, 99);
+            assert!(replace.branch_allocations >= s.branch_nodes_created);
+            assert_eq!(updated.height(), next.height());
+        }
+        assert_eq!(next.replace_value_upper(&9), Err(CollectionError::Missing));
+        let (_, s) = next.inserted(9, 9);
+        assert!(next.insert_value_upper().unwrap().branch_allocations >= s.branch_nodes_created);
+    }
+    let empty = PersistentAuthorMap::<u16, u64>::default();
+    assert_eq!(empty.insert_value_upper().unwrap().branch_allocations, 1);
+    let one = empty.inserted(1, 1).0;
+    assert_eq!(one.insert_value_upper().unwrap().branch_allocations, 2);
+    assert_eq!(
+        one.remove_upper(&1).unwrap(),
+        CollectionAllocationUpper::default()
+    );
+    assert_eq!(
+        empty.insert_values_upper(usize::MAX),
+        Err(CollectionError::Budget)
+    );
+}
+
+#[test]
+fn shallow_bounds_dominate_small_permutations_removal_and_same_tree_batches() {
+    fn permutations(values: &mut [u16], start: usize, out: &mut Vec<Vec<u16>>) {
+        if start == values.len() {
+            out.push(values.to_vec());
+            return;
+        }
+        for i in start..values.len() {
+            values.swap(i, start);
+            permutations(values, start + 1, out);
+            values.swap(i, start);
+        }
+    }
+    let mut cases = Vec::new();
+    permutations(&mut [1, 2, 3, 4, 5], 0, &mut cases);
+    for keys in cases {
+        let mut map = PersistentAuthorMap::<u16, u64>::default();
+        for key in &keys {
+            let upper = map.insert_value_upper().unwrap();
+            let (next, s) = map.inserted(*key, *key as u64);
+            assert!(upper.branch_allocations >= s.branch_nodes_created);
+            map = next;
+        }
+        for key in &keys {
+            let upper = map.remove_upper(key).unwrap();
+            let (next, s) = map.removed(key);
+            assert!(
+                upper.branch_allocations >= s.branch_nodes_created,
+                "remove key={key} upper={upper:?} stats={s:?}"
+            );
+            map = next;
+        }
+        assert!(map.is_empty());
+    }
+    for keys in [
+        vec![],
+        vec![4],
+        (0..8).collect::<Vec<u16>>(),
+        (0..8).rev().collect(),
+        vec![5, 1, 7, 3, 5, 2, 8, 1],
+    ] {
+        let mut map = PersistentAuthorMap::<u16, u64>::default();
+        let upper = map.insert_values_upper(keys.len()).unwrap();
+        let mut branches = 0;
+        for key in keys {
+            let (next, s) = map.inserted(key, key as u64);
+            branches += s.branch_nodes_created;
+            map = next;
+        }
+        assert!(upper.branch_allocations >= branches);
+    }
+}
+
+#[test]
+fn ordered_member_shallow_bounds_cover_append_retire_restore_and_replace() {
+    let mut members = OrderedAuthorMembers::<u16, u64>::default();
+    for key in [4, 2, 7, 1, 6, 3, 8, 5] {
+        let upper = members.append_upper().unwrap();
+        let (next, s) = members
+            .append_new(key, Arc::new(key as u64), MemberBudget::UNRESTRICTED)
+            .unwrap();
+        assert!(upper.branch_allocations >= s.branch_nodes_created);
+        assert_eq!(upper.owned_value_allocations, 2);
+        members = next;
+    }
+    for key in [4, 1, 8, 3] {
+        let upper = members.replace_upper(&key).unwrap();
+        let old = *members.get(&key).unwrap();
+        let (next, s) = members
+            .replace_exact(&key, &old, Arc::new(old + 1), MemberBudget::UNRESTRICTED)
+            .unwrap();
+        assert!(upper.branch_allocations >= s.branch_nodes_created);
+        members = next;
+        let MemberStatus::Live { ordinal } = members.status(&key) else {
+            panic!("live")
+        };
+        let old = *members.get(&key).unwrap();
+        let upper = members.retire_upper(&key).unwrap();
+        let (next, s) = members
+            .retire_exact(&key, &old, MemberBudget::UNRESTRICTED)
+            .unwrap();
+        assert!(upper.branch_allocations >= s.branch_nodes_created);
+        members = next;
+        assert_eq!(members.replace_upper(&key), Err(CollectionError::Retired));
+        let upper = members.restore_upper(&key).unwrap();
+        let (next, s) = members
+            .restore_exact(&key, ordinal, Arc::new(old), MemberBudget::UNRESTRICTED)
+            .unwrap();
+        assert!(upper.branch_allocations >= s.branch_nodes_created);
+        members = next;
+    }
+    assert_eq!(members.replace_upper(&99), Err(CollectionError::Missing));
+}
+
+#[test]
+fn removal_upper_covers_deep_successor_and_cascading_rebalances() {
+    for insertion in [
+        vec![20u16, 10, 40, 5, 15, 30, 50, 25, 35, 23, 27, 24],
+        (0..96).collect(),
+        (0..96).rev().collect(),
+    ] {
+        let mut map = PersistentAuthorMap::<u16, u64>::default();
+        for key in insertion {
+            map = map.inserted(key, key as u64).0;
+        }
+        let mut keys: Vec<_> = map.iter().map(|(k, _)| *k).collect();
+        keys.sort_by_key(|k| (*k % 3, *k));
+        for key in keys {
+            let upper = map.remove_upper(&key).unwrap();
+            let (next, stats) = map.removed(&key);
+            assert!(upper.branch_allocations >= stats.branch_nodes_created);
+            let allocated =
+                stats.branch_nodes_created as u64 * arc_shallow_upper::<Node<u16, u64>>().unwrap();
+            assert!(upper.staged_shallow_bytes >= allocated);
+            map = next;
+        }
+    }
+}

@@ -5,6 +5,9 @@ use crate::{
     ProjectDomainPreparationMetrics,
 };
 
+#[path = "transition_budget.rs"]
+pub(crate) mod transition_budget;
+
 struct Sink<'a>(&'a mut Budget);
 impl ProjectDomainPreparationBudget for Sink<'_> {
     fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
@@ -79,10 +82,35 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
         bool,
     ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
 ) -> Result<T, ProjectCommandError> {
+    let conservative = adapter.conservative_working_state_open_budget();
     let upper = adapter.working_state_open_upper_bound(asset, bytes.as_ref(), &mut Sink(b))?;
     let Some(upper) = upper else {
+        if conservative {
+            return Err(crate::reference_format::invalid(
+                "conservative opener upper missing",
+            ));
+        }
         return run(b, bytes, false).map(|value| value.0);
     };
+    if conservative {
+        return escrow(
+            b,
+            BudgetAllowance {
+                visits: 0,
+                logical_io: 0,
+                work: upper.work_units,
+                stage: upper.staged_bytes,
+                resident: upper.resident_bytes,
+            },
+            |scope| {
+                let result = run(scope, bytes, true);
+                // This opt-in carries no success discount and needs no root
+                // metrics. Unused upper is consumed even if the opener fails.
+                burn_remaining(scope)?;
+                result.map(|value| value.0)
+            },
+        );
+    }
     let input = bytes.as_ref().len() as u64;
     escrow(
         b,
@@ -272,3 +300,191 @@ pub(crate) fn open_canonical_root(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "retained_open_budget_tests.rs"]
 mod retained_open_budget_tests;
+
+#[cfg(test)]
+mod conservative_open_budget_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    struct Adapter {
+        conservative: bool,
+        upper: bool,
+    }
+    impl ProjectDomainAdapter for Adapter {
+        fn domain(&self) -> cell_semantics::SemanticName {
+            "qa.conservative-opening".parse().unwrap()
+        }
+        fn supports(&self, _: &db::AssetKind) -> bool {
+            true
+        }
+        fn create_document(&self, _: db::AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+            unreachable!("opener accounting fixture")
+        }
+        fn validate_document(&self, _: &[u8]) -> Result<(), ProjectCommandError> {
+            unreachable!("opener accounting fixture")
+        }
+        fn apply_action(
+            &self,
+            _: db::AssetId,
+            _: &[u8],
+            _: u64,
+            _: &cell_semantics::SemanticActionRequest,
+        ) -> Result<crate::ProjectDomainApplyResult, ProjectCommandError> {
+            unreachable!("opener accounting fixture")
+        }
+        fn conservative_working_state_open_budget(&self) -> bool {
+            self.conservative
+        }
+        fn working_state_open_upper_bound(
+            &self,
+            _: db::AssetId,
+            _: &[u8],
+            _: &mut dyn ProjectDomainPreparationBudget,
+        ) -> Result<Option<crate::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+        {
+            Ok(self
+                .upper
+                .then_some(crate::ProjectDomainWorkingStateOpenUpperBound {
+                    work_units: 71,
+                    staged_bytes: 73,
+                    resident_bytes: 79,
+                }))
+        }
+    }
+    fn asset() -> db::AssetId {
+        SequenceIdGenerator::new(0x3dc900).generate()
+    }
+
+    #[test]
+    fn conservative_success_consumes_complete_upper_without_metrics() {
+        let mut b = Budget::hot();
+        let before = b.remaining_allowance();
+        let result = with_open_budget(
+            &Adapter {
+                conservative: true,
+                upper: true,
+            },
+            asset(),
+            b"qa",
+            &mut b,
+            |scope, _, bounded| {
+                assert!(bounded);
+                charge(scope, 2, 3, 5)?;
+                Ok((42, None))
+            },
+        )
+        .unwrap();
+        assert_eq!(result, 42);
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 71);
+        assert_eq!(before.stage - after.stage, 73);
+        assert_eq!(before.resident - after.resident, 79);
+    }
+
+    #[test]
+    fn conservative_failure_consumes_complete_upper() {
+        let mut b = Budget::hot();
+        let before = b.remaining_allowance();
+        let result: Result<(), _> = with_open_budget(
+            &Adapter {
+                conservative: true,
+                upper: true,
+            },
+            asset(),
+            b"qa",
+            &mut b,
+            |scope, _, bounded| {
+                assert!(bounded);
+                charge(scope, 2, 3, 5)?;
+                Err(crate::reference_format::invalid("fixture opener failure"))
+            },
+        );
+        assert!(result.is_err());
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 71);
+        assert_eq!(before.stage - after.stage, 73);
+        assert_eq!(before.resident - after.resident, 79);
+    }
+
+    #[test]
+    fn conservative_missing_or_unaffordable_upper_does_not_invoke_opener() {
+        for upper in [false, true] {
+            let mut b = Budget::hot();
+            if upper {
+                b.resident(b.remaining_allowance().resident - 78).unwrap();
+            }
+            let result: Result<(), _> = with_open_budget(
+                &Adapter {
+                    conservative: true,
+                    upper,
+                },
+                asset(),
+                b"qa",
+                &mut b,
+                |_, _, _| panic!("must reject before opening"),
+            );
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
+    fn ordinary_unbounded_opener_keeps_existing_charges() {
+        let mut b = Budget::hot();
+        let before = b.remaining_allowance();
+        with_open_budget(
+            &Adapter {
+                conservative: false,
+                upper: false,
+            },
+            asset(),
+            b"qa",
+            &mut b,
+            |scope, _, bounded| {
+                assert!(!bounded);
+                charge(scope, 2, 3, 5)?;
+                Ok(((), None))
+            },
+        )
+        .unwrap();
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 2);
+        assert_eq!(before.stage - after.stage, 3);
+        assert_eq!(before.resident - after.resident, 5);
+    }
+
+    #[test]
+    fn ordinary_bounded_opener_keeps_original_metrics_settlement() {
+        let mut b = Budget::hot();
+        let before = b.remaining_allowance();
+        with_open_budget(
+            &Adapter {
+                conservative: false,
+                upper: true,
+            },
+            asset(),
+            b"qa",
+            &mut b,
+            |_, _, bounded| {
+                assert!(bounded);
+                Ok((
+                    (),
+                    Some(ProjectDomainPreparationMetrics {
+                        canonical_bytes: 2,
+                        snapshot_bytes: 1,
+                        snapshot_rows: 1,
+                        retained_bytes: 10,
+                        static_schema_bytes: 1,
+                        style_projection_bytes: 0,
+                        style_work_units: 0,
+                        style_staged_bytes: 0,
+                    }),
+                ))
+            },
+        )
+        .unwrap();
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 28);
+        assert_eq!(before.stage - after.stage, 40);
+        assert_eq!(before.resident - after.resident, 10);
+    }
+}

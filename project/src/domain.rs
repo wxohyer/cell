@@ -39,6 +39,18 @@ pub trait ProjectDomainWorkingState: Send + Sync {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError>;
+    /// Project supplies the original command/source identity when it exists.
+    /// Pure legacy proofs may pass None; domains needing identity allocation
+    /// must reject a missing context instead of deriving birth from semantic IDs.
+    fn prepare_action_with_context(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        _context: Option<&ProjectDomainPrepareContext>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        self.prepare_action(asset, revision, request)
+    }
     /// Opt in only when the exact prepared action is proven to preserve the
     /// complete current author state. Project calls this after authorization
     /// and preparation, and also requires both semantic diffs to be empty.
@@ -51,6 +63,31 @@ pub trait ProjectDomainWorkingState: Send + Sync {
         _prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
         Ok(false)
+    }
+    /// Default false preserves the existing decoder/encoding order and charges.
+    /// True requires the complete preflight and retained-root contracts below.
+    fn requires_transition_budget(&self) -> bool {
+        false
+    }
+    /// Core prepays encoded_delta_bytes before calling this hook. A read-only,
+    /// allocation-free O(delta input) visitor may inspect the local payload;
+    /// owning-root accounting must remain cached O(1). Never encode, walk,
+    /// clone or allocate the author body for this bound.
+    /// Required when requires_transition_budget is true; returning None in that
+    /// mode is a missing accounting contract and cannot select a legacy path.
+    fn transition_upper_bound(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+        _encoded_delta_bytes: u64,
+    ) -> Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+    /// Conservative total retained allocation of this immutable root, maintained
+    /// incrementally with the root. Required for an opted-in transition; this is
+    /// an admission bound, not a charge for allocating the entire root again.
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        None
     }
     /// Check complete identity, exact old values and budgets before returning a new body.
     /// Errors must leave the original body unchanged. Recovery uses this same reducer.
@@ -70,6 +107,44 @@ pub struct ProjectDomainDeltaResult {
     pub delta: serde_json::Value,
     pub diff: SemanticDiff,
     pub reverse_diff: SemanticDiff,
+}
+
+/// Original typed-prepare identity data, not an authorization or publication
+/// token. Replay reconstructs it from the stored Author request, never a delta.
+/// Construction neither allocates an identity nor advances any revision/cursor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainPrepareContext {
+    project: db::ProjectId,
+    asset: AssetId,
+    command_id: crate::ProjectCommandId,
+    source_cursor: crate::ProjectEditCursor,
+}
+impl ProjectDomainPrepareContext {
+    pub fn new(
+        project: db::ProjectId,
+        asset: AssetId,
+        command_id: crate::ProjectCommandId,
+        source_cursor: crate::ProjectEditCursor,
+    ) -> Self {
+        Self {
+            project,
+            asset,
+            command_id,
+            source_cursor,
+        }
+    }
+    pub fn project(self) -> db::ProjectId {
+        self.project
+    }
+    pub fn asset(self) -> AssetId {
+        self.asset
+    }
+    pub fn command_id(self) -> crate::ProjectCommandId {
+        self.command_id
+    }
+    pub fn source_cursor(self) -> crate::ProjectEditCursor {
+        self.source_cursor
+    }
 }
 
 pub(crate) fn verified_noop_action(
@@ -366,6 +441,15 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Explicit conservative opener accounting, independent of cached metrics.
+    /// Requires a complete working_state_open_upper_bound; Core consumes that
+    /// entire reservation even on success. The opener must itself enforce its
+    /// typed root's retained-allocation admission bound. Default false preserves
+    /// the existing metrics-based settlement and unbounded adapter path.
+    fn conservative_working_state_open_budget(&self) -> bool {
+        false
+    }
+
     /// 默认关闭的同一读取作业内完整owning root复用合同；独立于action准入。
     /// 只有已证明当前opener全部规则可在不再构造owning root时重核的Adapter启用。
     /// Core仍调用原working_state_open_upper_bound并在同一同步escrow内执行下方hook；
@@ -421,6 +505,9 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// 显式为原 typed reducer/合法 None 尝试提供独立费用。Full 的缺失上界、
     /// F 阶段溢出或窄 profile 不得阻止已具备此上界的合法 typed Some。
+    /// source.requires_transition_budget 为 true 时，Core 先按 request_bytes
+    /// 预收输入扫描 work；允许无分配只读 O(request 输入) visitor，作者根统计
+    /// 仍须缓存 O(1)，不能扫描、编码或克隆作者正文来计算上界。
     fn typed_action_upper_bound(
         &self,
         _asset: AssetId,
@@ -438,6 +525,10 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// 必须由完整request/reference查找、static_schema及style分项覆盖。Core仍先
     /// 锁定原typed A；Full另核当前完整A/F资格并锁定max(Atyped,Afull)。
     /// 未证明此validator闭集的Adapter保持false，沿原完整cause及费用。
+    /// 唯一native例外仅限非Full、requires_transition_budget且缓存retained根上界
+    /// 有效的同作业已完整验证cause：成功validator必须纯借用，不分配heap/JSON/
+    /// candidate/Root/Diff或产生全局留存副作用。Core仍先锁原typed A峰值，
+    /// 只结算当前请求/引用查找work，不授予语义、权限或物理材料信用。
     fn supports_retained_cause_validation(&self) -> bool {
         false
     }
@@ -989,4 +1080,99 @@ pub(crate) fn initialize_recovery_working_states(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod prepare_context_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    struct Legacy;
+    impl ProjectDomainWorkingState for Legacy {
+        fn schema(&self) -> &str {
+            "qa.prepare-context"
+        }
+        fn encoded_size_upper_bound(&self) -> usize {
+            1
+        }
+        fn prepare_action(
+            &self,
+            _: AssetId,
+            revision: u64,
+            _: &SemanticActionRequest,
+        ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+            Ok(Some(ProjectDomainDeltaResult {
+                delta: revision.into(),
+                diff: Default::default(),
+                reverse_diff: Default::default(),
+            }))
+        }
+        fn transition(
+            &self,
+            _: &serde_json::Value,
+            _: bool,
+        ) -> Result<std::sync::Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+            unreachable!("prepare-context fixture")
+        }
+        fn encode(&self) -> Vec<u8> {
+            panic!("context must not encode")
+        }
+        fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn prepare_context_preserves_original_identity_without_advancing_cursor() {
+        let mut ids = SequenceIdGenerator::new(0x3dc902);
+        let project = ids.generate();
+        let asset = ids.generate();
+        let command = ids.generate();
+        let source = crate::ProjectEditCursor {
+            session: ids.generate(),
+            seq: u64::MAX,
+        };
+        let context = ProjectDomainPrepareContext::new(project, asset, command, source);
+        assert_eq!(context.project(), project);
+        assert_eq!(context.asset(), asset);
+        assert_eq!(context.command_id(), command);
+        assert_eq!(context.source_cursor(), source);
+        let other = ProjectDomainPrepareContext::new(project, asset, ids.generate(), source);
+        assert_ne!(context, other);
+    }
+
+    #[test]
+    fn default_prepare_context_delegates_legacy_behavior_for_some_and_none() {
+        let mut ids = SequenceIdGenerator::new(0x3dc903);
+        let asset: AssetId = ids.generate();
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: cell_semantics::SemanticRef::persistent(
+                "qa.context".parse().unwrap(),
+                *asset.as_raw(),
+            ),
+            operation: "qa.context".parse().unwrap(),
+            arguments: Default::default(),
+            expected_revision: Some(7),
+            dry_run: false,
+        };
+        let context = ProjectDomainPrepareContext::new(
+            ids.generate(),
+            asset,
+            ids.generate(),
+            crate::ProjectEditCursor {
+                session: ids.generate(),
+                seq: u64::MAX,
+            },
+        );
+        for source in [None, Some(&context)] {
+            let prepared = Legacy
+                .prepare_action_with_context(asset, 7, &request, source)
+                .unwrap()
+                .unwrap();
+            assert_eq!(prepared.delta, serde_json::Value::from(7u64));
+            assert!(prepared.diff.changes.is_empty());
+            assert!(prepared.reverse_diff.changes.is_empty());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # Blueprint 600–700 节点存储与编辑实施计划
 
-> 状态：2026-10-30 用户已授权按顺序实施；S0 限定 Native 基线已采集，S1 首片准备，S2–S5 尚未开始。
+> 状态：2026-10-30 用户已授权按顺序实施；S0 限定 Native 基线已采集，S1a 局部节点创建已有定向验证，600 冷开及 S1 连线剩余首红见实施记录，S2–S5 尚未开始。
 > 源码观察基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，2026-10-30。
 > 先完成 S0 再进入后续阶段；具体 wire 按阶段冻结，用户原项目清理不在本轮授权内。
 
@@ -289,7 +289,7 @@ wasm 检查；最终按跨 crate 风险运行 workspace/all-targets 门。先读
 | --- | --- | --- |
 | 设计和实施计划 | 已审查，用户授权实施 | 审查边界、阶段门和具体格式待审项 |
 | S0 | NATIVE BASELINE CAPTURED | 原始 Native 数据/首红已留证；GUI/Web/充分分布与未覆盖操作仍待对应阶段补齐，不称产品门通过 |
-| S1 | READY FOR FIRST SLICE | 先 node_create 局部成员根/delta/完整 Diff；正式消费者及冷回放同片验证 |
+| S1 | IN PROGRESS（S1a） | 先 node_create 局部成员根/delta/完整 Diff；编码中，正式消费者及冷回放待验 |
 | S2 | NOT STARTED | 真实连续输入、局部回显和结果消费通过 |
 | S3 | NOT STARTED | 唯一新格式的生产页、Saved、消费者与恢复同片闭合 |
 | S4 | NOT STARTED | 完整根证明、隔离真实删除与回收后能力通过 |

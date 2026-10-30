@@ -24,6 +24,10 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
+#[path = "incremental_adapter/node_budget.rs"]
+pub(crate) mod node_budget;
+#[path = "incremental_adapter/node_insert.rs"]
+pub(crate) mod node_insert;
 #[cfg(test)]
 #[path = "incremental_adapter/property_tests.rs"]
 mod property_tests;
@@ -177,6 +181,8 @@ struct Base {
     required_enabled: BTreeSet<SemanticRef>,
     references: Vec<ProjectDomainAssetReference>,
     registry: BlueprintNodeRegistry,
+    retained_native: u64,
+    create_profiles: BTreeMap<String, node_budget::CreateProfile>,
 }
 
 #[derive(Clone)]
@@ -196,6 +202,7 @@ impl PartialEq for NodeImage {
 struct Working {
     base: Arc<Base>,
     node_tables: NodeTables,
+    node_indexes: Option<node_insert::NodeIndexes>,
     changed_nodes: PersistentAuthorMap<NodeKey, ()>,
     collection_edit_stats: CollectionEditStats,
     schema: &'static str,
@@ -204,6 +211,8 @@ struct Working {
     variables: DeclarationMembers<VariableDeclaration>,
     interfaces: DeclarationMembers<InterfaceDeclaration>,
     groups: GroupTables,
+    aux_native: u64,
+    retained_native: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -387,9 +396,10 @@ fn open(
     schema: &'static str,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let definition = document.definition();
+    let standalone = matches!(document, Document::Program(_));
+    let mut locations = BTreeMap::new();
     let mut node_tables = NodeTables::default();
     let mut required_enabled = BTreeSet::new();
-    let mut locations = BTreeMap::new();
     let mut text_bytes = 0;
     for (graph_index, graph) in definition.graphs.iter().enumerate() {
         // This is the exact cold Definition rule: a graph containing its
@@ -407,6 +417,9 @@ fn open(
             graph: graph.id,
         };
         for (node_index, node) in graph.data.nodes.iter().enumerate() {
+            if !standalone {
+                locations.insert((graph.id, node.id), (graph_index, node_index));
+            }
             text_bytes += node_text(node);
             if function_graph
                 && matches!(
@@ -416,7 +429,6 @@ fn open(
             {
                 required_enabled.insert(node_semantic_ref(asset.into_raw(), target, node.id));
             }
-            locations.insert((graph.id, node.id), (graph_index, node_index));
             let image = NodeImage {
                 node: Arc::new(node.clone()),
                 presentation: graph.data.presentation.nodes.get(&node.id).cloned(),
@@ -445,7 +457,53 @@ fn open(
         }
         groups = groups.inserted(graph.id, entries).0;
     }
-    Ok(Arc::new(Working {
+    let node_indexes = if standalone {
+        Some(node_insert::NodeIndexes::cold(definition)?)
+    } else {
+        None
+    };
+    let registry = BlueprintNodeRegistry::new();
+    let (profiles, aux_native, retained_native) = if let Some(indexes) = &node_indexes {
+        let profiles = node_budget::create_profiles(asset, definition, &registry)?;
+        let doc_native = match &document {
+            Document::Program(d) => node_budget::native(d, false)?,
+            _ => unreachable!(),
+        };
+        let mut aux_native = 0u64;
+        for v in &definition.variables {
+            aux_native = node_budget::sum(&[aux_native, node_budget::variable_native(v)?, 1024])?;
+        }
+        for v in &definition.interfaces {
+            aux_native = node_budget::sum(&[aux_native, node_budget::interface_native(v)?, 1024])?;
+        }
+        for graph in &definition.graphs {
+            for group in graph.data.presentation.groups.values() {
+                aux_native =
+                    node_budget::sum(&[aux_native, node_budget::native(group, true)?, 512])?;
+            }
+        }
+        let retained_native = node_budget::sum(&[
+            doc_native,
+            indexes.payload_native(),
+            node_budget::members(indexes.live_count(), 0)?,
+            aux_native,
+            node_budget::registry_native(&registry)?,
+            node_budget::profiles_native(&profiles)?,
+            node_budget::native(&references, false)?,
+            node_budget::native(&required_enabled, false)?,
+            node_budget::map::<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>(
+                definition.graphs.len(),
+            )?,
+            bytes.len() as u64,
+            std::mem::size_of::<BlueprintDefinition>() as u64
+                + std::mem::size_of::<Base>() as u64
+                + 4096,
+        ])?;
+        (profiles, aux_native, retained_native)
+    } else {
+        (BTreeMap::new(), 0, 0)
+    };
+    let mut opened = Working {
         groups,
         variables,
         interfaces,
@@ -453,6 +511,9 @@ fn open(
         text_bytes,
         schema,
         node_tables: node_tables.clone(),
+        node_indexes,
+        aux_native,
+        retained_native: 0,
         changed_nodes: PersistentAuthorMap::default(),
         collection_edit_stats: CollectionEditStats::default(),
         base: Arc::new(Base {
@@ -463,12 +524,54 @@ fn open(
             initial_nodes: node_tables,
             required_enabled,
             references,
-            registry: BlueprintNodeRegistry::new(),
+            registry,
+            retained_native,
+            create_profiles: profiles,
         }),
-    }))
+    };
+    opened.refresh_retained_native()?;
+    if standalone {
+        let bound = node_budget::opening_bound_after_reservation(bytes)?;
+        if opened.retained_native > bound.resident_bytes {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "Blueprint opened native root exceeds prepaid shape bound",
+            ));
+        }
+    }
+    Ok(Arc::new(opened))
 }
 
 impl Working {
+    fn indexes(&self) -> &node_insert::NodeIndexes {
+        self.node_indexes
+            .as_ref()
+            .expect("standalone indexed author root")
+    }
+    fn refresh_retained_native(&mut self) -> Result<(), ProjectCommandError> {
+        let Some(indexes) = &self.node_indexes else {
+            self.retained_native = 0;
+            return Ok(());
+        };
+        self.retained_native = node_budget::sum(&[
+            self.base.retained_native,
+            indexes.retained_native()?,
+            node_budget::members(
+                indexes.live_count(),
+                indexes.known_count().saturating_sub(indexes.live_count()),
+            )?,
+            node_budget::map::<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>(
+                self.node_tables.len(),
+            )?,
+            node_budget::map::<NodeKey, ()>(self.changed_nodes.len())?,
+            self.aux_native,
+            node_budget::map::<GraphId, PersistentAuthorMap<PresentationId, CollapsedGroup>>(
+                self.groups.len(),
+            )?,
+            std::mem::size_of::<Self>() as u64 + 256,
+        ])?;
+        Ok(())
+    }
     /// Shared exact original-byte fast-path predicate for standalone and embedded
     /// hosts. Called only at explicit encoding boundaries, never to read a slice.
     fn is_original(&self) -> bool {
@@ -552,12 +655,11 @@ impl Working {
                 .collect();
         }
     }
-    fn base_image(&self, key: NodeKey) -> &NodeImage {
+    fn base_image(&self, key: NodeKey) -> Option<&NodeImage> {
         self.base
             .initial_nodes
             .get(&key.0)
             .and_then(|nodes| nodes.get(&key.1))
-            .expect("cold node identity")
     }
     fn image(&self, target: &SemanticRef) -> Result<(NodeKey, NodeImage), ProjectCommandError> {
         let (owner, GraphTarget::Definition { definition, graph }, node) =
@@ -574,20 +676,34 @@ impl Working {
         Ok(((graph, node), image.clone()))
     }
     fn apply_node_images(&self, definition: &mut BlueprintDefinition) {
-        for (key, _) in self.changed_nodes.iter() {
-            let (graph, index) = self.base.locations[key];
-            let image = self
-                .node_tables
-                .get(&key.0)
-                .and_then(|nodes| nodes.get(&key.1))
-                .expect("current node identity");
-            let data = &mut definition.graphs[graph].data;
-            data.nodes[index] = image.node.as_ref().clone();
-            match &image.presentation {
-                Some(presentation) => {
+        if self.node_indexes.is_some() {
+            for graph in &mut definition.graphs {
+                let members = self
+                    .node_tables
+                    .get(&graph.id)
+                    .expect("validated graph member root");
+                graph.data.nodes = members
+                    .iter()
+                    .map(|(_, image)| image.node.as_ref().clone())
+                    .collect();
+                graph.data.presentation.nodes = members
+                    .iter()
+                    .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
+                    .collect();
+            }
+        } else {
+            for (key, _) in self.changed_nodes.iter() {
+                let (graph, index) = self.base.locations[key];
+                let image = self
+                    .node_tables
+                    .get(&key.0)
+                    .and_then(|nodes| nodes.get(&key.1))
+                    .expect("current node identity");
+                let data = &mut definition.graphs[graph].data;
+                data.nodes[index] = image.node.as_ref().clone();
+                if let Some(presentation) = &image.presentation {
                     data.presentation.nodes.insert(key.1, presentation.clone());
-                }
-                None => {
+                } else {
                     data.presentation.nodes.remove(&key.1);
                 }
             }
@@ -675,26 +791,25 @@ impl Working {
                 {
                     return Err(invalid("library mode delta old image differs"));
                 }
-                // The only signature-changing overlay keeps the base topology.
-                // Validate identities against every current overlay, not just the
-                // cold document, so hostile deltas cannot alias another new Pin.
-                let mut pins = std::collections::BTreeSet::new();
-                for (graph, members) in self.node_tables.iter() {
-                    for (id, current) in members.iter() {
-                        let node = if (*graph, *id) == key {
-                            replacement.as_ref()
-                        } else {
-                            current.node.as_ref()
-                        };
-                        if node.pins.iter().any(|pin| !pins.insert(*pin)) {
-                            return Err(invalid(
-                                "library mode delta duplicates a persistent Pin identity",
-                            ));
+                if self.node_indexes.is_none() {
+                    let mut pins = BTreeSet::new();
+                    for (graph, members) in self.node_tables.iter() {
+                        for (id, current) in members.iter() {
+                            let node = if (*graph, *id) == key {
+                                replacement.as_ref()
+                            } else {
+                                current.node.as_ref()
+                            };
+                            if node.pins.iter().any(|pin| !pins.insert(*pin)) {
+                                return Err(invalid(
+                                    "library mode delta duplicates a persistent Pin identity",
+                                ));
+                            }
                         }
                     }
-                }
-                if pins.len() > DefinitionLimits::default().ports {
-                    return Err(invalid("library mode exceeds definition port budget"));
+                    if pins.len() > DefinitionLimits::default().ports {
+                        return Err(invalid("library mode exceeds definition port budget"));
+                    }
                 }
                 image.node = Arc::new(replacement.as_ref().clone());
                 image.presentation = replacement_presentation.clone();
@@ -815,7 +930,18 @@ impl Working {
             .and_then(|bytes| bytes.checked_sub(refund))
             .filter(|bytes| *bytes <= MAX_BODY_BYTES)
             .ok_or_else(|| invalid("incremental document byte budget exceeded"))?;
-        let changed = image != *self.base_image(key);
+        let changed = self.base_image(key) != Some(&image);
+        let node_indexes = if let Some(indexes) = &self.node_indexes {
+            let mut indexes = indexes.replaced(key, Some(&old.node), Some(&image.node), false)?;
+            indexes.update_presentation(
+                key.0,
+                old.presentation.is_some(),
+                image.presentation.is_some(),
+            )?;
+            Some(indexes)
+        } else {
+            None
+        };
         let members = self
             .node_tables
             .get(&key.0)
@@ -832,10 +958,18 @@ impl Working {
         let collection_edit_stats = member_stats
             .checked_add(graph_stats)
             .and_then(|s| s.checked_add(change_stats))
+            .and_then(|s| {
+                s.checked_add(
+                    node_indexes
+                        .as_ref()
+                        .map_or(CollectionEditStats::default(), |i| i.work()),
+                )
+            })
             .map_err(|_| invalid("collection work count overflow"))?;
-        Ok(Self {
+        let mut state = Self {
             base: self.base.clone(),
             node_tables,
+            node_indexes,
             changed_nodes,
             collection_edit_stats,
             schema: self.schema,
@@ -844,7 +978,11 @@ impl Working {
             variables: self.variables.clone(),
             interfaces: self.interfaces.clone(),
             groups: self.groups.clone(),
-        })
+            aux_native: self.aux_native,
+            retained_native: 0,
+        };
+        state.refresh_retained_native()?;
+        Ok(state)
     }
 }
 
@@ -1114,21 +1252,15 @@ impl Working {
         let mut current = self.base.document.definition().graphs[graph_index]
             .data
             .clone();
-        // Project owns the current typed body; overlay its accepted values before
-        // calculating layout. No saved-byte cache or GUI projection is consulted.
-        for node in &mut current.nodes {
-            let reference = node_semantic_ref(asset.into_raw(), target, node.id);
-            let (_, image) = self.image(&reference)?;
-            *node = image.node.as_ref().clone();
-            match image.presentation {
-                Some(presentation) => {
-                    current.presentation.nodes.insert(node.id, presentation);
-                }
-                None => {
-                    current.presentation.nodes.remove(&node.id);
-                }
-            }
-        }
+        let members = self.node_tables.get(&graph).expect("checked graph members");
+        current.nodes = members
+            .iter()
+            .map(|(_, image)| image.node.as_ref().clone())
+            .collect();
+        current.presentation.nodes = members
+            .iter()
+            .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
+            .collect();
         let candidate = organization::reduce_organization(&current, &operation)
             .map_err(|error| invalid(error.to_string()))?;
         let mut only_positions = current.presentation.clone();
@@ -1522,6 +1654,15 @@ impl Working {
                 if let Some(value) = after_default {
                     replacement.default.clone_from(value);
                 }
+                if self.node_indexes.is_some() {
+                    state.aux_native = state
+                        .aux_native
+                        .checked_sub(node_budget::variable_native(variable)?)
+                        .and_then(|n| {
+                            n.checked_add(node_budget::variable_native(&replacement).ok()?)
+                        })
+                        .ok_or_else(|| invalid("variable native cache overflow"))?;
+                }
                 let (members, work) = self.variables.replace_exact(&id, variable, replacement)?;
                 state.variables = members;
                 state.collection_edit_stats = work;
@@ -1541,6 +1682,15 @@ impl Working {
                 }
                 let mut replacement = interface.clone();
                 replacement.name.clone_from(after_name);
+                if self.node_indexes.is_some() {
+                    state.aux_native = state
+                        .aux_native
+                        .checked_sub(node_budget::interface_native(interface)?)
+                        .and_then(|n| {
+                            n.checked_add(node_budget::interface_native(&replacement).ok()?)
+                        })
+                        .ok_or_else(|| invalid("interface native cache overflow"))?;
+                }
                 let (members, work) = self.interfaces.replace_exact(&id, interface, replacement)?;
                 state.interfaces = members;
                 state.collection_edit_stats = work;
@@ -1554,6 +1704,7 @@ impl Working {
             .and_then(|bytes| bytes.checked_add(new_size))
             .filter(|bytes| *bytes <= MAX_BODY_BYTES)
             .ok_or_else(|| invalid("member document budget exceeded"))?;
+        state.refresh_retained_native()?;
         Ok(state)
     }
 
@@ -2075,6 +2226,29 @@ impl Working {
 }
 
 impl ProjectDomainWorkingState for Working {
+    fn requires_transition_budget(&self) -> bool {
+        matches!(self.base.document, Document::Program(_))
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        self.requires_transition_budget()
+            .then_some(self.retained_native)
+    }
+    fn transition_upper_bound(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        if !self.requires_transition_budget() {
+            return Ok(None);
+        }
+        Ok(Some(node_budget::transition_upper(
+            self,
+            delta,
+            encoded_delta_bytes,
+            reverse,
+        )?))
+    }
     fn schema(&self) -> &str {
         self.schema
     }
@@ -2204,16 +2378,42 @@ impl ProjectDomainWorkingState for Working {
         }
         Ok(verified.delta.get("library_error_mode_noop").is_some())
     }
+    fn prepare_action_with_context(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        context: Option<&cell_project::ProjectDomainPrepareContext>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.node_create"
+            && matches!(self.base.document, Document::Program(_))
+            && self.schema == PROGRAM_SCHEMA
+        {
+            let context = context.ok_or_else(|| {
+                invalid("node_create requires the original Project command preparation context")
+            })?;
+            return self.prepare_node_insert(asset, revision, request, context);
+        }
+        self.prepare_action(asset, revision, request)
+    }
     fn prepare_action(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.node_create" {
+            if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA
+            {
+                return Ok(None);
+            }
+            return Err(invalid(
+                "node_create requires the original Project command preparation context",
+            ));
+        }
         if matches!(
             request.operation.as_str(),
-            "blueprint.node_create"
-                | "blueprint.node_delete"
+            "blueprint.node_delete"
                 | "blueprint.nodes_delete"
                 | "blueprint.pin_connect"
                 | "blueprint.pin_disconnect"
@@ -2479,6 +2679,14 @@ impl ProjectDomainWorkingState for Working {
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         if delta.get("property_noop").is_some() {
             return Err(invalid("property no-op proof cannot be replayed"));
+        }
+        if delta.get("node_insert").is_some() {
+            node_insert::validate_persisted(self.base.asset, delta)?;
+            let insert =
+                serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
+            return self
+                .apply_node_insert(&insert, reverse)
+                .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>);
         }
         if delta.get("topology").is_some() {
             topology::validate_persisted(self.base.asset, delta)?;

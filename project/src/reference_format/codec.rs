@@ -73,6 +73,10 @@ pub(crate) struct Budget {
     resident: u64,
 }
 impl Budget {
+    pub(crate) const HOT_WORK_UNITS: u64 = 256 << 20;
+    pub(crate) const HOT_STAGED_BYTES: u64 = 64 << 20;
+    pub(crate) const HOT_RESIDENT_BYTES: u64 = 64 << 20;
+    pub(crate) const COLD_RESIDENT_BYTES: u64 = 256 << 20;
     /// 一个接受前准备作业只建立一次总额度。领域语义仍使用原 Hot 上限；
     /// 历史精确准入在让出 Host 后消费该作业剩余额度，More、trim 与续接均不重置。
     /// 这不是已接受 pending/WAL 的额度，也不提高其驻留、逻辑字节或历史上限。
@@ -230,7 +234,7 @@ impl Budget {
             logical_io: 2 << 30,
             work: 16 << 30,
             staged: 2 << 30,
-            resident: 256 << 20,
+            resident: Self::COLD_RESIDENT_BYTES,
         }
     }
     pub fn hot() -> Self {
@@ -241,9 +245,9 @@ impl Budget {
             visit_exhausted: false,
             visits: 256,
             logical_io: 64 << 20,
-            work: 256 << 20,
-            staged: 64 << 20,
-            resident: 64 << 20,
+            work: Self::HOT_WORK_UNITS,
+            staged: Self::HOT_STAGED_BYTES,
+            resident: Self::HOT_RESIDENT_BYTES,
         }
     }
     fn take(axis: &mut u64, n: u64, label: &str) -> Result<()> {

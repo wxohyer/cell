@@ -570,9 +570,15 @@ fn prepare_execute(
     };
     authorize(t, &binding.request.command, *asset, "project.domain.edit")?;
     let slot = t.slot(*asset)?;
+    let context = crate::ProjectDomainPrepareContext::new(
+        t.author.catalog.project_id,
+        *asset,
+        binding.request.command.command_id,
+        binding.request.expected,
+    );
     let prepared = slot
         .reducer
-        .prepare_action(*asset, slot.image.0.revision, request)?
+        .prepare_action_with_context(*asset, slot.image.0.revision, request, Some(&context))?
         .ok_or_else(|| error("schema unsupported"))?;
     if crate::domain::verified_noop_action(
         slot.reducer.as_ref(),

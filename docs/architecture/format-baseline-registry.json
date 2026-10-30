@@ -3015,6 +3015,11 @@
       "owner": "editor/ui/src/structure_effect.rs",
       "type": "StructureEffect",
       "reason": "Strict schema-1 cell.ui.structure_effect nested reversible UI structure payload in Project typed history. Original request, exact asset/revision and canonical before/after are validated through the full UI reducer; same-value proof is ephemeral, 4 MiB delta/8 MiB paired Diff do not create a second author envelope."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "type": "NodeInsert",
+      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside descriptor delta_version=3; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
     }
   ],
   "codec_entrypoint_audit": [
@@ -3863,6 +3868,11 @@
       "owner": "project/src/reference_format/history_ledger/reuse.rs",
       "format": "cell.project.reference.history_root",
       "policy": "Process-only node-prefix allocation accounting for exactly three same-state new-empty append-only maps: ReuseCauseScratch.visited and EntryReuse.bytes_read/facts_read. Actual Vacant insertion prepays cumulative Native node-prefix stage and unchanged resident delta; old worst split/search work remains. Existing-key replace allocates no nodes. Wrapper no Clone/import/remove/clear/mutable-map API; readonly Deref can clone a separate bare map but cannot import paid nodes/capacity back. Same-table epoch allocation is not fresh/strong fact credit; original epochs/read/hash rules remain. Entries/causes/resolved, generic reserve helper, IO/current hooks/None/upper/pools/wire unchanged. No new Serde/DTO/version/family/Role/holder/cross-state credit."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Standalone conservative opening preflight only: a borrowed shape DeserializeSeed over serde_json::Deserializer::from_slice after scan work/stage reservation, followed by the unchanged owning strict Program codec under full escrow. It constructs no author DTO, emits no JSON and provides no persisted validation/permission credit. Explicit entrypoint review because the legacy direct serde_json::<function> scanner does not inventory associated Deserializer constructors; no scanner/checker rule was relaxed."
     }
   ],
   "serialization_boundary_audit": [
@@ -4808,8 +4818,8 @@
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "transition",
       "serde_call": "serde_json::from_value",
-      "count": 4,
-      "review": "nested_dto_or_third_party; decodes bounded TopologyDelta, MemberDelta, MoveBatch or NodeDelta; topology dispatch first validates the strict schema-1 asset/GraphRef payload, then apply_topology verifies the exact current before image and complete owning Program codec; all four remain internal recovery/history deltas, not author envelopes",
+      "count": 5,
+      "review": "nested_dto_or_third_party; strict current standalone NodeInsert plus existing TopologyDelta/MemberDelta/MoveBatch/NodeDelta variants; insert dispatch verifies owning asset/graph and complete original request, then exact current member/identity/order in transition; no legacy create fallback or embedded capability expansion",
       "families": []
     },
     {
@@ -8754,6 +8764,38 @@
       "families": [
         "cell.ui"
       ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "function": "validate_persisted",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor3 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "function": "apply_node_insert",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Bounded NodeInsert canonical local bytes for exact resident insert binding; no author document encoding or persisted validation credit",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "function": "apply_node_insert",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 2,
+      "review": "Local NodeData/presentation byte contribution under existing canonical Program indentation; exact add/remove accounting across cold reconstruction, not a second author document writer",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "function": "apply_node_insert",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party; exact JSON key byte length for the local NodeId presentation map entry, included in canonical add/remove accounting; not an independent author document serialization",
+      "families": []
     }
   ]
 }

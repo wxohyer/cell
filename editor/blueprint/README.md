@@ -29,18 +29,22 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 普通独立 Program 的节点创建使用局部 NodeInsert（schema2），以原 Project CID 和
 source cursor 绑定出生身份，只记录真实新增节点／Pin、presentation 与稳定末尾锚；
 正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
-显式物化与保存使用。当前 standalone descriptor.delta_version 为3，只接受该当前
+显式物化与保存使用。当前 standalone descriptor.delta_version 为4，只接受该当前
 codec，不读取此前内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
 canonical program1、working2、Project Reference3 保持，Library/embedded 不联动升版。
 具体已验结果与600冷开、连线剩余首红见
 [700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
-S1b准备片为Program建立当前边顺序、Pin邻接和route的持久根，借用
+S1b为Program建立当前边顺序、Pin邻接和route的持久根，借用
 `connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
-统一安装当前根，App显示DTO在消费处collect。当前连接producer仍使用下述完整拓扑，
-没有提前切换descriptor。新费用缓存仅在Program已有payload map内；有限Float.value
+统一安装当前根，App显示DTO在消费处collect。连接/断开使用局部WireDelta1，按真实
+邻接闭包记录删除段、稳定存活锚和route，反向恢复原顺序与浮点位，不带完整graph或
+attachment。descriptor4明确拒绝旧standalone topology wire载荷，瞬态wire_noop不可
+持久或回放。新费用缓存仅在Program已有payload map内；有限Float.value
 在四个原局部门均获证明后免去不会执行的索引重建预留，其余情况保持保守。
-只读connection/route作者记录Ref用于后续局部Diff，不因此新增Query节点或写能力。
+只读connection/route作者记录Ref描述完整局部Diff，不因此新增Query节点或写能力。
+预算预检借用Value和实际缓存，先预付再两次借用反序列化DTO；不克隆Value，不依赖
+载荷自报闭包降低费用。具体本轮已验范围及尚未通过的整体目标以实施记录为准。
 
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
@@ -51,11 +55,12 @@ S1b准备片为Program建立当前边顺序、Pin邻接和route的持久根，�
 替换目标输入的旧边，执行连接替换源输出的旧边；一次确认进入一次原子事务。断开引脚
 移除该引脚的全部关联边，相关 route 同时清理，Undo 恢复原边顺序、身份和 route。
 
-连线增量冻结完整源／目标 Pin Ref，冷校验从原前像重算允许的边及 route 变化，
+连线增量冻结完整源／目标 Pin Ref，冷校验从当前真实邻接重算允许的边及route闭包，
 禁止借连线修改节点、事件或其它展示字段；完整 owning codec 继续核验类型和来源。
 重复连接和空断开先走正式验证，再以精确临时证明返回零历史、零作者版本变化；
-该证明不能持久化或回放。旧节点增量格式不变，连线仍受原结构预算和独立图范围限制。
-实际验证见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
+该证明不能持久化或回放。节点增量格式保持当前NodeInsert2，连线仍受原结构预算和独立图范围限制。
+当前S1b验证见[存储实施记录](../../docs/development/blueprint-storage-700-progress.md)；
+[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)保留此前界面交付范围。
 第四版将 `blueprint.property_set` 接入相同 Reference producer。普通独立蓝图可修改
 名称、启用、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
 宿主签名和既有声明的节点选择。现有 LibraryCall 的输入／参数覆盖及上下文绑定复用

@@ -11,6 +11,20 @@ use serde::{
 };
 use std::{fmt, mem::size_of};
 
+#[cfg(test)]
+std::thread_local! { static JSON_OUTPUT_WORK:std::cell::Cell<u64> = const {std::cell::Cell::new(0)}; }
+#[cfg(test)]
+pub(super) fn record_json_output_work(bytes: u64) {
+    JSON_OUTPUT_WORK.with(|n| n.set(n.get().checked_add(bytes).expect("test JSON work counter")));
+}
+#[cfg(test)]
+pub(super) fn reset_json_output_work() {
+    JSON_OUTPUT_WORK.with(|n| n.set(0));
+}
+#[cfg(test)]
+pub(super) fn json_output_work() -> u64 {
+    JSON_OUTPUT_WORK.with(|n| n.get())
+}
 /// Owning compact serializer with no output buffer or temporary JSON tree.
 struct CompactCount(u64);
 impl std::io::Write for CompactCount {
@@ -25,9 +39,11 @@ impl std::io::Write for CompactCount {
         Ok(())
     }
 }
-fn compact_count<T: ?Sized + Serialize>(value: &T) -> Result<u64, ProjectCommandError> {
+pub(super) fn compact_count<T: ?Sized + Serialize>(value: &T) -> Result<u64, ProjectCommandError> {
     let mut count = CompactCount(0);
     serde_json::to_writer(&mut count, value).map_err(|e| invalid(e.to_string()))?;
+    #[cfg(test)]
+    record_json_output_work(count.0);
     Ok(count.0)
 }
 #[cfg(test)]
@@ -771,7 +787,14 @@ pub(super) fn opening_bound_after_reservation(
     // object can hold a native typed header, and map entries can hold BTree KV.
     // Two author DTO payloads, raw/canonical buffers, indexes and registry are
     // separately represented in this conservative predecode peak.
+    // Every serialized live Pin ID is an array item. This separately prepays
+    // the B2 position word in each Pin-value Arc; no NonProgram root uses it.
+    let pin_positions = shape
+        .items
+        .checked_mul(node_insert::pin_position_slot_growth())
+        .ok_or_else(|| invalid("Pin position opening bound overflow"))?;
     let resident = sum(&[
+        pin_positions,
         shape
             .strings
             .checked_mul(4)
@@ -887,7 +910,7 @@ pub(super) fn create_profiles(
 }
 // Fee lookup only. This nonallocating parser does NOT authorize an identity;
 // the owning reducer later validates the complete Ref including owner/Definition.
-fn fee_id(value: &str, prefix: &str) -> Option<cell_id::CellId> {
+pub(super) fn fee_id(value: &str, prefix: &str) -> Option<cell_id::CellId> {
     let raw = value.strip_prefix(prefix)?.as_bytes();
     if raw.len() != 36 {
         return None;
@@ -915,7 +938,7 @@ fn fee_id(value: &str, prefix: &str) -> Option<cell_id::CellId> {
     }
     cell_id::CellId::from_bytes(bytes).ok()
 }
-fn cost_graph(path: &str) -> Option<GraphId> {
+pub(super) fn cost_graph(path: &str) -> Option<GraphId> {
     let mut parts = path.split('/');
     if parts.next() != Some("behavior") {
         return None;
@@ -930,7 +953,7 @@ fn cost_graph(path: &str) -> Option<GraphId> {
     }
     Some(graph)
 }
-fn cost_key(path: &str) -> Option<NodeKey> {
+pub(super) fn cost_key(path: &str) -> Option<NodeKey> {
     let (prefix, node) = path.rsplit_once("/nodes/")?;
     Some((
         cost_graph(prefix)?,
@@ -973,6 +996,14 @@ pub(super) fn transition_upper(
     wire: u64,
     reverse: bool,
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    if delta.get("wire_patch").is_some() {
+        return state
+            .wire_transition_upper_value(delta, reverse, wire)
+            .map(|upper| upper.bound);
+    }
+    if delta.get("wire_noop").is_some() {
+        return Err(invalid("wire no-op proof cannot be replayed"));
+    }
     // Core has prepaid the wire scan before this O(kDelta), borrowed visitor.
     // JSON Value clone and the parsed owned DTO can coexist; retain both bounds.
     let temporary = native(delta, true)?
@@ -1217,6 +1248,11 @@ pub(super) fn prepare_upper(
     request: &SemanticActionRequest,
     wire: u64,
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    // Wire preflight must precede generic typed serde: SemanticPath's
+    // serde(into=String) allocates even in an otherwise count-only visitor.
+    if let Some(upper) = state.wire_prepare_upper(request, wire)? {
+        return Ok(upper.bound);
+    }
     // Core prepays request scan work before this borrowed O(kRequest) traversal.
     let request_native = native(request, true)?;
     let argument = |wanted: &str| {

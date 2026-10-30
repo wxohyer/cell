@@ -313,7 +313,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         schema: &str,
         delta: &serde_json::Value,
     ) -> Result<&'static [&'static str], ProjectCommandError> {
-        if delta.get("property_noop").is_some() {
+        if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid_request(
                 "property no-op proof cannot enter persistent history",
             ));
@@ -324,9 +324,19 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "persistent working schema differs",
             ));
         }
-        if delta.get("node_insert").is_some() {
+        if delta.get("wire_patch").is_some() {
+            crate::program_adapter::incremental::wire_patch::validate_persisted(asset, delta)?;
+        } else if delta.get("node_insert").is_some() {
             crate::program_adapter::incremental::node_insert::validate_persisted(asset, delta)?;
         } else {
+            if matches!(
+                delta.get("topology").and_then(serde_json::Value::as_str),
+                Some("pin_connect" | "pin_disconnect")
+            ) {
+                return Err(invalid_request(
+                    "standalone topology wire variant is not current",
+                ));
+            }
             crate::validate_persisted_blueprint_delta(asset, delta)?;
         }
         Ok(&[])
@@ -337,7 +347,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 3,
+            delta_version: 4,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.node_move",

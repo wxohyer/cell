@@ -88,6 +88,12 @@ fn action(
         dry_run: false,
     }
 }
+fn validate_current(asset: AssetId, value: &serde_json::Value) -> Result<(), ProjectCommandError> {
+    use cell_project::ProjectDomainAdapter;
+    crate::BlueprintProjectAdapter::new()
+        .validate_persisted_delta(asset, PROGRAM_SCHEMA, value)
+        .map(|_| ())
+}
 fn open(f: &Fixture) -> Arc<dyn ProjectDomainWorkingState> {
     open_program(f.asset, &encode_program(&f.document).unwrap())
         .unwrap()
@@ -107,8 +113,27 @@ fn apply(
         .prepare_action(f.asset, revision, request)
         .unwrap()
         .unwrap();
-    assert_eq!(prepared.diff, full.diff);
-    assert_eq!(prepared.reverse_diff, full.reverse_diff);
+    // Public relation/count items remain identical to the independent Full
+    // reducer. Local author records independently reconstruct the whole DTO in
+    // both directions; no modified state is discarded from the comparison.
+    let public = |diff: &SemanticDiff| {
+        let mut items:Vec<_>=diff.changes.iter().filter(|c|matches!(c,SemanticChange::RelationAdded{relation}|SemanticChange::RelationRemoved{relation} if relation.kind.as_str()=="blueprint.connected_to")||matches!(c,SemanticChange::PropertyChanged{property,..}if property.as_str()=="blueprint.connection_count")).map(|c|serde_json::to_string(c).unwrap()).collect();
+        items.sort();
+        items
+    };
+    assert_eq!(public(&prepared.diff), public(&full.diff));
+    assert_eq!(public(&prepared.reverse_diff), public(&full.reverse_diff));
+    let before_doc = decode_program(&before).unwrap();
+    let rebuilt = crate::program_adapter::incremental::wire_patch::tests::apply_records(
+        &before_doc,
+        &prepared.diff,
+    );
+    assert_eq!(encode_program(&rebuilt).unwrap(), full.bytes);
+    let restored = crate::program_adapter::incremental::wire_patch::tests::apply_records(
+        &rebuilt,
+        &prepared.reverse_diff,
+    );
+    assert_eq!(encode_program(&restored).unwrap(), before);
     assert_eq!(
         body.prepare_action(f.asset, revision, request)
             .unwrap()
@@ -117,7 +142,12 @@ fn apply(
         prepared.delta,
         "same original request must replan wire-exact"
     );
-    validate_persisted_blueprint_delta(f.asset, &prepared.delta).unwrap();
+    {
+        use cell_project::ProjectDomainAdapter;
+        crate::BlueprintProjectAdapter::new()
+            .validate_persisted_delta(f.asset, PROGRAM_SCHEMA, &prepared.delta)
+            .unwrap();
+    }
     let next = body.transition(&prepared.delta, false).unwrap();
     assert_eq!(next.encode(), full.bytes);
     let cold = open_program(f.asset, &next.encode()).unwrap().unwrap();
@@ -286,7 +316,7 @@ fn wire_noop_is_verified_zero_history_proof_and_cannot_be_persisted_or_replayed(
             body.is_noop_action(f.asset, 2, &request, &prepared)
                 .unwrap()
         );
-        assert!(validate_persisted_blueprint_delta(f.asset, &prepared.delta).is_err());
+        assert!(validate_current(f.asset, &prepared.delta).is_err());
         assert!(body.transition(&prepared.delta, false).is_err());
         assert_eq!(body.encode(), original);
         let mut wrong = request;
@@ -315,14 +345,32 @@ fn wire_rejects_invalid_scopes_types_directions_and_delta_tampering_atomically()
     }
     let request = action(source, Some(destination), 0);
     let prepared = body.prepare_action(f.asset, 0, &request).unwrap().unwrap();
+    assert!(
+        prepared
+            .delta
+            .get("wire_patch")
+            .is_some_and(serde_json::Value::is_object)
+    );
+    assert!(prepared.delta.get("after").is_none() && prepared.delta.get("before").is_none());
     let mut tampered = prepared.delta.clone();
-    tampered["after"]["data"]["nodes"][1]["title"] = serde_json::json!("unrelated change");
-    assert!(validate_persisted_blueprint_delta(f.asset, &tampered).is_err());
+    // WireDelta has no full node image that a payload may quietly edit. An
+    // attempted unrelated-node author write is an unsupported field and must
+    // be rejected by the current standalone decoder, not a legacy helper.
+    tampered.get_mut("wire_patch").unwrap().as_object_mut().unwrap().insert(
+        "node_changes".into(),serde_json::json!([{"target":node_semantic_ref(f.asset.into_raw(),f.graph,f.adds[1]),"title":"unrelated change"}]));
+    assert!(validate_current(f.asset, &tampered).is_err());
     assert!(body.transition(&tampered, false).is_err());
     let mut tampered = prepared.delta.clone();
-    tampered["wire"]["target"] =
+    assert!(
+        tampered
+            .get("wire_patch")
+            .and_then(|p| p.get("target"))
+            .and_then(|t| t.get("reference"))
+            .is_some()
+    );
+    tampered["wire_patch"]["target"]["reference"] =
         serde_json::to_value(pin(&f, f.adds[1], PinDirection::Input, PinType::Number)).unwrap();
-    assert!(validate_persisted_blueprint_delta(f.asset, &tampered).is_err());
+    assert!(validate_current(f.asset, &tampered).is_err());
     let next = body.transition(&prepared.delta, false).unwrap();
     assert!(next.transition(&prepared.delta, false).is_err());
     assert_eq!(body.encode(), original);
@@ -361,8 +409,8 @@ fn wire_result_budget_rejects_net_growth_atomically_after_valid_replacement_plan
         .unwrap()
         .unwrap();
     assert!(json_len(&small.delta) <= MAX_MOVE_DELTA_BYTES);
-    // 普通合法替换通过；另将原作者图置于真实4MiB增量边界。
-    // 大图仍同时受pairedDiff预算约束，不假定这时所有替换均可接受。
+    // Preserve the original large-text document premise. Unrelated comment
+    // bytes belong to neither the local wire receipt nor its result budget.
     let length = (MAX_MOVE_DELTA_BYTES - json_len(&small.delta) - 32) / 2;
     let definition = match &mut f.document.attachment.source {
         BehaviorSource::Inline { definition } => definition,
@@ -378,12 +426,79 @@ fn wire_result_budget_rejects_net_growth_atomically_after_valid_replacement_plan
     let body = open(&f);
     let before = body.encode();
     let growth = connect(&f, f.numbers[0], f.adds[1], PinType::Number, 1);
+    let (grown, receipt) = apply(&f, body.as_ref(), &growth);
+    assert!(json_len(&receipt.delta) < MAX_MOVE_DELTA_BYTES);
     assert_eq!(
-        body.prepare_action(f.asset, 1, &growth)
-            .err()
-            .expect("net growth must exceed real delta budget")
-            .code,
-        ProjectErrorCode::BudgetExceeded
+        graph(grown.as_ref())
+            .presentation
+            .comments
+            .get(&id)
+            .unwrap()
+            .title
+            .len(),
+        length
+    );
+    assert_eq!(
+        body.encode(),
+        before,
+        "successful local planning must not mutate the source"
+    );
+
+    // The negative must exceed the actual local receipt, not an untouched
+    // author field: this route is in the real disconnect adjacency closure.
+    let route_id = ids.generate();
+    let definition = match &mut f.document.attachment.source {
+        BehaviorSource::Inline { definition } => definition,
+        _ => unreachable!(),
+    };
+    let data = &mut definition.graphs[0].data;
+    let edge = data.connections.first().unwrap().clone();
+    data.presentation.routes.insert(
+        route_id,
+        WireRoute {
+            id: route_id,
+            connection: edge.clone(),
+            points: vec![[-0., 0.]],
+            name: Some("r".repeat(MAX_MOVE_DELTA_BYTES + 1)),
+        },
+    );
+    let text = data
+        .presentation
+        .comments
+        .values()
+        .map(|c| c.title.len())
+        .sum::<usize>()
+        + data
+            .presentation
+            .routes
+            .values()
+            .map(|r| r.name.as_ref().map_or(0, String::len))
+            .sum::<usize>();
+    assert!(text < DefinitionLimits::default().text_bytes);
+    definition.validate(DefinitionLimits::default()).unwrap();
+    let bytes = encode_program(&f.document).unwrap();
+    assert!(bytes.len() < 32 * 1024 * 1024);
+    let body = open(&f);
+    let before = body.encode();
+    let disconnect = action(
+        pin_semantic_ref(f.asset.into_raw(), f.graph, edge.from_node, edge.from_pin),
+        None,
+        1,
+    );
+    let error = body
+        .prepare_action(f.asset, 1, &disconnect)
+        .err()
+        .expect("actual removed-route payload must exceed the unchanged delta budget");
+    assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
+    assert!(
+        error.message.contains("wire delta exceeds 4MiB"),
+        "unrelated input rejection is not result-budget evidence: {error:?}"
     );
     assert_eq!(body.encode(), before);
+    println!(
+        "WIRE_REAL_RESULT_BUDGET unrelated_comment={length} local_delta={} valid_input_body={} valid_presentation_text={text} rejected_route_name={}",
+        json_len(&receipt.delta),
+        bytes.len(),
+        MAX_MOVE_DELTA_BYTES + 1
+    );
 }

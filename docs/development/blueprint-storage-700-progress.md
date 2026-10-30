@@ -1,6 +1,6 @@
 # 600～700 节点蓝图存储实施记录
 
-2026-10-30。实施入口：[设计](../architecture/blueprint-storage-700-design.md)、
+2026-10-30 起，接续记录至 2026-10-31。实施入口：[设计](../architecture/blueprint-storage-700-design.md)、
 [分阶段计划](blueprint-storage-700-implementation-plan.md)。本页记录实际执行，
 不以阶段工具完成冒充产品性能或容量完成。
 
@@ -413,15 +413,146 @@ FormatText(args1)→正式`blueprint.property_set`将`blueprint.arguments`改为
 修改Core。具体设计与专项证据在 `s1c/delete-pin-design.md` 和
 `s1c/missing-inverse-provenance-audit.md`；不是S1c已实现或600/700已通过。
 
+### 5.10 B1 checkpoint、B2 内核与公共字段红项
+
+B1当前索引/Float费用证明及共享rule/record Ref前置已提交为
+`8f511b223eb88c7fe3f3964b4233be92604cab4e`。它仍使用descriptor3和原wire producer，
+不是局部连接/断开的正式交付。B2随后新增内部WireDelta1、稳定run锚、严格nullable、
+局部正反应用、完整作者记录Diff和当前LibraryErrorMode邻接入口，尚未接正式分派。
+
+B2首轮multi-run用例的独立oracle误把整数connection_count当Text读取，在进入对应
+分支前panic；原日志保留。r2仅修oracle严格字段分派，并对未知graph加InvalidRequest
+前置及不panic负例，4项内核测试通过，覆盖不连续runs/route负零/全文独立重建、原始
+非canonical当前JSON Undo、空Diff重复连接和同tuple末尾重连。此时局部预算、Pin位次
+缓存、高degree与更多Flow/Library负例仍待接，不能将4项拼成完整B2通过。
+
+独立Reference raw审计确认，`codec::decode`在adapter之前以整个Envelope的规范重编码
+逐字节比较原raw，Value折叠重复键不能通过。3项实际codec回归覆盖规范正控、正确CAS
+digest/length下10个深层重复键变体及Envelope重复字段，全部通过；它们仅证明Role::Delta
+字节入口，不宣称opaque payload是合法Blueprint，也不把Value validator当重复键检测器。
+该单文件测试已独立提交 `3be1363a7173a40dff9bae33a2cc8b3cadb2bc5c`，没有改Core生产解析。
+证据为 `s1b/raw-delta-duplicate-audit.md`、`s1b/raw-r1-exact-*` 与
+`s1b/b2-kernel-r2-exact-*`。本批7项分开记，不并入之前47项同候选计数。
+
+公共字段费用另在隔离detached `8f511b22` 加唯一冻结integration测试上实证：相同
+600节点/3585Pin/2985边，title与enabled实际均为NodeDelta，完整codec/Definition计数0。
+enabled delta423 B、paired Diff37,352 B；title delta445 B、paired Diff25,836 B，均在
+原局部门内，但stage分别92,796,569/92,797,237 B超过Hot64MiB。两项exit101，非错误
+key或prepare提前拒绝，不加入B1绿项。主B2源码和旧702b隔离源均未修改，原始证据在
+`s1b/common-fields`。Float.value v1证明不能套NodeUpdated，公共字段精确骨架证明仍在
+设计，尚未实现。Pin身份两红、600cold与最终App/窗口门同时保留。
+
+随后隔离8f的单outgoing完整snapshot oracle确认Enabled还有真实Diff正确性缺陷：
+局部editor没有连接，Pin NodeUpdated.before/after缺connected_to关系；严格整row替换
+协议不能与真实before匹配。Title同fixture正控通过，Enabled在精确Pin before比较失败，
+原始 `s1b/enabled-diff/isolated-*` 保留。前述37,352 B是该不完整结果，不能当成正确
+费用证明。按当前完整NodeUpdated合同补齐关系后，dense Float的2388条outgoing必超
+128KiB Pair门；“完整Diff、原门限、仍保持旧37KB结果”不可同时成立。此项另列后续，
+不以本轮wire费用绿项掩盖，也不静默改写NodeUpdated语义或阈值。
+
+### 5.11 本轮收口范围
+
+用户2026-10-31要求先完成一个阶段。本轮只收口S1b局部连接/断开的正式闭环；Title草稿
+仅保存在 `s1b/title-module`，未接仓库。Enabled与Pin身份的正确性首红、Title费用以及
+长历史恢复容量保留后续清单，不继续扩展本轮代码范围。
+已发现问题的回归源码及append-only patch逐SHA保存在任务根 `deferred-test-sources`，
+连同原始失败日志供对应后续修复恢复；本轮只将自建的未提交后续测试移出S1b工作树，
+原property测试文件前缀逐字节恢复，未改生产代码。这是提交范围清理，不是问题修复或
+通过计数；证据与清理收据均保留，不能据此声称Enabled或Pin身份已解决。
+
+B2费用片11项通过，Astra按冻结SHA静态关闭三项P1和两项P2：正式`/pin/`解析、当前
+真实closure/type预付、转义route实际pass工作、count记录及混合map高度。修前证据保留；
+结论只到typed内核，B3 Value解码/正式producer/descriptor4还须在同候选独立验证。
+审查及B3预付分层方案见 `s1b/b2-local-budget-audit.md`。
+
+本轮验收预先固定为：小图/100正式wire完整UndoRedo、Save/cold和真实小图GUI；100
+另外保原formal12综合smoke。600/700独立采用原formal前7项wire-prefix（EDITS=7），
+保逐节点构造历史、每步flush及原Save/CP策略，记录warm、Save及实际新PID cold。
+若600仅因已知跨阶段long cold容量失败，保exit101并允许独立采700 warm/Save；wire
+或保存语义失败则停止依赖样本。7项不代表原12项、1000编辑或整个S1通过，也不以seeded
+替代正式构造。具体可执行矩阵冻结于 `s1b/b3/qa-matrix.md`，B3当前仍在编码，未验收。
+
+### 5.12 B3 当前正式链与规模结果
+
+B3正式切为descriptor4/WireDelta1；NodeInsert2、canonical1、working2、Project Reference3
+保持。旧standalone topology wire与持久wire_noop拒绝，不新增旧格式reader。两处借用
+Deserialize分别预付DTO和解析scratch，无Value.clone；typed/Value成功preflight实际
+零分配用例通过。Astra最终静态复核本轮新增预算/格式范围No P0/P1，实际测试单列。
+
+同候选wire19及正式Native Provider闭环1共20项通过；相关nodes move10、公开属性oracle4、
+正式属性保存冷开1另15项通过。wasm、格式基线、P5来源、fmt、文档及环境检查通过。
+原大Comment预算断言已迁为目标行为：无关大文本不进入wire delta且完整保留；实际
+待断开route payload超过4MiB才按原门BudgetExceeded原子拒绝，8MiB paired门不变。
+
+App默认check和test no-run通过；实际read lease一项通过，另一项异步空闲断言首红。
+单次lane probe证实仅asset_creation能力worker pending、无新正文/分页读取且同Arc；
+最窄test-only有界排空后单次exact通过，原8轮及全部身份/计数断言保留，无生产App修改。
+首红、probe与候选日志在 `s1b/app-readlease-*`，不是重复重跑刷绿。
+
+Release runner SHA `254c5bafc11d1d86e85f438b15eece2348cc40b204ee3af168041e81adf666ce`，
+后台源守卫无变化，benchmark运行期间无Cargo并发。实际结果如下：
+
+| 正式配方 | 构造/编辑/Save | 新PID cold | 整run |
+| --- | --- | --- | --- |
+| 100/12 | 全部通过 | 作者/ID/历史核对及继续编辑通过 | exit0 |
+| 600/7 wire-prefix | 600造图、7项含连/断均Accepted、原两Save成功 | resident escrow请求9,200,288 B/余2,679,590 B拒绝 | exit101，388.95秒 |
+| 700/7 wire-prefix | 700造图、7项含连/断均Accepted、原两Save成功 | resident escrow请求12,625,225 B/余5,259,453 B拒绝 | exit101，466.47秒 |
+
+两次Save沿原配方baseline/中点执行，不能宣称已将每个尾部wire命令单独发布；尾部仍归
+原WAL/恢复链，600/700冷恢复未完成，不能算尾部恢复已验。两者只形成warm/Save子门
+证据，不是完整cold、12项或1000编辑通过。
+完整Native小图Provider已另外通过wire编辑后Save及fresh Provider Undo/Save/重开/Redo。
+
+固定单边closure的实测（单次无窗口样本，不是p95/p99或GUI回显）：
+
+| 节点数 | connect accept ms | connect新增唯一CAS B | delta payload B | paired Diff payload B |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 1.248 | 47,920 | 2,357 | 5,640 |
+| 600 | 2.246 | 57,395 | 2,357 | 5,640 |
+| 700 | 2.293 | 55,736 | 2,357 | 5,640 |
+
+各项新增对象均无graph_record/attachment_record。S0同formal100连接为487,359 B唯一CAS、
+82,912 B delta、363,830 B paired Diff、accept25.933 ms；新结果不推论为GUI性能保证，
+flush仍约0.4秒。来源逐SHA及边界见 `s1b/b3/wire100-comparison.json` 与
+`s1b/b3/wire-scale-comparison.json`。
+
+### 5.13 S1b 限定阶段交付
+
+最终默认Editor及正式CLI构建通过（77.08秒），源守卫无变；任务内保全binary：
+Editor SHA `a0f2a1a8acce31c448ffdbdf55db168fe3ae71f0af7b8f6d60811d69cfb5fd7a`，
+CLI SHA `326749716fc10c3f27e163715ceba0757649763e20addd5cdf52b6ab5e3d6043`。
+来源/构建manifest在 `s1b/gui`；真实IPC及用户状态用 `/Volumes/App/codex` 下独立短实际
+任务目录，0700，不连接用户默认实例或修改原始验收项目。
+
+Native GUI首轮中心拖拽/Option尝试未修改作者状态，不能计通过；启动清理SIGTERM也不算
+正常关闭。原日志、截图和未证启动原因完整保留。后续普通画布引脚内侧真实拖拽成功：
+cursor20→21、document revision16→17，Add B的数据来源正确替换，其余边保留且新边末尾；
+选中可见线且清空node选择后Backspace断开cursor22/3边→2边。GUI Undo cursor23的完整
+attachment record与替换后逐字相等，Redo cursor24与断开后相等。
+
+关闭前已自动发布为Clean/published11，Cmd+S显示no changes；不把这次无变化手动保存
+当作发布原因。PID93592经Cmd+Q退出0；新PID93808实际冷开Clean、6节点2边，正式查询
+完整作者record与断开/Redo/关闭前逐字相等，节点/Pin身份、连接顺序和空routes保持；
+第二次Cmd+Q退出0。具体截图/正式query/PID/输入步骤见 `s1b/gui/gui-result.md`。
+本次GUI只验数据替换、选线Backspace断开及对应历史/发布/冷开；Option、Flow、非空route、
+Web和大图回显性能未计GUI通过，内核/Provider自动验证与GUI范围分别记录。
+
+**本轮S1b限定实现子门完成**：局部wire producer/当前格式/预算与完整Diff、相关自动化、
+正式小图及100节点保存重开、600/700 wire warm子门和实际小图GUI闭环已有证据。
+这不关闭整个S1或600/700完整交付：两项大图cold仍FAIL，Pin参数/删除局部化、公共字段
+及Enabled正确性、Pin出生、S2回显、S3页/恢复、S4保留回收和最终性能门仍按清单推进。
+本阶段没有清理用户旧项目、旧格式兼容或生产GC删除，也没有上调原预算。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（S1a checkpoint / S1b B1） | 局部 node_create 已跨原 index124，100/12 完整通过；600 造图完成但冷开子门仍红；开始当前wire索引，旧wire的600/12首红仍待修，700未通过 |
+| S1 | IN PROGRESS（S1b 限定子门完成） | node_create与局部wire已有独立交付边界，100/12完整通过；600/700前7wire warm和原Save过但cold均FAIL；小图GUI数据替换/断开/历史/自动发布/冷开过，整体目标与后续清单未关闭 |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |
 | S5 | NOT STARTED | 最终同候选性能、空间和可靠性门 |
 
-S0 原始记录尚未构成 600/700 节点性能通过证据；新增拓扑、页格式和 GC 尚未实现。
+600/700仅有本轮局部wire子门读数，未构成完整性能或恢复通过证据；页格式和GC尚未实现，
+其它拓扑局部化与公共字段/身份问题仍在后续清单。

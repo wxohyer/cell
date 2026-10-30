@@ -33,6 +33,8 @@ pub(crate) mod node_insert;
 mod property_tests;
 #[path = "incremental_adapter/topology.rs"]
 mod topology;
+#[path = "incremental_adapter/wire_patch.rs"]
+pub(crate) mod wire_patch;
 #[path = "incremental_adapter/wire_state.rs"]
 mod wire_state;
 pub use embedded::{
@@ -598,11 +600,40 @@ impl Working {
     }
     /// Shared exact original-byte fast-path predicate for standalone and embedded
     /// hosts. Called only at explicit encoding boundaries, never to read a slice.
+    fn current_mode_candidate(
+        &self,
+        graph: GraphId,
+        current: &NodeData,
+        presentation: Option<&NodePresentation>,
+        mode: LibraryErrorMode,
+        assigned_pins: Option<&[BlueprintPinId]>,
+    ) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+        if let Some(wires) = &self.wires {
+            crate::library_error_authoring::mode_candidate_with_connections(
+                self.base.document.definition(),
+                graph,
+                current,
+                presentation,
+                mode,
+                assigned_pins,
+                &|node, pin| wires.graph(graph).has_pin(node, pin),
+            )
+        } else {
+            crate::library_error_authoring::mode_candidate(
+                self.base.document.definition(),
+                graph,
+                current,
+                presentation,
+                mode,
+                assigned_pins,
+            )
+        }
+    }
     fn is_original(&self) -> bool {
         let definition = self.base.document.definition();
         self.changed_nodes.is_empty()
             && match (&self.wires, &self.base.initial_wires) {
-                (Some(current), Some(base)) => current.shares_root(base),
+                (Some(current), Some(base)) => current.exact_contents(base),
                 (None, None) => true,
                 _ => false,
             }
@@ -804,8 +835,7 @@ impl Working {
                 let NodeProperty::LibraryCall(call) = &after.property else {
                     return Err(invalid("library mode delta requires a call node"));
                 };
-                let (expected, appearance) = crate::library_error_authoring::mode_candidate(
-                    self.base.document.definition(),
+                let (expected, appearance) = self.current_mode_candidate(
                     graph,
                     before,
                     before_presentation.as_ref(),
@@ -2186,8 +2216,7 @@ impl Working {
         if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
             return Ok(None);
         }
-        let (after_node, after_presentation) = crate::library_error_authoring::mode_candidate(
-            self.base.document.definition(),
+        let (after_node, after_presentation) = self.current_mode_candidate(
             graph,
             &before.node,
             before.presentation.as_ref(),
@@ -2302,7 +2331,9 @@ impl ProjectDomainWorkingState for Working {
         (schema == self.schema()).then_some(self)
     }
     fn encoded_size_upper_bound(&self) -> usize {
-        self.encoded_upper_bound
+        // Explicit encode may return the original valid noncanonical bytes.
+        // Keep the internal canonical delta counter unchanged and this query O(1).
+        self.encoded_upper_bound.max(self.base.original.len())
     }
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
         &self.base.references
@@ -2343,7 +2374,12 @@ impl ProjectDomainWorkingState for Working {
             {
                 return Ok(false);
             }
-            let Some(verified) = self.prepare_topology(asset, revision, request)? else {
+            let verified = if self.schema == PROGRAM_SCHEMA {
+                self.prepare_wire_patch(asset, revision, request)?
+            } else {
+                self.prepare_topology(asset, revision, request)?
+            };
+            let Some(verified) = verified else {
                 return Ok(false);
             };
             return Ok(verified.delta.get("wire_noop").is_some()
@@ -2451,6 +2487,14 @@ impl ProjectDomainWorkingState for Working {
             return Err(invalid(
                 "node_create requires the original Project command preparation context",
             ));
+        }
+        if self.schema == PROGRAM_SCHEMA
+            && matches!(
+                request.operation.as_str(),
+                "blueprint.pin_connect" | "blueprint.pin_disconnect"
+            )
+        {
+            return self.prepare_wire_patch(asset, revision, request);
         }
         if matches!(
             request.operation.as_str(),
@@ -2718,8 +2762,19 @@ impl ProjectDomainWorkingState for Working {
         delta: &serde_json::Value,
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
-        if delta.get("property_noop").is_some() {
-            return Err(invalid("property no-op proof cannot be replayed"));
+        if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
+            return Err(invalid("no-op proof cannot be replayed"));
+        }
+        if delta.get("wire_patch").is_some() {
+            if self.schema != PROGRAM_SCHEMA {
+                return Err(invalid(
+                    "standalone wire variant is unavailable for embedded/Library",
+                ));
+            }
+            let wire = wire_patch::decode_for_transition(self.base.asset, delta)?;
+            return self
+                .apply_wire_patch(&wire, reverse)
+                .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>);
         }
         if delta.get("node_insert").is_some() {
             node_insert::validate_persisted(self.base.asset, delta)?;
@@ -2728,6 +2783,14 @@ impl ProjectDomainWorkingState for Working {
             return self
                 .apply_node_insert(&insert, reverse)
                 .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>);
+        }
+        if self.schema == PROGRAM_SCHEMA
+            && matches!(
+                delta.get("topology").and_then(serde_json::Value::as_str),
+                Some("pin_connect" | "pin_disconnect")
+            )
+        {
+            return Err(invalid("standalone topology wire variant is not current"));
         }
         if delta.get("topology").is_some() {
             topology::validate_persisted(self.base.asset, delta)?;
@@ -3052,9 +3115,7 @@ impl BlueprintWorkingGraph {
             None => self.data().presentation.routes.get(&id),
         }
     }
-    pub fn routes(&self) -> &BTreeMap<blueprint_definition::PresentationId, WireRoute> {
-        &self.data().presentation.routes
-    }
+
     pub fn locals_iter(&self) -> impl Clone + ExactSizeIterator<Item = &LocalVariableDeclaration> {
         self.state.base.document.definition().graphs[self.graph_index]
             .locals

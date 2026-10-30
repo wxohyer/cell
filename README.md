@@ -18,10 +18,11 @@ DomainFull D1 与现有 typed 作者能力的集成范围、分层验证和已�
 文件存储后续以当前新格式 600～700 节点蓝图为首个交付目标，具体
 [设计](docs/architecture/blueprint-storage-700-design.md)与
 [实施计划](docs/development/blueprint-storage-700-implementation-plan.md)已整理；
-2026-10-30 用户已授权按阶段实施，Native 基线已采集，局部节点创建候选已跨过原
-124 节点拒绝；600 节点冷开和旧连线完整图路径仍有明确首红，见
-[实施记录](docs/development/blueprint-storage-700-progress.md)。700 节点完整编辑、
-持久页与回收尚未交付，不做旧文档格式兼容。
+2026-10-30 用户已授权按阶段实施，Native基线已采集，局部节点创建已跨过原124节点
+拒绝；2026-10-31 S1b局部连接/断开的限定实现子门完成，含正式小图/100节点保存重开、
+600/700 wire warm子门及实际小图GUI闭环，具体见
+[实施记录](docs/development/blueprint-storage-700-progress.md)。600/700完整冷恢复仍失败，
+整体编辑、持久页、回收和最终性能尚未交付，不做旧文档格式兼容。
 
 ## 快速开始
 

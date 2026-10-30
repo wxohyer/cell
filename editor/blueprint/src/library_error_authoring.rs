@@ -74,10 +74,35 @@ pub(crate) fn mode_candidate(
     mode: LibraryErrorMode,
     assigned_pins: Option<&[BlueprintPinId]>,
 ) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
-    let old_signature = validate_mode_target(definition, graph, current)?;
     let graph_data = definition
         .graph(graph)
         .ok_or_else(|| invalid("graph missing"))?;
+    mode_candidate_with_connections(
+        definition,
+        graph,
+        current,
+        presentation,
+        mode,
+        assigned_pins,
+        &|node, pin| {
+            graph_data.connections.iter().any(|edge| {
+                (edge.from_node == node && edge.from_pin == pin)
+                    || (edge.to_node == node && edge.to_pin == pin)
+            })
+        },
+    )
+}
+
+pub(crate) fn mode_candidate_with_connections(
+    definition: &BlueprintDefinition,
+    graph: GraphId,
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    mode: LibraryErrorMode,
+    assigned_pins: Option<&[BlueprintPinId]>,
+    has_connection: &dyn Fn(NodeId, BlueprintPinId) -> bool,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    let old_signature = validate_mode_target(definition, graph, current)?;
     let NodeProperty::LibraryCall(call) = &current.property else {
         unreachable!()
     };
@@ -119,10 +144,11 @@ pub(crate) fn mode_candidate(
             }
         })
         .collect::<Result<_, _>>()?;
-    if graph_data.connections.iter().any(|edge| {
-        (edge.from_node == current.id && !next.pins.contains(&edge.from_pin))
-            || (edge.to_node == current.id && !next.pins.contains(&edge.to_pin))
-    }) {
+    if current
+        .pins
+        .iter()
+        .any(|pin| !next.pins.contains(pin) && has_connection(current.id, *pin))
+    {
         return Err(invalid(
             "NeedsRebind: disconnect failed/error output wires before disabling business error capture",
         ));

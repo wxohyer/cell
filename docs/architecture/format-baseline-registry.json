@@ -3019,7 +3019,12 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
       "type": "NodeInsert",
-      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside descriptor delta_version=3; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=4; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
+      "type": "WireDelta",
+      "reason": "Strict nested schema-1 current standalone descriptor4 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3873,6 +3878,11 @@
       "owner": "editor/blueprint/src/incremental_adapter/node_budget.rs",
       "format": "cell.blueprint_program",
       "policy": "Standalone conservative opening preflight only: a borrowed shape DeserializeSeed over serde_json::Deserializer::from_slice after scan work/stage reservation, followed by the unchanged owning strict Program codec under full escrow. It constructs no author DTO, emits no JSON and provides no persisted validation/permission credit. Explicit entrypoint review because the legacy direct serde_json::<function> scanner does not inventory associated Deserializer constructors; no scanner/checker rule was relaxed."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Current standalone descriptor4 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
     }
   ],
   "serialization_boundary_audit": [
@@ -8811,6 +8821,22 @@
       "serde_call": "serde_json::to_writer",
       "count": 1,
       "review": "Existing local NodeData, request/target and inline Float property/value DTOs streamed into a checked count-only sink. Program payload fee cache maintenance and finite Float.value fallback-size proof only; no JSON buffer, author writer, new envelope or persisted validation credit. Current root fields are not traversed by the preflight; its compact node count is cached.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
+      "function": "wire_compact",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor4 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
+      "function": "wire_pretty",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "Existing local connection and route DTOs counted with the owning canonical Program indentation for exact current byte contribution on insertion/removal. Not a standalone document writer, version or persisted validation proof.",
       "families": []
     }
   ]

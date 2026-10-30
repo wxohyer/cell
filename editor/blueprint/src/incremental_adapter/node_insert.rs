@@ -8,6 +8,21 @@ struct IdentitySlot<T> {
     owner: T,
     live: bool,
 }
+#[derive(Clone)]
+struct PinIdentitySlot {
+    owner: NodeKey,
+    live: bool,
+    index: usize,
+}
+const _: () = {
+    assert!(std::mem::size_of::<PinIdentitySlot>() >= std::mem::size_of::<IdentitySlot<NodeKey>>());
+};
+/// Extra shallow Pin-value bytes relative to the pre-B2 owner/live inventory.
+/// Used explicitly in cold allocation preflight; actual map owner queries use
+/// PinIdentitySlot directly on every real Pin mutation.
+pub(super) fn pin_position_slot_growth() -> u64 {
+    (std::mem::size_of::<PinIdentitySlot>() - std::mem::size_of::<IdentitySlot<NodeKey>>()) as u64
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NodePayloadFee {
@@ -40,7 +55,7 @@ const _: () = {
 #[derive(Clone, Default)]
 pub(super) struct NodeIndexes {
     nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
-    pins: PersistentAuthorMap<BlueprintPinId, IdentitySlot<NodeKey>>,
+    pins: PersistentAuthorMap<BlueprintPinId, PinIdentitySlot>,
     tails: PersistentAuthorMap<GraphId, Option<NodeId>>,
     previous: PersistentAuthorMap<NodeKey, Option<NodeId>>,
     references: PersistentAuthorMap<NodeKey, usize>,
@@ -167,16 +182,21 @@ impl NodeIndexes {
             {
                 return Err(invalid("current node identity index differs"));
             }
-            for pin in &old.pins {
-                if !self.pins.get(pin).is_some_and(|s| s.live && s.owner == key) {
+            for (index, pin) in old.pins.iter().enumerate() {
+                if !self
+                    .pins
+                    .get(pin)
+                    .is_some_and(|s| s.live && s.owner == key && s.index == index)
+                {
                     return Err(invalid("current Pin identity index differs"));
                 }
                 put!(
                     pins,
                     *pin,
-                    IdentitySlot {
+                    PinIdentitySlot {
                         owner: key,
-                        live: false
+                        live: false,
+                        index,
                     }
                 );
             }
@@ -207,7 +227,7 @@ impl NodeIndexes {
                 }
             }
             let mut seen = BTreeSet::new();
-            for pin in &new.pins {
+            for (index, pin) in new.pins.iter().enumerate() {
                 if !seen.insert(*pin) {
                     return Err(invalid("node duplicates a Pin identity"));
                 }
@@ -219,9 +239,10 @@ impl NodeIndexes {
                 put!(
                     pins,
                     *pin,
-                    IdentitySlot {
+                    PinIdentitySlot {
                         owner: key,
-                        live: true
+                        live: true,
+                        index,
                     }
                 );
             }
@@ -274,6 +295,70 @@ impl NodeIndexes {
             .map_err(|_| invalid("payload index work overflow"))?;
         Ok(())
     }
+    pub(super) fn wire_references(
+        &self,
+        graph: GraphId,
+        removed: &[&ConnectionData],
+        inserted: Option<&ConnectionData>,
+        routes: &[WireRoute],
+        reverse: bool,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut next = self.clone();
+        next.work = CollectionEditStats::default();
+        let mut adjust = |edge: &ConnectionData, adding: bool| -> Result<(), ProjectCommandError> {
+            for node in [edge.from_node, edge.to_node] {
+                let key = (graph, node);
+                let old = next.references.get(&key).copied().unwrap_or(0);
+                let count = if adding {
+                    old.checked_add(1)
+                } else {
+                    old.checked_sub(1)
+                }
+                .ok_or_else(|| invalid("wire node reference count overflow"))?;
+                let (root, work) = if count == 0 {
+                    next.references.removed(&key)
+                } else {
+                    next.references.inserted(key, count)
+                };
+                next.references = root;
+                next.work = next
+                    .work
+                    .checked_add(work)
+                    .map_err(|_| invalid("wire references work overflow"))?;
+            }
+            Ok(())
+        };
+        for edge in removed {
+            adjust(edge, reverse)?;
+        }
+        for route in routes {
+            adjust(&route.connection, reverse)?;
+        }
+        if let Some(edge) = inserted {
+            adjust(edge, !reverse)?;
+        }
+        Ok(next)
+    }
+    pub(super) fn edit_work(&self) -> CollectionEditStats {
+        self.work
+    }
+    #[cfg(test)]
+    pub(super) fn reference_count(&self, key: NodeKey) -> usize {
+        self.references.get(&key).copied().unwrap_or(0)
+    }
+    pub(super) fn live_pin_position(&self, key: NodeKey, pin: BlueprintPinId) -> Option<usize> {
+        let slot = self.pins.get(&pin)?;
+        (slot.live && slot.owner == key).then_some(slot.index)
+    }
+    pub(super) fn reference_paths_upper(
+        &self,
+        updates: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        wire_state::map_edit_upper(&self.references, updates)
+    }
     pub(super) fn live_count(&self) -> usize {
         self.live_nodes
     }
@@ -304,7 +389,7 @@ impl NodeIndexes {
         node_budget::sum(&[
             self.payload_native,
             node_budget::map::<NodeId, IdentitySlot<GraphId>>(self.nodes.len())?,
-            node_budget::map::<BlueprintPinId, IdentitySlot<NodeKey>>(self.pins.len())?,
+            node_budget::map::<BlueprintPinId, PinIdentitySlot>(self.pins.len())?,
             node_budget::map::<GraphId, Option<NodeId>>(self.tails.len())?,
             node_budget::map::<NodeKey, Option<NodeId>>(self.previous.len())?,
             node_budget::map::<NodeKey, usize>(self.references.len())?,
@@ -479,9 +564,10 @@ impl NodeIndexes {
                     .pins
                     .inserted(
                         *id,
-                        IdentitySlot {
+                        PinIdentitySlot {
                             owner: slot.owner,
                             live: false,
+                            index: slot.index,
                         },
                     )
                     .0;
@@ -1028,6 +1114,77 @@ mod payload_fee_tests {
                 .unwrap_err()
                 .code,
             ProjectErrorCode::BudgetExceeded
+        );
+    }
+}
+
+#[cfg(test)]
+mod pin_position_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn pin_positions_follow_real_changes_retirement_and_restore_with_owner_sizes() {
+        let mut ids = SequenceIdGenerator::new(903_000_000);
+        let graph: GraphId = ids.generate();
+        let mut node = NodeData::new(ids.generate(), NodeTemplate::Add);
+        let key = (graph, node.id);
+        let empty = NodeIndexes::default();
+        let first = empty.replaced(key, None, Some(&node), false).unwrap();
+        for (index, pin) in node.pins.iter().enumerate() {
+            assert_eq!(first.live_pin_position(key, *pin), Some(index));
+        }
+        let old = node.clone();
+        node.pins.reverse();
+        let changed = first.replaced(key, Some(&old), Some(&node), false).unwrap();
+        for (index, pin) in node.pins.iter().enumerate() {
+            assert_eq!(changed.live_pin_position(key, *pin), Some(index));
+        }
+        let retired = changed.replaced(key, Some(&node), None, false).unwrap();
+        for pin in &node.pins {
+            assert!(retired.live_pin_position(key, *pin).is_none());
+        }
+        let restored = retired.replaced(key, None, Some(&node), true).unwrap();
+        for (index, pin) in node.pins.iter().enumerate() {
+            assert_eq!(restored.live_pin_position(key, *pin), Some(index));
+        }
+        let other_graph: GraphId = ids.generate();
+        assert!(
+            restored
+                .live_pin_position((other_graph, node.id), node.pins[0])
+                .is_none()
+        );
+        assert_eq!(
+            pin_position_slot_growth() as usize,
+            std::mem::size_of::<PinIdentitySlot>() - std::mem::size_of::<IdentitySlot<NodeKey>>()
+        );
+        let upper = empty.insertion_paths_upper(graph, node.pins.len(), false, None, false);
+        // This lower-level identity root has no graph tail; it must not pretend
+        // a known-present graph update is valid merely to obtain a cheaper fee.
+        assert!(upper.is_err());
+        let pin_upper = empty.pins.insert_values_upper(node.pins.len()).unwrap();
+        let mut pin_map = empty.pins.clone();
+        let mut observed = CollectionEditStats::default();
+        for (index, pin) in node.pins.iter().enumerate() {
+            let (root, work) = pin_map.inserted(
+                *pin,
+                PinIdentitySlot {
+                    owner: key,
+                    live: true,
+                    index,
+                },
+            );
+            pin_map = root;
+            observed = observed.checked_add(work).unwrap();
+        }
+        assert!(pin_upper.branch_allocations >= observed.branch_nodes_created);
+        assert!(pin_upper.owned_value_allocations >= observed.payload_entries_replaced);
+        println!(
+            "PIN_POSITION_LAYOUT usize={} old_slot={} new_slot={} growth={} owner_insert_bytes={}",
+            std::mem::size_of::<usize>(),
+            std::mem::size_of::<IdentitySlot<NodeKey>>(),
+            std::mem::size_of::<PinIdentitySlot>(),
+            pin_position_slot_growth(),
+            pin_upper.staged_shallow_bytes
         );
     }
 }

@@ -2,7 +2,8 @@
 //! and borrowed readers; it does not enable a new author producer or wire format.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct EdgeKey {
     pub from_node: NodeId,
     pub from_pin: BlueprintPinId,
@@ -47,6 +48,12 @@ pub(super) struct GraphWireState {
     pub route_native_bytes: u64,
     pub route_encoded_bytes: usize,
     retained_native: u64,
+    nested_native: u64,
+    pub edit_stats: CollectionEditStats,
+    // Monotone maxima of real nested roots, reset by validated cold rebuilding.
+    // Observation only: they never confer membership or author permission.
+    max_adjacency_height: usize,
+    max_adjacency_len: usize,
 }
 fn route_encoded_len(route: &WireRoute) -> Result<usize, ProjectCommandError> {
     struct Count(usize);
@@ -64,6 +71,8 @@ fn route_encoded_len(route: &WireRoute) -> Result<usize, ProjectCommandError> {
     }
     let mut count = Count(0);
     serde_json::to_writer(&mut count, route).map_err(|e| invalid(e.to_string()))?;
+    #[cfg(test)]
+    node_budget::record_json_output_work(count.0 as u64);
     Ok(count.0)
 }
 impl GraphWireState {
@@ -127,6 +136,7 @@ impl GraphWireState {
             nested =
                 node_budget::sum(&[nested, node_budget::map::<EdgeKey, ()>(adj.edges.len())?])?;
         }
+        state.nested_native = nested;
         state.retained_native = node_budget::sum(&[
             node_budget::map::<EdgeKey, EdgeLink>(state.edges.len())?,
             node_budget::map::<PinKey, PinAdjacency>(state.outgoing.len())?,
@@ -150,6 +160,8 @@ impl GraphWireState {
             return Err(invalid("wire index duplicate adjacency"));
         }
         adjacency.edges = adjacency.edges.inserted(key, ()).0;
+        self.max_adjacency_height = self.max_adjacency_height.max(adjacency.edges.height());
+        self.max_adjacency_len = self.max_adjacency_len.max(adjacency.edges.len());
         *table = table.inserted(pin, adjacency).0;
         Ok(())
     }
@@ -491,3 +503,533 @@ impl std::iter::FusedIterator for RoutesIter<'_> {}
 #[cfg(test)]
 #[path = "wire_state_tests.rs"]
 mod tests;
+
+fn put<K: Ord + Clone, V>(
+    map: &mut PersistentAuthorMap<K, V>,
+    key: K,
+    value: V,
+    stats: &mut CollectionEditStats,
+) -> Result<(), ProjectCommandError> {
+    let (next, work) = map.inserted(key, value);
+    *map = next;
+    *stats = stats
+        .checked_add(work)
+        .map_err(|_| invalid("wire collection work overflow"))?;
+    Ok(())
+}
+fn remove<K: Ord + Clone, V>(
+    map: &mut PersistentAuthorMap<K, V>,
+    key: &K,
+    stats: &mut CollectionEditStats,
+) -> Result<(), ProjectCommandError> {
+    let (next, work) = map.removed(key);
+    *map = next;
+    *stats = stats
+        .checked_add(work)
+        .map_err(|_| invalid("wire collection work overflow"))?;
+    Ok(())
+}
+pub(super) fn route_exact(a: &WireRoute, b: &WireRoute) -> bool {
+    a.id == b.id
+        && a.name == b.name
+        && a.connection == b.connection
+        && a.points.len() == b.points.len()
+        && a.points
+            .iter()
+            .zip(&b.points)
+            .all(|(a, b)| a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits())
+}
+impl GraphWireState {
+    fn refresh_retained(&mut self) -> Result<(), ProjectCommandError> {
+        self.retained_native = node_budget::sum(&[
+            node_budget::map::<EdgeKey, EdgeLink>(self.edges.len())?,
+            node_budget::map::<PinKey, PinAdjacency>(self.outgoing.len())?,
+            node_budget::map::<PinKey, PinAdjacency>(self.incoming.len())?,
+            self.nested_native,
+            node_budget::map::<PresentationId, WireRoute>(self.routes.len())?,
+            node_budget::map::<EdgeKey, PresentationId>(self.edge_route.len())?,
+            self.route_native_bytes,
+            std::mem::size_of::<Self>() as u64 + 64,
+        ])?;
+        Ok(())
+    }
+    pub(super) fn exact_contents(&self, other: &Self) -> bool {
+        self.edges.len() == other.edges.len()
+            && self.connections().eq(other.connections())
+            && self.routes.len() == other.routes.len()
+            && self
+                .routes
+                .iter()
+                .zip(other.routes.iter())
+                .all(|((a, x), (b, y))| a == b && route_exact(x, y))
+    }
+    pub(super) fn has_pin(&self, node: NodeId, pin: BlueprintPinId) -> bool {
+        self.outgoing
+            .get(&(node, pin))
+            .is_some_and(|a| !a.edges.is_empty())
+            || self
+                .incoming
+                .get(&(node, pin))
+                .is_some_and(|a| !a.edges.is_empty())
+    }
+    fn pin_edge(
+        &mut self,
+        pin: PinKey,
+        key: EdgeKey,
+        out: bool,
+        adding: bool,
+    ) -> Result<(), ProjectCommandError> {
+        let table = if out {
+            &mut self.outgoing
+        } else {
+            &mut self.incoming
+        };
+        let mut adjacency = table.get(&pin).cloned().unwrap_or_default();
+        if adjacency.edges.get(&key).is_some() == adding {
+            return Err(invalid("wire adjacency membership differs"));
+        }
+        let before = node_budget::map::<EdgeKey, ()>(adjacency.edges.len())?;
+        if adding {
+            put(&mut adjacency.edges, key, (), &mut self.edit_stats)?;
+        } else {
+            remove(&mut adjacency.edges, &key, &mut self.edit_stats)?;
+        }
+        self.max_adjacency_height = self.max_adjacency_height.max(adjacency.edges.height());
+        self.max_adjacency_len = self.max_adjacency_len.max(adjacency.edges.len());
+        let after = node_budget::map::<EdgeKey, ()>(adjacency.edges.len())?;
+        self.nested_native = self
+            .nested_native
+            .checked_sub(before)
+            .and_then(|n| n.checked_add(after))
+            .ok_or_else(|| invalid("wire nested native overflow"))?;
+        if adjacency.edges.is_empty() {
+            if adjacency.route_count != 0 {
+                return Err(invalid("wire adjacency still owns routes"));
+            }
+            remove(table, &pin, &mut self.edit_stats)?;
+        } else {
+            put(table, pin, adjacency, &mut self.edit_stats)?;
+        }
+        Ok(())
+    }
+    fn route_aggregate(
+        &mut self,
+        pin: PinKey,
+        native: u64,
+        encoded: usize,
+        out: bool,
+        adding: bool,
+    ) -> Result<(), ProjectCommandError> {
+        let table = if out {
+            &mut self.outgoing
+        } else {
+            &mut self.incoming
+        };
+        let mut adjacency = table
+            .get(&pin)
+            .cloned()
+            .ok_or_else(|| invalid("route adjacency missing"))?;
+        if adding {
+            adjacency.route_count = adjacency
+                .route_count
+                .checked_add(1)
+                .ok_or_else(|| invalid("route count overflow"))?;
+            adjacency.route_native_bytes =
+                node_budget::sum(&[adjacency.route_native_bytes, native])?;
+            adjacency.route_encoded_bytes = adjacency
+                .route_encoded_bytes
+                .checked_add(encoded)
+                .ok_or_else(|| invalid("route bytes overflow"))?;
+        } else {
+            adjacency.route_count = adjacency
+                .route_count
+                .checked_sub(1)
+                .ok_or_else(|| invalid("route count underflow"))?;
+            adjacency.route_native_bytes = adjacency
+                .route_native_bytes
+                .checked_sub(native)
+                .ok_or_else(|| invalid("route native underflow"))?;
+            adjacency.route_encoded_bytes = adjacency
+                .route_encoded_bytes
+                .checked_sub(encoded)
+                .ok_or_else(|| invalid("route bytes underflow"))?;
+        }
+        put(table, pin, adjacency, &mut self.edit_stats)
+    }
+    pub(super) fn remove_route(&mut self, expected: &WireRoute) -> Result<(), ProjectCommandError> {
+        let actual = self
+            .routes
+            .get(&expected.id)
+            .ok_or_else(|| invalid("removed route missing"))?;
+        if !route_exact(actual, expected) {
+            return Err(invalid("removed route before image differs"));
+        }
+        let key = EdgeKey::from(&expected.connection);
+        if self.edge_route.get(&key) != Some(&expected.id) {
+            return Err(invalid("route reverse index differs"));
+        }
+        let native = node_budget::native(expected, true)?;
+        let encoded = route_encoded_len(expected)?;
+        self.route_aggregate((key.from_node, key.from_pin), native, encoded, true, false)?;
+        self.route_aggregate((key.to_node, key.to_pin), native, encoded, false, false)?;
+        remove(&mut self.routes, &expected.id, &mut self.edit_stats)?;
+        remove(&mut self.edge_route, &key, &mut self.edit_stats)?;
+        self.route_points = self
+            .route_points
+            .checked_sub(expected.points.len())
+            .ok_or_else(|| invalid("route points underflow"))?;
+        self.presentation_text_bytes = self
+            .presentation_text_bytes
+            .checked_sub(expected.name.as_ref().map_or(0, String::len))
+            .ok_or_else(|| invalid("route text underflow"))?;
+        self.route_native_bytes = self
+            .route_native_bytes
+            .checked_sub(native)
+            .ok_or_else(|| invalid("route native underflow"))?;
+        self.route_encoded_bytes = self
+            .route_encoded_bytes
+            .checked_sub(encoded)
+            .ok_or_else(|| invalid("route bytes underflow"))?;
+        self.refresh_retained()
+    }
+    pub(super) fn insert_route(&mut self, route: &WireRoute) -> Result<(), ProjectCommandError> {
+        let key = EdgeKey::from(&route.connection);
+        if self.routes.get(&route.id).is_some()
+            || self.edge_route.get(&key).is_some()
+            || self.edges.get(&key).is_none()
+        {
+            return Err(invalid("restored route membership differs"));
+        }
+        let native = node_budget::native(route, true)?;
+        let encoded = route_encoded_len(route)?;
+        self.route_aggregate((key.from_node, key.from_pin), native, encoded, true, true)?;
+        self.route_aggregate((key.to_node, key.to_pin), native, encoded, false, true)?;
+        put(
+            &mut self.routes,
+            route.id,
+            route.clone(),
+            &mut self.edit_stats,
+        )?;
+        put(&mut self.edge_route, key, route.id, &mut self.edit_stats)?;
+        self.route_points = self
+            .route_points
+            .checked_add(route.points.len())
+            .ok_or_else(|| invalid("route points overflow"))?;
+        self.presentation_text_bytes = self
+            .presentation_text_bytes
+            .checked_add(route.name.as_ref().map_or(0, String::len))
+            .ok_or_else(|| invalid("route text overflow"))?;
+        self.route_native_bytes = node_budget::sum(&[self.route_native_bytes, native])?;
+        self.route_encoded_bytes = self
+            .route_encoded_bytes
+            .checked_add(encoded)
+            .ok_or_else(|| invalid("route bytes overflow"))?;
+        self.refresh_retained()
+    }
+    pub(super) fn remove_edge(&mut self, key: EdgeKey) -> Result<(), ProjectCommandError> {
+        let link = self
+            .edges
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| invalid("removed edge missing"))?;
+        if self.edge_route.get(&key).is_some() {
+            return Err(invalid("remove route before its edge"));
+        }
+        if let Some(previous) = link.previous {
+            let mut left = self
+                .edges
+                .get(&previous)
+                .cloned()
+                .ok_or_else(|| invalid("left edge missing"))?;
+            if left.next != Some(key) {
+                return Err(invalid("left edge link differs"));
+            }
+            left.next = link.next;
+            put(&mut self.edges, previous, left, &mut self.edit_stats)?;
+        } else {
+            if self.head != Some(key) {
+                return Err(invalid("edge head differs"));
+            }
+            self.head = link.next;
+        }
+        if let Some(next) = link.next {
+            let mut right = self
+                .edges
+                .get(&next)
+                .cloned()
+                .ok_or_else(|| invalid("right edge missing"))?;
+            if right.previous != Some(key) {
+                return Err(invalid("right edge link differs"));
+            }
+            right.previous = link.previous;
+            put(&mut self.edges, next, right, &mut self.edit_stats)?;
+        } else {
+            if self.tail != Some(key) {
+                return Err(invalid("edge tail differs"));
+            }
+            self.tail = link.previous;
+        }
+        self.pin_edge((key.from_node, key.from_pin), key, true, false)?;
+        self.pin_edge((key.to_node, key.to_pin), key, false, false)?;
+        remove(&mut self.edges, &key, &mut self.edit_stats)?;
+        self.refresh_retained()
+    }
+    pub(super) fn insert_between(
+        &mut self,
+        edge: &ConnectionData,
+        previous: Option<EdgeKey>,
+        next: Option<EdgeKey>,
+    ) -> Result<(), ProjectCommandError> {
+        let key = EdgeKey::from(edge);
+        if self.edges.get(&key).is_some() {
+            return Err(invalid("inserted edge already present"));
+        }
+        if previous.map_or(self.head != next, |p| {
+            self.edges.get(&p).is_none_or(|l| l.next != next)
+        }) || next.map_or(self.tail != previous, |n| {
+            self.edges.get(&n).is_none_or(|l| l.previous != previous)
+        }) {
+            return Err(invalid("surviving wire anchors are not adjacent"));
+        }
+        if let Some(previous) = previous {
+            let mut link = self.edges.get(&previous).unwrap().clone();
+            link.next = Some(key);
+            put(&mut self.edges, previous, link, &mut self.edit_stats)?;
+        } else {
+            self.head = Some(key);
+        }
+        if let Some(next) = next {
+            let mut link = self.edges.get(&next).unwrap().clone();
+            link.previous = Some(key);
+            put(&mut self.edges, next, link, &mut self.edit_stats)?;
+        } else {
+            self.tail = Some(key);
+        }
+        put(
+            &mut self.edges,
+            key,
+            EdgeLink {
+                edge: edge.clone(),
+                previous,
+                next,
+            },
+            &mut self.edit_stats,
+        )?;
+        self.pin_edge((key.from_node, key.from_pin), key, true, true)?;
+        self.pin_edge((key.to_node, key.to_pin), key, false, true)?;
+        self.refresh_retained()
+    }
+}
+impl ProgramWires {
+    pub(super) fn edge_count(&self) -> usize {
+        self.edge_count
+    }
+    pub(super) fn replacing(
+        &self,
+        graph: GraphId,
+        wires: GraphWireState,
+    ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
+        let before = self.graph(graph);
+        let mut next = self.clone();
+        next.retained_native = next
+            .retained_native
+            .checked_sub(before.retained_native)
+            .and_then(|n| n.checked_add(wires.retained_native))
+            .ok_or_else(|| invalid("wire root native overflow"))?;
+        next.edge_count = next
+            .edge_count
+            .checked_sub(before.edges.len())
+            .and_then(|n| n.checked_add(wires.edges.len()))
+            .ok_or_else(|| invalid("wire root edges overflow"))?;
+        next.route_count = next
+            .route_count
+            .checked_sub(before.routes.len())
+            .and_then(|n| n.checked_add(wires.routes.len()))
+            .ok_or_else(|| invalid("wire root routes overflow"))?;
+        next.point_count = next
+            .point_count
+            .checked_sub(before.route_points)
+            .and_then(|n| n.checked_add(wires.route_points))
+            .ok_or_else(|| invalid("wire root points overflow"))?;
+        next.name_bytes = next
+            .name_bytes
+            .checked_sub(before.presentation_text_bytes)
+            .and_then(|n| n.checked_add(wires.presentation_text_bytes))
+            .ok_or_else(|| invalid("wire root names overflow"))?;
+        let (graphs, work) = next.graphs.inserted(graph, wires);
+        next.graphs = graphs;
+        Ok((next, work))
+    }
+    pub(super) fn exact_contents(&self, other: &Self) -> bool {
+        self.shares_root(other)
+            || (self.graphs.len() == other.graphs.len()
+                && self
+                    .graphs
+                    .iter()
+                    .zip(other.graphs.iter())
+                    .all(|((a, x), (b, y))| a == b && x.exact_contents(y)))
+    }
+}
+
+/// Owner-supplied shallow Arc units, real cached height/cardinality, and the
+/// AVL invariant bound every path without constructing a fake collection.
+/// Deep K/V allocations are separately charged by the wire DTO projection.
+pub(super) fn map_operations_upper<K, V>(
+    map: &PersistentAuthorMap<K, V>,
+    inserts: usize,
+    replaces: usize,
+    removes: usize,
+) -> Result<blueprint_definition::author_collections::CollectionAllocationUpper, ProjectCommandError>
+{
+    map_operations_at::<K, V>(map.height(), map.len(), inserts, replaces, removes)
+}
+fn map_operations_at<K, V>(
+    height: usize,
+    len: usize,
+    inserts: usize,
+    replaces: usize,
+    removes: usize,
+) -> Result<blueprint_definition::author_collections::CollectionAllocationUpper, ProjectCommandError>
+{
+    use blueprint_definition::author_collections::CollectionAllocationUpper as Upper;
+    let max_len = len
+        .checked_add(inserts)
+        .ok_or_else(|| invalid("wire map cardinality overflow"))?;
+    let bits = usize::BITS - (max_len.max(1)).leading_zeros();
+    let height = height
+        .checked_add(inserts)
+        .ok_or_else(|| invalid("wire height growth overflow"))?
+        .min(2 * bits as usize + 2);
+    let fresh = if height < 2 {
+        height + 1
+    } else {
+        height
+            .checked_add(6)
+            .ok_or_else(|| invalid("wire insertion height overflow"))?
+    };
+    let branches = inserts
+        .checked_mul(fresh)
+        .and_then(|n| replaces.checked_mul(height).and_then(|r| n.checked_add(r)))
+        .and_then(|n| {
+            removes
+                .checked_mul(height)
+                .and_then(|r| r.checked_mul(6))
+                .and_then(|r| n.checked_add(r))
+        })
+        .ok_or_else(|| invalid("wire branch allocation overflow"))?;
+    let owned = inserts
+        .checked_add(replaces)
+        .ok_or_else(|| invalid("wire value allocation overflow"))?;
+    let empty = PersistentAuthorMap::<K, V>::default();
+    let branch = empty
+        .insert_arc_upper()
+        .map_err(|_| invalid("wire branch unit overflow"))?
+        .staged_shallow_bytes;
+    let value = empty
+        .insert_value_upper()
+        .map_err(|_| invalid("wire value unit overflow"))?
+        .staged_shallow_bytes
+        .checked_sub(branch)
+        .ok_or_else(|| invalid("wire value unit underflow"))?;
+    let bytes = (branches as u64)
+        .checked_mul(branch)
+        .and_then(|n| {
+            (owned as u64)
+                .checked_mul(value)
+                .and_then(|v| n.checked_add(v))
+        })
+        .ok_or_else(|| invalid("wire shallow allocation overflow"))?;
+    Ok(Upper {
+        branch_allocations: branches,
+        owned_value_allocations: owned,
+        staged_shallow_bytes: bytes,
+        retained_shallow_bytes: bytes,
+    })
+}
+pub(super) fn map_edit_upper<K, V>(
+    map: &PersistentAuthorMap<K, V>,
+    updates: usize,
+) -> Result<blueprint_definition::author_collections::CollectionAllocationUpper, ProjectCommandError>
+{
+    // Unknown live reference counts may insert, replace or remove the same key.
+    // Sum the two alternative allocation paths conservatively, never assume
+    // known-present replacement from a Pin inventory alone.
+    map_operations_upper(map, updates, 0, updates)
+}
+impl GraphWireState {
+    pub(super) fn patch_paths_upper(
+        &self,
+        removed: usize,
+        routes: usize,
+        inserted: usize,
+        reverse: bool,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        use blueprint_definition::author_collections::CollectionAllocationUpper as Upper;
+        let (add, drop) = if reverse {
+            (removed, inserted)
+        } else {
+            (inserted, removed)
+        };
+        let edits = add
+            .checked_add(drop)
+            .ok_or_else(|| invalid("wire edit count overflow"))?;
+        let mut total = Upper::default();
+        let mut append =
+            |u: Result<Upper, ProjectCommandError>| -> Result<(), ProjectCommandError> {
+                total = total
+                    .checked_add(u?)
+                    .map_err(|_| invalid("wire path upper overflow"))?;
+                Ok(())
+            };
+        append(map_operations_upper(
+            &self.edges,
+            add,
+            edits
+                .checked_mul(2)
+                .ok_or_else(|| invalid("wire neighbor count overflow"))?,
+            drop,
+        ))?;
+        let (route_add, route_drop) = if reverse { (routes, 0) } else { (0, routes) };
+        append(map_operations_upper(&self.routes, route_add, 0, route_drop))?;
+        append(map_operations_upper(
+            &self.edge_route,
+            route_add,
+            0,
+            route_drop,
+        ))?;
+        for outer in [&self.outgoing, &self.incoming] {
+            // An affected Pin may become empty and disappear, remain present,
+            // or be restored. Route aggregate replacements touch the same map.
+            append(map_edit_upper(
+                outer,
+                edits
+                    .checked_add(routes)
+                    .ok_or_else(|| invalid("wire outer update overflow"))?,
+            ))?;
+            append(map_operations_at::<EdgeKey, ()>(
+                self.max_adjacency_height,
+                self.max_adjacency_len,
+                add,
+                0,
+                drop,
+            ))?;
+        }
+        Ok(total)
+    }
+}
+impl ProgramWires {
+    pub(super) fn graph_path_upper(
+        &self,
+        graph: GraphId,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        self.graphs
+            .replace_value_upper(&graph)
+            .map_err(|_| invalid("wire graph root replacement invalid"))
+    }
+}

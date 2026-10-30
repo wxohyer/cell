@@ -1259,13 +1259,129 @@ fn healthy_publication_metadata_image_rebases_without_body_or_paged_reads() {
     );
     assert!(f.port.image_reads.load(Ordering::SeqCst) > image_reads);
 
-    for _ in 0..8 {
+    // Publication changes the independent resource-creation capability key.
+    // Drain its asynchronous receipt before requiring the whole App to be idle;
+    // the healthy Blueprint lease must not dispatch or replace any author body.
+    let publication_history = f.session.history_state().unwrap();
+    let publication_image_reads = f.port.image_reads.load(Ordering::SeqCst);
+    let capability_deadline = Instant::now() + Duration::from_secs(10);
+    f.controller.refresh_asset_creation_capabilities();
+    loop {
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        assert!(!f.controller.has_pending_operation());
+        assert_eq!(completed_reads.load(Ordering::SeqCst), 0);
+        assert!(!f.controller.blueprint_refresh_needed());
+        assert!(f.controller.blueprint_author.error.is_none());
+        assert_eq!(
+            f.port.image_reads.load(Ordering::SeqCst),
+            publication_image_reads
+        );
+        assert_eq!(f.port.full_reads.load(Ordering::SeqCst), full_reads);
+        assert_eq!(f.port.paged_reads.load(Ordering::SeqCst), paged_reads);
+        let current = f.controller.blueprint_snapshot().unwrap();
+        assert!(Arc::ptr_eq(&current.document, &baseline.document));
+        assert!(Arc::ptr_eq(
+            current.author_definition.as_ref().unwrap(),
+            baseline.author_definition.as_ref().unwrap()
+        ));
+        assert_eq!(current.edit_cursor, Some(cursor));
+        assert_eq!(f.session.edit_cursor().unwrap(), cursor);
+        assert_eq!(f.session.history_state().unwrap(), publication_history);
+
+        // Only the observed capability lane may be pending. Active-source
+        // retirement_retry is not IO; retain the original recovery drain proof.
+        let recovery = f.controller.session_recovery.drain_observations_for_test();
+        assert!(
+            recovery.iter().all(|state| {
+                !state.task_host_pending
+                    && state.pending_through.is_none()
+                    && !state.observation_catchup_pending
+                    && state.latest_edit_seq
+                        <= state.recovery_synced_seq.max(state.saved_through_seq)
+            }),
+            "unexpected recovery work while draining capabilities: {recovery:?}"
+        );
+        assert!(!f.controller.blueprint_capabilities.needs_poll());
+        assert!(!f.controller.model_previews.read_in_flight());
+        assert!(!f.controller.author_material_previews.read_in_flight());
+        assert!(!f.controller.material_draft_previews.read_in_flight());
+        assert!(!f.controller.material_previews.read_in_flight());
+        assert!(!f.controller.images.read_in_flight());
+        assert!(!f.controller.asset_thumbnails.read_in_flight());
+        assert!(!f.controller.recipe_previews.read_in_flight());
+        #[cfg(feature = "pathtrace")]
+        assert!(!f.controller.model_traces.read_in_flight());
+        if !f.controller.asset_creation.needs_poll() {
+            break;
+        }
+        assert!(
+            Instant::now() < capability_deadline,
+            "publication capability receipt did not settle; worker={}; recovery={recovery:?}",
+            f.controller.asset_creation.worker_pending()
+        );
+        std::thread::yield_now();
+    }
+
+    for iteration in 0..8 {
         assert!(f.controller.start_blueprint_refresh().is_none());
         if let Some(outcome) = f.controller.poll_async_without_publication() {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
         }
         assert!(!f.controller.has_pending_operation());
-        assert!(!f.controller.background_read_in_flight());
+        // Observe existing state only: do not query the source or dispatch work
+        // while identifying which independent read lane owns the pending gate.
+        #[cfg(feature = "pathtrace")]
+        let model_trace_pending = f.controller.model_traces.read_in_flight();
+        #[cfg(not(feature = "pathtrace"))]
+        let model_trace_pending = false;
+        let current_body = f.controller.blueprint_author.snapshot.as_ref();
+        let lane_diagnostic = format!(
+            "iteration={iteration}; background={}; recovery_operation={}; recovery={:?}; \
+             blueprint_capabilities={}; asset_creation_worker={}; asset_creation_needs_poll={}; \
+             asset_creation_key_basis=(project={:?}, published={:?}, cursor={cursor:?}, binding={}); \
+             asset_creation_private_key=not_observed; model_trace={model_trace_pending}; \
+             model={}; author_material={}; draft_material={}; material={}; image={}; thumbnail={}; recipe={}; \
+             blueprint_key={:?}; attempted={:?}; read_lease={:?}; retry_requested={}; author_error={:?}; \
+             main_completions={}; image_reads={}; full_reads={}/{}; paged_reads={}/{}; document_arc_same={}",
+            f.controller.background_read_in_flight(),
+            f.controller.session.as_ref().is_some_and(|source| f
+                .controller
+                .session_recovery
+                .source_operation_in_flight(source)),
+            f.controller.session_recovery.drain_observations_for_test(),
+            f.controller.blueprint_capabilities.needs_poll(),
+            f.controller.asset_creation.worker_pending(),
+            f.controller.asset_creation.needs_poll(),
+            baseline.project,
+            f.controller.document_revision,
+            f.controller.session_binding_generation,
+            f.controller.model_previews.read_in_flight(),
+            f.controller.author_material_previews.read_in_flight(),
+            f.controller.material_draft_previews.read_in_flight(),
+            f.controller.material_previews.read_in_flight(),
+            f.controller.images.read_in_flight(),
+            f.controller.asset_thumbnails.read_in_flight(),
+            f.controller.recipe_previews.read_in_flight(),
+            f.controller.blueprint_key(),
+            f.controller.blueprint_author.attempted,
+            f.controller.blueprint_author.read_lease,
+            f.controller.blueprint_author.read_retry_requested,
+            f.controller.blueprint_author.error,
+            completed_reads.load(Ordering::SeqCst),
+            f.port.image_reads.load(Ordering::SeqCst),
+            f.port.full_reads.load(Ordering::SeqCst),
+            full_reads,
+            f.port.paged_reads.load(Ordering::SeqCst),
+            paged_reads,
+            current_body.is_some_and(|current| Arc::ptr_eq(&current.document, &baseline.document)),
+        );
+        eprintln!("healthy publication read lanes: {lane_diagnostic}");
+        assert!(
+            !f.controller.background_read_in_flight(),
+            "{lane_diagnostic}"
+        );
         assert!(!f.controller.blueprint_refresh_needed());
         assert!(f.controller.blueprint_author.error.is_none());
         assert_eq!(completed_reads.load(Ordering::SeqCst), 0);

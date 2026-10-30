@@ -405,19 +405,12 @@ impl BlueprintEditor {
         let to = self.node(to_node).ok_or(ConnectionError::NodeNotFound)?;
         let from_pin_def = from.pin(from_pin).ok_or(ConnectionError::PinNotFound)?;
         let to_pin_def = to.pin(to_pin).ok_or(ConnectionError::PinNotFound)?;
-        if from_pin_def.direction != PinDirection::Output
-            || to_pin_def.direction != PinDirection::Input
-        {
-            return Err(ConnectionError::DirectionMismatch);
-        }
-        if !to_pin_def.data_type.accepts(from_pin_def.data_type) {
-            return Err(ConnectionError::TypeMismatch {
-                from: from_pin_def.data_type,
-                to: to_pin_def.data_type,
-            });
-        }
-
-        let data_type = from_pin_def.data_type;
+        let data_type = crate::wire_rules::validate_connection_shape(
+            from_node,
+            to_node,
+            from_pin_def,
+            to_pin_def,
+        )?;
         let new = BlueprintConnection {
             from_node,
             from_pin,

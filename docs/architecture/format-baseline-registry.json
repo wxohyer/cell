@@ -8796,6 +8796,22 @@
       "count": 1,
       "review": "nested_dto_or_third_party; exact JSON key byte length for the local NodeId presentation map entry, included in canonical add/remove accounting; not an independent author document serialization",
       "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/wire_state.rs",
+      "function": "route_encoded_len",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Nested existing WireRoute streamed into a checked byte-count-only Write sink for Program working-index cache accounting. No JSON buffer, author document writer, envelope, persisted validation credit or new format; current owning Program codec remains unchanged in B1.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget.rs",
+      "function": "compact_count",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Existing local NodeData, request/target and inline Float property/value DTOs streamed into a checked count-only sink. Program payload fee cache maintenance and finite Float.value fallback-size proof only; no JSON buffer, author writer, new envelope or persisted validation credit. Current root fields are not traversed by the preflight; its compact node count is cached.",
+      "families": []
     }
   ]
 }

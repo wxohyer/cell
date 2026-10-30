@@ -8,6 +8,35 @@ struct IdentitySlot<T> {
     owner: T,
     live: bool,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NodePayloadFee {
+    pub(super) native: u32,
+    pub(super) float_compact: Option<std::num::NonZeroU32>,
+}
+impl NodePayloadFee {
+    fn checked(
+        native: u64,
+        float_compact: Option<std::num::NonZeroU32>,
+    ) -> Result<Self, ProjectCommandError> {
+        // Accepted typed roots are <=256MiB and canonical bodies <=32MiB;
+        // either per-node contribution fits u32. Never truncate an invalid root.
+        Ok(Self {
+            native: u32::try_from(native).map_err(|_| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "node native fee exceeds representable root bound",
+                )
+            })?,
+            float_compact,
+        })
+    }
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<NodePayloadFee>() == std::mem::size_of::<u64>());
+    assert!(std::mem::align_of::<NodePayloadFee>() <= std::mem::align_of::<u64>());
+};
 #[derive(Clone, Default)]
 pub(super) struct NodeIndexes {
     nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
@@ -21,7 +50,7 @@ pub(super) struct NodeIndexes {
     live_nodes: usize,
     live_pins: usize,
     work: CollectionEditStats,
-    payloads: PersistentAuthorMap<NodeKey, u64>,
+    payloads: PersistentAuthorMap<NodeKey, NodePayloadFee>,
     payload_native: u64,
 }
 impl NodeIndexes {
@@ -224,15 +253,20 @@ impl NodeIndexes {
         let native = node_budget::native(node, true)?
             .checked_add(std::mem::size_of::<NodeImage>() as u64 + 64)
             .ok_or_else(|| invalid("node payload native overflow"))?;
-        if self.payloads.get(&key) == Some(&native) {
+        let fee = NodePayloadFee::checked(native, node_budget::compact_float_node_bytes(node)?)?;
+        if self.payloads.get(&key) == Some(&fee) {
             return Ok(());
         }
         self.payload_native = self
             .payload_native
-            .checked_sub(self.payloads.get(&key).copied().unwrap_or(0))
+            .checked_sub(
+                self.payloads
+                    .get(&key)
+                    .map_or(0, |fee| u64::from(fee.native)),
+            )
             .and_then(|n| n.checked_add(native))
             .ok_or_else(|| invalid("node payload cache overflow"))?;
-        let (root, work) = self.payloads.inserted(key, native);
+        let (root, work) = self.payloads.inserted(key, fee);
         self.payloads = root;
         self.work = self
             .work
@@ -247,7 +281,21 @@ impl NodeIndexes {
         self.nodes.len()
     }
     pub(super) fn node_payload(&self, key: NodeKey) -> Option<u64> {
+        self.payloads.get(&key).map(|fee| u64::from(fee.native))
+    }
+    pub(super) fn float_compact_bytes(&self, key: NodeKey) -> Option<usize> {
+        self.payloads
+            .get(&key)?
+            .float_compact
+            .map(|n| n.get() as usize)
+    }
+    #[cfg(test)]
+    pub(super) fn payload_fee(&self, key: NodeKey) -> Option<NodePayloadFee> {
         self.payloads.get(&key).copied()
+    }
+    #[cfg(test)]
+    pub(super) fn shares_payload_root(&self, other: &Self) -> bool {
+        self.payloads.shares_root(&other.payloads)
     }
     pub(super) fn payload_native(&self) -> u64 {
         self.payload_native
@@ -263,7 +311,7 @@ impl NodeIndexes {
             node_budget::map::<GraphId, bool>(self.function_graphs.len())?,
             node_budget::map::<GraphId, usize>(self.presentations.len())?,
             node_budget::map::<NodeKey, db::BlobId>(self.insertions.len())?,
-            node_budget::map::<NodeKey, u64>(self.payloads.len())?,
+            node_budget::map::<NodeKey, NodePayloadFee>(self.payloads.len())?,
         ])
     }
     pub(super) fn insertion_paths_upper(
@@ -958,3 +1006,28 @@ impl Working {
 #[cfg(test)]
 #[path = "node_insert_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+mod payload_fee_tests {
+    use super::*;
+    #[test]
+    fn packed_payload_fee_is_layout_bounded_and_checked() {
+        assert_eq!(
+            std::mem::size_of::<NodePayloadFee>(),
+            std::mem::size_of::<u64>()
+        );
+        assert!(std::mem::align_of::<NodePayloadFee>() <= std::mem::align_of::<u64>());
+        assert_eq!(
+            NodePayloadFee::checked(u32::MAX as u64, None)
+                .unwrap()
+                .native,
+            u32::MAX
+        );
+        assert_eq!(
+            NodePayloadFee::checked(u32::MAX as u64 + 1, None)
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::BudgetExceeded
+        );
+    }
+}

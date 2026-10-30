@@ -3727,7 +3727,10 @@ fn read_blueprint_graph_slice(
         .map(|(id, group)| (id, group.clone()))
         .collect();
     editor.presentation.group_pins = graph.group_pins().clone();
-    editor.presentation.routes = graph.routes().clone();
+    editor.presentation.routes = graph
+        .routes_iter()
+        .map(|(id, route)| (id, route.clone()))
+        .collect();
     let mut snapshot = baseline.clone();
     snapshot.graph = target;
     snapshot.document = Arc::new(editor);

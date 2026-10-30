@@ -33,6 +33,8 @@ pub(crate) mod node_insert;
 mod property_tests;
 #[path = "incremental_adapter/topology.rs"]
 mod topology;
+#[path = "incremental_adapter/wire_state.rs"]
+mod wire_state;
 pub use embedded::{
     EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
     validate_persisted_blueprint_delta,
@@ -178,6 +180,7 @@ struct Base {
     original: Vec<u8>,
     locations: BTreeMap<NodeKey, (usize, usize)>,
     initial_nodes: NodeTables,
+    initial_wires: Option<wire_state::ProgramWires>,
     required_enabled: BTreeSet<SemanticRef>,
     references: Vec<ProjectDomainAssetReference>,
     registry: BlueprintNodeRegistry,
@@ -203,6 +206,7 @@ struct Working {
     base: Arc<Base>,
     node_tables: NodeTables,
     node_indexes: Option<node_insert::NodeIndexes>,
+    wires: Option<wire_state::ProgramWires>,
     changed_nodes: PersistentAuthorMap<NodeKey, ()>,
     collection_edit_stats: CollectionEditStats,
     schema: &'static str,
@@ -462,6 +466,11 @@ fn open(
     } else {
         None
     };
+    let wires = if standalone {
+        Some(wire_state::ProgramWires::cold(definition)?)
+    } else {
+        None
+    };
     let registry = BlueprintNodeRegistry::new();
     let (profiles, aux_native, retained_native) = if let Some(indexes) = &node_indexes {
         let profiles = node_budget::create_profiles(asset, definition, &registry)?;
@@ -512,6 +521,7 @@ fn open(
         schema,
         node_tables: node_tables.clone(),
         node_indexes,
+        wires: wires.clone(),
         aux_native,
         retained_native: 0,
         changed_nodes: PersistentAuthorMap::default(),
@@ -522,6 +532,7 @@ fn open(
             original: bytes.to_vec(),
             locations,
             initial_nodes: node_tables,
+            initial_wires: wires,
             required_enabled,
             references,
             registry,
@@ -556,6 +567,19 @@ impl Working {
         self.retained_native = node_budget::sum(&[
             self.base.retained_native,
             indexes.retained_native()?,
+            match (&self.wires, &self.base.initial_wires) {
+                (Some(current), Some(base)) => node_budget::sum(&[
+                    base.retained_native(),
+                    if current.shares_root(base) {
+                        0
+                    } else {
+                        current.retained_native()
+                    },
+                ])?,
+                (Some(current), None) => current.retained_native(),
+                (None, Some(base)) => base.retained_native(),
+                (None, None) => 0,
+            },
             node_budget::members(
                 indexes.live_count(),
                 indexes.known_count().saturating_sub(indexes.live_count()),
@@ -577,6 +601,11 @@ impl Working {
     fn is_original(&self) -> bool {
         let definition = self.base.document.definition();
         self.changed_nodes.is_empty()
+            && match (&self.wires, &self.base.initial_wires) {
+                (Some(current), Some(base)) => current.shares_root(base),
+                (None, None) => true,
+                _ => false,
+            }
             && self.groups.len() == definition.graphs.len()
             && definition.graphs.iter().all(|graph| {
                 self.groups.get(&graph.id).is_some_and(|groups| {
@@ -675,21 +704,29 @@ impl Working {
             .ok_or_else(|| invalid("complete owning node identity missing"))?;
         Ok(((graph, node), image.clone()))
     }
+    /// Explicit complete graph DTO boundary, shared by canonical encode,
+    /// compile/export materialization, organization and topology replay.
+    fn install_current_graph(&self, graph: GraphId, data: &mut GraphData) {
+        let members = self
+            .node_tables
+            .get(&graph)
+            .expect("validated graph member root");
+        data.nodes = members
+            .iter()
+            .map(|(_, image)| image.node.as_ref().clone())
+            .collect();
+        data.presentation.nodes = members
+            .iter()
+            .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
+            .collect();
+        if let Some(wires) = &self.wires {
+            wires.graph(graph).install(data);
+        }
+    }
     fn apply_node_images(&self, definition: &mut BlueprintDefinition) {
         if self.node_indexes.is_some() {
             for graph in &mut definition.graphs {
-                let members = self
-                    .node_tables
-                    .get(&graph.id)
-                    .expect("validated graph member root");
-                graph.data.nodes = members
-                    .iter()
-                    .map(|(_, image)| image.node.as_ref().clone())
-                    .collect();
-                graph.data.presentation.nodes = members
-                    .iter()
-                    .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
-                    .collect();
+                self.install_current_graph(graph.id, &mut graph.data);
             }
         } else {
             for (key, _) in self.changed_nodes.iter() {
@@ -970,6 +1007,7 @@ impl Working {
             base: self.base.clone(),
             node_tables,
             node_indexes,
+            wires: self.wires.clone(),
             changed_nodes,
             collection_edit_stats,
             schema: self.schema,
@@ -1261,6 +1299,9 @@ impl Working {
             .iter()
             .filter_map(|(id, image)| image.presentation.as_ref().map(|p| (*id, p.clone())))
             .collect();
+        if let Some(wires) = &self.wires {
+            wires.graph(graph).install(&mut current);
+        }
         let candidate = organization::reduce_organization(&current, &operation)
             .map_err(|error| invalid(error.to_string()))?;
         let mut only_positions = current.presentation.clone();
@@ -2958,11 +2999,21 @@ impl BlueprintWorkingGraph {
             size: math::Vec2::new(appearance.size[0], appearance.size[1]),
         })
     }
-    pub fn connections_iter(&self) -> impl Clone + ExactSizeIterator<Item = &ConnectionData> {
-        self.data().connections.iter()
+    pub fn connections_iter(
+        &self,
+    ) -> impl Clone + ExactSizeIterator<Item = &ConnectionData> + std::iter::FusedIterator {
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        match &self.state.wires {
+            Some(wires) => wire_state::ConnectionsIter::Program(wires.graph(graph).connections()),
+            None => wire_state::ConnectionsIter::Other(self.data().connections.iter()),
+        }
     }
     pub fn connection_count(&self) -> usize {
-        self.data().connections.len()
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        self.state.wires.as_ref().map_or_else(
+            || self.data().connections.len(),
+            |wires| wires.graph(graph).edges.len(),
+        )
     }
     pub fn groups_iter(
         &self,
@@ -2976,9 +3027,6 @@ impl BlueprintWorkingGraph {
     pub fn group(&self, id: blueprint_definition::PresentationId) -> Option<&CollapsedGroup> {
         self.state.group_table(self.graph_index).get(&id)
     }
-    pub fn connections(&self) -> &[ConnectionData] {
-        &self.data().connections
-    }
     pub fn comments(&self) -> &BTreeMap<blueprint_definition::PresentationId, CommentBox> {
         &self.data().presentation.comments
     }
@@ -2986,6 +3034,23 @@ impl BlueprintWorkingGraph {
         &self,
     ) -> &BTreeMap<blueprint_definition::PresentationId, Vec<blueprint_definition::GroupPin>> {
         &self.data().presentation.group_pins
+    }
+    pub fn routes_iter(
+        &self,
+    ) -> impl Clone + ExactSizeIterator<Item = (PresentationId, &WireRoute)> + std::iter::FusedIterator
+    {
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        match &self.state.wires {
+            Some(wires) => wire_state::RoutesIter::Program(wires.graph(graph).routes.iter()),
+            None => wire_state::RoutesIter::Other(self.data().presentation.routes.iter()),
+        }
+    }
+    pub fn route(&self, id: PresentationId) -> Option<&WireRoute> {
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        match &self.state.wires {
+            Some(wires) => wires.graph(graph).routes.get(&id),
+            None => self.data().presentation.routes.get(&id),
+        }
     }
     pub fn routes(&self) -> &BTreeMap<blueprint_definition::PresentationId, WireRoute> {
         &self.data().presentation.routes

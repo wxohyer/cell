@@ -35,6 +35,13 @@ canonical program1、working2、Project Reference3 保持，Library/embedded 不
 具体已验结果与600冷开、连线剩余首红见
 [700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
+S1b准备片为Program建立当前边顺序、Pin邻接和route的持久根，借用
+`connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
+统一安装当前根，App显示DTO在消费处collect。当前连接producer仍使用下述完整拓扑，
+没有提前切换descriptor。新费用缓存仅在Program已有payload map内；有限Float.value
+在四个原局部门均获证明后免去不会执行的索引重建预留，其余情况保持保守。
+只读connection/route作者记录Ref用于后续局部Diff，不因此新增Query节点或写能力。
+
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
 正反语义 Diff 合计最多 8 MiB，超限拒绝且不修改作者状态。结构操作复用完整领域校验并

@@ -51,6 +51,7 @@ pub use program_compiler::{CompileModuleKind, ProgramCompileError};
 mod model;
 mod project_adapter;
 mod semantics;
+mod wire_rules;
 
 pub use author_commands::BlueprintEditKind;
 pub use fragment::{

@@ -11,6 +11,184 @@ use serde::{
 };
 use std::{fmt, mem::size_of};
 
+/// Owning compact serializer with no output buffer or temporary JSON tree.
+struct CompactCount(u64);
+impl std::io::Write for CompactCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| std::io::Error::other("compact byte count overflow"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn compact_count<T: ?Sized + Serialize>(value: &T) -> Result<u64, ProjectCommandError> {
+    let mut count = CompactCount(0);
+    serde_json::to_writer(&mut count, value).map_err(|e| invalid(e.to_string()))?;
+    Ok(count.0)
+}
+#[cfg(test)]
+std::thread_local! { static FLOAT_CACHE_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+pub(super) fn compact_float_node_bytes(
+    node: &NodeData,
+) -> Result<Option<std::num::NonZeroU32>, ProjectCommandError> {
+    if node.template != NodeTemplate::Float || !matches!(node.property, NodeProperty::Float(_)) {
+        return Ok(None);
+    }
+    #[cfg(test)]
+    FLOAT_CACHE_REFRESHES.with(|count| count.set(count.get() + 1));
+    let n = u32::try_from(compact_count(node)?)
+        .ok()
+        .and_then(std::num::NonZeroU32::new)
+        .ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "Float compact fee exceeds representable document bound",
+            )
+        })?;
+    Ok(Some(n))
+}
+#[derive(Debug)]
+struct FloatLocalProof {
+    node: u64,
+    delta: u64,
+    pair: u64,
+    noop: u64,
+}
+impl FloatLocalProof {
+    fn fits(&self) -> bool {
+        self.node <= (MAX_DELTA_BYTES / 4) as u64
+            && self.delta <= MAX_DELTA_BYTES as u64
+            && self.pair <= MAX_DIFF_BYTES as u64
+            && self.noop <= MAX_DELTA_BYTES as u64
+    }
+}
+// These are the fixed field/tag punctuation of the current owning serializers,
+// calibrated against real NodeDelta/SemanticChange/Diff/no-op values in tests.
+const FLOAT_DELTA_ENVELOPE: u64 = 86;
+const PROPERTY_CHANGE_ENVELOPE: u64 = 70;
+const TEXT_VALUE_ENVELOPE: u64 = 24;
+const DIFF_EMPTY_ENVELOPE: u64 = 14;
+const NOOP_ENVELOPE: u64 = 51;
+fn float_local_proof(
+    state: &Working,
+    request: &SemanticActionRequest,
+) -> Result<Option<FloatLocalProof>, ProjectCommandError> {
+    if state.schema != PROGRAM_SCHEMA
+        || request.operation.as_str() != "blueprint.property_set"
+        || request.dry_run
+        || request.arguments.len() != 2
+    {
+        return Ok(None);
+    }
+    let Some(SemanticValue::Text(property)) = request
+        .arguments
+        .iter()
+        .find(|(k, _)| k.as_str() == "blueprint.property_name")
+        .map(|(_, value)| value)
+    else {
+        return Ok(None);
+    };
+    let Some(SemanticValue::Number(after)) = request
+        .arguments
+        .iter()
+        .find(|(k, _)| k.as_str() == "blueprint.property_value")
+        .map(|(_, value)| value)
+    else {
+        return Ok(None);
+    };
+    if property != "blueprint.value" || !after.is_finite() {
+        return Ok(None);
+    }
+    // Fee lookup only: no Ref round-trip factory or owned path allocation.
+    // The unchanged producer still validates complete identity before editing.
+    let Some(key) = ref_key(&request.target) else {
+        return Ok(None);
+    };
+    let Some(image) = state
+        .node_tables
+        .get(&key.0)
+        .and_then(|members| members.get(&key.1))
+    else {
+        return Ok(None);
+    };
+    let NodeProperty::Float(before) = image.node.property else {
+        return Ok(None);
+    };
+    if image.node.template != NodeTemplate::Float || !before.is_finite() {
+        return Ok(None);
+    }
+    let Some(node) = state.indexes().float_compact_bytes(key) else {
+        return Ok(None);
+    };
+    let Some(revision) = request.expected_revision else {
+        return Ok(None);
+    };
+    let target = compact_count(&request.target)?;
+    let pold = compact_count(&NodeProperty::Float(before))?;
+    let pnew = compact_count(&NodeProperty::Float(*after))?;
+    let delta = sum(&[
+        FLOAT_DELTA_ENVELOPE,
+        compact_count(&state.base.asset)?,
+        target,
+        pold,
+        pnew,
+    ])?;
+    // Float property JSON has six quote bytes and no control/backslash content:
+    // quoting that JSON adds exactly six escapes and the two enclosing quotes.
+    let record = sum(&[
+        PROPERTY_CHANGE_ENVELOPE,
+        target,
+        compact_count("behavior.node_property")?,
+        TEXT_VALUE_ENVELOPE + pold + 8,
+        TEXT_VALUE_ENVELOPE + pnew + 8,
+    ])?;
+    let public = sum(&[
+        PROPERTY_CHANGE_ENVELOPE,
+        target,
+        compact_count("blueprint.value")?,
+        compact_count(&SemanticValue::Number(before))?,
+        compact_count(&SemanticValue::Number(*after))?,
+    ])?;
+    let pair = sum(&[DIFF_EMPTY_ENVELOPE, record, public, 1])?
+        .checked_mul(2)
+        .ok_or_else(|| invalid("Float paired diff proof overflow"))?;
+    let noop = sum(&[
+        NOOP_ENVELOPE,
+        compact_count(&revision)?,
+        compact_count(request)?,
+        delta,
+    ])?;
+    Ok(Some(FloatLocalProof {
+        node: node as u64,
+        delta,
+        pair,
+        noop,
+    }))
+}
+// New count-only cache traversal has no heap. Unchanged fields are bounded by
+// cached old canonical bytes; changed JSON strings expand by at most six bytes.
+fn cache_refresh_work(
+    state: &Working,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<u64, ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.node_move" {
+        return Ok(0);
+    }
+    let old = ref_key(&request.target)
+        .and_then(|key| state.indexes().float_compact_bytes(key))
+        .unwrap_or(0) as u64;
+    sum(&[
+        old,
+        wire.checked_mul(6)
+            .ok_or_else(|| invalid("Float count work overflow"))?,
+    ])
+}
+
 #[derive(Debug)]
 struct SizingError;
 impl fmt::Display for SizingError {
@@ -391,11 +569,50 @@ struct Shape {
     entries: u64,
     objects: u64,
     item_inline: u64,
+    string_count: u64,
+    wire_connections: u64,
+    wire_routes: u64,
+    wire_points: u64,
+    wire_route_points: u64,
+    wire_route_strings: u64,
+    wire_route_string_count: u64,
 }
 struct Seed<'a> {
     shape: &'a mut Shape,
     depth: usize,
     array_item: bool,
+    points_array: bool,
+}
+struct ShapeKey<'a>(&'a mut Shape);
+impl<'de> DeserializeSeed<'de> for ShapeKey<'_> {
+    type Value = u8;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<u8, D::Error> {
+        d.deserialize_str(self)
+    }
+}
+impl<'de> Visitor<'de> for ShapeKey<'_> {
+    type Value = u8;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JSON object key")
+    }
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<u8, E> {
+        self.0.strings = self
+            .0
+            .strings
+            .checked_add(key.len() as u64)
+            .ok_or_else(|| E::custom("key size overflow"))?;
+        self.0.string_count += 1;
+        Ok(match key {
+            "from_node" => 1,
+            "from_pin" => 2,
+            "to_node" => 4,
+            "to_pin" => 8,
+            "id" => 16,
+            "connection" => 32,
+            "points" => 64,
+            _ => 0,
+        })
+    }
 }
 impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = ();
@@ -445,6 +662,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         if self.array_item {
             self.shape.item_inline += 32;
         }
+        self.shape.string_count += 1;
         self.shape.strings = self
             .shape
             .strings
@@ -459,11 +677,19 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 shape: self.shape,
                 depth: self.depth + 1,
                 array_item: true,
+                points_array: false,
             })?
             .is_some()
         {
             self.shape.items += 1;
             count += 1;
+        }
+        if self.points_array {
+            self.shape.wire_points = self
+                .shape
+                .wire_points
+                .checked_add(count)
+                .ok_or_else(|| serde::de::Error::custom("route point count overflow"))?;
         }
         if self.array_item {
             self.shape.item_inline += 24.max(count * 8);
@@ -478,20 +704,30 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 .max(size_of::<PinDefinition>()) as u64;
         }
         self.shape.objects += 1;
-        while map
-            .next_key_seed(Seed {
-                shape: self.shape,
-                depth: self.depth + 1,
-                array_item: false,
-            })?
-            .is_some()
-        {
+        let route_start = (
+            self.shape.strings,
+            self.shape.string_count,
+            self.shape.wire_points,
+        );
+        let mut fields = 0u8;
+        while let Some(key) = map.next_key_seed(ShapeKey(self.shape))? {
+            fields |= key;
             self.shape.entries += 1;
             map.next_value_seed(Seed {
                 shape: self.shape,
                 depth: self.depth + 1,
                 array_item: false,
+                points_array: key == 64,
             })?;
+        }
+        if fields & 15 == 15 {
+            self.shape.wire_connections += 1;
+        }
+        if fields & (16 | 32 | 64) == (16 | 32 | 64) {
+            self.shape.wire_routes += 1;
+            self.shape.wire_route_strings += self.shape.strings - route_start.0;
+            self.shape.wire_route_string_count += self.shape.string_count - route_start.1;
+            self.shape.wire_route_points += self.shape.wire_points - route_start.2;
         }
         Ok(())
     }
@@ -526,6 +762,7 @@ pub(super) fn opening_bound_after_reservation(
         shape: &mut shape,
         depth: 0,
         array_item: false,
+        points_array: false,
     }
     .deserialize(&mut decoder)
     .map_err(|e| invalid(e.to_string()))?;
@@ -555,8 +792,20 @@ pub(super) fn opening_bound_after_reservation(
             .ok_or_else(|| invalid("open buffer bound overflow"))?,
         2 << 20,
     ])?;
+    let wire = wire_state::construction_upper(
+        shape.wire_connections,
+        shape.wire_routes,
+        DefinitionLimits::default().graphs as u64,
+        shape.wire_route_points,
+        shape.wire_route_strings,
+        shape.wire_route_string_count,
+    )?;
     Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
         work_units: sum(&[
+            wire.work_units,
+            len.checked_mul(6)
+                .and_then(|n| n.checked_add(shape.items.checked_mul(32)?))
+                .ok_or_else(|| invalid("open Float count work overflow"))?,
             len.checked_mul(16)
                 .ok_or_else(|| invalid("open work overflow"))?,
             resident
@@ -565,10 +814,11 @@ pub(super) fn opening_bound_after_reservation(
         ])?,
         staged_bytes: sum(&[
             resident,
+            wire.staged_bytes,
             len.checked_mul(2)
                 .ok_or_else(|| invalid("open stage overflow"))?,
         ])?,
-        resident_bytes: resident,
+        resident_bytes: sum(&[resident, wire.resident_bytes])?,
     })
 }
 
@@ -860,9 +1110,100 @@ pub(super) fn transition_upper(
         0
     };
     let allocation = sum(&[allocation, candidate_payload, member_payload])?;
-    let total = sum(&[allocation, temporary, 4096])?;
+    // Remaining full-topology producers rebuild typed wire indexes. Reserve
+    // their actual construction separately from the old whole-author DTO cost.
+    let rebuilt = if delta.get("topology").is_some() {
+        let mut edges = 0usize;
+        let mut routes = 0usize;
+        let mut points = 0usize;
+        let mut names = 0usize;
+        for side in ["before", "after"] {
+            if let Some(data) = delta.get(side).and_then(|v| v.get("data")) {
+                edges = edges
+                    .checked_add(
+                        data.get("connections")
+                            .and_then(serde_json::Value::as_array)
+                            .map_or(0, Vec::len),
+                    )
+                    .ok_or_else(|| invalid("topology edge count overflow"))?;
+                if let Some(table) = data
+                    .get("presentation")
+                    .and_then(|p| p.get("routes"))
+                    .and_then(serde_json::Value::as_object)
+                {
+                    routes = routes
+                        .checked_add(table.len())
+                        .ok_or_else(|| invalid("topology route count overflow"))?;
+                    for route in table.values() {
+                        points = points
+                            .checked_add(
+                                route
+                                    .get("points")
+                                    .and_then(serde_json::Value::as_array)
+                                    .map_or(0, Vec::len),
+                            )
+                            .ok_or_else(|| invalid("topology point count overflow"))?;
+                        names = names
+                            .checked_add(
+                                route
+                                    .get("name")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map_or(0, str::len),
+                            )
+                            .ok_or_else(|| invalid("topology route name overflow"))?;
+                    }
+                }
+            }
+        }
+        state
+            .wires
+            .as_ref()
+            .map(|w| w.reconstruction_upper(edges, routes, points, names))
+            .transpose()?
+    } else {
+        None
+    };
+    let allocation = sum(&[allocation, rebuilt.as_ref().map_or(0, |u| u.resident_bytes)])?;
+    let total = sum(&[
+        allocation,
+        temporary,
+        4096,
+        rebuilt.as_ref().map_or(0, |u| u.staged_bytes),
+    ])?;
+    let cache_work = if delta.get("topology").is_some() {
+        sum(&[
+            (state.encoded_upper_bound as u64)
+                .checked_add(wire)
+                .and_then(|n| n.checked_mul(6))
+                .ok_or_else(|| invalid("topology count work overflow"))?,
+            32 * DefinitionLimits::default().nodes as u64,
+        ])?
+    } else if delta.get("node_insert").is_some() {
+        wire.checked_mul(6)
+            .ok_or_else(|| invalid("insert count work overflow"))?
+    } else if delta
+        .get("edit")
+        .and_then(|e| e.get("field"))
+        .and_then(serde_json::Value::as_str)
+        == Some("Presentation")
+        || delta.get("moves").is_some()
+    {
+        0
+    } else {
+        let old = delta
+            .get("target")
+            .and_then(value_key)
+            .and_then(|key| state.indexes().float_compact_bytes(key))
+            .unwrap_or(0) as u64;
+        sum(&[
+            old,
+            wire.checked_mul(6)
+                .ok_or_else(|| invalid("field count work overflow"))?,
+        ])?
+    };
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
+            cache_work,
             wire.checked_mul(16)
                 .ok_or_else(|| invalid("transition work overflow"))?,
             total,
@@ -1030,15 +1371,68 @@ pub(super) fn prepare_upper(
     };
     // Core owns the exact single-asset ChangeSet shell layout. SemanticAction
     // bytes cannot bound outer command labels or private Vec/Arc/requirements.
+    let float_local = float_local_proof(state, request)?.is_some_and(|proof| proof.fits());
+    let can_rebuild = !float_local
+        && matches!(
+            request.operation.as_str(),
+            "blueprint.pin_connect"
+                | "blueprint.pin_disconnect"
+                | "blueprint.node_delete"
+                | "blueprint.nodes_delete"
+                | "blueprint.property_set"
+        );
+    let rebuilt = if can_rebuild {
+        state
+            .wires
+            .as_ref()
+            .map(|w| {
+                w.reconstruction_upper(
+                    usize::from(request.operation.as_str() == "blueprint.pin_connect"),
+                    0,
+                    0,
+                    0,
+                )
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    let cache_work = if can_rebuild {
+        sum(&[
+            (state.encoded_upper_bound as u64)
+                .checked_add(wire)
+                .and_then(|n| n.checked_mul(6))
+                .ok_or_else(|| invalid("rebuild cache work overflow"))?,
+            32 * DefinitionLimits::default().nodes as u64,
+        ])?
+    } else {
+        let one_pass = cache_refresh_work(state, request, wire)?;
+        if float_local {
+            // Exact same-value property proofs are recomputed by is_noop_action,
+            // including self.apply's cache refresh. Reserve both count-only passes
+            // here; a transition is separately charged once by transition_upper.
+            one_pass
+                .checked_mul(2)
+                .ok_or_else(|| invalid("Float noop count work overflow"))?
+        } else {
+            one_pass
+        }
+    };
+    let domain_stage = sum(&[
+        local_stage.unwrap_or(allocation),
+        rebuilt.as_ref().map_or(0, |u| u.staged_bytes),
+    ])?;
+    let allocation = sum(&[allocation, rebuilt.as_ref().map_or(0, |u| u.resident_bytes)])?;
     let shell = cell_project::project_domain_delta_shell_upper_bound(
         "cell.blueprint",
         PROGRAM_SCHEMA,
         4096,
     )?;
-    let stage = sum(&[local_stage.unwrap_or(allocation), shell])?;
+    let stage = sum(&[domain_stage, shell])?;
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
             stage,
+            cache_work,
             wire.checked_mul(16)
                 .ok_or_else(|| invalid("prepare work overflow"))?,
         ])?,
@@ -1464,4 +1858,279 @@ pub(crate) fn validate_program_action_source(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod float_proof_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn float_four_doors_match_owning_serializers_and_actual_sparse_receipts() {
+        for (old, new) in [
+            (1., 1.25),
+            (0., -0.),
+            (-0., 0.),
+            (1., 1.),
+            (f64::MIN, f64::MAX),
+            (f64::MIN_POSITIVE, f64::EPSILON),
+        ] {
+            let mut ids = SequenceIdGenerator::new(889_000_000);
+            let asset: AssetId = ids.generate();
+            let mut doc = decode_program(&crate::program_adapter::empty(asset).unwrap()).unwrap();
+            let graph = doc.main_graph;
+            let definition = doc.attachment.inline_definition_mut().unwrap();
+            let definition_id = definition.id;
+            let mut node = NodeData::new(ids.generate(), NodeTemplate::Float);
+            node.title = "escaped \"title\"\n and Unicode 字".into();
+            node.property = NodeProperty::Float(old);
+            let id = node.id;
+            assert_eq!(
+                compact_float_node_bytes(&node).unwrap().unwrap().get() as usize,
+                json_len(&node)
+            );
+            let mut non_float = node.clone();
+            non_float.template = NodeTemplate::Integer;
+            assert!(compact_float_node_bytes(&non_float).unwrap().is_none());
+            definition.graphs[0].data.push_node(node, [0., 0.]);
+            let body = open_program(asset, &encode_program(&doc).unwrap())
+                .unwrap()
+                .unwrap();
+            let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
+            let request = SemanticActionRequest {
+                request_id: ids.generate(),
+                target: node_semantic_ref(
+                    asset.into_raw(),
+                    GraphTarget::Definition {
+                        definition: definition_id,
+                        graph,
+                    },
+                    id,
+                ),
+                operation: name("blueprint.property_set"),
+                arguments: BTreeMap::from([
+                    (
+                        name("blueprint.property_name"),
+                        SemanticValue::Text("blueprint.value".into()),
+                    ),
+                    (name("blueprint.property_value"), SemanticValue::Number(new)),
+                ]),
+                expected_revision: Some(0),
+                dry_run: false,
+            };
+            let proof = float_local_proof(state, &request).unwrap().unwrap();
+            assert!(proof.fits());
+            let delta = NodeDelta {
+                schema_version: 1,
+                asset,
+                target: request.target.clone(),
+                edit: FieldDelta::Property {
+                    before: NodeProperty::Float(old),
+                    after: NodeProperty::Float(new),
+                },
+            };
+            assert_eq!(proof.delta as usize, json_len(&delta));
+            let record = SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name("behavior.node_property"),
+                before: Some(SemanticValue::Text(
+                    serde_json::to_string(&NodeProperty::Float(old)).unwrap(),
+                )),
+                after: Some(SemanticValue::Text(
+                    serde_json::to_string(&NodeProperty::Float(new)).unwrap(),
+                )),
+            };
+            let public = SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name("blueprint.value"),
+                before: Some(SemanticValue::Number(old)),
+                after: Some(SemanticValue::Number(new)),
+            };
+            let forward = SemanticDiff {
+                changes: vec![record, public],
+            };
+            assert_eq!(proof.pair as usize, 2 * json_len(&forward));
+            let noop = serde_json::json!({"property_noop": {"revision": 0, "request": request, "delta": delta}});
+            assert_eq!(proof.noop as usize, json_len(&noop));
+            FLOAT_CACHE_REFRESHES.with(|count| count.set(0));
+            let actual = body.prepare_action(asset, 0, &request).unwrap().unwrap();
+            assert_eq!(FLOAT_CACHE_REFRESHES.with(|count| count.get()), 1);
+            if old.to_bits() == new.to_bits() {
+                assert!(body.is_noop_action(asset, 0, &request, &actual).unwrap());
+                assert_eq!(
+                    FLOAT_CACHE_REFRESHES.with(|count| count.get()),
+                    2,
+                    "the exact no-op really executes two new cache counting passes"
+                );
+                let wire = json_len(&request) as u64;
+                let upper = prepare_upper(state, &request, wire).unwrap();
+                let one_pass = cache_refresh_work(state, &request, wire).unwrap();
+                assert_eq!(one_pass, proof.node + 6 * wire);
+                assert_eq!(
+                    upper.work_units,
+                    upper.staged_bytes + 16 * wire + 2 * one_pass
+                );
+                let mut changed = request.clone();
+                changed
+                    .arguments
+                    .insert(name("blueprint.property_value"), SemanticValue::Number(2.));
+                let changed_upper =
+                    prepare_upper(state, &changed, json_len(&changed) as u64).unwrap();
+                assert_eq!(upper.staged_bytes, changed_upper.staged_bytes);
+                assert_eq!(upper.resident_bytes, changed_upper.resident_bytes);
+                println!(
+                    "FLOAT_NOOP_CACHE_WORK passes=2 one_pass={one_pass} explicit_cache_work={} stage={} resident={}",
+                    2 * one_pass,
+                    upper.staged_bytes,
+                    upper.resident_bytes
+                );
+            }
+            assert!(actual.delta.get("topology").is_none());
+            assert!(json_len(&actual.diff) + json_len(&actual.reverse_diff) <= proof.pair as usize);
+            assert!(json_len(&actual.delta) <= proof.delta.max(proof.noop) as usize);
+            println!(
+                "FLOAT_PROOF old={old:?} new={new:?} node={} delta={} pair={} noop={} actual_pair={}",
+                proof.node,
+                proof.delta,
+                proof.pair,
+                proof.noop,
+                json_len(&actual.diff) + json_len(&actual.reverse_diff)
+            );
+            let mut invalid = request.clone();
+            invalid.arguments.insert(
+                name("blueprint.property_value"),
+                SemanticValue::Number(f64::INFINITY),
+            );
+            assert!(float_local_proof(state, &invalid).unwrap().is_none());
+            invalid = request.clone();
+            invalid.arguments.insert(
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.title".into()),
+            );
+            assert!(float_local_proof(state, &invalid).unwrap().is_none());
+            invalid = request.clone();
+            invalid
+                .arguments
+                .insert(name("blueprint.extra"), SemanticValue::Bool(true));
+            assert!(float_local_proof(state, &invalid).unwrap().is_none());
+            invalid = request;
+            invalid.expected_revision = None;
+            assert!(float_local_proof(state, &invalid).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn float_compact_gate_tracks_real_canonical_title_updates_at_boundary() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(890_000_000);
+        let asset: AssetId = ids.generate();
+        let mut doc = decode_program(&crate::program_adapter::empty(asset).unwrap()).unwrap();
+        let graph = doc.main_graph;
+        let definition = doc.attachment.inline_definition_mut().unwrap();
+        let definition_id = definition.id;
+        let mut node = NodeData::new(ids.generate(), NodeTemplate::Float);
+        let id = node.id;
+        node.title.clear();
+        let fixed = compact_count(&node).unwrap() as usize;
+        node.title = "x".repeat(MAX_DELTA_BYTES / 4 - fixed);
+        assert_eq!(compact_count(&node).unwrap(), (MAX_DELTA_BYTES / 4) as u64);
+        definition.graphs[0].data.push_node(node, [0., 0.]);
+        let body = open_program(asset, &encode_program(&doc).unwrap())
+            .unwrap()
+            .unwrap();
+        let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: node_semantic_ref(
+                asset.into_raw(),
+                GraphTarget::Definition {
+                    definition: definition_id,
+                    graph,
+                },
+                id,
+            ),
+            operation: name("blueprint.property_set"),
+            arguments: BTreeMap::from([
+                (
+                    name("blueprint.property_name"),
+                    SemanticValue::Text("blueprint.value".into()),
+                ),
+                (name("blueprint.property_value"), SemanticValue::Number(2.)),
+            ]),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        assert!(float_local_proof(state, &request).unwrap().unwrap().fits());
+        let image = state.node_tables.get(&graph).unwrap().get(&id).unwrap();
+        let title = NodeDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            edit: FieldDelta::Title {
+                before: image.node.title.clone(),
+                after: format!("{}x", image.node.title),
+            },
+        };
+        let next = body
+            .transition(&serde_json::to_value(&title).unwrap(), false)
+            .unwrap();
+        let after = next.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        let fee = after.indexes().payload_fee((graph, id)).unwrap();
+        assert_eq!(
+            fee.float_compact.unwrap().get() as usize,
+            MAX_DELTA_BYTES / 4 + 1
+        );
+        assert!(!float_local_proof(after, &request).unwrap().unwrap().fits());
+        let restored = next
+            .transition(&serde_json::to_value(&title).unwrap(), true)
+            .unwrap();
+        let restored = restored
+            .as_any()
+            .unwrap()
+            .downcast_ref::<Working>()
+            .unwrap();
+        assert_eq!(
+            restored.indexes().payload_fee((graph, id)),
+            state.indexes().payload_fee((graph, id))
+        );
+    }
+
+    #[test]
+    fn float_proof_checks_each_existing_fallback_door_inclusively() {
+        let at = FloatLocalProof {
+            node: 16384,
+            delta: 65536,
+            pair: 131072,
+            noop: 65536,
+        };
+        assert!(at.fits());
+        assert!(
+            !FloatLocalProof {
+                node: at.node + 1,
+                ..at
+            }
+            .fits()
+        );
+        assert!(
+            !FloatLocalProof {
+                delta: at.delta + 1,
+                ..at
+            }
+            .fits()
+        );
+        assert!(
+            !FloatLocalProof {
+                pair: at.pair + 1,
+                ..at
+            }
+            .fits()
+        );
+        assert!(
+            !FloatLocalProof {
+                noop: at.noop + 1,
+                ..at
+            }
+            .fits()
+        );
+    }
 }

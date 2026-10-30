@@ -334,12 +334,91 @@ r13再完成身份2、move10、公开属性oracle4及正式属性保存冷开1�
 `s1/diagnostics-r13-construction-600`、`s1/r13-target-summary.json` 及
 `s1/joint-r13-final-source-confirmation.json`；编译首红仍为 `s1/joint-r12-compile.stderr`。
 
+### 5.8 已验基础提交与 S1b 开发输入
+
+局部 NodeInsert 基础已独立提交为 `07a75a87b67f49b058e54b0e0b6a40af1cf076da`。
+提交前文档988、diff检查通过，27项生产Rust来源逐SHA与r13候选相同。
+这是可回退checkpoint，600cold仍失败，S1整体及最终交付继续未通过。
+原S0 dev诊断binary以APFS clone保存在 `s1/artifacts/r13`，SHA为
+`d8bbc59acc80ed551bf7c6afe4ea58eff965858f5a1e2c931660175ab91db3b2`。
+后续格式切换使用同配方新建当前QA项目，不为保留首红复现增加旧格式reader。
+
+Astra与Core复核确认，r13拒绝前作业已累计接近原Cold resident上限，末端Save并非
+唯一来源。保存证明的两个fresh resolver及多次真实canonical工作可作为S3优化输入；
+现有峰值不能凭本样本删减，普通checkpoint或再写Full也不自动消除保留历史的原因验证。
+只读分析保存在 `s1/save-cold-r13-analysis.md`，不是已实现修复或600通过证据。
+
+现按计划4.1开始S1b的B1：Program-only当前wire索引、借用迭代器与统一物化出口，
+尚未切换连接producer或descriptor。App的route显示DTO已改用新的显式iterator消费，
+只读索引候选B1-r1已完成BP编译：新wire4、原wire/insert/property/topology23、公开
+属性oracle4及正式Provider属性保存冷开1，共32项通过。三库共享wasm、格式基线、
+文档、P5来源和diff检查通过。随后正式默认feature的`cell_editor --lib cargo check`
+通过；App测试包`--no-run`预热约4分31秒后仍在依赖代码生成，主代理为优先推进关键
+修片而中断，收据exit -2，非产品失败；输出和缓存保留、Cargo/rustc已停止。
+实际read lease与高连接度下的局部字段费用保持门尚未完成，不以现有green推论全B1
+或连线新producer已通过。App收据在 `s1b/app-prewarm-*`。
+
+B1显式预付冷constructor及旧full-topology重开所需索引费用：累计建树stage与最终root
+加瞬时路径resident分别计价，不靠原shape余量承接新增索引。当前property_set的统一
+“可能重建”峰值预留仍待密集图验证；若已证实际为NodeDelta的小字段因该项被拒，
+必须保留为能力回归，只有证明原局部delta/Diff各门不会fallback后才能免去该项。
+原始收据位于 `s1b/b1-r1-tests-summary.json` 和
+`s1b/b1-r1-final-source-confirmation.json`。这些不是GUI/浏览器或600cold通过证据。
+
+B1-dense-r1随后确实捕获该费用回归：合法600节点/3585Pin/2985边，正文1,713,160 B；
+小Float修改实际产生NodeDelta，完整document codec0，但预留stage92,796,525 B超过
+原Hot64MiB（work92,805,645、resident4,232,928 B）。该exact回归exit101，源守卫无变。
+这是新增B1候选的准入问题，不能归为用户超限输入，也不因前述32项绿色而忽略。
+原始 `s1b/b1-dense-r1.*` 保留；下一修片只在预先证明局部载荷各门必不过时排除重建
+预留，未知情况仍保全额，不调整原profile或用上界推断新的producer行为。
+
+B1-r2–r4已完成最窄Float.value修片：Program现有payload map用8字节
+`NodePayloadFee`缓存native与Float compact字节，checked转换且双target编译期布局
+断言，不扩大共享NodeImage或非Program布局。仅有限Number、固定两参数的Float.value
+请求在当前node16KiB、delta64KiB、paired Diff128KiB、no-op proof64KiB四门均证明
+通过后免wire重建预留。预检不遍历旧标题，不构造family/作者JSON；原producer、授权和
+四个门本身不变。其它属性仍保守，不能据此声明所有高连接度小字段能力已保持。
+
+相同dense首红转绿：r4 work374,268、stage357,850、resident296,382 B；相较原
+stage92,796,525 B仅移除被证明不执行的重建锁峰值。新增serializer负例首轮用了无
+namespace的`extra`，构造失败未进入数值门；r3定点改为`blueprint.extra`，原错误保留。
+r4另核普通同值prepare及is_noop_action确会执行两次cache计数，显式预付两遍工作，
+不是借旧family余量。P2严格区分cache真实改变5次替换与完整Fee相同4次替换。
+
+本片连同共享wire rule/完整record Ref前置，去重47项相关测试通过；r4两项重跑不再
+加总。r4三crate wasm共享检查通过，仅计编译。Source guard无变；格式、文档、
+P5和diff门通过。紧凑证据为 `s1b/b1-r4-final-candidate.json`；四门数学合同为
+`s1b/float-value-preflight-proof.md`。B2新wire producer、最终App read lease/窗口、
+600cold和下节Pin红项未闭合；不把本片checkpoint当S1b整体验收。
+S1局部子门可作为后续开发输入，600cold红项继续阻断整体验收，S3完成后回验同候选。
+
+### 5.9 Pin 参数后续片的独立身份首红
+
+S1c只读设计核对现有参数producer时发现，`confirmed_property_pin`仍按semantic
+request_id、target、作者revision和slot派生新Pin，没有原Project CID/source cursor。
+这不同于已修的NodeInsert出生规则；不能从节点身份用例推论参数Pin安全。
+
+新增独立opt-in Native集成 `property_pin_identity_reopen.rs`：正式当前创建模板内的
+FormatText(args1)→正式`blueprint.property_set`将`blueprint.arguments`改为2→记录
+新Pin A→Undo并严格核作者revision回拨→Preserve Save/flush→原请求不变、新Project CID
+重发。hot与同进程fresh Provider两项均在新Pin不复用断言失败，非无关拒绝；编译通过，
+整批源守卫相同。`format.arguments`仅是Inspector行标识，不能拿它执行正式参数请求。
+原始收据在 `s1c/pin-r1-*`，各次完整请求、游标、作者/Saved hash和Pin差集保存在
+`s1c/pin-identity` 的独立目录。两项失败单列，不加入B1绿色计数，尚未修复生产派生。
+
+后续PinShape须审查复用已有PrepareContext的原CID/cursor出生合同；不能以永久墓碑
+或客户端semantic request_id充当确认身份。正式保留HistoryEntry的热Undo及冷恢复已有
+封闭安装链，可支持NodeDelete canonical后恢复Missing成员，不预先增设新的历史Token。
+该证明不覆盖未保留cause的任意孤立磁盘reverse表示，未证边界保留为只读研究，未顺带
+修改Core。具体设计与专项证据在 `s1c/delete-pin-design.md` 和
+`s1c/missing-inverse-provenance-audit.md`；不是S1c已实现或600/700已通过。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（S1a） | 局部 node_create 已跨原 index124，100/12 完整通过；600 造图完成但冷开子门仍在修复；旧 wire 的 600/12 首红待 S1b，700 未通过 |
+| S1 | IN PROGRESS（S1a checkpoint / S1b B1） | 局部 node_create 已跨原 index124，100/12 完整通过；600 造图完成但冷开子门仍红；开始当前wire索引，旧wire的600/12首红仍待修，700未通过 |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |

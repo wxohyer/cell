@@ -78,7 +78,43 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
             current.collection_edit_stats.branch_nodes_created
                 < 12 * (usize::BITS - count.leading_zeros()) as usize
         );
-        assert_eq!(current.collection_edit_stats.payload_entries_replaced, 4);
+        let old_fee = original.indexes().payload_fee((graph, target_id)).unwrap();
+        let new_fee = current.indexes().payload_fee((graph, target_id)).unwrap();
+        assert_eq!(old_fee.native, new_fee.native);
+        assert_ne!(old_fee.float_compact, new_fee.float_compact);
+        assert!(!original.indexes().shares_payload_root(current.indexes()));
+        // The count-only compact cache changed; its real persistent map write
+        // is additional to the four existing collection payload replacements.
+        assert_eq!(current.collection_edit_stats.payload_entries_replaced, 5);
+        let same_length = NodeDelta {
+            edit: FieldDelta::Property {
+                before: NodeProperty::Float(1.),
+                after: NodeProperty::Float(2.),
+            },
+            ..delta.clone()
+        };
+        let same_body = body
+            .transition(&serde_json::to_value(&same_length).unwrap(), false)
+            .unwrap();
+        let same_state = same_body
+            .as_any()
+            .unwrap()
+            .downcast_ref::<Working>()
+            .unwrap();
+        assert_eq!(
+            original.indexes().payload_fee((graph, target_id)),
+            same_state.indexes().payload_fee((graph, target_id))
+        );
+        assert!(original.indexes().shares_payload_root(same_state.indexes()));
+        assert_eq!(same_state.collection_edit_stats.payload_entries_replaced, 4);
+        let upper = node_budget::transition_upper(original, &value, json_len(&delta) as u64, false)
+            .unwrap();
+        assert!(
+            upper.resident_bytes
+                >= current
+                    .retained_native
+                    .saturating_sub(original.retained_native)
+        );
         let mut expected = document.clone();
         let BehaviorSource::Inline {
             definition: expected_definition,

@@ -36,10 +36,17 @@
 
 ## 2. 顺序、所有权与阶段提交
 
-严格顺序为 **S0 基线 → S1 局部拓扑 delta / 完整局部 Diff → S2 属性回显 →
+主实现顺序为 **S0 基线 → S1 局部拓扑 delta / 完整局部 Diff → S2 属性回显 →
 S3 Blueprint 语义页、Saved 与恢复 → S4 有限保留与安全 GC → S5 同候选最终验收**。
 S0 可以准备后续 oracle 和证据工具；S4 的只读根审计可以提前准备，但生产删除不能提前。
 任何阶段未通过，不借后续阶段扩大规模掩盖当前问题。
+
+开发输入门与阶段整体验收门分别记录：S1 的局部语义、完整 Diff、原预算预付和小规模
+冷回放子门通过后，可供 S2/S3 实现使用；并不把 S1 整体标为通过。r13 的600原历史
+cold容量失败继续阻断S1整体及最终交付，由S3恢复片完成后回验；不能因此永远阻塞
+负责解决该依赖的S3，也不能在S1暗中新增未审的恢复锚点、提高额度或降低验收阈值。
+S3完成后必须在同一当前格式候选上回验S1/S2、600/700和1000编辑联合门。
+本轮首先继续S1b局部连线，尚未开始S2/S3生产实现。
 
 | 阶段 | 主责文件/目录；文件归属按职责拆分，不是新增实现承诺 | 依赖与独立提交边界 |
 | --- | --- | --- |
@@ -147,6 +154,50 @@ S1c 输出语义上完整、体积随实际修改闭包增长的 Diff。去掉�
 
 回退边界：回退本阶段源码和匹配的隔离 QA 项目；新 delta 已写项目不降级到旧 reader。
 未通过不开放新的生产格式候选，既有失败与测量资料保持可追溯。
+
+### 4.1 按实测首红拆分的实现片
+
+上面的 S1a/S1b/S1c 是闭包、reducer、Diff 三个设计维度。实际交付进一步按操作闭合，
+不得先提交只能写入却不能回放的 producer：
+
+- **节点创建片（实施记录中的 S1a）**：`NodeInsert`、当前有序成员根、原 CID/cursor
+  出生身份、完整局部正反 Diff、字段/移动/显式物化接缝，以及 Core 原预算预付。
+  `07a75a87` 是已验基础 checkpoint；不是整个 S1 或 600/700 冷开完成。
+- **连线片（实施记录中的 S1b）**：先接 Program-only 当前连线根与全部读出口，
+  再实现局部 connect/disconnect、完整逆操作、route 清理及 Diff，最后在同一可运行
+  候选切换唯一当前 decoder。节点删除和改变 Pin 清单的参数仍随后逐闭包局部化。
+
+连线片内部采用三个可编译步骤，完整连线片验收后再形成正式阶段提交：
+
+1. **B1 当前索引与读取**：新增 `incremental_adapter/wire_state.rs` 及测试；
+   `incremental_adapter.rs` 统一 current-definition 安装，覆盖 encode、materialize、
+   topology/organization 候选与属性 replay。以完整端点 tuple 为 EdgeKey，持久 map 保存
+   存活边及 previous/next 链、head/tail/count；每 Pin 的邻接同样用持久 map，route
+   维持实际边反查。构建只发生在完整 canonical 校验成功之后，且预算包含这些新索引。
+   B1 不切 producer/descriptor，不改变 Library/embedded 的既有内存与能力边界。
+   `connections_iter/count`、`routes_iter` 读取当前根，显式全量消费处 collect；
+   不在借用 accessor 内暗中复制整图或返回 base 的旧数据。
+2. **B2 局部闭包与逆操作**：删除集合用稳定存活左右锚和原序连续 runs 表达，连接在
+   清理替换边后追加；相同 tuple 断开后可重新连接，不保永久 retired EdgeKey。
+   原子更新 links、两端邻接、route 与 `NodeIndexes.references`，保证新节点的逆操作
+   和 `LibraryErrorMode` 检查读取当前真实连接。精确记录连接、顺序、route 和计数 Diff，
+   不带完整 graph/attachment/全边数组；独立 oracle 必须能双向重建整个 canonical。
+3. **B3 当前 codec 与正式入口**：冻结 WireDelta schema1、standalone descriptor4；
+   NodeInsert2、canonical program1、working2、Project Reference3 不联动。旧 topology
+   wire 变体明确拒绝，不保新 patch 失败后的全图 fallback。正式 prepare、transition、
+   no-op、持久校验与当前 decoder 同片切换。Library/embedded 不因此新增写能力。
+
+`wire.rs` 的正式类型/来源准入须先提取共享局部规则，不能用较宽松的 PinType 检查替代
+完整 owning Definition 的类型合同。必填可空字段使用 strict required-option decoder，
+缺字段、unknown、重复、伪造锚、漏报关联边/route和错误顺序均拒绝。普通连接按真实
+影响闭包计价，高度和 payload 费用使用 owning 容器接口与缓存聚合，不按微小 request
+大小猜测高 degree disconnect 的成本。Core 原预算/context/cause/shell 接口继续复用。
+
+700 的 wire、节点删除和 Pin 变化仍须各自通过相同正式构造/编辑配方，不能从 B1 的
+只读索引测试推论结构命令已完成。600 长历史 cold 首红另保留，属于 S1 总退出门的
+未完成项；若依赖 S3 恢复表示，必须明确阻塞关系，不能将 S1 提前标记完成。
+descriptor4切换后，旧内部QA项目使用冻结的r13 binary保留首红复现；新候选按完全
+相同构造/保存/编辑配方重建当前格式样本，不为读取旧QA项目增加descriptor3兼容。
 
 ## 5. S2：属性回显、局部刷新与连续输入
 

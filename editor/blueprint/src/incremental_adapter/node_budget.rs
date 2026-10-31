@@ -2,6 +2,8 @@
 //! collections. These are conservative native allocation bounds, never RSS.
 //! No author JSON or SemanticSnapshot is produced by the native visitor.
 use super::*;
+#[path = "node_budget/float_title.rs"]
+mod float_title;
 use serde::{
     de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
     ser::{
@@ -184,6 +186,67 @@ fn float_local_proof(
         pair,
         noop,
     }))
+}
+fn float_title_local_proof(
+    state: &Working,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<Option<FloatLocalProof>, ProjectCommandError> {
+    if request.operation.as_str() != "blueprint.property_set"
+        || request.arguments.len() != 2
+        || !request.arguments.iter().any(|(key, value)| {
+            key.as_str() == "blueprint.property_name"
+                && matches!(value, SemanticValue::Text(property) if property == "blueprint.title")
+        })
+        || state.schema != PROGRAM_SCHEMA
+        || !matches!(state.base.document, Document::Program(_))
+    {
+        return Ok(None);
+    }
+    let Some(key) = ref_key(&request.target) else {
+        return Ok(None);
+    };
+    let Some(image) = state.node_tables.get(&key.0).and_then(|m| m.get(&key.1)) else {
+        return Ok(None);
+    };
+    if image.node.template != NodeTemplate::Float {
+        return Ok(None);
+    }
+    let Some(profile) = state
+        .base
+        .create_profiles
+        .get(
+            state
+                .base
+                .registry
+                .definition(NodeTemplate::Float)
+                .kind
+                .as_str(),
+        )
+        .and_then(|p| p.title.as_ref())
+    else {
+        return Ok(None);
+    };
+    let geometry = image.presentation.as_ref().map_or_else(
+        || {
+            let size = NodeTemplate::Float.default_size_array();
+            [0., 0., size[0], size[1]]
+        },
+        |p| [p.position[0], p.position[1], p.size[0], p.size[1]],
+    );
+    let Some(source) = float_title::FloatTitleSource::from_node(&image.node, geometry) else {
+        return Ok(None);
+    };
+    profile.prove(
+        state
+            .indexes()
+            .float_compact_bytes(key)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .and_then(std::num::NonZeroU32::new),
+        source,
+        request,
+        wire,
+    )
 }
 // New count-only cache traversal has no heap. Unchanged fields are bounded by
 // cached old canonical bytes; changed JSON strings expand by at most six bytes.
@@ -823,8 +886,10 @@ pub(super) fn opening_bound_after_reservation(
         shape.wire_route_strings,
         shape.wire_route_string_count,
     )?;
+    let title = title_profile_construction_upper()?;
     Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
         work_units: sum(&[
+            title.work_units,
             wire.work_units,
             len.checked_mul(6)
                 .and_then(|n| n.checked_add(shape.items.checked_mul(32)?))
@@ -836,12 +901,13 @@ pub(super) fn opening_bound_after_reservation(
                 .ok_or_else(|| invalid("open native work overflow"))?,
         ])?,
         staged_bytes: sum(&[
+            title.staged_bytes,
             resident,
             wire.staged_bytes,
             len.checked_mul(2)
                 .ok_or_else(|| invalid("open stage overflow"))?,
         ])?,
-        resident_bytes: sum(&[resident, wire.resident_bytes])?,
+        resident_bytes: sum(&[resident, wire.resident_bytes, title.resident_bytes])?,
     })
 }
 
@@ -855,6 +921,39 @@ pub(super) struct CreateProfile {
     pin_row: u64,
     pins: usize,
     wire: u64,
+    title: Option<float_title::FloatTitleProfile>,
+}
+
+// The original fixed fields contain five u64s (six under cfg(test)) and one
+// usize. Align up to u64 before comparing the exact new Option layout. This
+// assertion compiles for Native and wasm, without requiring a wasm test runner.
+const _: () = {
+    let old_bytes = (5 + cfg!(test) as usize) * size_of::<u64>() + size_of::<usize>();
+    let align = std::mem::align_of::<u64>();
+    let old_aligned = (old_bytes + align - 1) / align * align;
+    assert!(
+        size_of::<CreateProfile>()
+            == old_aligned + size_of::<Option<float_title::FloatTitleProfile>>()
+    );
+};
+// Static Program registry has exactly one Float descriptor. The new Option is
+// appended after the original u64-aligned fields, so its actual layout width
+// is the exact KV growth (also enforced by the cross-target const below).
+fn title_profile_layout_upper() -> Result<u64, ProjectCommandError> {
+    let count = NodeTemplate::ALL.len() as u64;
+    let nodes = if count == 0 { 0 } else { 1 + (count - 1) / 5 };
+    nodes
+        .checked_mul(11 * size_of::<Option<float_title::FloatTitleProfile>>() as u64)
+        .ok_or_else(|| invalid("Float title profile layout overflow"))
+}
+fn title_profile_construction_upper()
+-> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
+    let layout = title_profile_layout_upper()?;
+    Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
+        work_units: float_title::COLD_WORK_PER_FLOAT,
+        staged_bytes: sum(&[layout, float_title::COLD_STAGE_PER_FLOAT])?,
+        resident_bytes: layout,
+    })
 }
 pub(super) fn create_profiles(
     asset: AssetId,
@@ -883,15 +982,25 @@ pub(super) fn create_profiles(
             behavior::normalize_graph_node(row);
         }
         let mut node_row = 0u64;
+        let mut title_row = None;
         let mut pin_row = 0u64;
         for row in &snapshot.nodes {
             let n = native(row, false)?;
             if parse_node_target(&row.reference).is_some() {
                 node_row = n;
+                title_row = Some(row);
             } else {
                 pin_row = pin_row.max(n);
             }
         }
+        let title = if descriptor.template == NodeTemplate::Float {
+            title_row
+                .map(|row| float_title::FloatTitleProfile::from_default(&node, row))
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
         profiles.insert(
             descriptor.kind.to_string(),
             CreateProfile {
@@ -903,6 +1012,7 @@ pub(super) fn create_profiles(
                 pin_row,
                 pins: node.pins.len(),
                 wire: json_len(&node) as u64 + 256,
+                title,
             },
         );
     }
@@ -1194,8 +1304,18 @@ pub(super) fn transition_upper(
     } else {
         None
     };
-    let allocation = sum(&[allocation, rebuilt.as_ref().map_or(0, |u| u.resident_bytes)])?;
+    let title = if delta.get("topology").is_some() {
+        Some(title_profile_construction_upper()?)
+    } else {
+        None
+    };
+    let allocation = sum(&[
+        allocation,
+        rebuilt.as_ref().map_or(0, |u| u.resident_bytes),
+        title.as_ref().map_or(0, |u| u.resident_bytes),
+    ])?;
     let total = sum(&[
+        title.as_ref().map_or(0, |u| u.staged_bytes),
         allocation,
         temporary,
         4096,
@@ -1234,6 +1354,7 @@ pub(super) fn transition_upper(
     };
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
+            title.as_ref().map_or(0, |u| u.work_units),
             cache_work,
             wire.checked_mul(16)
                 .ok_or_else(|| invalid("transition work overflow"))?,
@@ -1254,7 +1375,12 @@ pub(super) fn prepare_upper(
         return Ok(upper.bound);
     }
     // Core prepays request scan work before this borrowed O(kRequest) traversal.
-    let request_native = native(request, true)?;
+    let title_local =
+        float_title_local_proof(state, request, wire)?.is_some_and(|proof| proof.fits());
+    let request_native = match float_title::request_native(request)? {
+        Some(bound) => bound,
+        None => native(request, true)?,
+    };
     let argument = |wanted: &str| {
         request
             .arguments
@@ -1407,7 +1533,8 @@ pub(super) fn prepare_upper(
     };
     // Core owns the exact single-asset ChangeSet shell layout. SemanticAction
     // bytes cannot bound outer command labels or private Vec/Arc/requirements.
-    let float_local = float_local_proof(state, request)?.is_some_and(|proof| proof.fits());
+    let float_local =
+        float_local_proof(state, request)?.is_some_and(|proof| proof.fits()) || title_local;
     let can_rebuild = !float_local
         && matches!(
             request.operation.as_str(),
@@ -1454,11 +1581,21 @@ pub(super) fn prepare_upper(
             one_pass
         }
     };
+    let title = if can_rebuild {
+        Some(title_profile_construction_upper()?)
+    } else {
+        None
+    };
     let domain_stage = sum(&[
+        title.as_ref().map_or(0, |u| 2 * u.staged_bytes),
         local_stage.unwrap_or(allocation),
         rebuilt.as_ref().map_or(0, |u| u.staged_bytes),
     ])?;
-    let allocation = sum(&[allocation, rebuilt.as_ref().map_or(0, |u| u.resident_bytes)])?;
+    let allocation = sum(&[
+        allocation,
+        rebuilt.as_ref().map_or(0, |u| u.resident_bytes),
+        title.as_ref().map_or(0, |u| 2 * u.resident_bytes),
+    ])?;
     let shell = cell_project::project_domain_delta_shell_upper_bound(
         "cell.blueprint",
         PROGRAM_SCHEMA,
@@ -1467,6 +1604,7 @@ pub(super) fn prepare_upper(
     let stage = sum(&[domain_stage, shell])?;
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
+            title.as_ref().map_or(0, |u| 2 * u.work_units),
             stage,
             cache_work,
             wire.checked_mul(16)

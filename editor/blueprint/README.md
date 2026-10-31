@@ -46,6 +46,14 @@ attachment。descriptor4明确拒绝旧standalone topology wire载荷，瞬态wi
 预算预检借用Value和实际缓存，先预付再两次借用反序列化DTO；不克隆Value，不依赖
 载荷自报闭包降低费用。具体本轮已验范围及尚未通过的整体目标以实施记录为准。
 
+普通Program的Float.title另有局部费用证明：读取已有精确NodeData字节缓存和Core请求
+字节上界，以纯checked整数计算四个原局部门；不扫描旧标题、不序列化请求Ref、不生成
+临时JSON。闭集请求按真实Request/BTree槽位和借用字符串长度计原生费用，避免路径
+serializer的复制。新增的默认Float行常量只在冷profile中计算，初次打开和所有会重建
+profile的回退路径均预付其工作、临时分配和布局；非Program不构造该profile。
+证明不足或任一门超限时仍走原保守路径。NodeDelta、descriptor4和作者正文格式不变，
+该优化不修复Enabled完整Diff、长历史cold或Inspector回显；实际验收见上述实施记录。
+
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
 正反语义 Diff 合计最多 8 MiB，超限拒绝且不修改作者状态。结构操作复用完整领域校验并

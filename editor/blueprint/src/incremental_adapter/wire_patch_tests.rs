@@ -972,7 +972,7 @@ fn escaped_route_names_prepay_each_real_serializer_pass_and_native_route_walk() 
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod noalloc_wire_hooks {
+pub(crate) mod noalloc_wire_hooks {
     use super::*;
     use std::alloc::{GlobalAlloc, Layout, System};
     std::thread_local! {static ENABLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
@@ -1011,13 +1011,17 @@ mod noalloc_wire_hooks {
     }
     #[global_allocator]
     static ALLOCATOR: TrackingSystem = TrackingSystem;
-    fn measured<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    pub(crate) fn measured<T>(f: impl FnOnce() -> T) -> (T, usize) {
         COUNT.with(|n| n.set(0));
         BYTES.with(|n| n.set(0));
         ENABLED.with(|n| n.set(true));
         let result = f();
         ENABLED.with(|n| n.set(false));
         (result, COUNT.with(|n| n.get()))
+    }
+    pub(crate) fn measured_allocated_bytes<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+        let (value, count) = measured(f);
+        (value, count, BYTES.with(|n| n.get()))
     }
     #[test]
     fn formal_wire_typed_and_value_preflight_do_not_allocate() {

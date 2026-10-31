@@ -543,12 +543,106 @@ Web和大图回显性能未计GUI通过，内核/Provider自动验证与GUI范�
 及Enabled正确性、Pin出生、S2回显、S3页/恢复、S4保留回收和最终性能门仍按清单推进。
 本阶段没有清理用户旧项目、旧格式兼容或生产GC删除，也没有上调原预算。
 
+### 5.14 Float.title 费用片启动与当前基线
+
+2026-11-01用户要求继续后，基于已提交的`47ac3753`启动一个限定子片：仅修复普通
+Program中Float.title的小增量费用证明，不扩Enabled、删除、Pin参数、S2/S3或GC。
+旧标题无须扫描，证明成功的热预检不分配；所有新增冷费用必须先预付，原局部门和
+Hot/Cold门保持。自动化、正式Provider及真实GUI已分别完成本片限定验收。
+
+当前HEAD重跑归档原Title反例，600节点/3,585 Pin/2,985边不变：NodeDelta445 B、正反
+Diff25,836 B，work103,220,143、stage92,797,285 B、resident4,233,604 B；stage超过原
+67,108,864 B，exit101。编译8.70秒、运行0.62秒。源码抽取仅去掉不属本片的Enabled
+用例，原helper和600输入保留，原始来源SHA、二进制和日志在任务生成物
+`s1-next-20261101/qa/baseline-title-*`。这是trusted Adapter seed的费用反例，不是正式
+逐节点构造或Provider/保存重开成功证据。
+
+#### 实现边界与预算证据
+
+新增`node_budget/float_title.rs`只保存默认规范化Float行的一个8 B常量；其Option在既有
+Program profile map中占16 B，不新增per-node缓存。沿用已有精确NodeData compact缓存N
+及Core可信请求字节上界W，用checked整数证明Delta、配对Diff和同值证明的原字节门。
+不序列化目标Ref或新旧标题，不新增Core接口、producer或持久格式；四门任一不足仍
+预留原完整回退。闭集请求借用字符串长度和真实owning BTree槽位计费，支配旧native
+visitor而非少收费用，正式hook成功及长转义回退均实测零分配、零JSON计数输出。
+
+冷profile新增工作1,052,672 units、临时stage4,096 B及实际map布局均先预付：初次open
+一次、可能重建的prepare两次、topology transition一次。复用原row分类借用，不增加
+查找/解析；原Float cache刷新2/1/0与COW不变。Native实测constructor累计25次分配、
+2,565 B，计数输出6,425 B；累计分配小于预留，不能把它当RSS或实测峰值。布局差另由
+生产const在Native/wasm编译核对。Library不进入Program profile构造。
+
+| 同一Title影响闭包 | Pin / 边 | staged upper B | work upper | resident upper B |
+| --- | ---: | ---: | ---: | ---: |
+| 原600反例修前 | 3,585 / 2,985 | 92,797,285 | 103,220,143 | 4,233,604 |
+| 修后100 | 585 / 485 | 351,474 | 368,256 | 288,834 |
+| 修后600 | 3,585 / 2,985 | 363,762 | 380,544 | 301,122 |
+| 修后700 | 4,185 / 3,485 | 369,906 | 386,688 | 307,266 |
+
+三组修后均通过原Hot门，实际仍为445 B NodeDelta和25,836 B配对Diff；确认/预检的
+document encode/decode、Definition full clone/validate均为0。这里测的是费用上界，
+不是实际内存占用、IO、p95/p99或GUI延迟；三组trusted Adapter seed不替代正式逐节点
+造图历史、600/700完整冷开或1,000次编辑。
+
+#### 自动化、正式Provider与构建
+
+Title单元10项通过，覆盖真实serializer/完整图oracle、四门等号/+1、保守回退、转义、
+MAX revision/no-op、缺省geometry、cache/COW和分配预付。既有Float.value3、wire无分配/
+同值2、property oracle4另9项通过；dense三组另计。正式Native Provider父测试通过，
+使用合法connected/routed创建模板，之后标题、历史和保存均经正式Project Command。
+公开图快照按全部分页合并，核精确cardinality/唯一Ref、所有公开Diff及精确作者witness；
+Session query也逐页校验完整记录、身份及真实clean/dirty/权限装饰，不删实际变化。
+
+Provider实跑2.65秒，父PID16296释放session后启动新PID16297；确认author与Saved分离、
+Undo/Redo、Save、新进程恢复的完整作者字节/ID/次序/非空routes、history/cursor，以及
+继续标题编辑保存和再重开均通过。它是小图、新OS进程证据，不是清除OS磁盘缓存或
+大图长历史冷恢复。原项目与child-proof位于任务生成物
+`s1-next-20261101/qa/provider-title/projectcmd:01a1942c-4ee7-7762-bf53-e7ffd4594788`。
+
+共享wasm check通过（3.49秒），没有浏览器运行证明。默认Editor desktop与正式CLI构建
+通过（98秒），保全于`qa/native-binaries`，Editor SHA
+`05d6685e53068155af22ced2a03fe0b0cc89f49e1b133d6e7b02d193a52267fb`；CLI SHA
+`accb2423142df3f95124ee501f94ca436412dbce9a906aa629ff6e5a8447ad64`。
+fmt通过，文档/格式/P5检查按本片最终文档冻结后收口。QA源码窗与原始日志见
+`qa/final-tested-source.json`和`qa/qa-results.md`。
+
+r1–r8的原始编译/测试首红均保留：包含草稿模块/类型/test-only getter错误、紧公式的
+旧边界假设、native上界误要求相等、Provider oracle混入作者聚合记录、私有API和遗漏
+Session状态装饰。修正没有改变producer/Diff、扩大API、放宽四门或提高预算。
+本片仍不关闭Enabled完整Diff、Pin出生、删除/Pin参数、长历史cold和S2–S5。
+
+#### 真实GUI与本片交付范围
+
+Terra使用上述同SHA二进制及正式CLI，在独立0700短状态/IPC目录中操作Provider小图的
+APFS副本。PID16371输入草稿时及Escape取消后，cursor6、作者文档revision2及完整
+attachment record都未变；一次Return确认仅改Float标题，cursor6→7、作者revision2→3，
+此时unpublished、saved-through6。GUI Undo恢复基线完整记录，Redo恢复确认后完整记录。
+主代理另逐字复核baseline=draft=cancel=undo、confirmed=redo=cold，解码递归比较仅
+`graphs[0].data.nodes[1].title`变化，所有节点/Pin/边/非空route和次序均保持。
+
+首轮没有手动Save，自动发布至saved-through9/published4后Cmd+Q退出0。相同二进制
+新PID16735真实冷开，cursor9、作者revision3，完整record与确认/Redo逐字相同；GUI显示
+4节点2线及新标题。冷开后再次GUI编辑，随后按Cmd+S，最终saved-through10/published5、
+fully_published，再次Cmd+Q退出0；未取按键前紧邻状态，不能单独归因于手动Save。
+没有再次冷开第二标题的GUI证据，小图GUI也不代表600/700性能门。
+
+启动初次CUA接入早于窗口就绪，原procNotFound与事件循环sample保留，随后同PID成功
+接入，无源码修改或反复重启刷绿。源fixture复制前未留哈希；复制后的源清单不能独立
+证明其前后字节不变，GUI只操作副本的流程证据与该哈希限制分别记录。
+完整PID/输入/截图/正式query见任务生成物`gui/gui-result.md`。
+
+**Float.title费用片限定子门完成**：原600反例、100/700费用对照、完整Diff/预算/缓存、
+正式Provider新进程闭环与实际小图GUI已有独立证据，单独提交。没有改变任何持久格式
+版本、兼容reader或预算上限，不将此片的费用预留下降当作RSS、IO或GUI延迟改善保证。
+S1整体及600/700长历史cold仍未通过；下一片继续Enabled正确性/容量与删除/Pin闭包，
+再依既定阶段推进回显、页恢复与保留回收。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（S1b 限定子门完成） | node_create与局部wire已有独立交付边界，100/12完整通过；600/700前7wire warm和原Save过但cold均FAIL；小图GUI数据替换/断开/历史/自动发布/冷开过，整体目标与后续清单未关闭 |
+| S1 | IN PROGRESS（S1b及Float.title限定子门完成） | node_create/局部wire与本片标题费用已有独立交付；标题dense100/600/700及小图新PID/GUI过；原600/700前7wire warm和Save过但长cold仍FAIL，整体目标与后续清单未关闭 |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |

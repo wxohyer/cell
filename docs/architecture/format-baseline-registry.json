@@ -8824,6 +8824,14 @@
       "families": []
     },
     {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget/float_title.rs",
+      "function": "value",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Cold-only limited count of the existing normalized default Float SemanticNode and its disjoint dynamic leaves. A hard byte sink limit and closed DTO/shape checks derive one runtime-only node-row constant after explicit construction work/stage/layout prepayment. SemanticPath serializer and identity-factory temporary allocations remain part of the cold charge. Warm Float.title proof uses cached NodeData bytes and the owning Core request-byte upper with checked integer arithmetic; it emits no JSON and does not traverse old title text. No author writer, envelope, descriptor change, persisted validation credit or compatibility reader.",
+      "families": []
+    },
+    {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",

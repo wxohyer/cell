@@ -1,6 +1,6 @@
 # Blueprint 600–700 节点存储与编辑实施计划
 
-> 状态：用户已授权持续按顺序实施；S0基线、S1a创建、S1b连线和Float.title有限交付已有证据；2026-11-01 Enabled联合代码/自动化候选通过，GUI因Mac锁屏待验，继续Pin身份/删除/PinShape。600/700长历史cold及整体S1未通过，S2–S5生产实现尚未开始。
+> 状态：用户已授权持续按顺序实施；S0基线、S1a创建、S1b连线、Float.title和Enabled有限交付已有证据；Enabled锁屏限制解除后已补GUI。继续Pin身份/删除/PinShape，600/700长历史cold及整体S1未通过，S2–S5生产实现尚未开始。
 > 源码观察基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，2026-10-30。
 > 先完成 S0 再进入后续阶段；具体 wire 按阶段冻结，用户原项目清理不在本轮授权内。
 
@@ -49,7 +49,7 @@ S3完成后必须在同一当前格式候选上回验S1/S2、600/700和1000编�
 S1b局部连线的限定子门已完成。2026-11-01继续实施时，先补齐独立的Float.title
 费用证明片：复用现有NodeDelta与完整Diff，消除已证不会发生的整图重建预留；不改变
 原Hot/Cold或局部Delta/Diff门，不增加旧格式reader。该片已完成限定验收；Enabled另以
-严格Diff2/NodeEnabledChanged修复，已过自动化及正式100冷开，GUI锁屏待验，不随标题
+严格Diff2/NodeEnabledChanged修复，已过自动化及正式100冷开，锁屏后补齐小图GUI，不随标题
 片混记。用户现要求持续推进，不为每个代码片停等确认；环境受限的GUI保留待验，
 继续可执行的独立工作，不把限制转述成通过。下一顺序为Pin出生身份→稳定NodeId顺序/
 附属根→节点删除→PinShape局部化；S2/S3已有只读设计准备，生产仍遵守开发输入门。
@@ -181,7 +181,7 @@ S1c 输出语义上完整、体积随实际修改闭包增长的 Diff。去掉�
 - **Enabled语义片**：按[ADR-0053](../adr/0053-enabled-state-semantic-diff.md)明确状态
   变化，避免重复未变关系；strict Diff2/Snapshot1/BPdescriptor5与全部消费者/费用同片
   切换，不新增大receipt或提高NodeDelta门。Float.enabled已过100/600/700费用及正式
-  小图/100冷开，GUI环境限制单列；通用状态协议不代表其它模板预算已全获证明。
+  小图/100冷开及冻结候选小图GUI；通用状态协议不代表其它模板预算已全获证明。
 
 连线片内部采用三个可编译步骤，完整连线片验收后再形成正式阶段提交：
 
@@ -356,7 +356,7 @@ wasm 检查；最终按跨 crate 风险运行 workspace/all-targets 门。先读
 | --- | --- | --- |
 | 设计和实施计划 | 已审查，用户授权实施 | 审查边界、阶段门和具体格式待审项 |
 | S0 | NATIVE BASELINE CAPTURED | 原始 Native 数据/首红已留证；GUI/Web/充分分布与未覆盖操作仍待对应阶段补齐，不称产品门通过 |
-| S1 | IN PROGRESS（Enabled自动化候选通过、GUI待验） | 创建/连线/标题已有交付；Enabled联合候选过自动化/100冷开，继续Pin出生/删除/PinShape；600/700长cold未过 |
+| S1 | IN PROGRESS（Enabled有限交付，Pin身份进行中） | 创建/连线/标题/Enabled已有有限交付，继续Pin出生/删除/PinShape；600/700长cold未过 |
 | S2 | NOT STARTED | 真实连续输入、局部回显和结果消费通过 |
 | S3 | NOT STARTED | 唯一新格式的生产页、Saved、消费者与恢复同片闭合 |
 | S4 | NOT STARTED | 完整根证明、隔离真实删除与回收后能力通过 |

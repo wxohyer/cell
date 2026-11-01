@@ -637,7 +637,7 @@ fully_published，再次Cmd+Q退出0；未取按键前紧邻状态，不能单�
 S1整体及600/700长历史cold仍未通过；下一片继续Enabled正确性/容量与删除/Pin闭包，
 再依既定阶段推进回显、页恢复与保留回收。
 
-### 5.15 Enabled局部语义联合候选（GUI锁屏待验）
+### 5.15 Enabled局部语义联合交付
 
 2026-11-01用户要求持续推进，以`ceb5f65b`为基线。原connected反例真实复红在Pin
 `NodeUpdated.before`漏`connected_to`，Title正控通过。补全真实关系的过渡小图两项
@@ -682,18 +682,28 @@ Release正式S0 100/12原配方完整通过55.83秒，新PID25344 cold/继续编
 合3,876 B、信封4,066 B（含包装，不与纯SemanticDiff3,394 B混用）。accept1.076ms/
 flush489.061ms仅单样本，非p95/GUI，也不与旧漏关系错误receipt计算倍率。
 
-GUI最终二进制隔离PID25408已启动，CLI只读基线cursor6/published3/fully_published，
-源fixture复制前113文件哈希与副本一致。Computer Use报告Mac锁屏、自动解锁失败，
-尚无真实GUI编辑；已异步请用户手动解锁，保留进程待验，不绕过或用CLI修改替代。
-代码/自动化可checkpoint，GUI未计通过，继续独立Pin身份工作；原600/700长cold、
-删除/PinShape、S2–S5未关闭。格式/文档/P5以最终QA收据为准，来源重绑不授权GC。
+代码/自动化检查点为`997e82cb`；当时Mac锁屏，GUI明确未计通过。用户随后解锁，
+Terra继续同SHA descriptor5二进制和原隔离PID25408：真实checkbox false/true分别
+cursor6→7→8，Undo9/Redo10，再次false11；完整record只有目标enabled字段变化。
+false自动发布至saved-through11/published8后Cmd+Q退出0，新PID31178冷开full record
+逐字相同，节点/Pin/边/非空route/次序保持。冷开后GUI true12，先观察自动发布
+published9，再Cmd+S明确no changes、状态不变，随后正常退出0；未再冷开第二次修改。
+
+主代理独立复核baseline=true=redo=second、false=undo=final-false=cold的完整record；
+递归差异仅`graphs[0].data.nodes[1].enabled`，复制前后源fixture113文件哈希完全一致。
+证据为任务`gui/gui-result.md`及`gui/root-verification.json`。这是冻结descriptor5候选
+的小图GUI正确性，不代表600/700性能，也不替代正在进行的Pinbirth descriptor6验收。
+
+本片限定代码/自动化/小图GUI门已分别具备证据；格式/文档/P5最终收据也已记录，
+来源精确重绑仍为BLOCKED/删除未授权。继续Pin身份；原600/700长cold、删除/PinShape、
+S2–S5均未关闭，整个S1与文件存储方案仍未完成。
 
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（Enabled自动化通过、GUI锁屏待验） | 创建/wire/Float.title已交付；Enabled联合代码与正式100/12冷开通过，GUI未计过；继续Pin身份/删除/PinShape，原600/700长cold仍FAIL |
+| S1 | IN PROGRESS（Enabled限定GUI已补齐，Pin身份进行中） | 创建/wire/Float.title/Enabled有限交付；Enabled正式100/12与小图GUI闭合，继续Pin出生/删除/PinShape，原600/700长cold仍FAIL |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |

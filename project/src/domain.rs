@@ -542,6 +542,51 @@ pub trait ProjectDomainAdapter: Send + Sync {
         false
     }
 
+    /// Explicit opt-in for an existing owner's atomic body/dependency edit.
+    /// This route never acts as fallback for an ordinary typed action.
+    fn supports_resource_action(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// Allocation-free plan over the original request and cached owning-root counts.
+    /// Admission covers source-list construction; execution covers reducer and paired Diff.
+    fn resource_action_upper_bound(
+        &self,
+        _source: &dyn ProjectDomainWorkingState,
+        _request: &SemanticActionRequest,
+        _request_bytes: u64,
+    ) -> Result<Option<ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+    /// Exact saved inputs required by this action. Floating/author sources are rejected.
+    /// Core calls this only after reserving the plan's admission allocation/work.
+    fn resource_action_sources(
+        &self,
+        _source: &dyn ProjectDomainWorkingState,
+        _request: &SemanticActionRequest,
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain has no resource action source planner",
+        ))
+    }
+    /// Same domain reducer, supplied only with verified read-only exact sources.
+    /// Persistent local identities, if needed, derive from the original prepare context.
+    /// The domain validates the complete target identity and action schema; Core fixes
+    /// the owner, exact document revision and any DocumentPath's owner binding.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_resource_action(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        sources: &crate::ProjectDomainDescriptors,
+        context: &ProjectDomainActionContext<'_>,
+        _prepare: &ProjectDomainPrepareContext,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_context(asset, bytes, revision, request, sources, context)
+    }
+
     /// 默认关闭的完整候选 producer。这里只声明操作路由；精确参数由下面的
     /// Reference 准入验证。typed prepare 的错误不能被完整 fallback 吞掉。
     fn supports_full_action(&self, _request: &SemanticActionRequest) -> bool {

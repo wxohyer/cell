@@ -48,7 +48,19 @@ Web 的 metadata 仍可能读取已有 JS 单值，故不把上述计数称作 I
 本片只关闭重复 CAS 正文回读，不等于整个 S3-P 完成。连续输入、背压与关闭联合门
 继续接 S2/P3/P4；持久页、600／700 长历史冷开和回收分别由 S3-D、S4 接续。
 
-下一创建骨干应补“领域修改与精确依赖在同一事务提交”的通用接缝，再让 Blueprint
-创建计划接入。当前单条 Domain delta 无法完整表达首次 SDK 创建的 import、Catalog
-依赖和 pin 闭包；不会只加操作名单或预置依赖冒充创建完成。该表达扩展按原 G2 边界
-审查，不在本次重复读取收口中顺带改版。
+创建骨干需要“领域修改与精确依赖在同一事务提交”的通用接缝，再让 Blueprint 创建
+计划接入。单条 Domain delta 缺少 Catalog 前后态；不会只加操作名单或预置依赖冒充
+创建完成。下节记录了复用既有ResourceTopology完成该接缝的结果，没有顺带改版。
+
+## 通用领域／依赖事务骨干收口
+
+后续源码审查确认，既有 v4 `ResourceTopology` 已能完整承载 before/after Catalog、
+owners、Full images、原CID/source与正反Diff，不需要另增持久表达。已完成显式结构
+动作 producer，普通 typed 保留原路径；新 pin 闭包、权限双向重校验、after因果与
+ImageId复算共用原会话／预算／历史／保存恢复。没有引入Blueprint业务类型分支。
+
+中立A/B正式Native/Web测试、三项安全门、N/M及两种Unknown、新PID Writable接租、
+多角色辅助块物理损坏拒绝，以及原SDK普通编辑回归已通过。见
+[设计](../architecture/domain-resource-transactions-design.md)与
+[验收收据](../evidence/domain-resource-transactions-2026-11-01/README.md)。
+后续Blueprint G2只接领域创建计划／当前来源根，不重新建立依赖事务、持久格式或历史。

@@ -826,12 +826,30 @@ G1 不关闭后续范围：带依赖删除／恢复、通用结构局部化、S2
 S3-P 消除正常写入默认完整回读、S3-D 持久页及 600/700 长历史冷开、S4 安全回收仍按原计划
 推进。小型 SDK 图的通过不能替代这些门禁。
 
+### 5.19 共享核心框架收口
+
+按用户继续收敛核心的要求，先交通用持久化主链，再补领域正文／精确依赖事务，业务
+节点后接。P1/P2片已提交`87a56099`：新CAS移除外层正文回读，已有CAS与所有HEAD/
+Unknown校验保留，Native/真实IDB各六项同源回归及SDK/GUI保存冷开通过。
+
+Project新增Adapter显式结构动作入口，复用Reference v4 ResourceTopology一次提交
+正文与精确依赖。原Domain增量、唯一Session/预算/历史/保存恢复不变，不增加字段、
+Effect变体、格式兼容或Blueprint业务特判。中立A/B Native/Web主链、安全三项、
+五valid-hash篡改拒绝、N/M与两种原任务Unknown、aux物理损坏拒绝和恢复、新PID可写
+接租均通过；原SDK普通增量保存冷开与权限兼容通过。关闭口径为受保护Core writer
+释放，不称未实现的Host CloseProject命令已通过。
+
+具体边界、实际源码窗口与环境中断处理见
+[核心进度](storage-core-persistence-progress.md)及
+[事务验收](../evidence/domain-resource-transactions-2026-11-01/README.md)。
+Blueprint G2的领域创建计划／当前import根、S2回显以及后续持久页与回收继续原计划。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS；G1限定阶段完成 | 通用费用、公共字段、真实SDK/GUI/保存冷开已验；复用Pin身份/codec/scope，G2创建、G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
+| S1 | IN PROGRESS；G1及Project通用依赖事务已完成 | 通用费用/公共字段/SDK及中立结构事务已验；G2领域创建、G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
 | S2 | NOT STARTED；G1接口已冻结 | 接续公共操作连续输入，慢盘/背压/迟到ACK与P联合验收 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |

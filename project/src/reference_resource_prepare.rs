@@ -127,6 +127,7 @@ pub(super) struct ResourceProposalOutput {
     pub content_bytes: BTreeMap<db::BlobId, Arc<[u8]>>,
     pub import: Option<super::reference_import::ImportPreparedProof>,
     pub pinned_content: BTreeMap<AssetId, Vec<db::BlobReference>>,
+    pub resource_output_bound: Option<u64>,
 }
 impl ReferenceResourceTask {
     #[cfg(test)]
@@ -177,7 +178,16 @@ async fn run_original<S: AsyncStorage>(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let _trace_scope = refs::Budget::visit_scope_for_test("resource.prepare");
     let project = input.source.catalog.project_id;
-    let attempt = super::reference_domain_full::try_typed_before_witness(input)?;
+    let resource_action = super::reference_domain_resource::supports(
+        &input.source,
+        &input.request.command.command,
+        &input.domains,
+    )?;
+    let attempt = if resource_action {
+        super::reference_domain_full::DomainTypedAttempt::DeferredLegacy
+    } else {
+        super::reference_domain_full::try_typed_before_witness(input)?
+    };
     let attempt = match attempt {
         super::reference_domain_full::DomainTypedAttempt::Typed(applied) => {
             let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
@@ -432,6 +442,37 @@ async fn run_original<S: AsyncStorage>(
         .await
         .map(ResourcePreparationOutput::WithWitness);
     }
+    if resource_action {
+        let prepared = super::reference_domain_resource::prepare(
+            storage,
+            &input.pending,
+            &input.source,
+            &input.request,
+            &input.domains,
+            &input.owners,
+            input.change_id,
+            &mut input.budget,
+        )
+        .await?;
+        let ProjectCommand::ApplySemanticAction { asset, .. } = input.request.command.command
+        else {
+            unreachable!()
+        };
+        return Ok(ResourcePreparationOutput::WithWitness(
+            ResourceProposalOutput {
+                proposal: Some(prepared.proposal),
+                domain: None,
+                verified_sources,
+                witness,
+                allocation: None,
+                copy: None,
+                content_bytes: BTreeMap::new(),
+                import: None,
+                pinned_content: [(asset, prepared.pins)].into_iter().collect(),
+                resource_output_bound: Some(prepared.output_bound),
+            },
+        ));
+    }
     if matches!(
         input.request.command.command,
         ProjectCommand::ApplySemanticAction { .. }
@@ -457,6 +498,7 @@ async fn run_original<S: AsyncStorage>(
                 content_bytes: BTreeMap::new(),
                 import: None,
                 pinned_content: BTreeMap::new(),
+                resource_output_bound: None,
             },
         ));
     }
@@ -668,6 +710,7 @@ async fn run_original<S: AsyncStorage>(
             content_bytes,
             import: None,
             pinned_content,
+            resource_output_bound: None,
         },
     ))
 }
@@ -699,7 +742,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .as_ref()
             .ok_or_else(|| refs::invalid("resource authority missing"))?;
         let metadata_owners =
-            if super::reference_resources::is_topology_command(&request.command.command) {
+            if super::reference_resources::is_topology_command(&request.command.command)
+                || super::reference_domain_resource::supports(
+                    &self.state,
+                    &request.command.command,
+                    &self.domain_adapters,
+                )?
+            {
                 let active = runtime.owners.len();
                 let additional = match &request.command.command {
                     ProjectCommand::CreateAsset { .. } => 1,

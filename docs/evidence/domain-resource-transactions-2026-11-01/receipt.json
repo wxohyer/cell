@@ -1,0 +1,157 @@
+{
+  "baseline": "87a5609963a64b7fcfd958df2086b72cc74146c1",
+  "scope": "Project existing-owner atomic body/exact-dependency core; neutral adapter, not Blueprint G2 business",
+  "reference_format_version": 4,
+  "persistent_fields_changed": false,
+  "results": {
+    "source_unchanged": true,
+    "results": [
+      {
+        "name": "neutral-security-native-reliable",
+        "exit_code": 0,
+        "seconds": 111.7002432346344,
+        "test_results": [
+          "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 798 filtered out; finished in 6.69s"
+        ],
+        "execution_markers": [
+          "neutral_valid_hash_tamper=body error=Some(Command(ProjectCommandError { code: InvalidRequest, message: \"full semantic image digest\" }))",
+          "neutral_valid_hash_tamper=image error=Some(Command(ProjectCommandError { code: InvalidRequest, message: \"image exact owner/key\" }))",
+          "neutral_valid_hash_tamper=revision error=Some(Command(ProjectCommandError { code: InvalidRequest, message: \"author image revision binding\" }))",
+          "neutral_valid_hash_tamper=dependencies error=Some(Command(ProjectCommandError { code: InvalidRequest, message: \"Reference complete author dependency set\" }))",
+          "neutral_valid_hash_tamper=pins error=Some(Command(ProjectCommandError { code: InvalidRequest, message: \"Image complete exact pinned content closure\" }))"
+        ]
+      },
+      {
+        "name": "neutral-native-pid-aux-release",
+        "exit_code": 0,
+        "seconds": 6.850544214248657,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s",
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.62s"
+        ],
+        "execution_markers": [
+          "NEUTRAL_MULTIROLE_SOURCE_AUX_CORRUPTION_REJECTED=true",
+          "NEUTRAL_CHECKED_WRITER_RELEASED=true",
+          "NEUTRAL_PARENT_PID=11803",
+          "NEUTRAL_FRESH_PROCESS_WRITABLE=true",
+          "NEUTRAL_FRESH_PROCESS_PID=11804"
+        ]
+      },
+      {
+        "name": "neutral-web-aux-release",
+        "exit_code": 0,
+        "seconds": 50.92326092720032,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 1.75s"
+        ],
+        "execution_markers": []
+      },
+      {
+        "name": "compat-owner-edit",
+        "exit_code": 0,
+        "seconds": 0.45494914054870605,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 800 filtered out; finished in 0.07s"
+        ],
+        "execution_markers": []
+      },
+      {
+        "name": "compat-source-view-denial",
+        "exit_code": 0,
+        "seconds": 0.129730224609375,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 800 filtered out; finished in 0.01s"
+        ],
+        "execution_markers": []
+      },
+      {
+        "name": "compat-physical-save-permissions",
+        "exit_code": 0,
+        "seconds": 2.6462879180908203,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 800 filtered out; finished in 2.53s"
+        ],
+        "execution_markers": []
+      },
+      {
+        "name": "final-sdk-new-pid",
+        "exit_code": 0,
+        "seconds": 52.82278227806091,
+        "test_results": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 12.17s"
+        ],
+        "execution_markers": [
+          "GENERIC_SDK_ARTIFACT /Volumes/App/codex/cell-blueprint-storage-700-20261030/s1c-20261101/generic-redesign/acceptance/core-domain-transaction-20261101/sdk-projectcmd:01a19761-32e0-7cd0-8a79-68b2e7a35349",
+          "GENERIC_SDK_NEW_PID parent=12016 child=12018"
+        ]
+      },
+      {
+        "name": "final-affected-wasm",
+        "exit_code": 0,
+        "seconds": 6.65556001663208,
+        "test_results": [],
+        "execution_markers": []
+      },
+      {
+        "name": "final-rustfmt",
+        "exit_code": 0,
+        "seconds": 0.1943521499633789,
+        "test_results": [],
+        "execution_markers": []
+      },
+      {
+        "name": "final-dependencies",
+        "exit_code": 0,
+        "seconds": 0.09901213645935059,
+        "test_results": [],
+        "execution_markers": []
+      },
+      {
+        "name": "final-format-baseline",
+        "exit_code": 0,
+        "seconds": 7.389757871627808,
+        "test_results": [],
+        "execution_markers": []
+      }
+    ],
+    "final_rust_source_unchanged": true,
+    "final_docs": "pending freeze"
+  },
+  "native_neutral_processes": {
+    "parent": 11803,
+    "child": 11804,
+    "fresh_writer_access": "writable"
+  },
+  "native_sdk_regression_processes": {
+    "parent": 12016,
+    "child": 12018
+  },
+  "source_sha256": {
+    "project/src/reference_domain_resource.rs": "3ff27faa6b0e0663665d0cc955fd83e7410ad55b5bfd403cfafee48e490c6705",
+    "project/src/reference_domain_resource_tests.rs": "3f28da005537377113c7dae976fdd3e3933f15dcbff2eb8375e025ace9e8662d",
+    "project/tests/support/domain_resource.rs": "46b0daf4621e07d47b91251d0ddb8f415bf5b61f59e06ed33594850d56559549",
+    "project/tests/domain_resource_transaction.rs": "66eef8d1fbeba8013805cdc8dfb68ce8ad95e0c3c5de590f9fbc07477d925795",
+    "project/tests/web_domain_resource_transaction.rs": "eb84c531a87c9d7a4b9854cd99ceb5f91948e7cc3291e20234159a6b23ec0dfa"
+  },
+  "guarantees": [
+    "body and exact catalog dependencies accepted once",
+    "before/source membership retained",
+    "after canonical/revision/original-CID ImageId recomputed",
+    "old and new exact sources authorized in both history directions",
+    "new pin closure and auxiliary validated",
+    "ordinary typed path remains Domain effect",
+    "no partial state on tested rejects",
+    "valid-hash body/image/revision/dependency/pin corruption rejected on readonly cold open",
+    "Save N/Author M and two real HEAD Unknown modes preserve original tasks and later author"
+  ],
+  "limits": [
+    "Explicit resource structural opt-in only; no ordinary property Full fallback",
+    "Existing owner, stable identity/kind/path, exact saved sources only",
+    "Archive same-revision collision narrowly source-reviewed, no additional lifecycle collision fixture",
+    "Core protected writer release/fresh writable process, not Host CloseProject command",
+    "No new GUI/business adapter; latest ordinary SDK regression used shared command pipeline",
+    "No old format compatibility, no 600/700 long-history/persistent pages/GC completion",
+    "Environment-interrupted windows retained separately and never counted as pass"
+  ],
+  "artifacts_root": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/core-domain-transaction-20261101"
+}

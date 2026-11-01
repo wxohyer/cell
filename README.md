@@ -40,6 +40,11 @@ GUI还验证了Author34／Saved33时新运行输出8，冷开历史与最终保�
 见[G1证据](docs/evidence/blueprint-storage-g1-2026-11-01/README.md)及阶段记录；
 后续G2–G4、S2、S3-P/D与S4继续按原计划，不将本小图门等同600/700完整交付。
 
+同日按用户收敛要求继续完成两段共享核心：不可变CAS去重复正文回读，以及既有owner
+正文／精确依赖同一资源事务。后者复用现Reference v4和原Session/历史/恢复，不加新
+格式或业务节点特判；Native/Web中立事务、权限/篡改、N/M/Unknown和新PID已验。
+实现与范围见[核心持久化记录](docs/development/storage-core-persistence-progress.md)。
+
 ## 快速开始
 
 运行 Cell Editor：

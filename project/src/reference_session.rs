@@ -180,7 +180,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> bool {
         super::reference_resources::is_topology_command(command)
             || matches!(command,ProjectCommand::ApplySemanticAction{asset,request} if self.reference.as_ref().is_some_and(|r|!r.selections.contains_key(asset))
-                || self.adapter_for(*asset).is_ok_and(|a| a.supports_full_action(request)))
+                || self.adapter_for(*asset).is_ok_and(|a| a.supports_full_action(request) || a.supports_resource_action(request)))
     }
     pub(crate) fn prepare_reference_candidate(
         &self,
@@ -397,7 +397,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_epoch,
             next_seq,
         ) = match &command.command {
-            cmd if super::reference_resources::is_topology_command(cmd) => {
+            cmd if super::reference_resources::is_topology_command(cmd)
+                || super::reference_domain_resource::supports(
+                    &self.state,
+                    cmd,
+                    &self.domain_adapters,
+                )? =>
+            {
                 let (input, output) = resource.take().ok_or_else(|| {
                     refs::invalid("resource topology requires original async materialization")
                 })?;

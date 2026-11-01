@@ -1636,6 +1636,23 @@ impl ProjectChangeSet {
         self
     }
 
+    pub(crate) fn with_bidirectional_source_reads(
+        mut self,
+        catalog: &db::ResourceCatalog,
+        sources: impl IntoIterator<Item = AssetId>,
+    ) -> Self {
+        for asset in sources {
+            let requirement = crate::AuthorizationRequirement::asset(catalog, "asset.view", asset);
+            self.forward_requirements.push(requirement.clone());
+            self.reverse_requirements.push(requirement);
+        }
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+        self
+    }
+
     pub(crate) fn with_additional_requirements(
         mut self,
         requirements: Vec<crate::AuthorizationRequirement>,

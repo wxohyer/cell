@@ -2,6 +2,9 @@
 //!
 //! Desktop/Web adapters compose storage, leases, recovery and registered domain implementations.
 
+#[cfg(test)]
+extern crate self as cell_project;
+
 mod access;
 mod change_set;
 mod command;

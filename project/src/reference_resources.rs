@@ -514,6 +514,27 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
             }
             Ok(validated.proposal)
         }
+        ProjectCommand::ApplySemanticAction { .. } => {
+            refs::require(
+                allocation.is_none(),
+                "existing owner action cannot allocate resources",
+            )?;
+            let original = original
+                .ok_or_else(|| refs::invalid("resource action original request missing"))?;
+            Ok(super::reference_domain_resource::prepare(
+                storage,
+                pending,
+                source,
+                original,
+                adapters,
+                source_owners
+                    .ok_or_else(|| refs::invalid("resource action source owner table missing"))?,
+                change_id,
+                b,
+            )
+            .await?
+            .proposal)
+        }
         ProjectCommand::CreateAsset { .. } => {
             let expected = reference_create_asset_id(request.command_id);
             refs::require(
@@ -1210,6 +1231,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 })
                 .cloned()
                 .or_else(|| {
+                    // Only a real restoration can reuse an archived image. An active
+                    // owner's changed body must receive its own original-command image.
+                    if runtime.owners.contains_key(&owner) {
+                        return None;
+                    }
                     runtime
                         .archive_value
                         .entries
@@ -1252,6 +1278,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             copy.bytes.materialize(d.max_body_bytes as usize)?,
                             b,
                         )?
+                    }
+                    ProjectCommand::ApplySemanticAction { .. } => {
+                        output.resource_output_bound.map(|n| n as usize)
                     }
                     _ => None,
                 }
@@ -1327,6 +1356,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         refs::invalid("copy exact target author auxiliary metadata missing")
                     })?;
                     super::reference_dependencies::clone_blobs(rows, b)?
+                } else if let Some(previous) = runtime.owners.get(&owner) {
+                    super::reference_dependencies::clone_blobs(&previous.auxiliary, b)?
                 } else {
                     Vec::new()
                 };

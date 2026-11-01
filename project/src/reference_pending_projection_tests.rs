@@ -375,7 +375,13 @@ fn local_owner_of_our_formal_fixture(catalog: &db::ResourceCatalog) -> Principal
 }
 impl Fixture {
     async fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        Self::new_in(None).await
+    }
+    async fn new_in(base: Option<&std::path::Path>) -> Self {
+        let temp = match base {
+            Some(base) => tempfile::tempdir_in(base).unwrap(),
+            None => tempfile::tempdir().unwrap(),
+        };
         let root = temp.path().join("pending.cell");
         let provider =
             DesktopProjectStoreProvider::with_user_state_root(temp.path().join("user-state"));
@@ -2177,3 +2183,7 @@ mod reference_resource_lifecycle_tests;
 
 #[path = "reference_domain_full_tests.rs"]
 mod reference_domain_full_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "reference_domain_resource_tests.rs"]
+mod reference_domain_resource_tests;

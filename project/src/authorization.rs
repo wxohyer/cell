@@ -68,7 +68,12 @@ pub(crate) fn requirements(
                     ));
                 }
             }
-            ProjectResourceOperation::ApplyResourceTopology { before, after, .. } => {
+            ProjectResourceOperation::ApplyResourceTopology {
+                before,
+                after,
+                bodies,
+            } => {
+                topology_body_requirements(catalog, before, after, bodies, &mut required);
                 let (old, next) = if reverse {
                     (after.as_ref(), before.as_ref())
                 } else {
@@ -296,7 +301,8 @@ pub(crate) fn history_minimum_requirements(
                     required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *asset));
                 }
             }
-            ProjectResourceOperation::ApplyResourceTopology{before,after,..}=>{
+            ProjectResourceOperation::ApplyResourceTopology{before,after,bodies}=>{
+                topology_body_requirements(catalog, before, after, bodies, &mut required);
                 let (old,next)=if reverse{(after.as_ref(),before.as_ref())}else{(before.as_ref(),after.as_ref())};
                 required.insert(AuthorizationRequirement::project(catalog,"project.view"));
                 for id in old.catalog.assets.keys().chain(next.catalog.assets.keys()).copied().collect::<BTreeSet<_>>(){
@@ -374,4 +380,41 @@ pub(crate) fn history_minimum_requirements(
         }
     }
     required.into_iter().collect()
+}
+
+/// Reconstruct minimum authorization from both actual topology endpoints.
+/// Lifecycle permissions remain unchanged; edits of an existing body require domain.edit.
+fn topology_body_requirements(
+    catalog: &ResourceCatalog,
+    before: &crate::ProjectResourceTopologyState,
+    after: &crate::ProjectResourceTopologyState,
+    bodies: &[crate::ProjectResourceBodyTransition],
+    required: &mut BTreeSet<AuthorizationRequirement>,
+) {
+    for body in bodies {
+        if before.catalog.assets.contains_key(&body.owner)
+            && after.catalog.assets.contains_key(&body.owner)
+            && body.before.is_some()
+            && body.after.is_some()
+        {
+            required.insert(AuthorizationRequirement::asset(
+                catalog,
+                "project.domain.edit",
+                body.owner,
+            ));
+            for edge in before
+                .catalog
+                .dependencies
+                .iter()
+                .chain(&after.catalog.dependencies)
+                .filter(|edge| edge.source == body.owner)
+            {
+                required.insert(AuthorizationRequirement::asset(
+                    catalog,
+                    "asset.view",
+                    edge.target,
+                ));
+            }
+        }
+    }
 }

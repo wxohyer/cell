@@ -106,6 +106,7 @@ pub(super) async fn prepare_import_proposal<S: AsyncStorage>(
         content_bytes: BTreeMap::new(),
         import: Some(ImportPreparedProof { manifest, proof }),
         pinned_content,
+        resource_output_bound: None,
     })
 }
 

@@ -131,6 +131,8 @@ pub use reference_resource_archive::{
 #[cfg(feature = "memory-first-authoring")]
 #[path = "reference_domain_full.rs"]
 pub(crate) mod reference_domain_full;
+#[path = "reference_domain_resource.rs"]
+pub(crate) mod reference_domain_resource;
 #[path = "reference_resource_prepare.rs"]
 pub(crate) mod reference_resource_prepare;
 #[path = "reference_resource_save.rs"]

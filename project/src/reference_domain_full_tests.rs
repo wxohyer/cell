@@ -1003,7 +1003,7 @@ impl cell_storage::Storage for ReadProbe<'_> {
     }
 }
 
-fn copy_full_tree(source: &std::path::Path, destination: &std::path::Path) {
+pub(super) fn copy_full_tree(source: &std::path::Path, destination: &std::path::Path) {
     std::fs::create_dir_all(destination).unwrap();
     for row in std::fs::read_dir(source).unwrap() {
         let row = row.unwrap();
@@ -1016,7 +1016,7 @@ fn copy_full_tree(source: &std::path::Path, destination: &std::path::Path) {
         }
     }
 }
-fn full_tree_hashes(root: &std::path::Path) -> BTreeMap<std::path::PathBuf, db::BlobId> {
+pub(super) fn full_tree_hashes(root: &std::path::Path) -> BTreeMap<std::path::PathBuf, db::BlobId> {
     fn visit(
         root: &std::path::Path,
         dir: &std::path::Path,
@@ -1058,6 +1058,7 @@ fn typed_envelope_bytes(
         r::Role::TerminalResult => encode!(r::TerminalResult),
         r::Role::WalFrame => encode!(r::WalFrame),
         r::Role::Image => encode!(r::Image),
+        r::Role::Catalog => encode!(db::ResourceCatalog),
         r::Role::IndexNode => encode!(r::IndexNode),
         r::Role::AuthorOwner => encode!(r::AuthorOwner),
         r::Role::SavedOwner => encode!(r::SavedOwner),
@@ -1125,7 +1126,7 @@ fn write_cas(root: &std::path::Path, bytes: &[u8]) {
 }
 /// Rehash exact ancestors using original Rust payload types. A Value-only encoder would
 /// reorder struct fields and create a false noncanonical rejection unrelated to the mutation.
-fn rehash_full_ancestors(
+pub(super) fn rehash_full_ancestors(
     root: &std::path::Path,
     seed: crate::reference_format::ObjectRef,
     bytes: Vec<u8>,

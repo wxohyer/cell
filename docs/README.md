@@ -42,6 +42,7 @@
 - [统一权限系统](architecture/permission-system.md)
 - [跨平台存储系统](architecture/storage-system.md)
 - [存储核心框架与不可变对象写入确认](development/storage-core-persistence-progress.md)
+- [领域正文与精确依赖的统一资源事务](architecture/domain-resource-transactions-design.md)
 - [存储与具体类型解耦（强制契约）](architecture/storage-type-independence-contract.md)
 - [项目内存权威、异步持久化与可靠恢复（强制契约）](architecture/project-memory-persistence-contract.md)
 - [文档与资源管理系统](architecture/document-resource-system.md)

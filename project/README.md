@@ -10,6 +10,12 @@ Session拥有唯一已接受作者状态；后台写冻结版本，完成只推�
 完成限定收口：新CAS等待原子写入成功，已有CAS保留完整校验，去掉外层重复正文读取；
 source/intent/final HEAD及Unknown读取不变。两遍字节预算是保守上界，不是物理I/O统计。
 
+既有owner的正文与精确依赖现可经Adapter显式结构动作，一次进入原ResourceTopology
+事务，普通typed动作仍走原Domain增量。[领域资源事务设计](../docs/architecture/domain-resource-transactions-design.md)
+说明四个hook、预算、来源和双向权限；[中立Native/Web验收](../docs/evidence/domain-resource-transactions-2026-11-01/README.md)
+覆盖原子接受、Undo/Redo、Saved/作者分离、Unknown与新PID。当前Reference v4不改字段，
+未登记的业务动作不自动开放。
+
 ## 当前普通多资源创建边界
 
 Reference 的普通资源生命周期已将创建、复制、路径、目录、选择保存、SaveAll、

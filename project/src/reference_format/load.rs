@@ -4680,6 +4680,25 @@ impl<S: AsyncStorage> Images<'_, S> {
             target_owners.keys().eq(after_catalog.assets.keys()),
             "topology after complete inventory",
         )?;
+        if let crate::ProjectCommand::ApplySemanticAction { asset, .. } = &original.command.command
+        {
+            require(
+                allocation.is_none()
+                    && target_owners.keys().eq(tables.owners.keys())
+                    && tables.owners.iter().all(|(owner, slot)| {
+                        owner == asset || target_owners.get(owner) == Some(slot)
+                    })
+                    && tables
+                        .owners
+                        .get(asset)
+                        .zip(target_owners.get(asset))
+                        .is_some_and(|(before, after)| {
+                            before.revision.checked_add(1) == Some(after.revision)
+                                && before.auxiliary == after.auxiliary
+                        }),
+                "resource action exact existing owner transition",
+            )?;
+        }
         let mut changed: BTreeSet<_> = tables
             .owners
             .keys()
@@ -4765,8 +4784,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 }
             } else {
                 require(
-                    !tables.catalog.assets.contains_key(&proof.owner)
-                        && !tables.catalog.retired_assets.contains_key(&proof.owner),
+                    (!tables.catalog.assets.contains_key(&proof.owner)
+                        && !tables.catalog.retired_assets.contains_key(&proof.owner))
+                        || matches!(&original.command.command,
+                            crate::ProjectCommand::ApplySemanticAction { asset, .. }
+                                if *asset == proof.owner
+                                    && allocation.is_none()
+                                    && tables.owners.contains_key(asset)
+                                    && target_owners.get(asset).is_some_and(|slot| slot.image == proof.image)
+                                    && tables.owners.get(asset).is_some_and(|slot| slot.image != proof.image)),
                     "existing related image lacks original source membership",
                 )?;
             }
@@ -4922,16 +4948,22 @@ impl<S: AsyncStorage> Images<'_, S> {
                         canonical.as_slice() == expected,
                         "topology exact canonical candidate image",
                     )?;
-                    if !tables.owners.contains_key(owner) {
-                        if let Some(archived) = tables
-                            .archive
-                            .entries
-                            .iter()
-                            .flat_map(|e| &e.owners)
-                            .find(|a| {
-                                a.author.owner == *owner && a.author.revision == slot.revision
-                            })
-                        {
+                    if !tables.owners.contains_key(owner)
+                        || matches!(&original.command.command,
+                            crate::ProjectCommand::ApplySemanticAction { asset, .. } if asset == owner)
+                    {
+                        let restored =
+                            (!tables.owners.contains_key(owner))
+                                .then(|| {
+                                    tables.archive.entries.iter().flat_map(|e| &e.owners).find(
+                                        |a| {
+                                            a.author.owner == *owner
+                                                && a.author.revision == slot.revision
+                                        },
+                                    )
+                                })
+                                .flatten();
+                        if let Some(archived) = restored {
                             require(
                                 slot.image == archived.author.image,
                                 "topology Restore original image identity",

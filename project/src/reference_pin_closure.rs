@@ -5,6 +5,7 @@ use crate::reference_format as refs;
 pub(crate) struct PinnedClosure {
     pub blobs: Vec<db::BlobReference>,
     pub assets: BTreeSet<db::AssetId>,
+    pub sources: crate::ProjectDomainDescriptors,
 }
 
 pub(crate) async fn resolve<S: AsyncStorage>(
@@ -229,5 +230,9 @@ pub(crate) async fn resolve<S: AsyncStorage>(
         blobs.len() <= 512,
         "pin complete closure existing ledger/frame fanout",
     )?;
-    Ok(PinnedClosure { blobs, assets })
+    Ok(PinnedClosure {
+        blobs,
+        assets,
+        sources,
+    })
 }

@@ -132,6 +132,18 @@ pub trait Storage: Send + Sync {
         range: ByteRange,
         context: &OperationContext,
     ) -> Result<Vec<u8>, StorageError>;
+    /// Atomically install the complete, exact `bytes` at `path`. `Ok(())`
+    /// means installation has reached this backend's declared completion
+    /// boundary; callers need not read back bytes they already own to confirm
+    /// the write. The boundary is backend-specific: memory installation,
+    /// file/rename/parent synchronization on supported Unix backends, or
+    /// authoritative transaction completion. It does not imply stronger
+    /// power-loss durability than the backend declares (see
+    /// `StorageCapabilities::durable_flush`).
+    ///
+    /// An error, including cancellation, may arrive after installation took
+    /// effect. Callers with an uncertain outcome must reconcile the original
+    /// operation rather than assume absence or replay a non-idempotent change.
     fn write_atomic(
         &self,
         path: &VirtualPath,

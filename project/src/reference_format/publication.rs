@@ -333,10 +333,11 @@ impl PreparedPublication {
             sum.checked_add(bytes.len() as u64)
                 .ok_or_else(|| budget("original publication object bytes"))
         })?;
-        // ObjectBatch::persist charges one visit and three exact byte passes
-        // per owning object, in addition to the fixed mutable-HEAD allowance.
+        // Match ObjectBatch::persist's one visit and two conservative byte
+        // passes per owning object, plus the fixed mutable-HEAD allowance.
+        // These are admission bounds, not measured backend IO.
         let passes = bytes
-            .checked_mul(3)
+            .checked_mul(2)
             .ok_or_else(|| budget("original publication object passes"))?;
         phase.fund_from(
             owner,

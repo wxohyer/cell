@@ -6,6 +6,10 @@
 Session拥有唯一已接受作者状态；后台写冻结版本，完成只推进对应持久范围，不覆盖
 更新的作者状态。以下阶段记录保留实际范围，不代表新契约已全部验收。
 
+不可变对象写入确认已按[核心持久化记录](../docs/development/storage-core-persistence-progress.md)
+完成限定收口：新CAS等待原子写入成功，已有CAS保留完整校验，去掉外层重复正文读取；
+source/intent/final HEAD及Unknown读取不变。两遍字节预算是保守上界，不是物理I/O统计。
+
 ## 当前普通多资源创建边界
 
 Reference 的普通资源生命周期已将创建、复制、路径、目录、选择保存、SaveAll、

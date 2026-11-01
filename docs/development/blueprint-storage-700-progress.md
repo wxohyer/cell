@@ -833,7 +833,7 @@ S3-P 消除正常写入默认完整回读、S3-D 持久页及 600/700 长历史�
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
 | S1 | IN PROGRESS；G1限定阶段完成 | 通用费用、公共字段、真实SDK/GUI/保存冷开已验；复用Pin身份/codec/scope，G2创建、G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
 | S2 | NOT STARTED；G1接口已冻结 | 接续公共操作连续输入，慢盘/背压/迟到ACK与P联合验收 |
-| S3 | P/D均NOT STARTED | P可提前审查和独立验证；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
+| S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |
 | S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |
 

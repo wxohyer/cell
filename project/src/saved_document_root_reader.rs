@@ -207,6 +207,7 @@ fn check(context: &OperationContext, bytes: u64) -> Result<(), ProjectSessionPor
 pub(crate) fn error(code: ProjectSessionErrorCode, message: &str) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "read full exact saved root", message)
 }
-#[cfg(test)]
+// This test module uses the Native pollster harness, not wasm-bindgen-test.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "saved_document_root_reader_tests.rs"]
 mod tests;

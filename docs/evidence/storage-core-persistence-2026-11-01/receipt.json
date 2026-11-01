@@ -1,0 +1,124 @@
+{
+  "baseline": "87c0a615046ca91944c7de8a9d0b9d7dfa5c48f5",
+  "stage": "S3-P P1/P2 immutable CAS completion",
+  "schema_change": false,
+  "new_cas_expected_body_reads": 0,
+  "existing_cas_expected_body_reads": 1,
+  "counter_boundary": "Storage read_async calls, not browser IDB get or physical IO",
+  "admission_byte_passes": 2,
+  "admission_note": "Conservative work/logical IO upper; does not measure backend traffic",
+  "tests": {
+    "new_native_object_batch_tests": 6,
+    "original_native_reader_tests": 9,
+    "publication_fault_tests": 5,
+    "save_n_author_m_test": 1,
+    "native_sdk_parent_new_pid_test": 1,
+    "real_idb_object_batch_tests": 6,
+    "real_idb_recovery_tests": 3
+  },
+  "source": {
+    "head": "87c0a615046ca91944c7de8a9d0b9d7dfa5c48f5",
+    "files": {
+      "project/src/reference_format/codec.rs": "573fc4bd7b1adbf37446cef51ea3fb6b47e263884c9ec44e8a8d32a7ee03d899",
+      "project/src/reference_format/publication.rs": "16601aa878a52f029c4251ed37a13387d19db265a5a692d120e539386ec354b9",
+      "project/src/reference_format/codec/object_persist_tests.rs": "15a8791e2ee7780878fd2879a957aecee30206e1776d43ca0fddaa5ac19d73df",
+      "storage/src/storage.rs": "651188c0848fb1461e8606718e0d409416fafa394091739f3c5e1f6408fe3970",
+      "storage/src/async_storage.rs": "fe9c5b1b35f522b551c1eabbc3f1f6255ccf3275e00e8c9fd94635d2bcf11fc0",
+      "Cargo.lock": "ea86ddc27840526471b0be9ea9a2b0bdbb6d45c3b5f6c67931728cd4ad4544fd",
+      "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+      "project/src/saved_document_root_reader.rs": "c65b50c1f4e355cc21e8a7803795cb8ff994fcb98264609326db754208cce6a9"
+    },
+    "note": "v2 approved narrow Native test cfg and Unix trait documentation"
+  },
+  "native_sdk_pids": [
+    2028,
+    2031
+  ],
+  "gui_pids": [
+    4267,
+    4720
+  ],
+  "gui_exit_codes": [
+    0,
+    0
+  ],
+  "gui_edit": {
+    "baseline_cursor": 29,
+    "confirmed_cursor": 30,
+    "change": "gain 1 to 2 only; full attachment diff verified"
+  },
+  "runs": [
+    {
+      "evidence": "run8-observe.json",
+      "run": "bprun:01a19723-734b-77c0-ae84-bcec351914f0",
+      "console": [
+        "SDK affine=8"
+      ],
+      "diagnostics_total": 0,
+      "source": {
+        "asset_count": 2,
+        "author_cursor": {
+          "seq": 30,
+          "session": "projectedit:01a19707-dd88-7ec2-b0c5-7ad846b8af65"
+        },
+        "fingerprint": "blob:6440f73055f0eedc949c6ac084aeca7364f28cafc210d5a4a310811ca264202d",
+        "policy": "ConfirmedAuthor",
+        "project": "project:01a19707-dd19-7f82-a38d-1078114da44e",
+        "published_revision": 6,
+        "root_asset": "asset:de25b581-79f6-582e-8584-cd2ee0f32301"
+      }
+    },
+    {
+      "evidence": "cold-run-observe.json",
+      "run": "bprun:01a19724-c669-73b0-bd86-fdf9acd86877",
+      "console": [
+        "SDK affine=8"
+      ],
+      "diagnostics_total": 0,
+      "source": {
+        "asset_count": 2,
+        "author_cursor": {
+          "seq": 30,
+          "session": "projectedit:01a19707-dd88-7ec2-b0c5-7ad846b8af65"
+        },
+        "fingerprint": "blob:892e01a6d7114d8c1a43351bff9894550b4f393173d9ebd35335ddbe74b11a0e",
+        "policy": "ConfirmedAuthor",
+        "project": "project:01a19707-dd19-7f82-a38d-1078114da44e",
+        "published_revision": 7,
+        "root_asset": "asset:de25b581-79f6-582e-8584-cd2ee0f32301"
+      }
+    }
+  ],
+  "saved": {
+    "published_revision": 7,
+    "cursor": 30,
+    "saved_through": 30,
+    "fully_published": true
+  },
+  "gui_cold_full_attachment_equal": true,
+  "source_fixture_unchanged_files": 407,
+  "cold_history_observed": {
+    "undo": 14,
+    "redo": 0,
+    "pre_save_tree_not_captured": true
+  },
+  "gui_prebaseline_note": "cursor27->29 two node position changes preserved; cause not attributed; user confirmed continuation",
+  "limitations": [
+    "Unrelated no-feature lib cfg errors retained, production memory-first config used",
+    "Old publication-state fixture 4 tests rejected before operation due missing writer guard; no source fix made",
+    "Browser new OS process producer-consumer not run",
+    "GUI independently owned by Terra; this QA does not certify its result",
+    "This is P1/P2 only, not all S3-P/S2/S3-D/GC",
+    "GUI full pre-save vs cold history tree comparison not claimed; separate native SDK/N-M tests cover history invariants",
+    "Web current transaction completion is not strict/Native power-loss durability"
+  ],
+  "artifacts_root": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/core-framework-20261101",
+  "evidence_sha256": {
+    "run8-observe.json": "c750b0edd806a9608a4acbdaf9ca4d0e07d578ad963c4803a03412a2d856f492",
+    "gain2-diff.json": "5fa1c054cd50bd67438b29d838c005621d59e8b7978aa744e6a205e8f99a1855",
+    "clone-verification.json": "a5eae1f75307ccbf9acd58f90bf16cc07527546b48281c86d16153c4f8d8d1df",
+    "cold-run-observe.json": "fbd0e9dcb5788ee3d245446da8096b2db56244b10e026fa8cfd681994198bf28",
+    "final-status.json": "8ff8110b5af54accadde134139d3d306164a5d15e98f1c67e1b5526326687f69",
+    "cold-status.json": "53769b2b00c217c9a338ba640ab48ab11b967990425e5601dcad1fa84e388b0d"
+  }
+}

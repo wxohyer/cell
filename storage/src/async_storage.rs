@@ -22,6 +22,12 @@ pub trait AsyncStorage {
         range: ByteRange,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>>;
+    /// Async form of `Storage::write_atomic`, with the same exact-byte success
+    /// and uncertain-error contract. Await the backend's full completion
+    /// boundary, not merely an intermediate request acknowledgement. Dropping
+    /// or cancelling the future does not prove the write had no effect;
+    /// transactional completion does not by itself promise Native-equivalent
+    /// power-loss durability.
     fn write_atomic_async<'a>(
         &'a self,
         path: &'a VirtualPath,

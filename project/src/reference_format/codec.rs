@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, io::Write, sync::Arc};
 
 #[cfg(test)]
 mod escrow_tests;
+#[cfg(test)]
+mod object_persist_tests;
 mod projection_commitment;
 #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
 mod resident_trace;
@@ -1035,12 +1037,17 @@ impl ObjectBatch {
             crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
         for (digest, bytes) in &self.objects {
             b.visit()?;
-            // Hash + existing-object verification/write + explicit readback.
-            for _ in 0..3 {
+            // Hash + existing-object comparison or write. These two byte
+            // passes and the IO reservation are conservative admission bounds,
+            // not measured backend IO (metadata may have backend-local costs).
+            // A missing object is confirmed by write_atomic's completion
+            // contract; an existing object still needs the publisher's full
+            // length/byte verification before reuse.
+            for _ in 0..2 {
                 b.work(bytes.len() as u64)?;
             }
             b.io((bytes.len() as u64)
-                .checked_mul(3)
+                .checked_mul(2)
                 .ok_or_else(|| budget("write IO"))?)?;
             let context = OperationContext::default().with_budget(bytes.len() as u64);
             require(
@@ -1051,9 +1058,6 @@ impl ObjectBatch {
                     == *digest,
                 "stored object digest",
             )?;
-            let path = crate::publication::resource_object_path(*digest).map_err(io)?;
-            let actual = storage.read_async(&path, &context).await.map_err(io)?;
-            require(actual.as_slice() == bytes.as_ref(), "object readback")?;
         }
         for (cache, node, reference) in &self.history_nodes {
             cache

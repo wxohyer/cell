@@ -29,7 +29,7 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 普通独立 Program 的节点创建使用局部 NodeInsert（schema2），以原 Project CID 和
 source cursor 绑定出生身份，只记录真实新增节点／Pin、presentation 与稳定末尾锚；
 正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
-显式物化与保存使用。当前 standalone descriptor.delta_version 为4，只接受该当前
+显式物化与保存使用。当前 standalone descriptor.delta_version 为5，只接受该当前
 codec，不读取此前内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
 canonical program1、working2、Project Reference3 保持，Library/embedded 不联动升版。
 具体已验结果与600冷开、连线剩余首红见
@@ -39,7 +39,7 @@ S1b为Program建立当前边顺序、Pin邻接和route的持久根，借用
 `connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
 统一安装当前根，App显示DTO在消费处collect。连接/断开使用局部WireDelta1，按真实
 邻接闭包记录删除段、稳定存活锚和route，反向恢复原顺序与浮点位，不带完整graph或
-attachment。descriptor4明确拒绝旧standalone topology wire载荷，瞬态wire_noop不可
+attachment。descriptor5明确拒绝旧standalone topology wire载荷，瞬态wire_noop不可
 持久或回放。新费用缓存仅在Program已有payload map内；有限Float.value
 在四个原局部门均获证明后免去不会执行的索引重建预留，其余情况保持保守。
 只读connection/route作者记录Ref描述完整局部Diff，不因此新增Query节点或写能力。
@@ -51,8 +51,16 @@ attachment。descriptor4明确拒绝旧standalone topology wire载荷，瞬态wi
 临时JSON。闭集请求按真实Request/BTree槽位和借用字符串长度计原生费用，避免路径
 serializer的复制。新增的默认Float行常量只在冷profile中计算，初次打开和所有会重建
 profile的回退路径均预付其工作、临时分配和布局；非Program不构造该profile。
-证明不足或任一门超限时仍走原保守路径。NodeDelta、descriptor4和作者正文格式不变，
-该优化不修复Enabled完整Diff、长历史cold或Inspector回显；实际验收见上述实施记录。
+证明不足或任一门超限时仍走原保守路径。NodeDelta和作者正文格式不变；当前Diff2联合
+候选将空Diff计费校准为66B，descriptor5与所有消费者同片切换。标题片本身没有关闭
+长历史cold或Inspector回显，实际验收见上述实施记录。
+
+Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref、原值与基线均须
+核对，不再通过缺关系的Pin `NodeUpdated`表达状态，也不复制未变的outgoing关系。
+NodeUpdated保持完整行语义；普通Float.enabled复用现精确compact缓存和原四门证明，
+不按degree预留全图重建。当前预算豁免仅闭集Float，其它模板保持原保守费用，不能
+由通用协议改进推论全部模板在大图均已通过。新nestedDiff严格使用`cell.semantic_diff`
+schema2，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
 
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，

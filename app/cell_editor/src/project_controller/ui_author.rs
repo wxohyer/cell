@@ -2148,6 +2148,7 @@ impl ProjectController {
             return Ok(true);
         }
         let mut targets = BTreeSet::new();
+        let mut enabled_changes = BTreeMap::new();
         let mut revision = None;
         let mut dirty = None;
         for change in &accepted.changes {
@@ -2176,6 +2177,11 @@ impl ProjectController {
                             {
                                 target
                             }
+                            cell_semantics::SemanticChange::NodeEnabledChanged {
+                                target,
+                                before,
+                                after,
+                            } if before != after => target,
                             cell_semantics::SemanticChange::NodeUpdated { before, after }
                                 if ordinary_ui_node_update(before, after) =>
                             {
@@ -2200,6 +2206,22 @@ impl ProjectController {
                         };
                         if *target != ui_editor::widget_ref(key.asset, node) {
                             return Ok(false);
+                        }
+                        if let cell_semantics::SemanticChange::NodeEnabledChanged {
+                            before,
+                            after,
+                            ..
+                        } = change
+                        {
+                            if enabled_changes.insert(node, (*before, *after)).is_some()
+                                || snapshot
+                                    .document
+                                    .as_ref()
+                                    .and_then(|doc| doc.nodes.get(&node))
+                                    .is_none_or(|old| old.visible != *before)
+                            {
+                                return Ok(false);
+                            }
                         }
                         targets.insert(node);
                     }
@@ -2255,6 +2277,12 @@ impl ProjectController {
             let (Some(before), Some(after)) = (document.nodes.get(&node), layout.node(node)) else {
                 return Ok(false);
             };
+            if enabled_changes
+                .get(&node)
+                .is_some_and(|(a, b)| before.visible != *a || after.visible != *b)
+            {
+                return Ok(false);
+            }
             if before.tag != after.tag
                 || before.children != after.children
                 || before.resource_instance != after.resource_instance
@@ -3796,5 +3824,183 @@ mod deferred_delivery_tests {
         assert_eq!(installed.document, current.document);
         assert_eq!(source.history_state().unwrap(), history);
         assert_eq!(source.author_cursor().unwrap(), cursor);
+    }
+
+    #[test]
+    fn enabled_ui_consumer_checks_full_ref_old_value_current_lease_and_duplicates() {
+        use cell_semantics::SemanticChange;
+        fn enabled_change(
+            result: &mut cell_project::ProjectSessionEditResult,
+        ) -> &mut SemanticChange {
+            result
+                .changes
+                .iter_mut()
+                .find_map(|change| match change {
+                    cell_project::ProjectChange::Semantic { diff, .. } => diff
+                        .changes
+                        .iter_mut()
+                        .find(|change| matches!(change, SemanticChange::NodeEnabledChanged { .. })),
+                    _ => None,
+                })
+                .expect("真实 UI visible 命令必须携带 enabled 状态差量")
+        }
+        let (_temporary, mut controller) = fixture("UiEnabledConsumer");
+        let key = controller.ui_request_key().unwrap();
+        let source = controller.session.as_ref().unwrap().clone();
+        // 保留旧的可丢弃投影，但不额外保留其 Arc；成功消费需要唯一可变缓存。
+        let baseline = controller
+            .ui_author
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .clone();
+        let root = baseline.document.as_ref().unwrap().root;
+        assert!(baseline.document.as_ref().unwrap().nodes[&root].visible);
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: key.asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: ui_editor::widget_ref(key.asset, root),
+                operation: name("ui.property_set"),
+                arguments: BTreeMap::from([
+                    (
+                        name("ui.property_name"),
+                        SemanticValue::Text("visible".into()),
+                    ),
+                    (name("ui.property_value"), SemanticValue::Bool(false)),
+                ]),
+                expected_revision: Some(baseline.document_revision),
+                dry_run: false,
+            },
+        };
+        let accepted = pollster::block_on(source.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            "UI enabled consumer".into(),
+            baseline.project_revision,
+            baseline.edit_cursor.unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            accepted.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert!(accepted.changes.iter().any(|change| matches!(change,
+            cell_project::ProjectChange::Semantic { diff, .. }
+                if matches!(diff.changes.as_slice(), [SemanticChange::NodeEnabledChanged { before: true, after: false, .. }, SemanticChange::PropertyChanged { property, .. }] if property.as_str() == "ui.visible")
+        )));
+        let history = source.history_state().unwrap();
+        // 每个负例仍对照同一份真正已接受的 current root，不能用伪造作者状态兜底。
+        for case in [
+            "duplicate",
+            "wrong_kind",
+            "foreign_owner",
+            "unknown_widget",
+            "wrong_before",
+            "same_value",
+            "current_lease",
+        ] {
+            controller.ui_author.snapshot = Some(Arc::new(baseline.clone()));
+            controller.ui_author.property_receipt = None;
+            let mut forged = accepted.clone();
+            if case == "duplicate" {
+                let duplicate = enabled_change(&mut forged).clone();
+                let cell_project::ProjectChange::Semantic { diff, .. } = forged
+                    .changes
+                    .iter_mut()
+                    .find(|change| matches!(change, cell_project::ProjectChange::Semantic { .. }))
+                    .unwrap()
+                else {
+                    unreachable!()
+                };
+                diff.changes.push(duplicate);
+            } else {
+                let SemanticChange::NodeEnabledChanged {
+                    target,
+                    before,
+                    after,
+                } = enabled_change(&mut forged)
+                else {
+                    unreachable!()
+                };
+                match case {
+                    "wrong_kind" => target.kind = name("ui.wrong_kind"),
+                    "foreign_owner" => {
+                        let cell_semantics::SemanticIdentity::DocumentPath { document, .. } =
+                            &mut target.identity
+                        else {
+                            unreachable!()
+                        };
+                        *document = cell_id::SystemIdGenerator.generate::<AssetId>().into_raw();
+                    }
+                    "unknown_widget" => {
+                        *target =
+                            ui_editor::widget_ref(key.asset, cell_id::SystemIdGenerator.generate())
+                    }
+                    "wrong_before" => {
+                        *before = false;
+                        *after = true;
+                    }
+                    "same_value" => *after = *before,
+                    "current_lease" => {
+                        // 让旧缓存恰好匹配伪造 before，必须再由 current lease 拒绝错误 after。
+                        *before = false;
+                        *after = true;
+                        Arc::get_mut(controller.ui_author.snapshot.as_mut().unwrap())
+                            .unwrap()
+                            .document
+                            .as_mut()
+                            .unwrap()
+                            .nodes
+                            .get_mut(&root)
+                            .unwrap()
+                            .visible = false;
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            let old_document = controller
+                .ui_author
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .document
+                .clone();
+            assert!(
+                !controller
+                    .project_accepted_ui_fields(key, source.as_ref(), &forged)
+                    .unwrap(),
+                "accepted {case}"
+            );
+            assert_eq!(
+                controller.ui_author.snapshot.as_ref().unwrap().document,
+                old_document,
+                "partial cache mutation: {case}"
+            );
+            assert!(controller.ui_author.property_receipt.is_none());
+            assert_eq!(source.author_cursor().unwrap(), Some(accepted.to));
+            assert_eq!(source.history_state().unwrap(), history);
+        }
+        controller.ui_author.snapshot = Some(Arc::new(baseline.clone()));
+        assert!(
+            controller
+                .project_accepted_ui_fields(key, source.as_ref(), &accepted)
+                .unwrap()
+        );
+        let projected = controller.ui_author.snapshot.as_ref().unwrap();
+        assert!(!projected.document.as_ref().unwrap().nodes[&root].visible);
+        assert_eq!(projected.edit_cursor, Some(accepted.to));
+        let receipt = controller.ui_author.property_receipt.as_ref().unwrap();
+        assert_eq!(receipt.before_cursor, accepted.from);
+        assert_eq!(receipt.after_cursor, accepted.to);
+        assert_eq!(receipt.nodes.len(), 1);
+        assert_eq!(receipt.nodes[0].before.id, root);
+        assert!(receipt.nodes[0].before.visible);
+        assert!(!receipt.nodes[0].after.visible);
+        let lease = controller.ui_author.root_lease.as_ref().unwrap();
+        assert_eq!(lease.cursor(), accepted.to);
+        assert_eq!(lease.author_revision(), projected.document_revision);
+        assert_eq!(source.history_state().unwrap(), history);
     }
 }

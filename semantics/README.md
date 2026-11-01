@@ -24,7 +24,16 @@
 - 不在协议层绕过领域 API 修改状态；
 - 权限、事务、Undo、审计和多个 Provider 的装配属于更高层。
 
-当前交换 schema 为 1；`NodeUpdated` 保留元数据与属性描述。
+当前Snapshot schema为1，Diff采用独立`cell.semantic_diff` schema2：必填身份、版本和
+changes，严格拒绝旧无头格式、错误/重复/缺失/未知字段。Rust调用面仍为
+`SemanticDiff { changes }`，没有并行旧reader。
+
+`NodeUpdated`保留完整行替换语义；`NodeEnabledChanged`只改变同一完整Ref的
+`state.enabled`，消费前核对原bool和外层基线，保留其余state、metadata、属性及关系。
+同值不构成该变体；其它metadata变化仍使用完整行，真实属性和关系变化继续分别表达。
+比较器借用比较字段，不为启用状态复制未变化的关系。所有生产/消费与计费共同切换，
+具体决策见[ADR-0053](../docs/adr/0053-enabled-state-semantic-diff.md)，实际验收见
+[700节点实施记录](../docs/development/blueprint-storage-700-progress.md)。
 兼容边界与验证原则见 [ADR-0021](../docs/adr/0021-complete-semantic-diffs.md)。
 
 完整架构见 [Cell 语义系统](../docs/architecture/semantic-system.md)和
@@ -33,6 +42,6 @@
 ## 验证
 
 ```bash
-cargo test -p cell_semantics
-cargo check -p cell_semantics --target wasm32-unknown-unknown
+cargo test --locked -p cell_semantics
+cargo check --locked -p cell_semantics --target wasm32-unknown-unknown
 ```

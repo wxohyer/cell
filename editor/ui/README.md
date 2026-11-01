@@ -211,8 +211,11 @@ MathFormula 使用正式公式语法/预算校验，Plot 的普通显示/数值�
 
 UI effect 使用严格 `cell.ui.property-effect.v1`，携带完整 owning WidgetRef 与精确 before/after；
 反向回放复用同一个 effect。累计文本与 canonical JSON 字节按当前字段的精确差量维护，
-Unicode、转义、属性增删与反复 Undo 不累计预算漂移。name/visible 保持完整语义 NodeUpdated，
-其它字段保持完整 PropertyChanged；密码属性同步其真实事件能力投影。
+Unicode、转义、属性增删与反复 Undo 不累计预算漂移。name或其它metadata改变保留完整
+NodeUpdated；仅visible改变时输出NodeEnabledChanged与真实ui.visible属性变化，保留
+所有未变关系和其它状态。其它字段保持完整PropertyChanged；密码属性同步其真实事件
+能力投影。所有nested Diff使用严格cell.semantic_diff schema2，Snapshot仍1，见
+[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
 
 Project 接受新 effect 前要求显式项目能力 `cell.project.ui-author-delta.v1`；旧 embedded
 Blueprint working schema/历史 delta 保持原约束。UI 属性与 Blueprint move 交替后仍组合当前
@@ -220,7 +223,7 @@ Blueprint working schema/历史 delta 保持原约束。UI 属性与 Blueprint m
 单项 `ui.property_set` 完整双向 Diff 上限为 128 KiB，
 原子批次 `ui.properties_set` 的独立完整双向 Diff 上限为 1 MiB。两者的正文仍为 8 MiB，
 不改变节点与文本预算，不删除 NodeUpdated 的 affordance 等元数据。超出各自额度，
-以及带 Inline attachment 的 owning-root name/visible 修改（完整 NodeUpdated 含全文附件），明确登记完整
+以及带Inline attachment的owning-root name/visible修改，仍明确登记完整
 fallback，保留现行文档容量。`author_work_stats` 在显式 `reset_author_work_stats` 后提供同线程 QA 数值观察并单列
 这些 fallback。默认关闭的 `UiAuthorWorkCapture` 覆盖原生 worker/wasm 的同一进程窗口；
 start 创建新 capture ID，stop 只停止自身 epoch，snapshot 不重置旧 handle 的 totals。

@@ -537,6 +537,23 @@
       "decode_policy": "strict_deserialize"
     },
     {
+      "schema_id": "cell.semantic_diff",
+      "schema_version": 2,
+      "owner": "semantics/src/action.rs",
+      "type": null,
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_source": "semantics/src/lib.rs",
+      "version_constant": "SEMANTIC_DIFF_SCHEMA_VERSION",
+      "constant_source": "semantics/src/lib.rs",
+      "codec_sources": [
+        "semantics/src/action.rs",
+        "semantics/src/lib.rs"
+      ],
+      "decode_policy": "strict_deserialize"
+    },
+    {
       "schema_id": "cell.control_settings",
       "schema_version": 1,
       "owner": "core/src/control/persistence.rs",
@@ -3019,12 +3036,12 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
       "type": "NodeInsert",
-      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=4; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=5; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "type": "WireDelta",
-      "reason": "Strict nested schema-1 current standalone descriptor4 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
+      "reason": "Strict nested schema-1 current standalone descriptor5 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3167,6 +3184,11 @@
       "owner": "semantics/src/node.rs",
       "format": "cell.semantic_snapshot",
       "policy": "strict_deserialize"
+    },
+    {
+      "owner": "semantics/src/action.rs",
+      "format": "cell.semantic_diff",
+      "policy": "Current nested Diff2 is a manual object-only Serialize/Deserialize boundary: Rust SemanticDiff stores only changes, while its serializer emits required schema_id/schema_version/changes and its MapAccess visitor rejects missing, duplicate, unknown or unsupported headers. There is no version-bearing Rust header struct to register as a fake DTO. SemanticSnapshot remains1. ChangeWire is the closed current change decoder; NodeEnabledChanged additionally uses local strict Ref/identity DTOs and rejects equal before/after. Other existing change payloads retain their original owning-codec/canonical-byte checks. New enabled changes patch state.enabled only under complete identity and original baseline; NodeUpdated remains a complete row. No legacy diff reader, migration or permission credit."
     },
     {
       "owner": "core/src/control/persistence.rs",
@@ -3882,7 +3904,7 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "format": "cell.blueprint_program",
-      "policy": "Current standalone descriptor4 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
+      "policy": "Current standalone descriptor5 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
     }
   ],
   "serialization_boundary_audit": [
@@ -8070,6 +8092,14 @@
     },
     {
       "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "enabled_state_alias_proof",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "Inline bool decode of borrowed before/after text in one exact canonical behavior.node_enabled author witness from the accepted, budgeted Project result. Complete owner/graph/node/pin, baseline bool, actual change and unique state/canonical records are checked; installation separately checks the current typed author root. No Value tree, author-body decoder, new envelope, writer or permission credit; mismatch retains the existing safe projection fallback.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
       "function": "graph_attachment_receipt",
       "serde_call": "serde_json::from_str",
       "count": 2,
@@ -8836,7 +8866,7 @@
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor4 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor5 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {

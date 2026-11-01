@@ -1,5 +1,12 @@
 # Cell 当前格式基线
 
+2026-11-01 Enabled联合候选新增独立`cell.semantic_diff`当前schema2，要求显式
+schema_id/schema_version/changes，只读当前格式；SemanticSnapshot保持1，Blueprint
+descriptor切为5。作者正文、working和Project Reference不机械升版；新变体、全部
+生产/消费者和费用校准按[ADR-0053](../adr/0053-enabled-state-semantic-diff.md)同片接线。
+旧无头Diff与旧候选项目不加reader或迁移器，QA按原配方重建；实施与验收状态见
+[700节点记录](../development/blueprint-storage-700-progress.md)，格式登记不等于阶段已通过。
+
 > 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
 > 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。

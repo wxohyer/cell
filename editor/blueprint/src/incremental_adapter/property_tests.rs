@@ -425,3 +425,434 @@ fn existing_library_scalar_same_value_keeps_its_original_delta_contract() {
         );
     }
 }
+
+// This oracle deliberately projects each complete owning GraphData, rather
+// than Working::editor or node_family_snapshot: a NodeUpdated row must retain
+// real Pin relations even when the author change itself preserves topology.
+fn connected_property_complete_snapshot(
+    asset: AssetId,
+    document: &BlueprintProgramDocument,
+    revision: u64,
+) -> cell_semantics::SemanticSnapshot {
+    let definition = document.attachment.inline_definition().unwrap();
+    let target = GraphTarget::Definition {
+        definition: definition.id,
+        graph: document.main_graph,
+    };
+    let editor = BlueprintEditor::from_graph_data(definition.graph(document.main_graph).unwrap())
+        .expect("oracle uses the complete validated owning graph");
+    let registry = BlueprintNodeRegistry::default();
+    let mut snapshot = BlueprintSemanticAdapter::new_for_graph(
+        asset.into_raw(),
+        target,
+        revision,
+        &editor,
+        &registry,
+    )
+    .complete_snapshot();
+    for row in &mut snapshot.nodes {
+        behavior::normalize_graph_node(row);
+    }
+    snapshot.canonicalize();
+    snapshot
+}
+
+fn connected_property_public_changes(
+    actual: &SemanticDiff,
+    witness: &SemanticChange,
+) -> SemanticDiff {
+    assert_eq!(
+        actual
+            .changes
+            .iter()
+            .filter(|change| *change == witness)
+            .count(),
+        1,
+        "strip exactly the expected target/value author witness, not arbitrary unknown fields"
+    );
+    SemanticDiff {
+        changes: actual
+            .changes
+            .iter()
+            .filter(|change| *change != witness)
+            .cloned()
+            .collect(),
+    }
+}
+
+fn connected_property_canonical_changes(diff: &SemanticDiff) -> Vec<String> {
+    let mut changes = diff
+        .changes
+        .iter()
+        .map(|change| serde_json::to_string(change).unwrap())
+        .collect::<Vec<_>>();
+    changes.sort();
+    assert!(
+        changes.windows(2).all(|pair| pair[0] != pair[1]),
+        "public changes must not contain duplicate canonical items"
+    );
+    changes
+}
+
+fn connected_property_diff_matches_complete_oracle(
+    property: &str,
+    value: SemanticValue,
+    expected_edit: &str,
+    witness_property: &str,
+) {
+    let (asset, mut document, target, number_id) = fixture(NodeTemplate::Float);
+    let mut ids = SequenceIdGenerator::new(482_000_000);
+    let graph = &mut document
+        .attachment
+        .inline_definition_mut()
+        .unwrap()
+        .graphs
+        .iter_mut()
+        .find(|graph| graph.id == document.main_graph)
+        .unwrap()
+        .data;
+    let number = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == number_id)
+        .unwrap();
+    let number_pin = number.pins[0];
+    assert!(number.enabled);
+    let add = NodeData::new(ids.generate(), NodeTemplate::Add);
+    let destination = pin_semantic_ref(asset.into_raw(), target, add.id, add.pins[0]);
+    let connection = ConnectionData {
+        from_node: number_id,
+        from_pin: number_pin,
+        to_node: add.id,
+        to_pin: add.pins[0],
+    };
+    graph.push_node(add, [240., 32.]);
+    graph.connections.push(connection.clone());
+    assert_eq!((graph.nodes.len(), graph.connections.len()), (3, 1));
+    // The existing fixture preserves the real default ready node/handler. Pin
+    // identities come from NodeData::new, and the owning codec checks the edge.
+    let bytes = encode_program(&document).expect("connected Program fixture must encode");
+    let document = decode_program(&bytes).expect("connected Program fixture must cold-decode");
+    assert_eq!(encode_program(&document).unwrap(), bytes);
+    let before = connected_property_complete_snapshot(asset, &document, 0);
+    let source_pin = pin_semantic_ref(asset.into_raw(), target, number_id, number_pin);
+    let before_pin = before
+        .nodes
+        .iter()
+        .find(|row| row.reference == source_pin)
+        .unwrap();
+    let connected = before_pin
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == name("blueprint.connected_to"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        connected.len(),
+        1,
+        "full source Pin must expose the real edge"
+    );
+    assert_eq!(connected[0].source, source_pin);
+    assert_eq!(connected[0].target, destination);
+
+    let body = open_program(asset, &bytes).unwrap().unwrap();
+    let working = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
+    let action = request(asset, target, number_id, property, value.clone());
+    let prepared = working.prepare_action(asset, 0, &action).unwrap().unwrap();
+    assert!(prepared.delta.get("topology").is_none());
+    assert!(prepared.delta.get("property_noop").is_none());
+    let delta: NodeDelta = serde_json::from_value(prepared.delta.clone())
+        .expect("the actual producer must return the original small NodeDelta");
+    assert_eq!(prepared.delta["edit"]["field"], expected_edit);
+    assert!(json_len(&delta) <= MAX_DELTA_BYTES);
+    assert!(json_len(&prepared.diff) + json_len(&prepared.reverse_diff) <= MAX_DIFF_BYTES);
+    let next = body.transition(&prepared.delta, false).unwrap();
+    let after_document = decode_program(&next.encode()).unwrap();
+    let after_graph = after_document
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .graph(after_document.main_graph)
+        .unwrap();
+    assert_eq!(after_graph.connections, vec![connection]);
+    let edited = after_graph
+        .nodes
+        .iter()
+        .find(|node| node.id == number_id)
+        .unwrap();
+    match value {
+        SemanticValue::Bool(enabled) => assert_eq!(edited.enabled, enabled),
+        SemanticValue::Text(title) => assert_eq!(edited.title, title),
+        _ => unreachable!("only Enabled and its Title positive control are covered"),
+    }
+    assert_eq!(
+        next.transition(&prepared.delta, true).unwrap().encode(),
+        bytes
+    );
+    let after = connected_property_complete_snapshot(asset, &after_document, 1);
+    let after_pin = after
+        .nodes
+        .iter()
+        .find(|row| row.reference == source_pin)
+        .unwrap();
+    assert_eq!(
+        before_pin.relations, after_pin.relations,
+        "author edit keeps the real edge"
+    );
+
+    let witness_value = |value: &serde_json::Value| {
+        Some(SemanticValue::Text(serde_json::to_string(value).unwrap()))
+    };
+    let witness = SemanticChange::PropertyChanged {
+        target: action.target.clone(),
+        property: name(witness_property),
+        before: witness_value(&prepared.delta["edit"]["before"]),
+        after: witness_value(&prepared.delta["edit"]["after"]),
+    };
+    let inverse_witness = SemanticChange::PropertyChanged {
+        target: action.target.clone(),
+        property: name(witness_property),
+        before: witness_value(&prepared.delta["edit"]["after"]),
+        after: witness_value(&prepared.delta["edit"]["before"]),
+    };
+    let actual = connected_property_public_changes(&prepared.diff, &witness);
+    let inverse = connected_property_public_changes(&prepared.reverse_diff, &inverse_witness);
+    let expected = cell_semantics::diff_complete_snapshots(&before, &after).unwrap();
+    let expected_inverse = cell_semantics::diff_complete_snapshots(&after, &before).unwrap();
+    assert!(!expected.changes.is_empty());
+    // Enabled is a strict local state change. It must not replace the complete
+    // Pin row or carry copies of its unchanged connected_to relation list.
+    if property == "blueprint.enabled" {
+        let pin_changes = actual.changes.iter().filter(|change| matches!(change,
+            SemanticChange::NodeEnabledChanged { target, before: true, after: false } if target == &source_pin)).count();
+        assert_eq!(pin_changes, 1);
+        assert!(!actual.changes.iter().any(|change| matches!(change,
+            SemanticChange::NodeUpdated { before, .. } if before.reference == source_pin)));
+    }
+    let strict_apply = |source: &cell_semantics::SemanticSnapshot, diff: &SemanticDiff| {
+        let mut rows = source.nodes.clone();
+        for change in &diff.changes {
+            match change {
+                SemanticChange::NodeEnabledChanged {
+                    target,
+                    before,
+                    after,
+                } => {
+                    let row = rows
+                        .iter_mut()
+                        .find(|row| &row.reference == target)
+                        .expect("complete target identity required");
+                    assert_eq!(row.state.enabled, *before);
+                    row.state.enabled = *after;
+                }
+                SemanticChange::PropertyChanged {
+                    target,
+                    property,
+                    before,
+                    after,
+                } => {
+                    let row = rows
+                        .iter_mut()
+                        .find(|row| &row.reference == target)
+                        .unwrap();
+                    let value = row.properties.get_mut(property).unwrap();
+                    assert_eq!(Some(&value.value), before.as_ref());
+                    value.value = after.as_ref().unwrap().clone();
+                }
+                SemanticChange::NodeUpdated { before, after } => {
+                    let row = rows
+                        .iter_mut()
+                        .find(|row| row.reference == before.reference)
+                        .unwrap();
+                    assert_eq!(row, before.as_ref());
+                    *row = after.as_ref().clone();
+                }
+                _ => panic!("unexpected public property change"),
+            }
+        }
+        rows
+    };
+    assert_eq!(strict_apply(&before, &actual), after.nodes);
+    assert_eq!(strict_apply(&after, &inverse), before.nodes);
+    assert_eq!(
+        connected_property_canonical_changes(&actual),
+        connected_property_canonical_changes(&expected),
+        "all forward public changes must match the complete-snapshot oracle"
+    );
+    assert_eq!(
+        connected_property_canonical_changes(&inverse),
+        connected_property_canonical_changes(&expected_inverse),
+        "all inverse public changes must restore the complete public facts"
+    );
+}
+
+#[test]
+fn connected_enabled_sparse_diff_matches_complete_snapshot_and_inverse() {
+    connected_property_diff_matches_complete_oracle(
+        "blueprint.enabled",
+        SemanticValue::Bool(false),
+        "Enabled",
+        "behavior.node_enabled",
+    );
+}
+
+#[test]
+fn connected_title_sparse_diff_matches_complete_snapshot_and_inverse() {
+    connected_property_diff_matches_complete_oracle(
+        "blueprint.title",
+        SemanticValue::Text("Connected Float title".into()),
+        "Title",
+        "behavior.node_title",
+    );
+}
+
+#[test]
+fn current_wire_connect_disconnect_reconnect_then_enabled_preserves_complete_facts() {
+    let (asset, mut document, target, number) = fixture(NodeTemplate::Float);
+    let mut ids = SequenceIdGenerator::new(487_000_000);
+    let a = NodeData::new(ids.generate(), NodeTemplate::Add);
+    let b = NodeData::new(ids.generate(), NodeTemplate::Add);
+    let from = document
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .graph(document.main_graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.id == number)
+        .unwrap()
+        .pins[0];
+    let a_pin = a.pins[0];
+    let b_pin = b.pins[1];
+    let a_id = a.id;
+    let b_id = b.id;
+    let graph = document.main_graph;
+    let data = &mut document
+        .attachment
+        .inline_definition_mut()
+        .unwrap()
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    data.push_node(a, [240., 0.]);
+    data.push_node(b, [480., 0.]);
+    assert!(data.connections.is_empty());
+    let mut body = open_program(asset, &encode_program(&document).unwrap())
+        .unwrap()
+        .unwrap();
+    let source = pin_semantic_ref(asset.into_raw(), target, number, from);
+    for (revision, to) in [Some((a_id, a_pin)), None, Some((b_id, b_pin))]
+        .into_iter()
+        .enumerate()
+    {
+        let action = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: source.clone(),
+            operation: name(if to.is_some() {
+                "blueprint.pin_connect"
+            } else {
+                "blueprint.pin_disconnect"
+            }),
+            arguments: to
+                .map(|(node, pin)| {
+                    BTreeMap::from([(
+                        name("blueprint.target_pin"),
+                        SemanticValue::Reference(Box::new(pin_semantic_ref(
+                            asset.into_raw(),
+                            target,
+                            node,
+                            pin,
+                        ))),
+                    )])
+                })
+                .unwrap_or_default(),
+            expected_revision: Some(revision as u64),
+            dry_run: false,
+        };
+        let prepared = body
+            .prepare_action(asset, revision as u64, &action)
+            .unwrap()
+            .unwrap();
+        assert!(prepared.delta.get("wire_patch").is_some());
+        body = body.transition(&prepared.delta, false).unwrap();
+    }
+    let current_bytes = body.encode();
+    let current = decode_program(&current_bytes).unwrap();
+    let expected_edge = ConnectionData {
+        from_node: number,
+        from_pin: from,
+        to_node: b_id,
+        to_pin: b_pin,
+    };
+    assert_eq!(
+        current
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap()
+            .connections,
+        vec![expected_edge]
+    );
+    let before = connected_property_complete_snapshot(asset, &current, 3);
+    let mut action = request(
+        asset,
+        target,
+        number,
+        "blueprint.enabled",
+        SemanticValue::Bool(false),
+    );
+    action.expected_revision = Some(3);
+    let prepared = body.prepare_action(asset, 3, &action).unwrap().unwrap();
+    let next = body.transition(&prepared.delta, false).unwrap();
+    let next_bytes = next.encode();
+    let after =
+        connected_property_complete_snapshot(asset, &decode_program(&next_bytes).unwrap(), 4);
+    let witness = SemanticChange::PropertyChanged {
+        target: action.target.clone(),
+        property: name("behavior.node_enabled"),
+        before: Some(SemanticValue::Text("true".into())),
+        after: Some(SemanticValue::Text("false".into())),
+    };
+    let actual = connected_property_public_changes(&prepared.diff, &witness);
+    assert_eq!(
+        connected_property_canonical_changes(&actual),
+        connected_property_canonical_changes(
+            &cell_semantics::diff_complete_snapshots(&before, &after).unwrap()
+        )
+    );
+    let old_pin = before
+        .nodes
+        .iter()
+        .find(|row| row.reference == source)
+        .unwrap();
+    let new_pin = after
+        .nodes
+        .iter()
+        .find(|row| row.reference == source)
+        .unwrap();
+    assert_eq!(old_pin.relations, new_pin.relations);
+    assert_eq!(
+        old_pin
+            .relations
+            .iter()
+            .filter(|relation| relation.kind.as_str() == "blueprint.connected_to")
+            .map(|r| &r.target)
+            .collect::<Vec<_>>(),
+        vec![&pin_semantic_ref(asset.into_raw(), target, b_id, b_pin)]
+    );
+    assert_eq!(
+        next.transition(&prepared.delta, true).unwrap().encode(),
+        current_bytes
+    );
+    assert_eq!(
+        next.transition(&prepared.delta, true)
+            .unwrap()
+            .transition(&prepared.delta, false)
+            .unwrap()
+            .encode(),
+        next_bytes
+    );
+}

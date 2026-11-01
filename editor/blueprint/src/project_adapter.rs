@@ -347,7 +347,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 4,
+            delta_version: 5,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.node_move",

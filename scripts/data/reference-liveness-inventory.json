@@ -706,7 +706,7 @@
     {
       "id": "ui_owning_canonical_writer",
       "path": "editor/ui/src/owning_working.rs",
-      "sha256": "d38b22828ac555ce25309eb8254190c7a0da349d5eae67cda098e7b7d6c16043",
+      "sha256": "7faaa53c31dc0abe7fa56614fb0342faf003473cd7f5973f6b1c39a8207bc711",
       "anchors": [
         "fn encode_current(",
         "pub(crate) fn encode_retained_validation(",
@@ -789,7 +789,7 @@
     {
       "id": "domain_result_projection",
       "path": "project/src/domain_result_allocation.rs",
-      "sha256": "ff426cb3cdb314b0a0f6e68377cfd7a0e63a0d9ef38a5cc66abcd4478c2eeabd",
+      "sha256": "0f4b71164fee15ea37b4135c0924e5d903b9df7ba29604bf7aea886d170d5261",
       "anchors": [
         "pub(crate) fn diffs(change: &ProjectChangeSet)",
         "pub(crate) fn shared_diff_shell",

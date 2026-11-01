@@ -1018,17 +1018,13 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             let target_port = target_node
                 .pin_id(connection.to_pin)
                 .expect("editor connections always reference existing pins");
-            relations.push(SemanticRelation {
-                kind: semantic_name("blueprint.connected_to"),
-                source: reference.clone(),
-                target: crate::pin_semantic_ref(
-                    self.document,
-                    self.graph,
-                    connection.to_node,
-                    target_port,
-                ),
-                label: None,
-            });
+            relations.push(connected_pin_relation(
+                self.document,
+                self.graph,
+                &reference,
+                connection.to_node,
+                target_port,
+            ));
         }
         SemanticNode {
             reference,
@@ -1111,6 +1107,24 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             diff: SemanticDiff::default(),
             diagnostics,
         }
+    }
+}
+
+/// Canonical complete outgoing Pin relation for the full graph snapshot.
+/// The caller supplies current persistent Pin
+/// identities; this helper does not resolve or authorize an external reference.
+pub(crate) fn connected_pin_relation(
+    document: CellId,
+    graph: crate::GraphTarget,
+    source: &SemanticRef,
+    target_node: NodeId,
+    target_pin: crate::BlueprintPinId,
+) -> SemanticRelation {
+    SemanticRelation {
+        kind: semantic_name("blueprint.connected_to"),
+        source: source.clone(),
+        target: crate::pin_semantic_ref(document, graph, target_node, target_pin),
+        label: None,
     }
 }
 

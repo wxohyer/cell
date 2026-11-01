@@ -23,5 +23,9 @@ pub use node::{
 pub use provider::{SemanticProvider, SemanticProviderError, SemanticQuery};
 pub use value::{SemanticValue, SemanticValueKind, SemanticValueSchema};
 
-/// Version of the serialized semantic exchange schema.
+/// Version of the serialized semantic snapshot schema.
 pub const SEMANTIC_SCHEMA_VERSION: u32 = 1;
+
+/// Independent identity and current wire version of serialized semantic diffs.
+pub const SEMANTIC_DIFF_SCHEMA_ID: &str = "cell.semantic_diff";
+pub const SEMANTIC_DIFF_SCHEMA_VERSION: u32 = 2;

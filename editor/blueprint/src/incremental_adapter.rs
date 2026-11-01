@@ -3247,6 +3247,24 @@ pub fn project_incremental_targets(
                         {
                             return None;
                         }
+                    } else if let SemanticChange::NodeEnabledChanged {
+                        target,
+                        before,
+                        after,
+                    } = change
+                    {
+                        // A state patch is projection evidence only. The exact
+                        // canonical author witness is still required to name
+                        // an editable footprint, and the mirror validates it
+                        // against its current baseline before changing a row.
+                        if before == after
+                            || parse_node_target(target)
+                                .map(|(owner, _, _)| owner)
+                                .or_else(|| parse_pin_target(target).map(|(owner, _, _, _)| owner))
+                                != Some(asset.into_raw())
+                        {
+                            return None;
+                        }
                     } else if let SemanticChange::NodeUpdated { before, after } = change {
                         if before.reference != after.reference
                             || parse_node_target(&before.reference)

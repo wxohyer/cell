@@ -548,7 +548,7 @@ impl UiOwningWorking {
         before: &UiLayoutNode,
         after: &UiLayoutNode,
     ) -> Result<(SemanticDiff, SemanticDiff), ProjectCommandError> {
-        if before.name != after.name || before.visible != after.visible {
+        if before.name != after.name {
             let before = Box::new(self.semantic_node(before)?);
             let after = Box::new(self.semantic_node(after)?);
             return Ok((
@@ -567,6 +567,20 @@ impl UiOwningWorking {
             ));
         }
         let (mut forward, mut reverse) = effect::diff(self.asset, before, after)?;
+        if before.visible != after.visible {
+            let target = crate::widget_ref(self.asset, before.id);
+            let change = |before, after| cell_semantics::SemanticChange::NodeEnabledChanged {
+                target: target.clone(),
+                before,
+                after,
+            };
+            forward
+                .changes
+                .insert(0, change(before.visible, after.visible));
+            reverse
+                .changes
+                .insert(0, change(after.visible, before.visible));
+        }
         if before.tag == "TextInput"
             && before.attributes.get("password") != after.attributes.get("password")
         {
@@ -1345,3 +1359,64 @@ impl UiWorkingLayout {
 #[cfg(test)]
 #[path = "p2_collections_tests.rs"]
 mod p2_collections_tests;
+
+#[cfg(test)]
+mod enabled_diff_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_semantics::{SemanticChange, diff_complete_snapshots};
+    #[test]
+    fn visible_only_owning_diff_matches_complete_projection_in_both_directions() {
+        let asset = SequenceIdGenerator::new(907_000_000).generate();
+        let before = LayoutDocument::new("enabled", UiLayoutNode::new("Label"));
+        let bytes = crate::author_codec::encode_document(&before, usize::MAX).unwrap();
+        let body = UiOwningWorking::open(asset, &bytes, before.clone(), Vec::new()).unwrap();
+        let state = body
+            .as_any()
+            .unwrap()
+            .downcast_ref::<UiOwningWorking>()
+            .unwrap();
+        let mut after = before.clone();
+        after.nodes.get_mut(&after.root).unwrap().visible = false;
+        let (forward, reverse) = state
+            .diff_node(&before.nodes[&before.root], &after.nodes[&after.root])
+            .unwrap();
+        let a = crate::UiProjectAdapter::owning_snapshot(asset, &before).unwrap();
+        let b = crate::UiProjectAdapter::owning_snapshot(asset, &after).unwrap();
+        assert_eq!(forward, diff_complete_snapshots(&a, &b).unwrap());
+        assert_eq!(reverse, diff_complete_snapshots(&b, &a).unwrap());
+        assert!(
+            matches!(forward.changes.as_slice(), [SemanticChange::NodeEnabledChanged { before: true, after: false, .. }, SemanticChange::PropertyChanged { property, .. }] if property.as_str() == "ui.visible")
+        );
+        assert!(
+            state
+                .diff_node(&before.nodes[&before.root], &before.nodes[&before.root])
+                .unwrap()
+                .0
+                .changes
+                .is_empty()
+        );
+        // A simultaneous name change still has a complete replacement row.
+        after
+            .nodes
+            .get_mut(&after.root)
+            .unwrap()
+            .name
+            .push_str(" changed");
+        let (forward, _) = state
+            .diff_node(&before.nodes[&before.root], &after.nodes[&after.root])
+            .unwrap();
+        assert!(matches!(
+            forward.changes.as_slice(),
+            [SemanticChange::NodeUpdated { .. }]
+        ));
+        assert_eq!(
+            forward,
+            diff_complete_snapshots(
+                &a,
+                &crate::UiProjectAdapter::owning_snapshot(asset, &after).unwrap()
+            )
+            .unwrap()
+        );
+    }
+}

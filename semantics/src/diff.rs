@@ -40,21 +40,21 @@ pub fn diff_complete_snapshots(
             });
             continue;
         };
-        let mut metadata = (*old).clone();
-        metadata.properties = node.properties.clone();
-        metadata.relations = node.relations.clone();
-        let property_shape = |node: &SemanticNode| {
-            node.properties
-                .iter()
-                .map(|(key, value)| (key.clone(), value.mutable, value.sensitive))
-                .collect::<Vec<_>>()
-        };
-        if metadata != **node || property_shape(old) != property_shape(node) {
+        // Compare borrowed metadata: relations and property values have their own deltas.
+        // A descriptor change still requires the original complete-row replacement.
+        if !metadata_equal_except_enabled(old, node) || !property_shapes_equal(old, node) {
             changes.push(SemanticChange::NodeUpdated {
                 before: Box::new((*old).clone()),
                 after: Box::new((*node).clone()),
             });
             continue;
+        }
+        if old.state.enabled != node.state.enabled {
+            changes.push(SemanticChange::NodeEnabledChanged {
+                target: reference.clone(),
+                before: old.state.enabled,
+                after: node.state.enabled,
+            });
         }
         let property_names = old
             .properties
@@ -80,6 +80,9 @@ pub fn diff_complete_snapshots(
                 });
             }
         }
+        if old.relations == node.relations {
+            continue;
+        }
         for relation in &node.relations {
             if !old.relations.contains(relation) {
                 changes.push(SemanticChange::RelationAdded {
@@ -103,4 +106,76 @@ pub fn diff_complete_snapshots(
         }
     }
     Ok(SemanticDiff { changes })
+}
+
+fn metadata_equal_except_enabled(before: &SemanticNode, after: &SemanticNode) -> bool {
+    // Exhaustive patterns make newly added metadata a compile-time review point.
+    let SemanticNode {
+        reference: a_reference,
+        kind: a_kind,
+        label: a_label,
+        description: a_description,
+        state: a_state,
+        properties: _,
+        relations: _,
+        affordances: a_affordances,
+        origin: a_origin,
+    } = before;
+    let SemanticNode {
+        reference: b_reference,
+        kind: b_kind,
+        label: b_label,
+        description: b_description,
+        state: b_state,
+        properties: _,
+        relations: _,
+        affordances: b_affordances,
+        origin: b_origin,
+    } = after;
+    let crate::SemanticState {
+        enabled: _,
+        selected: a_selected,
+        focused: a_focused,
+        expanded: a_expanded,
+        read_only: a_read_only,
+        status: a_status,
+    } = a_state;
+    let crate::SemanticState {
+        enabled: _,
+        selected: b_selected,
+        focused: b_focused,
+        expanded: b_expanded,
+        read_only: b_read_only,
+        status: b_status,
+    } = b_state;
+    a_reference == b_reference
+        && a_kind == b_kind
+        && a_label == b_label
+        && a_description == b_description
+        && a_selected == b_selected
+        && a_focused == b_focused
+        && a_expanded == b_expanded
+        && a_read_only == b_read_only
+        && a_status == b_status
+        && a_affordances == b_affordances
+        && a_origin == b_origin
+}
+
+fn property_shapes_equal(before: &SemanticNode, after: &SemanticNode) -> bool {
+    before.properties.len() == after.properties.len()
+        && before.properties.iter().zip(&after.properties).all(
+            |((key, value), (next_key, next))| {
+                let crate::SemanticProperty {
+                    value: _,
+                    mutable,
+                    sensitive,
+                } = value;
+                let crate::SemanticProperty {
+                    value: _,
+                    mutable: next_mutable,
+                    sensitive: next_sensitive,
+                } = next;
+                key == next_key && mutable == next_mutable && sensitive == next_sensitive
+            },
+        )
 }

@@ -18,7 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ROOT: &str = "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s0";
+const ROOT: &str =
+    "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-enabled-20261101/qa/s0";
 const PROFILE: &str = "qa.blueprint-storage-s0.v1";
 const LIMIT: usize = 32 << 20;
 const TEMPLATES: [NodeTemplate; 7] = [

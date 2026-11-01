@@ -306,7 +306,11 @@ impl Walk {
                     self.boxed::<SemanticNode>()?;
                     self.node(node, depth + 1)?;
                 }
-                SemanticChange::NodeRemoved { target } => self.reference(target, depth + 1)?,
+                SemanticChange::NodeRemoved { target }
+                | SemanticChange::NodeEnabledChanged { target, .. } => {
+                    // Bool payloads are inline in the already charged change vector.
+                    self.reference(target, depth + 1)?
+                }
                 SemanticChange::PropertyChanged {
                     target,
                     property,
@@ -541,6 +545,40 @@ mod tests {
         );
     }
     #[test]
+    fn enabled_delta_charges_its_owned_reference_and_inline_bools() {
+        let target = SemanticRef::runtime(
+            "qa.node".parse().unwrap(),
+            SemanticSessionId::from_raw(cell_id::CellId::from_bytes([5; 16]).unwrap()),
+            "runtime-target",
+        );
+        let mut diff = SemanticDiff {
+            changes: vec![SemanticChange::NodeEnabledChanged {
+                target: target.clone(),
+                before: false,
+                after: true,
+            }],
+        };
+        let actual = projected_diff(&diff);
+        let reference_only = projected_diff(&SemanticDiff {
+            changes: vec![SemanticChange::NodeRemoved { target }],
+        });
+        assert_eq!(
+            actual.bytes, reference_only.bytes,
+            "bools fit the charged enum allocation"
+        );
+        assert_eq!(actual.work, reference_only.work);
+        let wire = serde_json::to_vec(&diff).unwrap();
+        let SemanticChange::NodeEnabledChanged { target, .. } = &mut diff.changes[0] else {
+            unreachable!()
+        };
+        let SemanticIdentity::Runtime { local, .. } = &mut target.identity else {
+            unreachable!()
+        };
+        local.reserve(8192);
+        assert_eq!(serde_json::to_vec(&diff).unwrap(), wire);
+        assert!(projected_diff(&diff).bytes >= actual.bytes + 8192);
+    }
+    #[test]
     fn equal_wire_semantic_diffs_charge_nested_boxes_strings_and_vector_capacity() {
         let reference = SemanticRef::persistent(
             "qa.node".parse().unwrap(),
@@ -626,6 +664,11 @@ mod tests {
                     relation: relation.clone(),
                 },
                 SemanticChange::RelationRemoved { relation },
+                SemanticChange::NodeEnabledChanged {
+                    target: reference.clone(),
+                    before: false,
+                    after: true,
+                },
             ],
         };
         let wire = serde_json::to_vec(&diff).unwrap();

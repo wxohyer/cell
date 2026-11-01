@@ -637,12 +637,63 @@ fully_published，再次Cmd+Q退出0；未取按键前紧邻状态，不能单�
 S1整体及600/700长历史cold仍未通过；下一片继续Enabled正确性/容量与删除/Pin闭包，
 再依既定阶段推进回显、页恢复与保留回收。
 
+### 5.15 Enabled局部语义联合候选（GUI锁屏待验）
+
+2026-11-01用户要求持续推进，以`ceb5f65b`为基线。原connected反例真实复红在Pin
+`NodeUpdated.before`漏`connected_to`，Title正控通过。补全真实关系的过渡小图两项
+通过后，发现完整行仍重复未变关系，因此最终撤回该O(degree)路径，源码/原红/绿证据
+保留于任务生成物`s1-enabled-20261101/impl`和`qa`，不新增接近8MiB的大Enabled receipt。
+
+按[ADR-0053](../adr/0053-enabled-state-semantic-diff.md)采用`NodeEnabledChanged`：
+完整Ref及不同的before/after bool，只改state.enabled，其它状态、属性和关系保持；
+其它metadata变化仍完整NodeUpdated，真实属性/关系继续独立Diff。通用比较器借用
+metadata，Blueprint快路不枚举/复制未变outgoing。Core native计费、UI producer、App
+Blueprint/UI镜像同片接线；镜像仍核canonical/基线/当前typed root，不成为作者入口。
+
+唯一nested格式为cell.semantic_diff schema2，必填schema_id/schema_version/changes，
+Rust仍仅含changes。Diff/Change/新Enabled Ref及Identity四层显式object-only；无旧
+无头reader或迁移。Snapshot仍1，BPdescriptor5，其它作者正文/working/Project Reference
+不机械升版。空Diff66B及既有Title/value费用共同校准，全部原预算不变。Float.enabled
+新证明为D<=139+W、Pair<=2*(561+4W)、Noop<=71+W+D、source N<=16KiB，checked且
+不足保守回退；只闭集Float免重建，其它模板不因此宣称大图预算通过。
+
+| 节点 / Pin / 边 | Delta / 配对SemanticDiff B | stage upper B | work upper | resident upper B |
+| --- | ---: | ---: | ---: | ---: |
+| 100 / 585 / 485 | 423 / 3,394 | 350,806 | 367,252 | 288,290 |
+| 600 / 3,585 / 2,985 | 423 / 3,394 | 363,094 | 379,540 | 300,578 |
+| 700 / 4,185 / 3,485 | 423 / 3,394 | 369,238 | 385,684 | 306,722 |
+
+各样本确认/预检codec、完整clone/validate为0，正式热hook零分配/零JSON输出。这是
+trusted Adapter seed费用，不是RSS、IO、逐节点历史或大图cold证明。共享协议3 unit+
+8 protocol及最终三Ref direct/nested矩阵、allocator5、BP新增/connected/current-wire8、
+相关Title/value/wire15、UI完整oracle/domain full16、App BP3及受控AppUI1均通过。
+strict数组负例曾抓到Serde tag接受seq，map guard修复后过，原失败保留；最初Project
+缺feature编译红/零测试filter另存，正式5项用正确memory-first feature/namespace执行。
+
+正式Provider真父/子PID22605/22606通过完整Diff/query/author/Saved/ID/次序/非空route、
+Undo/Redo/history、Save新进程冷开/继续编辑。四包wasm通过59.91秒（非浏览器），默认
+Editor/CLI构建67秒。AppUI test在build期间追加，生产文本重建SHA匹配预冻结，差异
+为cfg(test)；未记录rustc精确读取时点，不称整文件未读。AppUI已补显式TMPDIR及
+CELL_USER_DATA_PATH隔离run，旧功能run分窗，未改删用户默认state。
+
+Release正式S0 100/12原配方完整通过55.83秒，新PID25344 cold/继续编辑exit0；原构造、
+历史、Save/flush/CP节奏不变，仅改ROOT并保旧引用软链。Enabled单步新CAS31对象/
+46,345 B，无graph/attachment record；Delta payload423 B，正反Project Diff payload
+合3,876 B、信封4,066 B（含包装，不与纯SemanticDiff3,394 B混用）。accept1.076ms/
+flush489.061ms仅单样本，非p95/GUI，也不与旧漏关系错误receipt计算倍率。
+
+GUI最终二进制隔离PID25408已启动，CLI只读基线cursor6/published3/fully_published，
+源fixture复制前113文件哈希与副本一致。Computer Use报告Mac锁屏、自动解锁失败，
+尚无真实GUI编辑；已异步请用户手动解锁，保留进程待验，不绕过或用CLI修改替代。
+代码/自动化可checkpoint，GUI未计通过，继续独立Pin身份工作；原600/700长cold、
+删除/PinShape、S2–S5未关闭。格式/文档/P5以最终QA收据为准，来源重绑不授权GC。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（S1b及Float.title限定子门完成） | node_create/局部wire与本片标题费用已有独立交付；标题dense100/600/700及小图新PID/GUI过；原600/700前7wire warm和Save过但长cold仍FAIL，整体目标与后续清单未关闭 |
+| S1 | IN PROGRESS（Enabled自动化通过、GUI锁屏待验） | 创建/wire/Float.title已交付；Enabled联合代码与正式100/12冷开通过，GUI未计过；继续Pin身份/删除/PinShape，原600/700长cold仍FAIL |
 | S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
 | S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
 | S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |

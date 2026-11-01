@@ -27,7 +27,7 @@ P3_CODEC_OWNER = "project/src/history_objects.rs"
 
 
 def registry_version_policy(row):
-    """Pin current Reference v3; retain independent and historical P1 versions."""
+    """Pin each reviewed current family; retain only historical P1 compatibility."""
     reference_v3_families = {
         'cell.project.reference.catalog',
         'cell.project.reference.settings',
@@ -54,7 +54,7 @@ def registry_version_policy(row):
     }
     version = row.get('schema_version')
     expected = (3 if row['schema_id'] in reference_v3_families else
-                2 if row['schema_id'] in {'cell.ui_runtime', 'cell.project_ui_author_delta_migration_journal', P3_WAL_FAMILY} else 1)
+                2 if row['schema_id'] in {'cell.ui_runtime', 'cell.semantic_diff', 'cell.project_ui_author_delta_migration_journal', P3_WAL_FAMILY} else 1)
     if type(version) is not int or version != expected:
         return False
     if row['schema_id'] == P3_WAL_FAMILY:
@@ -62,6 +62,12 @@ def registry_version_policy(row):
                 or row.get('version_constant') != 'WAL_SCHEMA_VERSION'
                 or row.get('constant_source') != P3_CODEC_OWNER
                 or row.get('wire_role') != 'wal_frame' or not row.get('nested_header')):
+            return False
+    if row['schema_id'] == 'cell.semantic_diff':
+        if (row.get('owner') != 'semantics/src/action.rs' or row.get('type') is not None
+                or row.get('version_constant') != 'SEMANTIC_DIFF_SCHEMA_VERSION'
+                or row.get('constant_source') != 'semantics/src/lib.rs'
+                or row.get('identity_source') != 'semantics/src/lib.rs'):
             return False
     if row['schema_id'] in P1_ENVELOPES:
         return (row.get('supported_versions') == [1, 2]
@@ -1957,6 +1963,13 @@ def negative_checks():
            ('unknown required capability',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.project_head').update(capability_sets={'1':None,'2':['cell.future']})),
            ('silent reference creation default',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell-project-refs').update(default_write_version=2)),
            ('foreign schema dual-version opt-in',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(supported_versions=[1,2])),
+           ('semantic Diff old version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(schema_version=1)),
+           ('semantic Diff future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(schema_version=3)),
+           ('semantic Diff dual-version opt-in',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(supported_versions=[1,2])),
+           ('semantic Diff owner drift',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(owner='semantics/src/lib.rs')),
+           ('semantic Diff constant drift',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(version_constant='SEMANTIC_SCHEMA_VERSION')),
+           ('semantic Diff constant source drift',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(constant_source='semantics/src/action.rs')),
+           ('semantic Diff identity source drift',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.semantic_diff').update(identity_source='semantics/src/action.rs')),
            ('runtime UI downgrade',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=1)),
            ('runtime UI future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=3)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),

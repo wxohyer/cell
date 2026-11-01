@@ -2,6 +2,8 @@
 //! collections. These are conservative native allocation bounds, never RSS.
 //! No author JSON or SemanticSnapshot is produced by the native visitor.
 use super::*;
+#[path = "node_budget/float_enabled.rs"]
+mod float_enabled;
 #[path = "node_budget/float_title.rs"]
 mod float_title;
 use serde::{
@@ -89,7 +91,7 @@ impl FloatLocalProof {
 const FLOAT_DELTA_ENVELOPE: u64 = 86;
 const PROPERTY_CHANGE_ENVELOPE: u64 = 70;
 const TEXT_VALUE_ENVELOPE: u64 = 24;
-const DIFF_EMPTY_ENVELOPE: u64 = 14;
+const DIFF_EMPTY_ENVELOPE: u64 = 66;
 const NOOP_ENVELOPE: u64 = 51;
 fn float_local_proof(
     state: &Working,
@@ -1533,8 +1535,9 @@ pub(super) fn prepare_upper(
     };
     // Core owns the exact single-asset ChangeSet shell layout. SemanticAction
     // bytes cannot bound outer command labels or private Vec/Arc/requirements.
-    let float_local =
-        float_local_proof(state, request)?.is_some_and(|proof| proof.fits()) || title_local;
+    let float_local = float_local_proof(state, request)?.is_some_and(|proof| proof.fits())
+        || title_local
+        || float_enabled::prove(state, request, wire)?.is_some_and(|proof| proof.fits());
     let can_rebuild = !float_local
         && matches!(
             request.operation.as_str(),

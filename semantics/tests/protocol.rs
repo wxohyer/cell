@@ -120,6 +120,20 @@ fn complete_diff_roundtrips_metadata_properties_relations_and_identity() {
                     assert_eq!(*node, *before);
                     *node = *after;
                 }
+                SemanticChange::NodeEnabledChanged {
+                    target,
+                    before,
+                    after,
+                } => {
+                    let node = snapshot
+                        .nodes
+                        .iter_mut()
+                        .find(|node| node.reference == target)
+                        .unwrap();
+                    assert_eq!(node.state.enabled, before);
+                    assert_ne!(before, after);
+                    node.state.enabled = after;
+                }
                 SemanticChange::PropertyChanged {
                     target,
                     property,
@@ -214,6 +228,18 @@ fn complete_diff_roundtrips_metadata_properties_relations_and_identity() {
         label: None,
     });
     states.push(after.clone());
+    // Enabled alone preserves every outgoing relation; mixed changes still emit
+    // their independent deltas instead of being swallowed by metadata handling.
+    after.nodes[0].state.enabled = true;
+    states.push(after.clone());
+    after.nodes[0].state.enabled = false;
+    after.nodes[0]
+        .properties
+        .get_mut(&name("test.value"))
+        .unwrap()
+        .value = SemanticValue::Integer(3);
+    after.nodes[0].relations[0].label = Some("changed relation".into());
+    states.push(after.clone());
     after.nodes.remove(1);
     after.nodes[0].relations.clear();
     states.push(after);
@@ -236,4 +262,340 @@ fn complete_diff_roundtrips_metadata_properties_relations_and_identity() {
     let mut duplicate = states[0].clone();
     duplicate.nodes.push(duplicate.nodes[0].clone());
     assert!(diff_complete_snapshots(&duplicate, &states[1]).is_err());
+}
+
+fn enabled_node() -> SemanticNode {
+    let document = SequenceIdGenerator::new(800).next_raw();
+    let reference = SemanticRef::document_path(
+        name("test.node"),
+        document,
+        SemanticPath::new("node/a").unwrap(),
+    );
+    SemanticNode {
+        reference: reference.clone(),
+        kind: name("test.kind"),
+        label: "node".into(),
+        description: Some("retained".into()),
+        state: SemanticState::default(),
+        properties: BTreeMap::from([(
+            name("test.value"),
+            SemanticProperty {
+                value: SemanticValue::Integer(1),
+                mutable: true,
+                sensitive: false,
+            },
+        )]),
+        relations: vec![cell_semantics::SemanticRelation {
+            kind: name("test.connected_to"),
+            source: reference.clone(),
+            target: reference,
+            label: None,
+        }],
+        affordances: vec![],
+        origin: None,
+    }
+}
+
+#[test]
+fn enabled_diff_is_narrow_and_metadata_or_descriptor_changes_keep_complete_rows() {
+    use cell_semantics::{SemanticChange, diff_complete_snapshots};
+    let mut before = SemanticSnapshot::new(name("test.domain"), 0);
+    before.nodes.push(enabled_node());
+    let mut after = before.clone();
+    after.nodes[0].state.enabled = true;
+    assert_eq!(
+        diff_complete_snapshots(&before, &after).unwrap().changes,
+        vec![SemanticChange::NodeEnabledChanged {
+            target: before.nodes[0].reference.clone(),
+            before: false,
+            after: true
+        }]
+    );
+    after.nodes[0]
+        .properties
+        .get_mut(&name("test.value"))
+        .unwrap()
+        .value = SemanticValue::Integer(2);
+    after.nodes[0].relations.clear();
+    let changes = diff_complete_snapshots(&before, &after).unwrap().changes;
+    assert!(matches!(
+        changes.as_slice(),
+        [
+            SemanticChange::NodeEnabledChanged { .. },
+            SemanticChange::PropertyChanged { .. },
+            SemanticChange::RelationRemoved { .. }
+        ]
+    ));
+    for field in ["label", "selected", "descriptor"] {
+        let mut metadata = after.clone();
+        match field {
+            "label" => metadata.nodes[0].label.push('!'),
+            "selected" => metadata.nodes[0].state.selected = true,
+            "descriptor" => {
+                metadata.nodes[0]
+                    .properties
+                    .get_mut(&name("test.value"))
+                    .unwrap()
+                    .sensitive = true
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            diff_complete_snapshots(&before, &metadata).unwrap().changes,
+            vec![SemanticChange::NodeUpdated {
+                before: Box::new(before.nodes[0].clone()),
+                after: Box::new(metadata.nodes[0].clone())
+            }]
+        );
+    }
+}
+
+#[test]
+fn semantic_diff_current_wire_has_strict_explicit_headers_and_exact_empty_golden() {
+    use cell_semantics::SemanticDiff;
+    let empty = r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#;
+    assert_eq!(empty.len(), 66);
+    assert_eq!(
+        serde_json::to_string(&SemanticDiff::default()).unwrap(),
+        empty
+    );
+    assert_eq!(
+        serde_json::from_str::<SemanticDiff>(empty).unwrap(),
+        SemanticDiff::default()
+    );
+    for invalid in [
+        r#"{"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","changes":[]}"#,
+        r#"{"schema_version":2,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":2}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_snapshot","schema_version":2,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[],"extra":null}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"schema_version":2,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[],"changes":[]}"#,
+        r#"["cell.semantic_diff",2,[]]"#,
+        r#"null"#,
+    ] {
+        assert!(
+            serde_json::from_str::<SemanticDiff>(invalid).is_err(),
+            "accepted {invalid}"
+        );
+    }
+    // Snapshot has an independent version; the diff migration does not upgrade it.
+    assert_eq!(
+        SemanticSnapshot::new(name("test.domain"), 0).schema_version,
+        1
+    );
+}
+
+#[test]
+fn enabled_change_wire_requires_changed_bools_and_rejects_unknown_or_duplicate_fields() {
+    use cell_semantics::{SemanticChange, SemanticDiff};
+    let target = enabled_node().reference;
+    let delta = SemanticChange::NodeEnabledChanged {
+        target: target.clone(),
+        before: false,
+        after: true,
+    };
+    let wire = serde_json::to_value(&delta).unwrap();
+    assert_eq!(wire["change"], "node_enabled_changed");
+    assert_eq!(
+        serde_json::from_value::<SemanticChange>(wire.clone()).unwrap(),
+        delta
+    );
+    let diff = SemanticDiff {
+        changes: vec![delta],
+    };
+    assert_eq!(
+        serde_json::from_slice::<SemanticDiff>(&serde_json::to_vec(&diff).unwrap()).unwrap(),
+        diff
+    );
+    for field in ["before", "after", "target"] {
+        let mut invalid = wire.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<SemanticChange>(invalid).is_err());
+    }
+    for (field, value) in [
+        ("before", serde_json::json!(null)),
+        ("after", serde_json::json!(1)),
+        ("after", serde_json::json!(false)),
+        ("extra", serde_json::json!(true)),
+    ] {
+        let mut invalid = wire.clone();
+        invalid[field] = value;
+        assert!(serde_json::from_value::<SemanticChange>(invalid).is_err());
+    }
+    let invalid = SemanticChange::NodeEnabledChanged {
+        target,
+        before: true,
+        after: true,
+    };
+    assert!(serde_json::to_vec(&invalid).is_err());
+    assert!(
+        serde_json::to_vec(&SemanticDiff {
+            changes: vec![invalid]
+        })
+        .is_err()
+    );
+    let json = serde_json::to_string(&wire).unwrap();
+    for field in ["before", "after", "target", "change"] {
+        let value = serde_json::to_string(&wire[field]).unwrap();
+        let duplicate = format!("{{\"{field}\":{value},{}", &json[1..]);
+        assert!(
+            serde_json::from_str::<SemanticChange>(&duplicate).is_err(),
+            "accepted duplicate {field}"
+        );
+    }
+    let mut previous = serde_json::to_value(SemanticChange::NodeAdded {
+        node: Box::new(enabled_node()),
+    })
+    .unwrap();
+    previous["extra"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<SemanticChange>(previous).is_err());
+}
+
+#[test]
+fn enabled_target_strictly_decodes_all_identity_shapes_without_changing_wire() {
+    use cell_semantics::SemanticChange;
+    let reject_raw = |wire: &str| {
+        assert!(
+            serde_json::from_str::<SemanticChange>(wire).is_err(),
+            "direct accepted {wire}"
+        );
+        let nested = format!(
+            r#"{{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[{wire}]}}"#
+        );
+        assert!(
+            serde_json::from_str::<cell_semantics::SemanticDiff>(&nested).is_err(),
+            "nested accepted {wire}"
+        );
+    };
+    let reject = |value: &serde_json::Value| reject_raw(&serde_json::to_string(value).unwrap());
+    let mut ids = SequenceIdGenerator::new(901);
+    let targets = [
+        SemanticRef::persistent(name("test.node"), ids.next_raw()),
+        SemanticRef::runtime(
+            name("test.node"),
+            cell_id::IdGeneratorExt::generate(&mut ids),
+            "local",
+        ),
+        enabled_node().reference,
+    ];
+    for target in targets {
+        let change = SemanticChange::NodeEnabledChanged {
+            target: target.clone(),
+            before: false,
+            after: true,
+        };
+        let current = serde_json::to_value(&change).unwrap();
+        assert_eq!(current["target"], serde_json::to_value(&target).unwrap());
+        assert_eq!(
+            serde_json::from_value::<SemanticChange>(current.clone()).unwrap(),
+            change
+        );
+        for nested in [false, true] {
+            let object = if nested {
+                &current["target"]["identity"]
+            } else {
+                &current["target"]
+            };
+            for key in object.as_object().unwrap().keys() {
+                let mut invalid = current.clone();
+                let object = if nested {
+                    &mut invalid["target"]["identity"]
+                } else {
+                    &mut invalid["target"]
+                };
+                object.as_object_mut().unwrap().remove(key);
+                reject(&invalid);
+                // Preserve duplicate keys as raw JSON; Value cannot represent them.
+                let json = serde_json::to_string(&current).unwrap();
+                let object_json = serde_json::to_string(if nested {
+                    &current["target"]["identity"]
+                } else {
+                    &current["target"]
+                })
+                .unwrap();
+                let value = serde_json::to_string(
+                    &if nested {
+                        &current["target"]["identity"]
+                    } else {
+                        &current["target"]
+                    }[key],
+                )
+                .unwrap();
+                let duplicate = format!("{{\"{key}\":{value},{}", &object_json[1..]);
+                reject_raw(&json.replacen(&object_json, &duplicate, 1));
+            }
+            let mut invalid = current.clone();
+            let object = if nested {
+                &mut invalid["target"]["identity"]
+            } else {
+                &mut invalid["target"]
+            };
+            object["unknown"] = serde_json::json!(true);
+            reject(&invalid);
+        }
+        let mut invalid_identity = current.clone();
+        // Preserve each declared field order so these are valid sequence forms
+        // of the old derive, rather than accidentally malformed array controls.
+        invalid_identity["target"]["identity"] = match &target.identity {
+            SemanticIdentity::Persistent { id } => serde_json::json!(["persistent", id]),
+            SemanticIdentity::Runtime { session, local } => {
+                serde_json::json!(["runtime", session, local])
+            }
+            SemanticIdentity::DocumentPath { document, path } => {
+                serde_json::json!(["document_path", document, path])
+            }
+        };
+        reject(&invalid_identity);
+        let mut invalid = current;
+        invalid["target"] = serde_json::json!([target.kind, target.identity]);
+        reject(&invalid);
+    }
+}
+
+#[test]
+fn enabled_variant_negative_cases_are_identical_directly_and_inside_current_diff() {
+    use cell_semantics::{SemanticChange, SemanticDiff};
+    let target = serde_json::to_string(&enabled_node().reference).unwrap();
+    let current = format!(
+        r#"{{"change":"node_enabled_changed","target":{target},"before":false,"after":true}}"#
+    );
+    let mut invalid = vec![
+        current.replace(r#""after":true"#, r#""after":false"#),
+        current.replace(r#""after":true"#, r#""after":null"#),
+        current.replace(r#""after":true"#, r#""after":true,"after":true"#),
+        current.replace(r#""before":false"#, r#""before":false,"unknown":0"#),
+        current.replace(
+            r#""kind":"test.node""#,
+            r#""kind":"test.node","kind":"test.node""#,
+        ),
+        current.replace(
+            r#""identity":"document_path""#,
+            r#""identity":"document_path","unknown":true"#,
+        ),
+        format!(r#"["node_enabled_changed",{target},false,true]"#),
+    ];
+    // Build missing/null/wrong target shapes explicitly, preserving raw duplicate
+    // cases separately above instead of round-tripping those through Value.
+    for key in ["before", "after", "target"] {
+        let mut value: serde_json::Value = serde_json::from_str(&current).unwrap();
+        value.as_object_mut().unwrap().remove(key);
+        invalid.push(serde_json::to_string(&value).unwrap());
+    }
+    for wire in invalid {
+        assert!(
+            serde_json::from_str::<SemanticChange>(&wire).is_err(),
+            "direct accepted {wire}"
+        );
+        let nested = format!(
+            r#"{{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[{wire}]}}"#
+        );
+        assert!(
+            serde_json::from_str::<SemanticDiff>(&nested).is_err(),
+            "nested accepted {wire}"
+        );
+    }
 }

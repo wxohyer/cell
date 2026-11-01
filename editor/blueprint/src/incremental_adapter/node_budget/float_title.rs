@@ -242,7 +242,7 @@ impl FloatTitleProfile {
     }
 }
 
-/// Closed title request native policy, dominating the parent's generic Native
+/// Closed Float title/enabled request native policy, dominating the parent's generic Native
 /// visitor without invoking SemanticPath's allocating serde(into=String).
 /// It reads only borrowed string lengths. Exhaustive shapes keep DTO additions
 /// visible; this never validates the target's authority.
@@ -261,15 +261,21 @@ pub(super) fn request_native(
     let SemanticIdentity::DocumentPath { document: _, path } = identity else {
         return Ok(None);
     };
-    if operation.as_str() != "blueprint.property_set"
-        || arguments.len() != 2
-        || !arguments.iter().any(|(key, value)| {
-            key.as_str() == "blueprint.property_name"
-                && matches!(value, SemanticValue::Text(p) if p == "blueprint.title")
-        })
-        || !arguments.iter().any(|(key, value)| {
-            key.as_str() == "blueprint.property_value" && matches!(value, SemanticValue::Text(_))
-        })
+    if operation.as_str() != "blueprint.property_set" || arguments.len() != 2 {
+        return Ok(None);
+    }
+    let property = arguments
+        .iter()
+        .find(|(key, _)| key.as_str() == "blueprint.property_name")
+        .map(|(_, value)| value);
+    let value = arguments
+        .iter()
+        .find(|(key, _)| key.as_str() == "blueprint.property_value")
+        .map(|(_, value)| value);
+    if !matches!((property, value),
+        (Some(SemanticValue::Text(p)), Some(SemanticValue::Text(_))) if p == "blueprint.title")
+        && !matches!((property, value),
+            (Some(SemanticValue::Text(p)), Some(SemanticValue::Bool(_))) if p == "blueprint.enabled")
     {
         return Ok(None);
     }
@@ -292,13 +298,18 @@ pub(super) fn request_native(
             .map_err(|_| invalid("Float title request native overflow"))?;
     }
     for (key, value) in arguments {
-        let SemanticValue::Text(text) = value else {
-            return Ok(None);
-        };
-        for len in [key.as_str().len(), 4, text.len()] {
+        counter
+            .string(key.as_str().len())
+            .map_err(|_| invalid("Float common request key overflow"))?;
+        // Both closed enum tags are four bytes: text / bool. A Bool has no
+        // owned payload; a Text clone is charged by its borrowed source length.
+        counter
+            .string(4)
+            .map_err(|_| invalid("Float common request tag overflow"))?;
+        if let SemanticValue::Text(text) = value {
             counter
-                .string(len)
-                .map_err(|_| invalid("Float title request native overflow"))?;
+                .string(text.len())
+                .map_err(|_| invalid("Float common request text overflow"))?;
         }
     }
     // Two BTree KV entries use one leaf under the existing Native policy. Use

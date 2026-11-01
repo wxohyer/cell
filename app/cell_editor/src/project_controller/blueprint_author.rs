@@ -546,6 +546,18 @@ impl ProjectController {
                                 )
                         })
                     }
+                    SemanticChange::NodeEnabledChanged {
+                        target,
+                        before,
+                        after,
+                    } => {
+                        before != after
+                            && (blueprint_editor::parse_node_target(target)
+                                .is_some_and(|(owner, _, _)| owner == snapshot.asset.into_raw())
+                                || blueprint_editor::parse_pin_target(target).is_some_and(
+                                    |(owner, _, _, _)| owner == snapshot.asset.into_raw(),
+                                ))
+                    }
                     SemanticChange::NodeUpdated { before, after } => {
                         blueprint_editor::parse_node_target(&before.reference)
                             .is_some_and(|(owner, _, _)| owner == snapshot.asset.into_raw())
@@ -3851,6 +3863,17 @@ fn project_session_blueprint_fields(
                         ui_fields = true;
                         continue;
                     }
+                    if let SemanticChange::NodeEnabledChanged {
+                        target,
+                        before,
+                        after,
+                    } = change
+                        && before != after
+                        && super::ui_author::ordinary_ui_target(baseline.asset, target)
+                    {
+                        ui_fields = true;
+                        continue;
+                    }
                     if let SemanticChange::NodeUpdated { before, after } = change
                         && super::ui_author::ordinary_ui_node_update(before, after)
                         && super::ui_author::ordinary_ui_target(baseline.asset, &after.reference)
@@ -4083,6 +4106,11 @@ fn blueprint_local_projection_diff_scope(
                                 )
                         }
                     }
+                    SemanticChange::NodeEnabledChanged {
+                        target,
+                        before,
+                        after,
+                    } => before != after && (node(target) || pin(target)),
                     SemanticChange::NodeUpdated { before, after } => {
                         before.reference == after.reference
                             && (node(&before.reference) || pin(&before.reference))
@@ -4311,6 +4339,7 @@ fn project_session_blueprint_content(
             _ => false,
         }
     };
+    let mut enabled_mirrors = BTreeSet::new();
     for change in mirrors {
         match change {
             SemanticChange::PropertyChanged {
@@ -4328,6 +4357,41 @@ fn project_session_blueprint_content(
                     || !patches
                         .get(&id)
                         .is_some_and(|patch| mirror_value(patch, property.as_str(), before, after))
+                {
+                    return Ok(None);
+                }
+            }
+            SemanticChange::NodeEnabledChanged {
+                target,
+                before,
+                after,
+            } => {
+                let (owner, target_graph, id, pin) =
+                    if let Some((owner, graph, id)) = blueprint_editor::parse_node_target(target) {
+                        (owner, graph, id, None)
+                    } else if let Some((owner, graph, id, pin)) =
+                        blueprint_editor::parse_pin_target(target)
+                    {
+                        (owner, graph, id, Some(pin))
+                    } else {
+                        return Ok(None);
+                    };
+                if owner != baseline.asset.into_raw()
+                    || target_graph != baseline.graph
+                    || before == after
+                    || !enabled_mirrors.insert(target)
+                {
+                    return Ok(None);
+                }
+                let Some(patch) = patches.get(&id) else {
+                    return Ok(None);
+                };
+                let old = baseline.document.node(id).expect("checked node");
+                let new = graph.node(id).expect("checked node");
+                if patch.enabled != Some((*before, *after))
+                    || old.enabled != *before
+                    || new.enabled != *after
+                    || pin.is_some_and(|pin| old.pin_index(pin).is_none())
                 {
                     return Ok(None);
                 }
@@ -4765,6 +4829,14 @@ fn library_binding_graph_diff_proof(
         return false;
     };
     graph_diff.changes.iter().all(|change| {
+        if let SemanticChange::NodeEnabledChanged {
+            target,
+            before,
+            after,
+        } = change
+        {
+            return enabled_state_alias_proof(baseline, &graph_diff, target, *before, *after);
+        }
         let SemanticChange::PropertyChanged {
             target,
             property,
@@ -4782,6 +4854,25 @@ fn library_binding_graph_diff_proof(
                 before_value,
                 after_value,
             );
+        }
+        if property.as_str() == "blueprint.enabled" {
+            let (SemanticValue::Bool(before), SemanticValue::Bool(after)) =
+                (before_value, after_value)
+            else {
+                return false;
+            };
+            return graph_diff
+                .changes
+                .iter()
+                .filter(|change| {
+                    matches!(change,
+                        SemanticChange::PropertyChanged { target: candidate, property, .. }
+                            if candidate == target && property.as_str() == "blueprint.enabled"
+                    )
+                })
+                .count()
+                == 1
+                && enabled_state_alias_proof(baseline, &graph_diff, target, *before, *after);
         }
         let (SemanticValue::Text(before), SemanticValue::Text(after)) = (before_value, after_value)
         else {
@@ -4826,6 +4917,46 @@ fn library_binding_graph_diff_proof(
 /// The generic semantic value is a mirror of the authoritative typed property,
 /// not another edit to ignore. Require exactly one matching canonical field and
 /// derive both mirror values with the domain's existing semantic projection.
+fn enabled_state_alias_proof(
+    baseline: &BlueprintAuthorSnapshot,
+    diff: &cell_semantics::SemanticDiff,
+    target: &cell_semantics::SemanticRef,
+    before: bool,
+    after: bool,
+) -> bool {
+    let (owner, graph, id, pin) =
+        if let Some((owner, graph, id)) = blueprint_editor::parse_node_target(target) {
+            (owner, graph, id, None)
+        } else if let Some((owner, graph, id, pin)) = blueprint_editor::parse_pin_target(target) {
+            (owner, graph, id, Some(pin))
+        } else {
+            return false;
+        };
+    let Some(stored) = baseline.document.node(id) else {
+        return false;
+    };
+    if owner != baseline.asset.into_raw() || graph != baseline.graph || stored.enabled != before
+        || before == after || pin.is_some_and(|pin| stored.pin_index(pin).is_none())
+        || diff.changes.iter().filter(|change| matches!(change, SemanticChange::NodeEnabledChanged { target: candidate, .. } if candidate == target)).count() != 1
+    { return false; }
+    let canonical = blueprint_editor::node_semantic_ref(owner, graph, id);
+    let mut records = diff.changes.iter().filter_map(|change| match change {
+        SemanticChange::PropertyChanged {
+            target,
+            property,
+            before: Some(SemanticValue::Text(a)),
+            after: Some(SemanticValue::Text(b)),
+        } if *target == canonical && property.as_str() == "behavior.node_enabled" => Some((a, b)),
+        _ => None,
+    });
+    let Some((a, b)) = records.next() else {
+        return false;
+    };
+    records.next().is_none()
+        && serde_json::from_str::<bool>(a).ok() == Some(before)
+        && serde_json::from_str::<bool>(b).ok() == Some(after)
+}
+
 fn literal_value_alias_proof(
     baseline: &BlueprintAuthorSnapshot,
     diff: &cell_semantics::SemanticDiff,
@@ -6371,6 +6502,129 @@ mod tests {
             *property = blueprint_name("blueprint.unknown_scalar");
         }
         assert!(!verify(vec![canonical, unknown]));
+    }
+    #[test]
+    fn enabled_alias_requires_full_node_or_pin_identity_and_one_exact_author_record() {
+        let asset: AssetId = cell_id::SystemIdGenerator.generate();
+        let graph = GraphTarget::Definition {
+            definition: cell_id::SystemIdGenerator.generate(),
+            graph: cell_id::SystemIdGenerator.generate(),
+        };
+        let mut document = BlueprintEditor::new();
+        let node = document.add_node(blueprint_editor::NodeTemplate::Float, math::Vec2::ZERO);
+        let pin = document.node(node).unwrap().pin_id(0).unwrap();
+        let enabled = document.node(node).unwrap().enabled;
+        let baseline = BlueprintAuthorSnapshot {
+            graph,
+            project: cell_id::SystemIdGenerator.generate(),
+            asset,
+            project_revision: ProjectRevision::new(1),
+            document_revision: 4,
+            document: Arc::new(document),
+            attachment_slot: None,
+            author_definition: None,
+            library_bindings: None,
+            spatial_local_choices: Vec::new(),
+            dirty: false,
+            #[cfg(feature = "memory-authoring-test")]
+            edit_cursor: None,
+        };
+        let target = blueprint_editor::node_semantic_ref(asset.into_raw(), graph, node);
+        let canonical = SemanticChange::PropertyChanged {
+            target: target.clone(),
+            property: blueprint_name("behavior.node_enabled"),
+            before: Some(SemanticValue::Text(
+                serde_json::to_string(&enabled).unwrap(),
+            )),
+            after: Some(SemanticValue::Text(
+                serde_json::to_string(&!enabled).unwrap(),
+            )),
+        };
+        for target in [
+            target,
+            blueprint_editor::pin_semantic_ref(asset.into_raw(), graph, node, pin),
+        ] {
+            let mirror = SemanticChange::NodeEnabledChanged {
+                target: target.clone(),
+                before: enabled,
+                after: !enabled,
+            };
+            let verify = |changes| {
+                library_binding_graph_diff_proof(
+                    &baseline,
+                    &cell_semantics::SemanticDiff { changes },
+                )
+            };
+            assert!(verify(vec![canonical.clone(), mirror.clone()]));
+            if target.kind.as_str() == "blueprint.node" {
+                let public = SemanticChange::PropertyChanged {
+                    target: target.clone(),
+                    property: blueprint_name("blueprint.enabled"),
+                    before: Some(SemanticValue::Bool(enabled)),
+                    after: Some(SemanticValue::Bool(!enabled)),
+                };
+                assert!(verify(vec![
+                    canonical.clone(),
+                    mirror.clone(),
+                    public.clone()
+                ]));
+                assert!(!verify(vec![
+                    canonical.clone(),
+                    mirror.clone(),
+                    public.clone(),
+                    public.clone()
+                ]));
+                let mut wrong_value = public;
+                if let SemanticChange::PropertyChanged { after, .. } = &mut wrong_value {
+                    *after = Some(SemanticValue::Bool(enabled));
+                }
+                assert!(!verify(vec![
+                    canonical.clone(),
+                    mirror.clone(),
+                    wrong_value
+                ]));
+            }
+            assert!(!verify(vec![mirror.clone()]));
+            assert!(!verify(vec![
+                canonical.clone(),
+                canonical.clone(),
+                mirror.clone()
+            ]));
+            assert!(!verify(vec![canonical.clone(), mirror.clone(), mirror]));
+            assert!(!verify(vec![
+                canonical.clone(),
+                SemanticChange::NodeEnabledChanged {
+                    target: target.clone(),
+                    before: !enabled,
+                    after: enabled
+                }
+            ]));
+            let mut wrong_kind = target.clone();
+            wrong_kind.kind = blueprint_name("blueprint.wrong_kind");
+            assert!(!verify(vec![
+                canonical.clone(),
+                SemanticChange::NodeEnabledChanged {
+                    target: wrong_kind,
+                    before: enabled,
+                    after: !enabled
+                }
+            ]));
+            let mut foreign = target;
+            let cell_semantics::SemanticIdentity::DocumentPath { document, .. } =
+                &mut foreign.identity
+            else {
+                unreachable!()
+            };
+            *document = cell_id::SystemIdGenerator.generate::<AssetId>().into_raw();
+            assert!(!verify(vec![
+                canonical.clone(),
+                SemanticChange::NodeEnabledChanged {
+                    target: foreign,
+                    before: enabled,
+                    after: !enabled
+                }
+            ]));
+        }
     }
     #[test]
     fn graph_selection_has_no_fabricated_identity_before_an_author_read() {

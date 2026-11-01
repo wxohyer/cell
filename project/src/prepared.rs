@@ -73,6 +73,8 @@ pub struct ProjectPreparedCommand {
 }
 pub(crate) enum PreparedCommandBody {
     Local(Box<PreparedProjectCommand>),
+    #[cfg(feature = "memory-first-authoring")]
+    ReferenceImport(Box<crate::history::reference_import::PreparedReferenceImport>),
     Remote {
         session: String,
         token: String,
@@ -86,6 +88,8 @@ impl ProjectPreparedCommand {
     ) -> Result<crate::ProjectPreparedOutcomeTicket, crate::ProjectSessionPortError> {
         match &self.body {
             PreparedCommandBody::Local(plan) => Ok(plan.outcome_ticket()),
+            #[cfg(feature = "memory-first-authoring")]
+            PreparedCommandBody::ReferenceImport(plan) => Ok(plan.control.ticket.clone()),
             PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
                 crate::ProjectSessionErrorCode::Unsupported,
                 "prepared outcome ticket",
@@ -101,6 +105,8 @@ impl ProjectPreparedCommand {
     pub fn is_verified_domain_noop(&self) -> Option<bool> {
         match &self.body {
             PreparedCommandBody::Local(plan) => Some(plan.is_verified_domain_noop()),
+            #[cfg(feature = "memory-first-authoring")]
+            PreparedCommandBody::ReferenceImport(_) => Some(false),
             PreparedCommandBody::Remote { .. } => None,
         }
     }
@@ -112,6 +118,10 @@ impl ProjectPreparedCommand {
     ) -> Result<&[AuthorizationRequirement], crate::ProjectSessionPortError> {
         match &self.body {
             PreparedCommandBody::Local(plan) => Ok(plan.authorization_requirements()),
+            #[cfg(feature = "memory-first-authoring")]
+            PreparedCommandBody::ReferenceImport(plan) => {
+                Ok(plan.plan.authorization_requirements())
+            }
             PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
                 crate::ProjectSessionErrorCode::Unsupported,
                 "prepared authorization requirements",
@@ -122,6 +132,30 @@ impl ProjectPreparedCommand {
 
     pub fn affected_assets(&self) -> &[db::AssetId] {
         &self.preview.affected_assets
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn author_result_query(
+        &self,
+        max_bytes: usize,
+    ) -> Option<crate::ProjectCommandResultQuery> {
+        match &self.body {
+            PreparedCommandBody::ReferenceImport(prepared) => prepared.plan.result_query(max_bytes),
+            _ => None,
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn reference_import(
+        plan: crate::ProjectPreparedSessionEdit,
+        control: crate::history::reference_import::ReferenceImportControl,
+    ) -> Self {
+        let mut preview = plan.preview().clone();
+        preview.imported_assets = control.assets.clone();
+        Self {
+            preview,
+            body: PreparedCommandBody::ReferenceImport(Box::new(
+                crate::history::reference_import::PreparedReferenceImport { plan, control },
+            )),
+        }
     }
     pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
         Self {

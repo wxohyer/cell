@@ -66,6 +66,20 @@ mod extraction_prepare;
 mod import_prepare;
 #[path = "import_staging.rs"]
 mod import_staging;
+#[path = "reference_dependencies.rs"]
+pub(crate) mod reference_dependencies;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_import.rs"]
+pub(crate) mod reference_import;
+#[path = "reference_import_plan.rs"]
+pub(crate) mod reference_import_plan;
+#[path = "reference_import_proof.rs"]
+pub(crate) mod reference_import_proof;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "reference_import_source.rs"]
+mod reference_import_source;
+#[path = "reference_pin_closure.rs"]
+pub(crate) mod reference_pin_closure;
 #[path = "relation_validation.rs"]
 mod relation_validation;
 #[cfg(feature = "memory-first-authoring")]
@@ -2193,6 +2207,36 @@ where
     fn referenced_state(&self, change: &ProjectChangeSet, reverse: bool) -> ProjectResourceState {
         let mut state = self.state.clone();
         for operation in change.operations() {
+            if let crate::ProjectResourceOperation::ApplyResourceTopology {
+                before,
+                after,
+                bodies,
+            } = operation
+            {
+                let selected = if reverse { before } else { after };
+                state.catalog = selected.catalog.clone();
+                // 来源端点决定活动身份；原Session已知的较新immutable版本仍可用作精确引用材料。
+                for (&revision, record) in &self.state.catalog.revisions {
+                    state
+                        .catalog
+                        .revisions
+                        .entry(revision)
+                        .or_insert_with(|| record.clone());
+                }
+                for body in bodies {
+                    match if reverse { &body.before } else { &body.after } {
+                        Some(copy) => {
+                            state.working_copies.insert(body.owner, copy.clone());
+                        }
+                        None => {
+                            state.working_copies.remove(&body.owner);
+                        }
+                    }
+                }
+                state
+                    .working_copies
+                    .retain(|owner, _| state.catalog.assets.contains_key(owner));
+            }
             if let crate::ProjectResourceOperation::SetAsset { id, before, after } = operation {
                 match if reverse { before } else { after } {
                     Some(record) => {
@@ -2227,6 +2271,49 @@ where
     ) -> Result<Vec<DomainReferenceChange>, ProjectCommandError> {
         let state = self.referenced_state(change, reverse);
         let mut records = Vec::new();
+        if change.operations().iter().any(|operation| {
+            matches!(
+                operation,
+                crate::ProjectResourceOperation::ApplyResourceTopology { .. }
+            )
+        }) {
+            // 拓扑正反方向均检查真实目标作者；剩余资源不能引用已被移除的活动对象。
+            for (owner, copy) in &state.working_copies {
+                let Some(record) = state.catalog.assets.get(owner) else {
+                    continue;
+                };
+                let mut adapters = self
+                    .domain_adapters
+                    .iter()
+                    .filter(|adapter| adapter.supports(&record.kind));
+                let adapter = adapters.next().ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "topology reference domain missing",
+                    )
+                })?;
+                if adapters.next().is_some() {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "topology reference domain ambiguous",
+                    ));
+                }
+                let reads = crate::transaction::validate_domain_reference_details(
+                    &state,
+                    principal,
+                    adapter.as_ref(),
+                    &copy.bytes,
+                )?;
+                records.push(DomainReferenceChange {
+                    source: *owner,
+                    role: format!("domain:{}", adapter.domain()),
+                    targets: reads
+                        .into_iter()
+                        .map(|reference| (reference.asset, reference.pinned_revision))
+                        .collect(),
+                });
+            }
+        }
         for operation in change.operations() {
             if let crate::ProjectResourceOperation::SetWorkingCopy {
                 asset,

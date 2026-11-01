@@ -295,6 +295,8 @@ pub enum ProjectCommandStatus {
     /// Original command is settled; query its fact. This is never NotApplied.
     ResultDetailsExpired,
     Validated,
+    /// 已安装原 Session 作者状态；不表示 RecoverySynced 或 Saved。
+    AcceptedInSession,
     Applied,
     Rejected,
     Conflict,

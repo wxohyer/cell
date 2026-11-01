@@ -717,6 +717,9 @@ fn integrated_archive_actual_material_absence_allocation_authorization_and_cance
             at,
             &wrong_allocation,
             SystemIdGenerator.generate(),
+            None,
+            None,
+            None,
             &[],
             &[],
             &mut refs::Budget::cold(),
@@ -753,6 +756,8 @@ fn integrated_archive_actual_material_absence_allocation_authorization_and_cance
             at,
             source_content,
             output_content,
+            before_owners,
+            after_owners,
             ..
         } = &copied.reference_entry().unwrap().effect
         else {
@@ -773,6 +778,19 @@ fn integrated_archive_actual_material_absence_allocation_authorization_and_cance
             *at,
             &Some(tampered),
             copied.id,
+            Some(&copy_request),
+            Some(
+                &before_owners
+                    .iter()
+                    .map(|slot| (slot.owner, slot.clone()))
+                    .collect(),
+            ),
+            Some(
+                &after_owners
+                    .iter()
+                    .map(|slot| (slot.owner, slot.clone()))
+                    .collect(),
+            ),
             source_content,
             output_content,
             &mut refs::Budget::cold(),

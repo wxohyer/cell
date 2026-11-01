@@ -978,6 +978,28 @@ pub(crate) mod noalloc_wire_hooks {
     std::thread_local! {static ENABLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
     struct TrackingSystem;
     std::thread_local! {static BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+    std::thread_local! {static PEAK_MODE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static LIVE:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};static PEAK:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+    fn live_add(bytes: usize) {
+        if PEAK_MODE.try_with(|n| n.get()).unwrap_or(false) {
+            let now = LIVE.with(|n| {
+                let now = n.get().checked_add(bytes).expect("test live bytes");
+                n.set(now);
+                now
+            });
+            PEAK.with(|n| n.set(n.get().max(now)));
+        }
+    }
+    fn live_remove(bytes: usize) {
+        if PEAK_MODE.try_with(|n| n.get()).unwrap_or(false) {
+            LIVE.with(|n| {
+                n.set(
+                    n.get()
+                        .checked_sub(bytes)
+                        .expect("measurement freed preexisting allocation"),
+                )
+            });
+        }
+    }
     fn observe(bytes: usize) {
         if ENABLED.try_with(|flag| flag.get()).unwrap_or(false) {
             let _ = COUNT.try_with(|n| n.set(n.get() + 1));
@@ -995,17 +1017,23 @@ pub(crate) mod noalloc_wire_hooks {
     unsafe impl GlobalAlloc for TrackingSystem {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             observe(layout.size());
+            live_add(layout.size());
             unsafe { System.alloc(layout) }
         }
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
             observe(layout.size());
+            live_add(layout.size());
             unsafe { System.alloc_zeroed(layout) }
         }
         unsafe fn realloc(&self, p: *mut u8, layout: Layout, new: usize) -> *mut u8 {
             observe(new);
+            // Conservative moving-realloc overlap, including both buffers.
+            live_add(new);
+            live_remove(layout.size());
             unsafe { System.realloc(p, layout, new) }
         }
         unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+            live_remove(layout.size());
             unsafe { System.dealloc(p, layout) }
         }
     }
@@ -1022,6 +1050,16 @@ pub(crate) mod noalloc_wire_hooks {
     pub(crate) fn measured_allocated_bytes<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         let (value, count) = measured(f);
         (value, count, BYTES.with(|n| n.get()))
+    }
+    /// Closure must borrow preexisting roots and may only free allocations it
+    /// creates. All standard allocator semantics still delegate to System.
+    pub(crate) fn measured_peak_bytes<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+        LIVE.with(|n| n.set(0));
+        PEAK.with(|n| n.set(0));
+        PEAK_MODE.with(|n| n.set(true));
+        let (result, _) = measured(f);
+        PEAK_MODE.with(|n| n.set(false));
+        (result, PEAK.with(|n| n.get()), BYTES.with(|n| n.get()))
     }
     #[test]
     fn formal_wire_typed_and_value_preflight_do_not_allocate() {
@@ -1141,7 +1179,7 @@ fn standalone_current_wire_variant_rejects_old_topology_and_transient_proofs() {
     let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
     let request = disconnect(source);
     let adapter = crate::BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 5);
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 6);
     let current = body.prepare_action(asset, 0, &request).unwrap().unwrap();
     assert!(current.delta.get("wire_patch").is_some());
     adapter

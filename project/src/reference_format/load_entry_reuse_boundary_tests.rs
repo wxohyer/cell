@@ -336,6 +336,8 @@ impl ProjectDomainAdapter for ExactProfileAdapter {
 fn exact_profile_fixture() -> (ExactImageProfile, ResolvedImage) {
     let body = r(Role::RawBody, b"body");
     let record = Image {
+        pinned_content: Vec::new(),
+        auxiliary: Vec::new(),
         id: ImageId::from_raw(id(21)),
         owner: AssetId::from_raw(id(22)),
         author_revision: 3,

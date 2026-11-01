@@ -149,7 +149,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                     && found.record.id == id
                     && found.record.owner == owner
                     && found.record.author_revision == current.record.author_revision
-                    && found.record.codec == current.record.codec,
+                    && found.record.codec == current.record.codec
+                    && found.record.auxiliary == current.record.auxiliary
+                    && found.record.pinned_content == current.record.pinned_content,
                 "exact image cached full identity",
             )?;
             return Ok(found.clone());
@@ -160,7 +162,9 @@ impl<S: AsyncStorage> Images<'_, S> {
             record.id == id
                 && record.owner == owner
                 && record.author_revision == current.record.author_revision
-                && record.codec == current.record.codec,
+                && record.codec == current.record.codec
+                && record.auxiliary == current.record.auxiliary
+                && record.pinned_content == current.record.pinned_content,
             "exact historical representation identity",
         )?;
         let adapter = runtime::adapter(self.state, owner, self.domains)?;
@@ -197,9 +201,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                             .open_working_state(owner, &bytes)?
                             .ok_or_else(|| invalid("exact Full typed root unavailable"))?;
                         require(
-                            typed.schema() == record.codec.working_schema
-                                && typed.referenced_assets().is_empty(),
+                            typed.schema() == record.codec.working_schema,
                             "exact Full codec/topology",
+                        )?;
+                        crate::history::reference_dependencies::validate_known(
+                            &self.state.catalog,
+                            typed.referenced_assets(),
+                            b,
                         )?;
                         let metrics = typed.preparation_metrics();
                         let value = ProjectDocumentBytes::with_baseline(typed, bytes);
@@ -294,6 +302,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 && proof.target.image == author.image
                 && proof.target.reference == *original_ref
                 && same_saved(&proof.selection, selected)
+                && proof.content.blob_role == "content"
                 && proof.content.owner == author.owner
                 && proof.content.revision == Some(selected.revision),
             "acted body proof exact original target/chooser",
@@ -424,9 +433,14 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?;
             return Ok(found.clone());
         }
+        let auxiliary = crate::history::reference_dependencies::auxiliary(&record.blobs, b)?;
         // Image完整领域语义继续由原resolver验证；它不提供Saved字节地址。
         let image = self.get(selection.image, selection.owner, b).await?;
         let domain = runtime::adapter(self.state, selection.owner, self.domains)?;
+        require(
+            auxiliary == image.record.auxiliary,
+            "Saved exact complete auxiliary roles",
+        )?;
         verify_saved_image(
             self.project,
             selection,
@@ -463,6 +477,45 @@ impl<S: AsyncStorage> Images<'_, S> {
         self.saved
             .insert((selection.owner, selection.revision), resolved.clone());
         Ok(resolved)
+    }
+    async fn verify_resolved_pins(&self, image: &ResolvedImage, b: &mut Budget) -> Result<()> {
+        let root = image
+            .body
+            .working_state()
+            .ok_or_else(|| invalid("pinned source typed root missing"))?;
+        let expected = crate::history::reference_pin_closure::resolve(
+            self.storage,
+            &ObjectBatch::default(),
+            self.state,
+            self.domains,
+            root.referenced_assets(),
+            None,
+            b,
+        )
+        .await?
+        .blobs;
+        require(
+            expected == image.record.pinned_content,
+            "Image complete exact pinned content closure",
+        )?;
+        for blob in expected {
+            let reference = ObjectRef {
+                role: Role::RawBody,
+                version: VERSION,
+                project: self.project,
+                digest: blob.blob,
+                length: blob.len,
+            };
+            let _ = super::resource_archive::read_mixed_raw(
+                self.storage,
+                &ObjectBatch::default(),
+                &reference,
+                self.project,
+                b,
+            )
+            .await?;
+        }
+        Ok(())
     }
     async fn get(&mut self, id: ImageId, owner: AssetId, b: &mut Budget) -> Result<ResolvedImage> {
         if let Some(found) = self.resolved.get(&id) {
@@ -508,6 +561,27 @@ impl<S: AsyncStorage> Images<'_, S> {
                     )?;
                     let bytes =
                         codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
+                    let kind = &self
+                        .state
+                        .catalog
+                        .assets
+                        .get(&owner)
+                        .or_else(|| self.state.catalog.retired_assets.get(&owner))
+                        .ok_or_else(|| invalid("auxiliary image owner missing"))?
+                        .kind;
+                    super::saved_anchor::verify_auxiliary(
+                        self.storage,
+                        &ObjectBatch::default(),
+                        self.project,
+                        owner,
+                        None,
+                        kind,
+                        &bytes,
+                        &image.auxiliary,
+                        adapter.as_ref(),
+                        b,
+                    )
+                    .await?;
                     if let Some((body_value, canonical_len)) = self.retained_full_open(
                         owner,
                         &image.codec,
@@ -523,6 +597,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                             canonical_len: Some(canonical_len),
                             opened_by: Some(adapter.clone()),
                         };
+                        self.verify_resolved_pins(&found, b).await?;
                         self.resolved.insert(at, found);
                         break;
                     }
@@ -548,8 +623,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                                 .open_working_state(owner, &bytes)?
                                 .ok_or_else(|| invalid("persistent domain reducer missing"))?;
                             require(
-                                reducer.schema() == image.codec.working_schema
-                                    && reducer.referenced_assets().is_empty(),
+                                reducer.schema() == image.codec.working_schema,
                                 "unsupported typed source topology",
                             )?;
                             let metrics = reducer.preparation_metrics();
@@ -578,6 +652,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         canonical_len: Some(canonical_len),
                         opened_by,
                     };
+                    self.verify_resolved_pins(&found, b).await?;
                     self.resolved.insert(at, found);
                     break;
                 }
@@ -601,7 +676,12 @@ impl<S: AsyncStorage> Images<'_, S> {
                 .resolved
                 .get(base)
                 .ok_or_else(|| invalid("image base unresolved"))?;
-            require(base.record.owner == owner, "delta base owner")?;
+            require(
+                base.record.owner == owner
+                    && base.record.auxiliary == image.auxiliary
+                    && base.record.pinned_content == image.pinned_content,
+                "delta base owner and complete auxiliary identity",
+            )?;
             descriptor_matches(&base.record.codec, &image.codec)?;
             let adapter = runtime::adapter(self.state, owner, self.domains)?;
             let limits = adapter
@@ -976,6 +1056,12 @@ impl<S: AsyncStorage> Images<'_, S> {
                             },
                             *owner,
                             prepared,
+                        )
+                        .with_source_reads(
+                            &self.state.catalog,
+                            body.referenced_assets()
+                                .iter()
+                                .map(|reference| reference.asset),
                         );
                         Ok((change, temporary))
                     },
@@ -1314,7 +1400,6 @@ impl<S: AsyncStorage> Images<'_, S> {
                             .len()
                             .checked_add(old_catalog.retired_assets.len())
                             .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
-                        && old_catalog.dependencies.is_empty()
                         && old.name == old_catalog.project_name
                         && old_catalog.project_metadata.as_ref() == Some(&old.metadata())
                         && *expected_manifest == before.digest
@@ -1739,11 +1824,10 @@ async fn state_with_prior<S: AsyncStorage>(
                 .assets
                 .len()
                 .checked_add(catalog.retired_assets.len())
-                .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
-            && catalog.dependencies.is_empty(),
+                .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES),
         "unsupported catalog topology/project",
     )?;
-    db::validate_catalog(&catalog).map_err(io)?;
+    crate::history::reference_dependencies::validate_catalog(&catalog, b)?;
     let settings: db::ProjectSettings =
         codec::read(storage, &root.settings, project, Role::Settings, b).await?;
     settings.validate().map_err(io)?;
@@ -2048,6 +2132,28 @@ async fn state_with_prior<S: AsyncStorage>(
         &owners,
         &selections,
     )?;
+    for (owner, copy) in &author_state.working_copies {
+        let root = copy
+            .bytes
+            .working_state()
+            .ok_or_else(|| invalid("current Reference root missing"))?;
+        crate::history::reference_dependencies::validate_current_owner(
+            &author_state.catalog,
+            *owner,
+            &copy.domain,
+            root.referenced_assets(),
+            b,
+        )?;
+        require(
+            owners.get(owner).is_some_and(|slot| {
+                images.resolved.get(&slot.image).is_some_and(|image| {
+                    slot.auxiliary == image.record.auxiliary
+                        && slot.pinned_content == image.record.pinned_content
+                })
+            }),
+            "current AuthorOwner exact Image content closure metadata",
+        )?;
+    }
     author_state.validate().map_err(io)?;
     let history = load_history(&mut images, &root.history, publication, limits, b).await?;
     // Every declared image is part of this bounded, verified closure; extra
@@ -2603,8 +2709,6 @@ fn verify_settings_catalog_source(
             && old.project_manifest_hash == current.project_manifest_hash
             && old.created_at == current.created_at
             && old.updated_at <= current.updated_at
-            && old.dependencies.is_empty()
-            && current.dependencies.is_empty()
             && old.checkpoints == current.checkpoints
             && old.policies == current.policies
             && old.assets.len() <= MAX_ACTIVE_AUTHORS
@@ -2958,7 +3062,11 @@ fn history_entry_ids(
         .collect()
 }
 fn same_owner(a: &AuthorOwner, b: &AuthorOwner) -> bool {
-    a.owner == b.owner && a.image == b.image && a.revision == b.revision
+    a.owner == b.owner
+        && a.image == b.image
+        && a.revision == b.revision
+        && a.auxiliary == b.auxiliary
+        && a.pinned_content == b.pinned_content
 }
 fn same_index(a: &IndexRoot, b: &IndexRoot) -> bool {
     a.tree == b.tree && a.count == b.count
@@ -4595,6 +4703,9 @@ impl<S: AsyncStorage> Images<'_, S> {
         {
             changed.insert(*owner);
         }
+        if matches!(allocation, Some(ResourceAllocation::Import { .. })) {
+            changed.extend(tables.owners.keys().copied());
+        }
         if let Some(ResourceAllocation::Copy { assets, .. }) = allocation {
             changed.extend(assets.iter().map(|(owner, _)| *owner));
         }
@@ -4745,6 +4856,13 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?;
             actual
         };
+        if let Some(ResourceAllocation::Import { manifest }) = allocation {
+            let proof: crate::history::reference_import_proof::ImportProof =
+                codec::read(self.storage, manifest, self.project, Role::ImportProof, b).await?;
+            proof.validate(self.project, &original, b)?;
+            // 所有子引用在同一planner重建时实际读取/校验；此处登记完整强邻接而非leaf。
+            self.ledger.ledger_import_proof(manifest, &proof)?;
+        }
         let proposal = crate::history::reference_resources::rebuild_reference_topology(
             self.storage,
             &ObjectBatch::default(),
@@ -4754,6 +4872,9 @@ impl<S: AsyncStorage> Images<'_, S> {
             *at,
             allocation,
             computed_id,
+            Some(&original),
+            Some(&tables.owners),
+            Some(&target_owners),
             source_content,
             output_content,
             b,
@@ -4772,7 +4893,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                 if let Some(image) = related.get(&(*owner, slot.image)) {
                     require(
                         actual.revision == slot.revision
-                            && image.record.author_revision == slot.revision,
+                            && image.record.author_revision == slot.revision
+                            && image.record.auxiliary == slot.auxiliary
+                            && image.record.pinned_content == slot.pinned_content,
                         "topology target author revision",
                     )?;
                     let adapter = runtime::adapter(self.state, *owner, self.domains)?;

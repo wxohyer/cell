@@ -1,5 +1,11 @@
 # cell_project
 
+作者状态、编辑回执、持久队列、保存、关闭与恢复必须遵守
+[项目内存权威、异步持久化与可靠恢复契约](../docs/architecture/project-memory-persistence-contract.md)
+和[存储与具体类型解耦契约](../docs/architecture/storage-type-independence-contract.md)。
+Session拥有唯一已接受作者状态；后台写冻结版本，完成只推进对应持久范围，不覆盖
+更新的作者状态。以下阶段记录保留实际范围，不代表新契约已全部验收。
+
 ## 当前普通多资源创建边界
 
 Reference 的普通资源生命周期已将创建、复制、路径、目录、选择保存、SaveAll、
@@ -7,7 +13,11 @@ Reference 的普通资源生命周期已将创建、复制、路径、目录、�
 物理 Saved 每层最多 16 项；两个完整层的稀疏差异／image 并集最多 32 项；已知
 活动与退役身份总计仍最多 2048。16 与现有 canonical Index 单 leaf 容量一致，
 不是无限普通项目或多层 owner proof 已完成。原作业总访问、字节、工作与驻留预算保持，
-跨资源依赖和导入仍遵守各自尚未接入的范围。
+跨资源依赖和导入按已注册Adapter/profile开放。当前Reference v4通用ImportResourceGraph
+已接入精确来源、多个blob角色、强依赖与Saved/历史/冷恢复闭包，并以真实外部SDK完成
+限定Native验收，见[导入设计](../docs/architecture/reference-resource-import-design.md)和
+[G1证据](../docs/evidence/blueprint-storage-g1-2026-11-01/README.md)；未登记profile的其它
+领域不因此变为支持，不增加旧项目格式兼容。
 
 新多 owner 资源元数据作业在捕获时，从同一原 Cold 总池的历史余量中一次切分
 访问额度：按有界 active（含原请求可新增／恢复的目标上界）与 Saved 行数，最多

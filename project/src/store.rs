@@ -40,6 +40,15 @@ pub trait ProjectCreationTemplate: Send + Sync {
         index: usize,
         asset: db::AssetId,
     ) -> Result<Vec<u8>, crate::ProjectCommandError>;
+    /// 可信工厂可使用本次已准备的确切注册 Adapter；默认保持纯数据工厂接口。
+    fn create_document_with_adapter(
+        &self,
+        index: usize,
+        asset: db::AssetId,
+        _adapter: &dyn crate::ProjectDomainAdapter,
+    ) -> Result<Vec<u8>, crate::ProjectCommandError> {
+        self.create_document(index, asset)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

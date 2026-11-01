@@ -26,17 +26,20 @@ pub(super) struct HdrImportState {
 pub(super) struct RetainedHdrImport {
     project: ProjectId,
     session: ProjectSessionHandle,
+    generation: u64,
     job: ProjectHdrTextureImport,
     command: Option<cell_project::ProjectCommandId>,
     message: String,
     unknown_write: bool,
     witness: Option<HdrWitness>,
     author_cursor: Option<cell_project::ProjectEditCursor>,
+    #[cfg(feature = "memory-authoring-test")]
+    author_query: Option<cell_project::ProjectCommandResultQuery>,
 }
 pub(super) enum HdrReply {
     #[cfg(feature = "memory-authoring-test")]
     SessionCompleted(cell_project::ProjectSessionEditResult),
-    Applied(cell_project::ProjectCommandResult),
+    Completed(cell_project::ProjectCommandResult),
     NotApplied(cell_project::ProjectCommandResult),
     Failed(HdrImportError),
     Retained {
@@ -46,11 +49,14 @@ pub(super) enum HdrReply {
         unknown_write: bool,
         witness: Option<HdrWitness>,
         author_cursor: Option<cell_project::ProjectEditCursor>,
+        #[cfg(feature = "memory-authoring-test")]
+        author_query: Option<cell_project::ProjectCommandResultQuery>,
     },
 }
 pub(super) struct HdrTaskReply {
     project: ProjectId,
     session: ProjectSessionHandle,
+    generation: u64,
     reply: HdrReply,
 }
 impl ProjectController {
@@ -272,6 +278,7 @@ impl ProjectController {
             );
         }
         let project = request.project;
+        let generation = self.session_binding_generation;
         let context = OperationContext::default();
         self.hdr_imports.active_cancel = Some(context.cancellation.clone());
         let outcome = self.dispatch_task(
@@ -280,6 +287,7 @@ impl ProjectController {
                 ProjectTaskEvent::HdrImportCompleted(Box::new(HdrTaskReply {
                     project,
                     session,
+                    generation,
                     reply,
                 }))
             },
@@ -292,12 +300,31 @@ impl ProjectController {
     }
 
     pub(super) fn finish_hdr_import(&mut self, result: HdrTaskReply) -> ProjectControllerOutcome {
-        self.hdr_imports.active_cancel = None;
-        if self.current_project_id() != Some(result.project)
-            && matches!(&result.reply, HdrReply::Applied(_))
-        {
+        let current = self.current_project_id() == Some(result.project)
+            && self.session_binding_generation == result.generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &result.session));
+        if current {
+            self.hdr_imports.active_cancel = None;
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if !current && let HdrReply::SessionCompleted(accepted) = &result.reply {
+            if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession {
+                self.session_recovery
+                    .accepted(result.project, result.session, accepted);
+            }
+            return outcome("原项目HDR作者操作已结束，当前视图保持不变");
+        }
+        if !current && let HdrReply::Completed(receipt) = &result.reply {
+            let state = if receipt.status == ProjectCommandStatus::AcceptedInSession {
+                "已被原会话接受"
+            } else {
+                "已成功发布"
+            };
             return outcome(format!(
-                "原项目 {} 的HDR纹理与来源记录已成功发布",
+                "原项目 {} 的HDR纹理与来源记录{state}",
                 result.project
             ));
         }
@@ -314,7 +341,7 @@ impl ProjectController {
                     effects: Default::default(),
                 })
             }
-            HdrReply::Applied(applied) => {
+            HdrReply::Completed(applied) => {
                 self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                     result: applied,
                     label: "导入HDR纹理与来源记录".into(),
@@ -339,16 +366,21 @@ impl ProjectController {
                 unknown_write,
                 witness,
                 author_cursor,
+                #[cfg(feature = "memory-authoring-test")]
+                author_query,
             } => {
                 self.hdr_imports.retained = Some(Arc::new(RetainedHdrImport {
                     project: result.project,
                     session: result.session,
+                    generation: result.generation,
                     job: *job,
                     command,
                     message: message.clone(),
                     unknown_write,
                     witness,
                     author_cursor,
+                    #[cfg(feature = "memory-authoring-test")]
+                    author_query,
                 }));
                 scene_controller_error(
                     ProjectSessionErrorCode::RecoveryRequired,
@@ -521,6 +553,74 @@ impl ProjectController {
         let Some(owner) = self.hdr_imports.retained.clone() else {
             return outcome("没有需要核实的HDR导入结果");
         };
+        #[cfg(feature = "memory-authoring-test")]
+        if owner.unknown_write
+            && let Some(query) = owner.author_query.as_ref()
+        {
+            // Query the original CID and complete request binding on its original
+            // authority. Neither the current cursor nor catalog absence can stand
+            // in for an acceptance receipt, and Unknown never permits cancellation.
+            let observed = owner
+                .session
+                .query_command_result(query, &OperationContext::default());
+            let accepted = match observed {
+                Ok(cell_project::ProjectCommandResultState::Settled {
+                    fact,
+                    details:
+                        cell_project::ProjectCommandResultDetails::Available {
+                            result: cell_project::ProjectSettledCommandDetails::Author { result },
+                        },
+                }) if Some(fact.command_id) == owner.command
+                    && fact.project == owner.project
+                    && fact.outcome
+                        == cell_project::ProjectSettledCommandOutcome::AuthorAccepted
+                    && fact.command_id == result.command_id
+                    && fact.from == result.from
+                    && fact.to == result.to
+                    && result.status
+                        == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                {
+                    result
+                }
+                Err(error) => return scene_port_outcome(error),
+                _ => {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::RecoveryRequired,
+                        "原HDR命令尚无完整作者接受回执；保留原owner与请求，未取消或重试",
+                    );
+                }
+            };
+            self.hdr_imports.retained = None;
+            self.session_recovery
+                .accepted(owner.project, owner.session.clone(), &accepted);
+            if self.current_project_id() != Some(owner.project)
+                || self.session_binding_generation != owner.generation
+                || self
+                    .session
+                    .as_ref()
+                    .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &owner.session))
+            {
+                return outcome("原HDR命令已确认被原会话接受；当前视图保持不变");
+            }
+            let revision = accepted.published_revision;
+            return self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                result: cell_project::ProjectCommandResult {
+                    command_id: accepted.command_id,
+                    status: ProjectCommandStatus::AcceptedInSession,
+                    revision,
+                    diff: cell_project::ProjectDiff {
+                        from_revision: revision,
+                        to_revision: revision,
+                        changes: accepted.changes,
+                        history: accepted.history,
+                    },
+                    history: accepted.history,
+                    diagnostics: accepted.diagnostics,
+                },
+                label: "核实原HDR作者接受".into(),
+                effects: Default::default(),
+            });
+        }
         if self.current_project_id() != Some(owner.project) {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,
@@ -722,11 +822,15 @@ async fn run_hdr_import(
                 unknown_write: false,
                 witness: None,
                 author_cursor: request.author_cursor,
+                #[cfg(feature = "memory-authoring-test")]
+                author_query: None,
             };
         }
         Err(error) => return HdrReply::Failed(error),
     };
     let command_id = command.preview().command_id;
+    #[cfg(feature = "memory-authoring-test")]
+    let author_query = command.author_result_query(1024 * 1024);
     let witness = HdrWitness::from_preview(
         command.preview(),
         source_identity,
@@ -758,6 +862,7 @@ async fn run_hdr_import(
                     unknown_write: true,
                     witness,
                     author_cursor: Some(cursor),
+                    author_query,
                 }
             }
             Ok(rejected) => match job.cancel(session.as_ref()).await {
@@ -769,6 +874,7 @@ async fn run_hdr_import(
                     unknown_write: false,
                     witness,
                     author_cursor: Some(cursor),
+                    author_query,
                 },
             },
             Err(error) => HdrReply::Retained {
@@ -780,11 +886,21 @@ async fn run_hdr_import(
                 unknown_write: true,
                 witness,
                 author_cursor: Some(cursor),
+                author_query,
             },
         };
     }
     let result = session.apply_prepared(command).await;
-    finish_hdr_apply(session, job, command_id, witness, result).await
+    finish_hdr_apply(
+        session,
+        job,
+        command_id,
+        witness,
+        result,
+        #[cfg(feature = "memory-authoring-test")]
+        author_query,
+    )
+    .await
 }
 async fn finish_hdr_apply(
     session: &ProjectSessionHandle,
@@ -792,10 +908,35 @@ async fn finish_hdr_apply(
     command_id: cell_project::ProjectCommandId,
     witness: Option<HdrWitness>,
     result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    #[cfg(feature = "memory-authoring-test")] author_query: Option<
+        cell_project::ProjectCommandResultQuery,
+    >,
 ) -> HdrReply {
+    let author_cursor = {
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            author_query
+                .as_ref()
+                .and_then(|query| match &query.original {
+                    cell_project::ProjectCommandResultBinding::Author { request } => {
+                        Some(request.expected)
+                    }
+                    _ => None,
+                })
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        {
+            None
+        }
+    };
     match result {
-        Ok(applied) if applied.status == ProjectCommandStatus::Applied => {
-            HdrReply::Applied(applied)
+        Ok(applied)
+            if matches!(
+                applied.status,
+                ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+            ) =>
+        {
+            HdrReply::Completed(applied)
         }
         Ok(rejected) if recovery::apply_requires_recovery(session.as_ref(), &rejected) => {
             HdrReply::Retained {
@@ -807,7 +948,9 @@ async fn finish_hdr_apply(
                 ),
                 unknown_write: true,
                 witness,
-                author_cursor: None,
+                author_cursor,
+                #[cfg(feature = "memory-authoring-test")]
+                author_query,
             }
         }
         Ok(rejected) => match job.cancel(session.as_ref()).await {
@@ -818,7 +961,9 @@ async fn finish_hdr_apply(
                 message: format!("HDR未发布（{:?}），暂存清理失败：{error}", rejected.status),
                 unknown_write: false,
                 witness,
-                author_cursor: None,
+                author_cursor,
+                #[cfg(feature = "memory-authoring-test")]
+                author_query,
             },
         },
         // Publication may already be durable. Keep the original owner and receipt identity;
@@ -831,16 +976,373 @@ async fn finish_hdr_apply(
             ),
             unknown_write: true,
             witness,
-            author_cursor: None,
+            author_cursor,
+            #[cfg(feature = "memory-authoring-test")]
+            author_query,
         },
+    }
+}
+
+// Receipt-controller tests use the real HDR codecs/import validators. The product
+// Texture/ImportRecord adapters do not yet expose a Reference persistence profile;
+// this read-only Full fixture grants no production HDR or material-edit capability.
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+mod reference_receipt_fixture {
+    use super::*;
+    use cell_project::*;
+
+    struct ReadOnlyFullAdapter {
+        inner: Arc<dyn ProjectDomainAdapter>,
+        schema: &'static str,
+        record: bool,
+    }
+    struct ReadOnlyFull {
+        schema: &'static str,
+        bytes: Vec<u8>,
+        references: Vec<ProjectDomainAssetReference>,
+    }
+    fn readonly() -> ProjectCommandError {
+        ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "HDR receipt fixture is read-only",
+        )
+    }
+    impl ProjectDomainWorkingState for ReadOnlyFull {
+        fn schema(&self) -> &str {
+            self.schema
+        }
+        fn encoded_size_upper_bound(&self) -> usize {
+            self.bytes.len()
+        }
+        fn encode(&self) -> Vec<u8> {
+            self.bytes.clone()
+        }
+        fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+            &self.references
+        }
+        fn prepare_action(
+            &self,
+            _: AssetId,
+            _: u64,
+            _: &cell_semantics::SemanticActionRequest,
+        ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+            Err(readonly())
+        }
+        fn transition(
+            &self,
+            _: &serde_json::Value,
+            _: bool,
+        ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+            Err(readonly())
+        }
+    }
+    impl ProjectDomainAdapter for ReadOnlyFullAdapter {
+        fn domain(&self) -> cell_semantics::SemanticName {
+            self.inner.domain()
+        }
+        fn supports(&self, kind: &db::AssetKind) -> bool {
+            self.inner.supports(kind) && (self.record || *kind == db::AssetKind::Texture)
+        }
+        fn prepare_environment(
+            &self,
+            budget: &mut dyn ProjectDomainPreparationBudget,
+        ) -> Result<(), ProjectCommandError> {
+            self.inner.prepare_environment(budget)
+        }
+        fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
+            Some(ProjectDomainPersistenceDescriptor {
+                canonical_codec: self.schema,
+                canonical_version: 1,
+                working_schema: self.schema,
+                delta_version: 1,
+                operations: &[],
+                max_body_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
+                max_delta_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
+                max_paired_diff_bytes: 2 * cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
+            })
+        }
+        fn working_state_schema(&self) -> Option<&str> {
+            Some(self.schema)
+        }
+        fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
+            Ok(ProjectDomainSchema {
+                schema_version: 1,
+                domain: self.inner.domain(),
+                operations: vec![],
+            })
+        }
+        fn canonical_image_bytes(
+            &self,
+            _: AssetId,
+            bytes: &[u8],
+        ) -> Result<Vec<u8>, ProjectCommandError> {
+            self.inner.validate_document(bytes)?;
+            let result = if self.record {
+                cell_3d::import_record::ImportRecord::decode(bytes)
+                    .and_then(|document| document.encode())
+            } else {
+                cell_3d::asset::AssetDocument::decode(bytes).and_then(|document| document.encode())
+            };
+            result.map_err(|error| {
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+            })
+        }
+        fn canonical_document_size_upper_bound(
+            &self,
+            source: &[u8],
+            budget: &mut dyn ProjectDomainPreparationBudget,
+        ) -> Result<Option<usize>, ProjectCommandError> {
+            budget.reserve(source.len() as u64, 0, 0)?;
+            Ok(Some(cell_3d::asset::MAX_DESCRIPTOR_BYTES))
+        }
+        fn open_working_state(
+            &self,
+            asset: AssetId,
+            bytes: &[u8],
+        ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+            let canonical = self.canonical_image_bytes(asset, bytes)?;
+            let references = self.inner.referenced_assets(&canonical)?;
+            Ok(Some(Arc::new(ReadOnlyFull {
+                schema: self.schema,
+                bytes: canonical,
+                references,
+            })))
+        }
+        fn prepare_import_document(
+            &self,
+            bytes: &[u8],
+            context: &ImportDocumentContext<'_>,
+        ) -> Result<Vec<u8>, ProjectCommandError> {
+            self.inner.prepare_import_document(bytes, context)
+        }
+        fn begin_import_blob_validation(
+            &self,
+            kind: &db::AssetKind,
+            bytes: &[u8],
+            context: &ImportDocumentContext<'_>,
+        ) -> Result<Option<Box<dyn ProjectImportBlobValidator>>, ProjectCommandError> {
+            self.inner
+                .begin_import_blob_validation(kind, bytes, context)
+        }
+        fn validate_import_blob(
+            &self,
+            kind: &db::AssetKind,
+            document: &[u8],
+            role: &str,
+            bytes: &[u8],
+        ) -> Result<(), ProjectCommandError> {
+            self.inner.validate_import_blob(kind, document, role, bytes)
+        }
+        fn referenced_assets(
+            &self,
+            bytes: &[u8],
+        ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+            self.inner.referenced_assets(bytes)
+        }
+        fn validates_relations(&self) -> bool {
+            self.inner.validates_relations()
+        }
+        fn validates_relations_for_kind(&self, kind: &db::AssetKind) -> bool {
+            self.inner.validates_relations_for_kind(kind)
+        }
+        fn validate_relations(
+            &self,
+            asset: AssetId,
+            bytes: &[u8],
+            descriptors: &ProjectDomainDescriptors,
+        ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+            self.inner.validate_document(bytes)?;
+            let kind = if self.record {
+                db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+            } else {
+                cell_3d::asset::AssetDocument::decode(bytes)
+                    .map_err(|error| {
+                        ProjectCommandError::new(
+                            ProjectErrorCode::InvalidRequest,
+                            error.to_string(),
+                        )
+                    })?
+                    .kind()
+            };
+            if !self.supports(&kind) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidTarget,
+                    "HDR receipt descriptor kind differs",
+                ));
+            }
+            // The exact-pin reader may ask directly about a Texture source.
+            // Respect the formal adapter's kind scope: its relation callback
+            // implements Material rules, which do not apply to this fixture.
+            if self.inner.validates_relations_for_kind(&kind) {
+                self.inner.validate_relations(asset, bytes, descriptors)
+            } else {
+                Ok(ProjectDomainRelationCheck::Complete)
+            }
+        }
+        fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+            self.inner.validate_document(bytes)
+        }
+        fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+            self.inner.validate_commit(bytes)
+        }
+        fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+            Err(readonly())
+        }
+        fn apply_action(
+            &self,
+            _: AssetId,
+            _: &[u8],
+            _: u64,
+            _: &cell_semantics::SemanticActionRequest,
+        ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+            Err(readonly())
+        }
+    }
+    pub(super) fn configure(session: &ProjectSessionHandle) {
+        for adapter in [
+            ReadOnlyFullAdapter {
+                inner: Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+                schema: "cell.qa.hdr.texture.full.v1",
+                record: false,
+            },
+            ReadOnlyFullAdapter {
+                inner: Arc::new(scene_editor::ImportRecordAdapter::new()),
+                schema: "cell.qa.hdr.record.full.v1",
+                record: true,
+            },
+        ] {
+            session.configure_domain_adapter(Arc::new(adapter)).unwrap();
+        }
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[cfg(feature = "memory-authoring-test")]
     #[test]
-    fn hdr_unknown_reply_retains_original_owner_and_blocks_blind_hdr_retry() {
+    fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history() {
+        pollster::block_on(async {
+            let (_dir, mut controller) =
+                super::super::tests::controller_fixture("HdrAcceptedLateReply");
+            let project = controller.current_project_id().unwrap();
+            let session = controller.session.clone().unwrap();
+            reference_receipt_fixture::configure(&session);
+            let baseline = session.current_catalog().unwrap();
+            let published = cell_project::ProjectRevision::new(
+                session.current_explorer_snapshot().unwrap().generation,
+            );
+            let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+            bytes.extend([128, 64, 32, 130, 128, 16, 0, 133]);
+            let request = controller
+                .plan_hdr_texture_import(
+                    project,
+                    ProjectEntryRef::Project { id: project },
+                    cell_project::ProjectImportFile {
+                        name: "Accepted.hdr".into(),
+                        bytes,
+                    },
+                )
+                .unwrap();
+            let job = ProjectHdrTextureImport::begin(
+                session.as_ref(),
+                request.options,
+                request.target,
+                published,
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+            let plan = job.prepare(session.as_ref(), &request.bytes).await.unwrap();
+            let command = plan.preview().command_id;
+            let accepted = session.apply_prepared(plan).await.unwrap();
+            assert_eq!(accepted.command_id, command);
+            assert_eq!(accepted.status, ProjectCommandStatus::AcceptedInSession);
+            assert_eq!(accepted.revision, published);
+            assert!(session.has_unsaved_author_changes().unwrap());
+            // A definite acceptance is terminal success. Calling cancel here
+            // would be invalid even though its Published revision did not move.
+            let reply = finish_hdr_apply(&session, job, command, None, Ok(accepted), None).await;
+            assert!(matches!(&reply, HdrReply::Completed(result)
+                if result.command_id == command
+                    && result.status == ProjectCommandStatus::AcceptedInSession));
+            let receipt = match &reply {
+                HdrReply::Completed(result) => result.clone(),
+                _ => unreachable!("a definite acceptance must not enter cleanup"),
+            };
+
+            // A different project/view cannot consume this origin as its own.
+            let (_other_dir, mut other) =
+                super::super::tests::controller_fixture("HdrAcceptedOtherProject");
+            let other_session = other.session.clone().unwrap();
+            let other_catalog = other_session.current_catalog().unwrap();
+            let other_cursor = other_session.edit_cursor().unwrap();
+            let generation = controller.session_binding_generation;
+            let stale = other.apply_task_event(ProjectTaskEvent::PackageImportCompleted {
+                project,
+                session: session.clone(),
+                generation,
+                label: "原导入".into(),
+                result: Ok(receipt.clone()),
+            });
+            assert!(!stale.model_changed);
+            let stale = other.finish_hdr_import(HdrTaskReply {
+                project,
+                session: session.clone(),
+                generation,
+                reply: HdrReply::Completed(receipt),
+            });
+            assert!(!stale.model_changed);
+            assert_eq!(other_session.edit_cursor().unwrap(), other_cursor);
+            assert_eq!(other_session.current_catalog().unwrap(), other_catalog);
+
+            // The actual author has advanced to M (Undo). Consume the late N
+            // notification without replaying its catalog, history, or cursor.
+            let cursor = session.edit_cursor().unwrap();
+            let undo = session
+                .prepare_session_edit(
+                    cell_id::SystemIdGenerator.generate(),
+                    ProjectCommand::Undo,
+                    "Undo before import notification".into(),
+                    published,
+                    cursor,
+                )
+                .await
+                .unwrap();
+            let undone = session.apply_prepared_session_edit(undo).await.unwrap();
+            assert_eq!(
+                undone.status,
+                cell_project::ProjectSessionEditStatus::AcceptedInSession
+            );
+            assert!(undone.history.can_redo);
+            let current = session.edit_cursor().unwrap();
+            let history = session.history_state().unwrap();
+            let catalog = session.current_catalog().unwrap();
+            assert_eq!(catalog.assets, baseline.assets);
+            let result = controller.finish_hdr_import(HdrTaskReply {
+                project,
+                session: session.clone(),
+                generation: controller.session_binding_generation,
+                reply,
+            });
+            assert!(result.error_code.is_none(), "{result:?}");
+            assert!(result.model_changed);
+            assert!(result.status.contains("已被会话接受"));
+            assert!(!result.status.contains("已保存"));
+            assert!(!result.status.contains("已发布"));
+            assert_eq!(controller.model.can_undo, history.can_undo);
+            assert_eq!(controller.model.can_redo, history.can_redo);
+            assert_eq!(controller.scene.session_cursor, Some(current));
+            assert_eq!(session.edit_cursor().unwrap(), current);
+            assert_eq!(session.history_state().unwrap(), history);
+            assert_eq!(session.current_catalog().unwrap(), catalog);
+            assert_eq!(controller.document_revision, Some(published));
+        });
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn hdr_unknown_author_reply_uses_original_binding_then_explicit_save() {
         pollster::block_on(async {
             let (_dir, mut controller) = super::super::tests::controller_fixture("HdrUnknownApp");
             let project = controller.current_project_id().unwrap();
@@ -857,6 +1359,7 @@ mod tests {
                 )
                 .unwrap();
             let session = controller.session.clone().unwrap();
+            reference_receipt_fixture::configure(&session);
             let max_output_blocks = request.options.limits.max_output_blocks;
             let source_identity = request.options.source.clone();
             let job = ProjectHdrTextureImport::begin(
@@ -870,6 +1373,8 @@ mod tests {
             .unwrap();
             let plan = job.prepare(session.as_ref(), &request.bytes).await.unwrap();
             let command = plan.preview().command_id;
+            let original_cursor = session.edit_cursor().unwrap();
+            let author_query = plan.author_result_query(1024 * 1024).unwrap();
             let witness = HdrWitness::from_preview(
                 plan.preview(),
                 source_identity,
@@ -878,18 +1383,23 @@ mod tests {
                 max_output_blocks,
             );
             let applied = session.apply_prepared(plan).await.unwrap();
-            assert_eq!(applied.status, ProjectCommandStatus::Applied);
-            // Only the notification is injected as lost; publication/record/source are real Project writes.
+            assert_eq!(applied.status, ProjectCommandStatus::AcceptedInSession);
+            let accepted_cursor = session.edit_cursor().unwrap();
+            let original_query = author_query.clone();
+            // Only the notification is injected as lost; the author fact is real,
+            // while no Saved publication has been requested.
             let outcome = controller.finish_hdr_import(HdrTaskReply {
                 project,
                 session: session.clone(),
+                generation: controller.session_binding_generation,
                 reply: HdrReply::Retained {
                     job: Box::new(job),
                     command: Some(command),
                     message: "injected lost reply after real apply".into(),
                     unknown_write: true,
                     witness,
-                    author_cursor: None,
+                    author_cursor: Some(original_cursor),
+                    author_query: Some(author_query),
                 },
             });
             assert!(outcome.error_code.is_some());
@@ -926,6 +1436,58 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .unknown_write
+            );
+            let newer = session
+                .prepare_session_edit(
+                    cell_id::SystemIdGenerator.generate(),
+                    ProjectCommand::CreateFolder {
+                        parent: ProjectEntryRef::Project { id: project },
+                        name: "NewerAuthorState".into(),
+                    },
+                    "Author edit after lost HDR notification".into(),
+                    applied.revision,
+                    accepted_cursor,
+                )
+                .await
+                .unwrap();
+            let newer = session.apply_prepared_session_edit(newer).await.unwrap();
+            assert_eq!(
+                newer.status,
+                cell_project::ProjectSessionEditStatus::AcceptedInSession
+            );
+            let current = session.edit_cursor().unwrap();
+            let latest_history = session.history_state().unwrap();
+            assert!(latest_history.undo_len > before.undo_len);
+            let original = session
+                .query_command_result(&original_query, &OperationContext::default())
+                .unwrap();
+            assert!(
+                matches!(original, cell_project::ProjectCommandResultState::Settled { fact, .. }
+                if fact.command_id == command && fact.from == original_cursor && fact.to == accepted_cursor)
+            );
+            let verified = controller.verify_hdr_import_result();
+            assert!(verified.error_code.is_none(), "{verified:?}");
+            assert!(!controller.has_hdr_import_recovery());
+            assert_eq!(session.edit_cursor().unwrap(), current);
+            assert_eq!(session.history_state().unwrap(), latest_history);
+            assert_eq!(controller.model.can_undo, latest_history.can_undo);
+            assert_eq!(controller.model.can_redo, latest_history.can_redo);
+            assert!(session.has_unsaved_author_changes().unwrap());
+            let saved = session
+                .save_all_session_edits(
+                    cell_id::SystemIdGenerator.generate(),
+                    "Explicit HDR save after acceptance reconciliation".into(),
+                    applied.revision,
+                    current,
+                )
+                .await
+                .unwrap();
+            assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+            assert_eq!(saved.saved_through, current);
+            assert!(
+                session
+                    .session_is_fully_published(project, current)
+                    .unwrap()
             );
         })
     }
@@ -973,10 +1535,12 @@ mod recovery_tests {
             let owner = Arc::new(RetainedHdrImport {
                 project,
                 session,
+                generation: controller.session_binding_generation,
                 job,
                 command: Some(accepted.command_id),
                 unknown_write: true,
                 author_cursor: Some(cursor),
+                author_query: None,
                 message: "injected lost acceptance notification".into(),
                 witness: None,
             });
@@ -1196,7 +1760,7 @@ mod recovery_tests {
         .unwrap();
         let plan = job.prepare(session.as_ref(), &request.bytes).await.unwrap();
         let command = plan.preview().command_id;
-        let witness = HdrWitness::from_preview(
+        let mut witness = HdrWitness::from_preview(
             plan.preview(),
             source,
             db::BlobId::for_bytes(&source_bytes),
@@ -1204,20 +1768,48 @@ mod recovery_tests {
             max_output_blocks,
         );
         if publish {
-            assert_eq!(
-                session.apply_prepared(plan).await.unwrap().status,
-                ProjectCommandStatus::Applied
-            );
+            let imported = session.apply_prepared(plan).await.unwrap();
+            #[cfg(feature = "memory-authoring-test")]
+            {
+                assert_eq!(imported.status, ProjectCommandStatus::AcceptedInSession);
+                let cursor = session.edit_cursor().unwrap();
+                let saved = session
+                    .save_all_session_edits(
+                        cell_id::SystemIdGenerator.generate(),
+                        "Explicit Saved HDR recovery fixture".into(),
+                        imported.revision,
+                        cursor,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+                assert_eq!(saved.saved_through, cursor);
+                assert!(session.session_is_fully_published(project, cursor).unwrap());
+                // Saved chooses its real immutable versions. The import preview
+                // alone cannot establish those versions or saved membership.
+                let catalog = session.current_catalog().unwrap();
+                if let Some(witness) = witness.as_mut() {
+                    witness.texture.revision =
+                        catalog.assets[&witness.texture.asset].current_revision;
+                    witness.record.revision =
+                        catalog.assets[&witness.record.asset].current_revision;
+                }
+            }
+            #[cfg(not(feature = "memory-authoring-test"))]
+            assert_eq!(imported.status, ProjectCommandStatus::Applied);
         }
         let owner = Arc::new(RetainedHdrImport {
             project,
             session,
+            generation: controller.session_binding_generation,
             job,
             command: Some(command),
             message: "injected notification loss".into(),
             unknown_write: publish,
             witness,
             author_cursor: None,
+            #[cfg(feature = "memory-authoring-test")]
+            author_query: None,
         });
         controller.hdr_imports.retained = Some(owner.clone());
         owner
@@ -1788,6 +2380,8 @@ mod recovery_tests {
                 owner.command.unwrap(),
                 owner.witness,
                 Ok(result),
+                #[cfg(feature = "memory-authoring-test")]
+                None,
             )
             .await;
             let HdrReply::Retained {

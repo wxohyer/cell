@@ -102,6 +102,7 @@ impl ProjectController {
             None
         };
         let context = OperationContext::default();
+        let generation = self.session_binding_generation;
         self.dispatch_task(
             move || async move {
                 if let Err(error) = cell_project::validate_resource_package(&selected.bytes) {
@@ -213,7 +214,10 @@ impl ProjectController {
                     }
                 };
                 if let Ok(applied) = &result
-                    && applied.status != ProjectCommandStatus::Applied
+                    && !matches!(
+                        applied.status,
+                        ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+                    )
                     && let Err(error) = session.cancel_import(&run, context.clone()).await
                 {
                     return ProjectTaskEvent::PackageImportCleanupRequired {
@@ -223,7 +227,13 @@ impl ProjectController {
                         error,
                     };
                 }
-                ProjectTaskEvent::PackageImportCompleted { result }
+                ProjectTaskEvent::PackageImportCompleted {
+                    project: selected.project,
+                    session,
+                    generation,
+                    label: "导入资源包".into(),
+                    result,
+                }
             },
             "正在校验并导入资源包…".into(),
         )

@@ -23,16 +23,67 @@ const _: () = {
 pub(super) fn pin_position_slot_growth() -> u64 {
     (std::mem::size_of::<PinIdentitySlot>() - std::mem::size_of::<IdentitySlot<NodeKey>>()) as u64
 }
+/// One new cold Pin identity, using the owning slot and persistent map layout.
+pub(super) fn pin_identity_entry_upper() -> Result<u64, ProjectCommandError> {
+    node_budget::map::<BlueprintPinId, PinIdentitySlot>(1)
+}
+/// 当前NodeData的派生数字；不包含presentation或任何业务节点名称。
+/// cold与所有record替换共用payload入口，Move可复用同一正文metrics。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct NodePayloadFee {
+pub(super) struct NodeRecordMetrics {
     pub(super) native: u32,
-    pub(super) float_compact: Option<std::num::NonZeroU32>,
+    pub(super) compact_bytes: std::num::NonZeroU32,
+    pub(super) projection: NodeBodyProjection,
+    pin_id_bytes: u32,
+    pin_label_bytes: u32,
+    static_declaration_bytes: u32,
 }
-impl NodePayloadFee {
+/// Actual semantic body only. Geometry always comes from the current image.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NodeBodyProjection {
+    pub(super) body_native: u32,
+    pub(super) body_compact: u32,
+    pub(super) geometry_native: u32,
+    pub(super) label_compact: u32,
+    pub(super) title_value_compact: u32,
+    pub(super) enabled_value_compact: u32,
+    pub(super) state_enabled_compact: u32,
+    pub(super) row_work: u32,
+    pub(super) row_temporary: u32,
+    pub(super) eligibility_work: u32,
+    pub(super) eligibility_temporary: u32,
+}
+impl NodeBodyProjection {
+    pub(super) fn checked(
+        m: crate::node_row_source::NodeRowMetrics,
+    ) -> Result<Self, ProjectCommandError> {
+        let n = |value| {
+            u32::try_from(value).map_err(|_| invalid("node body metric exceeds document bound"))
+        };
+        Ok(Self {
+            body_native: n(m.body_native_bytes)?,
+            body_compact: n(m.body_compact_bytes)?,
+            geometry_native: n(m
+                .native_bytes
+                .checked_sub(m.body_native_bytes)
+                .ok_or_else(|| invalid("row geometry metric underflow"))?)?,
+            label_compact: n(m.label_compact_bytes)?,
+            title_value_compact: n(m.title_value_compact_bytes)?,
+            enabled_value_compact: n(m.enabled_value_compact_bytes)?,
+            state_enabled_compact: n(m.state_enabled_compact_bytes)?,
+            row_work: n(m.work_units)?,
+            row_temporary: n(m.temporary_bytes)?,
+            eligibility_work: n(m.eligibility_work_units)?,
+            eligibility_temporary: n(m.eligibility_temporary_bytes)?,
+        })
+    }
+}
+impl NodeRecordMetrics {
     fn checked(
         native: u64,
-        float_compact: Option<std::num::NonZeroU32>,
+        compact_bytes: std::num::NonZeroU32,
     ) -> Result<Self, ProjectCommandError> {
         // Accepted typed roots are <=256MiB and canonical bodies <=32MiB;
         // either per-node contribution fits u32. Never truncate an invalid root.
@@ -43,14 +94,23 @@ impl NodePayloadFee {
                     "node native fee exceeds representable root bound",
                 )
             })?,
-            float_compact,
+            compact_bytes,
+            projection: NodeBodyProjection::default(),
+            pin_id_bytes: 0,
+            pin_label_bytes: 0,
+            static_declaration_bytes: 0,
         })
     }
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<NodePayloadFee>() == std::mem::size_of::<u64>());
-    assert!(std::mem::align_of::<NodePayloadFee>() <= std::mem::align_of::<u64>());
+    assert!(
+        std::mem::size_of::<NodeRecordMetrics>()
+            == 2 * std::mem::size_of::<u32>()
+                + std::mem::size_of::<NodeBodyProjection>()
+                + 3 * std::mem::size_of::<u32>()
+    );
+    assert!(std::mem::align_of::<NodeRecordMetrics>() <= std::mem::align_of::<u64>());
 };
 #[derive(Clone, Default)]
 pub(super) struct NodeIndexes {
@@ -65,8 +125,11 @@ pub(super) struct NodeIndexes {
     live_nodes: usize,
     live_pins: usize,
     work: CollectionEditStats,
-    payloads: PersistentAuthorMap<NodeKey, NodePayloadFee>,
+    payloads: PersistentAuthorMap<NodeKey, NodeRecordMetrics>,
     payload_native: u64,
+    pin_id_bytes: u64,
+    pin_label_bytes: u64,
+    static_declaration_bytes: u64,
 }
 impl NodeIndexes {
     pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
@@ -146,6 +209,16 @@ impl NodeIndexes {
         new: Option<&NodeData>,
         restore: bool,
     ) -> Result<Self, ProjectCommandError> {
+        self.replaced_using_metrics(key, old, new, restore, None)
+    }
+    pub(super) fn replaced_using_metrics(
+        &self,
+        key: NodeKey,
+        old: Option<&NodeData>,
+        new: Option<&NodeData>,
+        restore: bool,
+        record_metrics: Option<NodeRecordMetrics>,
+    ) -> Result<Self, ProjectCommandError> {
         let mut next = self.clone();
         next.work = CollectionEditStats::default();
         macro_rules! put {
@@ -168,7 +241,11 @@ impl NodeIndexes {
             }
             if let (Some(old), Some(new)) = (old, new) {
                 if !std::ptr::eq(old, new) {
-                    next.payload(key, new)?;
+                    if let Some(metric) = record_metrics {
+                        next.install_payload(key, metric)?;
+                    } else {
+                        next.payload(key, new)?;
+                    }
                 }
             }
             return Ok(next);
@@ -266,7 +343,11 @@ impl NodeIndexes {
                 .ok_or_else(|| invalid("definition Pin budget exceeded"))?;
         }
         if let Some(new) = new {
-            next.payload(key, new)?;
+            if let Some(metric) = record_metrics {
+                next.install_payload(key, metric)?;
+            } else {
+                next.payload(key, new)?;
+            }
         }
         Ok(next)
     }
@@ -274,10 +355,59 @@ impl NodeIndexes {
         let native = node_budget::native(node, true)?
             .checked_add(std::mem::size_of::<NodeImage>() as u64 + 64)
             .ok_or_else(|| invalid("node payload native overflow"))?;
-        let fee = NodePayloadFee::checked(native, node_budget::compact_float_node_bytes(node)?)?;
+        let mut fee = NodeRecordMetrics::checked(native, node_budget::compact_node_bytes(node)?)?;
+        let mut id_bytes = 0u64;
+        let mut label_bytes = 0u64;
+        for index in 0..node.pin_count() {
+            let pin = node
+                .pin(index)
+                .ok_or_else(|| invalid("actual Pin text source missing"))?;
+            id_bytes = id_bytes
+                .checked_add(pin.id.len() as u64)
+                .ok_or_else(|| invalid("Pin id text overflow"))?;
+            label_bytes = label_bytes
+                .checked_add(if pin.label.is_empty() {
+                    pin.id.len()
+                } else {
+                    pin.label.len()
+                } as u64)
+                .ok_or_else(|| invalid("Pin label text overflow"))?;
+        }
+        let static_bytes = node.template.pins().iter().try_fold(0u64, |sum, p| {
+            sum.checked_add((p.id.len() + p.label.len()) as u64)
+                .ok_or_else(|| invalid("static Pin text overflow"))
+        })?;
+        fee.pin_id_bytes = u32::try_from(id_bytes).map_err(|_| invalid("Pin text metric width"))?;
+        fee.pin_label_bytes =
+            u32::try_from(label_bytes).map_err(|_| invalid("Pin text metric width"))?;
+        fee.static_declaration_bytes =
+            u32::try_from(static_bytes).map_err(|_| invalid("Pin text metric width"))?;
+        self.install_payload(key, fee)
+    }
+    fn install_payload(
+        &mut self,
+        key: NodeKey,
+        fee: NodeRecordMetrics,
+    ) -> Result<(), ProjectCommandError> {
         if self.payloads.get(&key) == Some(&fee) {
             return Ok(());
         }
+        let old = self.payloads.get(&key);
+        self.pin_id_bytes = self
+            .pin_id_bytes
+            .checked_sub(old.map_or(0, |m| u64::from(m.pin_id_bytes)))
+            .and_then(|n| n.checked_add(u64::from(fee.pin_id_bytes)))
+            .ok_or_else(|| invalid("Pin text cache overflow"))?;
+        self.pin_label_bytes = self
+            .pin_label_bytes
+            .checked_sub(old.map_or(0, |m| u64::from(m.pin_label_bytes)))
+            .and_then(|n| n.checked_add(u64::from(fee.pin_label_bytes)))
+            .ok_or_else(|| invalid("Pin text cache overflow"))?;
+        self.static_declaration_bytes = self
+            .static_declaration_bytes
+            .checked_sub(old.map_or(0, |m| u64::from(m.static_declaration_bytes)))
+            .and_then(|n| n.checked_add(u64::from(fee.static_declaration_bytes)))
+            .ok_or_else(|| invalid("Pin text cache overflow"))?;
         self.payload_native = self
             .payload_native
             .checked_sub(
@@ -285,7 +415,7 @@ impl NodeIndexes {
                     .get(&key)
                     .map_or(0, |fee| u64::from(fee.native)),
             )
-            .and_then(|n| n.checked_add(native))
+            .and_then(|n| n.checked_add(u64::from(fee.native)))
             .ok_or_else(|| invalid("node payload cache overflow"))?;
         let (root, work) = self.payloads.inserted(key, fee);
         self.payloads = root;
@@ -294,6 +424,30 @@ impl NodeIndexes {
             .checked_add(work)
             .map_err(|_| invalid("payload index work overflow"))?;
         Ok(())
+    }
+    pub(super) fn set_projection(
+        &mut self,
+        key: NodeKey,
+        projection: NodeBodyProjection,
+    ) -> Result<(), ProjectCommandError> {
+        let mut metric = *self
+            .payloads
+            .get(&key)
+            .ok_or_else(|| invalid("projection source record missing"))?;
+        if metric.projection == projection {
+            return Ok(());
+        }
+        metric.projection = projection;
+        let (root, work) = self.payloads.inserted(key, metric);
+        self.payloads = root;
+        self.work = self
+            .work
+            .checked_add(work)
+            .map_err(|_| invalid("projection index work overflow"))?;
+        Ok(())
+    }
+    pub(super) fn record_metrics(&self, key: NodeKey) -> Option<NodeRecordMetrics> {
+        self.payloads.get(&key).copied()
     }
     pub(super) fn wire_references(
         &self,
@@ -346,6 +500,9 @@ impl NodeIndexes {
     pub(super) fn reference_count(&self, key: NodeKey) -> usize {
         self.references.get(&key).copied().unwrap_or(0)
     }
+    pub(super) fn has_known_pin(&self, pin: BlueprintPinId) -> bool {
+        self.pins.get(&pin).is_some()
+    }
     pub(super) fn live_pin_position(&self, key: NodeKey, pin: BlueprintPinId) -> Option<usize> {
         let slot = self.pins.get(&pin)?;
         (slot.live && slot.owner == key).then_some(slot.index)
@@ -362,25 +519,34 @@ impl NodeIndexes {
     pub(super) fn live_count(&self) -> usize {
         self.live_nodes
     }
+    pub(super) fn live_pin_count(&self) -> usize {
+        self.live_pins
+    }
     pub(super) fn known_count(&self) -> usize {
         self.nodes.len()
     }
     pub(super) fn node_payload(&self, key: NodeKey) -> Option<u64> {
         self.payloads.get(&key).map(|fee| u64::from(fee.native))
     }
-    pub(super) fn float_compact_bytes(&self, key: NodeKey) -> Option<usize> {
+    pub(super) fn node_compact_bytes(&self, key: NodeKey) -> Option<usize> {
         self.payloads
-            .get(&key)?
-            .float_compact
-            .map(|n| n.get() as usize)
+            .get(&key)
+            .map(|metrics| metrics.compact_bytes.get() as usize)
     }
     #[cfg(test)]
-    pub(super) fn payload_fee(&self, key: NodeKey) -> Option<NodePayloadFee> {
+    pub(super) fn payload_fee(&self, key: NodeKey) -> Option<NodeRecordMetrics> {
         self.payloads.get(&key).copied()
     }
     #[cfg(test)]
     pub(super) fn shares_payload_root(&self, other: &Self) -> bool {
         self.payloads.shares_root(&other.payloads)
+    }
+    pub(super) fn pin_text_totals(&self) -> (u64, u64, u64) {
+        (
+            self.pin_id_bytes,
+            self.pin_label_bytes,
+            self.static_declaration_bytes,
+        )
     }
     pub(super) fn payload_native(&self) -> u64 {
         self.payload_native
@@ -396,7 +562,7 @@ impl NodeIndexes {
             node_budget::map::<GraphId, bool>(self.function_graphs.len())?,
             node_budget::map::<GraphId, usize>(self.presentations.len())?,
             node_budget::map::<NodeKey, db::BlobId>(self.insertions.len())?,
-            node_budget::map::<NodeKey, NodePayloadFee>(self.payloads.len())?,
+            node_budget::map::<NodeKey, NodeRecordMetrics>(self.payloads.len())?,
         ])
     }
     pub(super) fn insertion_paths_upper(
@@ -452,6 +618,17 @@ impl NodeIndexes {
             add(self.presentations.replace_value_upper(&graph))?;
         }
         Ok(upper)
+    }
+    pub(super) fn payload_path_upper(
+        &self,
+        key: NodeKey,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        self.payloads
+            .replace_value_upper(&key)
+            .map_err(|_| invalid("payload path source missing"))
     }
     pub(super) fn existing_field_paths_upper(
         &self,
@@ -672,6 +849,46 @@ pub(crate) fn validate_persisted(
 }
 
 impl Working {
+    pub(super) fn common_field_paths_upper(
+        &self,
+        key: NodeKey,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        let members = self
+            .node_tables
+            .get(&key.0)
+            .ok_or_else(|| invalid("public field graph missing"))?;
+        let mut upper = self.indexes().payload_path_upper(key)?;
+        for part in [
+            members.replace_upper(&key.1),
+            self.node_tables.replace_value_upper(&key.0),
+        ] {
+            upper = upper
+                .checked_add(part.map_err(|_| invalid("public record path missing"))?)
+                .map_err(|_| invalid("public record paths overflow"))?;
+        }
+        let insert = if self.changed_nodes.get(&key).is_some() {
+            self.changed_nodes.replace_value_upper(&key)
+        } else {
+            self.changed_nodes.insert_value_upper()
+        }
+        .map_err(|_| invalid("public dirty path invalid"))?;
+        let remove = self
+            .changed_nodes
+            .remove_upper(&key)
+            .map_err(|_| invalid("public dirty removal invalid"))?;
+        upper
+            .checked_add(
+                if insert.staged_shallow_bytes >= remove.staged_shallow_bytes {
+                    insert
+                } else {
+                    remove
+                },
+            )
+            .map_err(|_| invalid("public dirty path overflow"))
+    }
     pub(super) fn node_insert_paths_upper(
         &self,
         graph: GraphId,
@@ -826,34 +1043,15 @@ impl Working {
             node: Arc::new(image.node.clone()),
             presentation: image.presentation.clone(),
         });
-        let mut snapshot = BlueprintSemanticAdapter::new_for_graph(
+        let snapshot = BlueprintSemanticAdapter::new_for_graph(
             delta.asset.into_raw(),
             target,
             revision + 1,
             &editor,
             &self.base.registry,
         )
-        .node_family_snapshot(image.node.id)
-        .expect("created node family");
-        for node in &mut snapshot.nodes {
-            behavior::normalize_graph_node(node);
-            if parse_node_target(&node.reference).is_some() {
-                let eligible = crate::library_error_authoring::error_mode_eligible(
-                    self.base.document.definition(),
-                    &image.node,
-                );
-                if !eligible {
-                    node.affordances
-                        .retain(|a| a.operation.as_str() != "blueprint.library_error_mode");
-                }
-                if let Some(property) = node
-                    .properties
-                    .get_mut(&name("blueprint.library_error_mode"))
-                {
-                    property.mutable = eligible;
-                }
-            }
-        }
+        .author_node_family_snapshot(self.base.document.definition(), &image.node)
+        .expect("created author node family");
         let empty = cell_semantics::SemanticSnapshot::new(snapshot.domain.clone(), revision);
         let mut forward = cell_semantics::diff_complete_snapshots(&empty, &snapshot)
             .map_err(|e| invalid(e.to_string()))?;
@@ -992,6 +1190,29 @@ impl Working {
                 ));
             }
             indexes = indexes.replaced(key, None, Some(&image.node), restore)?;
+            indexes.set_projection(
+                key,
+                super::node_projection_metrics::measure_body(
+                    self.base.asset,
+                    self.base.document.definition(),
+                    key.0,
+                    &image.node,
+                    &self.base.registry,
+                    indexes
+                        .node_compact_bytes(key)
+                        .ok_or_else(|| invalid("insert record metric missing"))?
+                        as u64,
+                    self.base
+                        .environment
+                        .as_ref()
+                        .ok_or_else(|| invalid("insert row environment missing"))?
+                        .row_schema(),
+                    self.signature_metrics
+                        .as_ref()
+                        .ok_or_else(|| invalid("insert cache lookup missing"))?,
+                    |_| Ok(()),
+                )?,
+            )?;
             indexes.set_tail(graph, Some(image.node.id))?;
             indexes.set_previous(key, image.previous)?;
             match members.status(&image.node.id) {
@@ -1099,18 +1320,20 @@ mod payload_fee_tests {
     #[test]
     fn packed_payload_fee_is_layout_bounded_and_checked() {
         assert_eq!(
-            std::mem::size_of::<NodePayloadFee>(),
-            std::mem::size_of::<u64>()
+            std::mem::size_of::<NodeRecordMetrics>(),
+            2 * std::mem::size_of::<u32>()
+                + std::mem::size_of::<NodeBodyProjection>()
+                + 3 * std::mem::size_of::<u32>()
         );
-        assert!(std::mem::align_of::<NodePayloadFee>() <= std::mem::align_of::<u64>());
+        assert!(std::mem::align_of::<NodeRecordMetrics>() <= std::mem::align_of::<u64>());
         assert_eq!(
-            NodePayloadFee::checked(u32::MAX as u64, None)
+            NodeRecordMetrics::checked(u32::MAX as u64, std::num::NonZeroU32::new(1).unwrap())
                 .unwrap()
                 .native,
             u32::MAX
         );
         assert_eq!(
-            NodePayloadFee::checked(u32::MAX as u64 + 1, None)
+            NodeRecordMetrics::checked(u32::MAX as u64 + 1, std::num::NonZeroU32::new(1).unwrap())
                 .unwrap_err()
                 .code,
             ProjectErrorCode::BudgetExceeded
@@ -1188,3 +1411,7 @@ mod pin_position_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "generic_record_metrics_tests.rs"]
+mod generic_record_metrics_tests;

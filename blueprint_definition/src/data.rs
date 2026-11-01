@@ -1,5 +1,4 @@
 use crate::*;
-use cell_id::NamespacedIdGenerator;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,36 +17,8 @@ pub struct NodeData {
 }
 impl NodeData {
     pub fn new(id: NodeId, template: NodeTemplate) -> Self {
-        let ids = NamespacedIdGenerator::new(*id.as_raw());
-        let mut node = Self {
-            id,
-            template,
-            title: template.title().into(),
-            enabled: true,
-            property: NodeProperty::for_template(template),
-            format_text_arguments: 1,
-            dynamic_pins: Vec::new(),
-            pins: (0..Self::pin_count_for(template, 1))
-                .map(|index| {
-                    ids.derive(format!("pin/{}", node_pin(template, 1, index).unwrap().id))
-                })
-                .collect(),
-        };
-        if template == NodeTemplate::Convert {
-            node.dynamic_pins = node_signature(
-                &BlueprintDefinition::new(DefinitionId::from_raw(*id.as_raw())),
-                GraphId::from_raw(*id.as_raw()),
-                &node,
-                &[],
-            )
-            .expect("default conversion signature");
-            node.pins = node
-                .dynamic_pins
-                .iter()
-                .map(|p| ids.derive(format!("pin/{}", p.id)))
-                .collect();
-        }
-        node
+        let source = Self::default_source(id, template);
+        crate::default_source::materialize_default_node_utility(&source)
     }
     fn pin_count_for(template: NodeTemplate, arguments: usize) -> usize {
         if template == NodeTemplate::FormatText {
@@ -79,8 +50,8 @@ impl NodeData {
             || (self.template != NodeTemplate::FormatText && self.format_text_arguments != 1)
             || self.pins.len() != self.pin_count()
             || self.pins.iter().collect::<BTreeSet<_>>().len() != self.pins.len()
-            || std::mem::discriminant(&self.property)
-                != std::mem::discriminant(&NodeProperty::for_template(self.template))
+            || std::mem::discriminant(&self.property.borrowed_source())
+                != std::mem::discriminant(&default_property_source(self.template))
         {
             return Err(DefinitionError::InvalidNode(self.id));
         }

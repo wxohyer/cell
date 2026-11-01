@@ -88,6 +88,12 @@ async fn verify_payload<S: AsyncStorage>(
         Role::Delta => typed::<S, serde_json::Value>(storage, project, reference, b).await,
         Role::Diff => typed::<S, Vec<crate::ProjectChange>>(storage, project, reference, b).await,
         Role::Request => typed::<S, RequestData>(storage, project, reference, b).await,
+        Role::ImportProof => {
+            typed::<S, crate::history::reference_import_proof::ImportProof>(
+                storage, project, reference, b,
+            )
+            .await
+        }
         Role::HistoryNode => typed::<S, HistoryNode>(storage, project, reference, b).await,
         Role::HistoryRoot => typed::<S, HistoryRoot>(storage, project, reference, b).await,
         Role::TerminalResult => typed::<S, TerminalResult>(storage, project, reference, b).await,

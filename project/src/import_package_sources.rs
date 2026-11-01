@@ -124,7 +124,7 @@ pub(super) fn same_current_image(
     image: &crate::ImportPackageSavedImage,
     source: &ImportAssetIdentity,
     sources: &crate::ProjectDomainDescriptors,
-    seal: &crate::SealedImport,
+    seal: &dyn super::super::import_staging::ImportBlobSet,
     staged: &BTreeMap<BlobId, u64>,
 ) -> Result<bool, ProjectCommandError> {
     if source.revision != Some(image.revision) || image.document != node.document {

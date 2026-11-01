@@ -3,7 +3,6 @@ use crate::*;
 use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
-use std::sync::OnceLock;
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
 }
@@ -29,42 +28,9 @@ pub fn schema() -> ProjectDomainSchema {
     schema_ref().clone()
 }
 pub(crate) fn schema_ref() -> &'static ProjectDomainSchema {
-    static SCHEMA: OnceLock<ProjectDomainSchema> = OnceLock::new();
-    SCHEMA.get_or_init(build_schema)
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Local)
 }
-fn build_schema() -> ProjectDomainSchema {
-    let base = crate::behavior::behavior_operation_schema_base_ref();
-    let mut schema = ProjectDomainSchema {
-        schema_version: base.schema_version,
-        domain: base.domain.clone(),
-        operations: base
-            .operations
-            .iter()
-            .filter(|op| {
-                matches!(
-                    op.action.operation.as_str(),
-                    "behavior.variable_create"
-                        | "behavior.variable_set"
-                        | "behavior.variable_delete"
-                )
-            })
-            .cloned()
-            .collect(),
-    };
-    for op in &mut schema.operations {
-        let create = op.action.operation.as_str().ends_with("create");
-        op.action.operation = name(&op.action.operation.as_str().replace("variable_", "local_"));
-        op.target_kinds = [name(if create {
-            "blueprint.graph"
-        } else {
-            "blueprint.local"
-        })]
-        .into_iter()
-        .collect();
-        op.action.description=Some("Lexical variable in one graph only; each invocation frame resets its validated literal default. Binding and runtime references are forbidden.".into());
-    }
-    schema
-}
+
 pub fn append_snapshot(
     snapshot: &mut SemanticSnapshot,
     document: CellId,

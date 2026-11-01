@@ -202,6 +202,7 @@ async fn complete_tables<S: AsyncStorage>(
     .await?;
     for value in [&catalog, &selected_catalog] {
         value.validate(b)?;
+        crate::history::reference_dependencies::validate_catalog(value, b)?;
         require(
             value.project_id == project
                 && value.assets.len() <= MAX_ACTIVE_AUTHORS
@@ -209,8 +210,7 @@ async fn complete_tables<S: AsyncStorage>(
                     .assets
                     .len()
                     .checked_add(value.retired_assets.len())
-                    .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES)
-                && value.dependencies.is_empty(),
+                    .is_some_and(|n| n <= MAX_KNOWN_RESOURCE_IDENTITIES),
             "sparse source registered owner profile",
         )?;
     }

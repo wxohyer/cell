@@ -97,6 +97,7 @@ pub(crate) fn covers_frozen_author(
 
 pub(crate) fn same_resource_business(a: &db::ResourceCatalog, b: &db::ResourceCatalog) -> bool {
     a.project_id == b.project_id
+        && a.dependencies == b.dependencies
         && a.assets.len() == b.assets.len()
         && a.assets.iter().all(|(id, value)| {
             b.assets.get(id).is_some_and(|other| {
@@ -117,6 +118,7 @@ pub(crate) fn canonical_typed_body(
     body: &crate::ProjectDocumentBytes,
     b: &mut refs::Budget,
 ) -> Result<Vec<u8>, ProjectCommandError> {
+    crate::domain_preparation::prepare_environment(adapter, b)?;
     let descriptor = adapter
         .persistence_descriptor()
         .ok_or_else(|| refs::invalid("canonical typed descriptor missing"))?;
@@ -162,6 +164,20 @@ pub(crate) fn canonical_typed_body(
             let bytes = body.materialize(descriptor.max_body_bytes as usize)?;
             scope.resident(bytes.len() as u64)?;
             let result = refs::canonical_author_content(adapter, owner, bytes)?;
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            if (result.len() as u64 > bound || result.capacity() as u64 > capacity)
+                && std::env::var_os("CELL_REFERENCE_BUDGET_TRACE").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+            {
+                eprintln!(
+                    "CANONICAL_TYPED_BOUND_FAIL owner={owner} body_upper={} typed_upper={} source_len={} result_len={} result_capacity={} length_bound={bound} capacity_bound={capacity}",
+                    body.size_upper_bound(),
+                    typed.encoded_size_upper_bound(),
+                    bytes.len(),
+                    result.len(),
+                    result.capacity(),
+                );
+            }
             refs::require(
                 result.len() as u64 <= bound && result.capacity() as u64 <= capacity,
                 "canonical result violates actual typed length/capacity bound",

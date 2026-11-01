@@ -22,15 +22,27 @@ const MAX_DELTA_BYTES: usize = 64 * 1024;
 const MAX_DIFF_BYTES: usize = 128 * 1024;
 const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
+#[path = "incremental_adapter/common_mutation_plan.rs"]
+mod common_mutation_plan;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
 #[path = "incremental_adapter/node_budget.rs"]
 pub(crate) mod node_budget;
 #[path = "incremental_adapter/node_insert.rs"]
 pub(crate) mod node_insert;
+#[path = "incremental_adapter/node_projection_metrics.rs"]
+mod node_projection_metrics;
 #[cfg(test)]
 #[path = "incremental_adapter/property_tests.rs"]
 mod property_tests;
+#[path = "incremental_adapter/property_topology.rs"]
+pub(crate) mod property_topology;
+#[path = "incremental_adapter/signature_cache_budget.rs"]
+mod signature_cache_budget;
+#[path = "incremental_adapter/signature_construction.rs"]
+mod signature_construction;
+#[path = "incremental_adapter/signature_metrics.rs"]
+mod signature_metrics;
 #[path = "incremental_adapter/topology.rs"]
 mod topology;
 #[path = "incremental_adapter/wire_patch.rs"]
@@ -62,6 +74,40 @@ fn json_len<T: Serialize>(value: &T) -> usize {
 }
 fn name(value: &str) -> cell_semantics::SemanticName {
     value.parse().expect("built-in name")
+}
+
+/// Exact local pretty contribution. Streaming keeps this a borrowed record
+/// pass; no String, Value, complete document or snapshot is constructed.
+fn pretty_record_contribution<T: Serialize>(value: &T, indent: usize) -> usize {
+    struct Counter {
+        bytes: usize,
+        lines: usize,
+    }
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.bytes = self
+                .bytes
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("pretty record count overflow"))?;
+            self.lines = self
+                .lines
+                .checked_add(bytes.iter().filter(|byte| **byte == b'\n').count())
+                .ok_or_else(|| std::io::Error::other("pretty record lines overflow"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Counter { bytes: 0, lines: 0 };
+    serde_json::to_writer_pretty(&mut out, value).expect("validated local record");
+    out.bytes
+        .checked_add(
+            out.lines
+                .checked_mul(indent)
+                .expect("bounded local indentation"),
+        )
+        .expect("bounded local contribution")
 }
 
 enum Document {
@@ -185,9 +231,10 @@ struct Base {
     initial_wires: Option<wire_state::ProgramWires>,
     required_enabled: BTreeSet<SemanticRef>,
     references: Vec<ProjectDomainAssetReference>,
-    registry: BlueprintNodeRegistry,
+    registry: Arc<BlueprintNodeRegistry>,
     retained_native: u64,
-    create_profiles: BTreeMap<String, node_budget::CreateProfile>,
+    create_profiles: node_budget::CreateProfiles,
+    environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
 }
 
 #[derive(Clone)]
@@ -208,6 +255,8 @@ struct Working {
     base: Arc<Base>,
     node_tables: NodeTables,
     node_indexes: Option<node_insert::NodeIndexes>,
+    signature_metrics: Option<Arc<signature_metrics::SignatureMetrics>>,
+    signature_native: u64,
     wires: Option<wire_state::ProgramWires>,
     changed_nodes: PersistentAuthorMap<NodeKey, ()>,
     collection_edit_stats: CollectionEditStats,
@@ -354,8 +403,26 @@ pub(crate) fn open_program(
     asset: AssetId,
     bytes: &[u8],
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    // 显式纯候选入口；正式ProjectAdapter只调用下方带已准备env的入口。
+    open_program_with_environment(
+        asset,
+        bytes,
+        node_budget::domain_environment::PreparedEnvironment::utility_only()?,
+    )
+}
+pub(crate) fn open_program_with_environment(
+    asset: AssetId,
+    bytes: &[u8],
+    environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_decode();
-    let document = decode_program(bytes)?;
+    let document = crate::program_document::decode_program_with_host(
+        bytes,
+        &crate::standalone_host::PreparedProgramHost {
+            catalog: environment.catalog(),
+            registry: environment.registry(),
+        },
+    )?;
     if document.attachment.inline_definition().is_none() {
         return Ok(None);
     }
@@ -375,6 +442,7 @@ pub(crate) fn open_program(
         Document::Program(document),
         references,
         PROGRAM_SCHEMA,
+        Some(environment),
     )
     .map(Some)
 }
@@ -391,6 +459,7 @@ pub(crate) fn open_library(
         Document::Library(document),
         references,
         LIBRARY_SCHEMA,
+        None,
     )
     .map(Some)
 }
@@ -400,9 +469,21 @@ fn open(
     document: Document,
     references: Vec<ProjectDomainAssetReference>,
     schema: &'static str,
+    environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let definition = document.definition();
     let standalone = matches!(document, Document::Program(_));
+    let opening = if standalone {
+        Some(node_budget::opening_analysis(
+            bytes,
+            environment
+                .as_ref()
+                .ok_or_else(|| invalid("Program open environment missing"))?,
+            |_| Ok(()),
+        )?)
+    } else {
+        None
+    };
     let mut locations = BTreeMap::new();
     let mut node_tables = NodeTables::default();
     let mut required_enabled = BTreeSet::new();
@@ -463,7 +544,7 @@ fn open(
         }
         groups = groups.inserted(graph.id, entries).0;
     }
-    let node_indexes = if standalone {
+    let mut node_indexes = if standalone {
         Some(node_insert::NodeIndexes::cold(definition)?)
     } else {
         None
@@ -473,9 +554,22 @@ fn open(
     } else {
         None
     };
-    let registry = BlueprintNodeRegistry::new();
+    let registry = environment
+        .as_ref()
+        .map(|env| env.registry_lease())
+        .unwrap_or_else(|| Arc::new(BlueprintNodeRegistry::new()));
     let (profiles, aux_native, retained_native) = if let Some(indexes) = &node_indexes {
-        let profiles = node_budget::create_profiles(asset, definition, &registry)?;
+        let profiles = node_budget::create_profiles(
+            asset,
+            definition,
+            environment
+                .as_ref()
+                .ok_or_else(|| invalid("creation source environment missing"))?,
+            opening.as_ref().map_or(
+                node_budget::type_resolution_cost::TypeResolutionMetrics::default(),
+                |(_, resolution, _)| *resolution,
+            ),
+        )?;
         let doc_native = match &document {
             Document::Program(d) => node_budget::native(d, false)?,
             _ => unreachable!(),
@@ -498,7 +592,10 @@ fn open(
             indexes.payload_native(),
             node_budget::members(indexes.live_count(), 0)?,
             aux_native,
-            node_budget::registry_native(&registry)?,
+            environment
+                .as_ref()
+                .ok_or_else(|| invalid("root environment missing"))?
+                .retained_upper()?,
             node_budget::profiles_native(&profiles)?,
             node_budget::native(&references, false)?,
             node_budget::native(&required_enabled, false)?,
@@ -512,7 +609,7 @@ fn open(
         ])?;
         (profiles, aux_native, retained_native)
     } else {
-        (BTreeMap::new(), 0, 0)
+        (node_budget::CreateProfiles::default(), 0, 0)
     };
     let mut opened = Working {
         groups,
@@ -523,6 +620,8 @@ fn open(
         schema,
         node_tables: node_tables.clone(),
         node_indexes,
+        signature_metrics: None,
+        signature_native: 0,
         wires: wires.clone(),
         aux_native,
         retained_native: 0,
@@ -540,11 +639,44 @@ fn open(
             registry,
             retained_native,
             create_profiles: profiles,
+            environment,
         }),
     };
+    if standalone {
+        let (metrics, native) = signature_construction::build(opened.base.clone())?;
+        opened.signature_metrics = Some(metrics);
+        opened.signature_native = native;
+        let mut meter = node_projection_metrics::MeasurementMeter::new(
+            opening.as_ref().expect("opening credit").2,
+        );
+        let lookup = opened.signature_metrics.as_ref().expect("cold cache");
+        let definition = opened.base.document.definition();
+        let environment = opened.base.environment.as_ref().expect("cold environment");
+        let indexes = opened.node_indexes.as_mut().expect("cold indexes");
+        for graph in &definition.graphs {
+            for node in &graph.data.nodes {
+                let key = (graph.id, node.id);
+                let projection = node_projection_metrics::measure_body(
+                    asset,
+                    definition,
+                    graph.id,
+                    node,
+                    &opened.base.registry,
+                    indexes
+                        .node_compact_bytes(key)
+                        .ok_or_else(|| invalid("cold record metric missing"))?
+                        as u64,
+                    environment.row_schema(),
+                    lookup,
+                    |c| meter.reserve(c),
+                )?;
+                indexes.set_projection(key, projection)?;
+            }
+        }
+    }
     opened.refresh_retained_native()?;
     if standalone {
-        let bound = node_budget::opening_bound_after_reservation(bytes)?;
+        let bound = &opening.as_ref().expect("Program opening analysis").0;
         if opened.retained_native > bound.resident_bytes {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::BudgetExceeded,
@@ -556,6 +688,19 @@ fn open(
 }
 
 impl Working {
+    fn program_host(
+        &self,
+    ) -> Result<crate::standalone_host::PreparedProgramHost<'_>, ProjectCommandError> {
+        let environment = self
+            .base
+            .environment
+            .as_ref()
+            .ok_or_else(|| invalid("standalone Program root has no prepared environment"))?;
+        Ok(crate::standalone_host::PreparedProgramHost {
+            catalog: environment.catalog(),
+            registry: environment.registry(),
+        })
+    }
     fn indexes(&self) -> &node_insert::NodeIndexes {
         self.node_indexes
             .as_ref()
@@ -568,6 +713,7 @@ impl Working {
         };
         self.retained_native = node_budget::sum(&[
             self.base.retained_native,
+            self.signature_native,
             indexes.retained_native()?,
             match (&self.wires, &self.base.initial_wires) {
                 (Some(current), Some(base)) => node_budget::sum(&[
@@ -946,42 +1092,78 @@ impl Working {
                 }
             }
         }
-        image
-            .node
-            .validate()
-            .map_err(|error| invalid(error.to_string()))?;
+        // The exact current typed record was validated when this immutable
+        // root was installed. These closed shared fields cannot alter property,
+        // signature or identity; reuse that source validation instead of
+        // traversing unrelated override trees and reconstructing Pin sets.
+        let preserves_author_record = self.node_indexes.is_some()
+            && matches!(
+                delta.edit,
+                FieldDelta::Title { .. }
+                    | FieldDelta::Enabled { .. }
+                    | FieldDelta::Presentation { .. }
+            );
+        if !preserves_author_record {
+            image
+                .node
+                .validate()
+                .map_err(|error| invalid(error.to_string()))?;
+        }
         if self.base.required_enabled.contains(&delta.target) && !image.node.enabled {
             return Err(invalid(
                 "function graph entry and return must remain enabled",
             ));
         }
-        let text_bytes = self
-            .text_bytes
-            .checked_sub(node_text(&old.node))
-            .and_then(|bytes| bytes.checked_add(node_text(&image.node)))
-            .filter(|bytes| *bytes <= DefinitionLimits::default().text_bytes)
-            .ok_or_else(|| invalid("incremental text budget exceeded"))?;
+        let text_bytes = if preserves_author_record {
+            self.text_bytes
+                .checked_sub(old.node.title.len())
+                .and_then(|bytes| bytes.checked_add(image.node.title.len()))
+        } else {
+            self.text_bytes
+                .checked_sub(node_text(&old.node))
+                .and_then(|bytes| bytes.checked_add(node_text(&image.node)))
+        }
+        .filter(|bytes| *bytes <= DefinitionLimits::default().text_bytes)
+        .ok_or_else(|| invalid("incremental text budget exceeded"))?;
         let node_changed = !Arc::ptr_eq(&old.node, &image.node);
-        let mode_change = matches!(delta.edit, FieldDelta::LibraryErrorMode { .. });
+        let public_metrics = self
+            .node_indexes
+            .as_ref()
+            .and_then(|indexes| indexes.record_metrics(key))
+            .map(|metric| {
+                node_projection_metrics::public_replacement(
+                    metric,
+                    &old.node,
+                    &image.node,
+                    &delta.edit,
+                )
+            })
+            .transpose()?
+            .flatten();
         let node_len = |node: &NodeData| {
-            if mode_change {
-                // A signature changes JSON shape. Account for the actual pretty
-                // encoding and its containing indentation, not compact byte growth.
-                let text = serde_json::to_string_pretty(node).expect("validated node");
-                let indent = match &self.base.document {
-                    Document::Program(_) => 16,
-                    Document::Library(_) => 12,
-                    Document::Definition(_) => 10,
-                };
-                text.len() + text.bytes().filter(|byte| *byte == b'\n').count() * indent
-            } else {
-                json_len(node)
-            }
+            // Only shared Title/Enabled retain JSON shape and use their cached
+            // compact substitution below. Other touched records can add/remove
+            // nested fields; count the real pretty stream and outer indentation.
+            let indent = match &self.base.document {
+                Document::Program(_) => 16,
+                Document::Library(_) => 12,
+                Document::Definition(_) => 10,
+            };
+            pretty_record_contribution(node, indent)
         };
-        let old_len = if node_changed { node_len(&old.node) } else { 0 }
-            + old.presentation.as_ref().map_or(0, json_len);
+        let old_len = if node_changed {
+            if public_metrics.is_some() {
+                self.indexes()
+                    .node_compact_bytes(key)
+                    .expect("public source record metric")
+            } else {
+                node_len(&old.node)
+            }
+        } else {
+            0
+        } + old.presentation.as_ref().map_or(0, json_len);
         let new_len = if node_changed {
-            node_len(&image.node)
+            public_metrics.map_or_else(|| node_len(&image.node), |m| m.compact_bytes.get() as usize)
         } else {
             0
         } + image.presentation.as_ref().map_or(0, json_len);
@@ -999,7 +1181,38 @@ impl Working {
             .ok_or_else(|| invalid("incremental document byte budget exceeded"))?;
         let changed = self.base_image(key) != Some(&image);
         let node_indexes = if let Some(indexes) = &self.node_indexes {
-            let mut indexes = indexes.replaced(key, Some(&old.node), Some(&image.node), false)?;
+            let mut indexes = indexes.replaced_using_metrics(
+                key,
+                Some(&old.node),
+                Some(&image.node),
+                false,
+                public_metrics,
+            )?;
+            if public_metrics.is_none() && !Arc::ptr_eq(&old.node, &image.node) {
+                indexes.set_projection(
+                    key,
+                    node_projection_metrics::measure_body(
+                        self.base.asset,
+                        self.base.document.definition(),
+                        key.0,
+                        &image.node,
+                        &self.base.registry,
+                        indexes
+                            .node_compact_bytes(key)
+                            .ok_or_else(|| invalid("replacement record metric missing"))?
+                            as u64,
+                        self.base
+                            .environment
+                            .as_ref()
+                            .ok_or_else(|| invalid("replacement row environment missing"))?
+                            .row_schema(),
+                        self.signature_metrics
+                            .as_ref()
+                            .ok_or_else(|| invalid("record cache lookup missing"))?,
+                        |_| Ok(()),
+                    )?,
+                )?;
+            }
             indexes.update_presentation(
                 key.0,
                 old.presentation.is_some(),
@@ -1037,6 +1250,8 @@ impl Working {
             base: self.base.clone(),
             node_tables,
             node_indexes,
+            signature_metrics: self.signature_metrics.clone(),
+            signature_native: self.signature_native,
             wires: self.wires.clone(),
             changed_nodes,
             collection_edit_stats,
@@ -2184,7 +2399,7 @@ impl Working {
         }
         cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
         let (_, before) = self.image(&request.target)?;
-        let (_, target, id) = parse_node_target(&request.target)
+        let (_, target, _id) = parse_node_target(&request.target)
             .ok_or_else(|| invalid("complete library mode node required"))?;
         let GraphTarget::Definition { graph, .. } = target;
         let mode = crate::library_error_authoring::parse_error_mode(
@@ -2241,16 +2456,16 @@ impl Working {
         let (_, after) = applied.image(&request.target)?;
         let before_editor = self.editor(&before);
         let after_editor = applied.editor(&after);
-        let mut old_snapshot = BlueprintSemanticAdapter::new_for_graph(
+        let old_snapshot = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
             target,
             revision,
             &before_editor,
             &self.base.registry,
         )
-        .node_family_snapshot(id)
-        .expect("indexed mode node");
-        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+        .author_node_family_snapshot(self.base.document.definition(), &before.node)
+        .expect("indexed mode author node");
+        let new_snapshot = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
             target,
             revision
@@ -2259,11 +2474,8 @@ impl Working {
             &after_editor,
             &self.base.registry,
         )
-        .node_family_snapshot(id)
-        .expect("mode retains node");
-        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
-            behavior::normalize_graph_node(node);
-        }
+        .author_node_family_snapshot(self.base.document.definition(), &after.node)
+        .expect("mode retains author node");
         let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
             .map_err(|error| invalid(error.to_string()))?;
         let mut reverse_diff =
@@ -2286,6 +2498,313 @@ impl Working {
         }
         if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
             return Ok(None);
+        }
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+}
+
+impl Working {
+    fn prepare_topology_with_birth(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.property_set" {
+            self.prepare_property_topology(asset, revision, request, birth)
+        } else {
+            self.prepare_topology(asset, revision, request)
+        }
+    }
+    fn prepare_action_with_birth(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.node_create" {
+            if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA
+            {
+                return Ok(None);
+            }
+            return Err(invalid(
+                "node_create requires the original Project command preparation context",
+            ));
+        }
+        if self.schema == PROGRAM_SCHEMA
+            && matches!(
+                request.operation.as_str(),
+                "blueprint.pin_connect" | "blueprint.pin_disconnect"
+            )
+        {
+            return self.prepare_wire_patch(asset, revision, request);
+        }
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_delete"
+                | "blueprint.nodes_delete"
+                | "blueprint.pin_connect"
+                | "blueprint.pin_disconnect"
+        ) {
+            return self.prepare_topology_with_birth(asset, revision, request, birth);
+        }
+        if request.operation.as_str() == "blueprint.organize" {
+            return self.prepare_organization(asset, revision, request);
+        }
+        if request.operation.as_str() == "blueprint.library_error_mode" {
+            return self.prepare_error_mode(asset, revision, request);
+        }
+        if let Some(proof) = self.prepare_override_noop(asset, revision, request)? {
+            return Ok(Some(proof));
+        }
+        if let Some(proof) = self.prepare_context_noop(asset, revision, request)? {
+            return Ok(Some(proof));
+        }
+
+        if matches!(
+            request.operation.as_str(),
+            "behavior.variable_set" | "behavior.interface_set"
+        ) {
+            return self.prepare_member(asset, revision, request);
+        }
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_move" | "blueprint.nodes_move"
+        ) {
+            return self.prepare_moves(asset, revision, request).map(Some);
+        }
+        if !matches!(
+            request.operation.as_str(),
+            "blueprint.property_set" | "blueprint.node_move"
+        ) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "incremental author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("incremental action owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let (_, target, id) = parse_node_target(&request.target)
+            .ok_or_else(|| invalid("complete node target required"))?;
+        let property = if request.operation.as_str() == "blueprint.property_set" {
+            let SemanticValue::Text(property) =
+                crate::project_adapter::argument(request, "blueprint.property_name")?
+            else {
+                return Err(invalid("property name must be text"));
+            };
+            if matches!(before.node.property, NodeProperty::PrintString(_))
+                && !matches!(self.base.document, Document::Program(_))
+                && !matches!(property.as_str(), "blueprint.title" | "blueprint.enabled")
+            {
+                return Ok(None);
+            }
+            if !matches!(
+                property.as_str(),
+                "blueprint.title"
+                    | "blueprint.enabled"
+                    | "blueprint.value"
+                    | "blueprint.library_input"
+                    | "blueprint.library_parameter"
+                    | "blueprint.library_context"
+                    | "blueprint.print_to_screen"
+                    | "blueprint.print_to_log"
+                    | "blueprint.duration"
+                    | "blueprint.text_color"
+                    | "blueprint.key"
+                    | "blueprint.text"
+            ) || (property == "blueprint.value"
+                && (!fixed_property(&before.node.property)
+                    || before.node.template.requires_definition_context()))
+            {
+                return self.prepare_topology_with_birth(asset, revision, request, birth);
+            }
+            Some(property.as_str())
+        } else {
+            None
+        };
+        if matches!(property, Some("blueprint.title" | "blueprint.enabled"))
+            && self.schema == PROGRAM_SCHEMA
+        {
+            if let Some(result) = self.prepare_common_field(asset, revision, request)? {
+                return Ok(Some(result));
+            }
+            return self.prepare_topology_with_birth(asset, revision, request, birth);
+        }
+        // Large touched nodes use the full adapter rather than unbounded scalar receipts.
+        if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
+            return self.prepare_topology_with_birth(asset, revision, request, birth);
+        }
+        let registry = &self.base.registry;
+        let mut editor = self.editor(&before);
+        let old_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision,
+            &editor,
+            registry,
+        )
+        .author_node_family_snapshot(self.base.document.definition(), &before.node)
+        .expect("indexed author node");
+        if let Some(
+            property @ ("blueprint.library_input"
+            | "blueprint.library_parameter"
+            | "blueprint.library_context"),
+        ) = property
+        {
+            let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
+            if property == "blueprint.library_context" {
+                crate::function_library::apply_context(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    value,
+                )?;
+            } else {
+                crate::function_library::apply_override(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    property,
+                    value,
+                )?;
+            }
+        } else {
+            editor = crate::project_adapter::apply_semantic_request_to_owned_candidate(
+                editor,
+                registry,
+                asset.into_raw(),
+                target,
+                request,
+            )?;
+        }
+        let edited = editor.node(id).expect("scalar reducer retains node");
+        self.base
+            .document
+            .validate_library_context(&edited.property)?;
+        let edit = match property {
+            Some("blueprint.title") => FieldDelta::Title {
+                before: before.node.title.clone(),
+                after: edited.title.clone(),
+            },
+            Some("blueprint.enabled") => FieldDelta::Enabled {
+                before: before.node.enabled,
+                after: edited.enabled,
+            },
+            Some(_) => FieldDelta::Property {
+                before: before.node.property.clone(),
+                after: edited.property.clone(),
+            },
+            None => FieldDelta::Presentation {
+                before: before.presentation.clone(),
+                after: Some(NodePresentation {
+                    position: [edited.position.x, edited.position.y],
+                    size: [edited.size.x, edited.size.y],
+                }),
+            },
+        };
+        let delta = NodeDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            edit,
+        };
+        if json_len(&delta) > MAX_DELTA_BYTES {
+            return self.prepare_topology_with_birth(asset, revision, request, birth);
+        }
+        // Prepare validates the exact reversible payload before any Project mutation.
+        let applied = self.apply(&delta, false)?;
+        let (_, after_image) = applied.image(&request.target)?;
+        let (field, old, new) = match &delta.edit {
+            FieldDelta::Title { before, after } => {
+                ("behavior.node_title", json(before)?, json(after)?)
+            }
+            FieldDelta::Enabled { before, after } => {
+                ("behavior.node_enabled", json(before)?, json(after)?)
+            }
+            FieldDelta::Property { before, after } => {
+                ("behavior.node_property", json(before)?, json(after)?)
+            }
+            FieldDelta::LibraryErrorMode { .. } => {
+                unreachable!("mode has its own complete receipt")
+            }
+            FieldDelta::Presentation { before, after } => {
+                ("behavior.node_presentation", json(before)?, json(after)?)
+            }
+        };
+        let unchanged = exact_json_eq(&old, &new);
+        let property_noop = unchanged
+            && matches!(self.base.document, Document::Program(_))
+            && request.operation.as_str() == "blueprint.property_set"
+            && !crate::function_library::is_override_request(request)
+            && !crate::function_library::is_context_request(request)
+            && exact_json_eq(before.node.as_ref(), &crate::NodeData::from(edited));
+        // An exact no-op needs no successor revision. The full reducer and identity
+        // checks above still run at the revision ceiling; actual edits must advance.
+        let next_revision = if property_noop {
+            revision
+        } else {
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?
+        };
+        let new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            next_revision,
+            &editor,
+            registry,
+        )
+        .author_node_family_snapshot(self.base.document.definition(), &after_image.node)
+        .expect("scalar reducer retains author node");
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        if !unchanged {
+            let change = |before, after| SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name(field),
+                before: Some(SemanticValue::Text(
+                    serde_json::to_string(&before).expect("typed field"),
+                )),
+                after: Some(SemanticValue::Text(
+                    serde_json::to_string(&after).expect("typed field"),
+                )),
+            };
+            diff.changes.insert(0, change(old.clone(), new.clone()));
+            reverse_diff.changes.insert(0, change(new, old));
+        }
+        if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
+            return self.prepare_topology_with_birth(asset, revision, request, birth);
+        }
+        if property_noop {
+            if !diff.changes.is_empty() || !reverse_diff.changes.is_empty() {
+                return Err(invalid("unchanged property has nonempty semantic diff"));
+            }
+            // This transient proof is bound to the request and author revision.
+            // It is re-executed by is_noop_action and never enters history.
+            let proof = serde_json::json!({"property_noop": {
+                "revision": revision, "request": request, "delta": delta,
+            }});
+            if json_len(&proof) > MAX_DELTA_BYTES {
+                return self.prepare_topology_with_birth(asset, revision, request, birth);
+            }
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: proof,
+                diff,
+                reverse_diff,
+            }));
         }
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,
@@ -2471,6 +2990,17 @@ impl ProjectDomainWorkingState for Working {
             })?;
             return self.prepare_node_insert(asset, revision, request, context);
         }
+        if self.schema == PROGRAM_SCHEMA
+            && matches!(self.base.document, Document::Program(_))
+            && request.operation.as_str() == "blueprint.property_set"
+        {
+            let birth = context
+                .map(|context| {
+                    crate::property_pin_birth::PropertyPinBirth::from_context(asset, context)
+                })
+                .transpose()?;
+            return self.prepare_action_with_birth(asset, revision, request, birth.as_ref());
+        }
         self.prepare_action(asset, revision, request)
     }
     fn prepare_action(
@@ -2479,283 +3009,7 @@ impl ProjectDomainWorkingState for Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if request.operation.as_str() == "blueprint.node_create" {
-            if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA
-            {
-                return Ok(None);
-            }
-            return Err(invalid(
-                "node_create requires the original Project command preparation context",
-            ));
-        }
-        if self.schema == PROGRAM_SCHEMA
-            && matches!(
-                request.operation.as_str(),
-                "blueprint.pin_connect" | "blueprint.pin_disconnect"
-            )
-        {
-            return self.prepare_wire_patch(asset, revision, request);
-        }
-        if matches!(
-            request.operation.as_str(),
-            "blueprint.node_delete"
-                | "blueprint.nodes_delete"
-                | "blueprint.pin_connect"
-                | "blueprint.pin_disconnect"
-        ) {
-            return self.prepare_topology(asset, revision, request);
-        }
-        if request.operation.as_str() == "blueprint.organize" {
-            return self.prepare_organization(asset, revision, request);
-        }
-        if request.operation.as_str() == "blueprint.library_error_mode" {
-            return self.prepare_error_mode(asset, revision, request);
-        }
-        if let Some(proof) = self.prepare_override_noop(asset, revision, request)? {
-            return Ok(Some(proof));
-        }
-        if let Some(proof) = self.prepare_context_noop(asset, revision, request)? {
-            return Ok(Some(proof));
-        }
-
-        if matches!(
-            request.operation.as_str(),
-            "behavior.variable_set" | "behavior.interface_set"
-        ) {
-            return self.prepare_member(asset, revision, request);
-        }
-        if matches!(
-            request.operation.as_str(),
-            "blueprint.node_move" | "blueprint.nodes_move"
-        ) {
-            return self.prepare_moves(asset, revision, request).map(Some);
-        }
-        if !matches!(
-            request.operation.as_str(),
-            "blueprint.property_set" | "blueprint.node_move"
-        ) {
-            return Ok(None);
-        }
-        if request.expected_revision != Some(revision) {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RevisionConflict,
-                "incremental author revision changed",
-            ));
-        }
-        if asset != self.base.asset || request.dry_run {
-            return Err(invalid("incremental action owner or dry-run differs"));
-        }
-        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
-        let (_, before) = self.image(&request.target)?;
-        let (_, target, id) = parse_node_target(&request.target)
-            .ok_or_else(|| invalid("complete node target required"))?;
-        let property = if request.operation.as_str() == "blueprint.property_set" {
-            let SemanticValue::Text(property) =
-                crate::project_adapter::argument(request, "blueprint.property_name")?
-            else {
-                return Err(invalid("property name must be text"));
-            };
-            if matches!(before.node.property, NodeProperty::PrintString(_))
-                && !matches!(self.base.document, Document::Program(_))
-                && !matches!(property.as_str(), "blueprint.title" | "blueprint.enabled")
-            {
-                return Ok(None);
-            }
-            if !matches!(
-                property.as_str(),
-                "blueprint.title"
-                    | "blueprint.enabled"
-                    | "blueprint.value"
-                    | "blueprint.library_input"
-                    | "blueprint.library_parameter"
-                    | "blueprint.library_context"
-                    | "blueprint.print_to_screen"
-                    | "blueprint.print_to_log"
-                    | "blueprint.duration"
-                    | "blueprint.text_color"
-                    | "blueprint.key"
-                    | "blueprint.text"
-            ) || (property == "blueprint.value"
-                && (!fixed_property(&before.node.property)
-                    || before.node.template.requires_definition_context()))
-            {
-                return self.prepare_topology(asset, revision, request);
-            }
-            Some(property.as_str())
-        } else {
-            None
-        };
-        // Large touched nodes use the full adapter rather than unbounded scalar receipts.
-        if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
-            return self.prepare_topology(asset, revision, request);
-        }
-        let registry = &self.base.registry;
-        let mut editor = self.editor(&before);
-        let mut old_snapshot = BlueprintSemanticAdapter::new_for_graph(
-            asset.into_raw(),
-            target,
-            revision,
-            &editor,
-            registry,
-        )
-        .node_family_snapshot(id)
-        .expect("indexed node");
-        if let Some(
-            property @ ("blueprint.library_input"
-            | "blueprint.library_parameter"
-            | "blueprint.library_context"),
-        ) = property
-        {
-            let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
-            if property == "blueprint.library_context" {
-                crate::function_library::apply_context(
-                    self.base.document.definition(),
-                    &mut editor.node_mut(id).expect("indexed node").property,
-                    value,
-                )?;
-            } else {
-                crate::function_library::apply_override(
-                    self.base.document.definition(),
-                    &mut editor.node_mut(id).expect("indexed node").property,
-                    property,
-                    value,
-                )?;
-            }
-        } else {
-            editor = crate::project_adapter::apply_semantic_request_to_owned_candidate(
-                editor,
-                registry,
-                asset.into_raw(),
-                target,
-                request,
-            )?;
-        }
-        let edited = editor.node(id).expect("scalar reducer retains node");
-        self.base
-            .document
-            .validate_library_context(&edited.property)?;
-        let edit = match property {
-            Some("blueprint.title") => FieldDelta::Title {
-                before: before.node.title.clone(),
-                after: edited.title.clone(),
-            },
-            Some("blueprint.enabled") => FieldDelta::Enabled {
-                before: before.node.enabled,
-                after: edited.enabled,
-            },
-            Some(_) => FieldDelta::Property {
-                before: before.node.property.clone(),
-                after: edited.property.clone(),
-            },
-            None => FieldDelta::Presentation {
-                before: before.presentation.clone(),
-                after: Some(NodePresentation {
-                    position: [edited.position.x, edited.position.y],
-                    size: [edited.size.x, edited.size.y],
-                }),
-            },
-        };
-        let delta = NodeDelta {
-            schema_version: 1,
-            asset,
-            target: request.target.clone(),
-            edit,
-        };
-        if json_len(&delta) > MAX_DELTA_BYTES {
-            return self.prepare_topology(asset, revision, request);
-        }
-        // Prepare validates the exact reversible payload before any Project mutation.
-        self.apply(&delta, false)?;
-        let (field, old, new) = match &delta.edit {
-            FieldDelta::Title { before, after } => {
-                ("behavior.node_title", json(before)?, json(after)?)
-            }
-            FieldDelta::Enabled { before, after } => {
-                ("behavior.node_enabled", json(before)?, json(after)?)
-            }
-            FieldDelta::Property { before, after } => {
-                ("behavior.node_property", json(before)?, json(after)?)
-            }
-            FieldDelta::LibraryErrorMode { .. } => {
-                unreachable!("mode has its own complete receipt")
-            }
-            FieldDelta::Presentation { before, after } => {
-                ("behavior.node_presentation", json(before)?, json(after)?)
-            }
-        };
-        let unchanged = exact_json_eq(&old, &new);
-        let property_noop = unchanged
-            && matches!(self.base.document, Document::Program(_))
-            && request.operation.as_str() == "blueprint.property_set"
-            && !crate::function_library::is_override_request(request)
-            && !crate::function_library::is_context_request(request)
-            && exact_json_eq(before.node.as_ref(), &crate::NodeData::from(edited));
-        // An exact no-op needs no successor revision. The full reducer and identity
-        // checks above still run at the revision ceiling; actual edits must advance.
-        let next_revision = if property_noop {
-            revision
-        } else {
-            revision
-                .checked_add(1)
-                .ok_or_else(|| invalid("author revision exhausted"))?
-        };
-        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
-            asset.into_raw(),
-            target,
-            next_revision,
-            &editor,
-            registry,
-        )
-        .node_family_snapshot(id)
-        .expect("scalar reducer retains node");
-        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
-            behavior::normalize_graph_node(node);
-        }
-        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
-            .map_err(|error| invalid(error.to_string()))?;
-        let mut reverse_diff =
-            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
-                .map_err(|error| invalid(error.to_string()))?;
-        if !unchanged {
-            let change = |before, after| SemanticChange::PropertyChanged {
-                target: request.target.clone(),
-                property: name(field),
-                before: Some(SemanticValue::Text(
-                    serde_json::to_string(&before).expect("typed field"),
-                )),
-                after: Some(SemanticValue::Text(
-                    serde_json::to_string(&after).expect("typed field"),
-                )),
-            };
-            diff.changes.insert(0, change(old.clone(), new.clone()));
-            reverse_diff.changes.insert(0, change(new, old));
-        }
-        if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
-            return self.prepare_topology(asset, revision, request);
-        }
-        if property_noop {
-            if !diff.changes.is_empty() || !reverse_diff.changes.is_empty() {
-                return Err(invalid("unchanged property has nonempty semantic diff"));
-            }
-            // This transient proof is bound to the request and author revision.
-            // It is re-executed by is_noop_action and never enters history.
-            let proof = serde_json::json!({"property_noop": {
-                "revision": revision, "request": request, "delta": delta,
-            }});
-            if json_len(&proof) > MAX_DELTA_BYTES {
-                return self.prepare_topology(asset, revision, request);
-            }
-            return Ok(Some(ProjectDomainDeltaResult {
-                delta: proof,
-                diff,
-                reverse_diff,
-            }));
-        }
-        Ok(Some(ProjectDomainDeltaResult {
-            delta: json(&delta)?,
-            diff,
-            reverse_diff,
-        }))
+        self.prepare_action_with_birth(asset, revision, request, None)
     }
     fn transition(
         &self,
@@ -2764,6 +3018,10 @@ impl ProjectDomainWorkingState for Working {
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid("no-op proof cannot be replayed"));
+        }
+        if delta.get("property_topology").is_some() {
+            let delta = property_topology::decode(self.base.asset, delta, true)?;
+            return self.apply_property_topology(&delta, reverse);
         }
         if delta.get("wire_patch").is_some() {
             if self.schema != PROGRAM_SCHEMA {

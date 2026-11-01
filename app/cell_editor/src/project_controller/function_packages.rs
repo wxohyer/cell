@@ -28,6 +28,7 @@ impl ProjectController {
             return error;
         }
         let session = self.session.as_ref().unwrap().clone();
+        let generation = self.session_binding_generation;
         #[cfg(feature = "memory-authoring-test")]
         let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
             match session.edit_cursor() {
@@ -153,7 +154,10 @@ impl ProjectController {
                     }
                 };
                 if let Ok(applied) = &result
-                    && applied.status != ProjectCommandStatus::Applied
+                    && !matches!(
+                        applied.status,
+                        ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+                    )
                     && let Err(cleanup) = session.cancel_import(&run, context.clone()).await
                 {
                     return ProjectTaskEvent::PackageImportCleanupRequired {
@@ -167,7 +171,13 @@ impl ProjectController {
                         ),
                     };
                 }
-                ProjectTaskEvent::PackageImportCompleted { result }
+                ProjectTaskEvent::PackageImportCompleted {
+                    project: selected.project,
+                    session,
+                    generation,
+                    label: "导入外部函数包".into(),
+                    result,
+                }
             },
             "正在校验并导入外部函数包…".into(),
         )

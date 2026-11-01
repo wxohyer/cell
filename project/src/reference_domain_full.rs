@@ -582,9 +582,12 @@ pub(crate) async fn prepare_after_witness<S: AsyncStorage>(
     .await?;
     verified.merge_charged(&publication, &mut input.budget)?;
     reserve(upper, &mut input.budget)?;
-    refs::require(
-        body.referenced_assets().is_empty(),
-        "Full first profile rejects source dependencies",
+    super::reference_dependencies::validate_current_owner(
+        &input.source.catalog,
+        *asset,
+        adapter.domain().as_str(),
+        body.referenced_assets(),
+        &mut input.budget,
     )?;
     let before = input
         .owners

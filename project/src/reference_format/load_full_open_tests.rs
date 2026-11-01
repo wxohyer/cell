@@ -192,6 +192,8 @@ impl Fixture {
         let body = ProjectDocumentBytes::with_baseline(Arc::new(Body), b"body".to_vec());
         let found = ResolvedImage {
             record: Image {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 id,
                 owner: self.owner,
                 author_revision: 1,
@@ -417,6 +419,8 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
         for revision in 2..=4 {
             let id: ImageId = ids.generate();
             let record = Image {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 id,
                 owner: f.owner,
                 author_revision: revision,

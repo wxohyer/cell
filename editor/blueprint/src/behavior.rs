@@ -5,7 +5,6 @@ use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 #[cfg(test)]
 #[path = "schema_cache_tests.rs"]
@@ -31,9 +30,18 @@ pub trait BehaviorHost<R, L> {
         false
     }
 
-    fn host_operation_specs(&self) -> Vec<blueprint::HostOperationSpec> {
-        blueprint::builtin_operation_specs()
+    fn host_operation_specs(&self) -> std::borrow::Cow<'_, [blueprint::HostOperationSpec]> {
+        std::borrow::Cow::Owned(blueprint::builtin_operation_specs())
     }
+    fn semantic_registry(&self) -> Option<&BlueprintNodeRegistry> {
+        None
+    }
+    /// Only the private Program composition host defers intermediate node
+    /// ordering. Independent snapshots keep their canonical public order.
+    fn defer_snapshot_node_order(&self) -> bool {
+        false
+    }
+
     fn local_from_reference(&self, reference: &SemanticRef) -> Result<L, ProjectCommandError>;
     fn local_matches_reference(
         &self,
@@ -384,17 +392,32 @@ fn semantic_node(reference: SemanticRef, label: String, operations: &[&str]) -> 
 pub fn normalize_graph_node(node: &mut SemanticNode) {
     node.state.selected = false;
     node.state.status = None;
-    let catalog = behavior_operation_catalog();
     node.affordances = node
         .affordances
         .iter()
-        .filter_map(|action| {
-            catalog
-                .action_index
-                .get(&action.operation)
-                .map(|index| catalog.schema.operations[*index].action.clone())
-        })
+        .filter_map(|action| crate::schema_environment::behavior_action(&action.operation).cloned())
         .collect();
+}
+
+/// 同一作者定义的完整与局部投影共用此规则。此处只修正语义描述，
+/// 不决定存储算法或费用；函数参数、覆盖值与绑定等作者字段完整保留。
+pub(crate) fn normalize_author_node_row(
+    definition: &BlueprintDefinition,
+    author: &NodeData,
+    row: &mut SemanticNode,
+) {
+    normalize_graph_node(row);
+    let eligible = crate::library_error_authoring::error_mode_eligible(definition, author);
+    if !eligible {
+        row.affordances
+            .retain(|action| action.operation.as_str() != "blueprint.library_error_mode");
+    }
+    if let Some(property) = row
+        .properties
+        .get_mut(&name("blueprint.library_error_mode"))
+    {
+        property.mutable = eligible;
+    }
 }
 /// Complete graph persistence record delta used by local Applied projections.
 pub fn expected_graph_record_diff(
@@ -611,7 +634,10 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         for graph in &definition.graphs {
             let editor = BlueprintEditor::from_graph_data(&graph.data)
                 .map_err(|error| failure(error.to_string()))?;
-            let registry = BlueprintNodeRegistry::new();
+            let registry = host
+                .semantic_registry()
+                .map(std::borrow::Cow::Borrowed)
+                .unwrap_or_else(|| std::borrow::Cow::Owned(BlueprintNodeRegistry::new()));
             let target = GraphTarget::Definition {
                 definition: definition.id,
                 graph: graph.id,
@@ -619,30 +645,14 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut nodes = BlueprintSemanticAdapter::new_for_graph(
                 document, target, revision, &editor, &registry,
             )
-            .complete_snapshot()
+            .complete_author_snapshot_with_order(
+                definition,
+                &graph.data.nodes,
+                host.defer_snapshot_node_order(),
+            )
+            .ok_or_else(|| failure("author and graph projection order differs"))?
             .nodes;
             for node in &mut nodes {
-                // Persistent diffs never carry transient editor selection or run status.
-                normalize_graph_node(node);
-                if let Some((_, _, id)) = crate::parse_node_target(&node.reference) {
-                    if let Some(author) =
-                        graph.data.nodes.iter().find(|candidate| candidate.id == id)
-                    {
-                        let eligible =
-                            crate::library_error_authoring::error_mode_eligible(definition, author);
-                        if !eligible {
-                            node.affordances.retain(|action| {
-                                action.operation.as_str() != "blueprint.library_error_mode"
-                            });
-                        }
-                        if let Some(property) = node
-                            .properties
-                            .get_mut(&name("blueprint.library_error_mode"))
-                        {
-                            property.mutable = eligible;
-                        }
-                    }
-                }
                 if node.reference == graph_semantic_ref(document, target) {
                     node.label = graph.name.clone();
                     contained(node, definition_ref(document, definition.id));
@@ -938,398 +948,25 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         crate::local_authoring::append_snapshot(&mut snapshot, document, &current.definition)?;
         crate::type_authoring::append_snapshot(&mut snapshot, document, &current.definition)?;
     }
-    snapshot.canonicalize();
+    if host.defer_snapshot_node_order() {
+        snapshot.canonicalize_metadata();
+    } else {
+        snapshot.canonicalize();
+    }
     Ok(snapshot)
 }
 
-fn parameter(
-    key: &str,
-    kind: SemanticValueKind,
-    required: bool,
-    description: &str,
-) -> SemanticParameter {
-    SemanticParameter {
-        name: name(key),
-        label: key.into(),
-        description: Some(description.into()),
-        schema: SemanticValueSchema {
-            kind: Some(kind),
-            required,
-            ..Default::default()
-        },
-    }
-}
-fn text_parameter(key: &str, required: bool) -> SemanticParameter {
-    parameter(
-        key,
-        SemanticValueKind::Text,
-        required,
-        "Nonempty bounded UTF-8 text, max 1024 bytes",
-    )
-}
-fn type_parameter(required: bool) -> SemanticParameter {
-    let mut value = text_parameter("behavior.type", required);
-    value.schema.kind = None;
-    value.description=Some("Scalar protocol name, or exact named/imported type value from authorized query. One tagged type is authority; no separate type_ref.".into());
-    value.schema.allowed = [
-        "boolean", "integer", "number", "string", "text", "name", "color", "vector", "object",
-        "handle", "resource", "any",
-    ]
-    .into_iter()
-    .map(|value| SemanticValue::Text(value.into()))
-    .collect();
-    value.schema.allowed.clear();
-    value
-}
-fn value_parameter(required: bool) -> SemanticParameter {
-    parameter(
-        "behavior.value",
-        SemanticValueKind::Object,
-        required,
-        "Object keys behavior.kind and behavior.value: kind=boolean/integer/number/string/text/name/color/vector/binding/none/array/struct/enum; compound value Object has behavior.type (tagged named/imported type), array behavior.items List, struct behavior.fields List of {behavior.id:FieldId Text,behavior.value:nested AuthorValue}, enum behavior.variant:VariantId Text; bounded depth32/nodes16384; no nested Binding; value=Bool/Integer/Number/Text/4-number List/3-number List/typed BindingId Text/Null, respectively. Unknown keys and incompatible types are rejected.",
-    )
-}
-fn ports_parameter(key: &str) -> SemanticParameter {
-    let mut p = parameter(
-        key,
-        SemanticValueKind::List,
-        false,
-        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
-    );
-    p.schema.item = Some(Box::new(SemanticValueSchema::of_kind(
-        SemanticValueKind::Object,
-    )));
-    p
-}
-fn reference_parameter(key: &str) -> SemanticParameter {
-    parameter(
-        key,
-        SemanticValueKind::Reference,
-        false,
-        "Complete document/path/kind identity in this owner and definition; no bare UUID aliases",
-    )
-}
-fn interface_parameters(required: bool) -> Vec<SemanticParameter> {
-    let mut kind = text_parameter("behavior.kind", required);
-    kind.schema.allowed = ["property", "command", "event", "function", "task"]
-        .into_iter()
-        .map(|kind| SemanticValue::Text(kind.into()))
-        .collect();
-    let mut mode = text_parameter("behavior.mode", false);
-    mode.schema.allowed = [
-        SemanticValue::Text("read_only".into()),
-        SemanticValue::Text("read_write".into()),
-    ]
-    .into();
-    mode.description=Some("Property only. read_only generates one value output; read_write generates distinct value input/output of the bound variable type. New create defaults read_write only when a real variable is linked and neither inputs nor outputs argument was supplied. Explicit interface_set mode repairs an empty Property; it never overwrites explicit ports.".into());
-    kind.description=Some("Property: link behavior.variable, exactly one output and optional matching input; mode can generate canonical fresh PortIds. Command: graph, optional input, no public output. Function: graph, optional input/output and matching Return. Event: link behavior.event; inputs match declared parameters, outputs empty. Function/Task support up to 256 stable typed inputs/outputs. Read behavior.public_signature or behavior.public_reason from Project query; never guess PortIds.".into());
-    let mut result = vec![
-        text_parameter("behavior.name", required),
-        parameter(
-            "behavior.pure",
-            SemanticValueKind::Bool,
-            false,
-            "Function only: data-demand call without external effects or suspension",
-        ),
-        text_parameter("behavior.visibility", false),
-        mode,
-        kind,
-        ports_parameter("behavior.inputs"),
-        ports_parameter("behavior.outputs"),
-        reference_parameter("behavior.graph"),
-        reference_parameter("behavior.variable"),
-        reference_parameter("behavior.event"),
-    ];
-    for parameter in &mut result {
-        if ["behavior.graph", "behavior.variable", "behavior.event"]
-            .contains(&parameter.name.as_str())
-        {
-            parameter.schema.kind = None;
-            parameter.description=Some("Complete in-owner definition reference, or explicit Null to clear a previous optional link. All other value kinds are rejected.".into());
-        }
-    }
-    result
-}
 pub fn behavior_operation_schema() -> ProjectDomainSchema {
     // Owned protocol discovery callers may customize their copy. Warm projection and
     // validation borrow the immutable catalog instead of cloning this entire schema.
     behavior_operation_schema_ref().clone()
 }
 
-struct BehaviorOperationCatalog {
-    schema: ProjectDomainSchema,
-    action_index: BTreeMap<SemanticName, usize>,
-}
-
-fn behavior_operation_catalog() -> &'static BehaviorOperationCatalog {
-    static CATALOG: OnceLock<BehaviorOperationCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let mut schema = behavior_operation_schema_base_ref().clone();
-        schema.operations.extend(
-            crate::local_authoring::schema_ref()
-                .operations
-                .iter()
-                .cloned(),
-        );
-        schema.operations.extend(
-            crate::type_authoring::schema_ref()
-                .operations
-                .iter()
-                .cloned(),
-        );
-        let mut action_index = BTreeMap::new();
-        for (index, operation) in schema.operations.iter().enumerate() {
-            // Preserve the previous first-match normalization semantics.
-            action_index
-                .entry(operation.action.operation.clone())
-                .or_insert(index);
-        }
-        BehaviorOperationCatalog {
-            schema,
-            action_index,
-        }
-    })
-}
-
 pub(crate) fn behavior_operation_schema_ref() -> &'static ProjectDomainSchema {
-    &behavior_operation_catalog().schema
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Behavior)
 }
-
 pub(crate) fn behavior_operation_schema_base_ref() -> &'static ProjectDomainSchema {
-    // Only argument-free protocol descriptions live here. Host capabilities,
-    // declaration identity and caller authorization remain request/context dependent.
-    static SCHEMA: OnceLock<ProjectDomainSchema> = OnceLock::new();
-    SCHEMA.get_or_init(build_behavior_operation_schema_base)
-}
-
-fn build_behavior_operation_schema_base() -> ProjectDomainSchema {
-    let specifications: Vec<(&str, &str, Vec<SemanticParameter>)> = vec![
-        (
-            "behavior.host_node_create",
-            "blueprint.graph",
-            vec![
-                text_parameter("behavior.operation", true),
-                {
-                    let mut parameter = text_parameter("behavior.transform_component", false);
-                    parameter.schema.allowed = ["translation", "rotation_euler_degrees", "scale"]
-                        .map(|value| SemanticValue::Text(value.into()))
-                        .into();
-                    parameter.description = Some("Only scene.set_transform: preserve the other runtime components using GetTransform; requires behavior.target owner-local Entity. Omit for a full transform node.".into());
-                    parameter
-                },
-                reference_parameter("behavior.target"),
-                reference_parameter("behavior.binding"),
-                reference_parameter("behavior.source_node"),
-                parameter(
-                    "blueprint.position_x",
-                    SemanticValueKind::Number,
-                    false,
-                    "Finite canvas X; supply together with Y, absolute value <= 1000000",
-                ),
-                parameter(
-                    "blueprint.position_y",
-                    SemanticValueKind::Number,
-                    false,
-                    "Finite canvas Y; supply together with X, absolute value <= 1000000",
-                ),
-            ],
-        ),
-        ("behavior.ensure", "behavior.owner", vec![]),
-        (
-            "behavior.function_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                ports_parameter("behavior.inputs"),
-                ports_parameter("behavior.outputs"),
-            ],
-        ),
-        (
-            "behavior.task_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                ports_parameter("behavior.inputs"),
-                ports_parameter("behavior.outputs"),
-            ],
-        ),
-        ("behavior.remove", "behavior.owner", vec![]),
-        (
-            "behavior.local_reference_create",
-            "blueprint.graph",
-            vec![
-                text_parameter("behavior.name", true),
-                reference_parameter("behavior.target"),
-                parameter(
-                    "blueprint.position_x",
-                    SemanticValueKind::Number,
-                    true,
-                    "Finite canvas X coordinate",
-                ),
-                parameter(
-                    "blueprint.position_y",
-                    SemanticValueKind::Number,
-                    true,
-                    "Finite canvas Y coordinate",
-                ),
-            ],
-        ),
-        (
-            "behavior.import_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                reference_parameter("behavior.binding"),
-                parameter(
-                    "behavior.signature",
-                    SemanticValueKind::Object,
-                    true,
-                    "Candidate signature: behavior.project/asset/definition/export typed Text IDs, behavior.kind property/command/function/event/task, behavior.inputs/outputs up to256 List of {behavior.id:PortId Text,behavior.name:Text,behavior.type:scalar Text or tagged nominal Object}, behavior.declaration_source optional complete project/asset/definition/pinned_revision, behavior.required_types trusted type contract List. Exact trusted source is validated at prepare/apply/save/reopen; this is not authority.",
-                ),
-            ],
-        ),
-        (
-            "behavior.import_refresh",
-            "blueprint.import",
-            vec![parameter(
-                "behavior.signature",
-                SemanticValueKind::Object,
-                true,
-                "Exact candidate signature, verified against the currently authorized source; connected stale pins require removal before refresh.",
-            )],
-        ),
-        ("behavior.import_remove", "blueprint.import", vec![]),
-        (
-            "behavior.event_handler_ensure",
-            "behavior.owner",
-            vec![
-                text_parameter("behavior.host_event", false),
-                reference_parameter("behavior.target"),
-                reference_parameter("behavior.event"),
-                text_parameter("behavior.name", false),
-            ],
-        ),
-        (
-            "behavior.event_handler_bind",
-            "behavior.owner",
-            vec![
-                text_parameter("behavior.host_event", true),
-                reference_parameter("behavior.target"),
-                reference_parameter("behavior.handler"),
-                reference_parameter("behavior.event"),
-                reference_parameter("behavior.entry"),
-            ],
-        ),
-        (
-            "behavior.graph_create",
-            "blueprint.definition",
-            vec![text_parameter("behavior.name", true)],
-        ),
-        (
-            "behavior.graph_rename",
-            "blueprint.graph",
-            vec![text_parameter("behavior.name", true)],
-        ),
-        ("behavior.graph_delete", "blueprint.graph", vec![]),
-        (
-            "behavior.variable_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                type_parameter(true),
-                value_parameter(false),
-            ],
-        ),
-        (
-            "behavior.variable_set",
-            "blueprint.variable",
-            vec![
-                text_parameter("behavior.name", false),
-                type_parameter(false),
-                value_parameter(false),
-            ],
-        ),
-        ("behavior.variable_delete", "blueprint.variable", vec![]),
-        (
-            "behavior.slot_initial_set",
-            "blueprint.variable",
-            vec![value_parameter(true)],
-        ),
-        ("behavior.slot_initial_remove", "blueprint.variable", vec![]),
-        (
-            "behavior.event_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                ports_parameter("behavior.inputs"),
-            ],
-        ),
-        (
-            "behavior.event_set",
-            "blueprint.event",
-            vec![
-                text_parameter("behavior.name", false),
-                ports_parameter("behavior.inputs"),
-            ],
-        ),
-        ("behavior.event_delete", "blueprint.event", vec![]),
-        (
-            "behavior.interface_create",
-            "blueprint.definition",
-            interface_parameters(true),
-        ),
-        (
-            "behavior.interface_set",
-            "blueprint.interface",
-            interface_parameters(false),
-        ),
-        ("behavior.interface_delete", "blueprint.interface", vec![]),
-        (
-            "behavior.binding_create",
-            "blueprint.definition",
-            vec![
-                text_parameter("behavior.name", true),
-                text_parameter("behavior.kind", true),
-            ],
-        ),
-        ("behavior.binding_remove", "blueprint.binding", vec![]),
-        (
-            "behavior.resource_bind",
-            "blueprint.binding",
-            vec![parameter(
-                "behavior.resource",
-                SemanticValueKind::Object,
-                true,
-                "Object {behavior.asset:typed AssetId Text,behavior.expected_kind:Text?,behavior.pinned_revision:typed AssetRevisionId Text?}; kinds binary/blueprint/ui/scene/prefab/animation/model/material/texture/cell.effect/gaussian-splat. Project verifies exact revision ownership and authorization.",
-            )],
-        ),
-        (
-            "behavior.local_bind",
-            "blueprint.binding",
-            vec![parameter(
-                "behavior.target",
-                SemanticValueKind::Reference,
-                true,
-                "Complete live owner-local SemanticRef validated by the registered host",
-            )],
-        ),
-        ("behavior.handler_remove", "blueprint.handler", vec![]),
-    ];
-    let mut operations = crate::semantics::project_operation_schema().operations;
-    operations.extend(specifications.into_iter().map(|(operation, kind, mut parameters)| {
-        if matches!(operation, "behavior.function_create" | "behavior.task_create") { parameters.push(parameter("behavior.pure", SemanticValueKind::Bool, false, "Pure Function, forbidden for Task")); parameters.push(text_parameter("behavior.visibility", false)); }
-        if operation == "behavior.binding_create" { parameters.iter_mut().find(|p| p.name.as_str() == "behavior.kind").unwrap().schema.allowed = [SemanticValue::Text("resource".into()), SemanticValue::Text("local_target".into())].into(); }
-        cell_project::ProjectDomainOperation {
-        target_kinds: [name(kind)].into(), action: SemanticActionDescriptor {
-            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.host_node_create" { "UI getters optionally reuse behavior.binding (complete current local BindingRef) and behavior.source_node (complete same-graph GetBinding NodeRef; requires binding). A simultaneous behavior.target must identify exactly that binding target. Reuse adds only one query and edge; missing/foreign/private targets are rejected. Optional finite position_x/y must be supplied together. Original target-only and generic host node calls remain supported.".into() } else if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No runtime writes.".into() }), parameters,
-            permission: Some(name("project.domain.edit")), risk: ActionRisk::Reversible, reversible: true,
-        }
-    }}));
-    ProjectDomainSchema {
-        schema_version: SEMANTIC_SCHEMA_VERSION,
-        domain: name("cell.blueprint"),
-        operations,
-    }
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::BehaviorBase)
 }
 
 fn optional_text<'a>(
@@ -1855,6 +1492,28 @@ pub fn apply_behavior_request_with_sources<R: Clone + Serialize, L: Clone + Seri
     host: &impl BehaviorHost<R, L>,
     descriptors: &cell_project::ProjectDomainDescriptors,
 ) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    apply_behavior_request_with_sources_and_pin_identity(
+        document,
+        current_revision,
+        current,
+        request,
+        host,
+        descriptors,
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed,
+    )
+}
+pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
+    R: Clone + Serialize,
+    L: Clone + Serialize,
+>(
+    document: CellId,
+    current_revision: u64,
+    current: Option<&EmbeddedBehavior<R, L>>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
     let normalized_request;
     let request = if request.operation.as_str() == "blueprint.fragment_paste" {
         let mut normalized = request.clone();
@@ -1882,12 +1541,16 @@ pub fn apply_behavior_request_with_sources<R: Clone + Serialize, L: Clone + Seri
             "owner author revision changed",
         ));
     }
-    let next_revision = current_revision.checked_add(1).ok_or_else(|| {
-        ProjectCommandError::new(
-            ProjectErrorCode::RevisionOverflow,
-            "owner revision exhausted",
-        )
-    })?;
+    let next_revision = if pin_identity.defers_revision(request) {
+        current_revision
+    } else {
+        current_revision.checked_add(1).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::RevisionOverflow,
+                "owner revision exhausted",
+            )
+        })?
+    };
     let before = shared_behavior_snapshot(document, current_revision, current, host)?;
     let target = before
         .nodes
@@ -1939,7 +1602,7 @@ pub fn apply_behavior_request_with_sources<R: Clone + Serialize, L: Clone + Seri
             let behavior = candidate
                 .as_mut()
                 .ok_or_else(|| failure("behavior does not exist"))?;
-            apply_content_request(document, behavior, request, host)?;
+            apply_content_request(document, behavior, request, host, pin_identity)?;
         }
     }
     let after = shared_behavior_snapshot(document, next_revision, candidate.as_ref(), host)?;
@@ -2534,6 +2197,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
     behavior: &mut EmbeddedBehavior<R, L>,
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
@@ -3572,13 +3236,14 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 ) {
                     let (_, _, node) = crate::parse_node_target(&request.target)
                         .ok_or_else(|| failure("typed node target required"))?;
-                    let previous = behavior
-                        .definition
-                        .graph(graph_id)
-                        .and_then(|data| data.nodes.iter().find(|current| current.id == node))
-                        .ok_or_else(|| failure("node missing"))?
-                        .pins
-                        .clone();
+                    let previous = pin_identity.previous_pins(
+                        &behavior
+                            .definition
+                            .graph(graph_id)
+                            .and_then(|data| data.nodes.iter().find(|current| current.id == node))
+                            .ok_or_else(|| failure("node missing"))?
+                            .pins,
+                    );
                     crate::author_signature::apply_typed_node_property(
                         document,
                         &mut behavior.definition,
@@ -3602,7 +3267,11 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         .expect("typed property retains its node");
                     for (index, pin) in current.pins.iter_mut().enumerate() {
                         if !previous.contains(pin) {
-                            *pin = crate::project_adapter::confirmed_property_pin(request, index);
+                            *pin = crate::project_adapter::confirmed_property_pin(
+                                request,
+                                index,
+                                pin_identity,
+                            )?;
                         }
                     }
                     return Ok(());
@@ -3619,12 +3288,13 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 data.nodes.iter().map(|node| node.id).collect();
             let mut editor = BlueprintEditor::from_graph_data(data)
                 .map_err(|error| failure(error.to_string()))?;
-            apply_semantic_request_for_graph(
+            crate::project_adapter::apply_semantic_request_for_graph_with_pin_identity(
                 &mut editor,
                 &BlueprintNodeRegistry::new(),
                 document,
                 graph,
                 request,
+                pin_identity,
             )?;
             *data = editor
                 .to_graph_data()

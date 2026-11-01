@@ -8,6 +8,7 @@ pub mod author_commands;
 pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 mod codec_work_observation;
 mod creation_template;
+mod property_pin_birth;
 pub use codec_work_observation::{BlueprintCodecWorkCapture, BlueprintCodecWorkSnapshot};
 pub use creation_template::BlueprintCreationTemplate;
 pub mod extraction;
@@ -131,7 +132,14 @@ pub use program_compiler::{
     compiled_import_sources, normalize_compiled_signature,
 };
 
+mod action_schema_source;
 pub mod attachment_authoring;
+mod node_definition_source;
+mod node_row_raw;
+mod node_row_schema_plan;
+mod node_row_source;
+mod pin_row_source;
+mod schema_environment;
 
 pub use blueprint_definition::uses_reuse_features;
 

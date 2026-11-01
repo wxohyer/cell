@@ -4,7 +4,6 @@ use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
 use cell_semantics::*;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 fn name(s: &str) -> SemanticName {
     s.parse().unwrap()
 }
@@ -14,87 +13,14 @@ fn fail(s: impl Into<String>) -> ProjectCommandError {
 pub fn type_ref(document: CellId, definition: DefinitionId, id: TypeId) -> SemanticRef {
     crate::behavior::member_ref(document, definition, "types", id)
 }
-fn parameter(
-    key: &str,
-    required: bool,
-    kind: Option<SemanticValueKind>,
-    description: &str,
-) -> SemanticParameter {
-    SemanticParameter {
-        name: name(key),
-        label: key.into(),
-        description: Some(description.into()),
-        schema: SemanticValueSchema {
-            required,
-            kind,
-            ..Default::default()
-        },
-    }
-}
+
 pub fn schema() -> ProjectDomainSchema {
     schema_ref().clone()
 }
 pub(crate) fn schema_ref() -> &'static ProjectDomainSchema {
-    static SCHEMA: OnceLock<ProjectDomainSchema> = OnceLock::new();
-    SCHEMA.get_or_init(build_schema)
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Types)
 }
-fn build_schema() -> ProjectDomainSchema {
-    let mut schema = ProjectDomainSchema {
-        schema_version: SEMANTIC_SCHEMA_VERSION,
-        domain: name("cell.blueprint"),
-        operations: Vec::with_capacity(3),
-    };
-    for (op, target) in [
-        ("behavior.type_create", "blueprint.definition"),
-        ("behavior.type_set", "blueprint.type"),
-        ("behavior.type_delete", "blueprint.type"),
-    ] {
-        let parameters = if op.ends_with("delete") {
-            vec![]
-        } else {
-            vec![
-                parameter(
-                    "behavior.name",
-                    true,
-                    Some(SemanticValueKind::Text),
-                    "Bounded unique type name",
-                ),
-                parameter(
-                    "behavior.kind",
-                    true,
-                    Some(SemanticValueKind::Text),
-                    "array, struct, or enum",
-                ),
-                parameter(
-                    "behavior.element",
-                    false,
-                    None,
-                    "Array element: scalar protocol name or named type value from trusted query; only local references in a type table",
-                ),
-                parameter(
-                    "behavior.max_items",
-                    false,
-                    Some(SemanticValueKind::Integer),
-                    "Array capacity 1..4096",
-                ),
-                parameter(
-                    "behavior.fields",
-                    false,
-                    Some(SemanticValueKind::List),
-                    "Struct fields <=256. Object {behavior.name,behavior.type,behavior.field?:complete field Ref}. Existing field references preserve ID; omitted field allocates a fresh object.",
-                ),
-                parameter(
-                    "behavior.variants",
-                    false,
-                    Some(SemanticValueKind::List),
-                    "Enum tags <=256. Object {behavior.name,behavior.variant?:complete variant Ref}; no payload.",
-                ),
-            ]
-        };
-        schema.operations.push(ProjectDomainOperation{target_kinds:[name(target)].into_iter().collect(),action:SemanticActionDescriptor{operation:name(op),label:op.into(),description:Some("Project transaction; recursive types, foreign table fields and stale references are rejected. Changing used signatures requires explicit rebind.".into()),parameters,permission:None,risk:ActionRisk::Reversible,reversible:true}});
-    }
-    schema
-}
+
 pub fn append_snapshot(
     snapshot: &mut SemanticSnapshot,
     document: CellId,

@@ -264,6 +264,7 @@ fn non_program_roots_keep_original_wire_storage_and_no_new_budget_claim() {
         Document::Definition(definition.clone()),
         Vec::new(),
         "qa.embedded-scope",
+        None,
     )
     .unwrap();
     let state = embedded

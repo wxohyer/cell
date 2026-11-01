@@ -1365,6 +1365,37 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
         Box::pin(async move {
+            let plan = match plan.body {
+                crate::prepared::PreparedCommandBody::ReferenceImport(prepared) => {
+                    if prepared.plan.principal() != &self.principal {
+                        return Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::PermissionDenied,
+                            "accept import",
+                            "import principal differs from this session",
+                        ));
+                    }
+                    if prepared.plan.expected_edit() != expected_edit {
+                        return Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "accept import",
+                            "original import cursor differs",
+                        ));
+                    }
+                    let mut resource = self.import_resource("accept import", true)?;
+                    return pollster::block_on(resource.accept_reference_import(*prepared))
+                        .map_err(|error| {
+                            ProjectSessionPortError::from_command(
+                                "accept import",
+                                error.code,
+                                error.message,
+                            )
+                        });
+                }
+                body => crate::ProjectPreparedCommand {
+                    preview: plan.preview,
+                    body,
+                },
+            };
             let plan = plan.into_local()?;
             if plan.request.principal != self.principal {
                 return Err(ProjectSessionPortError::new(
@@ -2057,7 +2088,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
         Box::pin(async move {
-            let resource = self.import_resource("prepare import graph", true)?;
+            let mut original = Some((seal, graph));
             let request = ProjectCommandRequest {
                 command_id: SystemIdGenerator.generate(),
                 expected_revision,
@@ -2067,6 +2098,47 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 dry_run: false,
                 command: ProjectCommand::ImportResourceGraph { destination },
             };
+            #[cfg(feature = "memory-first-authoring")]
+            let reference = {
+                let resource = self.import_resource("prepare import graph", true)?;
+                if resource.has_reference_authority() {
+                    let (seal, graph) = original.take().expect("original import input");
+                    Some(
+                        pollster::block_on(resource.capture_reference_import(
+                            request.clone(),
+                            seal,
+                            graph,
+                            &context,
+                        ))
+                        .map_err(|error| {
+                            ProjectSessionPortError::from_command(
+                                "prepare import graph",
+                                error.code,
+                                error.message,
+                            )
+                        })?,
+                    )
+                } else {
+                    None
+                }
+            };
+            #[cfg(feature = "memory-first-authoring")]
+            if let Some(captured) = reference {
+                let plan = self
+                    .prepare_reference_port_with_import(
+                        &captured.request,
+                        "prepare import graph",
+                        Some(captured.task),
+                    )
+                    .await?;
+                return Ok(crate::ProjectPreparedCommand::reference_import(
+                    plan,
+                    captured.control,
+                ));
+            }
+            let (seal, graph) = original.expect("legacy import input");
+            let resource = self.import_resource("prepare import graph", true)?;
+
             pollster::block_on(resource.prepare_import_graph(&request, seal, graph, &context))
                 .map(crate::ProjectPreparedCommand::local)
                 .map_err(|e| {
@@ -2108,6 +2180,34 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         plan: crate::ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
+            #[cfg(feature = "memory-first-authoring")]
+            let plan = match plan.body {
+                crate::prepared::PreparedCommandBody::ReferenceImport(prepared) => {
+                    self.ensure_discovery_write_ready()
+                        .map_err(|error| desktop_port_error("apply import", error))?;
+                    if prepared.plan.principal() != &self.principal {
+                        return Err(ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::PermissionDenied,
+                            "apply import",
+                            "import principal differs from this session",
+                        ));
+                    }
+                    let mut resource = self.import_resource("apply import", true)?;
+                    return pollster::block_on(resource.apply_reference_import(*prepared)).map_err(
+                        |error| {
+                            ProjectSessionPortError::from_command(
+                                "apply import",
+                                error.code,
+                                error.message,
+                            )
+                        },
+                    );
+                }
+                body => crate::ProjectPreparedCommand {
+                    preview: plan.preview,
+                    body,
+                },
+            };
             let plan = plan.into_local()?;
             self.ensure_settings_write_ready(&plan.request.command)
                 .map_err(|e| desktop_port_error("apply prepared command", e))?;
@@ -3280,6 +3380,17 @@ impl DesktopProjectSession {
         request: &crate::ProjectSessionEditRequest,
         operation: &'static str,
     ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
+        self.prepare_reference_port_with_import(request, operation, None)
+            .await
+    }
+    async fn prepare_reference_port_with_import(
+        &self,
+        request: &crate::ProjectSessionEditRequest,
+        operation: &'static str,
+        mut original_import: Option<
+            crate::history::reference_resource_prepare::ReferenceResourceTask,
+        >,
+    ) -> Result<crate::ProjectPreparedSessionEdit, ProjectSessionPortError> {
         let mut prepared = None;
         let mut history_candidate = None;
         let mut resource_completion = None;
@@ -3287,7 +3398,9 @@ impl DesktopProjectSession {
             let step = {
                 // 每次让出后先重验 Host 外改，再续接同一候选；只有 None 才首次准备。
                 let mut resource = self.import_resource(operation, true)?;
-                if let Some(completion) = resource_completion.take() {
+                if let Some(task) = original_import.take() {
+                    Ok(crate::history::ReferencePrepareStep::Resource { task })
+                } else if let Some(completion) = resource_completion.take() {
                     resource.continue_reference_resource(completion)
                 } else {
                     match history_candidate.take() {

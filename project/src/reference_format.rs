@@ -63,7 +63,7 @@ pub(crate) use save_replay::{
     step as replay_save_step,
 };
 pub(crate) use saved_anchor::{
-    canonical_author_content, saved_content_reference, verify_saved_image,
+    canonical_author_content, saved_content_reference, verify_auxiliary, verify_saved_image,
 };
 mod schema;
 

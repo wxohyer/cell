@@ -39,10 +39,13 @@ pub(crate) struct PreparedReferenceCopy {
     pub(crate) identity_map: ProjectDocumentIdentityMap,
     pub(crate) source_contents: Vec<CopyContentEvidence>,
     pub(crate) output_contents: Vec<CopyContentEvidence>,
+    pub(crate) verified_bytes: BTreeMap<BlobId, Arc<[u8]>>,
+    pub(crate) author_auxiliary: BTreeMap<AssetId, Vec<db::BlobReference>>,
 }
 
 pub(crate) struct ReferenceCopyContext<'a> {
     pub(crate) pending: &'a refs::ObjectBatch,
+    pub(crate) owners: &'a BTreeMap<AssetId, refs::AuthorOwner>,
     pub(crate) budget: &'a mut refs::Budget,
 }
 
@@ -121,6 +124,8 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
     let mut initial_documents = BTreeMap::new();
     let mut source_contents = Vec::new();
     let mut output_contents = Vec::new();
+    let mut verified_bytes = BTreeMap::<BlobId, Arc<[u8]>>::new();
+    let mut author_auxiliary = BTreeMap::new();
     for source in &selected {
         let original = &state.catalog.assets[source];
         let adapter = adapter_for(
@@ -132,6 +137,72 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             input_budget = checked_budget(input_budget, copy.bytes.len() as u64)?;
             charge_body_pass(&mut reference, copy.bytes.len() as u64, 3, 0)?;
             source_contents.push(content_evidence(*source, None, &copy.bytes));
+            if reference.is_some() {
+                charge_body_pass(
+                    &mut reference,
+                    copy.bytes.len() as u64,
+                    1,
+                    copy.bytes.len() as u64,
+                )?;
+                verified_bytes
+                    .entry(BlobId::for_bytes(&copy.bytes))
+                    .or_insert_with(|| Arc::from(copy.bytes.as_slice()));
+            }
+            let auxiliary = if let Some(context) = reference.as_mut() {
+                let slot = context
+                    .owners
+                    .get(source)
+                    .ok_or_else(|| invalid("copy original author owner missing"))?;
+                refs::require(
+                    slot.owner == *source && slot.revision == copy.revision,
+                    "copy original author complete owner/revision binding",
+                )?;
+                crate::history::reference_dependencies::clone_blobs(
+                    &slot.auxiliary,
+                    context.budget,
+                )?
+            } else {
+                Vec::new()
+            };
+            for blob in &auxiliary {
+                input_budget = checked_budget(input_budget, blob.len)?;
+                let bytes = read_copy_content(storage, blob, &mut reference).await?;
+                if let Some(context) = reference.as_mut() {
+                    charge(context.budget, blob.len, 1, blob.len)?;
+                    verified_bytes
+                        .entry(blob.blob)
+                        .or_insert_with(|| Arc::from(bytes.as_slice()));
+                }
+                source_contents.push(CopyContentEvidence {
+                    owner: *source,
+                    revision: None,
+                    content: blob.clone(),
+                });
+            }
+            if let (Some(context), Some(adapter)) = (reference.as_mut(), adapter) {
+                let mut validated = refs::ObjectBatch::default();
+                for blob in &auxiliary {
+                    validated.raw(
+                        state.catalog.project_id,
+                        verified_bytes[&blob.blob].clone(),
+                        context.budget,
+                    )?;
+                }
+                refs::verify_auxiliary(
+                    storage,
+                    &validated,
+                    state.catalog.project_id,
+                    *source,
+                    None,
+                    &original.kind,
+                    &copy.bytes,
+                    &auxiliary,
+                    adapter,
+                    context.budget,
+                )
+                .await?;
+            }
+            author_auxiliary.insert(mapping[source], auxiliary);
             collect_pinned(
                 adapter,
                 &copy.bytes,
@@ -178,11 +249,11 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             .iter()
             .find(|blob| blob.role == "content")
             .ok_or_else(|| invalid("copy revision has no primary content"))?;
-        if reference.is_some() && (revision.blobs.len() != 1 || primary.role != "content") {
-            return Err(unsupported(
-                "reference copy requires one exact primary content",
-            ));
-        }
+        let auxiliary = if let Some(context) = reference.as_mut() {
+            crate::history::reference_dependencies::auxiliary(&revision.blobs, context.budget)?
+        } else {
+            Vec::new()
+        };
         input_budget = checked_budget(input_budget, primary.len)?;
         let bytes = read_copy_content(storage, primary, &mut reference).await?;
         source_contents.push(CopyContentEvidence {
@@ -196,6 +267,49 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             .get(&source)
             .ok_or_else(|| invalid("copy exact source is not active"))?;
         let adapter = adapter_for(&record.kind, adapters, false)?;
+        if let Some(context) = reference.as_mut() {
+            let mut validated = refs::ObjectBatch::default();
+            let body: Arc<[u8]> = Arc::from(bytes.as_slice());
+            validated.raw(state.catalog.project_id, body.clone(), context.budget)?;
+            verified_bytes.entry(primary.blob).or_insert(body);
+        }
+        for blob in &auxiliary {
+            input_budget = checked_budget(input_budget, blob.len)?;
+            let data = read_copy_content(storage, blob, &mut reference).await?;
+            if let Some(context) = reference.as_mut() {
+                charge(context.budget, blob.len, 1, blob.len)?;
+                verified_bytes
+                    .entry(blob.blob)
+                    .or_insert_with(|| Arc::from(data.as_slice()));
+            }
+            source_contents.push(CopyContentEvidence {
+                owner: source,
+                revision: Some(old_revision),
+                content: blob.clone(),
+            });
+        }
+        if let (Some(context), Some(adapter)) = (reference.as_mut(), adapter) {
+            let mut validated = refs::ObjectBatch::default();
+            for blob in &auxiliary {
+                let data = verified_bytes
+                    .get(&blob.blob)
+                    .ok_or_else(|| invalid("copy validated auxiliary bytes missing"))?;
+                validated.raw(state.catalog.project_id, data.clone(), context.budget)?;
+            }
+            refs::verify_auxiliary(
+                storage,
+                &validated,
+                state.catalog.project_id,
+                source,
+                Some(old_revision),
+                &record.kind,
+                &bytes,
+                &auxiliary,
+                adapter,
+                context.budget,
+            )
+            .await?;
+        }
         let mut discovered = BTreeSet::new();
         collect_pinned(
             adapter,
@@ -283,6 +397,43 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             revision: Some(revision.id),
             content: primary.clone(),
         });
+        if copier.reference.is_some() {
+            copier.charge(bytes.len() as u64, 1, bytes.len() as u64)?;
+            verified_bytes
+                .entry(new_hash)
+                .or_insert_with(|| Arc::from(bytes.as_slice()));
+            for blob in revision.blobs.iter().filter(|blob| blob.role != "content") {
+                output_contents.push(CopyContentEvidence {
+                    owner: mapping[source],
+                    revision: Some(revision.id),
+                    content: blob.clone(),
+                });
+            }
+        }
+        if let (Some(context), Some(adapter)) = (copier.reference.as_mut(), adapter) {
+            let auxiliary =
+                crate::history::reference_dependencies::auxiliary(&revision.blobs, context.budget)?;
+            let mut validated = refs::ObjectBatch::default();
+            for blob in &auxiliary {
+                let data = verified_bytes
+                    .get(&blob.blob)
+                    .ok_or_else(|| invalid("copied auxiliary source bytes missing"))?;
+                validated.raw(state.catalog.project_id, data.clone(), context.budget)?;
+            }
+            refs::verify_auxiliary(
+                storage,
+                &validated,
+                state.catalog.project_id,
+                mapping[source],
+                Some(revision.id),
+                &state.catalog.assets[source].kind,
+                &bytes,
+                &auxiliary,
+                adapter,
+                context.budget,
+            )
+            .await?;
+        }
         if state.catalog.revisions.contains_key(&revision.id) {
             return Err(invalid("copy revision identity was already used"));
         }
@@ -357,6 +508,42 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
         if let Some(copy) = copy {
             copier.charge(copy.bytes.len() as u64, 2, 0)?;
             output_contents.push(content_evidence(*target, None, &copy.bytes));
+            if copier.reference.is_some() {
+                copier.charge(copy.bytes.len() as u64, 1, copy.bytes.len() as u64)?;
+                verified_bytes
+                    .entry(BlobId::for_bytes(&copy.bytes))
+                    .or_insert_with(|| Arc::from(copy.bytes.as_slice()));
+            }
+            if let (Some(context), Some(adapter)) = (copier.reference.as_mut(), adapter) {
+                let auxiliary = author_auxiliary
+                    .get(target)
+                    .ok_or_else(|| invalid("copy target author auxiliary table incomplete"))?;
+                let mut validated = refs::ObjectBatch::default();
+                for blob in auxiliary {
+                    let data = verified_bytes
+                        .get(&blob.blob)
+                        .ok_or_else(|| invalid("copy target author auxiliary source missing"))?;
+                    validated.raw(state.catalog.project_id, data.clone(), context.budget)?;
+                    output_contents.push(CopyContentEvidence {
+                        owner: *target,
+                        revision: None,
+                        content: blob.clone(),
+                    });
+                }
+                refs::verify_auxiliary(
+                    storage,
+                    &validated,
+                    state.catalog.project_id,
+                    *target,
+                    None,
+                    &original.kind,
+                    &copy.bytes,
+                    auxiliary,
+                    adapter,
+                    context.budget,
+                )
+                .await?;
+            }
             after.working_copies.insert(*target, copy);
         }
     }
@@ -416,6 +603,8 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
         identity_map: identities,
         source_contents,
         output_contents,
+        verified_bytes,
+        author_auxiliary,
     })
 }
 fn adapter_for<'a>(

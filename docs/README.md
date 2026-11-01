@@ -41,6 +41,8 @@
 - [统一 ID 系统](architecture/id-system.md)
 - [统一权限系统](architecture/permission-system.md)
 - [跨平台存储系统](architecture/storage-system.md)
+- [存储与具体类型解耦（强制契约）](architecture/storage-type-independence-contract.md)
+- [项目内存权威、异步持久化与可靠恢复（强制契约）](architecture/project-memory-persistence-contract.md)
 - [文档与资源管理系统](architecture/document-resource-system.md)
 - [当前格式基线与机器登记](architecture/format-baseline.md)
 - [工程容器格式](architecture/project-container-format.md)
@@ -75,7 +77,7 @@
 
 ## 开发
 
-- [600～700 节点蓝图存储分阶段实施计划（Native 基线已采集）](development/blueprint-storage-700-implementation-plan.md)
+- [600～700 节点蓝图存储实施计划（双契约修订，S1通用化进行中）](development/blueprint-storage-700-implementation-plan.md)
 - [600～700 节点蓝图存储实施与基线记录](development/blueprint-storage-700-progress.md)
 - [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)
 - [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)

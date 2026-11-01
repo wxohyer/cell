@@ -338,7 +338,7 @@ async fn preserve(
 }
 async fn lifecycle() {
     let adapter = BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 5);
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 6);
     std::fs::create_dir_all(ROOT).unwrap();
     let id: ProjectCommandId = SystemIdGenerator.generate();
     let directory = PathBuf::from(ROOT).join(id.to_string());

@@ -361,6 +361,8 @@ mod hydration_native_tests {
             });
             owners.push(ArchivedResourceOwner {
                 author: AuthorOwner {
+                    pinned_content: Vec::new(),
+                    auxiliary: Vec::new(),
                     owner: id,
                     image,
                     revision: n + 1,

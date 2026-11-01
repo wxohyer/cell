@@ -1,5 +1,5 @@
 //! One host-author transaction. Shared code is linked/read-only, never reconstructed as a writable Inline body.
-use crate::behavior::{BehaviorHost, behavior_operation_schema, behavior_owner_ref};
+use crate::behavior::{BehaviorHost, behavior_owner_ref};
 use crate::*;
 use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
@@ -74,88 +74,14 @@ pub fn validate_attachment_content<R, L>(
     crate::behavior::validate_behavior_parts(definition, &attachment.slot, host)
 }
 pub fn attachment_operation_schema() -> ProjectDomainSchema {
-    let mut schema = behavior_operation_schema();
-    for operation in &mut schema.operations {
-        match operation.action.operation.as_str() {
-            "behavior.remove" => {
-                operation.target_kinds.insert(name("behavior.attachment"));
-            }
-            "behavior.slot_initial_set" | "behavior.slot_initial_remove" => {
-                operation
-                    .target_kinds
-                    .insert(name("behavior.slot_variable"));
-            }
-            "behavior.resource_bind" | "behavior.local_bind" => {
-                operation.target_kinds.insert(name("behavior.slot_binding"));
-            }
-            _ => {}
-        }
-    }
-    let mut source = schema
-        .operations
-        .iter()
-        .find(|o| o.action.operation.as_str() == "behavior.resource_bind")
-        .unwrap()
-        .clone();
-    source.action.operation = name("behavior.source_set");
-    source.action.description = Some("Select an authorized exact/current Blueprint Library; behavior.definition is its complete Definition SemanticRef. Existing slot configuration is preserved and must validate against the selected definition. No signature/body cache is accepted.".into());
-    source.target_kinds = [name("behavior.owner"), name("behavior.attachment")]
-        .into_iter()
-        .collect();
-    source.action.parameters.push(SemanticParameter {
-        name: name("behavior.definition"),
-        label: "Library definition".into(),
-        description: Some("Complete actual Library definition reference".into()),
-        schema: SemanticValueSchema {
-            required: true,
-            kind: Some(SemanticValueKind::Reference),
-            ..Default::default()
-        },
-    });
-    let mut extraction = source.clone();
-    extraction.action.operation = name("behavior.extract_shared");
-    extraction.action.label = "提取共享蓝图库".into();
-    extraction.action.parameters.clear();
-    extraction.action.description=Some("Project ExtractDomainArtifact only: atomically create one real Library and replace this Inline attachment with its exact Shared source. Ordinary ApplySemanticAction is rejected.".into());
-    extraction.target_kinds = [name("behavior.attachment")].into_iter().collect();
-    schema.operations.push(extraction);
-    for (key, kind, description) in [
-        (
-            "behavior.rebind",
-            SemanticValueKind::Bool,
-            "Explicitly replace a previous different code declaration and allocate a fresh SlotId; otherwise only same-code declaration preserves its slot.",
-        ),
-        (
-            "behavior.targets",
-            SemanticValueKind::List,
-            "Up to4096 rows {behavior.binding:complete selected Library binding Ref,behavior.target:complete actual host local Ref}; unique bindings.",
-        ),
-        (
-            "behavior.resources",
-            SemanticValueKind::List,
-            "Rows {behavior.binding:complete selected Library binding Ref,behavior.resource:typed resource Object}; unique bindings.",
-        ),
-        (
-            "behavior.initial_values",
-            SemanticValueKind::List,
-            "Rows {behavior.variable:complete selected Library variable Ref,behavior.value:typed AuthorValue}; unique variable references.",
-        ),
-    ] {
-        source.action.parameters.push(SemanticParameter {
-            name: name(key),
-            label: key.into(),
-            description: Some(description.into()),
-            schema: SemanticValueSchema {
-                kind: Some(kind),
-                ..Default::default()
-            },
-        });
-    }
-    schema.operations.push(source);
-    schema
+    attachment_schema_ref().clone()
 }
+fn attachment_schema_ref() -> &'static ProjectDomainSchema {
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Attachment)
+}
+
 fn node(reference: SemanticRef, label: String, operations: &[&str]) -> SemanticNode {
-    let schema = attachment_operation_schema();
+    let schema = attachment_schema_ref();
     SemanticNode {
         kind: reference.kind.clone(),
         reference,
@@ -170,9 +96,9 @@ fn node(reference: SemanticRef, label: String, operations: &[&str]) -> SemanticN
         origin: None,
         affordances: schema
             .operations
-            .into_iter()
+            .iter()
             .filter(|op| operations.contains(&op.action.operation.as_str()))
-            .map(|op| op.action)
+            .map(|op| op.action.clone())
             .collect(),
     }
 }
@@ -346,7 +272,11 @@ pub fn shared_attachment_snapshot<R: Clone + Serialize, L: Clone + Serialize>(
         }
     }
     add_source_affordance(&mut snapshot);
-    snapshot.canonicalize();
+    if host.defer_snapshot_node_order() {
+        snapshot.canonicalize_metadata();
+    } else {
+        snapshot.canonicalize();
+    }
     Ok(snapshot)
 }
 fn add_source_affordance(snapshot: &mut SemanticSnapshot) {
@@ -436,6 +366,30 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
     host: &impl BehaviorHost<R, L>,
     reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
 ) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
+    apply_attachment_request_with_sources_and_pin_identity(
+        document,
+        revision,
+        current,
+        request,
+        descriptors,
+        host,
+        reference,
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed,
+    )
+}
+pub(crate) fn apply_attachment_request_with_sources_and_pin_identity<
+    R: Clone + Serialize,
+    L: Clone + Serialize,
+>(
+    document: CellId,
+    revision: u64,
+    current: Option<&BehaviorAttachment<R, L>>,
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    host: &impl BehaviorHost<R, L>,
+    reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
     let old = if let Some(a) = current.filter(|a| a.inline_definition().is_none()) {
         Some(crate::attachment_resolution::resolve_attachment_definition(
             a,
@@ -458,6 +412,7 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
             resolved,
             host,
             descriptors,
+            pin_identity,
         );
     }
     if request.expected_revision != Some(revision) || request.dry_run {
@@ -725,6 +680,7 @@ pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
         resolved,
         host,
         &Default::default(),
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed,
     )
 }
 fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Serialize>(
@@ -735,6 +691,7 @@ fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Se
     resolved: Option<ResolvedAttachmentDefinition<'_>>,
     host: &impl BehaviorHost<R, L>,
     descriptors: &cell_project::ProjectDomainDescriptors,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
 ) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
     cell_project::validate_domain_request(&attachment_operation_schema(), request)?;
     if request.expected_revision != Some(revision) {
@@ -746,9 +703,13 @@ fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Se
     if request.dry_run {
         return Err(fail("dry run belongs to Project prepare"));
     }
-    let next = revision
-        .checked_add(1)
-        .ok_or_else(|| fail("revision exhausted"))?;
+    let next = if pin_identity.defers_revision(request) {
+        revision
+    } else {
+        revision
+            .checked_add(1)
+            .ok_or_else(|| fail("revision exhausted"))?
+    };
     let before = shared_attachment_snapshot(document, revision, current, resolved, host)?;
     let target = before
         .nodes
@@ -774,26 +735,28 @@ fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Se
                 definition: a.inline_definition().unwrap().clone(),
                 slot: a.slot.clone(),
             };
-            let applied = crate::behavior::apply_behavior_request_with_sources(
+            let applied = crate::behavior::apply_behavior_request_with_sources_and_pin_identity(
                 document,
                 revision,
                 Some(&body),
                 request,
                 host,
                 descriptors,
+                pin_identity,
             )?;
             applied
                 .behavior
                 .map(|b| BehaviorAttachment::from_inline(a.slot_id, b))
         }
         None => {
-            let applied = crate::behavior::apply_behavior_request_with_sources(
+            let applied = crate::behavior::apply_behavior_request_with_sources_and_pin_identity(
                 document,
                 revision,
                 None,
                 request,
                 host,
                 descriptors,
+                pin_identity,
             )?;
             let behavior = applied.behavior;
             behavior.map(|body| BehaviorAttachment::from_inline(SystemIdGenerator.generate(), body))

@@ -864,6 +864,8 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(None);
         }
         let Image {
+            pinned_content: _,
+            auxiliary: _,
             id: _,
             owner: _,
             codec,

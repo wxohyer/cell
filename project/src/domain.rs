@@ -424,6 +424,15 @@ pub fn derive_domain_local_identity<T: cell_id::TypedCellId>(
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// 正式领域入口前，在调用方原作业预算内准备共享只读环境。
+    /// 默认无准备；实现不得另建 Session、预算池或把未付款缓存发布为已准备。
+    fn prepare_environment(
+        &self,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        Ok(())
+    }
+
     /// Closed persistent operation profile. Unsupported domains cannot accept
     /// author changes in a reference-format session.
     fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
@@ -870,6 +879,15 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// reference复制回调的受控输出上界；默认None不准入该新路径，legacy合同不变。
     /// 返回Vec须len<=bound、capacity<=2*bound+128；调用方在回调前按原预算收费。
+    /// 已验证输入正文的规范化输出上界；不授予create/copy或任何作者操作。
+    fn canonical_document_size_upper_bound(
+        &self,
+        _source: &[u8],
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        Ok(None)
+    }
+
     fn duplicate_document_size_upper_bound(&self, _input_len: usize) -> Option<usize> {
         None
     }

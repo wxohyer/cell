@@ -914,7 +914,7 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
                 32 * 1024 * 1024,
             )
             .unwrap();
-        let adapter = blueprint_editor::BlueprintProjectAdapter;
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let schema = adapter.working_state_schema().unwrap();
         assert_eq!(lease.working_schema(), Some(schema));
         let component = lease
@@ -1199,7 +1199,7 @@ fn setup_busy_branch() -> (
                 32 * 1024 * 1024,
             )
             .unwrap();
-        let adapter = blueprint_editor::BlueprintProjectAdapter;
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let schema = adapter.working_state_schema().unwrap();
         assert_eq!(lease.working_schema(), Some(schema));
         let component = lease
@@ -1565,7 +1565,7 @@ fn qualify_history_busy_root(
                 32 * 1024 * 1024,
             )
             .unwrap();
-        let adapter = blueprint_editor::BlueprintProjectAdapter;
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let schema = adapter.working_state_schema().unwrap();
         assert_eq!(lease.working_schema(), Some(schema));
         let component = lease

@@ -295,8 +295,8 @@ pub(super) async fn verify<S: AsyncStorage>(
                     && record.created_at == proof.at
                     && record.message == message
                     && !frozen.catalog_value.revisions.contains_key(&record.id)
-                    && record.blobs.len() == 1
-                    && record.blobs[0].role == "content"
+                    && crate::history::reference_dependencies::auxiliary(&record.blobs, b)?
+                        == author.auxiliary
                     && after.state.catalog.revisions.get(&record.id) == Some(record),
                 "Save exact new immutable revision",
             )?;

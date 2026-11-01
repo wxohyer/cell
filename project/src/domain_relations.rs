@@ -206,6 +206,7 @@ struct Budget<'a> {
     bytes: u64,
     descriptors: usize,
     requirements: usize,
+    project_budget: Option<&'a mut crate::reference_format::Budget>,
 }
 
 impl<'a> Budget<'a> {
@@ -215,6 +216,7 @@ impl<'a> Budget<'a> {
             bytes: 0,
             descriptors: 0,
             requirements: 0,
+            project_budget: None,
         }
     }
 
@@ -233,6 +235,16 @@ impl<'a> Budget<'a> {
             return Err(budget_error());
         }
         self.context.check(next).map_err(storage_error)?;
+        if let Some(job) = self.project_budget.as_deref_mut() {
+            let upper = len
+                .checked_mul(32)
+                .and_then(|n| n.checked_add(4096))
+                .ok_or_else(budget_error)?;
+            job.work(upper)?;
+            job.stage(upper)?;
+            job.resident(upper)?;
+            job.io(len)?;
+        }
         self.bytes = next;
         self.descriptors += 1;
         Ok(())
@@ -240,6 +252,12 @@ impl<'a> Budget<'a> {
 
     fn requirements(&mut self, count: usize) -> Result<(), ProjectCommandError> {
         self.check()?;
+        if let Some(job) = self.project_budget.as_deref_mut() {
+            let upper = (count as u64).checked_mul(1024).ok_or_else(budget_error)?;
+            job.work(upper)?;
+            job.stage(upper)?;
+            job.resident(upper)?;
+        }
         self.requirements = self
             .requirements
             .checked_add(count)
@@ -278,7 +296,32 @@ pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
     document: DomainSourceDocument<'_>,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
-    resolve_sources(storage, state, principal, adapters, document, None, context).await
+    resolve_sources(
+        storage, state, principal, adapters, document, None, context, None,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_query_sources_with_budget<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    document: DomainSourceDocument<'_>,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    resolve_sources(
+        storage,
+        state,
+        principal,
+        adapters,
+        document,
+        None,
+        context,
+        Some(job),
+    )
+    .await
 }
 
 pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
@@ -298,6 +341,7 @@ pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
         document,
         Some(request),
         context,
+        None,
     )
     .await
 }
@@ -310,6 +354,7 @@ async fn resolve_sources<S: AsyncStorage>(
     document: DomainSourceDocument<'_>,
     request: Option<&cell_semantics::SemanticActionRequest>,
     context: &OperationContext,
+    job: Option<&mut crate::reference_format::Budget>,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
     let DomainSourceDocument {
         adapter,
@@ -318,6 +363,10 @@ async fn resolve_sources<S: AsyncStorage>(
     } = document;
     let objects = BTreeMap::new();
     let mut resolver = Resolver::new(storage, state, principal, adapters, &objects, context);
+    resolver.budget.project_budget = job;
+    if let Some(job) = resolver.budget.project_budget.as_deref_mut() {
+        crate::domain_preparation::prepare_environment(adapter, job)?;
+    }
     // Query exposes the owner's author projection. An action has already been
     // authorized by domain.edit and may be valid without author-view rights.
     // Any actual source read, including the owner if requested as a source,
@@ -343,7 +392,17 @@ async fn resolve_sources<S: AsyncStorage>(
         let mut progress = false;
         match requirements {
             ProjectDomainRelationCheck::Complete => {
-                verify_stored_objects(storage, &resolver.evidence.objects, context).await?;
+                if let Some(job) = resolver.budget.project_budget.as_deref_mut() {
+                    verify_stored_objects_with_budget(
+                        storage,
+                        &resolver.evidence.objects,
+                        context,
+                        job,
+                    )
+                    .await?;
+                } else {
+                    verify_stored_objects(storage, &resolver.evidence.objects, context).await?;
+                }
                 return Ok(resolver.descriptors);
             }
             ProjectDomainRelationCheck::Require(references) => {
@@ -471,6 +530,33 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             return Ok(false);
         }
         self.budget.descriptor(blob.len)?;
+        // 匹配作者bytes可能触发lazy typed encode；目标领域的环境必须先由同一read job付款。
+        if !self.new_objects.contains_key(&blob.blob)
+            && self
+                .state
+                .working_copies
+                .get(&asset.id)
+                .is_some_and(|copy| copy.bytes.working_state().is_some())
+        {
+            if let Some(job) = self.budget.project_budget.as_deref_mut() {
+                let mut matching = self
+                    .adapters
+                    .iter()
+                    .filter(|adapter| adapter.supports(&asset.kind));
+                let adapter = matching.next().ok_or_else(|| {
+                    error(
+                        ProjectErrorCode::Unsupported,
+                        "exact source typed environment adapter missing",
+                    )
+                })?;
+                if matching.next().is_some() {
+                    return Err(invalid(
+                        "exact source typed environment adapter is ambiguous",
+                    ));
+                }
+                crate::domain_preparation::prepare_environment(adapter.as_ref(), job)?;
+            }
+        }
         let bytes: Arc<[u8]> = if let Some(bytes) = self.new_objects.get(&blob.blob) {
             verify_bytes(bytes, blob.blob, blob.len)?;
             Arc::from(bytes.as_slice())
@@ -541,15 +627,28 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             .context
             .clone()
             .with_budget(MAX_DESCRIPTOR_BYTES);
-        let image = crate::domain_query::read_document_image_with_context(
-            self.storage,
-            self.state,
-            self.principal,
-            self.adapters,
-            asset.id,
-            &context,
-        )
-        .await?;
+        let image = if let Some(job) = self.budget.project_budget.as_deref_mut() {
+            crate::domain_query::read_document_image_with_budget(
+                self.storage,
+                self.state,
+                self.principal,
+                self.adapters,
+                asset.id,
+                &context,
+                job,
+            )
+            .await?
+        } else {
+            crate::domain_query::read_document_image_with_context(
+                self.storage,
+                self.state,
+                self.principal,
+                self.adapters,
+                asset.id,
+                &context,
+            )
+            .await?
+        };
         self.budget.descriptor(image.bytes.len() as u64)?;
         let hash = BlobId::for_bytes(&image.bytes);
 
@@ -590,6 +689,9 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         asset: AssetId,
         bytes: &[u8],
     ) -> Result<(), ProjectCommandError> {
+        if let Some(job) = self.budget.project_budget.as_deref_mut() {
+            crate::domain_preparation::prepare_environment(adapter, job)?;
+        }
         self.evidence.assets.insert(asset);
         adapter.validate_document(bytes)?;
 
@@ -637,6 +739,9 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         asset: &db::AssetRecord,
         author: Option<&[u8]>,
     ) -> Result<(), ProjectCommandError> {
+        if let Some(job) = self.budget.project_budget.as_deref_mut() {
+            crate::domain_preparation::prepare_environment(adapter, job)?;
+        }
         self.authorize(asset.id)?;
         let saved = if asset.current_revision.is_some() {
             self.budget.requirements(1)?;
@@ -728,6 +833,42 @@ pub(crate) async fn validate_candidate<S: AsyncStorage>(
     Ok(resolver.evidence)
 }
 
+pub(crate) async fn validate_candidate_with_budget<'a, S: AsyncStorage>(
+    storage: &'a S,
+    state: &'a ProjectResourceState,
+    principal: &'a PrincipalContext,
+    adapters: &'a [Arc<dyn ProjectDomainAdapter>],
+    new_objects: &'a BTreeMap<BlobId, Vec<u8>>,
+    context: &'a OperationContext,
+    job: &'a mut crate::reference_format::Budget,
+) -> Result<ProjectRelationEvidence, ProjectCommandError> {
+    let mut resolver = Resolver::new(storage, state, principal, adapters, new_objects, context);
+    resolver.budget.project_budget = Some(job);
+    resolver.budget.check()?;
+    if !adapters.iter().any(|adapter| adapter.validates_relations()) {
+        return Ok(resolver.evidence);
+    }
+    for asset in state.catalog.assets.values() {
+        resolver.budget.check()?;
+        let Some(adapter) = relation_adapter(adapters, &asset.kind)? else {
+            continue;
+        };
+        if let Some(job) = resolver.budget.project_budget.as_deref_mut() {
+            crate::domain_preparation::prepare_environment(adapter.as_ref(), job)?;
+        }
+        let author = state
+            .working_copies
+            .get(&asset.id)
+            .filter(|copy| copy.dirty || asset.current_revision.is_none())
+            .map(|copy| copy.bytes.as_slice());
+        resolver
+            .validate_root(adapter.as_ref(), asset, author)
+            .await?;
+    }
+    resolver.budget.check()?;
+    Ok(resolver.evidence)
+}
+
 /// Validate one root's saved baseline and distinct supplied author image through
 /// the same resolver as candidate publication. A repaired draft cannot hide a bad
 /// saved baseline during reopen. The caller obtains and revision-binds the image.
@@ -742,7 +883,56 @@ pub(crate) async fn validate_document<S: AsyncStorage>(
     new_objects: &BTreeMap<BlobId, Vec<u8>>,
     context: &OperationContext,
 ) -> Result<ProjectRelationEvidence, ProjectCommandError> {
+    validate_document_in(
+        storage,
+        state,
+        principal,
+        adapters,
+        asset,
+        bytes,
+        new_objects,
+        context,
+        None,
+    )
+    .await
+}
+pub(crate) async fn validate_document_with_budget<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset: AssetId,
+    bytes: &[u8],
+    new_objects: &BTreeMap<BlobId, Vec<u8>>,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<ProjectRelationEvidence, ProjectCommandError> {
+    validate_document_in(
+        storage,
+        state,
+        principal,
+        adapters,
+        asset,
+        bytes,
+        new_objects,
+        context,
+        Some(job),
+    )
+    .await
+}
+async fn validate_document_in<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset: AssetId,
+    bytes: &[u8],
+    new_objects: &BTreeMap<BlobId, Vec<u8>>,
+    context: &OperationContext,
+    job: Option<&mut crate::reference_format::Budget>,
+) -> Result<ProjectRelationEvidence, ProjectCommandError> {
     let mut resolver = Resolver::new(storage, state, principal, adapters, new_objects, context);
+    resolver.budget.project_budget = job;
     resolver.authorize(asset)?;
     let record = state.catalog.assets.get(&asset).ok_or_else(|| {
         error(
@@ -768,7 +958,24 @@ pub(crate) async fn verify_stored_objects<S: AsyncStorage>(
     objects: &BTreeMap<BlobId, u64>,
     context: &OperationContext,
 ) -> Result<(), ProjectCommandError> {
+    verify_stored_objects_in(storage, objects, context, None).await
+}
+pub(crate) async fn verify_stored_objects_with_budget<S: AsyncStorage>(
+    storage: &S,
+    objects: &BTreeMap<BlobId, u64>,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<(), ProjectCommandError> {
+    verify_stored_objects_in(storage, objects, context, Some(job)).await
+}
+async fn verify_stored_objects_in<S: AsyncStorage>(
+    storage: &S,
+    objects: &BTreeMap<BlobId, u64>,
+    context: &OperationContext,
+    job: Option<&mut crate::reference_format::Budget>,
+) -> Result<(), ProjectCommandError> {
     let mut budget = Budget::new(context);
+    budget.project_budget = job;
     budget.check()?;
     for (&hash, &len) in objects {
         budget.descriptor(len)?;

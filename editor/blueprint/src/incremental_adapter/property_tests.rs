@@ -1,6 +1,7 @@
 //! 节点属性真实 producer 的精确身份、历史和冷校验回归。
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::ProjectDomainAdapter;
 
 fn fixture(template: NodeTemplate) -> (AssetId, BlueprintProgramDocument, GraphTarget, NodeId) {
     let mut ids = SequenceIdGenerator::new(481_000_000);
@@ -46,6 +47,38 @@ fn request(
     }
 }
 
+// Real typed preparation provenance is separate from the semantic request ID.
+fn project_context(asset: AssetId, revision: u64) -> cell_project::ProjectDomainPrepareContext {
+    let mut ids = cell_id::SystemIdGenerator;
+    cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: revision,
+        },
+    )
+}
+fn full_with_context(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    context: &cell_project::ProjectDomainPrepareContext,
+) -> cell_project::ProjectDomainApplyResult {
+    let birth = crate::property_pin_birth::PropertyPinBirth::from_context(asset, context).unwrap();
+    crate::program_adapter::apply_with_pin_identity(
+        asset,
+        bytes,
+        revision,
+        request,
+        &Default::default(),
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(Some(&birth)),
+    )
+    .unwrap()
+}
+
 #[test]
 fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
     let (asset, document, graph, node) = fixture(NodeTemplate::FormatText);
@@ -58,19 +91,29 @@ fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
         "blueprint.arguments",
         SemanticValue::Number(4.),
     );
-    let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
-    assert_eq!(prepared.delta["topology"], "property_set");
+    let prepare_context = project_context(asset, 0);
+    let prepared = state
+        .prepare_action_with_context(asset, 0, &action, Some(&prepare_context))
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.delta["schema_version"], 1);
+    assert!(prepared.delta.get("property_topology").is_some());
     assert_eq!(
         prepared.delta,
         state
-            .prepare_action(asset, 0, &action)
+            .prepare_action_with_context(asset, 0, &action, Some(&prepare_context))
             .unwrap()
             .unwrap()
             .delta
     );
-    validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
-    let full =
-        crate::program_adapter::apply(asset, &bytes, 0, &action, &Default::default()).unwrap();
+    crate::BlueprintProjectAdapter::new()
+        .validate_persisted_delta(asset, PROGRAM_SCHEMA, &prepared.delta)
+        .unwrap();
+    assert!(
+        validate_persisted_blueprint_delta(asset, &prepared.delta).is_err(),
+        "embedded/Library helper does not admit standalone PropertyTopology"
+    );
+    let full = full_with_context(asset, &bytes, 0, &action, &prepare_context);
     assert_eq!(prepared.diff, full.diff);
     assert_eq!(prepared.reverse_diff, full.reverse_diff);
     let next = state.transition(&prepared.delta, false).unwrap();
@@ -172,13 +215,28 @@ fn property_topology_rejects_forged_unrelated_changes_and_request() {
         "blueprint.arguments",
         SemanticValue::Number(4.),
     );
-    let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
+    let prepare_context = project_context(asset, 0);
+    let prepared = state
+        .prepare_action_with_context(asset, 0, &action, Some(&prepare_context))
+        .unwrap()
+        .unwrap();
+    let owner = crate::BlueprintProjectAdapter::new();
+    owner
+        .validate_persisted_delta(asset, PROGRAM_SCHEMA, &prepared.delta)
+        .unwrap();
     let mut changed = prepared.delta.clone();
-    changed["after"]["data"]["nodes"][0]["title"] = "forged".into();
-    assert!(validate_persisted_blueprint_delta(asset, &changed).is_err());
+    changed["property_topology"]["after"]["data"]["nodes"][0]["title"] = "forged".into();
+    let error = owner
+        .validate_persisted_delta(asset, PROGRAM_SCHEMA, &changed)
+        .unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("unrelated nodes/edges/declarations/presentation")
+    );
     assert!(state.transition(&changed, false).is_err());
     let mut changed = prepared.delta.clone();
-    changed["property"]["arguments"]["blueprint.property_value"] =
+    changed["property_topology"]["request"]["arguments"]["blueprint.property_value"] =
         serde_json::to_value(SemanticValue::Number(3.)).unwrap();
     assert!(
         state.transition(&changed, false).is_err(),
@@ -202,7 +260,11 @@ fn print_settings_use_sparse_delta_and_exact_history() {
     ] {
         let action = request(asset, graph, node, field, value);
         let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
-        assert!(prepared.delta.get("topology").is_none(), "{field}");
+        assert!(
+            prepared.delta.get("topology").is_none()
+                && prepared.delta.get("property_topology").is_none(),
+            "{field}"
+        );
         validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
         let next = state.transition(&prepared.delta, false).unwrap();
         let undone = next.transition(&prepared.delta, true).unwrap();
@@ -353,20 +415,26 @@ fn typed_parameter_choices_replay_same_signature_and_cold_history() {
             .value;
         let state = open_program(asset, &bytes).unwrap().unwrap();
         let action = request(asset, graph, node, property, value);
-        let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
-        assert_eq!(prepared.delta["topology"], "property_set");
+        let prepare_context = project_context(asset, 0);
+        let prepared = state
+            .prepare_action_with_context(asset, 0, &action, Some(&prepare_context))
+            .unwrap()
+            .unwrap();
+        assert_eq!(prepared.delta["schema_version"], 1);
+        assert!(prepared.delta.get("property_topology").is_some());
         assert_eq!(
             prepared.delta,
             state
-                .prepare_action(asset, 0, &action)
+                .prepare_action_with_context(asset, 0, &action, Some(&prepare_context))
                 .unwrap()
                 .unwrap()
                 .delta,
             "{template:?}"
         );
-        validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
-        let full =
-            crate::program_adapter::apply(asset, &bytes, 0, &action, &Default::default()).unwrap();
+        crate::BlueprintProjectAdapter::new()
+            .validate_persisted_delta(asset, PROGRAM_SCHEMA, &prepared.delta)
+            .unwrap();
+        let full = full_with_context(asset, &bytes, 0, &action, &prepare_context);
         assert_eq!(prepared.diff, full.diff, "{template:?} full forward Diff");
         assert_eq!(
             prepared.reverse_diff, full.reverse_diff,

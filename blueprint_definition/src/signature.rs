@@ -1,6 +1,6 @@
 //! Author signatures derive from typed declarations. Host catalogs are data supplied by the host.
+use crate::signature_recipe::*;
 use crate::*;
-use std::borrow::Cow;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostSignature {
     pub operation: HostOperation,
@@ -8,72 +8,6 @@ pub struct HostSignature {
     pub inputs: Vec<PinDefinition>,
     pub outputs: Vec<PinDefinition>,
 }
-fn pin(
-    id: impl Into<String>,
-    label: impl Into<String>,
-    ty: PinType,
-    direction: PinDirection,
-    port: Option<PortId>,
-) -> PinDefinition {
-    PinDefinition {
-        id: Cow::Owned(id.into()),
-        label: Cow::Owned(label.into()),
-        data_type: ty,
-        direction,
-        port,
-    }
-}
-fn exec() -> PinDefinition {
-    pin("exec", "执行", PinType::Flow, PinDirection::Input, None)
-}
-fn then(key: &str) -> PinDefinition {
-    pin(key, "继续", PinType::Flow, PinDirection::Output, None)
-}
-fn library_public_target_pin(
-    callable_pins: &[PinDefinition],
-) -> Result<PinDefinition, DefinitionError> {
-    if callable_pins
-        .iter()
-        .any(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
-    {
-        return Err(DefinitionError::InvalidDeclaration(
-            "reserved public library receiver role collides with a callable pin".into(),
-        ));
-    }
-    Ok(pin(
-        LIBRARY_PUBLIC_TARGET_PIN,
-        "公开属性目标",
-        PinType::Handle,
-        PinDirection::Input,
-        None,
-    ))
-}
-fn library_error_pins(
-    callable_pins: &[PinDefinition],
-) -> Result<Vec<PinDefinition>, DefinitionError> {
-    let mut result = Vec::with_capacity(3);
-    for (key, label) in [
-        ("code", "错误代码"),
-        ("message", "错误消息"),
-        ("field", "错误字段"),
-    ] {
-        let id = library_error_port_id(key)?;
-        if callable_pins.iter().any(|pin| pin.port == Some(id)) {
-            return Err(DefinitionError::InvalidDeclaration(
-                "reserved library error output identity collides with a callable data port".into(),
-            ));
-        }
-        result.push(pin(
-            id.to_string(),
-            label,
-            PinType::String,
-            PinDirection::Output,
-            Some(id),
-        ));
-    }
-    Ok(result)
-}
-
 #[cfg(test)]
 mod library_error_identity_tests {
     use super::*;
@@ -84,46 +18,44 @@ mod library_error_identity_tests {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn reserved_error_outputs_reject_colliding_callable_port_identity() {
         let id = library_error_port_id("message").unwrap();
-        let success = pin(
-            id.to_string(),
+        let mut recipe = SignatureRecipe::new();
+        recipe.push(recipe_pin(
+            id,
             "real callable output",
             PinType::String,
             PinDirection::Output,
             Some(id),
-        );
-        assert!(library_error_pins(&[success]).is_err());
-        assert_eq!(library_error_pins(&[]).unwrap().len(), 3);
+        ));
+        recipe.extend(SignatureFragment::LibraryErrors);
+        assert!(recipe.emit().is_err());
+        let mut ordinary = SignatureRecipe::new();
+        ordinary.extend(SignatureFragment::LibraryErrors);
+        assert_eq!(ordinary.emit().unwrap().len(), 4);
     }
     #[cfg_attr(not(target_arch = "wasm32"), test)]
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn reserved_public_receiver_rejects_even_a_port_backed_collision() {
-        let receiver = library_public_target_pin(&[]).unwrap();
-        assert_eq!(receiver.port, None);
-        assert_eq!(receiver.data_type, PinType::Handle);
-        assert_eq!(receiver.direction, PinDirection::Input);
-        let fake = pin(
+        let mut recipe = SignatureRecipe::new();
+        recipe.push(recipe_pin(
+            LIBRARY_PUBLIC_TARGET_PIN,
+            "公开属性目标",
+            PinType::Handle,
+            PinDirection::Input,
+            None,
+        ));
+        let pins = recipe.emit().unwrap();
+        assert_eq!(pins[0].port, None);
+        assert_eq!(pins[0].data_type, PinType::Handle);
+        assert_eq!(pins[0].direction, PinDirection::Input);
+        recipe.push(recipe_pin(
             LIBRARY_PUBLIC_TARGET_PIN,
             "Business",
             PinType::Number,
             PinDirection::Input,
             Some(library_error_port_id("code").unwrap()),
-        );
-        assert!(library_public_target_pin(&[fake]).is_err());
+        ));
+        assert!(recipe.emit().is_err());
     }
-}
-fn ports(values: &[PortDeclaration], direction: PinDirection) -> Vec<PinDefinition> {
-    values
-        .iter()
-        .map(|p| {
-            pin(
-                p.id.to_string(),
-                p.name.clone(),
-                p.data_type,
-                direction,
-                Some(p.id),
-            )
-        })
-        .collect()
 }
 fn missing() -> DefinitionError {
     DefinitionError::InvalidDeclaration(
@@ -147,33 +79,82 @@ pub fn variable_type(
     }
     Ok(variable.data_type)
 }
+/// Owning compatibility entry point; generation has exactly one recipe implementation.
 pub fn node_signature(
     definition: &BlueprintDefinition,
     graph: GraphId,
     node: &NodeData,
     host: &[HostSignature],
 ) -> Result<Vec<PinDefinition>, DefinitionError> {
-    if node.template == NodeTemplate::BeginPlay {
-        let mut events = definition.events.iter().filter(|event| {
-            event.entry == Some(node.id)
-                || definition.handlers.iter().any(|handler| {
-                    handler.graph == graph && handler.entry == node.id && handler.event == event.id
-                })
-        });
-        let first = events.next();
-        if events.any(|event| Some(&event.parameters) != first.map(|e| &e.parameters)) {
-            return Err(DefinitionError::InvalidDeclaration(
-                "event entry has incompatible parameter contracts".into(),
-            ));
+    node_signature_recipe(definition, graph, node.into(), host)?.emit()
+}
+
+/// Full effective layout, including static/bounded template ports.
+/// Dynamic declaration semantics remain identical to `node_signature`.
+pub fn node_pin_layout_recipe<'a>(
+    definition: &'a BlueprintDefinition,
+    graph: GraphId,
+    node: SignatureNodeView<'a>,
+    host: &'a (impl HostSignatureSource + ?Sized),
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    node_pin_layout_recipe_from_resolved(definition, graph, node, host)
+}
+
+pub fn node_pin_layout_recipe_from_resolved<'a>(
+    lookup: &'a (impl SignatureLookup + ?Sized),
+    graph: GraphId,
+    node: SignatureNodeView<'a>,
+    host: &'a (impl HostSignatureSource + ?Sized),
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    if node.template.has_dynamic_signature() {
+        return node_signature_recipe_from_resolved(lookup, graph, node, host);
+    }
+    declared_pin_layout_recipe(node.template, node.format_text_arguments, node.id)
+}
+pub(crate) fn declared_pin_layout_recipe(
+    template: NodeTemplate,
+    arguments: usize,
+    node_id: NodeId,
+) -> Result<SignatureRecipe<'static>, DefinitionError> {
+    let mut recipe = SignatureRecipe::new();
+    let pins = template.pins();
+    if template == NodeTemplate::FormatText {
+        if !(1..=8).contains(&arguments) {
+            return Err(DefinitionError::InvalidNode(node_id));
         }
-        let mut pins = vec![then("then")];
-        if let Some(event) = first {
-            pins.extend(ports(&event.parameters, PinDirection::Output));
-            for pin in &mut pins {
-                if pin.port.is_some() && pin.label == "value" {
-                    pin.label = Cow::Borrowed("Value");
-                }
-            }
+        recipe.extend(SignatureFragment::Pins(&pins[..=arguments]));
+        recipe.extend(SignatureFragment::Pins(&pins[pins.len() - 1..]));
+    } else {
+        recipe.extend(SignatureFragment::Pins(pins));
+    }
+    Ok(recipe)
+}
+
+/// 已预付语义准备入口。此 wrapper 的 Definition lookup 会扫描声明；预检使用 from_resolved。
+pub fn node_signature_recipe<'a>(
+    definition: &'a BlueprintDefinition,
+    graph: GraphId,
+    node: SignatureNodeView<'a>,
+    host: &'a (impl HostSignatureSource + ?Sized),
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    node_signature_recipe_from_resolved(definition, graph, node, host)
+}
+
+pub fn node_signature_recipe_from_resolved<'a>(
+    lookup: &'a (impl SignatureLookup + ?Sized),
+    graph: GraphId,
+    node: SignatureNodeView<'a>,
+    host: &'a (impl HostSignatureSource + ?Sized),
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    if node.template == NodeTemplate::BeginPlay {
+        let mut pins = SignatureRecipe::new();
+        pins.push(recipe_then("then"));
+        if let Some(parameters) = lookup.entry_parameters(graph, node.id)? {
+            pins.extend(SignatureFragment::Ports {
+                values: parameters,
+                direction: PinDirection::Output,
+                event_value_label: true,
+            });
         }
         return Ok(pins);
     }
@@ -181,51 +162,51 @@ pub fn node_signature(
         let NodeProperty::Export(Some(id)) = node.property else {
             return Err(missing());
         };
-        let export = definition
-            .interfaces
-            .iter()
-            .find(|export| export.id == id)
-            .ok_or_else(missing)?;
+        let export = lookup.interface(*id).ok_or_else(missing)?;
         if export.kind != InterfaceKind::Function || export.graph != Some(graph) {
             return Err(missing());
         }
-        let mut result = vec![then("then")];
-        result.extend(ports(&export.inputs, PinDirection::Output));
+        let mut result = SignatureRecipe::new();
+        result.push(recipe_then("then"));
+        result.extend(SignatureFragment::Ports {
+            values: &export.inputs,
+            direction: PinDirection::Output,
+            event_value_label: false,
+        });
         return Ok(result);
     }
-    let mut result = Vec::new();
-    match &node.property {
+    let mut result = SignatureRecipe::new();
+    match node.property {
         NodeProperty::LibraryCall(property) => {
-            property.validate_local()?;
+            result.validate_library(property);
             if property.is_unselected() {
-                return Ok(Vec::new());
+                return Ok(result);
             }
-            let (import, spec, reference) = definition.library_callable(property)?;
+            let (import, spec, reference) = lookup.library_callable(property)?;
             property.validate_error_mode(spec, reference)?;
             let has_flow = spec.effect == function_library::CallableEffect::Write
                 || spec.call_kind == function_library::CallableKind::Task
                 || property.error_mode == LibraryErrorMode::CaptureBusiness;
             if has_flow {
-                result.push(exec());
+                result.push(recipe_exec());
             }
-            for input in &spec.inputs {
-                let id = function_library::derive_port_id(
-                    import.library.namespace,
-                    &spec.id,
-                    function_library::CallablePortRole::Input,
-                    &input.key,
-                )
-                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
-                result.push(pin(
-                    id.to_string(),
-                    input.name.clone(),
-                    library_field_pin_type(import.id, input.value_type),
+            if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+                result.push(recipe_pin(
+                    LIBRARY_PUBLIC_TARGET_PIN,
+                    "公开属性目标",
+                    PinType::Handle,
                     PinDirection::Input,
-                    Some(id),
+                    None,
                 ));
             }
+            result.extend(SignatureFragment::Callable {
+                values: &spec.inputs,
+                import,
+                callable: spec,
+                direction: PinDirection::Input,
+            });
             if has_flow {
-                result.push(then(
+                result.push(recipe_then(
                     if spec.call_kind == function_library::CallableKind::Task {
                         "completed"
                     } else {
@@ -233,36 +214,14 @@ pub fn node_signature(
                     },
                 ));
             }
-            for output in &spec.outputs {
-                let id = function_library::derive_port_id(
-                    import.library.namespace,
-                    &spec.id,
-                    function_library::CallablePortRole::Output,
-                    &output.key,
-                )
-                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
-                result.push(pin(
-                    id.to_string(),
-                    output.name.clone(),
-                    library_field_pin_type(import.id, output.value_type),
-                    PinDirection::Output,
-                    Some(id),
-                ));
-            }
+            result.extend(SignatureFragment::Callable {
+                values: &spec.outputs,
+                import,
+                callable: spec,
+                direction: PinDirection::Output,
+            });
             if property.error_mode == LibraryErrorMode::CaptureBusiness {
-                let error_pins = library_error_pins(&result)?;
-                result.push(pin(
-                    "failed",
-                    "业务失败",
-                    PinType::Flow,
-                    PinDirection::Output,
-                    None,
-                ));
-                result.extend(error_pins);
-            }
-            if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
-                let receiver = library_public_target_pin(&result)?;
-                result.insert(usize::from(has_flow), receiver);
+                result.extend(SignatureFragment::LibraryErrors);
             }
         }
         NodeProperty::Collection(p) => {
@@ -278,10 +237,10 @@ pub fn node_signature(
             ) {
                 return Err(missing());
             }
-            let declaration = definition.type_declaration(ty)?;
+            let declaration = lookup.type_declaration(ty)?;
             let qualify = |child| crate::qualify_child(child, ty);
-            let input = |id: &str, t| pin(id, id, t, PinDirection::Input, None);
-            let output = |id: String, t| pin(id.clone(), id, t, PinDirection::Output, None);
+            let input = |id: &'static str, t| recipe_pin(id, id, t, PinDirection::Input, None);
+            let output = |id: &'static str, t| recipe_pin(id, id, t, PinDirection::Output, None);
             match (&node.template, &declaration.body) {
                 (
                     NodeTemplate::ArrayMake,
@@ -292,10 +251,13 @@ pub fn node_signature(
                     if p.count > 256 || p.count > *max_items {
                         return Err(DefinitionError::Budget);
                     }
-                    for i in 0..p.count {
-                        result.push(input(&format!("item{i}"), qualify(*element)));
-                    }
-                    result.push(output("out".into(), ty));
+                    result.extend(SignatureFragment::Repeat {
+                        prefix: "item",
+                        count: p.count,
+                        ty: qualify(*element),
+                        direction: PinDirection::Input,
+                    });
+                    result.push(output("out", ty));
                 }
                 (
                     NodeTemplate::ArrayGet | NodeTemplate::ArraySet,
@@ -307,7 +269,7 @@ pub fn node_signature(
                         result.push(input("value", qualify(*element)));
                     }
                     result.push(output(
-                        "out".into(),
+                        "out",
                         if node.template == NodeTemplate::ArraySet {
                             ty
                         } else {
@@ -316,25 +278,26 @@ pub fn node_signature(
                     ));
                 }
                 (NodeTemplate::StructMake, TypeDeclarationKind::Struct { fields }) => {
-                    for f in fields {
-                        result.push(input(&f.id.to_string(), qualify(f.data_type)));
-                    }
-                    result.push(output("out".into(), ty));
+                    result.extend(SignatureFragment::Fields {
+                        values: fields,
+                        parent: ty,
+                    });
+                    result.push(output("out", ty));
                 }
                 (
                     NodeTemplate::StructGet | NodeTemplate::StructSet,
-                    TypeDeclarationKind::Struct { fields },
+                    TypeDeclarationKind::Struct { fields: _ },
                 ) => {
                     let Some(field) = p.field else {
-                        return Ok(vec![]);
+                        return Ok(SignatureRecipe::new());
                     };
-                    let field = fields.iter().find(|f| f.id == field).ok_or_else(missing)?;
+                    let field = lookup.struct_field(ty, field)?;
                     result.push(input("struct", ty));
                     if node.template == NodeTemplate::StructSet {
                         result.push(input("value", qualify(field.data_type)));
                     }
                     result.push(output(
-                        "out".into(),
+                        "out",
                         if node.template == NodeTemplate::StructSet {
                             ty
                         } else {
@@ -344,19 +307,19 @@ pub fn node_signature(
                 }
                 (
                     NodeTemplate::EnumConst | NodeTemplate::EnumIs,
-                    TypeDeclarationKind::Enum { variants },
+                    TypeDeclarationKind::Enum { variants: _ },
                 ) => {
                     let Some(variant) = p.variant else {
-                        return Ok(vec![]);
+                        return Ok(SignatureRecipe::new());
                     };
-                    if !variants.iter().any(|v| v.id == variant) {
+                    if !lookup.has_enum_variant(ty, variant)? {
                         return Err(missing());
                     }
                     if node.template == NodeTemplate::EnumIs {
                         result.push(input("in", ty));
                     }
                     result.push(output(
-                        "out".into(),
+                        "out",
                         if node.template == NodeTemplate::EnumIs {
                             PinType::Boolean
                         } else {
@@ -366,13 +329,9 @@ pub fn node_signature(
                 }
                 (NodeTemplate::ForEach, TypeDeclarationKind::Array { element, .. }) => {
                     let Some(body) = p.body else {
-                        return Ok(vec![]);
+                        return Ok(SignatureRecipe::new());
                     };
-                    let entry = definition
-                        .interfaces
-                        .iter()
-                        .find(|i| i.id == body)
-                        .ok_or_else(missing)?;
+                    let entry = lookup.interface(body).ok_or_else(missing)?;
                     if !matches!(entry.kind, InterfaceKind::Function | InterfaceKind::Task)
                         || entry.inputs.len() != 2
                         || !entry.outputs.is_empty()
@@ -383,9 +342,9 @@ pub fn node_signature(
                     {
                         return Err(missing());
                     }
-                    result.push(exec());
+                    result.push(recipe_exec());
                     result.push(input("array", ty));
-                    result.push(then("completed"));
+                    result.push(recipe_then("completed"));
                     result.push(output("count".into(), PinType::Integer));
                 }
                 _ => return Err(missing()),
@@ -407,24 +366,19 @@ pub fn node_signature(
             }
         }
         NodeProperty::Local(Some(id)) => {
-            let local = definition
-                .graphs
-                .iter()
-                .find(|g| g.id == graph)
-                .and_then(|g| g.locals.iter().find(|v| v.id == *id))
-                .ok_or_else(missing)?;
+            let local = lookup.local(graph, *id).ok_or_else(missing)?;
             if node.template == NodeTemplate::SetLocal {
-                result.push(exec());
-                result.push(pin(
+                result.push(recipe_exec());
+                result.push(recipe_pin(
                     "value",
                     "值",
                     local.data_type,
                     PinDirection::Input,
                     None,
                 ));
-                result.push(then("then"));
+                result.push(recipe_then("then"));
             }
-            result.push(pin(
+            result.push(recipe_pin(
                 "out",
                 "值",
                 local.data_type,
@@ -433,26 +387,18 @@ pub fn node_signature(
             ));
         }
         NodeProperty::Variable(Some(id)) => {
-            let variable = definition
-                .variables
-                .iter()
-                .find(|v| v.id == *id)
-                .ok_or_else(missing)?;
-            let ty = variable_type(definition, variable)?;
+            let variable = lookup.variable(*id).ok_or_else(missing)?;
+            let ty = lookup.variable_type(variable)?;
             if node.template == NodeTemplate::SetVariable {
-                result.push(exec());
-                result.push(pin("value", "值", ty, PinDirection::Input, None));
-                result.push(then("then"));
+                result.push(recipe_exec());
+                result.push(recipe_pin("value", "值", ty, PinDirection::Input, None));
+                result.push(recipe_then("then"));
             }
-            result.push(pin("out", "值", ty, PinDirection::Output, None));
+            result.push(recipe_pin("out", "值", ty, PinDirection::Output, None));
         }
         NodeProperty::Binding(Some(id)) => {
-            let binding = definition
-                .bindings
-                .iter()
-                .find(|b| b.id == *id)
-                .ok_or_else(missing)?;
-            result.push(pin(
+            let binding = lookup.binding(*id).ok_or_else(missing)?;
+            result.push(recipe_pin(
                 "out",
                 "绑定",
                 match binding.kind {
@@ -464,50 +410,36 @@ pub fn node_signature(
             ));
         }
         NodeProperty::Parameter(Some(id)) => {
-            let port = definition
-                .handlers
-                .iter()
-                .filter(|h| h.graph == graph)
-                .flat_map(|h| definition.events.iter().filter(move |e| e.id == h.event))
-                .flat_map(|e| &e.parameters)
-                .chain(
-                    definition
-                        .interfaces
-                        .iter()
-                        .filter(|i| i.graph == Some(graph))
-                        .flat_map(|i| &i.inputs),
-                )
-                .find(|p| p.id == *id)
-                .ok_or_else(missing)?;
-            result.push(pin(
+            let port = lookup.parameter(graph, *id).ok_or_else(missing)?;
+            result.push(recipe_pin(
                 "out",
-                port.name.clone(),
+                port.name.as_str(),
                 port.data_type,
                 PinDirection::Output,
                 Some(port.id),
             ));
         }
         NodeProperty::Event(Some(id)) => {
-            let event = definition
-                .events
-                .iter()
-                .find(|e| e.id == *id)
-                .ok_or_else(missing)?;
-            result.push(exec());
+            let event = lookup.event(*id).ok_or_else(missing)?;
+            result.push(recipe_exec());
             if node.template == NodeTemplate::EmitEvent {
-                result.extend(ports(&event.parameters, PinDirection::Input));
-                result.push(then("then"));
+                result.extend(SignatureFragment::Ports {
+                    values: &event.parameters,
+                    direction: PinDirection::Input,
+                    event_value_label: false,
+                });
+                result.push(recipe_then("then"));
             } else {
-                result.push(then("completed"));
-                result.extend(ports(&event.parameters, PinDirection::Output));
+                result.push(recipe_then("completed"));
+                result.extend(SignatureFragment::Ports {
+                    values: &event.parameters,
+                    direction: PinDirection::Output,
+                    event_value_label: false,
+                });
             }
         }
         NodeProperty::Export(Some(id)) => {
-            let export = definition
-                .interfaces
-                .iter()
-                .find(|e| e.id == *id)
-                .ok_or_else(missing)?;
+            let export = lookup.interface(*id).ok_or_else(missing)?;
             let expected = match node.template {
                 NodeTemplate::CallFunction => {
                     if export.kind == InterfaceKind::Command {
@@ -532,20 +464,32 @@ pub fn node_signature(
                 && export.kind == InterfaceKind::Function
                 && export.purity == FunctionPurity::Pure;
             if !pure_call {
-                result.push(exec());
+                result.push(recipe_exec());
             }
             if node.template == NodeTemplate::Return {
-                result.extend(ports(&export.outputs, PinDirection::Input));
+                result.extend(SignatureFragment::Ports {
+                    values: &export.outputs,
+                    direction: PinDirection::Input,
+                    event_value_label: false,
+                });
             } else {
-                result.extend(ports(&export.inputs, PinDirection::Input));
+                result.extend(SignatureFragment::Ports {
+                    values: &export.inputs,
+                    direction: PinDirection::Input,
+                    event_value_label: false,
+                });
                 if !pure_call {
-                    result.push(then(if node.template == NodeTemplate::CallTask {
+                    result.push(recipe_then(if node.template == NodeTemplate::CallTask {
                         "completed"
                     } else {
                         "then"
                     }));
                 }
-                result.extend(ports(&export.outputs, PinDirection::Output));
+                result.extend(SignatureFragment::Ports {
+                    values: &export.outputs,
+                    direction: PinDirection::Output,
+                    event_value_label: false,
+                });
             }
         }
         NodeProperty::PublicInterface(property) => {
@@ -556,33 +500,9 @@ pub fn node_signature(
                 return Err(missing());
             }
             if let Some(id) = property.import {
-                let import = definition
-                    .imports
-                    .iter()
-                    .find(|i| i.id == id)
-                    .ok_or_else(missing)?;
+                let import = lookup.public_import(id).ok_or_else(missing)?;
                 let signature = &import.signature;
-                let imported = |ty| match ty {
-                    PinType::NamedType(type_id) | PinType::ImportedType { type_id, .. } => {
-                        PinType::ImportedType {
-                            import: id,
-                            type_id,
-                        }
-                    }
-                    PinType::LibraryType {
-                        import: library,
-                        type_id,
-                    }
-                    | PinType::ImportedLibraryType {
-                        library, type_id, ..
-                    } => PinType::ImportedLibraryType {
-                        import: id,
-                        library,
-                        type_id,
-                    },
-                    _ => ty,
-                };
-                signature.validate()?;
+                result.validate_interface(signature);
                 let expected_kind = match node.template {
                     NodeTemplate::PublicCall => matches!(
                         signature.kind,
@@ -598,9 +518,9 @@ pub fn node_signature(
                     return Err(missing());
                 }
                 if node.template != NodeTemplate::GetPublicProperty {
-                    result.push(exec());
+                    result.push(recipe_exec());
                 }
-                result.push(pin(
+                result.push(recipe_pin(
                     "target",
                     "公开实例",
                     PinType::Handle,
@@ -609,31 +529,25 @@ pub fn node_signature(
                 ));
                 if node.template == NodeTemplate::SubscribePublicSignal {
                     if let Some(event) = property.event {
-                        let event = definition
-                            .events
-                            .iter()
-                            .find(|e| e.id == event)
-                            .ok_or_else(missing)?;
-                        if event.parameters.len() != signature.inputs.len()
-                            || event
-                                .parameters
-                                .iter()
-                                .zip(&signature.inputs)
-                                .any(|(a, b)| {
-                                    a.name != b.name || a.data_type != imported(b.data_type)
-                                })
-                        {
-                            return Err(missing());
-                        }
+                        let event = lookup.event(event).ok_or_else(missing)?;
+                        result.validate_receiver(&event.parameters, &signature.inputs, id);
                     }
-                    result.push(then("then"));
+                    result.push(recipe_then("then"));
                 } else {
                     if node.template != NodeTemplate::GetPublicProperty {
-                        result.extend(ports(&signature.inputs, PinDirection::Input));
-                        result.push(then("completed"));
+                        result.extend(SignatureFragment::Ports {
+                            values: &signature.inputs,
+                            direction: PinDirection::Input,
+                            event_value_label: false,
+                        });
+                        result.push(recipe_then("completed"));
                     }
                     if node.template != NodeTemplate::SetPublicProperty {
-                        result.extend(ports(&signature.outputs, PinDirection::Output));
+                        result.extend(SignatureFragment::Ports {
+                            values: &signature.outputs,
+                            direction: PinDirection::Output,
+                            event_value_label: false,
+                        });
                     }
                     if node.template == NodeTemplate::SetPublicProperty
                         && signature.inputs.len() != 1
@@ -641,28 +555,17 @@ pub fn node_signature(
                         return Err(missing());
                     }
                 }
-                for pin in &mut result {
-                    pin.data_type = imported(pin.data_type);
-                }
+                result.import_types(id);
             }
         }
-        NodeProperty::Type(ty) => {
-            if matches!(ty, PinType::Flow | PinType::Handle | PinType::Resource) {
-                return Err(DefinitionError::InvalidValue);
-            }
-            result.push(pin("value", "值", PinType::Any, PinDirection::Input, None));
-            result.push(pin("out", "结果", *ty, PinDirection::Output, None));
-        }
+        NodeProperty::Type(ty) => return conversion_signature_recipe(*ty),
         NodeProperty::HostCall(call) => {
             if let Some(operation) = call.operation {
-                let spec = host
-                    .iter()
-                    .find(|s| s.operation == operation && s.version == call.version)
-                    .ok_or_else(|| {
-                        DefinitionError::InvalidDeclaration(
-                            "host operation signature is unavailable".into(),
-                        )
-                    })?;
+                let spec = host.signature(operation, call.version).ok_or_else(|| {
+                    DefinitionError::InvalidDeclaration(
+                        "host operation signature is unavailable".into(),
+                    )
+                })?;
                 let expected = match node.template {
                     NodeTemplate::HostQuery => HostOperationKind::Query,
                     NodeTemplate::HostCommand => HostOperationKind::Command,
@@ -673,21 +576,38 @@ pub fn node_signature(
                     return Err(missing());
                 }
                 if expected != HostOperationKind::Query {
-                    result.push(exec());
+                    result.push(recipe_exec());
                 }
-                result.extend(spec.inputs.clone());
+                result.extend(SignatureFragment::Pins(spec.inputs));
                 if expected != HostOperationKind::Query {
-                    result.push(then(if expected == HostOperationKind::Task {
+                    result.push(recipe_then(if expected == HostOperationKind::Task {
                         "completed"
                     } else {
                         "then"
                     }));
                 }
-                result.extend(spec.outputs.clone());
+                result.extend(SignatureFragment::Pins(spec.outputs));
             }
         }
         _ => {}
     }
+    Ok(result)
+}
+pub(crate) fn conversion_signature_recipe(
+    ty: PinType,
+) -> Result<SignatureRecipe<'static>, DefinitionError> {
+    if matches!(ty, PinType::Flow | PinType::Handle | PinType::Resource) {
+        return Err(DefinitionError::InvalidValue);
+    }
+    let mut result = SignatureRecipe::new();
+    result.push(recipe_pin(
+        "value",
+        "值",
+        PinType::Any,
+        PinDirection::Input,
+        None,
+    ));
+    result.push(recipe_pin("out", "结果", ty, PinDirection::Output, None));
     Ok(result)
 }
 /// Feature floor is based on author content, never runtime caches or header alone.

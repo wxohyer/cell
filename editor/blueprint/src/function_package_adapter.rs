@@ -11,6 +11,9 @@ use cell_semantics::{
 use db::{AssetId, AssetKind, BlobId, BlobReference};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "function_package_working_state.rs"]
+mod working_state;
+
 #[derive(Default)]
 pub struct FunctionPackageProjectAdapter;
 fn immutable() -> ProjectCommandError {
@@ -45,6 +48,61 @@ impl FunctionPackageProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for FunctionPackageProjectAdapter {
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: FUNCTION_PACKAGE_SCHEMA,
+            canonical_version: 1,
+            working_schema: working_state::SCHEMA,
+            delta_version: 1,
+            operations: &[],
+            max_body_bytes: FUNCTION_PACKAGE_DOCUMENT_BYTES as u64,
+            // The descriptor requires positive bounds. No delta producer or
+            // decoder is registered; these bounds grant no mutation capability.
+            max_delta_bytes: FUNCTION_PACKAGE_DOCUMENT_BYTES as u64,
+            max_paired_diff_bytes: (FUNCTION_PACKAGE_DOCUMENT_BYTES as u64) * 2,
+        })
+    }
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(working_state::SCHEMA)
+    }
+    fn conservative_working_state_open_budget(&self) -> bool {
+        true
+    }
+    fn working_state_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+    {
+        working_state::opening_upper(bytes, budget).map(Some)
+    }
+    fn canonical_image_bytes(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        // The body is the domain descriptor, not the retained .cellfn archive.
+        // Archive identities/roles stay intact and are validated independently.
+        encode_function_package_document(&decode_function_package_document(bytes)?)
+    }
+    fn canonical_document_size_upper_bound(
+        &self,
+        source: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        working_state::canonical_upper(source, budget).map(Some)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        working_state::open(asset, bytes).map(Some)
+    }
     fn domain(&self) -> SemanticName {
         "cell.blueprint_function_package".parse().unwrap()
     }

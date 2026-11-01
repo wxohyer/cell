@@ -1170,7 +1170,11 @@ impl ReferenceSaveFlight {
 }
 
 fn same_owner(a: &refs::AuthorOwner, b: &refs::AuthorOwner) -> bool {
-    a.owner == b.owner && a.image == b.image && a.revision == b.revision
+    a.owner == b.owner
+        && a.image == b.image
+        && a.revision == b.revision
+        && a.auxiliary == b.auxiliary
+        && a.pinned_content == b.pinned_content
 }
 fn same_selection(a: &refs::SavedOwner, b: &refs::SavedOwner) -> bool {
     a.owner == b.owner
@@ -1700,7 +1704,9 @@ impl ReferenceSaveFlight {
                 refs::require(
                     image.id == selection.author.image
                         && image.owner == selection.owner
-                        && image.author_revision == selection.author.revision,
+                        && image.author_revision == selection.author.revision
+                        && image.auxiliary == selection.author.auxiliary
+                        && image.pinned_content == selection.author.pinned_content,
                     "selected exact frozen image witness",
                 )?;
                 refs::descriptor_matches(
@@ -1725,11 +1731,13 @@ impl ReferenceSaveFlight {
                     author: binding.request.principal.principal(),
                     created_at: binding.at,
                     message,
-                    blobs: vec![db::BlobReference {
+                    blobs: std::iter::once(db::BlobReference {
                         role: "content".into(),
                         blob: raw.digest,
                         len: raw.length,
-                    }],
+                    })
+                    .chain(selection.author.auxiliary.iter().cloned())
+                    .collect(),
                 };
                 refs::require(
                     !physical.catalog.revisions.contains_key(&record.id),
@@ -1763,6 +1771,7 @@ impl ReferenceSaveFlight {
                 },
                 selection: after.clone(),
                 content: refs::ResourceContentProof {
+                    blob_role: "content".into(),
                     owner: selection.owner,
                     revision: Some(after.revision),
                     content,

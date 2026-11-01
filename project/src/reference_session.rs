@@ -362,6 +362,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
 
+        super::reference_dependencies::reserve_owner_metadata(&reference.owners, 2, &mut b)?;
         let mut ids = self.ids.clone();
         let from = self.edit_cursor();
         let mut interpretation = None;
@@ -418,6 +419,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .history
                     .prepare_execute(&mut candidate, stage.change)
                     .map_err(history_error)?;
+                refs::require(
+                    super::reference_resources::same_resource_metadata(
+                        &candidate.catalog,
+                        catalog_value.as_ref(),
+                    ),
+                    "resource history candidate must retain the complete prepared author metadata",
+                )?;
                 super::reference_resources::normalize_active_from_sparse(
                     &mut candidate,
                     &stage.owners,
@@ -1195,6 +1203,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         copy.revision = *target_revision;
                         copy.dirty = dirty;
                         let slot = refs::AuthorOwner {
+                            pinned_content: super::reference_dependencies::clone_blobs(
+                                &reference
+                                    .owners
+                                    .get(owner)
+                                    .ok_or_else(|| refs::invalid("replay source owner missing"))?
+                                    .pinned_content,
+                                &mut b,
+                            )?,
+                            auxiliary: super::reference_dependencies::clone_blobs(
+                                &reference
+                                    .owners
+                                    .get(owner)
+                                    .ok_or_else(|| refs::invalid("replay source owner missing"))?
+                                    .auxiliary,
+                                &mut b,
+                            )?,
                             owner: *owner,
                             image: *target,
                             revision: *target_revision,
@@ -1296,6 +1320,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         )?;
                         copy.dirty = dirty;
                         let slot = refs::AuthorOwner {
+                            pinned_content: super::reference_dependencies::clone_blobs(
+                                &reference
+                                    .owners
+                                    .get(owner)
+                                    .ok_or_else(|| refs::invalid("replay source owner missing"))?
+                                    .pinned_content,
+                                &mut b,
+                            )?,
+                            auxiliary: super::reference_dependencies::clone_blobs(
+                                &reference
+                                    .owners
+                                    .get(owner)
+                                    .ok_or_else(|| refs::invalid("replay source owner missing"))?
+                                    .auxiliary,
+                                &mut b,
+                            )?,
                             owner: *owner,
                             image: *target,
                             revision: *target_revision,

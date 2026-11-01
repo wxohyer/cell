@@ -81,7 +81,7 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
         let old_fee = original.indexes().payload_fee((graph, target_id)).unwrap();
         let new_fee = current.indexes().payload_fee((graph, target_id)).unwrap();
         assert_eq!(old_fee.native, new_fee.native);
-        assert_ne!(old_fee.float_compact, new_fee.float_compact);
+        assert_ne!(old_fee.compact_bytes, new_fee.compact_bytes);
         assert!(!original.indexes().shares_payload_root(current.indexes()));
         // The count-only compact cache changed; its real persistent map write
         // is additional to the four existing collection payload replacements.

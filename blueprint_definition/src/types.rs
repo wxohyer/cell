@@ -834,14 +834,7 @@ pub struct PrintStringProperty {
 
 impl Default for PrintStringProperty {
     fn default() -> Self {
-        Self {
-            text: "Hello Cell".into(),
-            print_to_screen: true,
-            print_to_log: true,
-            color: PrintStringColor::Cyan,
-            duration: 2.0,
-            key: String::new(),
-        }
+        crate::default_source::default_print_string_source().to_owned()
     }
 }
 
@@ -923,50 +916,7 @@ impl NodeProperty {
     }
 
     pub fn for_template(template: NodeTemplate) -> Self {
-        match template {
-            NodeTemplate::Boolean => Self::Boolean(true),
-            NodeTemplate::Integer => Self::Integer(1),
-            NodeTemplate::Float => Self::Float(1.0),
-            NodeTemplate::String => Self::Text("Hello Cell".into()),
-            NodeTemplate::Text => Self::Text("Hello Cell".into()),
-            NodeTemplate::Name => Self::Text("None".into()),
-            NodeTemplate::Color => Self::Color([1.0, 1.0, 1.0, 1.0]),
-            NodeTemplate::Vector => Self::Vector([0.0, 0.0, 0.0]),
-            NodeTemplate::Object => Self::Object("None".into()),
-            NodeTemplate::PrintString => Self::PrintString(PrintStringProperty::default()),
-            NodeTemplate::FormatText => Self::Text("Value: {0}".into()),
-            NodeTemplate::Branch => Self::Boolean(true),
-            NodeTemplate::Delay => Self::Duration(0.2),
-            NodeTemplate::GetVariable | NodeTemplate::SetVariable => Self::Variable(None),
-            NodeTemplate::GetLocal | NodeTemplate::SetLocal => Self::Local(None),
-            NodeTemplate::ArrayMake
-            | NodeTemplate::ArrayGet
-            | NodeTemplate::ArraySet
-            | NodeTemplate::StructMake
-            | NodeTemplate::StructGet
-            | NodeTemplate::StructSet
-            | NodeTemplate::EnumConst
-            | NodeTemplate::EnumIs
-            | NodeTemplate::ForEach => Self::Collection(Default::default()),
-            NodeTemplate::EventParameter => Self::Parameter(None),
-            NodeTemplate::GetBinding => Self::Binding(None),
-            NodeTemplate::EmitEvent | NodeTemplate::WaitEvent => Self::Event(None),
-            NodeTemplate::FunctionEntry
-            | NodeTemplate::CallFunction
-            | NodeTemplate::CallTask
-            | NodeTemplate::Return => Self::Export(None),
-            NodeTemplate::PublicCall
-            | NodeTemplate::GetPublicProperty
-            | NodeTemplate::SetPublicProperty
-            | NodeTemplate::SubscribePublicSignal => Self::PublicInterface(Default::default()),
-            NodeTemplate::Convert => Self::Type(PinType::String),
-            NodeTemplate::Compare => Self::Comparison(CompareMode::Equal),
-            NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
-                Self::HostCall(HostCallProperty::default())
-            }
-            NodeTemplate::LibraryCall => Self::LibraryCall(Default::default()),
-            _ => Self::None,
-        }
+        crate::default_source::default_property_source(template).to_owned()
     }
 }
 
@@ -1009,9 +959,6 @@ pub struct HostCallProperty {
 }
 impl Default for HostCallProperty {
     fn default() -> Self {
-        Self {
-            operation: None,
-            version: 1,
-        }
+        crate::default_source::default_host_call_source().to_owned()
     }
 }

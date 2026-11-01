@@ -164,6 +164,7 @@ impl ProjectController {
         self.scene_import_cancel = Some(context.cancellation.clone());
         let label = format!("导入特效 {name}");
         let pending = format!("{label}…");
+        let generation = self.session_binding_generation;
         let result=self.dispatch_task(move||async move {
             let run=match session.begin_import(ImportBudget{chunk_bytes:1,total_bytes:1,chunks:1},revision,context.clone()).await {Ok(run)=>run,Err(error)=>return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))};
             let prepare=async {
@@ -197,12 +198,12 @@ impl ProjectController {
             }
             match session.apply_prepared(prepared).await {
                 Ok(applied)=>{
-                    // Cancellation after a successful publication must not hide Applied.
-                    if applied.status!=ProjectCommandStatus::Applied
+                    // A definite acceptance also owns its staging, even before Saved.
+                    if !matches!(applied.status,ProjectCommandStatus::Applied|ProjectCommandStatus::AcceptedInSession)
                         && let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
                             return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(),OP,format!("特效未导入，暂存清理失败：{error}"))));
                         }
-                    ProjectTaskEvent::CommandCompleted{result:applied,label,effects:CommandCompletionEffects::default()}
+                    ProjectTaskEvent::PackageImportCompleted{project,session,generation,label,result:Ok(applied)}
                 },
                 // A transport/provider error may follow publication. Retain the run for recovery,
                 // report the command identity, and never retry or claim the import was cancelled.

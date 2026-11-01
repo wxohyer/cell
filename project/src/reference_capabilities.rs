@@ -416,9 +416,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         } else {
             push(&mut commands, "apply_semantic_action", true, true, true);
         }
+        push(
+            &mut commands,
+            "import_resource_graph",
+            true,
+            self.authorize(principal, "project.resource.import").is_ok(),
+            false,
+        );
         for tag in [
             "refresh_project_settings",
-            "import_resource_graph",
             "import_files",
             "replace_asset_content",
             "extract_domain_artifact",
@@ -431,7 +437,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             push(&mut commands, tag, false, false, false);
         }
         let limitations = vec![
-            "bounded_16_active_16_selected_no_dependencies".into(),
+            "bounded_16_active_16_selected".into(),
+            "canonical_registered_import_domains".into(),
+            "exact_pinned_resource_closure".into(),
+            "historical_floating_author_relations_unsupported".into(),
+            "copy_selected_resource_closure_required".into(),
             "asset_or_folder_homogeneous_path_targets".into(),
             "asset_paths_save_all_only".into(),
             "mixed_asset_folder_move_unsupported".into(),

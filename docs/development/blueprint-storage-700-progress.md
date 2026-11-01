@@ -698,16 +698,144 @@ published9，再Cmd+S明确no changes、状态不变，随后正常退出0；未
 来源精确重绑仍为BLOCKED/删除未授权。继续Pin身份；原600/700长cold、删除/PinShape、
 S2–S5均未关闭，整个S1与文件存储方案仍未完成。
 
+### 5.16 属性 Pin 出生身份片（实施中）
+
+以`b30b4b74`为已提交基线，继续按[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)
+修复复杂属性的身份复用。原正式hot及同进程fresh Provider已分别复现：扩参A、Undo、
+新Project CID再次扩参B仍复用A的PinId。该fresh Provider不是新OS进程，不计作冷开。
+
+当前候选将FormatText和动态签名的fresh Pin统一绑定原Project CID/source cursor，
+保留存活Pin，并在确认时查询当前已知的退休身份；Undo/Redo沿原历史恢复。普通
+Program采用严格PropertyTopology1与descriptor6，删除旧property分支。MAXrevision
+同值使用真实revision完整求值后比较完整作者记录，实际变化仍checked拒绝。
+这些是正在验证的实现，独立身份静态审查未确认阻断漏洞，不代替正式运行证据。
+
+预算探针保留了一项真实首红：ArrayMake count0在共享Diff优化后仍测得临时分配峰值
+1,102,132 B，高于原stage upper 939,541 B。三层Program/Attachment/Behavior的语义
+快照同时持有固定Host操作库存，旧保守公式未完整覆盖；新增Pin的语义行、作者记录、
+集合查询及字符串成本也须预付。当前正补齐来源可证的布局与调用次数，不提高原配额，
+不降低分配探针断言，不能仅以小请求或payload自报Pin数量减少费用。
+
+另已修正共享快照Diff的未变属性比较：先借用比较，仅真实变化才clone拥有值。
+原对照中不变1MiB Host树曾额外分配2,097,120 B；修后分配回归及真实改变大值的正控
+已通过。该两文件优化已独立提交为`1160f260`，本轮再跑3 unit、8 protocol及2分配回归
+均通过；不包含未完成的Pin身份候选。它只消除未变值复制，不能替代Host快照本身的费用，
+也不证明GUI延迟或IO改善。
+原始日志与审查在任务目录`s1c-20261101`及`pin6-borrowed-value-diff-20261101`。
+
+补齐固定Host费用的r5候选保原断言通过count0/1/256，实际峰值1,102,132／1,137,804／
+5,258,120 B，但随后Host golden发现唯一Plot Typed端口，完整nominal解析费用尚待收口。
+r6a接缝窗Host、原9unit、2项逆向回归及hot/fresh均通过。FormatText父/子PID44549／44661、
+ArrayMake父/子44666／44675分别完成正式保存、新PID冷开、新CID分支及继续保存；随后
+第二次重开是各child内fresh Provider，不能多计新PID。主代理独立核对A/B fresh Pin集合
+不交叠，完整记录仅目标节点与必要的该节点presentation变化，记录于`qa/r6a-root-verification.json`。
+该窗前后source SHA一致，不能替代后续费用候选的最终回验。
+
+CAS篡改负例在r6a正确保持红断言：夹具错误地将裸JSON envelope经另一压缩codec写回，
+先被CAS logical length拒绝，尚未到原cause/endpoint语义检查。正在修夹具编码与祖先引用，
+不将任意拒绝记成语义负例通过。该错误不改写上述实际保存冷开成功项。
+
+本片尚未完成最终预算、当前候选新进程保存重开和GUI门；600/700长历史cold、真正局部
+PinShape、删除及后续阶段均保持未通过。后续实测结果在同节补充，不把源码存在记作交付。
+
+2026-11-01工作区新增强制[存储与具体类型解耦契约](../architecture/storage-type-independence-contract.md)，
+当前实施以该契约为准。已停止继续按固定Host目录、Plot来源或Float参照补费用；这些
+专项候选和原始收据保留历史，不据此认定通用存储、费用或S1完成。当前Pin身份、严格
+codec、通用scope、实际字段/容器计量及接受面访问器可复用，费用和缓存需按真实定义、
+数据形状及操作闭包通用化，再加入未预置外部函数库节点的正式操作与新进程验收。
+
+切换前r6b5实际通过property10、birth/MAX4、growth1、scope2；sequence/route夹具因
+Array带线缩参依法NeedsRebind而停止。其后已将该用例换为合法FormatText缩参并修正
+双侧比较费用，但尚未运行；不存在r6b6通过收据。全部146文件源码快照、tracked patch
+及哈希清单已保留于任务`generic-redesign/legacy-candidate`，不修改用户新增契约文档，
+也不为旧候选增加reader。接续设计和代码须先消除本节记录的业务类型假设。
+
+通用替代已整理为[通用作者费用与公共字段设计](../architecture/blueprint-storage-generic-mutations-design.md)：
+沿现Core两阶段，以实际记录、目录、全部TypeSource和同源SignatureRecipe预付费用；
+G1a移除类型绑定，G1b完成公共字段与未预置SDK库对照。现Diff2/descriptor6可复用，
+不新建Session、命令入口、作者root或持久token；G2另补当前Reference库节点创建缺口。
+
+### 5.17 双契约规划修订（2026-11-01）
+
+用户批准根据存储类型解耦、内存权威/异步持久化两条契约更新规划。本次完成文档与
+依赖安排修订，不新增生产验收结论；上述代码、测试和失败收据保持原来源与范围。
+
+- 当前入口为S1-G1a实际记录/目录/全部类型来源计量、G1b公共字段及真实SDK闭环；
+  Pin身份、完整Diff与strict scope复用，专项类型费用替换。G1a单片不等于G1完成。
+- G1b接口稳定后接S2内存回显和连续输入；G2创建、G3顺序/附属根/PinShape、G4删除
+  按依赖继续。导入已有库节点与在当前Reference画布正式创建分别验收。
+- S3-P执行协议可提前审查现读取、可靠写入、冻结回执、队列、失败/Unknown与关闭，
+  在当前格式独立验收；S3-D负责通用页、Saved、所有消费者与长历史恢复。旧S3a–d
+  映射D1–D4，不改写历史。D完成后回验S1/S2及600/700，不设置循环阻塞。
+- S4保护来源和生命周期前置到P设计，生产GC仍待P/D及完整typed闭包、读者保护通过。
+- 扩展节点/慢盘/持久并发/退出故障矩阵逐片建立，S5同一候选联合复验。
+
+详细输入/退出门、所有权及重新估算规则以[实施计划](blueprint-storage-700-implementation-plan.md)
+为准。当前尚无S2、P/D或GC生产交付；旧4–7日粗估不作为修订后的交付承诺。
+
+### 5.18 通用费用与真实外部 SDK 闭环（G1，限定阶段完成）
+
+本轮按当前存储解耦与内存权威契约推进，不增加旧格式读取或迁移。原先的 Float、固定
+Host/Plot 目录和手写 Pin 数量估算不能作为通用化完成的依据；此前专项收据只保留其
+当时已验证的范围。
+
+代码职责沿原入口收敛：`blueprint_definition` 提供实际默认数据与同一签名 recipe；
+`blueprint` 提供借用目录；`blueprint_editor` 从实际节点、字段、行 schema 和类型来源
+计算费用，通过原 Project Command 生成公共字段变更。环境与派生统计受原作业预算约束，
+不新增可写作者根、Session、历史或持久化入口。ProjectSession 的 Accepted 内存状态
+仍是当前作品来源，保存与后台持久完成分别报告。
+
+真实 SDK 验收补齐了通用资源导入的必要前置：Reference 当前容器统一为 v4，保留通用
+ImportProof、精确来源依赖、归档块角色和完整 Saved 闭包。函数包通过只读领域工作根
+接入，Core 不识别测试库名。Program1、working2、descriptor6、NodeInsert2、
+WireDelta1、PropertyTopology1、SemanticDiff2 保持各自当前版本。详见
+[导入设计](../architecture/reference-resource-import-design.md)和
+[G1 设计](../architecture/blueprint-storage-generic-mutations-design.md)。
+
+验收使用真实打包的外部 WASM 函数库，经过正式 Native Provider、导入准备与接受、
+公共字段及参数修改、完整作者与 Diff 比较、Undo/Redo、精确 Saved，再启动新的 OS
+进程冷开。冷开先后暴露并修复了来源读取权限重建遗漏，以及参数覆盖表结构增长只累计
+compact JSON、漏算 pretty 换行与缩进的问题。后者已从真实 CAS 闭合：参数覆盖表的
+compact 增长为 76 字节，实际 pretty 增长为 206 字节，原工作根欠计 130 字节；现改为
+借用局部节点流式统计格式化字节与外层缩进，不加固定补偿或扩大限额。
+
+最终生产候选已通过整体 BP／默认 Editor 编译及完整 SDK 父测试，新 OS 进程为父 PID
+`94624`、子 PID `94627`，冷开后完整作者、Saved、历史和继续编辑均通过。原函数包
+SHA-256 为 `9475756ccfd1c1dc0fcb56a09dfabddd86f62747b89bc4002df31ae9bcf4c730`，
+保持不变。受影响 Semantics／Pin／raw／签名／cache／projection 28项、Pin birth预算5项
+（含原0／1／256、receipt与实际allocator）、两条回执回归、默认Editor wasm32编译及
+fmt／docs／diff门通过。格式完整自测与后续稳定源码补验按各自真实窗口保留，不能拼成
+最终全部Rust同一窗口全测。
+
+实际GUI完成标题、启用、移动、参数、Draft与Undo/Redo。物理Run分别输出4、8；后者
+发生在Author cursor34而Saved-through33时，使用ConfirmedAuthor且运行前后保持未保存。
+保存至cursor38／publication15后首GUI PID95168正常退出0，新PID95881冷开完整作者记录、
+身份、连线、精确包来源一致，重新授权并Run仍输出8、零诊断，正常退出0。
+原源fixture407文件未变。CAS只读核验157对象，五次GUI编辑实际为NodeDelta／MoveBatch，
+无DomainFull fallback；Undo/Redo Diff与原entry逐项一致。最终Save checkpoint回执与
+实际冷开历史树均为undo17／redo0，不能拿更早Author回执16／0比较。
+
+本轮还收紧了真实表示的费用来源：typed Native与JSON owning分开，canonical字节按
+JSON语法而非原生容器容量，before Pin文本不取包含after的整个delta；测量与构造各自
+收费，已有行Clone独立收费，原执行次数及配额保留。内层重复nodes排序延至Program
+出口，metadata规范化和独立公开入口顺序保留，原始256上限及分配观测均通过。
+版本控制的[阶段证据与收据](../evidence/blueprint-storage-g1-2026-11-01/README.md)
+记录二进制摘要、真实运行与历史路径、取消观察边界、格式门窗口及复验入口。
+
+G1 不关闭后续范围：带依赖删除／恢复、通用结构局部化、S2 连续输入与慢盘回显、
+S3-P 消除正常写入默认完整回读、S3-D 持久页及 600/700 长历史冷开、S4 安全回收仍按原计划
+推进。小型 SDK 图的通过不能替代这些门禁。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS（Enabled限定GUI已补齐，Pin身份进行中） | 创建/wire/Float.title/Enabled有限交付；Enabled正式100/12与小图GUI闭合，继续Pin出生/删除/PinShape，原600/700长cold仍FAIL |
-| S2 | NOT STARTED | 权威回显、可再编辑与真实输入验收 |
-| S3 | NOT STARTED | 页格式、精确 Saved、消费者和恢复同片闭合 |
-| S4 | NOT STARTED | 完整保留根、读者屏障和隔离安全回收 |
-| S5 | NOT STARTED | 最终同候选性能、空间和可靠性门 |
+| S1 | IN PROGRESS；G1限定阶段完成 | 通用费用、公共字段、真实SDK/GUI/保存冷开已验；复用Pin身份/codec/scope，G2创建、G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
+| S2 | NOT STARTED；G1接口已冻结 | 接续公共操作连续输入，慢盘/背压/迟到ACK与P联合验收 |
+| S3 | P/D均NOT STARTED | P可提前审查和独立验证；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
+| S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |
+| S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |
 
 600/700仅有本轮局部wire子门读数，未构成完整性能或恢复通过证据；页格式和GC尚未实现，
 其它拓扑局部化与公共字段/身份问题仍在后续清单。

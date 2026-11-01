@@ -18,6 +18,12 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
 }
 impl BlueprintProgramDocument {
     pub fn validate(&self) -> Result<(), ProjectCommandError> {
+        self.validate_with_host(&StandaloneBehaviorHost)
+    }
+    pub(crate) fn validate_with_host(
+        &self,
+        host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+    ) -> Result<(), ProjectCommandError> {
         if self.schema_id != BLUEPRINT_PROGRAM_SCHEMA_ID
             || self.schema_version != BLUEPRINT_PROGRAM_SCHEMA_VERSION
         {
@@ -26,11 +32,7 @@ impl BlueprintProgramDocument {
         blueprint_definition::validate_unresolved_attachment(&self.attachment, Default::default())
             .map_err(|e| invalid(e.to_string()))?;
         if let Some(definition) = self.attachment.inline_definition() {
-            crate::behavior::validate_behavior_parts(
-                definition,
-                &self.attachment.slot,
-                &StandaloneBehaviorHost,
-            )?;
+            crate::behavior::validate_behavior_parts(definition, &self.attachment.slot, host)?;
             if definition.graph(self.main_graph).is_none() {
                 return Err(invalid("program main graph missing"));
             }
@@ -58,6 +60,12 @@ impl BlueprintProgramDocument {
     }
 }
 pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectCommandError> {
+    decode_program_with_host(bytes, &StandaloneBehaviorHost)
+}
+pub(crate) fn decode_program_with_host(
+    bytes: &[u8],
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<BlueprintProgramDocument, ProjectCommandError> {
     crate::codec_work_observation::record(0);
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(ProjectCommandError::new(
@@ -67,12 +75,18 @@ pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectC
     }
     let document: BlueprintProgramDocument =
         serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
-    document.validate()?;
+    document.validate_with_host(host)?;
     Ok(document)
 }
 pub fn encode_program(document: &BlueprintProgramDocument) -> Result<Vec<u8>, ProjectCommandError> {
+    encode_program_with_host(document, &StandaloneBehaviorHost)
+}
+pub(crate) fn encode_program_with_host(
+    document: &BlueprintProgramDocument,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<Vec<u8>, ProjectCommandError> {
     crate::codec_work_observation::record(1);
-    document.validate()?;
+    document.validate_with_host(host)?;
     let bytes = serde_json::to_vec_pretty(document).map_err(|e| invalid(e.to_string()))?;
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(ProjectCommandError::new(

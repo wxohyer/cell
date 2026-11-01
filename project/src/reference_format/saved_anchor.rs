@@ -64,10 +64,12 @@ pub(crate) fn saved_content_reference(
         record.id == selection.revision && record.asset_id == selection.owner,
         "Saved exact revision identity",
     )?;
-    let [content] = record.blobs.as_slice() else {
-        return Err(invalid("Saved revision requires exactly one content blob"));
-    };
-    require(content.role == "content", "Saved revision content role")?;
+    crate::history::reference_dependencies::auxiliary(&record.blobs, b)?;
+    let content = record
+        .blobs
+        .iter()
+        .find(|blob| blob.role == "content")
+        .ok_or_else(|| invalid("Saved revision primary content missing"))?;
     let reference = ObjectRef {
         role: Role::RawBody,
         version: VERSION,
@@ -77,6 +79,86 @@ pub(crate) fn saved_content_reference(
     };
     reference.check(project, Role::RawBody)?;
     Ok(reference)
+}
+
+/// 同一原作业核对每个辅助块及领域跨块协议；支持任意已注册领域，不认识包格式。
+pub(crate) async fn verify_auxiliary<S: cell_storage::AsyncStorage>(
+    storage: &S,
+    pending: &ObjectBatch,
+    project: db::ProjectId,
+    owner: db::AssetId,
+    revision: Option<db::AssetRevisionId>,
+    kind: &db::AssetKind,
+    document: &[u8],
+    auxiliary: &[db::BlobReference],
+    domain: &dyn crate::ProjectDomainAdapter,
+    b: &mut Budget,
+) -> Result<()> {
+    require(
+        auxiliary.len() <= crate::IMPORT_GRAPH_REFERENCES
+            && auxiliary.windows(2).all(|pair| pair[0].role < pair[1].role),
+        "canonical auxiliary role inventory",
+    )?;
+    let mut total = 0u64;
+    for blob in auxiliary {
+        require(
+            blob.role != "content"
+                && !blob.role.is_empty()
+                && blob.role.len() <= 128
+                && !blob.role.chars().any(char::is_control)
+                && blob.len > 0
+                && blob.len <= crate::publication::MAX_IMPORTED_OBJECT_BYTES,
+            "auxiliary role/chunk bounds",
+        )?;
+        total = total
+            .checked_add(blob.len)
+            .ok_or_else(|| budget("auxiliary byte total"))?;
+    }
+    let document_upper = (document.len() as u64)
+        .checked_mul(32)
+        .and_then(|n| n.checked_add(65536))
+        .ok_or_else(|| budget("auxiliary descriptor validator native upper"))?;
+    b.work(document_upper)?;
+    b.stage(document_upper)?;
+    b.resident(document_upper)?;
+    let upper = total
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(4096))
+        .ok_or_else(|| budget("auxiliary validation allocation"))?;
+    b.work(upper)?;
+    b.stage(upper)?;
+    b.resident(upper)?;
+    crate::domain_preparation::prepare_environment(domain, b)?;
+    let bindings = std::collections::BTreeMap::new();
+    let context = crate::ImportDocumentContext {
+        destination_project: Some(project),
+        identity: crate::ImportAssetIdentity {
+            asset: owner,
+            revision,
+        },
+        kind,
+        blobs: auxiliary,
+        bindings: &bindings,
+    };
+    let mut validator = domain.begin_import_blob_validation(kind, document, &context)?;
+    for blob in auxiliary {
+        let reference = ObjectRef {
+            role: Role::RawBody,
+            version: VERSION,
+            project,
+            digest: blob.blob,
+            length: blob.len,
+        };
+        let bytes = read_mixed_raw(storage, pending, &reference, project, b).await?;
+        domain.validate_import_blob(kind, document, &blob.role, &bytes)?;
+        if let Some(validator) = &mut validator {
+            validator.push(blob, &bytes)?;
+        }
+    }
+    if let Some(validator) = validator {
+        validator.finish()?;
+    }
+    Ok(())
 }
 
 /// R2a仍只接受正式producer产生的canonical Full Saved端点；不提前开放

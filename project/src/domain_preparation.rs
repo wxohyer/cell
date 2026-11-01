@@ -16,6 +16,20 @@ impl ProjectDomainPreparationBudget for Sink<'_> {
         self.0.resident(resident)
     }
 }
+pub(crate) fn prepare_environment(
+    adapter: &dyn ProjectDomainAdapter,
+    budget: &mut Budget,
+) -> Result<(), ProjectCommandError> {
+    adapter.prepare_environment(&mut Sink(budget))
+}
+pub(crate) fn canonical_upper(
+    adapter: &dyn ProjectDomainAdapter,
+    source: &[u8],
+    budget: &mut Budget,
+) -> Result<Option<usize>, ProjectCommandError> {
+    prepare_environment(adapter, budget)?;
+    adapter.canonical_document_size_upper_bound(source, &mut Sink(budget))
+}
 pub(crate) fn checked_sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0u64, |a, v| {
         a.checked_add(*v)
@@ -82,6 +96,7 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
         bool,
     ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
 ) -> Result<T, ProjectCommandError> {
+    prepare_environment(adapter, b)?;
     let conservative = adapter.conservative_working_state_open_budget();
     let upper = adapter.working_state_open_upper_bound(asset, bytes.as_ref(), &mut Sink(b))?;
     let Some(upper) = upper else {
@@ -163,6 +178,7 @@ pub(crate) fn validate_retained_open(
     expected_semantic_digest: db::BlobId,
     b: &mut Budget,
 ) -> Result<bool, ProjectCommandError> {
+    prepare_environment(adapter, b)?;
     if !adapter.supports_retained_working_state_open() {
         return Ok(false);
     }
@@ -190,8 +206,7 @@ pub(crate) fn validate_retained_open(
                 input > 0
                     && input <= profile.max_body_bytes
                     && retained.schema() == profile.working_schema
-                    && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
-                    && retained.referenced_assets().is_empty(),
+                    && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes,
                 "retained opening current input/schema/topology bound",
             )?;
             let Some(report) =
@@ -206,7 +221,6 @@ pub(crate) fn validate_retained_open(
                     && retained.schema() == profile.working_schema
                     && input <= profile.max_body_bytes
                     && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
-                    && retained.referenced_assets().is_empty()
                     && retained.preparation_metrics() == Some(metrics),
                 "retained opening current profile/root changed during validation",
             )?;
@@ -291,8 +305,8 @@ pub(crate) fn open_canonical_root(
         .open_working_state(asset, &bytes)?
         .ok_or_else(|| crate::reference_format::invalid("canonical owning root unavailable"))?;
     crate::reference_format::require(
-        root.schema() == descriptor.working_schema && root.referenced_assets().is_empty(),
-        "canonical root codec/no-dependencies",
+        root.schema() == descriptor.working_schema,
+        "canonical root codec",
     )?;
     Ok((root, bytes))
 }

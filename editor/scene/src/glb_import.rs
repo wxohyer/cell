@@ -45,7 +45,8 @@ const OPERATION: &str = "import glTF source";
 pub struct ImportedScenePrefab {
     /// The unique Prefab allocated by this import, never a pre-existing catalog selection.
     pub prefab: AssetId,
-    /// A successful publication which the host must consume even after a late cancellation.
+    /// A definite acceptance/publication which the host must consume after late cancellation.
+    /// AcceptedInSession does not imply the imported Prefab has been saved.
     pub applied: ProjectCommandResult,
 }
 
@@ -195,8 +196,8 @@ impl From<ImportError> for GltfImportError {
 /// Nothing here opens a session or creates a second author state, catalog, or history.
 ///
 /// Input validation precedes staging. The existing importer cleans up preparation failures;
-/// this wrapper cleans up later cancellation and failed application. An `Applied` result is
-/// always returned as success, including when cancellation arrives after publication. Source
+/// this wrapper cleans up later cancellation and failed application. An `Applied` or
+/// `AcceptedInSession` result remains success even after late cancellation. Source
 /// retention/CAS reclamation follows the project's existing staging policy.
 pub async fn import_self_contained_glb<G: IdGenerator>(
     port: &dyn ProjectSessionPort,
@@ -588,8 +589,13 @@ async fn apply_gltf_prepared(
 ) -> Result<ImportedScenePrefab, GltfImportError> {
     let (command, cleanup, prefab) = prepared.into_parts();
     match port.apply_prepared(command).await {
-        Ok(applied) if applied.status == ProjectCommandStatus::Applied => {
-            // A late token must never hide an already-published project change.
+        Ok(applied)
+            if matches!(
+                applied.status,
+                ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+            ) =>
+        {
+            // A late token must never hide an already-accepted project change.
             Ok(ImportedScenePrefab { prefab, applied })
         }
         Ok(result) => Err(cancel_failed(
@@ -599,7 +605,7 @@ async fn apply_gltf_prepared(
         )
         .await),
         // A transport/provider failure is not proof that publication failed.
-        // Keep staging conservatively; never cancel an already-published or
+        // Keep staging conservatively; never cancel an already-accepted or
         // unknown result, and never replay the consumed prepared command.
         Err(error) => Err(error.into()),
     }

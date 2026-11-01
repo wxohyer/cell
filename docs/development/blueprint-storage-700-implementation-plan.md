@@ -1,7 +1,7 @@
 # Blueprint 600–700 节点存储与编辑实施计划
 
-> 状态：用户已授权持续按顺序实施；S0基线、S1a创建、S1b连线、Float.title和Enabled有限交付已有证据；Enabled锁屏限制解除后已补GUI。继续Pin身份/删除/PinShape，600/700长历史cold及整体S1未通过，S2–S5生产实现尚未开始。
-> 源码观察基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，2026-10-30。
+> 状态：2026-11-01用户批准按两条新契约更新规划。S1进行通用化及Pin身份收口；S2按公共作者接口接续；S3分为可提前审查的执行协议与后续持久表示/冷恢复。既有专项收据保留，600/700长历史cold及整体交付未通过，S2–S5生产实现尚未开始。
+> 原始源码观察基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，2026-10-30；本次规划复核基线为`1160f260`加当前未提交候选，不将工作区修改视为已交付。
 > 先完成 S0 再进入后续阶段；具体 wire 按阶段冻结，用户原项目清理不在本轮授权内。
 
 本计划将首个交付目标限定为当前普通独立 Inline Program 的 600–700 节点 Blueprint：
@@ -10,6 +10,27 @@
 本文替代旧大文档计划在此限定目标上的实施次序；旧记录保留历史事实，不自动继承其
 完成状态，也不将 UI/Scene、5k/10k 节点或 100 MiB 单正文并入本次交付。
 实际运行与首红见[实施记录](blueprint-storage-700-progress.md)，阶段状态以原始收据为准。
+
+2026-11-01新增强制约束：所有阶段遵守[存储与具体类型解耦契约](../architecture/storage-type-independence-contract.md)。
+节点与外部函数库的动态扩展是已有前提，不得逐个节点补存储、预算或恢复分支。
+当前S1及后续阶段完成前，须审查并通用化Float专项费用、固定Host目录假设和其它
+相关特判；加入真实外部函数库新节点的操作、成本、Undo/Redo、保存与新进程冷开门。
+历史专项收据保留但不构成通用契约通过；缺口按所属阶段记录，不抬预算或降低验证。
+
+同日批准[项目内存权威、异步持久化与可靠恢复契约](../architecture/project-memory-persistence-contract.md)，
+作为所有阶段的执行规则。复用唯一Session内存作者状态和发布队列，不另建平行系统；
+正常编辑不依赖写后完整回读。新增实施与退出门映射如下，均为待实现/验证要求：
+
+| 阶段 | 契约落实与补充验收 |
+| --- | --- |
+| S1 | 接受前完成语义及资源准入，形成可持久变更；局部结果直接供内存投影，不以回读重建作为正确性条件 |
+| S2 | 慢盘且队列未满时仍及时回显；按真实背压门禁，保Draft/焦点，旧回执不覆盖新输入 |
+| S3 | 审计每次读取目的；区分大对象回读与提交元数据/Unknown检查，结合后端保证及故障测试去除重复；验证写N/编辑M、精确Saved、持久失败保内存、关闭排空与异常恢复 |
+| S4 | 队列与保留有界；活动作者、Saved、历史、未决任务及读者均作为保护来源，不因内存优先放宽GC |
+| S5 | 按契约完整矩阵验收Native/Web、新OS进程、扩展节点；分报接受/回显/排队/写入/回读/恢复成本 |
+
+已接受不等于已持久或已保存；关闭保护可恢复修改不自动等于执行Save。保持已有成功
+收据的范围，不通过只改状态名称、清历史或删检查声称符合契约。
 
 用户要求**文档格式归一，不做旧文档格式兼容**。项目和领域作者持久文档采用一个当前
 格式基线：不保留旧 reader、迁移器、双写或按版本回退分支。各领域仍由 owning codec
@@ -36,32 +57,55 @@
 
 ## 2. 顺序、所有权与阶段提交
 
-主实现顺序为 **S0 基线 → S1 局部拓扑 delta / 完整局部 Diff → S2 属性回显 →
-S3 Blueprint 语义页、Saved 与恢复 → S4 有限保留与安全 GC → S5 同候选最终验收**。
-S0 可以准备后续 oracle 和证据工具；S4 的只读根审计可以提前准备，但生产删除不能提前。
-任何阶段未通过，不借后续阶段扩大规模掩盖当前问题。
+保留S0–S5阶段编号，按实际交付接口推进，替代此前机械的整阶段串行顺序：
 
-开发输入门与阶段整体验收门分别记录：S1 的局部语义、完整 Diff、原预算预付和小规模
-冷回放子门通过后，可供 S2/S3 实现使用；并不把 S1 整体标为通过。r13 的600原历史
-cold容量失败继续阻断S1整体及最终交付，由S3恢复片完成后回验；不能因此永远阻塞
-负责解决该依赖的S3，也不能在S1暗中新增未审的恢复锚点、提高额度或降低验收阈值。
-S3完成后必须在同一当前格式候选上回验S1/S2、600/700和1000编辑联合门。
-S1b局部连线的限定子门已完成。2026-11-01继续实施时，先补齐独立的Float.title
-费用证明片：复用现有NodeDelta与完整Diff，消除已证不会发生的整图重建预留；不改变
-原Hot/Cold或局部Delta/Diff门，不增加旧格式reader。该片已完成限定验收；Enabled另以
-严格Diff2/NodeEnabledChanged修复，已过自动化及正式100冷开，锁屏后补齐小图GUI，不随标题
-片混记。用户现要求持续推进，不为每个代码片停等确认；环境受限的GUI保留待验，
-继续可执行的独立工作，不把限制转述成通过。下一顺序为Pin出生身份→稳定NodeId顺序/
-附属根→节点删除→PinShape局部化；S2/S3已有只读设计准备，生产仍遵守开发输入门。
+```text
+S0原基线 + 扩展节点/慢盘补充基线
+  → S1-G1a通用费用与定义 → S1-G1b公共字段/真实SDK闭环
+      ├─ S2内存回显与连续输入
+      └─ S1-G2通用创建 → G3当前顺序/附属根/PinShape → G4局部删除
+S3-P执行协议：现在可审查；通用小图与故障夹具具备后可独立实现/验收
+S1记录/身份/结构接口稳定 + S3-P协议明确
+  → S3-D持久页/精确Saved/恢复 → 回验S1/S2/600–700长历史
+  → S4隔离安全回收 → S5同候选联合交付
+```
 
-| 阶段 | 主责文件/目录；文件归属按职责拆分，不是新增实现承诺 | 依赖与独立提交边界 |
+S3-P与S2、S1结构工作可以按明确文件所有权交错推进；不是允许并行修改同一源码。
+S4保护来源与生命周期接口在S3-P设计时就明确，只读清单可以提前，生产删除必须后置。
+原预算、100/600/700配方、1000编辑及不兼容旧格式约束保持。具体格式仍按对应阶段审查。
+
+### 2.1 开发输入门与阶段完成门
+
+| 工作单元 | 可以开始的输入条件 | 必须交付的退出证据 |
 | --- | --- | --- |
-| S0 | `perf/`、相关既有测试入口、`docs/development/`；证据工具放 `scripts/` 的现有体系 | 冻结输入、统计合同与门槛；先提交基线/测量，不混入优化 |
-| S1 | `editor/blueprint/src/incremental_adapter.rs`、`incremental_adapter/topology.rs`、`wire.rs` 及对应测试；必要的 `semantics/`、`project/` 消费者由各 owner 接线 | S0 后；先审新 delta / Diff 合同，再实现、同片闭合 replay / inverse / 冷恢复并提交 |
-| S2 | `frontend/blueprint/src/blueprint_surface.rs`、`blueprint_field_feedback.rs`、`form_projection.rs`、`inspector_rows.rs`；`app/cell_editor/src/project_controller/blueprint_author.rs`、`read_tasks.rs`、`automation_port.rs`、`editor_documents.rs` 及对应测试 | S1 后；项目结果消费和前端投影分别分片，联合真实窗口门后提交 |
-| S3 | Blueprint Adapter/codec；`project/src/document_root_reader.rs`、`saved_document_root_reader.rs`、`reference_save.rs`、`reference_format/`；正式消费方按清单分配 | S2 后；格式合同先审，生产 writer/readers/Save/recovery/闭包登记在可运行候选中一起闭合 |
-| S4 | `project/src/retention.rs`、`reference_format/closure.rs`、历史/结果/root holder 相关模块；`storage/` 仅实现字节删除与后端边界 | S3 后；typed dry-run → lease/屏障 → 隔离 QA 删除，各片独立提交 |
-| S5 | 阶段证据、能力矩阵、格式登记、模块 README；仅修实际验收发现的问题 | S1–S4 通过后冻结同一候选；修复后补受影响门，再独立交付提交 |
+| S1-G1a/G1b | 原基线、两契约及通用化设计 | 无生产业务类型费用前提；真实SDK与内置公共操作、完整Diff、预算、小图保存/新进程/GUI；G1a单独不称G1完成 |
+| S2 | G1b字段/效果/回执与精确内存根接口稳定，限定命令正确性已验 | 慢盘未满队列仍回显/继续输入；真实背压、Draft/迟到ACK、GUI/CLI及保存重开 |
+| S1-G2/G3/G4 | G1通用层及各片所需当前根/来源接口 | 各片完整正反变化、合法闭包、身份、原预算与小规模新进程；最终结构组局部化及SDK能力矩阵 |
+| S3-P执行协议 | 现有单writer/发布入口及冻结源已核，通用小图和故障夹具可用 | 读取分类与替代保证；写N/编辑M、队列/失败/Unknown/关闭及Native/Web故障证据 |
+| S3-D持久表示/恢复 | 通用记录、身份、依赖与顺序接口稳定；S3-P提交及保护来源合同明确 | 单一当前页格式全链接线；Saved/历史/恢复及原600/700长历史门通过 |
+| S4生产回收 | S3-P、S3-D已验；完整typed闭包、读者/任务保护和保留政策已冻结 | dry-run/oracle一致、隔离删除/故障、零活根误删、回收后保存恢复及空间稳态 |
+| S5 | 所有必需子门具备证据 | 同一最终候选完整联合矩阵，无未关闭必需门 |
+
+S1局部语义、完整Diff、原预算和小规模冷回放通过即可交付后续开发输入；这不等于
+S1整体通过。原600长历史cold失败仍阻断整体交付，由S3-D解决后回验；不能以该失败
+反过来阻止负责修复它的S3-D。S3-D回验S1/S2通过后，再进入生产GC与最终交付。
+
+旧S1a创建/S1b连线/Float.title/Enabled编号及收据保留历史含义。当前未完成工作按
+[通用作者费用与公共字段设计](../architecture/blueprint-storage-generic-mutations-design.md)
+的G1–G4执行，不再逐个内置节点补存储费用。Pin出生身份、strict codec、完整scope及
+共享Diff优化复用；专项费用/profile替换为实际记录/定义/闭包统计。
+
+### 2.2 所有权与可回退提交
+
+| 阶段 | 主责边界 | 提交约束 |
+| --- | --- | --- |
+| S0 | 既有perf/测试入口和证据工具 | 新增测量轴保原失败，不改旧样本刷绿 |
+| S1 | blueprint_definition签名/字段描述；editor/blueprint当前根、通用计量、delta/Diff；必要共享消费者 | 定义只提供语义/结构，存储不识别业务类型；各片同时闭合正反/恢复；新格式无半套reader/writer |
+| S2 | frontend/blueprint字段反馈/行投影；App作者结果、读任务与automation入口 | 共用S1领域字段合同，不从Widget反推；原Session先消费结果，界面只是投影 |
+| S3-P | project会话队列、reference_format发布/flush、reference_save；App关闭/状态；storage后端保证 | 复用原lane/CID/Unknown，不新增平行队列或作者权威；删回读先证替代保证，源码/故障测试同片 |
+| S3-D | Blueprint页codec与根；Project author/Saved reader、history/recovery；所有实际消费者 | 格式先冻结，writer/readers/Saved/恢复同一可运行候选切换；不依赖尚未验证的页机制关S3-P |
+| S4 | Project typed closure/retention/任务与读者保护；Storage仅字节删除 | 保护协议可先审，删除单独隔离验收；本计划不授权清理用户原项目 |
+| S5 | 同候选证据、README/格式与能力矩阵 | 只修真实验收问题；按受影响门回验，不重写旧收据 |
 
 实现前重新核对实际调用链和文件位置。不得将 Blueprint 领域规则放进 `storage`，
 不得让 `cell_project` 依赖具体 Editor，也不得在 frontend 保存另一份权威作品或历史。
@@ -98,13 +142,21 @@ Sol low 做确定性 QA 和证据核对，Terra high 做真实 Native/浏览器 
 6. 先测当前候选，保留所有拒绝、慢样本、崩溃和冷恢复首红；1000 指编辑次数，
    不是本次承诺支持 1,000 节点。此前 D1 失败输入另列对照，不混入 700 成功率分母。
 
+补充基线不重做或覆盖原基线。新增两个不同名称/定义的真实SDK库，以及实际目录/类型
+来源变化；保留来源摘要、构造/导入流程和同形内置对照。导入含LibraryCall的蓝图与画布
+正式创建LibraryCall分别记录，不能互代。增加慢盘、队列未满/到界、磁盘失败、回执丢失、
+关闭与异常退出配方；各片先用小图建立故障证据，最终在600/700同候选联合回验。
+
 成本仪表至少拆开：Command prepare/accept、受影响 reducer、delta/Diff 编码、post-accept
 投影、输入 busy 时段、后台 flush、Save、checkpoint、冷恢复、GC。同步记录被访问的
 节点/边、被编码的完整 graph/attachment 次数、delta/正反 Diff 字节、页读写、索引路径、
 逻辑/物理 IO、resident/temporary 峰值与累计 work。累计 work 与当前驻留内存不得混为一项。
+另记接受→回显→可再编辑、后台排队时长/字节/任务数、各批次持久水位；读取分新对象
+写后回读、已有对象验证、控制元数据、Unknown与首次/按需读取，不把所有read统一消除。
 
-以下是**建议设计目标，全部未测**。S0 必须先固定设备/profile、测量边界、重复次数和
-精确阈值，再开始优化；不能在结果不佳后下调门槛或排除慢样本并报告通过。若目标需要
+以下保留S0原始**建议设计目标**，各项实际冻结与已测范围以阶段收据为准，不能将后来的
+专项单样本视为整表通过。须先固定设备/profile、测量边界、重复次数和精确阈值，再开始
+对应优化；不能在结果不佳后下调门槛或排除慢样本并报告通过。若目标需要
 修订，保留原门失败，以新的范围决策重新建基线。
 
 | 指标 | S0 待冻结的建议目标 | 验证口径 |
@@ -122,7 +174,8 @@ Sol low 做确定性 QA 和证据核对，Terra high 做真实 Native/浏览器 
 | 正确性与耐久结果 | 所有必需断言 100% 通过 | 不用平均值覆盖一次丢写、错误 Saved、错误身份或删除活根 |
 
 S0 交付：不可变 fixture/生成配方、baseline 原始日志、计数器定义、性能门槛、失败清单、
-阶段 evidence 索引。没有这些资料，S1 不开始。
+阶段 evidence 索引。原资料是S1的输入；本次新增扩展节点/慢盘轴随对应子阶段补齐，
+不要求推倒已采集的原基线重做，也不将尚缺新增证据的阶段标为完成。
 S0 完成表示采集合同与基线证据完整，不要求旧候选先通过最终性能/容量门。正式造图或
 重开失败保留为基线首红，可进入对应修复阶段；不得将补充 seeded 样本当作逐节点成功。
 
@@ -161,10 +214,32 @@ S1c 输出语义上完整、体积随实际修改闭包增长的 Diff。去掉�
 回退边界：回退本阶段源码和匹配的隔离 QA 项目；新 delta 已写项目不降级到旧 reader。
 未通过不开放新的生产格式候选，既有失败与测量资料保持可追溯。
 
-### 4.1 按实测首红拆分的实现片
+### 4.1 当前执行路线：G1–G4
 
-上面的 S1a/S1b/S1c 是闭包、reducer、Diff 三个设计维度。实际交付进一步按操作闭合，
-不得先提交只能写入却不能回放的 producer：
+| 子阶段 | 工作与边界 | 完成门 |
+| --- | --- | --- |
+| G1a | 真实记录metrics、实际Host目录、全部TypeSource；签名生成与费用上界同源；移除Float/固定目录/Plot费用假设 | Native/wasm布局与失效/重建预付、原正确性回归、未知目录/来源数据无需改预算代码 |
+| G1b | 公共title/enabled/move同一路径，普通属性描述通用；接真实SDK导入样本与现内存回显 | 两个未预置库、GUI/Command、Draft/UndoRedo/完整Diff、Save/新PID；公共操作无全图物化，G1a单片不算G1交付 |
+| G2 | 当前Reference的库调用创建入口与内置创建共用计划；定义/依赖/节点原子变更 | 画布与无窗口正式创建、来源/身份、失败无半态、历史/保存重开；不得用导入现成节点替代 |
+| G3 | 稳定NodeId顺序、全部附属当前根/反向引用，再接通用局部PinShape | 当前读出口一致；动态Pin存活/出生/退休、连接及route、精确逆操作；移除中间全图PropertyTopology reader |
+| G4 | 通用NodeDelete，复用G3当前根；覆盖edges/routes/comments/groups/groupPins/events/handlers | 单删/批删/多run/中间顺序恢复、完整闭包与SDK节点对照、原预算和保存重开 |
+
+PinBirth原CID/cursor规则、known身份、MAX同值、strict scope与冷原cause校验继续复用。
+函数入口等角色限制属于领域语义，不以这些限制选择另一套存储。所有合法公共操作的
+内置/外部节点成本差异由实际数据解释。复合参数覆盖与动态签名未验能力单列，G1公共
+字段通过不等于全部SDK操作通过；S1最终矩阵须关闭既有协议范围内的全部必需项。
+
+S1向S2交付同一领域字段描述、实际effects、完整Ref/source/cursor/原CID和精确内存
+读取入口；S2补view/draft generation，不建立第二份作品revision。S1向S3-D交付通用
+记录、身份、稳定顺序、依赖闭包及显式物化入口，S3不得重新发明节点语义。
+
+G1b稳定后接续S2限定公共操作闭环；G2–G4按所需接口逐片扩大。小图闭环用现有发布
+机制，不要求页格式先完成。600/700长cold仍按第2节交付S3-D处理，保留S1整体未通过。
+
+### 4.2 历史实现片与可复用证据
+
+上面的 S1a/S1b/S1c 是闭包、reducer、Diff 三个设计维度。以下保留历史专项路线及证据，
+不再作为当前逐类型开发清单；其中费用特判按G1替换，正确性和回归资料继续复用：
 
 - **节点创建片（实施记录中的 S1a）**：`NodeInsert`、当前有序成员根、原 CID/cursor
   出生身份、完整局部正反 Diff、字段/移动/显式物化接缝，以及 Core 原预算预付。
@@ -183,7 +258,7 @@ S1c 输出语义上完整、体积随实际修改闭包增长的 Diff。去掉�
   切换，不新增大receipt或提高NodeDelta门。Float.enabled已过100/600/700费用及正式
   小图/100冷开及冻结候选小图GUI；通用状态协议不代表其它模板预算已全获证明。
 
-连线片内部采用三个可编译步骤，完整连线片验收后再形成正式阶段提交：
+历史连线片采用以下三个可编译步骤；保留当时格式与所有权范围供追溯：
 
 1. **B1 当前索引与读取**：新增 `incremental_adapter/wire_state.rs` 及测试；
    `incremental_adapter.rs` 统一 current-definition 安装，覆盖 encode、materialize、
@@ -217,7 +292,11 @@ descriptor4切换后，旧内部QA项目使用冻结的r13 binary保留首红复
 
 ## 5. S2：属性回显、局部刷新与连续输入
 
-**目标：**将 S1/已有字段路径带来的收益传到真实编辑体验，解除接受后不必要的全局 busy。
+**目标：**内存接受后及时回显，后续输入只受真实基线/权限/背压约束；不等待写后回读。
+
+以G1b字段/effects/精确root及回执接口为输入，不等S1全部结构与长cold完成。不得再从
+Widget构造一份字段语义或按节点名路由展示。接口冻结时明确CID、source、cursor与
+view/draft generation映射，GUI与automation共用原结果消费路径。
 
 S2a 分离作者结果消费、Values、Structure、Context。原 Session 必须先消费完整结果；
 Values 仅更新受影响字段及明确依赖，确认值与当前 Draft 相同只 ACK；不能先构建全部
@@ -233,35 +312,75 @@ S2c 真实 Native 与浏览器输入验收：连续键入/确认、IME、取消�
 后台 flush 中编辑、结构变化导致属性行增删、错误后继续编辑。活动 Draft 不改变作者
 revision；取消零历史；确认一次事务。捕获逐次 Command/结果/作品值与必要截图或视频。
 
+增加慢盘未满队列持续编辑、队列到界背压、写N时编辑M、持久失败保持内存作品及
+旧ACK不覆盖新Draft。记录输入、Accepted、UI帧、RecoverySynced、Saved各时间点，
+分别说明author projection busy与writer/persistence busy。S3-P还未整改的行为明确留红，
+不为展示可编辑而绕过原写入准入；其实现后联合复验关闭S2对应门。
+
 退出门：满足 S0 回显/长任务门，保留焦点和未冲突 Draft；无整表重建的计数证据；
 GUI 和无窗口结果等价。编译、无窗口输入测试、视觉截图不能分别替代真实输入链验收。
 PreviewDocumentSync、GPU 预览优化及 UI/Scene Inspector 全面改造仍不在本阶段范围。
 
-## 6. S3：Blueprint 语义页、精确 Saved 与冷恢复闭合
+## 6. S3：持久化执行协议与持久表示/冷恢复
+
+S3拆为P与D，两部分均完成才算S3完成。旧计划S3a/b/c/d分别映射为D1/D2/D3/D4；
+编号映射只调整规划，不改写旧收据。P可以基于当前格式先交付，D仍须单一新格式闭合。
+本节D1–D4均指S3-D子项，与历史DomainFull D1集成阶段区分。
+
+### 6.1 S3-P：冻结版本、后台提交与可靠完成
+
+现在即可审查现有路径；通用小图、原发布合同及故障夹具具备后执行，不等待页格式。
+
+1. P1清点从Session到ObjectBatch、不可变对象写入、HEAD/intent/flush/Save的实际读取。
+   对每个点登记目的、字节规模、可信来源、替代保证及故障用例；区分新对象完整回读、
+   已有对象验证、控制元数据与Unknown。不得以机械删除read或仅命中缓存计完成。
+2. P2按Native原子写/刷新及真实Web事务保证调整重复校验，复用确定字节和合法证明；
+   后端完成回执绑定原冻结批次、源与已覆盖连续前缀，写N不覆盖已到M的作者状态。
+   不新增平行Session、lane、历史或作者副本，不把摘要/指针当耐久证明。
+3. P3明确pending字节/任务/资源上限、批量写入、真实背压、失败与Unknown沿原任务处理。
+   接受前预付所需资源，不把不可保存状态先接受；失败保留内存作者和原材料，未确定
+   副作用不盲重试。队列合并不能改变命令事实、历史或精确Saved。
+4. P4正常关闭保护所选已接受前缀，区分恢复性持久化与Save；排空/查询原任务完成后
+   释放writer。不同写入阶段kill、缺块、损坏、掉回执、磁盘满、IDB事务失败均验证。
+   只恢复有效提交与合法日志；已持久范围缺失不得静默退回成功。
+
+P退出：当前格式小图/SDK样本，慢盘下与S2联合编辑、写N/编辑M、失败与关闭/新PID、
+Native/Web真实后端均有收据；正常成功新对象无默认完整回读，必要读取有明确归属。
+只关闭P不声称文件写入放大、页表示、600/700长cold或长期空间已解决。
+
+P设计同时给S4提供accepted/pending、冻结flight、Unknown原/候选、历史/Saved和reader
+的保护来源与生命周期；此时只定义和审查接口，不执行删除。
+
+### 6.2 S3-D：Blueprint语义页、精确Saved与冷恢复
+
+**输入：**S1通用记录、身份、顺序和结构闭包稳定，P的提交及保护来源合同明确；可以提前
+做codec/oracle设计，生产切换必须同时闭合所有读写方。
 
 **目标：**局部作者修改只触达脏页及必要索引路径；Save、checkpoint 与冷恢复不再累积
 整图重复表示的成本，且所有正式消费者从同一当前格式读取。
 
-S3a 先审格式映射：Blueprint canonical 语义身份、节点/边/表现页和索引、不可变根、
+D1 先审格式映射：Blueprint canonical 语义身份、节点/边/表现页和索引、不可变根、
 精确 Saved revision/content、WAL/history effect、role/version 和严格拒绝策略。
 32–128 KiB 只作页大小实验起点；稳定 ID 与有界索引决定页定位，不能每次排序全部
 节点再按数组位置切页。小对象合页、大值和高连接度节点按实际预算单独处理。
 不预设每次修改必然只写一页，必须包括分裂/合并与必要索引路径的上界。
 
-S3b 复用 A0 reader 作业合同，接入 ConfirmedAuthor 和精确 Saved 的真实页读取、
+D2 复用 A0 reader 作业合同，接入 ConfirmedAuthor 和精确 Saved 的真实页读取、
 生产 writer、预算预留、closure/history ledger。Saved 必须绑定被保存的不可变表示，
 不能从最新 author root 反推旧字节。Save 冻结 N、随后接受 M、发布/确认/安装保持原
 协议；两者不能混在同一 revision。UndoSave/RedoSave、Preserve 和旧 Saved 读者均验证。
 
-S3c 明确 checkpoint 的职责：普通 coverage checkpoint 保持原覆盖语义，不作为重锚证据。
+D3 明确 checkpoint 的职责：普通 coverage checkpoint 保持原覆盖语义，不作为重锚证据。
 若冻结的恢复上界要求重锚，单独定义显式维护动作/模式：在无需追加作者编辑时维护已接受
 前缀，以受预算作业生成并验证恢复锚点，原子发布后才切断不再需要的 replay 链。该动作的
-格式、触发、预算、失败/Unknown 和恢复必须在 S3a 同包冻结；普通 CP 不能暗中承担它。
+格式、触发、预算、失败/Unknown 和恢复必须在 D1 同包冻结；普通 CP 不能暗中承担它。
 历史、Saved、原 CID、Unknown 和验证依赖仍按各自强根保留。
+本次规划不授权lazy history、弱化历史有效性或信任磁盘自报证明；若改变验证时机，
+须另列行为合同及失败语义审查。优先消除重复全文恢复，保留所需不变量。
 冷恢复共享精确引用的已解码对象，分别计唯一驻留、临时峰值与累计 work；不得用少记
-实际存活内存修复 D1 失败。至少两次真实 checkpoint 后执行 kill/冷开与持续编辑。
+实际存活内存修复既有DomainFull D1冷恢复失败。至少两次真实 checkpoint 后执行 kill/冷开与持续编辑。
 
-S3d 按[消费者清单](p4-document-reader-checklist.md)逐项接线：Editor/Inspector/CLI/Agent
+D4 按[消费者清单](p4-document-reader-checklist.md)逐项接线：Editor/Inspector/CLI/Agent
 按 scope 局部读；Run/Publish/全源导出允许明确、有预算、可取消的完整物化；资源包、
 导入、外改、缩略图及长任务携带确切 source/pin/lease。每条标明局部 reader、显式
 materializer、已证明不可达或 Unsupported；现有合法能力不能因新格式无声降级。
@@ -289,6 +408,10 @@ reader 解释新根。可运行候选之间允许格式向前重建，但每个�
 
 **目标：**给出可理解的有限保留政策和真实空间回收；保留政策不破坏当前作者、历史承诺、
 精确 Saved、运行/导出和恢复所需对象。
+
+S4保护来源及生命周期在P设计时前置审查；D确定实际role/页引用后补齐typed闭包。
+未持久作者依赖、待写批次、冻结flight、Unknown和reader不能只靠磁盘HEAD发现；须由
+原Session/任务机制明确枚举和保护，不新建作者权威。P/D与完整保护门通过前不生产删除。
 
 S4a 根据 S3 实际 role/边更新 typed walker 与独立 oracle，完整 union 当前 Published、
 accepted author、Undo/Redo、选定及政策保留 Saved、精确 pins、WAL/checkpoint、SaveFlight、
@@ -325,6 +448,11 @@ S4d 先 dry-run，再在隔离 QA 项目执行 quarantine/sweep、故障注入�
 1,000 次编辑、两次 checkpoint、Save/tail、Undo/Redo/UndoSave/Preserve、故障与 GC 后
 冷恢复，再以实际应用完成连续编辑、保存关闭、独立进程重开和继续编辑。
 
+扩展节点和持久并发矩阵从G1/S2/P逐片建立，S5同一候选重验：两个未预置SDK库，
+导入与正式创建分别验证；普通/动态属性、慢盘未满与到界、写N/编辑M、写失败保内存、
+Unknown/丢回执、正常关闭与多点kill、新OS进程/真实IDB、回收后精确Saved和历史。
+不以最终发现不兼容后再增加业务白名单补过。原固定负载与性能门不降级。
+
 验证入口按[验证矩阵](validation-matrix.md)采用 `--locked`；受影响包至少包含
 `blueprint_definition`、`blueprint_editor`、`cell_project`，S2 加实际 frontend/app 包，
 新增跨 crate 影响测试对应调用方。Rust 修改执行 fmt、包测试、依赖/格式登记门与
@@ -356,11 +484,14 @@ wasm 检查；最终按跨 crate 风险运行 workspace/all-targets 门。先读
 | --- | --- | --- |
 | 设计和实施计划 | 已审查，用户授权实施 | 审查边界、阶段门和具体格式待审项 |
 | S0 | NATIVE BASELINE CAPTURED | 原始 Native 数据/首红已留证；GUI/Web/充分分布与未覆盖操作仍待对应阶段补齐，不称产品门通过 |
-| S1 | IN PROGRESS（Enabled有限交付，Pin身份进行中） | 创建/连线/标题/Enabled已有有限交付，继续Pin出生/删除/PinShape；600/700长cold未过 |
-| S2 | NOT STARTED | 真实连续输入、局部回显和结果消费通过 |
-| S3 | NOT STARTED | 唯一新格式的生产页、Saved、消费者与恢复同片闭合 |
+| S1 | IN PROGRESS（G1通用化/Pin身份收口） | 旧专项收据保留；G1公共操作/SDK→G2创建→G3顺序/PinShape→G4删除；600/700长cold待D回验 |
+| S2 | NOT STARTED；接口随G1冻结 | G1b稳定后接续，慢盘/真实背压/迟到ACK与P联合通过 |
+| S3 | P/D均NOT STARTED | P可提前审查/独立执行；D待通用记录和提交合同，完成页/Saved/消费者/长cold |
 | S4 | NOT STARTED | 完整根证明、隔离真实删除与回收后能力通过 |
 | S5 | NOT STARTED | 同候选全部必需门通过与最终证据复核 |
 
 本页不将历史 A0/P5 准备、D1 局部绿灯或已有 memory-first 默认值折算为任何 S 阶段完成。
-现已从 S0 开始实施；对未审具体 wire、保留政策或原项目删除范围保持明确边界。
+当前实施入口是G1，补齐S0新测量轴并冻结S2输入接口；P先形成读取/保证/故障清单。
+具体wire、保留政策和用户原项目删除仍按原授权边界处理。旧S1的4–7日粗估不再作为
+修订后交付承诺；G1与P影响清单收口后，按剩余接口、回归和真实平台门重新估算，
+不按已完成子项数折算百分比，不因进度压力降低原门槛。

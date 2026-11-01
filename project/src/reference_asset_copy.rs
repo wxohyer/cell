@@ -16,6 +16,7 @@ pub(crate) async fn prepare_reference_copy<S: AsyncStorage>(
     request: &ProjectCommandRequest,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     pending: &refs::ObjectBatch,
+    owners: &std::collections::BTreeMap<db::AssetId, refs::AuthorOwner>,
     at: DateTime<Utc>,
     budget: &mut refs::Budget,
 ) -> Result<copy::PreparedReferenceCopy, ProjectCommandError> {
@@ -130,7 +131,11 @@ pub(crate) async fn prepare_reference_copy<S: AsyncStorage>(
         request,
         adapters,
         at,
-        Some(copy::ReferenceCopyContext { pending, budget }),
+        Some(copy::ReferenceCopyContext {
+            pending,
+            owners,
+            budget,
+        }),
     )
     .await
 }

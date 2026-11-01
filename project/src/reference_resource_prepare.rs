@@ -4,7 +4,7 @@ use crate::reference_format as refs;
 use db::AssetId;
 
 pub(crate) struct ReferenceResourceTask {
-    input: Box<ResourcePreparationInput>,
+    pub(super) input: Box<ResourcePreparationInput>,
 }
 pub(crate) struct ReferenceResourceCompletion {
     pub(super) input: Box<ResourcePreparationInput>,
@@ -67,6 +67,7 @@ pub(super) struct ResourcePreparationInput {
     pub budget: refs::Budget,
     pub history_budget: refs::Budget,
     pub physical_read: Option<refs::PhysicalReadCapture>,
+    pub import: Option<super::reference_import::ReferenceImportInput>,
 }
 pub(super) enum ResourcePreparationOutput {
     /// 无CAS/成员证明信用，仅原RAM typed语义；完整Saved身份在完成端再核。
@@ -123,7 +124,9 @@ pub(super) struct ResourceProposalOutput {
     pub witness: refs::FrozenResourceSource,
     pub allocation: Option<refs::ResourceAllocation>,
     pub copy: Option<crate::copy::PreparedReferenceCopy>,
-    pub content_bytes: BTreeMap<db::BlobId, Arc<Vec<u8>>>,
+    pub content_bytes: BTreeMap<db::BlobId, Arc<[u8]>>,
+    pub import: Option<super::reference_import::ImportPreparedProof>,
+    pub pinned_content: BTreeMap<AssetId, Vec<db::BlobReference>>,
 }
 impl ReferenceResourceTask {
     #[cfg(test)]
@@ -292,6 +295,9 @@ async fn run_original<S: AsyncStorage>(
                 related.insert(owner.image);
             }
         }
+        ProjectCommand::ImportResourceGraph { .. } => {
+            related.extend(input.owners.values().map(|owner| owner.image));
+        }
         ProjectCommand::DuplicateAssets { assets, .. } => {
             for asset in assets {
                 if let Some(owner) = input.owners.get(asset) {
@@ -415,6 +421,19 @@ async fn run_original<S: AsyncStorage>(
     };
     if matches!(
         input.request.command.command,
+        ProjectCommand::ImportResourceGraph { .. }
+    ) {
+        return super::reference_import::prepare_import_proposal(
+            storage,
+            input,
+            verified_sources,
+            witness,
+        )
+        .await
+        .map(ResourcePreparationOutput::WithWitness);
+    }
+    if matches!(
+        input.request.command.command,
         ProjectCommand::ApplySemanticAction { .. }
     ) {
         #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -436,10 +455,12 @@ async fn run_original<S: AsyncStorage>(
                 allocation: None,
                 copy: None,
                 content_bytes: BTreeMap::new(),
+                import: None,
+                pinned_content: BTreeMap::new(),
             },
         ));
     }
-    let (proposal, allocation, copy) = match &input.request.command.command {
+    let (mut proposal, allocation, copy) = match &input.request.command.command {
         ProjectCommand::CreateAsset { .. } => {
             let allocation = Some(refs::ResourceAllocation::Create {
                 asset: super::reference_resources::reference_create_asset_id(
@@ -466,6 +487,7 @@ async fn run_original<S: AsyncStorage>(
                 &input.request.command,
                 &input.domains,
                 &input.pending,
+                &input.owners,
                 input.at,
                 &mut input.budget,
             )
@@ -512,6 +534,13 @@ async fn run_original<S: AsyncStorage>(
     {
         footprint.extend(input.source.catalog.assets.keys().copied());
     }
+    let mut pinned_content = BTreeMap::new();
+    let mut closure_reads = BTreeSet::new();
+    let mut closure_objects = refs::ObjectBatch::default();
+    closure_objects.merge_charged(&input.pending, &mut input.budget)?;
+    for bytes in proposal.new_objects().values() {
+        closure_objects.raw(project, Arc::from(bytes.as_slice()), &mut input.budget)?;
+    }
     for id in footprint {
         let state = if candidate.catalog.assets.contains_key(&id) {
             &candidate
@@ -543,21 +572,33 @@ async fn run_original<S: AsyncStorage>(
         input.budget.resident(upper)?;
         let bytes = copy.bytes.materialize(descriptor.max_body_bytes as usize)?;
         adapter.validate_document(&bytes)?;
+        crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut input.budget)?;
         let references = adapter.referenced_assets(&bytes)?;
-        if !references.is_empty() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "resource lifecycle profile does not admit external domain references",
-            ));
-        }
-        let check = adapter.validate_relations(id, &bytes, &Default::default())?;
-        if !matches!(check, crate::ProjectDomainRelationCheck::Complete) {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "resource relation source is outside registered no-dependency profile",
-            ));
+        super::reference_dependencies::validate_current_owner(
+            &state.catalog,
+            id,
+            adapter.domain().as_str(),
+            &references,
+            &mut input.budget,
+        )?;
+        if !input.source.catalog.assets.contains_key(&id)
+            && candidate.catalog.assets.contains_key(&id)
+        {
+            let closure = super::reference_pin_closure::resolve(
+                storage,
+                &closure_objects,
+                &candidate,
+                &input.domains,
+                &references,
+                Some(&input.request.command.principal),
+                &mut input.budget,
+            )
+            .await?;
+            closure_reads.extend(closure.assets);
+            pinned_content.insert(id, closure.blobs);
         }
     }
+    proposal = proposal.with_source_reads(&candidate.catalog, closure_reads);
     let mut content_bytes = BTreeMap::new();
     if let Some(package) = &copy {
         let new_objects = package.proposal.new_objects();
@@ -572,6 +613,16 @@ async fn run_original<S: AsyncStorage>(
             }
             input.budget.stage(row.content.len)?;
             input.budget.resident(row.content.len)?;
+            if let Some(bytes) = package.verified_bytes.get(&row.content.blob) {
+                input.budget.work(bytes.len() as u64)?;
+                refs::require(
+                    bytes.len() as u64 == row.content.len
+                        && db::BlobId::for_bytes(bytes) == row.content.blob,
+                    "copy same-job validated bytes exact identity",
+                )?;
+                content_bytes.insert(row.content.blob, bytes.clone());
+                continue;
+            }
             let bytes = if row.revision.is_none() {
                 let copy = state
                     .working_copies
@@ -603,7 +654,7 @@ async fn run_original<S: AsyncStorage>(
                     && db::BlobId::for_bytes(&bytes) == row.content.blob,
                 "copy original raw body bytes",
             )?;
-            content_bytes.insert(row.content.blob, Arc::new(bytes));
+            content_bytes.insert(row.content.blob, Arc::from(bytes));
         }
     }
     Ok(ResourcePreparationOutput::WithWitness(
@@ -615,6 +666,8 @@ async fn run_original<S: AsyncStorage>(
             allocation,
             copy,
             content_bytes,
+            import: None,
+            pinned_content,
         },
     ))
 }
@@ -694,6 +747,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         } else {
             None
         };
+        super::reference_dependencies::reserve_owner_metadata(&runtime.owners, 1, &mut budget)?;
         let mut pending = refs::ObjectBatch::default();
         pending.merge_charged(&runtime.pending, &mut budget)?;
         let rows = runtime.pending_reservations.ordered(&mut budget)?;
@@ -734,6 +788,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 budget,
                 history_budget,
                 physical_read,
+                import: None,
             }),
         })
     }

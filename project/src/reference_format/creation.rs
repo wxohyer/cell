@@ -163,7 +163,11 @@ pub(crate) fn populate<G: IdGenerator + Clone>(
             .persistence_descriptor()
             .ok_or_else(|| invalid("template domain persistence unsupported"))?;
         let owner = next_ids.generate::<db::AssetId>();
-        let source = template.factory.create_document(index, owner)?;
+        crate::domain_preparation::prepare_environment(domain.as_ref(), creation_budget)?;
+        let source =
+            template
+                .factory
+                .create_document_with_adapter(index, owner, domain.as_ref())?;
         require(
             source.len() as u64 <= descriptor.max_body_bytes,
             "template body budget",

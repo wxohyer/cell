@@ -1,0 +1,618 @@
+{
+  "scope": "G1 Native external SDK author/storage/GUI/runtime evidence; not 600/700 long-history acceptance",
+  "baseline_head": "1160f2608e2222b73179ef1099caefb5ddb46eef",
+  "branch": "file-storage",
+  "reference_version": 4,
+  "old_project_compatibility": false,
+  "blueprint_versions": {
+    "canonical": 1,
+    "working": 2,
+    "descriptor": 6,
+    "semantic_diff": 2
+  },
+  "sdk_archive_sha256": "9475756ccfd1c1dc0fcb56a09dfabddd86f62747b89bc4002df31ae9bcf4c730",
+  "binary_sha256": {
+    "gui": "2217b70b7649096aab11fe262e2b423e8c957d8e056afdc47515ec2a8a5444b1",
+    "helper": "de94d99cf41dad719c4623dcfbea528113d9453f64ec844f6e497081cb07e378",
+    "cli": "88ffa1191e80b675204c62158d81bd3be46e4b60648486fe2d88998682fc79de"
+  },
+  "native_sdk_processes": {
+    "parent": 94624,
+    "child": 94627,
+    "artifact": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1c-20261101/generic-redesign/acceptance/sdk-projectcmd:01a196aa-5313-7a93-bc02-df808709e5a8"
+  },
+  "gui_processes": {
+    "first": 95168,
+    "cold": 95881,
+    "exit_codes": [
+      0,
+      0
+    ]
+  },
+  "runtime": [
+    {
+      "evidence": "run4-observe.json",
+      "run": "bprun:01a196b0-efcf-77f1-8c39-45c0754743ac",
+      "console": [
+        "SDK affine=4"
+      ],
+      "diagnostics_total": 0,
+      "source": {
+        "asset_count": 2,
+        "author_cursor": {
+          "seq": 27,
+          "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+        },
+        "fingerprint": "blob:4585979327e692d7dee514b5b9836dac95fd6973b18408c2e3682c938adcf8e4",
+        "policy": "ConfirmedAuthor",
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "published_revision": 5,
+        "root_asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9"
+      }
+    },
+    {
+      "evidence": "run8-observe.json",
+      "run": "bprun:01a196b2-d338-78e3-a838-38a5d7e99490",
+      "console": [
+        "SDK affine=8"
+      ],
+      "diagnostics_total": 0,
+      "source": {
+        "asset_count": 2,
+        "author_cursor": {
+          "seq": 34,
+          "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+        },
+        "fingerprint": "blob:c5fed4e1fba0fc1e5f09544c974c6fefcb98b6eeabb24a8ff929ee6fd60069ca",
+        "policy": "ConfirmedAuthor",
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "published_revision": 10,
+        "root_asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9"
+      }
+    },
+    {
+      "evidence": "cold-run-observe.json",
+      "run": "bprun:01a196b4-414f-77f3-95d2-61603cf76985",
+      "console": [
+        "SDK affine=8"
+      ],
+      "diagnostics_total": 0,
+      "source": {
+        "asset_count": 2,
+        "author_cursor": {
+          "seq": 38,
+          "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+        },
+        "fingerprint": "blob:b0ab3831b6062a3286e4f6842ca79d5b1e0f1e54078e0ae6bf41791cbbd780d2",
+        "policy": "ConfirmedAuthor",
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "published_revision": 15,
+        "root_asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9"
+      }
+    }
+  ],
+  "confirmed_unsaved_author": {
+    "cursor": {
+      "seq": 34,
+      "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+    },
+    "saved_through": {
+      "seq": 33,
+      "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+    },
+    "unpublished": true,
+    "run_preserved_unsaved_state": true
+  },
+  "saved_and_cold": {
+    "cursor": {
+      "seq": 38,
+      "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa"
+    },
+    "published_revision": 15,
+    "fully_published": true,
+    "history": {
+      "undo_count": 17,
+      "redo_count": 0
+    },
+    "verified_cas_objects": 157
+  },
+  "typed_gui_edits": [
+    {
+      "command_id": "projectcmd:01a196b1-7646-7640-ba85-c19c5fbc579b",
+      "from_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 27
+      },
+      "to_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 28
+      },
+      "command": {
+        "command": "apply_semantic_action",
+        "asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9",
+        "request": {
+          "request_id": "semreq:01a196b1-7646-7640-ba85-c180e4c7af5e",
+          "target": {
+            "kind": "blueprint.node",
+            "identity": {
+              "identity": "document_path",
+              "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+              "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3/nodes/bpnode:d38e612b-74d9-510e-becb-e2882520a7f0"
+            }
+          },
+          "operation": "blueprint.property_set",
+          "arguments": {
+            "blueprint.property_name": {
+              "kind": "text",
+              "value": "blueprint.title"
+            },
+            "blueprint.property_value": {
+              "kind": "text",
+              "value": "SDK GUI Title"
+            }
+          },
+          "expected_revision": 8,
+          "dry_run": false
+        }
+      },
+      "effect_kind": "domain",
+      "delta_kind": "NodeDelta.Title",
+      "codec": {
+        "domain": "cell.blueprint",
+        "canonical_codec": "cell.blueprint_program",
+        "canonical_version": 1,
+        "working_schema": "cell.blueprint.program-working.v2",
+        "delta_version": 6
+      },
+      "entry_ref": {
+        "role": "history_entry",
+        "version": 4,
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "digest": "blob:301b1bd6ce2b694210bcc7555c57345c8b8125cd39c08f6504983bf051869269",
+        "length": 1110
+      },
+      "before_image": "authorimage:2b40a9aa-67b9-5b48-8aeb-4ef7ab53b908",
+      "after_image": "authorimage:50b6c6e9-ae08-5dc0-a4ec-6f1b3f00589b"
+    },
+    {
+      "command_id": "projectcmd:01a196b1-a7f5-70f3-8d73-6455683d74fa",
+      "from_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 28
+      },
+      "to_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 29
+      },
+      "command": {
+        "command": "apply_semantic_action",
+        "asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9",
+        "request": {
+          "request_id": "semreq:01a196b1-a7f5-70f3-8d73-6442c423c54d",
+          "target": {
+            "kind": "blueprint.node",
+            "identity": {
+              "identity": "document_path",
+              "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+              "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3/nodes/bpnode:d38e612b-74d9-510e-becb-e2882520a7f0"
+            }
+          },
+          "operation": "blueprint.property_set",
+          "arguments": {
+            "blueprint.property_name": {
+              "kind": "text",
+              "value": "blueprint.enabled"
+            },
+            "blueprint.property_value": {
+              "kind": "bool",
+              "value": false
+            }
+          },
+          "expected_revision": 9,
+          "dry_run": false
+        }
+      },
+      "effect_kind": "domain",
+      "delta_kind": "NodeDelta.Enabled",
+      "codec": {
+        "domain": "cell.blueprint",
+        "canonical_codec": "cell.blueprint_program",
+        "canonical_version": 1,
+        "working_schema": "cell.blueprint.program-working.v2",
+        "delta_version": 6
+      },
+      "entry_ref": {
+        "role": "history_entry",
+        "version": 4,
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "digest": "blob:ac18cb36afbc47bf3d9b17c499d301e08ec92f876196d67c6b528c99f53dde8d",
+        "length": 1109
+      },
+      "before_image": "authorimage:50b6c6e9-ae08-5dc0-a4ec-6f1b3f00589b",
+      "after_image": "authorimage:ac23d1ef-f3d9-58a2-82a0-ab90e75ef513"
+    },
+    {
+      "command_id": "projectcmd:01a196b1-d7b8-7322-b96e-5c2ada698533",
+      "from_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 29
+      },
+      "to_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 30
+      },
+      "command": {
+        "command": "apply_semantic_action",
+        "asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9",
+        "request": {
+          "request_id": "semreq:01a196b1-d7b8-7322-b96e-5c17c0f60821",
+          "target": {
+            "kind": "blueprint.node",
+            "identity": {
+              "identity": "document_path",
+              "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+              "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3/nodes/bpnode:d38e612b-74d9-510e-becb-e2882520a7f0"
+            }
+          },
+          "operation": "blueprint.property_set",
+          "arguments": {
+            "blueprint.property_name": {
+              "kind": "text",
+              "value": "blueprint.enabled"
+            },
+            "blueprint.property_value": {
+              "kind": "bool",
+              "value": true
+            }
+          },
+          "expected_revision": 10,
+          "dry_run": false
+        }
+      },
+      "effect_kind": "domain",
+      "delta_kind": "NodeDelta.Enabled",
+      "codec": {
+        "domain": "cell.blueprint",
+        "canonical_codec": "cell.blueprint_program",
+        "canonical_version": 1,
+        "working_schema": "cell.blueprint.program-working.v2",
+        "delta_version": 6
+      },
+      "entry_ref": {
+        "role": "history_entry",
+        "version": 4,
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "digest": "blob:62dae8f676e232ec72ec6f86267fbec637d53dcfde9d01d8506e36e6c6b0379c",
+        "length": 1109
+      },
+      "before_image": "authorimage:ac23d1ef-f3d9-58a2-82a0-ab90e75ef513",
+      "after_image": "authorimage:7f52eba0-1592-5aeb-8604-86d75da13078"
+    },
+    {
+      "command_id": "projectcmd:01a196b2-3577-76d0-91cd-66cd321225f9",
+      "from_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 30
+      },
+      "to_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 31
+      },
+      "command": {
+        "command": "apply_semantic_action",
+        "asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9",
+        "request": {
+          "request_id": "semreq:01a196b2-3577-76d0-91cd-66b76f64bfc3",
+          "target": {
+            "kind": "blueprint.graph",
+            "identity": {
+              "identity": "document_path",
+              "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+              "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3"
+            }
+          },
+          "operation": "blueprint.nodes_move",
+          "arguments": {
+            "blueprint.nodes": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "reference",
+                  "value": {
+                    "kind": "blueprint.node",
+                    "identity": {
+                      "identity": "document_path",
+                      "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+                      "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3/nodes/bpnode:d38e612b-74d9-510e-becb-e2882520a7f0"
+                    }
+                  }
+                }
+              ]
+            },
+            "blueprint.positions": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "list",
+                  "value": [
+                    {
+                      "kind": "number",
+                      "value": 416.84210205078125
+                    },
+                    {
+                      "kind": "number",
+                      "value": 126.94737243652344
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "expected_revision": 11,
+          "dry_run": false
+        }
+      },
+      "effect_kind": "domain",
+      "delta_kind": "MoveBatch",
+      "codec": {
+        "domain": "cell.blueprint",
+        "canonical_codec": "cell.blueprint_program",
+        "canonical_version": 1,
+        "working_schema": "cell.blueprint.program-working.v2",
+        "delta_version": 6
+      },
+      "entry_ref": {
+        "role": "history_entry",
+        "version": 4,
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "digest": "blob:f8be7fb1696afa067f3de2d245f5a39fc9de0faa6633d39febf4a2fa1fc5b2ef",
+        "length": 1109
+      },
+      "before_image": "authorimage:7f52eba0-1592-5aeb-8604-86d75da13078",
+      "after_image": "authorimage:043b1bf6-3970-538b-b92e-79e6cee18a77"
+    },
+    {
+      "command_id": "projectcmd:01a196b2-aaa1-78c1-a856-6b12fb98afd3",
+      "from_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 33
+      },
+      "to_cursor": {
+        "session": "projectedit:01a196aa-5388-7c22-8a70-3b88888f16aa",
+        "seq": 34
+      },
+      "command": {
+        "command": "apply_semantic_action",
+        "asset": "asset:57fce66e-d612-550f-9a28-77ceb19b0ef9",
+        "request": {
+          "request_id": "semreq:01a196b2-aaa1-78c1-a856-6b0535c1b0b1",
+          "target": {
+            "kind": "blueprint.node",
+            "identity": {
+              "identity": "document_path",
+              "document": "57fce66e-d612-550f-9a28-77ceb19b0ef9",
+              "path": "behavior/bpdefinition:dc5cbd6a-71da-5227-af8d-e53fd6a1cdf7/graphs/bpgraph:9c56a232-51b3-522c-bb2f-619c551cc3e3/nodes/bpnode:d38e612b-74d9-510e-becb-e2882520a7f0"
+            }
+          },
+          "operation": "blueprint.property_set",
+          "arguments": {
+            "blueprint.property_name": {
+              "kind": "text",
+              "value": "blueprint.library_parameter"
+            },
+            "blueprint.property_value": {
+              "kind": "object",
+              "value": {
+                "library.field": {
+                  "kind": "text",
+                  "value": "bpfield:73a9349b-f751-59e9-8ffa-63301c6e545a"
+                },
+                "library.value": {
+                  "kind": "number",
+                  "value": 2.0
+                }
+              }
+            }
+          },
+          "expected_revision": 12,
+          "dry_run": false
+        }
+      },
+      "effect_kind": "domain",
+      "delta_kind": "NodeDelta.Property",
+      "codec": {
+        "domain": "cell.blueprint",
+        "canonical_codec": "cell.blueprint_program",
+        "canonical_version": 1,
+        "working_schema": "cell.blueprint.program-working.v2",
+        "delta_version": 6
+      },
+      "entry_ref": {
+        "role": "history_entry",
+        "version": 4,
+        "project": "project:01a196aa-5319-74a0-8f50-77983267e460",
+        "digest": "blob:3dfa82cc31d41a13781db7050359dddd2481dc236189924b6166bfce29f4c2c8",
+        "length": 1109
+      },
+      "before_image": "authorimage:043b1bf6-3970-538b-b92e-79e6cee18a77",
+      "after_image": "authorimage:674bba8a-6576-5ccd-825e-1c4378f0cf3d"
+    }
+  ],
+  "evidence_sha256": {
+    "run4-observe.json": "35dd3b0641000829fd95adf5583f51c51407af27ed8d536a925fe7d7cb0c6830",
+    "run8-observe.json": "c71bdf4a954b5713ee02c667d9121f745fbdbe36260fca23b4d5f50976cacbfa",
+    "cold-run-observe.json": "a24202c9e0714863157a1e33d2d891e467c541fa3832107f080fe72f7d0251dc",
+    "gain2-status.json": "da9272b1bb76e0b6e52b9f8dc3554d19b1e766981006e64714693ee7811517d2",
+    "post-run8-status.json": "5a110fe43575800eececb4e4cc0d53a6e9963fb37c2f92bb36eccc39b8464f75",
+    "final-status.json": "831def84fcb24abff77ca3e7adc4a8d956c163c6e2c68d5104454d29e038f74f",
+    "cold-status.json": "4767b7757765615c7e25f11b42ec634eebb423d1a17b5020eba89687782da775",
+    "actual-history-path-proof.json": "9e43bbbb4f3e4c4a446337c86798ebafe4eba216bbdad8c49a29df60bca681bf",
+    "final-clone-verification.json": "40e1d92635f973d2ccec04c3275ee3d982c5257ae8cee96c4a9d431dc3f37622",
+    "cold.jpg": "d7fc2c56d2be8a2a64538361807d68b3b8025c9ba49043994b951a2f5ae71bef"
+  },
+  "test_only_followups": "After production build, only HDR cfgtest wrappers and legacy test constructor fixtures changed; production GUI/CLI unchanged. HDR receipt tests do not prove production HDR Reference support.",
+  "not_claimed": [
+    "600/700 long-history cold recovery",
+    "S2 full slow-disk/Draft/backpressure matrix",
+    "S3-P zero full readback on normal CAS write",
+    "S3-D persistent paging",
+    "S4 GC deletion",
+    "actual Web GUI/guest runtime"
+  ],
+  "validation_receipts": {
+    "source_regressions": [
+      {
+        "name": "semantics",
+        "exit": 0,
+        "seconds": 1.9901202500041109,
+        "summary": [
+          "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "pin_row_source::tests",
+        "exit": 0,
+        "seconds": 0.18560558400349692,
+        "summary": [
+          "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 245 filtered out; finished in 0.04s"
+        ]
+      },
+      {
+        "name": "node_row_raw::tests",
+        "exit": 0,
+        "seconds": 0.137666041002376,
+        "summary": [
+          "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 251 filtered out; finished in 0.02s"
+        ]
+      },
+      {
+        "name": "node_budget::property_growth::tests",
+        "exit": 0,
+        "seconds": 0.116260249982588,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "signature_metrics::tests",
+        "exit": 0,
+        "seconds": 0.11827504201210104,
+        "summary": [
+          "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "signature_cache_budget::tests",
+        "exit": 0,
+        "seconds": 0.11879079201025888,
+        "summary": [
+          "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 248 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "author_signature::pin_type_argument::tests",
+        "exit": 0,
+        "seconds": 0.11925812499248423,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "author_signature::signature_projection_tests",
+        "exit": 0,
+        "seconds": 0.11735487499390729,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.00s"
+        ]
+      },
+      {
+        "name": "default-editor-check",
+        "exit": 101,
+        "seconds": 40.59243554199929,
+        "summary": []
+      }
+    ],
+    "final_native_and_build": [
+      {
+        "name": "array_count_0_1_256_prepaid_growth_dominates_receipt_native_and_allocator_peak",
+        "exit": 0,
+        "seconds": 10.134982666000724,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.59s"
+        ]
+      },
+      {
+        "name": "node_budget::property_birth_budget_tests",
+        "exit": 0,
+        "seconds": 0.9277493330009747,
+        "summary": [
+          "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 248 filtered out; finished in 0.79s"
+        ]
+      },
+      {
+        "name": "sdk-parent",
+        "exit": 0,
+        "seconds": 26.11184370800038,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 13.31s"
+        ]
+      },
+      {
+        "name": "default-editor-check",
+        "exit": 0,
+        "seconds": 11.015150416002143,
+        "summary": []
+      },
+      {
+        "name": "formal-debug-packager",
+        "exit": 0,
+        "seconds": 246.93198466699687,
+        "summary": []
+      }
+    ],
+    "hdr_receipt_logic": [
+      {
+        "name": "editor-lib-no-run",
+        "exit": 0,
+        "seconds": 54.408307875011815
+      },
+      {
+        "name": "hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history",
+        "command": [
+          "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1c-20261101/generic-redesign/qa-g1-hdr-fourth/bin/cell_editor-tests",
+          "hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit": 0,
+        "seconds": 3.961570958024822,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1797 filtered out; finished in 0.55s"
+        ]
+      },
+      {
+        "name": "hdr_unknown_author_reply_uses_original_binding_then_explicit_save",
+        "command": [
+          "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1c-20261101/generic-redesign/qa-g1-hdr-fourth/bin/cell_editor-tests",
+          "hdr_unknown_author_reply_uses_original_binding_then_explicit_save",
+          "--nocapture",
+          "--test-threads=1"
+        ],
+        "exit": 0,
+        "seconds": 0.9437062499928288,
+        "summary": [
+          "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1797 filtered out; finished in 0.93s"
+        ]
+      }
+    ],
+    "wasm_compile": {
+      "exit": 0,
+      "seconds": 118.94792166701518
+    }
+  },
+  "limits": {
+    "draft_cancel": "Draft query proved cursor and author bytes unchanged; Escape UI returned 1. No separate author query immediately after Escape. Next confirmed title consumed exactly one cursor.",
+    "save_trigger": "Fully published state and exact persisted save request/receipt proven; do not infer the timing of any background publication from Cmd+S alone.",
+    "gui_visual": "cold.jpg visually inspected: four nodes/four wires, title, enabled and gain2; no general UI design or performance verdict."
+  }
+}

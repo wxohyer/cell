@@ -153,6 +153,22 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
     asset_id: AssetId,
     context: &OperationContext,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
+    let mut job = crate::reference_format::Budget::cold();
+    read_document_image_with_budget(
+        storage, state, principal, adapters, asset_id, context, &mut job,
+    )
+    .await
+}
+
+pub(crate) async fn read_document_image_with_budget<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset_id: AssetId,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     fn storage_error(e: cell_storage::StorageError) -> ProjectCommandError {
         let code = match e {
             cell_storage::StorageError::Cancelled => ProjectErrorCode::Cancelled,
@@ -187,15 +203,26 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
                 "asset has no domain query adapter",
             )
         })?;
+    crate::domain_preparation::prepare_environment(adapter.as_ref(), job)?;
     let (bytes, document_revision, dirty) = if let Some(copy) = state.working_copies.get(&asset.id)
     {
-        if copy.bytes.len() as u64 > MAX_DOCUMENT {
+        let bound = copy.bytes.size_upper_bound() as u64;
+        if bound > MAX_DOCUMENT {
             return Err(budget());
         }
-        context
-            .check(copy.bytes.len() as u64)
-            .map_err(storage_error)?;
-        (copy.bytes.as_ref().clone(), copy.revision, copy.dirty)
+        context.check(bound).map_err(storage_error)?;
+        let upper = bound
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(budget)?;
+        job.work(upper)?;
+        job.stage(upper)?;
+        job.resident(upper)?;
+        (
+            copy.bytes.materialize(MAX_DOCUMENT as usize)?.to_vec(),
+            copy.revision,
+            copy.dirty,
+        )
     } else if let Some(saved) = asset.current_revision {
         let blob = state
             .catalog
@@ -221,6 +248,15 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
         if metadata.is_directory || metadata.len != blob.len {
             return Err(invalid("saved domain metadata integrity mismatch"));
         }
+        let upper = blob
+            .len
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(budget)?;
+        job.io(blob.len)?;
+        job.work(upper)?;
+        job.stage(upper)?;
+        job.resident(upper)?;
         let bytes = storage
             .read_async(&path, &context.clone().with_budget(blob.len))
             .await
@@ -231,12 +267,32 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
         }
         (bytes, 0, false)
     } else {
+        let bound = adapter
+            .initial_document_size_upper_bound()
+            .map(|bound| bound as u64)
+            .unwrap_or(MAX_DOCUMENT)
+            .min(MAX_DOCUMENT);
+        let upper = bound
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(budget)?;
+        job.work(upper)?;
+        job.stage(upper)?;
+        job.resident(upper)?;
         (adapter.create_document(asset.id)?, 0, false)
     };
     if bytes.len() as u64 > MAX_DOCUMENT {
         return Err(budget());
     }
     context.check(bytes.len() as u64).map_err(storage_error)?;
+    // 两个实际领域验证pass共享原read job；环境先于任何owned schema/catalog访问。
+    let native = (bytes.len() as u64)
+        .checked_mul(32)
+        .and_then(|n| n.checked_add(65536))
+        .ok_or_else(budget)?;
+    job.work(native)?;
+    job.stage(native)?;
+    job.resident(native)?;
     adapter.validate_document(&bytes)?;
     crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
     Ok(ProjectWorkingCopy {
@@ -255,9 +311,26 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     asset_id: AssetId,
     context: &OperationContext,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
-    let image =
-        read_document_image_with_context(storage, state, principal, adapters, asset_id, context)
-            .await?;
+    let mut job = crate::reference_format::Budget::cold();
+    read_document_with_budget(
+        storage, state, principal, adapters, asset_id, context, &mut job,
+    )
+    .await
+}
+
+pub(crate) async fn read_document_with_budget<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset_id: AssetId,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
+    let image = read_document_image_with_budget(
+        storage, state, principal, adapters, asset_id, context, job,
+    )
+    .await?;
     let kind = &state
         .catalog
         .assets
@@ -269,7 +342,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         .find(|adapter| adapter.supports(kind) && adapter.domain().to_string() == image.domain)
         .ok_or_else(|| invalid("authorized author image has no adapter"))?;
     let bytes = image.bytes.as_slice();
-    let relations = crate::domain_relations::validate_document(
+    let relations = crate::domain_relations::validate_document_with_budget(
         storage,
         state,
         principal,
@@ -278,9 +351,16 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         bytes,
         &Default::default(),
         context,
+        job,
     )
     .await?;
-    crate::domain_relations::verify_stored_objects(storage, &relations.objects, context).await?;
+    crate::domain_relations::verify_stored_objects_with_budget(
+        storage,
+        &relations.objects,
+        context,
+        job,
+    )
+    .await?;
     context
         .check(0)
         .map_err(|e| error(ProjectErrorCode::Cancelled, e.to_string()))?;
@@ -443,7 +523,18 @@ async fn query_in_mode<S: AsyncStorage>(
             "unsupported semantic protocol version",
         ));
     }
-    let document = read_document(storage, state, principal, adapters, request.asset).await?;
+    let mut job = crate::reference_format::Budget::cold();
+    let context = OperationContext::default().with_budget(MAX_DOCUMENT);
+    let document = read_document_with_budget(
+        storage,
+        state,
+        principal,
+        adapters,
+        request.asset,
+        &context,
+        &mut job,
+    )
+    .await?;
     let asset = &state.catalog.assets[&request.asset];
     let adapter = adapters
         .iter()
@@ -472,7 +563,7 @@ async fn query_in_mode<S: AsyncStorage>(
         projected::validate_projected_size(&view)?;
         return Ok(DomainQueryResult::Projected(view));
     }
-    let sources = crate::domain_relations::resolve_query_sources(
+    let sources = crate::domain_relations::resolve_query_sources_with_budget(
         storage,
         state,
         principal,
@@ -482,7 +573,8 @@ async fn query_in_mode<S: AsyncStorage>(
             asset: asset.id,
             bytes: &bytes,
         },
-        &OperationContext::default().with_budget(MAX_DOCUMENT),
+        &context,
+        &mut job,
     )
     .await?;
     let mut snapshot = adapter.query_snapshot_with_sources(

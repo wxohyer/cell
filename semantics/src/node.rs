@@ -89,6 +89,12 @@ impl SemanticSnapshot {
     pub fn canonicalize(&mut self) {
         self.nodes
             .sort_by(|left, right| left.reference.cmp(&right.reference));
+        self.canonicalize_metadata();
+    }
+
+    /// Normalizes row metadata when an enclosing composition performs the
+    /// final node ordering. This preserves every row and identity.
+    pub fn canonicalize_metadata(&mut self) {
         for node in &mut self.nodes {
             node.relations.sort_by(|left, right| {
                 (&left.kind, &left.source, &left.target).cmp(&(
@@ -122,6 +128,75 @@ fn baseline_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::E
 #[cfg(test)]
 mod baseline_tests {
     use super::*;
+    #[test]
+    fn deferred_node_order_preserves_metadata_and_final_canonical_snapshot() {
+        let reference = |byte| {
+            SemanticRef::persistent(
+                "test.node".parse().unwrap(),
+                CellId::from_bytes([byte; 16]).unwrap(),
+            )
+        };
+        let a = reference(1);
+        let z = reference(2);
+        let action = |operation: &str| SemanticActionDescriptor {
+            operation: operation.parse().unwrap(),
+            label: operation.into(),
+            description: None,
+            parameters: Vec::new(),
+            permission: None,
+            risk: crate::ActionRisk::Reversible,
+            reversible: true,
+        };
+        let node = |reference: SemanticRef| SemanticNode {
+            reference: reference.clone(),
+            kind: "test.node".parse().unwrap(),
+            label: "row".into(),
+            description: None,
+            state: SemanticState::default(),
+            properties: BTreeMap::new(),
+            relations: vec![
+                SemanticRelation {
+                    kind: "test.z".parse().unwrap(),
+                    source: reference.clone(),
+                    target: a.clone(),
+                    label: None,
+                },
+                SemanticRelation {
+                    kind: "test.a".parse().unwrap(),
+                    source: reference.clone(),
+                    target: z.clone(),
+                    label: None,
+                },
+            ],
+            affordances: vec![action("test.z"), action("test.a")],
+            origin: None,
+        };
+        let mut snapshot = SemanticSnapshot::new("test.domain".parse().unwrap(), 7);
+        snapshot.nodes = vec![node(z.clone()), node(a.clone())];
+        let mut canonical = snapshot.clone();
+        canonical.canonicalize();
+        snapshot.canonicalize_metadata();
+        assert_eq!(
+            snapshot
+                .nodes
+                .iter()
+                .map(|n| &n.reference)
+                .collect::<Vec<_>>(),
+            vec![&z, &a]
+        );
+        for row in &snapshot.nodes {
+            assert_eq!(row.relations.len(), 2);
+            assert_eq!(row.affordances.len(), 2);
+            assert_eq!(row.relations[0].kind.as_str(), "test.a");
+            assert_eq!(row.affordances[0].operation.as_str(), "test.a");
+        }
+        snapshot.canonicalize();
+        assert_eq!(snapshot, canonical);
+        assert_eq!(
+            serde_json::to_vec(&snapshot).unwrap(),
+            serde_json::to_vec(&canonical).unwrap()
+        );
+    }
     #[test]
     fn snapshot_headers_reject_missing_identity_wrong_family_and_unknown_version() {
         let snapshot = SemanticSnapshot::new("cell.scene".parse().unwrap(), 7);

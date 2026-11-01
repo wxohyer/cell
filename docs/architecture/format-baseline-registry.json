@@ -2104,7 +2104,7 @@
     },
     {
       "schema_id": "cell.project.reference.catalog",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2137,7 +2137,7 @@
     },
     {
       "schema_id": "cell.project.reference.settings",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2170,7 +2170,7 @@
     },
     {
       "schema_id": "cell.project.reference.folders",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2203,7 +2203,7 @@
     },
     {
       "schema_id": "cell.project.reference.resource_archive",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2236,7 +2236,7 @@
     },
     {
       "schema_id": "cell.project.reference.published_commit",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2269,7 +2269,7 @@
     },
     {
       "schema_id": "cell.project.reference.image",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2302,7 +2302,7 @@
     },
     {
       "schema_id": "cell.project.reference.index_node",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2335,7 +2335,7 @@
     },
     {
       "schema_id": "cell.project.reference.author_owner",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2368,7 +2368,7 @@
     },
     {
       "schema_id": "cell.project.reference.saved_owner",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2401,7 +2401,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_entry",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2434,7 +2434,7 @@
     },
     {
       "schema_id": "cell.project.reference.effect",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2467,7 +2467,7 @@
     },
     {
       "schema_id": "cell.project.reference.delta",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2500,7 +2500,7 @@
     },
     {
       "schema_id": "cell.project.reference.diff",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2533,7 +2533,7 @@
     },
     {
       "schema_id": "cell.project.reference.request",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2566,7 +2566,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_node",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2599,7 +2599,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_root",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2632,7 +2632,7 @@
     },
     {
       "schema_id": "cell.project.reference.terminal_result",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2665,7 +2665,7 @@
     },
     {
       "schema_id": "cell.project.reference.state_root",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2698,7 +2698,7 @@
     },
     {
       "schema_id": "cell.project.reference.wal_frame",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2731,7 +2731,7 @@
     },
     {
       "schema_id": "cell.project.reference.checkpoint",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2764,7 +2764,7 @@
     },
     {
       "schema_id": "cell.project.reference.publication_plan",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2797,7 +2797,7 @@
     },
     {
       "schema_id": "cell-project-refs",
-      "schema_version": 3,
+      "schema_version": 4,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2816,6 +2816,39 @@
         "project/src/reference_format/codec.rs"
       ],
       "status": "reference_format_work_in_progress"
+    },
+    {
+      "schema_id": "cell.project.reference.import_proof",
+      "schema_version": 4,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Envelope",
+      "identity_mode": "fixed_role",
+      "identity_field": null,
+      "wire_role": "import_proof",
+      "version_field": "version",
+      "version_constant": "VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "codec_sources": [
+        "project/src/reference_format.rs",
+        "project/src/reference_format/schema.rs",
+        "project/src/reference_format/codec.rs"
+      ],
+      "enum_parameter_header": {
+        "mode": "reference-enum-parameter-v1",
+        "role_source": "project/src/reference_format/schema.rs",
+        "role_type": "Role",
+        "role_variant": "ImportProof",
+        "raw_variant": "RawBody",
+        "codec_source": "project/src/reference_format/codec.rs",
+        "guard_source": "project/src/reference_format.rs",
+        "writer": "ObjectBatch.put",
+        "reader": "read",
+        "reference_validator": "ObjectRef.check",
+        "raw_reader": "read_raw",
+        "raw_writer": "ObjectBatch.raw"
+      },
+      "status": "reference_format_work_in_progress",
+      "decode_policy": "Strict Reference4 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -3036,12 +3069,62 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
       "type": "NodeInsert",
-      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=5; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=6; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "type": "WireDelta",
-      "reason": "Strict nested schema-1 current standalone descriptor5 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
+      "reason": "Strict nested schema-1 current standalone descriptor6 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/property_topology.rs",
+      "type": "PropertyTopologyDelta",
+      "reason": "Current schema-1 property-topology variant nested in standalone Program descriptor6 Project history/recovery; actual outer schema_version/asset/complete graph/property_topology and inner request/required-nullable birth/before/after. Producer prepare_property_topology freezes original Project command/source cursor, strict decode and transition rerun the same confirmed author reducer with exact before/after and Diff checks; no independent author envelope, old Topology.property reader or migration."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/property_topology.rs",
+      "type": "Fields",
+      "reason": "Actual local schema-version-bearing Fields inside PropertyTopologyDelta::deserialize, not a second wire format or fake codec DTO. Object-only helper plus deny_unknown_fields decode the same four mandatory outer fields, strict_ref binds graph and schema_version must equal1 before constructing PropertyTopologyDelta. Other local Fields in Patch/strict_ref/strict_request do not have version fields; the checker scopes this custom decoder explicitly."
+    },
+    {
+      "owner": "blueprint/src/host_catalog.rs",
+      "type": "HostCatalogIdentity",
+      "reason": "Borrowed process-local Host catalog namespace/generation/schema/rules identity; derived declaration source key, no Serialize/Deserialize or persistent envelope."
+    },
+    {
+      "owner": "blueprint/src/host_catalog.rs",
+      "type": "HostOperationView",
+      "reason": "Borrowed actual operation declaration/version and port view, not a persisted protocol header or storage format."
+    },
+    {
+      "owner": "blueprint_definition/src/signature_recipe.rs",
+      "type": "HostSignatureRef",
+      "reason": "Borrowed operation/version/signature Pin slices; actual signature recipe input, no independent persisted header."
+    },
+    {
+      "owner": "editor/blueprint/src/action_schema_source.rs",
+      "type": "SchemaSourceIdentity",
+      "reason": "Derived namespace/generation/schema/rules identity for borrowed action schema source; not author state or serialized format."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget/domain_environment.rs",
+      "type": "PreparedEnvironment",
+      "reason": "Immutable process-local prepared Host catalog/schema environment with actual namespace/generation/schema/rules; derived numeric caches and owning source leases only, no persistent envelope."
+    },
+    {
+      "owner": "project/src/reference_import_proof.rs",
+      "type": "ImportProof",
+      "reason": "Actual schema1 typed payload inside registered Reference4 ImportProof Envelope/role, not a second format family or author envelope. freeze/validate require schema_version1/project/original request binding, original raw input refs, deterministic allocation and complete staged inventory; required_option makes nullable package_project and SourceIdentity.revision keys mandatory."
+    },
+    {
+      "owner": "blueprint_definition/src/default_source.rs",
+      "type": "HostCallPropertyRef",
+      "reason": "Actual Serialize view of the existing NodeProperty HostCall operation/version payload, shared by borrowed current/default record sources. version belongs to the operation signature, not an independent storage header; no new persistent format or decoder."
+    },
+    {
+      "owner": "editor/blueprint/src/node_row_schema_plan.rs",
+      "type": "OwnedIdentity",
+      "reason": "Derived in-memory record-row schema-source namespace/generation/schema/rules key retained with actual measured plans. No Serialize/Deserialize or independent persistent envelope; source identity is not author authority."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3754,7 +3837,7 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.image",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3764,7 +3847,7 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.author_owner",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3779,12 +3862,12 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.effect",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current v4 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.delta",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current v4 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3899,12 +3982,47 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_budget.rs",
       "format": "cell.blueprint_program",
-      "policy": "Standalone conservative opening preflight only: a borrowed shape DeserializeSeed over serde_json::Deserializer::from_slice after scan work/stage reservation, followed by the unchanged owning strict Program codec under full escrow. It constructs no author DTO, emits no JSON and provides no persisted validation/permission credit. Explicit entrypoint review because the legacy direct serde_json::<function> scanner does not inventory associated Deserializer constructors; no scanner/checker rule was relaxed."
+      "policy": "Program opening uses borrowed shape DeserializeSeed plus type_resolution_raw::inspect under original preparation reservation before owning Program decode. Numeric metrics derive from actual local/imported type tables and immutable declaration sources; there is no fixed library/node-name precondition. ScopeShape and fee-only Value field/array helpers retain derived counts only. Associated Deserializer constructors are manually reviewed beyond direct free-call inventory; no author DTO is emitted and no persisted validation/permission credit is granted. Numerical completeness remains an independent review/runtime gate. property_growth::snapshots measures hostile frozen-before Pin text from borrowed Value records. When dynamic pins are absent, it uses the existing NodeTemplate::deserialize on a borrowed template Value to read the actual static registry declaration; this metadata enum read constructs no author DTO/Value and is not a new persistent codec or permission/validation credit. Actual before-text and associated metadata-read costs remain the independent budget/runtime gate."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "format": "cell.blueprint_program",
-      "policy": "Current standalone descriptor5 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
+      "policy": "Current standalone descriptor6 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/property_topology.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Standalone descriptor6 PropertyTopology1 only. prepare_property_topology builds the actual nested outer/patch DTO, retaining original request and confirmed CID/source cursor only when fresh Pin difference exists. decode first checks borrowed Value exact object/key layout then uses serde_json::from_value(value.clone()), so this is an owned clone/DTO decode, not allocation-free borrowed decoding. PropertyTopologyDelta and Patch custom Deserialize force object-only records with mandatory fields, deny unknown/duplicate/missing fields; required_birth makes birth mandatory even though null is accepted. strict_ref requires complete document_path identity; strict_request requires revision and complete target. Shared TopologyImage is object-only at each image boundary. Fresh difference iff birth Some, 4 MiB delta and 8 MiB paired Diff remain owning validations. Before persisted admission succeeds, validate_scope clones the before image, replaces only the target row/layout, allows removal only of target-incident edges plus owning presentation cleanup, and requires the complete expected image to equal after; unrelated node/edge/declaration/presentation changes are rejected before transition. The same validator remains distinct from the exact original reducer in apply; no-op proof cannot persist. apply_property_topology reruns confirmed author reducer and compares frozen image, without granting identity restoration from payload birth; cold source reprepare binds original Project context separately. Associated Deserialize calls are manual review beyond direct serde_json inventory; raw duplicate keys remain the outer Reference canonical-byte responsibility. No new author envelope or old standalone Topology.property reader. ScopeShape/ScopeUpper caches and property_scope_budget helpers add only checked numeric cost projections for expected-image clone/retain/equality. Their field/array accessors borrow the already supplied Value across the existing nested DTO object/struct-sequence spellings, with exhaustive owner-field guards; they invoke no Deserialize or JSON serializer, validate no identity and define no new reader. Numerical completeness and capacity remain independent runtime/budget-review gates."
+    },
+    {
+      "owner": "editor/blueprint/src/property_pin_birth.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Explicit associated-deserialization/helper boundary: object calls decoder.deserialize_map with a Visitor whose sole visit_map delegates T::deserialize(MapAccessDeserializer::new(map)); it rejects serde struct sequence shorthand and does not itself supply unknown-field rejection. Actual PropertyPinBirth::deserialize uses strict local Fields and nested strict Cursor, both via object, to require command_id/source_cursor and session/seq. This helper is also used by PropertyTopology custom DTO readers, whose own deny_unknown_fields/required_birth own strict shape. These associated calls are not direct serde_json free-calls. Birth is original deterministic input, not Project authorization or arbitrary identity-restore permission. Unconfirmed pure/Draft/non-Program derivation remains explicit; formal ProgramConfirmed requires original Project birth for fresh Pins, with no legacy fallback."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget/type_resolution_raw.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Actual associated Deserializer::from_slice, RawSeed/KeySeed and decoder.end preinspect the current Program path and existing struct-sequence spellings. inspect reserves work/scratch before traversal; metrics derive from actual local/imported declarations and borrowed library/type shapes without matching a fixed library identity. The later owning Program codec validates schema/semantics; this scanner builds numeric metrics, not author DTO/Value or a new reader. No direct JSON free-call, persisted authority or numerical-proof credit is implied."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget/json_owning.rs",
+      "format": "cell.blueprint_program",
+      "policy": "measure traverses actual Serialize declarations through the custom JsonOwning numeric counter, including field/variant strings and container layout slots, without constructing Value or JSON bytes. Generic type_resolution_cost consumes actual definition/library shapes under owning source/preparation reservations. Trait traversal is manually reviewed beyond direct JSON free-call inventory; no fixed library requirement, new format, author writer or persisted validation credit. Runtime tests and independent review own allocation/bound completeness."
+    },
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.import_proof",
+      "policy": "Strict Reference4 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
+    },
+    {
+      "owner": "project/src/reference_import_proof.rs",
+      "format": "cell.project.reference.import_proof",
+      "policy": "Actual typed payload producer freeze uses ObjectBatch.put(Role::ImportProof); decoder read<ImportProof> owns Reference4 envelope and canonical bounded decode, then validate checks payload schema1/project/request/source before planner reconstruction. required_option makes nullable package_project and SourceIdentity.revision keys mandatory. No raw JSON free-call here, no live import authority from cold proof."
+    },
+    {
+      "owner": "editor/blueprint/src/function_package_working_state.rs",
+      "format": "cell.blueprint_function_package_document",
+      "policy": "Immutable readonly Full working root under canonical package descriptor1 / cell.blueprint.function-package-working.v1; operations empty and prepare/transition explicitly Unsupported. Reuses strict owning descriptor decode/encode and source-shaped open/retained metrics; independent archive blob validation remains mandatory. No delta writer or new package format. Actual shape() uses associated serde_json::Deserializer::from_slice, a borrowed/numeric Seed and d.end after prepaid_shape reserves its scan. This pass counts source shape/ordering text only and does not replace descriptor semantic validation or construct a mutation root. Its associated constructor is explicitly reviewed because free-call inventory cannot observe it."
     }
   ],
   "serialization_boundary_audit": [
@@ -4703,14 +4821,6 @@
       "families": []
     },
     {
-      "owner": "editor/blueprint/src/author_signature.rs",
-      "function": "apply_typed_node_property",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
       "owner": "editor/blueprint/src/behavior.rs",
       "function": "bind_event_handler",
       "serde_call": "serde_json::to_string",
@@ -4800,14 +4910,6 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "apply",
-      "serde_call": "serde_json::to_string_pretty",
-      "count": 1,
-      "review": "nested_dto_or_third_party; M6A bounds the already validated signature-changing NodeDelta by its actual pretty NodeData length and containing indentation before updating author body byte accounting; not an independent author serializer or envelope",
-      "families": []
-    },
-    {
-      "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "prepare_override_noop",
       "serde_call": "serde_json::to_vec",
       "count": 2,
@@ -4824,10 +4926,10 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "prepare_action",
+      "function": "prepare_action_with_birth",
       "serde_call": "serde_json::to_string",
       "count": 2,
-      "review": "nested_dto_or_third_party",
+      "review": "Nested bounded node before/after semantic Diff text in the actual confirmed-capable preparation function; Program property-topology delegates to the shared confirmed author reducer, other existing operations retain this path. No author envelope or independently generated Pin identity.",
       "families": []
     },
     {
@@ -4958,7 +5060,7 @@
     },
     {
       "owner": "editor/blueprint/src/program_document.rs",
-      "function": "decode_program",
+      "function": "decode_program_with_host",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -4968,7 +5070,7 @@
     },
     {
       "owner": "editor/blueprint/src/program_document.rs",
-      "function": "encode_program",
+      "function": "encode_program_with_host",
       "serde_call": "serde_json::to_vec_pretty",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -5084,14 +5186,6 @@
       "owner": "editor/blueprint/src/semantics.rs",
       "function": "node_property_value",
       "serde_call": "serde_json::to_string",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "editor/blueprint/src/semantics.rs",
-      "function": "node_snapshot",
-      "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
@@ -8660,14 +8754,6 @@
       "families": []
     },
     {
-      "owner": "editor/blueprint/src/project_adapter.rs",
-      "function": "confirmed_property_pin",
-      "serde_call": "serde_json::to_string",
-      "count": 1,
-      "review": "Serializes exact target SemanticRef only as deterministic local Pin derivation input with request ID and expected revision; no persisted envelope or relaxed target identity.",
-      "families": []
-    },
-    {
       "owner": "editor/scene/src/project_adapter.rs",
       "function": "snapshot_for_owner_with_source",
       "serde_call": "serde_json::to_string",
@@ -8810,7 +8896,7 @@
       "function": "validate_persisted",
       "serde_call": "serde_json::from_value",
       "count": 1,
-      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor3 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
+      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor6 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
       "families": []
     },
     {
@@ -8854,19 +8940,11 @@
       "families": []
     },
     {
-      "owner": "editor/blueprint/src/incremental_adapter/node_budget/float_title.rs",
-      "function": "value",
-      "serde_call": "serde_json::to_writer",
-      "count": 1,
-      "review": "Cold-only limited count of the existing normalized default Float SemanticNode and its disjoint dynamic leaves. A hard byte sink limit and closed DTO/shape checks derive one runtime-only node-row constant after explicit construction work/stage/layout prepayment. SemanticPath serializer and identity-factory temporary allocations remain part of the cold charge. Warm Float.title proof uses cached NodeData bytes and the owning Core request-byte upper with checked integer arithmetic; it emits no JSON and does not traverse old title text. No author writer, envelope, descriptor change, persisted validation credit or compatibility reader.",
-      "families": []
-    },
-    {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor5 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor6 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {
@@ -8875,6 +8953,86 @@
       "serde_call": "serde_json::to_string_pretty",
       "count": 1,
       "review": "Existing local connection and route DTOs counted with the owning canonical Program indentation for exact current byte contribution on insertion/removal. Not a standalone document writer, version or persisted validation proof.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/property_topology.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Owned decode of the cloned Value into actual PropertyTopologyDelta after exact borrowed shape validation, with strict object-only custom outer/Patch/request/reference/birth decoding. Owning caller reserves bounded request/reexecution/clone/DTO/validation cost; this entry alone does not prove the budget, original cause, exact replay image or publication. Not a second author envelope or borrowed zero-allocation decoder. validate_scope now performs the original property expected-image admission checks before this decoder returns, alongside later exact reducer replay; it introduces no additional direct JSON free-call.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/property_pin_birth.rs",
+      "function": "fresh_pin",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Existing Unconfirmed pure/Draft/non-Program deterministic derivation serializes exact target SemanticRef under explicit caller source. ProgramConfirmed instead uses v2 original Project CID/source cursor and complete parsed owner/Definition/Graph/Node plus original request/revision/slot, refusing fresh Pins without birth. No persisted author/envelope serializer or Program fallback.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/action_schema_source.rs",
+      "function": "count_json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Borrowed action/schema descriptors serialized into a checked count-only sink to prepay actual owning schema materialization; no JSON author buffer, durable envelope, independent format or persisted validation credit.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/node_row_source.rs",
+      "function": "json_count",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Actual borrowed node-row primitive/reference JSON streamed to checked Count sink; numeric compact-byte projection only, no retained JSON buffer, author writer or independent envelope.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/node_row_source.rs",
+      "function": "value",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Opaque NodeProperty streamed to checked Escaped sink, bounded by the trusted exact record_compact_upper after explicit measurement reservation, counting both raw and second-layer escaped bytes. No NodeData clone, JSON Value or semantic row is built by this measurement; numerical bound completeness belongs to independent review/runtime tests.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/node_row_source.rs",
+      "function": "emit_value",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Materializes the same measured opaque NodeProperty as SemanticValue::Text for the owning SemanticNode row. materialize_node_row reserves the measured owning row cost before emission; this is a semantic projection/witness, not a new author document serializer, persisted protocol or alternate storage writer.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/common_mutation_plan.rs",
+      "function": "prepare_common_field",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "Exact existing before/after NodeImage text witnesses in paired semantic Diff for the common title/enabled NodeData field contract. Original complete target/scope/revision/apply checks and paid row preparation remain; no new author document or storage format.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/pin_row_source.rs",
+      "function": "count_json",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Actual Pin type/ref/state/property schema sources streamed through a checked Count sink after original schema/row reservation; derives compact-byte metrics from actual structural sources without a String/Value or author document. Shared by measured Pin definitions and rows; no independent envelope or numerical validation credit.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "pretty_record_contribution",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "Generic local record pretty-byte/newline counter with checked arithmetic plus owning canonical indentation contribution. Borrowed streaming replaces the prior local pretty String materialization; no full document/snapshot, alternate author writer, new format or replay authorization.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/pin_row_source.rs",
+      "function": "prepare_pin_definition_schema",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "Actual typed PinDefinition schema streamed after original schema measurement reservation into checked Pretty byte/newline counters. Stores only fixed pretty expansion/line metrics alongside separate native/owning-JSON shape metrics; actual ID/label totals are supplied separately. No pretty String/JSON tree, author body writer, format version, quota or persisted validation credit.",
       "families": []
     }
   ]

@@ -333,6 +333,8 @@ impl Runtime {
             let image_id = cell_id::NamespacedIdGenerator::new(project.into_raw())
                 .derive::<ImageId>(format!("reference-baseline-image/1/{owner}"));
             let image = Image {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 author_revision: copy.revision,
                 id: image_id,
                 owner,
@@ -349,6 +351,8 @@ impl Runtime {
             }
             images = images.put(image_id.to_string(), image_ref, &mut b)?;
             let slot = AuthorOwner {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 owner,
                 image: image_id,
                 revision: copy.revision,
@@ -1096,6 +1100,7 @@ impl Runtime {
                 && after.domain == codec.domain,
             "delta working codec",
         )?;
+        crate::history::reference_dependencies::reserve_owner_metadata(&self.owners, 1, b)?;
         let current = self
             .owners
             .get(asset)
@@ -1192,6 +1197,11 @@ impl Runtime {
             "immutable image key already bound",
         )?;
         let image = Image {
+            pinned_content: crate::history::reference_dependencies::clone_blobs(
+                &current.pinned_content,
+                b,
+            )?,
+            auxiliary: crate::history::reference_dependencies::clone_blobs(&current.auxiliary, b)?,
             author_revision: after.revision,
             id: image_id,
             owner: *asset,
@@ -1206,6 +1216,11 @@ impl Runtime {
         objects.ledger_image(&image_ref, &image);
         let images = self.images.put(image_id.to_string(), image_ref, b)?;
         let next = AuthorOwner {
+            pinned_content: crate::history::reference_dependencies::clone_blobs(
+                &current.pinned_content,
+                b,
+            )?,
+            auxiliary: crate::history::reference_dependencies::clone_blobs(&current.auxiliary, b)?,
             owner: *asset,
             image: image_id,
             revision: after.revision,
@@ -1484,7 +1499,11 @@ pub(crate) fn stage_domain_full(
     let codec = descriptor(domain)?;
     require(
         after.bytes.working_state().is_some_and(|root| {
-            root.schema() == codec.working_schema && root.referenced_assets().is_empty()
+            root.schema() == codec.working_schema
+                && before
+                    .bytes
+                    .working_state()
+                    .is_some_and(|source| source.referenced_assets() == root.referenced_assets())
         }),
         "Full after owning root",
     )?;
@@ -1533,6 +1552,11 @@ pub(crate) fn stage_domain_full(
         "Full persisted paired Diff bound",
     )?;
     let image = Image {
+        pinned_content: crate::history::reference_dependencies::clone_blobs(
+            &current.pinned_content,
+            b,
+        )?,
+        auxiliary: crate::history::reference_dependencies::clone_blobs(&current.auxiliary, b)?,
         author_revision: after.revision,
         id,
         owner: *asset,
@@ -1546,6 +1570,11 @@ pub(crate) fn stage_domain_full(
     objects.ledger_image(&image_ref, &image);
     let images = source.images.put(id.to_string(), image_ref, b)?;
     let owner = AuthorOwner {
+        pinned_content: crate::history::reference_dependencies::clone_blobs(
+            &current.pinned_content,
+            b,
+        )?,
+        auxiliary: crate::history::reference_dependencies::clone_blobs(&current.auxiliary, b)?,
         owner: *asset,
         image: id,
         revision: after.revision,

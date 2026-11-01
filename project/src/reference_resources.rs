@@ -92,6 +92,15 @@ fn project_owned_resource_metadata(
             },
         );
     }
+    let dependency_bytes = refs::encode(&selected.dependencies, refs::DATA_BYTES, b)?;
+    let dependency_upper = (dependency_bytes.len() as u64)
+        .checked_mul(16)
+        .and_then(|n| n.checked_add(4096))
+        .ok_or_else(|| refs::budget("selected dependency projection"))?;
+    b.work(dependency_upper)?;
+    b.stage(dependency_upper)?;
+    b.resident(dependency_upper)?;
+    result.dependencies = selected.dependencies.clone();
     let previous = std::mem::replace(&mut result.assets, active);
     for (id, old) in previous {
         if !result.assets.contains_key(&id) {
@@ -291,6 +300,7 @@ pub(crate) fn raw_resource_candidate(
 
 pub(crate) fn same_resource_metadata(a: &ResourceCatalog, b: &ResourceCatalog) -> bool {
     a.project_id == b.project_id
+        && a.dependencies == b.dependencies
         && a.assets.len() == b.assets.len()
         && a.assets.iter().all(|(id, a)| {
             b.assets.get(id).is_some_and(|b| {
@@ -341,7 +351,7 @@ pub(crate) fn resource_projection_token(
             &a.created_at,
         ));
     }
-    let bytes = refs::encode(&values, refs::DATA_BYTES, b)?;
+    let bytes = refs::encode(&(&values, &catalog.dependencies), refs::DATA_BYTES, b)?;
     b.work(bytes.len() as u64)?;
     Ok(db::BlobId::for_bytes(&bytes))
 }
@@ -438,6 +448,9 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
     at: chrono::DateTime<chrono::Utc>,
     allocation: &Option<refs::ResourceAllocation>,
     change_id: db::ChangeSetId,
+    original: Option<&ProjectSessionEditRequest>,
+    source_owners: Option<&BTreeMap<AssetId, refs::AuthorOwner>>,
+    target_owners: Option<&BTreeMap<AssetId, refs::AuthorOwner>>,
     expected_source_content: &[refs::ResourceContentProof],
     expected_output_content: &[refs::ResourceContentProof],
     b: &mut refs::Budget,
@@ -449,6 +462,58 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
         )?;
     }
     match &request.command {
+        ProjectCommand::ImportResourceGraph { .. } => {
+            let Some(refs::ResourceAllocation::Import { manifest }) = allocation else {
+                return Err(refs::invalid("import source proof allocation missing"));
+            };
+            let original =
+                original.ok_or_else(|| refs::invalid("import exact author request missing"))?;
+            let proof: super::reference_import_proof::ImportProof = refs::read_mixed(
+                storage,
+                pending,
+                manifest,
+                source.catalog.project_id,
+                refs::Role::ImportProof,
+                b,
+            )
+            .await?;
+            let material = proof.reconstruct(storage, pending, original, b).await?;
+            let planned = super::import_prepare::import_graph_plan::plan_import_graph(
+                storage,
+                source,
+                adapters,
+                request,
+                &material,
+                &material.graph,
+                &material.staged,
+                at,
+                Some(change_id),
+                &cell_storage::OperationContext::default(),
+                Some((pending, b)),
+            )
+            .await?;
+            refs::require(
+                planned.assets.iter().all(|(key, value)| {
+                    proof.allocation.get(key).copied().map(Into::into) == Some(*value)
+                }),
+                "cold import exact deterministic allocation",
+            )?;
+            let validated = super::reference_import_plan::finish(
+                storage, source, adapters, request, planned, pending, b,
+            )
+            .await?;
+            let expected = target_owners
+                .ok_or_else(|| refs::invalid("import complete target owner table missing"))?;
+            for (owner, auxiliary) in &validated.author_auxiliary {
+                refs::require(
+                    expected
+                        .get(owner)
+                        .is_some_and(|slot| slot.owner == *owner && &slot.auxiliary == auxiliary),
+                    "import cold target auxiliary must equal its original actual graph roles",
+                )?;
+            }
+            Ok(validated.proposal)
+        }
         ProjectCommand::CreateAsset { .. } => {
             let expected = reference_create_asset_id(request.command_id);
             refs::require(
@@ -469,7 +534,16 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
         }
         ProjectCommand::DuplicateAssets { .. } => {
             let package = super::reference_asset_copy::prepare_reference_copy(
-                storage, source, request, adapters, pending, at, b,
+                storage,
+                source,
+                request,
+                adapters,
+                pending,
+                source_owners.ok_or_else(|| {
+                    refs::invalid("copy original complete author owner table missing")
+                })?,
+                at,
+                b,
             )
             .await?;
             for (actual, expected) in [
@@ -487,11 +561,31 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
                     refs::require(
                         actual.owner == expected.owner
                             && actual.revision == expected.revision
+                            && actual.content.role == expected.blob_role
                             && actual.content.blob == expected.content.digest
                             && actual.content.len == expected.content.length,
                         "copy raw proof exact actual row",
                     )?;
                 }
+            }
+            let expected = target_owners
+                .ok_or_else(|| refs::invalid("copy complete target owner table missing"))?;
+            let targets: BTreeSet<_> = package.identity_map.assets.values().copied().collect();
+            refs::require(
+                package
+                    .author_auxiliary
+                    .keys()
+                    .copied()
+                    .eq(targets.iter().copied()),
+                "copy complete target author auxiliary key set",
+            )?;
+            for (owner, auxiliary) in &package.author_auxiliary {
+                refs::require(
+                    expected
+                        .get(owner)
+                        .is_some_and(|slot| slot.owner == *owner && &slot.auxiliary == auxiliary),
+                    "copy cold target auxiliary must equal original actual author roles",
+                )?;
             }
             let map = copy_allocation(&package.identity_map);
             refs::require(
@@ -519,6 +613,10 @@ pub(crate) fn allocation_eq(
 ) -> bool {
     match (a, b) {
         (None, None) => true,
+        (
+            Some(refs::ResourceAllocation::Import { manifest: a }),
+            Some(refs::ResourceAllocation::Import { manifest: b }),
+        ) => a == b,
         (
             Some(refs::ResourceAllocation::Create { asset: a }),
             Some(refs::ResourceAllocation::Create { asset: b }),
@@ -930,6 +1028,7 @@ pub(crate) fn is_topology_command(command: &ProjectCommand) -> bool {
         command,
         ProjectCommand::CreateAsset { .. }
             | ProjectCommand::DuplicateAssets { .. }
+            | ProjectCommand::ImportResourceGraph { .. }
             | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::RestoreEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }
@@ -1085,10 +1184,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .assets
                     .len()
                     .checked_add(candidate.catalog.retired_assets.len())
-                    .is_some_and(|n| n <= refs::MAX_KNOWN_RESOURCE_IDENTITIES)
-                && candidate.catalog.dependencies.is_empty(),
+                    .is_some_and(|n| n <= refs::MAX_KNOWN_RESOURCE_IDENTITIES),
             "resource lifecycle inventory/profile",
         )?;
+        super::reference_dependencies::validate_catalog(&candidate.catalog, b)?;
+        super::reference_dependencies::reserve_owner_metadata(&runtime.owners, 3, b)?;
         let mut objects = refs::ObjectBatch::default();
         objects.merge_charged(&output.verified_sources, b)?;
         let mut images = runtime.images.clone();
@@ -1146,6 +1246,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     ProjectCommand::DuplicateAssets { .. } => {
                         adapter.duplicate_document_size_upper_bound(bound as usize)
                     }
+                    ProjectCommand::ImportResourceGraph { .. } => {
+                        crate::domain_preparation::canonical_upper(
+                            adapter.as_ref(),
+                            copy.bytes.materialize(d.max_body_bytes as usize)?,
+                            b,
+                        )?
+                    }
                     _ => None,
                 }
                 .ok_or_else(|| {
@@ -1181,9 +1288,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     },
                 )?;
                 refs::require(
-                    working.schema() == codec.working_schema
-                        && working.referenced_assets().is_empty(),
-                    "resource full codec/no-dependencies",
+                    working.schema() == codec.working_schema,
+                    "resource full codec",
                 )?;
                 let body = objects.raw(runtime.project, Arc::from(canonical.as_slice()), b)?;
                 let image_id = resource_image_id(
@@ -1193,7 +1299,57 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     copy.revision,
                     body.digest,
                 );
+                super::reference_dependencies::validate_current_owner(
+                    &candidate.catalog,
+                    owner,
+                    adapter.domain().as_str(),
+                    working.referenced_assets(),
+                    b,
+                )?;
+                let auxiliary = if let Some(import) = &output.import {
+                    let identity = import
+                        .proof
+                        .allocation
+                        .values()
+                        .find(|identity| identity.asset == owner)
+                        .ok_or_else(|| refs::invalid("import author allocation missing"))?;
+                    let revision = identity
+                        .revision
+                        .ok_or_else(|| refs::invalid("import exact input revision missing"))?;
+                    let record = candidate
+                        .catalog
+                        .revisions
+                        .get(&revision)
+                        .ok_or_else(|| refs::invalid("import exact input revision absent"))?;
+                    super::reference_dependencies::auxiliary(&record.blobs, b)?
+                } else if let Some(package) = &output.copy {
+                    let rows = package.author_auxiliary.get(&owner).ok_or_else(|| {
+                        refs::invalid("copy exact target author auxiliary metadata missing")
+                    })?;
+                    super::reference_dependencies::clone_blobs(rows, b)?
+                } else {
+                    Vec::new()
+                };
+                let pinned_content = if let Some(closure) = output.pinned_content.get(&owner) {
+                    let upper =
+                        refs::encode(closure, refs::CONTROL_BYTES, b)?.len() as u64 * 16 + 4096;
+                    b.work(upper)?;
+                    b.stage(upper)?;
+                    b.resident(upper)?;
+                    closure.clone()
+                } else {
+                    refs::require(
+                        working
+                            .referenced_assets()
+                            .iter()
+                            .all(|reference| reference.pinned_revision.is_none()),
+                        "new resource requires its complete prepared pin closure",
+                    )?;
+                    Vec::new()
+                };
                 let image = refs::Image {
+                    pinned_content: super::reference_dependencies::clone_blobs(&pinned_content, b)?,
+                    auxiliary: super::reference_dependencies::clone_blobs(&auxiliary, b)?,
                     author_revision: copy.revision,
                     id: image_id,
                     owner,
@@ -1208,6 +1364,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 images = images.put(image_id.to_string(), reference, b)?;
                 copy.bytes = crate::ProjectDocumentBytes::with_baseline(working, canonical);
                 refs::AuthorOwner {
+                    pinned_content,
+                    auxiliary,
                     owner,
                     image: image_id,
                     revision: copy.revision,
@@ -1239,6 +1397,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .keys()
             .any(|id| !candidate.catalog.assets.contains_key(id))
         {
+            changed.extend(runtime.owners.keys().copied());
+        }
+        if matches!(
+            input.request.command.command,
+            ProjectCommand::ImportResourceGraph { .. }
+        ) {
             changed.extend(runtime.owners.keys().copied());
         }
         if let ProjectCommand::DuplicateAssets { assets, .. } = &input.request.command.command {
@@ -1342,18 +1506,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     b.work(row.content.len)?;
                     b.stage(row.content.len)?;
                     b.resident(row.content.len)?;
-                    let content = objects.raw(runtime.project, Arc::from(bytes.as_slice()), b)?;
+                    let content = objects.raw(runtime.project, bytes.clone(), b)?;
                     refs::require(
                         content.digest == row.content.blob && content.length == row.content.len,
                         "copy actual content proof",
                     )?;
                     target.push(refs::ResourceContentProof {
+                        blob_role: row.content.role.clone(),
                         owner: row.owner,
                         revision: row.revision,
                         content,
                     });
                 }
             }
+        }
+        if let Some(import) = &output.import {
+            objects.ledger_import_proof(&import.manifest, &import.proof)?;
         }
         let effect = refs::Effect::ResourceTopology {
             before: input.roots.clone(),
@@ -1992,6 +2160,8 @@ mod endpoint_move_tests {
         let before_owners = BTreeMap::from([(
             owner,
             refs::AuthorOwner {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 owner,
                 image: ids.generate(),
                 revision: 1,
@@ -2000,6 +2170,8 @@ mod endpoint_move_tests {
         let after_owners = BTreeMap::from([(
             owner,
             refs::AuthorOwner {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
                 owner,
                 image: ids.generate(),
                 revision: 2,

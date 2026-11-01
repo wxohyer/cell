@@ -12,10 +12,30 @@ use db::{AssetId, AssetKind};
 use math::Vec2;
 
 #[derive(Default)]
-pub struct BlueprintProjectAdapter;
+pub struct BlueprintProjectAdapter {
+    environment:
+        crate::program_adapter::incremental::node_budget::domain_environment::EnvironmentSlot,
+}
 impl BlueprintProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+    /// Complete current author projection for an already prepared source lease.
+    /// This has no query pruning, paging or source enrichment. The owning read
+    /// operation reserves its projection cost before calling this pure reader.
+    pub fn author_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let environment = self.environment.require()?;
+        let host = crate::standalone_host::PreparedProgramHost {
+            catalog: environment.catalog(),
+            registry: environment.registry(),
+        };
+        let document = crate::program_document::decode_program_with_host(bytes, &host)?;
+        crate::program_adapter::snapshot_with_host(asset, revision, &document, None, &host)
     }
     pub fn decode_program(
         &self,
@@ -266,6 +286,17 @@ impl BlueprintProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        self.environment.prepare(budget, |budget| {
+            crate::schema_environment::prepare(budget)?;
+            crate::schema_environment::require(
+                crate::action_schema_source::ActionSchemaFlavor::CurrentProject,
+            )
+        })
+    }
     fn supports_retained_cause_validation(&self) -> bool {
         true
     }
@@ -283,6 +314,19 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn conservative_working_state_open_budget(&self) -> bool {
         true
     }
+    fn canonical_document_size_upper_bound(
+        &self,
+        bytes: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        let environment = self.environment.require()?;
+        crate::program_adapter::incremental::node_budget::canonical_upper(
+            bytes,
+            budget,
+            &environment,
+        )
+        .map(Some)
+    }
     fn working_state_open_upper_bound(
         &self,
         _asset: AssetId,
@@ -290,7 +334,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
     ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
     {
-        crate::program_adapter::incremental::node_budget::opening_upper(bytes, budget).map(Some)
+        let environment = self.environment.require()?;
+        crate::program_adapter::incremental::node_budget::opening_upper(
+            bytes,
+            budget,
+            environment.as_ref(),
+        )
+        .map(Some)
     }
     fn typed_action_upper_bound(
         &self,
@@ -324,7 +374,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "persistent working schema differs",
             ));
         }
-        if delta.get("wire_patch").is_some() {
+        if delta.get("property_topology").is_some() {
+            crate::program_adapter::incremental::property_topology::validate_persisted(
+                asset, delta,
+            )?;
+        } else if delta.get("wire_patch").is_some() {
             crate::program_adapter::incremental::wire_patch::validate_persisted(asset, delta)?;
         } else if delta.get("node_insert").is_some() {
             crate::program_adapter::incremental::node_insert::validate_persisted(asset, delta)?;
@@ -347,7 +401,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 5,
+            delta_version: 6,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.node_move",
@@ -372,7 +426,15 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         _asset: AssetId,
         bytes: &[u8],
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        crate::encode_program(&crate::decode_program(bytes)?)
+        let environment = self.environment.require()?;
+        let host = crate::standalone_host::PreparedProgramHost {
+            catalog: environment.catalog(),
+            registry: environment.registry(),
+        };
+        crate::program_document::encode_program_with_host(
+            &crate::program_document::decode_program_with_host(bytes, &host)?,
+            &host,
+        )
     }
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         matches!(
@@ -396,7 +458,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
         ProjectCommandError,
     > {
-        crate::program_adapter::incremental::open_program(asset, bytes)
+        let environment = self.environment.require()?;
+        environment.require_record_construction_plan()?;
+        crate::program_adapter::incremental::open_program_with_environment(
+            asset,
+            bytes,
+            environment,
+        )
     }
     fn domain(&self) -> SemanticName {
         semantic_name("cell.blueprint")
@@ -405,7 +473,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         matches!(kind, AssetKind::Blueprint)
     }
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        crate::program_adapter::empty(asset)
+        let environment = self.environment.require()?;
+        crate::program_adapter::empty_with_host(
+            asset,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn initial_document_size_upper_bound(&self) -> Option<usize> {
         // 固定初始图的身份完全由 AssetId 命名空间派生；正文和规范编码共用此上界。
@@ -416,7 +491,15 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         input_len.checked_mul(2)?.checked_add(4096)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        crate::decode_program(bytes).map(|_| ())
+        let environment = self.environment.require()?;
+        crate::program_document::decode_program_with_host(
+            bytes,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
+        .map(|_| ())
     }
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.validate_document(bytes)
@@ -430,20 +513,31 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        crate::program_adapter::relations(bytes, sources)
+        let environment = self.environment.require()?;
+        crate::program_adapter::relations_with_host(
+            bytes,
+            sources,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn referenced_assets(
         &self,
         bytes: &[u8],
     ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
-        crate::program_adapter::references(bytes)
+        let environment = self.environment.require()?;
+        crate::program_adapter::references_with_host(
+            bytes,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        let mut schema = crate::attachment_authoring::attachment_operation_schema();
-        schema
-            .operations
-            .retain(|op| op.action.operation.as_str() != "behavior.remove");
-        Ok(schema)
+        Ok(self.environment.require()?.operation_schema().clone())
     }
     fn query_source_requirements(
         &self,
@@ -451,7 +545,15 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        crate::program_adapter::source_requirements(bytes, sources)
+        let environment = self.environment.require()?;
+        crate::program_adapter::source_requirements_with_host(
+            bytes,
+            sources,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn action_source_requirements(
         &self,
@@ -461,10 +563,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
         let current = self.query_source_requirements(asset, bytes, sources)?;
+        let environment = self.environment.require()?;
         let requested = crate::attachment_authoring::requested_attachment_source_requirements(
             request,
             sources,
-            &crate::StandaloneBehaviorHost,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
             Clone::clone,
         )?;
         Ok(crate::public_interface::merge_relation_checks([
@@ -479,7 +585,18 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        crate::program_adapter::query(project, asset, bytes, revision, &Default::default())
+        let environment = self.environment.require()?;
+        crate::program_adapter::query_with_host(
+            project,
+            asset,
+            bytes,
+            revision,
+            &Default::default(),
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn query_snapshot_with_sources(
         &self,
@@ -489,7 +606,18 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         revision: u64,
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        crate::program_adapter::query(project, asset, bytes, revision, sources)
+        let environment = self.environment.require()?;
+        crate::program_adapter::query_with_host(
+            project,
+            asset,
+            bytes,
+            revision,
+            sources,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn apply_action(
         &self,
@@ -498,7 +626,19 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        crate::program_adapter::apply(asset, bytes, revision, request, &Default::default())
+        let environment = self.environment.require()?;
+        crate::program_adapter::apply_with_host(
+            asset,
+            bytes,
+            revision,
+            request,
+            &Default::default(),
+            crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(None),
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn apply_action_with_sources(
         &self,
@@ -508,7 +648,19 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         request: &SemanticActionRequest,
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        crate::program_adapter::apply(asset, bytes, revision, request, sources)
+        let environment = self.environment.require()?;
+        crate::program_adapter::apply_with_host(
+            asset,
+            bytes,
+            revision,
+            request,
+            sources,
+            crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(None),
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
 
     fn duplicate_document_with_identities(
@@ -518,7 +670,16 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         bytes: &[u8],
         identities: &cell_project::ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        crate::program_adapter::duplicate(destination, bytes, identities)
+        let environment = self.environment.require()?;
+        crate::program_adapter::duplicate_with_host(
+            destination,
+            bytes,
+            identities,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn duplicate_document_with_sources(
         &self,
@@ -528,7 +689,17 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         identities: &cell_project::ProjectDocumentIdentityMap,
         sources: &cell_project::ProjectDomainDescriptors,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        crate::program_adapter::duplicate_with_sources(destination, bytes, identities, sources)
+        let environment = self.environment.require()?;
+        crate::program_adapter::duplicate_with_sources_and_host(
+            destination,
+            bytes,
+            identities,
+            sources,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
     }
     fn prepare_package_document_with_identities(
         &self,
@@ -609,7 +780,13 @@ pub fn apply_semantic_request_for_graph(
 ) -> Result<(), ProjectCommandError> {
     validate_scoped_request(editor, document, graph, request)?;
     let mut candidate = editor.clone();
-    apply_scoped_reducer(&mut candidate, registry, request, None)?;
+    apply_scoped_reducer(
+        &mut candidate,
+        registry,
+        request,
+        None,
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed,
+    )?;
     *editor = candidate;
     Ok(())
 }
@@ -632,7 +809,17 @@ pub(crate) fn apply_semantic_request_for_graph_with_context(
     let birth =
         crate::program_adapter::incremental::node_insert::NodeCreateBirth::from_context(context);
     let mut candidate = editor.clone();
-    apply_scoped_reducer(&mut candidate, registry, request, Some(&birth))?;
+    let property_birth = crate::property_pin_birth::PropertyPinBirth::from_context(
+        db::AssetId::from_raw(document),
+        context,
+    )?;
+    apply_scoped_reducer(
+        &mut candidate,
+        registry,
+        request,
+        Some(&birth),
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(Some(&property_birth)),
+    )?;
     *editor = candidate;
     Ok(())
 }
@@ -648,8 +835,29 @@ pub(crate) fn apply_semantic_request_to_owned_candidate(
     request: &SemanticActionRequest,
 ) -> Result<BlueprintEditor, ProjectCommandError> {
     validate_scoped_request(&editor, document, graph, request)?;
-    apply_scoped_reducer(&mut editor, registry, request, None)?;
+    apply_scoped_reducer(
+        &mut editor,
+        registry,
+        request,
+        None,
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed,
+    )?;
     Ok(editor)
+}
+
+pub(crate) fn apply_semantic_request_for_graph_with_pin_identity(
+    editor: &mut BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+    identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<(), ProjectCommandError> {
+    validate_scoped_request(editor, document, graph, request)?;
+    let mut candidate = editor.clone();
+    apply_scoped_reducer(&mut candidate, registry, request, None, identity)?;
+    *editor = candidate;
+    Ok(())
 }
 
 fn validate_scoped_request(
@@ -818,6 +1026,7 @@ fn apply_scoped_reducer(
     registry: &BlueprintNodeRegistry,
     request: &SemanticActionRequest,
     birth: Option<&crate::program_adapter::incremental::node_insert::NodeCreateBirth>,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
 ) -> Result<(), ProjectCommandError> {
     match request.operation.as_str() {
         "blueprint.organize" => {
@@ -962,21 +1171,7 @@ fn apply_scoped_reducer(
             let property = argument_text(request, "blueprint.property_name")?;
             let value = argument(request, "blueprint.property_value")?;
             if property == "blueprint.arguments" {
-                let count = match value {
-                    SemanticValue::Number(number)
-                        if number.is_finite()
-                            && number.fract() == 0.
-                            && (1.0..=8.0).contains(number) =>
-                    {
-                        *number as usize
-                    }
-                    SemanticValue::Integer(number) if (1..=8).contains(number) => *number as usize,
-                    _ => {
-                        return Err(invalid_request(
-                            "Format Text arguments must be an integer from 1 to 8",
-                        ));
-                    }
-                };
+                let count = crate::author_signature::format_arguments(value)?;
                 let previous = editor
                     .node(node)
                     .map(|node| node.pin_ids.clone())
@@ -992,7 +1187,7 @@ fn apply_scoped_reducer(
                     .enumerate()
                 {
                     if !previous.contains(pin) {
-                        *pin = confirmed_property_pin(request, index);
+                        *pin = confirmed_property_pin(request, index, pin_identity)?;
                     }
                 }
                 return Ok(());
@@ -1241,17 +1436,13 @@ fn target_node(request: &SemanticActionRequest) -> Result<NodeId, ProjectCommand
     ref_node(&request.target)
 }
 
-/// 正式参数确认在准备、校验及冷重放时分配相同新 Pin；原有存活 Pin 不重新编号。
-/// 作者基线参与派生，后来复用请求 ID 不能复活已退休身份。
+/// One source-aware helper for ordinary and typed property Pin candidates.
 pub(crate) fn confirmed_property_pin(
     request: &SemanticActionRequest,
     index: usize,
-) -> crate::BlueprintPinId {
-    cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw()).derive(format!(
-        "blueprint/property-pin/v1/{}/{:?}/{index}",
-        serde_json::to_string(&request.target).expect("typed node target"),
-        request.expected_revision,
-    ))
+    identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<crate::BlueprintPinId, ProjectCommandError> {
+    identity.fresh_pin(request, index)
 }
 
 fn target_pin(request: &SemanticActionRequest) -> Result<(NodeId, String), ProjectCommandError> {

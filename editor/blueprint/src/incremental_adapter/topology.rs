@@ -6,9 +6,9 @@ mod wire;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TopologyImage {
-    data: GraphData,
-    events: Vec<EventDeclaration>,
-    handlers: Vec<EventHandlerDeclaration>,
+    pub(super) data: GraphData,
+    pub(super) events: Vec<EventDeclaration>,
+    pub(super) handlers: Vec<EventHandlerDeclaration>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,14 +20,11 @@ pub(super) struct TopologyDelta {
     topology: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wire: Option<wire::WireAction>,
-    /// 普通节点参数冻结完整请求；旧拓扑载荷省略此字段，保持原字节。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    property: Option<SemanticActionRequest>,
     before: TopologyImage,
     after: TopologyImage,
 }
 // 冷载荷没有完整 owning Definition，故这里只验证结构；类型来源兼容性由正式重放的完整 codec 校验。
-fn validate_graph_shape(
+pub(super) fn validate_graph_shape(
     data: &GraphData,
     limits: DefinitionLimits,
 ) -> Result<(), ProjectCommandError> {
@@ -114,9 +111,6 @@ impl TopologyDelta {
         {
             return Err(invalid("node topology cannot carry wire arguments"));
         }
-        if (self.topology == "property_set") != self.property.is_some() {
-            return Err(invalid("property topology request differs"));
-        }
         let mut expected = self.before.clone();
         match self.topology.as_str() {
             "node_create" => {
@@ -169,56 +163,9 @@ impl TopologyDelta {
                     )?;
             }
             "property_set" => {
-                let request = self.property.as_ref().expect("checked property request");
-                validate_property_request(request, self.asset, self.graph_target()?)?;
-                let (_, _, id) = parse_node_target(&request.target).expect("checked node target");
-                let before = self
-                    .before
-                    .data
-                    .nodes
-                    .iter()
-                    .find(|node| node.id == id)
-                    .ok_or_else(|| invalid("property node missing"))?;
-                let after = self
-                    .after
-                    .data
-                    .nodes
-                    .iter()
-                    .find(|node| node.id == id)
-                    .ok_or_else(|| invalid("property node disappeared"))?;
-                if before.template != after.template || before.id != after.id {
-                    return Err(invalid("property cannot replace a node"));
-                }
-                *expected
-                    .data
-                    .nodes
-                    .iter_mut()
-                    .find(|node| node.id == id)
-                    .expect("checked node") = after.clone();
-                match self.after.data.presentation.nodes.get(&id) {
-                    Some(layout) => {
-                        expected.data.presentation.nodes.insert(id, layout.clone());
-                    }
-                    None => {
-                        expected.data.presentation.nodes.remove(&id);
-                    }
-                }
-                // 参数缩减可以去掉退休 Pin 的关联边；不能生成或改写其它连接。
-                expected
-                    .data
-                    .connections
-                    .retain(|edge| self.after.data.connections.contains(edge));
-                if self.before.data.connections.iter().any(|edge| {
-                    !self.after.data.connections.contains(edge)
-                        && edge.from_node != id
-                        && edge.to_node != id
-                }) {
-                    return Err(invalid("property removes unrelated connections"));
-                }
-                expected
-                    .data
-                    .presentation
-                    .retain_graph(&expected.data.nodes, &expected.data.connections);
+                return Err(invalid(
+                    "standalone property topology requires current PropertyTopology codec",
+                ));
             }
             _ => return Err(invalid("unknown topology operation")),
         }
@@ -241,15 +188,13 @@ pub(super) fn validate_persisted(
     let delta: TopologyDelta =
         serde_json::from_value(value.clone()).map_err(|e| invalid(e.to_string()))?;
     delta.validate(asset)?;
-    if (delta.wire.is_some() || delta.property.is_some())
-        && exact_json_eq(&delta.before, &delta.after)
-    {
+    if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
         return Err(invalid("no-op proof cannot enter persistent history"));
     }
     Ok(())
 }
 
-fn validate_property_request(
+pub(super) fn validate_property_request(
     request: &SemanticActionRequest,
     asset: AssetId,
     graph: GraphTarget,
@@ -295,7 +240,10 @@ fn validate_property_request(
 }
 
 impl Working {
-    fn topology_image(&self, target: GraphTarget) -> Result<TopologyImage, ProjectCommandError> {
+    pub(super) fn topology_image(
+        &self,
+        target: GraphTarget,
+    ) -> Result<TopologyImage, ProjectCommandError> {
         let GraphTarget::Definition { definition, graph } = target;
         if definition != self.base.document.definition().id {
             return Err(invalid("topology definition differs"));
@@ -341,7 +289,9 @@ impl Working {
             .ok_or_else(|| invalid("topology requires complete target"))?;
         let before = self.topology_image(target)?;
         if request.operation.as_str() == "blueprint.property_set" {
-            validate_property_request(request, asset, target)?;
+            return Err(invalid(
+                "property_set requires current PropertyTopology producer",
+            ));
         }
         let applied = crate::program_adapter::apply(
             asset,
@@ -363,13 +313,10 @@ impl Working {
             topology: match request.operation.as_str() {
                 "blueprint.pin_connect" => "pin_connect",
                 "blueprint.pin_disconnect" => "pin_disconnect",
-                "blueprint.property_set" => "property_set",
                 _ => "nodes_delete",
             }
             .into(),
             wire: wire::WireAction::from_request(request)?,
-            property: (request.operation.as_str() == "blueprint.property_set")
-                .then(|| request.clone()),
             before,
             after: TopologyImage {
                 data: definition
@@ -384,19 +331,13 @@ impl Working {
         if json_len(&applied.diff) + json_len(&applied.reverse_diff) > MAX_MOVE_DIFF_BYTES {
             return Err(invalid("topology semantic diff budget exceeded"));
         }
-        if (delta.wire.is_some() || delta.property.is_some())
-            && exact_json_eq(&delta.before, &delta.after)
-        {
+        if delta.wire.is_some() && exact_json_eq(&delta.before, &delta.after) {
             if !applied.diff.changes.is_empty() || !applied.reverse_diff.changes.is_empty() {
                 return Err(invalid("unchanged wire image has nonempty semantic diff"));
             }
             // 仅返回临时证明；持久解码器不接受 wire_noop。
             return Ok(Some(ProjectDomainDeltaResult {
-                delta: if delta.property.is_some() {
-                    serde_json::json!({"property_noop": delta})
-                } else {
-                    serde_json::json!({"wire_noop": delta})
-                },
+                delta: serde_json::json!({"wire_noop": delta}),
                 diff: applied.diff,
                 reverse_diff: applied.reverse_diff,
             }));
@@ -430,47 +371,14 @@ impl Working {
         if !exact_json_eq(&self.topology_image(target)?, before) {
             return Err(invalid("topology previous image differs"));
         }
+        self.install_topology_image(target, after)
+    }
+    pub(super) fn install_topology_image(
+        &self,
+        target: GraphTarget,
+        after: &TopologyImage,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         let GraphTarget::Definition { graph, .. } = target;
-        if let Some(request) = &delta.property {
-            // 即使在 Undo 方向，也从冻结前像重新执行同一个正式 reducer。
-            // 完整 owning Definition 提供真实类型/声明；冷准入的形状检查不是语义证明。
-            let original = self.base.document.with_definition(|definition| {
-                self.write_current_members(definition);
-                self.apply_node_images(definition);
-                definition
-                    .graphs
-                    .iter_mut()
-                    .find(|g| g.id == graph)
-                    .expect("checked graph")
-                    .data = delta.before.data.clone();
-                definition.events.clone_from(&delta.before.events);
-                definition.handlers.clone_from(&delta.before.handlers);
-            });
-            let replay = crate::program_adapter::apply(
-                self.base.asset,
-                &original,
-                request
-                    .expected_revision
-                    .expect("checked property revision"),
-                request,
-                &Default::default(),
-            )?;
-            let expected = self.base.document.with_definition(|definition| {
-                self.write_current_members(definition);
-                self.apply_node_images(definition);
-                definition
-                    .graphs
-                    .iter_mut()
-                    .find(|g| g.id == graph)
-                    .expect("checked graph")
-                    .data = delta.after.data.clone();
-                definition.events.clone_from(&delta.after.events);
-                definition.handlers.clone_from(&delta.after.handlers);
-            });
-            if replay.bytes != expected {
-                return Err(invalid("property topology differs from its formal reducer"));
-            }
-        }
         let bytes = self.base.document.with_definition(|definition| {
             self.write_current_members(definition);
             self.apply_node_images(definition);
@@ -484,7 +392,13 @@ impl Working {
             definition.handlers.clone_from(&after.handlers);
         });
         // 与冷重开共用完整校验；重建后的 stable-ID 索引可继续接受移动和删除。
-        let opened = open_program(self.base.asset, &bytes)?
+        let environment = self
+            .base
+            .environment
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| invalid("topology Program environment missing"))?;
+        let opened = open_program_with_environment(self.base.asset, &bytes, environment)?
             .ok_or_else(|| invalid("topology resident state missing"))?;
         let mut current = opened
             .as_any()

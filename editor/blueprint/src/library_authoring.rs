@@ -9,90 +9,10 @@ fn name(value: &str) -> SemanticName {
 fn fail(value: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, value)
 }
-fn parameter(
-    key: &str,
-    required: bool,
-    kind: SemanticValueKind,
-    values: &[&str],
-) -> SemanticParameter {
-    SemanticParameter {
-        name: name(key),
-        label: key.into(),
-        description: None,
-        schema: SemanticValueSchema {
-            required,
-            kind: Some(kind),
-            allowed: values
-                .iter()
-                .map(|v| SemanticValue::Text((*v).into()))
-                .collect(),
-            ..Default::default()
-        },
-    }
-}
+
 pub fn schema() -> ProjectDomainSchema {
-    let mut schema = crate::behavior::behavior_operation_schema();
-    schema.operations.clear();
-    schema.domain = name("cell.blueprint_library");
-    for (op, target, parameters) in [
-        (
-            "behavior.library_host_set",
-            "blueprint.definition",
-            vec![parameter(
-                "behavior.kind",
-                true,
-                SemanticValueKind::Text,
-                &["utility", "blueprint", "ui", "scene", "prefab"],
-            )],
-        ),
-        (
-            "behavior.library_requirement_create",
-            "blueprint.definition",
-            vec![
-                parameter("behavior.name", true, SemanticValueKind::Text, &[]),
-                parameter(
-                    "behavior.kind",
-                    true,
-                    SemanticValueKind::Text,
-                    &["resource", "local_target"],
-                ),
-                parameter(
-                    "behavior.category",
-                    true,
-                    SemanticValueKind::Text,
-                    &[
-                        "ui_instance",
-                        "ui_widget",
-                        "scene_instance",
-                        "prefab_instance",
-                        "entity",
-                        "component",
-                        "animator",
-                        "blueprint",
-                        "blueprint_library",
-                        "ui",
-                        "scene",
-                        "prefab",
-                        "model",
-                        "material",
-                        "texture",
-                        "animation",
-                        "effect",
-                        "gaussian",
-                    ],
-                ),
-                parameter("behavior.resource", false, SemanticValueKind::Object, &[]),
-            ],
-        ),
-        (
-            "behavior.library_requirement_remove",
-            "blueprint.binding",
-            vec![],
-        ),
-    ] {
-        schema.operations.push(ProjectDomainOperation{target_kinds:[name(target)].into_iter().collect(),action:SemanticActionDescriptor{operation:name(op),label:op.into(),description:Some("One author transaction for abstract typed categories; no actual Widget/entity is owned by a Library. Removing referenced contracts is rejected.".into()),parameters,permission:None,risk:ActionRisk::Reversible,reversible:true}});
-    }
-    schema
+    crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Library)
+        .clone()
 }
 pub fn append_snapshot(
     snapshot: &mut SemanticSnapshot,

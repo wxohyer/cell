@@ -243,9 +243,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                         "Full cause cannot replace available typed producer",
                     )?;
                 }
-                require(
-                    root.referenced_assets().is_empty(),
-                    "Full original source dependencies",
+                crate::history::reference_dependencies::validate_known(
+                    &self.state.catalog,
+                    root.referenced_assets(),
+                    b,
                 )?;
                 let binding = author_binding(&original, b)?;
                 require(

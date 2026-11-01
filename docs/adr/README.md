@@ -28,6 +28,8 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 当前决策
 
+- [ADR-0054：属性 Pin 的确认身份与同值求值](0054-confirmed-property-pin-birth.md)
+
 - [ADR-0053：启用状态的局部语义变化与严格 Diff 格式](0053-enabled-state-semantic-diff.md)
 
 - [ADR-0044：联合资源生命周期与稀疏 Saved](0044-resource-lifecycle-and-sparse-saved.md)

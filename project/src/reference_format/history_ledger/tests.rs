@@ -180,3 +180,51 @@ fn history_changed_path_work_stops_before_install_and_virtual_image_rebinds_exac
     assert_eq!(rebased.logical_bytes(), 100 + 201);
     assert_eq!(full.logical_bytes(), 100 + 300 * 200 + 1024);
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn import_proof_nonleaf_registration_preserves_union_and_rejects_leaf_replacement() {
+    let mut ids = SequenceIdGenerator::new(0x1a9010);
+    let project = ids.generate();
+    let proof = reference(project, Role::ImportProof, "import-proof", 300);
+    let first = reference(project, Role::RawBody, "source-descriptor", 17);
+    let second = reference(project, Role::RawBody, "auxiliary-source", 29);
+    let root = reference(project, Role::HistoryRoot, "import-history", 11);
+    for strong_first in [false, true] {
+        let mut batch = ObjectBatch::default();
+        let mut edges = Vec::new();
+        if strong_first {
+            batch.ledger_strong_ref(&proof, &mut edges);
+        }
+        batch.ledger_leaf(&first);
+        batch.ledger_leaf(&second);
+        batch.ledger_facts.push(Fact::object(
+            proof.clone(),
+            vec![Edge::object(&first), Edge::object(&second)],
+        ));
+        if !strong_first {
+            batch.ledger_strong_ref(&proof, &mut edges);
+        }
+        batch.ledger_facts.push(Fact::object(root.clone(), edges));
+        let mut budget = Budget::cold();
+        let mut account = HistoryLedger::default()
+            .transition(project, batch.ledger_facts, root.clone(), &[], &mut budget)
+            .unwrap();
+        assert_eq!(
+            account.logical_bytes(),
+            357,
+            "manifest and both children remain charged regardless of source registration order"
+        );
+        let (key, invalid_leaf) = Fact::object(proof.clone(), Vec::new());
+        let error = account
+            .define(project, key, invalid_leaf, &mut budget)
+            .unwrap_err();
+        assert!(error.message.contains("ledger immutable fact changed"));
+        assert!(error.message.contains("ImportProof"));
+        assert_eq!(
+            account.logical_bytes(),
+            357,
+            "conflicting adjacency never mutates the accepted account"
+        );
+    }
+}

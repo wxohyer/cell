@@ -156,7 +156,11 @@ pub(crate) fn interpret_effect(
                 owners.len() == old_owners.len()
                     && old_owners.iter().all(|o| {
                         owners.get(&o.owner).is_some_and(|a| {
-                            a.owner == o.owner && a.image == o.image && a.revision == o.revision
+                            a.owner == o.owner
+                                && a.image == o.image
+                                && a.revision == o.revision
+                                && a.auxiliary == o.auxiliary
+                                && a.pinned_content == o.pinned_content
                         })
                     }),
                 "tail resource topology complete owner source",

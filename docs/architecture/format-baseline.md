@@ -1,5 +1,18 @@
 # Cell 当前格式基线
 
+2026-11-01 G1真实SDK Reference导入暴露生产缺口，已按[通用资源导入设计](reference-resource-import-design.md)
+统一为单一Reference当前基线v4，Bootstrap/Manifest/Head/ObjectRef/Envelope、
+通用ImportProof强闭包、精确依赖与多role Saved已接入。DB创建/严格拒旧及限定Native
+SDK导入、保存冷开与GUI运行已验，见[G1证据](../evidence/blueprint-storage-g1-2026-11-01/README.md)；格式登记不代表其它领域或600/700长历史已通过。不增加v3兼容reader、迁移器
+或双写，Blueprint正文、Pin增量和SemanticDiff不随Reference机械升版。下方v3描述保留历史范围。
+
+2026-11-01正在实施的普通Blueprint Pin身份候选将standalone descriptor切为6，新增
+PropertyTopology schema1：外层schema_version/asset/graph/property_topology，内层
+request/birth/before/after，birth必填可空，仅真实新增Pin时携带原Project CID/cursor。
+原TopologyDelta.property reader删除；NodeInsert2、WireDelta1、Diff2、Snapshot1、
+作者正文和working版本保持。合同见[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)，
+本候选仍在预算、正式保存重开及GUI验证中；登记不代表阶段验收完成。
+
 2026-11-01 Enabled联合候选新增独立`cell.semantic_diff`当前schema2，要求显式
 schema_id/schema_version/changes，只读当前格式；SemanticSnapshot保持1，Blueprint
 descriptor切为5。作者正文、working和Project Reference不机械升版；新变体、全部

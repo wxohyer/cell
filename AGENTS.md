@@ -7,6 +7,8 @@
 - 遇到文档与代码冲突，记录具体位置与影响；不要按旧 API 新建一套平行实现。
 - 历史计划只用于追溯，除非本次任务明确要求继续该计划。
 - 涉及 Editor 输入、作品编辑或项目接入时，必须阅读并遵守[输入、命令与作品权威契约](docs/architecture/editor-interaction-command-contract.md)。
+- 涉及任何存储、增量、预算、历史、保存恢复、缓存索引或回收工作时，必须阅读并遵守[存储与具体类型解耦契约](docs/architecture/storage-type-independence-contract.md)；不得为具体节点或函数库写存储特判，新增符合既有协议的扩展节点不得要求修改这些机制。
+- 涉及作者状态、回显、持久队列、保存、关闭或恢复时，必须阅读并遵守[项目内存权威、异步持久化与可靠恢复契约](docs/architecture/project-memory-persistence-contract.md)；区分 Draft/Accepted/RecoverySynced/Saved，界面使用内存作者状态，正常写入不默认完整回读，失败不得隐式回滚已接受作品。
 
 ## 推进与范围
 - 按用户已授权范围完成工作；常规可逆步骤自主推进，不为例行操作反复确认。

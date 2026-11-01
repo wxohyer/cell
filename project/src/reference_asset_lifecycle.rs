@@ -31,7 +31,7 @@ pub(crate) fn prepare_reference_lifecycle(
         _ => return Err(unsupported("reference lifecycle command unsupported")),
     };
     reserve_candidate(state, request, budget)?;
-    require_profile(state)?;
+    require_profile(state, &request.command)?;
     require_deleted_bodies(state, &request.command)?;
 
     let (mut candidate, mut forward, mut reverse, affected) = match &request.command {
@@ -75,7 +75,7 @@ pub(crate) fn prepare_reference_lifecycle(
         }
         _ => unreachable!("command profile checked above"),
     };
-    require_profile(&candidate)?;
+    require_profile(&candidate, &request.command)?;
     // 原 reducer 的删除/恢复已携完整 main 与 dirty-at-delete 证据。
     // Diff 同时描述真实入口变化；历史 dirty 不能在这里冒充当前 Saved 归一结果。
     let before_main = state.entrypoints.get("main").copied();
@@ -127,7 +127,10 @@ fn unsupported(message: &str) -> ProjectCommandError {
 }
 
 /// 领域/codec 由共享 builder 验证；资源 reducer 保持领域无关。
-fn require_profile(state: &ProjectResourceState) -> Result<(), ProjectCommandError> {
+fn require_profile(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+) -> Result<(), ProjectCommandError> {
     if state.catalog.assets.len() > ACTIVE_OWNERS
         || state
             .catalog
@@ -138,8 +141,11 @@ fn require_profile(state: &ProjectResourceState) -> Result<(), ProjectCommandErr
     {
         return Err(refs::budget("reference lifecycle owner count"));
     }
-    if !state.catalog.dependencies.is_empty()
-        || state.tombstones.iter().any(|t| !t.dependencies.is_empty())
+    // SetEntrypoint只更换入口，保留实际完整资源图；引用仍由共享builder与冷回放验证。
+    // Delete/Restore的有依赖资源变更尚未在此profile开放。
+    if (!matches!(command, ProjectCommand::SetEntrypoint { .. })
+        && (!state.catalog.dependencies.is_empty()
+            || state.tombstones.iter().any(|t| !t.dependencies.is_empty())))
         || state.entrypoints.keys().any(|role| role != "main")
         || state
             .tombstones

@@ -87,9 +87,24 @@ impl ProjectCreationTemplate for BlueprintCreationTemplate {
         self.assets
             .get(index)
             .ok_or_else(|| invalid("Blueprint template asset index is out of range"))?;
-        let adapter = BlueprintProjectAdapter::new();
-        // The real domain factory uses THIS Core-supplied owner as its stable
-        // ID namespace. Index/path/name never substitute for Asset identity.
+        // Explicit pure candidate factory. Formal Project creation uses the
+        // prepared adapter supplied by Core through the hook below.
+        crate::program_adapter::empty(asset)
+    }
+    fn create_document_with_adapter(
+        &self,
+        index: usize,
+        asset: AssetId,
+        adapter: &dyn ProjectDomainAdapter,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.assets
+            .get(index)
+            .ok_or_else(|| invalid("Blueprint template asset index is out of range"))?;
+        if adapter.domain().as_str() != "cell.blueprint" {
+            return Err(invalid("Blueprint creation adapter domain differs"));
+        }
+        // This is the exact immutable environment already prepared by the
+        // owning Core job, with its original budget and allocated AssetId.
         let bytes = adapter.create_document(asset)?;
         adapter.validate_document(&bytes)?;
         Ok(bytes)

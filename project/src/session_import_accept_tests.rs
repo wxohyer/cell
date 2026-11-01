@@ -162,6 +162,103 @@ fn invalid(message: impl ToString) -> ProjectCommandError {
 struct GraphAdapter;
 
 impl ProjectDomainAdapter for GraphAdapter {
+    fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
+        Some(ProjectDomainPersistenceDescriptor {
+            canonical_codec: "test.import_graph",
+            canonical_version: 1,
+            working_schema: reference_import_native_tests::WORKING,
+            delta_version: 1,
+            operations: &[],
+            max_body_bytes: reference_import_native_tests::MAX as u64,
+            max_delta_bytes: 1024,
+            max_paired_diff_bytes: 65536,
+        })
+    }
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(reference_import_native_tests::WORKING)
+    }
+    fn conservative_working_state_open_budget(&self) -> bool {
+        true
+    }
+    fn working_state_open_upper_bound(
+        &self,
+        _: AssetId,
+        source: &[u8],
+        budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+        let scan = source.len() as u64 * 8 + 4096;
+        budget.reserve(scan, scan, scan)?;
+        // 此测试codec只有闭合四字段记录、固定宽度ID及有限序列，不含默认图/目录展开。
+        let upper = source.len() as u64 * 64 + 4096;
+        Ok(Some(ProjectDomainWorkingStateOpenUpperBound {
+            work_units: upper,
+            staged_bytes: upper,
+            resident_bytes: upper,
+        }))
+    }
+    fn canonical_document_size_upper_bound(
+        &self,
+        source: &[u8],
+        budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        let scan = source.len() as u64 * 8 + 4096;
+        budget.reserve(scan, scan, scan)?;
+        Ok(Some(
+            source
+                .len()
+                .checked_mul(64)
+                .and_then(|n| n.checked_add(4096))
+                .ok_or_else(|| invalid("fixture canonical upper overflow"))?,
+        ))
+    }
+    fn open_working_state(
+        &self,
+        owner: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+        reference_import_native_tests::GraphRoot::open(owner, bytes)
+            .map(|root| Some(Arc::new(root) as Arc<dyn ProjectDomainWorkingState>))
+    }
+    fn canonical_image_bytes(
+        &self,
+        owner: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let root = reference_import_native_tests::GraphRoot::open(owner, bytes)?;
+        Ok(root.encode())
+    }
+    fn duplicate_document_size_upper_bound(&self, bytes: usize) -> Option<usize> {
+        Some(bytes)
+    }
+    fn duplicate_document_with_identities(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document: Document = serde_json::from_slice(bytes).map_err(invalid)?;
+        if document.asset != Some(source) || identities.assets.get(&source) != Some(&destination) {
+            return Err(invalid("fixture duplicate owner mapping"));
+        }
+        document.asset = Some(destination);
+        for identity in document.bindings.values_mut() {
+            *identity = identities.remap(*identity)?;
+        }
+        serde_json::to_vec(&document).map_err(invalid)
+    }
+    fn begin_import_blob_validation(
+        &self,
+        _: &AssetKind,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+    ) -> Result<Option<Box<dyn ProjectImportBlobValidator>>, ProjectCommandError> {
+        let document: Document = serde_json::from_slice(bytes).map_err(invalid)?;
+        if document.blobs != context.blobs {
+            return Err(invalid("fixture exact auxiliary coverage"));
+        }
+        Ok(None)
+    }
     fn domain(&self) -> SemanticName {
         "test.import_graph".parse().unwrap()
     }
@@ -1109,3 +1206,6 @@ fn import_duplicate_recovery_folder_gate_rejects_unrelated_creation_and_reverse_
         }
     });
 }
+
+#[path = "reference_import_native_tests.rs"]
+mod reference_import_native_tests;

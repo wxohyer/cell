@@ -5,7 +5,6 @@ use cell_id::IdGenerator;
 #[test]
 fn static_catalogs_are_borrowed_and_index_every_action() {
     let schema = behavior_operation_schema_ref();
-    let catalog = behavior_operation_catalog();
     assert!(std::ptr::eq(schema, behavior_operation_schema_ref()));
     assert!(std::ptr::eq(
         crate::local_authoring::schema_ref(),
@@ -15,9 +14,16 @@ fn static_catalogs_are_borrowed_and_index_every_action() {
         crate::type_authoring::schema_ref(),
         crate::type_authoring::schema_ref(),
     ));
-    assert_eq!(catalog.action_index.len(), schema.operations.len());
+    let unique = schema
+        .operations
+        .iter()
+        .map(|operation| &operation.action.operation)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(unique.len(), schema.operations.len());
     for (index, operation) in schema.operations.iter().enumerate() {
-        assert_eq!(catalog.action_index[&operation.action.operation], index);
+        let indexed =
+            crate::schema_environment::behavior_action(&operation.action.operation).unwrap();
+        assert!(std::ptr::eq(indexed, &schema.operations[index].action));
     }
     let local = crate::local_authoring::schema_ref();
     assert_eq!(local.operations.len(), 3);

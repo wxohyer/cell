@@ -151,13 +151,20 @@ impl HistoryLedger {
             }
             // Immutable CAS objects cannot change their adjacency/length. Only
             // an already semantically verified ImageId representation may rebind.
-            require(
-                (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
-                    || (!matches!(key, Key::ArchivePart(_, _))
-                        && !old.fact.complete
-                        && old.full == 0),
-                "ledger immutable fact changed",
-            )?;
+            let replaceable = (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
+                || (!matches!(key, Key::ArchivePart(_, _)) && !old.fact.complete && old.full == 0);
+            if !replaceable {
+                return Err(invalid(format!(
+                    "ledger immutable fact changed: key={key:?}; old_edges={}, new_edges={}, old_complete={}, new_complete={}, full={}, shallow={}, baseline={}",
+                    old.fact.edges.len(),
+                    fact.edges.len(),
+                    old.fact.complete,
+                    fact.complete,
+                    old.full,
+                    old.shallow,
+                    old.baseline
+                )));
+            }
         }
         require(
             old.is_some() || self.map.len() < FACTS,
@@ -344,7 +351,7 @@ impl ObjectBatch {
     }
     /// 精确immutable对象及其真实谱系；旧Archive引用不重绑当前ImageId别名。
     pub(crate) fn ledger_explicit_image_object(&mut self, reference: &ObjectRef, image: &Image) {
-        let edges = match &image.representation {
+        let mut edges = match &image.representation {
             Representation::Full { body, .. } => {
                 self.ledger_leaf(body);
                 vec![Edge::object(body)]
@@ -354,6 +361,17 @@ impl ObjectBatch {
                 vec![Edge::image(image.owner, *base), Edge::object(delta)]
             }
         };
+        for blob in image.auxiliary.iter().chain(&image.pinned_content) {
+            let raw = ObjectRef {
+                role: Role::RawBody,
+                version: VERSION,
+                project: reference.project,
+                digest: blob.blob,
+                length: blob.len,
+            };
+            self.ledger_leaf(&raw);
+            edges.push(Edge::object(&raw));
+        }
         self.ledger_facts
             .push(Fact::object(reference.clone(), edges));
     }
@@ -423,10 +441,13 @@ impl ObjectBatch {
             .push(Fact::object(reference.clone(), groups));
         Ok(())
     }
-    // Archive/Image的强边只先登记不完整身份，真实谱系必须由原读取者补齐。
+    // Archive/Image/ImportProof的强边只先登记不完整身份，真实谱系必须由原读取者补齐。
     // Catalog等metadata叶不递归扩展内部领域引用，也不授body信用。
     fn ledger_strong_ref(&mut self, reference: &ObjectRef, edges: &mut Vec<Edge>) {
-        if matches!(reference.role, Role::ResourceArchive | Role::Image) {
+        if matches!(
+            reference.role,
+            Role::ResourceArchive | Role::Image | Role::ImportProof
+        ) {
             self.ledger_shallow(reference);
         } else {
             self.ledger_leaf(reference);
@@ -491,6 +512,26 @@ impl ObjectBatch {
             }
         }
     }
+    pub(crate) fn ledger_import_proof(
+        &mut self,
+        reference: &ObjectRef,
+        proof: &crate::history::reference_import_proof::ImportProof,
+    ) -> Result<()> {
+        reference.check(proof.project, Role::ImportProof)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut edges = Vec::new();
+        for child in proof.content_references() {
+            child.check(proof.project, Role::RawBody)?;
+            if seen.insert((child.role, child.digest)) {
+                require(edges.len() < 512, "ImportProof ledger fanout")?;
+                self.ledger_leaf(child);
+                edges.push(Edge::object(child));
+            }
+        }
+        self.ledger_facts
+            .push(Fact::object(reference.clone(), edges));
+        Ok(())
+    }
     pub(crate) fn ledger_entry(&mut self, reference: &ObjectRef, entry: &Entry, effect: &Effect) {
         let mut effect_edges = Vec::new();
         match effect {
@@ -501,6 +542,7 @@ impl ObjectBatch {
                 images,
                 source_content,
                 output_content,
+                allocation,
                 forward_diff,
                 reverse_diff,
                 ..
@@ -516,6 +558,9 @@ impl ObjectBatch {
                     }
                 }
                 self.ledger_resource_source(source, &mut effect_edges);
+                if let Some(ResourceAllocation::Import { manifest }) = allocation {
+                    self.ledger_strong_ref(manifest, &mut effect_edges);
+                }
                 // 唯一body强边来自真实相关Image及copier实读/实产RawBody；完整owner表不隐含正文。
                 for proof in images {
                     self.ledger_strong_ref(&proof.reference, &mut effect_edges);

@@ -643,6 +643,15 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
     b.work(parse_and_compare)?;
     b.note_decode::<T>(role, bytes.len() as u64);
     b.resident(bytes.len() as u64)?;
+    if role == Role::ImportProof {
+        let native = (bytes.len() as u64)
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(65536))
+            .ok_or_else(|| budget("ImportProof decode native upper"))?;
+        b.work(native)?;
+        b.stage(native)?;
+        b.resident(native)?;
+    }
     if role == Role::Folders || role == Role::ResourceArchive {
         // scanner严格返回bytes+items；按实际语法项在serde分配前预留typed节点。
         let actual_items = lexical
@@ -682,7 +691,7 @@ pub(crate) struct VerifiedBatch {
     source: std::sync::Weak<ObjectBatch>,
     project: ProjectId,
 }
-const BATCH_ROLES: [Role; 22] = [
+const BATCH_ROLES: [Role; 23] = [
     Role::RawBody,
     Role::Catalog,
     Role::Settings,
@@ -698,6 +707,7 @@ const BATCH_ROLES: [Role; 22] = [
     Role::Delta,
     Role::Diff,
     Role::Request,
+    Role::ImportProof,
     Role::HistoryNode,
     Role::HistoryRoot,
     Role::TerminalResult,

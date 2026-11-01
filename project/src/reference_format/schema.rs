@@ -3,7 +3,7 @@ use db::{AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const FORMAT: &str = "cell-project-refs";
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 pub(crate) const CONTROL_BYTES: u64 = 1024 * 1024;
 pub(crate) const DATA_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const HISTORY_BYTES: u64 = 64 * 1024 * 1024;
@@ -38,6 +38,7 @@ pub(crate) enum Role {
     Delta,
     Diff,
     Request,
+    ImportProof,
     HistoryNode,
     HistoryRoot,
     TerminalResult,
@@ -47,7 +48,7 @@ pub(crate) enum Role {
     PublicationPlan,
 }
 impl Role {
-    pub(super) fn cap(self) -> u64 {
+    pub(crate) fn cap(self) -> u64 {
         match self {
             Self::RawBody => 512 * 1024 * 1024,
             // Domain description remains <=16 KiB UTF-8. JSON escaping and
@@ -196,6 +197,8 @@ pub(crate) enum Representation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Image {
+    pub pinned_content: Vec<db::BlobReference>,
+    pub auxiliary: Vec<db::BlobReference>,
     pub author_revision: u64,
     pub id: ImageId,
     pub owner: AssetId,
@@ -205,6 +208,8 @@ pub(crate) struct Image {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AuthorOwner {
+    pub pinned_content: Vec<db::BlobReference>,
+    pub auxiliary: Vec<db::BlobReference>,
     pub owner: AssetId,
     pub image: ImageId,
     pub revision: u64,
@@ -270,7 +275,9 @@ pub(crate) struct ResourceImageProof {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResourceContentProof {
+    pub blob_role: String,
     pub owner: AssetId,
+    #[serde(deserialize_with = "required_option")]
     pub revision: Option<AssetRevisionId>,
     pub content: ObjectRef,
 }
@@ -288,6 +295,9 @@ pub(crate) struct FrozenResourceSource {
 pub(crate) enum ResourceAllocation {
     Create {
         asset: AssetId,
+    },
+    Import {
+        manifest: ObjectRef,
     },
     Copy {
         assets: Vec<(AssetId, AssetId)>,

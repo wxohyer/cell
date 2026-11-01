@@ -895,28 +895,35 @@ mod lost_wake_gate {
     }
 
     pub(super) struct BlockingBlueprintQuery {
+        pub inner: blueprint_editor::BlueprintProjectAdapter,
         pub entered: mpsc::Sender<()>,
         pub release: Mutex<mpsc::Receiver<()>>,
     }
     impl ProjectDomainAdapter for BlockingBlueprintQuery {
+        fn prepare_environment(
+            &self,
+            budget: &mut dyn ProjectDomainPreparationBudget,
+        ) -> Result<(), ProjectCommandError> {
+            self.inner.prepare_environment(budget)
+        }
         fn domain(&self) -> cell_semantics::SemanticName {
-            blueprint_editor::BlueprintProjectAdapter.domain()
+            self.inner.domain()
         }
         fn supports(&self, kind: &db::AssetKind) -> bool {
-            blueprint_editor::BlueprintProjectAdapter.supports(kind)
+            self.inner.supports(kind)
         }
         fn working_state_schema(&self) -> Option<&str> {
-            blueprint_editor::BlueprintProjectAdapter.working_state_schema()
+            self.inner.working_state_schema()
         }
         fn open_working_state(
             &self,
             a: AssetId,
             b: &[u8],
         ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.open_working_state(a, b)
+            self.inner.open_working_state(a, b)
         }
         fn create_document(&self, a: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.create_document(a)
+            self.inner.create_document(a)
         }
         fn apply_action(
             &self,
@@ -925,10 +932,10 @@ mod lost_wake_gate {
             r: u64,
             q: &cell_semantics::SemanticActionRequest,
         ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.apply_action(a, b, r, q)
+            self.inner.apply_action(a, b, r, q)
         }
         fn validate_document(&self, b: &[u8]) -> Result<(), ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.validate_document(b)
+            self.inner.validate_document(b)
         }
         fn query_source_requirements(
             &self,
@@ -936,7 +943,7 @@ mod lost_wake_gate {
             b: &[u8],
             d: &ProjectDomainDescriptors,
         ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.query_source_requirements(a, b, d)
+            self.inner.query_source_requirements(a, b, d)
         }
         fn query_snapshot_with_sources(
             &self,
@@ -946,7 +953,7 @@ mod lost_wake_gate {
             r: u64,
             d: &ProjectDomainDescriptors,
         ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
-            blueprint_editor::BlueprintProjectAdapter.query_snapshot_with_sources(p, a, b, r, d)
+            self.inner.query_snapshot_with_sources(p, a, b, r, d)
         }
         fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
             self.entered.send(()).map_err(|e| {
@@ -962,7 +969,7 @@ mod lost_wake_gate {
                         format!("bounded readonly gate: {e:?}"),
                     )
                 })?;
-            blueprint_editor::BlueprintProjectAdapter.operation_schema()
+            self.inner.operation_schema()
         }
     }
     pub(super) struct ReleaseReadLock {
@@ -1006,6 +1013,7 @@ fn diagnostic_builtin_real_author_busy_requeues_original_host_work_without_a_fak
     let (done_send, done) = mpsc::channel();
     inner
         .configure_domain_adapter(Arc::new(BlockingBlueprintQuery {
+            inner: blueprint_editor::BlueprintProjectAdapter::new(),
             entered: entered_send,
             release: Mutex::new(release),
         }))
@@ -1073,7 +1081,7 @@ fn diagnostic_builtin_real_author_busy_requeues_original_host_work_without_a_fak
     // query. This raw thread deliberately owns no Host-waker capability.
     drop(release_guard);
     inner
-        .configure_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter))
+        .configure_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     eprintln!("actual transient author Busy consumed the original turn: {blocked}");
     assert_eq!(authority(&app), author);
@@ -1105,6 +1113,7 @@ fn diagnostic_builtin_stop_discards_the_original_authorization_waiter_and_late_r
     let (done_send, done) = mpsc::channel();
     inner
         .configure_domain_adapter(Arc::new(BlockingBlueprintQuery {
+            inner: blueprint_editor::BlueprintProjectAdapter::new(),
             entered: entered_send,
             release: Mutex::new(release),
         }))
@@ -1172,7 +1181,7 @@ fn diagnostic_builtin_stop_discards_the_original_authorization_waiter_and_late_r
     // query. This raw thread deliberately owns no Host-waker capability.
     drop(release_guard);
     inner
-        .configure_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter))
+        .configure_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     eprintln!("actual transient author Busy consumed the original turn: {blocked}");
     assert_eq!(authority(&app), author);

@@ -1565,7 +1565,10 @@ pub fn created_scene_entity(
 /// Added author entities whose parent was not added by this command are the pasted roots.
 /// Complete identities and containment relationships are checked before changing view state.
 pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> Vec<SceneEntityId> {
-    if result.status != ProjectCommandStatus::Applied {
+    if !matches!(
+        result.status,
+        ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+    ) {
         return Vec::new();
     }
     created_scene_entities_from_changes(&result.diff.changes, scene)

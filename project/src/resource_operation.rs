@@ -608,6 +608,7 @@ impl ProjectResourceOperation {
                 };
                 let same_business = |a: &ResourceCatalog, b: &ResourceCatalog| {
                     a.project_id == b.project_id
+                        && a.dependencies == b.dependencies
                         && a.assets.len() == b.assets.len()
                         && a.assets.iter().all(|(id, a)| {
                             b.assets.get(id).is_some_and(|b| {
@@ -692,6 +693,7 @@ impl ProjectResourceOperation {
                         .entry(*id)
                         .or_insert_with(|| record.clone());
                 }
+                target.catalog.dependencies = next.catalog.dependencies.clone();
                 target.catalog.assets = active;
                 target.catalog.retired_assets = known;
                 target.catalog.updated_at = target.catalog.updated_at.max(next.catalog.updated_at);

@@ -79,6 +79,7 @@ fn role_json_bytes(role: Role) -> u64 {
         Role::Delta => "delta",
         Role::Diff => "diff",
         Role::Request => "request",
+        Role::ImportProof => "import_proof",
         Role::HistoryNode => "history_node",
         Role::HistoryRoot => "history_root",
         Role::TerminalResult => "terminal_result",

@@ -29,6 +29,17 @@ DomainFull D1 与现有 typed 作者能力的集成范围、分层验证和已�
 Enabled现采用明确状态增量与严格Diff2，跨域消费者、100/600/700费用及正式100/12
 保存冷开与冻结候选真实GUI已验；锁屏限制解除后补证，不称整个S1完成，继续Pin身份及后续局部化。
 
+2026-11-01按两条强制契约修订规划：S1先完成通用费用/公共字段与真实SDK节点闭环，
+再推进通用创建、Pin变化和删除；S2按稳定作者接口接续。S3拆为可提前审查的持久化
+执行协议（P）和后续持久页/精确Saved/冷恢复（D），其后安全回收和同候选联合验收。
+当前仍处于S1实施，新的依赖安排不代表后续生产实现或600/700长cold已通过。
+
+2026-11-01 S1-G1限定阶段已完成：实际记录／目录／签名费用通用化、公共字段同源增量、
+Reference v4通用资源导入及真实外部SDK的编辑、运行、保存、新进程冷重开已验。
+GUI还验证了Author34／Saved33时新运行输出8，冷开历史与最终保存回执一致。
+见[G1证据](docs/evidence/blueprint-storage-g1-2026-11-01/README.md)及阶段记录；
+后续G2–G4、S2、S3-P/D与S4继续按原计划，不将本小图门等同600/700完整交付。
+
 ## 快速开始
 
 运行 Cell Editor：
@@ -152,7 +163,7 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。当前 Reference 集成候选默认创建 Bootstrap/Manifest/Head 格式 3，严格拒绝旧项目；范围与验收限制见[集成记录](docs/development/domain-full-d1-main-integration.md)。原作者正文与各领域独立格式不随项目升级一并改版，也不恢复任意旧 decoder。P1 当时的 Manifest/Head 格式 2 显式升级仅作历史记录，见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)及[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
+各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。G1 当前候选使用唯一 Reference v4，统一 Bootstrap/Manifest/Head/ObjectRef/Envelope，并补充通用导入证明、精确依赖和多角色 Saved；设计与验收边界见[通用资源导入设计](docs/architecture/reference-resource-import-design.md)及[阶段记录](docs/development/blueprint-storage-700-progress.md)。旧项目严格拒绝，不增加兼容读取或迁移。原作者正文与各领域独立格式保持各自当前版本。此前 Reference v3 的范围见[集成记录](docs/development/domain-full-d1-main-integration.md)；P1 当时的 Manifest/Head 格式 2 显式升级仅作历史记录，见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)及[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
 
 ## 文档导航
 
@@ -171,6 +182,8 @@ cargo test --locked --workspace --all-targets
 - [统一 ID 系统](docs/architecture/id-system.md)
 - [统一权限系统](docs/architecture/permission-system.md)
 - [跨平台存储系统](docs/architecture/storage-system.md)
+- [存储与具体类型解耦（强制契约）](docs/architecture/storage-type-independence-contract.md)
+- [项目内存权威、异步持久化与可靠恢复（强制契约）](docs/architecture/project-memory-persistence-contract.md)
 - [文档与资源管理系统](docs/architecture/document-resource-system.md)
 - [项目会话、单一 Explorer 与统一事务系统](docs/architecture/project-session-explorer.md)
 - [远程项目 Gateway 与会话协议](docs/architecture/remote-project-gateway.md)

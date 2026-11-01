@@ -106,6 +106,15 @@ impl SealedImport {
                 .any(|b| b.blob == blob.blob && b.len == blob.len)
     }
 }
+/// 纯图planner只需完整成员关系，不取得run、writer或接受授权。
+pub(crate) trait ImportBlobSet {
+    fn contains(&self, blob: &StagedBlob) -> bool;
+}
+impl ImportBlobSet for SealedImport {
+    fn contains(&self, blob: &StagedBlob) -> bool {
+        SealedImport::contains(self, blob)
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Phase {
@@ -120,7 +129,9 @@ struct RunState {
     id: ImportRunId,
     project: ProjectId,
     principal: PrincipalId,
-    head: crate::publication::ProjectHead,
+    head: Option<crate::publication::ProjectHead>,
+    #[cfg(feature = "memory-first-authoring")]
+    reference: Option<super::reference_import_source::ReferenceImportAnchor>,
     budget: ImportBudget,
     stats: ImportStats,
     phase: Phase,
@@ -130,6 +141,14 @@ struct RunState {
 pub(super) struct ImportRegistry {
     binding: Arc<()>,
     runs: BTreeMap<ImportRunId, RunState>,
+    #[cfg(feature = "memory-first-authoring")]
+    references: BTreeMap<ImportRunId, ReferenceRun>,
+}
+#[cfg(feature = "memory-first-authoring")]
+struct ReferenceRun {
+    source: super::reference_import_source::ReferenceImportSource,
+    budget: std::sync::Mutex<crate::reference_format::Budget>,
+    bytes: BTreeMap<BlobId, Arc<[u8]>>,
 }
 fn invalid(message: &str) -> ProjectResourceSessionError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message).into()
@@ -187,6 +206,46 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         Ok(state)
     }
+    async fn validate_import_source(
+        &self,
+        state: &RunState,
+    ) -> Result<(), ProjectResourceSessionError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if state.reference.is_some() {
+            let run = self
+                .imports
+                .references
+                .get(&state.id)
+                .ok_or_else(|| invalid("Reference import source retired"))?;
+            let runtime = self
+                .reference
+                .as_ref()
+                .ok_or_else(|| invalid("Reference import authority retired"))?;
+            run.source.validate(
+                runtime,
+                self.revision,
+                self.edit_cursor(),
+                self.state_epoch,
+                self.review_allocation_epoch,
+                self.entrypoint_policy_generation,
+            )?;
+            let mut budget = run
+                .budget
+                .lock()
+                .map_err(|_| invalid("Reference import budget poisoned"))?;
+            let observed = run.source.observe(&self.storage, &mut budget).await?;
+            observed.validate(runtime)?;
+            return Ok(());
+        }
+        self.import_head(
+            state
+                .head
+                .as_ref()
+                .ok_or_else(|| invalid("import source missing"))?,
+        )
+        .await
+    }
+
     async fn import_head(
         &self,
         expected: &crate::publication::ProjectHead,
@@ -243,6 +302,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
             .into());
         }
+        #[cfg(feature = "memory-first-authoring")]
+        if self.reference.is_some() {
+            return self
+                .begin_reference_import(principal, budget, context)
+                .await;
+        }
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
@@ -252,7 +317,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .ok_or_else(|| invalid("import requires managed Head"))?;
         self.import_head(&head).await?;
         self.imports.runs.retain(|_, state| {
-            !matches!(state.phase, Phase::Cancelled | Phase::Consumed) && state.head == head
+            !matches!(state.phase, Phase::Cancelled | Phase::Consumed)
+                && state.head.as_ref() == Some(&head)
         });
         if self.imports.runs.len() >= MAX_ACTIVE_RUNS {
             return Err(ProjectCommandError::new(
@@ -267,7 +333,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             id,
             project: self.state.catalog.project_id,
             principal: principal.principal(),
-            head,
+            head: Some(head),
+            #[cfg(feature = "memory-first-authoring")]
+            reference: None,
             budget,
             stats: ImportStats::default(),
             phase: Phase::Staging,
@@ -298,7 +366,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         if state.phase != Phase::Staging {
             return Err(invalid("import is no longer staging"));
         }
-        self.import_head(&state.head).await?;
+        self.validate_import_source(&state).await?;
         let len = bytes.len() as u64;
         context.check(len)?;
         if len > state.budget.chunk_bytes
@@ -321,6 +389,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         state.stats.submitted_chunks += 1;
         state.stats.largest_chunk = state.stats.largest_chunk.max(len);
         self.imports.runs.insert(run.id, state.clone());
+        #[cfg(feature = "memory-first-authoring")]
+        if state.reference.is_some() {
+            return self.stage_reference_blob(run, state, bytes, context).await;
+        }
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
@@ -348,14 +420,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             return Err(invalid("import cannot be sealed twice"));
         }
         context.check(0)?;
-        self.import_head(&state.head).await?;
+        self.validate_import_source(&state).await?;
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
-        for (&blob, &len) in &state.blobs {
-            publisher.object_bounded(blob, len, context).await?;
+        #[cfg(feature = "memory-first-authoring")]
+        let reference = state.reference.is_some();
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let reference = false;
+        if !reference {
+            for (&blob, &len) in &state.blobs {
+                publisher.object_bounded(blob, len, context).await?;
+            }
         }
-        self.import_head(&state.head).await?;
+        self.validate_import_source(&state).await?;
         state.phase = Phase::Sealed;
         self.write_import_manifest(&state, context).await?;
         let blobs = state
@@ -408,18 +486,26 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         if state.phase == Phase::Consumed {
             return Ok(false);
         }
+        #[cfg(feature = "memory-first-authoring")]
+        if state.reference.is_some() {
+            self.validate_import_source(&state).await?;
+            state.phase = Phase::Cancelled;
+            self.imports.runs.insert(run.id, state.clone());
+            self.write_import_manifest(&state, context).await?;
+            return Ok(true);
+        }
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
         let Some((head, _, _)) = publisher.load_state().await? else {
             return Err(invalid("original import publication is absent"));
         };
-        if head != state.head || head.generation != self.revision.value() {
+        if Some(&head) != state.head.as_ref() || head.generation != self.revision.value() {
             return Ok(false);
         }
         // Validate settled state, then repeat the exact Head check before retiring
         // even a consumed seal. No published bytes, assets or history are removed.
-        if publisher.head().await?.as_ref() != Some(&state.head) {
+        if publisher.head().await?.as_ref() != state.head.as_ref() {
             return Ok(false);
         }
         context.check(0)?;
@@ -442,16 +528,37 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "import seal was cancelled, consumed, or is not sealed",
             ));
         }
-        self.import_head(&state.head).await?;
+        self.validate_import_source(&state).await?;
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
         context.check(0)?;
-        for (&blob, &len) in &state.blobs {
-            publisher.object_bounded(blob, len, context).await?;
+        #[cfg(feature = "memory-first-authoring")]
+        let reference = state.reference.is_some();
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let reference = false;
+        if !reference {
+            for (&blob, &len) in &state.blobs {
+                publisher.object_bounded(blob, len, context).await?;
+            }
         }
-        self.import_head(&state.head).await?;
-        Ok((state.head.clone(), state.blobs.clone()))
+        self.validate_import_source(&state).await?;
+        Ok((
+            state.head.clone().ok_or_else(|| {
+                invalid("Reference import requires the Reference reviewed producer")
+            })?,
+            state.blobs.clone(),
+        ))
+    }
+
+    /// 仅在同一独占调用已验证seal且原作者安装已返回Accepted之后执行。
+    /// 不再验权或I/O，避免已接受作者被后置失败伪报为未接受。
+    pub(super) fn mark_accepted_import_consumed(&mut self, seal: &SealedImport) {
+        self.imports
+            .runs
+            .get_mut(&seal.run.id)
+            .expect("validated import remains under exclusive Session")
+            .phase = Phase::Consumed;
     }
 
     pub(super) fn consume_import_seal(
@@ -471,5 +578,211 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .expect("validated run")
             .phase = Phase::Consumed;
         Ok(())
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    async fn begin_reference_import(
+        &mut self,
+        principal: &PrincipalContext,
+        limits: ImportBudget,
+        context: &OperationContext,
+    ) -> Result<ImportRun, ProjectResourceSessionError> {
+        let runtime = self
+            .reference
+            .as_ref()
+            .ok_or_else(|| invalid("Reference import authority missing"))?;
+        let cursor = self.edit_cursor();
+        let mut budget = crate::reference_format::Budget::hot();
+        let source = super::reference_import_source::ReferenceImportSource::capture(
+            runtime,
+            self.revision,
+            cursor,
+            self.state_epoch,
+            self.review_allocation_epoch,
+            self.entrypoint_policy_generation,
+            &mut budget,
+        )?;
+        let observed = source.observe(&self.storage, &mut budget).await?;
+        observed.validate(runtime)?;
+        self.imports.runs.retain(|_, state| {
+            !matches!(state.phase, Phase::Cancelled | Phase::Consumed)
+                && state.reference.as_ref().is_some_and(|anchor| {
+                    anchor.cursor == cursor && anchor.state_epoch == self.state_epoch
+                })
+        });
+        self.imports
+            .references
+            .retain(|id, _| self.imports.runs.contains_key(id));
+        if self.imports.runs.len() >= MAX_ACTIVE_RUNS {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "too many active imports",
+            )
+            .into());
+        }
+        let id = SystemIdGenerator.generate();
+        let state = RunState {
+            schema_version: 2,
+            id,
+            project: self.state.catalog.project_id,
+            principal: principal.principal(),
+            head: None,
+            reference: Some(source.anchor().clone()),
+            budget: limits,
+            stats: ImportStats::default(),
+            phase: Phase::Staging,
+            blobs: BTreeMap::new(),
+        };
+        self.write_import_manifest(&state, context).await?;
+        self.imports.references.insert(
+            id,
+            ReferenceRun {
+                source,
+                budget: std::sync::Mutex::new(budget),
+                bytes: BTreeMap::new(),
+            },
+        );
+        self.imports.runs.insert(id, state);
+        Ok(ImportRun {
+            binding: self.imports.binding.clone(),
+            id,
+        })
+    }
+    async fn stage_reference_blob(
+        &mut self,
+        run: &ImportRun,
+        mut state: RunState,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> Result<StagedBlob, ProjectResourceSessionError> {
+        let stored = self
+            .imports
+            .references
+            .get(&run.id)
+            .ok_or_else(|| invalid("Reference import source missing"))?;
+        let len = bytes.len() as u64;
+        {
+            let mut budget = stored
+                .budget
+                .lock()
+                .map_err(|_| invalid("Reference import budget poisoned"))?;
+            budget.work(
+                len.checked_mul(2)
+                    .ok_or_else(|| invalid("staged byte work overflow"))?,
+            )?;
+            budget.io(len)?;
+            budget.stage(len)?;
+            budget.resident(len)?;
+        }
+        let blob = BlobId::for_bytes(bytes);
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let actual = publisher
+            .store_resource_object_bounded(bytes, context)
+            .await?;
+        if actual != blob {
+            return Err(invalid("Reference staging digest mismatch"));
+        }
+        if state.blobs.insert(blob, len).is_none() {
+            state.stats.unique_bytes += len;
+            state.stats.unique_chunks += 1;
+        }
+        self.write_import_manifest(&state, context).await?;
+        self.imports
+            .references
+            .get_mut(&run.id)
+            .expect("same exclusive import")
+            .bytes
+            .entry(blob)
+            .or_insert_with(|| Arc::from(bytes));
+        self.imports.runs.insert(run.id, state);
+        Ok(StagedBlob {
+            run: run.id,
+            blob,
+            len,
+        })
+    }
+    pub(super) async fn reference_import_material(
+        &self,
+        seal: &SealedImport,
+        principal: &PrincipalContext,
+        context: &OperationContext,
+    ) -> Result<
+        (
+            super::reference_import_source::ReferenceImportSource,
+            BTreeMap<BlobId, u64>,
+            BTreeMap<BlobId, Arc<[u8]>>,
+        ),
+        ProjectResourceSessionError,
+    > {
+        context.check(0)?;
+        let state = self.import_run(&seal.run, principal)?;
+        if state.phase != Phase::Sealed || state.reference.is_none() {
+            return Err(invalid("Reference import requires its original sealed run"));
+        }
+        self.validate_import_source(state).await?;
+        let run = self
+            .imports
+            .references
+            .get(&state.id)
+            .ok_or_else(|| invalid("Reference import source missing"))?;
+        if run.bytes.len() != state.blobs.len()
+            || run
+                .bytes
+                .iter()
+                .any(|(id, bytes)| state.blobs.get(id) != Some(&(bytes.len() as u64)))
+        {
+            return Err(invalid("Reference sealed bytes incomplete"));
+        }
+        Ok((run.source.clone(), state.blobs.clone(), run.bytes.clone()))
+    }
+}
+
+/// 私有冷重建材料：没有 registry binding，不能向任何live Session授权或提交。
+pub(super) struct ReplayImportMaterial {
+    pub graph: crate::ImportCandidateGraph,
+    pub staged: BTreeMap<BlobId, u64>,
+    origin: ImportRunId,
+}
+impl ReplayImportMaterial {
+    pub(super) fn new(staged: BTreeMap<BlobId, u64>, command: crate::ProjectCommandId) -> Self {
+        let origin = cell_id::NamespacedIdGenerator::new(*command.as_raw())
+            .derive("import-proof-data-only-origin");
+        Self {
+            graph: Default::default(),
+            staged,
+            origin,
+        }
+    }
+    pub(super) fn blobs<'a>(
+        &self,
+        rows: impl Iterator<Item = (&'a String, BlobId, u64)>,
+    ) -> Result<Vec<crate::ImportCandidateBlob>, ProjectCommandError> {
+        rows.map(|(role, blob, len)| {
+            if self.staged.get(&blob) != Some(&len) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "replay auxiliary source not declared",
+                ));
+            }
+            Ok(crate::ImportCandidateBlob {
+                role: role.clone(),
+                blob: StagedBlob {
+                    run: self.origin,
+                    blob,
+                    len,
+                },
+            })
+        })
+        .collect()
+    }
+}
+
+impl ImportBlobSet for ReplayImportMaterial {
+    fn contains(&self, blob: &StagedBlob) -> bool {
+        blob.run == self.origin && self.staged.get(&blob.blob) == Some(&blob.len)
     }
 }

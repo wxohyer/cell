@@ -455,6 +455,7 @@ pub fn open_embedded_blueprint_working_state(
             Document::Definition(definition),
             Vec::new(),
             shell.schema(),
+            None,
         )?;
         let body = body
             .as_any()

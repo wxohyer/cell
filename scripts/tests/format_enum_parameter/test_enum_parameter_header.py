@@ -44,10 +44,11 @@ class EnumParameterHeaderTests(unittest.TestCase):
         self.assertEqual(mutated[:start],original[:start])
         self.assertEqual(mutated[start+len(changed):],original[end:])
         (self.root/CODEC).write_text(mutated)
-    def test_01_real_envelope_and_all21_typed_roles(self):
-        self.assertEqual(len(ROWS),21);self.assertEqual(self.errors(),[])
+    def test_01_real_envelope_and_all22_typed_roles(self):
+        self.assertEqual(len(ROWS),22);self.assertEqual(self.errors(),[])
         self.assertEqual(sum(row['enum_parameter_header']['role_variant']=='Folders' for row in ROWS),1)
         self.assertEqual(sum(row['enum_parameter_header']['role_variant']=='ResourceArchive' for row in ROWS),1)
+        self.assertEqual(sum(row['enum_parameter_header']['role_variant']=='ImportProof' for row in ROWS),1)
         for row in ROWS:self.assertEqual(CHECKER.enum_parameter_header_errors(self.root,row),[])
     def test_02_header_role_and_constant_adversaries(self):
         cases=[
@@ -58,9 +59,11 @@ class EnumParameterHeaderTests(unittest.TestCase):
           ('optionalpayload','pub payload: T,','pub payload: Option<T>,'),
           ('payloadalias','pub payload: T,','#[serde(alias="other")] pub payload: T,'),
           ('extrapayloadfield','pub payload: T,','pub payload:T, pub other:u32,'),
-          ('fakeversionliteral','const VERSION: u32 = 3;','const VERSION:u32=2;\nconst FAKE:&str="const VERSION:u32=3;";'),
-          ('oldversion1','const VERSION: u32 = 3;','const VERSION: u32 = 1;'),
-          ('oldversion2','const VERSION: u32 = 3;','const VERSION: u32 = 2;'),
+          ('fakeversionliteral','const VERSION: u32 = 4;','const VERSION:u32=2;\nconst FAKE:&str="const VERSION:u32=4;";'),
+          ('oldversion1','const VERSION: u32 = 4;','const VERSION: u32 = 1;'),
+          ('oldversion2','const VERSION: u32 = 4;','const VERSION: u32 = 2;'),
+          ('oldversion3','const VERSION: u32 = 4;','const VERSION: u32 = 3;'),
+          ('futureversion5','const VERSION: u32 = 4;','const VERSION: u32 = 5;'),
           ('rolewire','#[serde(rename_all = "snake_case")]','#[serde(rename_all="camelCase")]'),
           ('rolevariantattr','    RawBody,','    #[serde(rename="other")] RawBody,'),
           ('missingraw','    RawBody,',''),

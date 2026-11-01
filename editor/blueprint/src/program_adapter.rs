@@ -29,6 +29,15 @@ pub fn snapshot(
     document: &BlueprintProgramDocument,
     source: Option<&attachment_resolution::ResolvedAttachment>,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
+    snapshot_with_host(asset, revision, document, source, &StandaloneBehaviorHost)
+}
+pub(crate) fn snapshot_with_host(
+    asset: AssetId,
+    revision: u64,
+    document: &BlueprintProgramDocument,
+    source: Option<&attachment_resolution::ResolvedAttachment>,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
     let resolved = source.map(|s| attachment_authoring::ResolvedAttachmentDefinition {
         document: s.document,
         definition: &s.definition,
@@ -38,7 +47,7 @@ pub fn snapshot(
         revision,
         Some(&document.attachment),
         resolved,
-        &StandaloneBehaviorHost,
+        host,
     )?;
     for node in &mut snapshot.nodes {
         node.affordances
@@ -68,14 +77,31 @@ pub fn query(
     revision: u64,
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
-    let document = decode_program(bytes)?;
+    query_with_host(
+        project,
+        asset,
+        bytes,
+        revision,
+        descriptors,
+        &StandaloneBehaviorHost,
+    )
+}
+pub(crate) fn query_with_host(
+    project: db::ProjectId,
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    descriptors: &ProjectDomainDescriptors,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let document = crate::program_document::decode_program_with_host(bytes, host)?;
     let source = resolve(&document, descriptors)?;
     let definition = source
         .as_ref()
         .map(|s| &s.definition)
         .or_else(|| document.attachment.inline_definition())
         .unwrap();
-    let mut result = snapshot(asset, revision, &document, source.as_ref())?;
+    let mut result = snapshot_with_host(asset, revision, &document, source.as_ref(), host)?;
     public_interface::enrich_attachment_public_interface_query(
         &mut result,
         project.into_raw(),
@@ -112,20 +138,68 @@ pub fn apply(
     request: &SemanticActionRequest,
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    apply_with_pin_identity(
+        asset,
+        bytes,
+        revision,
+        request,
+        descriptors,
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(None),
+    )
+}
+pub(crate) fn apply_with_pin_identity(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: &ProjectDomainDescriptors,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    apply_with_host(
+        asset,
+        bytes,
+        revision,
+        request,
+        descriptors,
+        pin_identity,
+        &StandaloneBehaviorHost,
+    )
+}
+pub(crate) fn apply_with_host(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: &ProjectDomainDescriptors,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
     if request.operation.as_str() == "behavior.remove" {
         return Err(fail("standalone program cannot remove its attachment"));
     }
-    let mut document = decode_program(bytes)?;
+    let mut document = crate::program_document::decode_program_with_host(bytes, host)?;
+    // Exhaustive Program fields make additions an explicit no-op proof review.
+    let BlueprintProgramDocument {
+        schema_id,
+        schema_version,
+        attachment: _,
+        main_graph,
+    } = &document;
+    let old_schema = schema_id == crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID;
+    let old_version = *schema_version;
+    let old_main = *main_graph;
+    let old_slot = document.attachment.slot_id;
     let oldsource = resolve(&document, descriptors)?;
-    let before = snapshot(asset, revision, &document, oldsource.as_ref())?;
-    let result = attachment_authoring::apply_attachment_request_with_sources(
+    let before = snapshot_with_host(asset, revision, &document, oldsource.as_ref(), host)?;
+    let result = attachment_authoring::apply_attachment_request_with_sources_and_pin_identity(
         asset.into_raw(),
         revision,
         Some(&document.attachment),
         request,
         descriptors,
-        &StandaloneBehaviorHost,
+        host,
         Clone::clone,
+        pin_identity,
     )?;
     document.attachment = result
         .attachment
@@ -152,16 +226,73 @@ pub fn apply(
             .ok_or_else(|| fail("program requires main graph"))?
             .id;
     }
-    let after = snapshot(
+    let mut after = snapshot_with_host(
         asset,
-        revision
-            .checked_add(1)
-            .ok_or_else(|| fail("revision exhausted"))?,
+        if pin_identity.defers_revision(request) {
+            revision
+        } else {
+            revision
+                .checked_add(1)
+                .ok_or_else(|| fail("revision exhausted"))?
+        },
         &document,
         source.as_ref(),
+        host,
     )?;
+    if pin_identity.defers_revision(request) {
+        fn record(
+            snapshot: &SemanticSnapshot,
+            asset: AssetId,
+            slot: crate::BehaviorSlotId,
+        ) -> Result<&str, ProjectCommandError> {
+            let target = crate::attachment_authoring::attachment_ref(asset.into_raw(), slot);
+            let index = snapshot
+                .nodes
+                .binary_search_by(|node| node.reference.cmp(&target))
+                .map_err(|_| fail("complete Program attachment identity missing"))?;
+            if index
+                .checked_sub(1)
+                .is_some_and(|i| snapshot.nodes[i].reference == target)
+                || snapshot
+                    .nodes
+                    .get(index + 1)
+                    .is_some_and(|node| node.reference == target)
+            {
+                return Err(fail("duplicate Program attachment identity"));
+            }
+            let row = &snapshot.nodes[index];
+            let value = row
+                .properties
+                .iter()
+                .find(|(key, _)| key.as_str() == "behavior.attachment_record")
+                .map(|(_, property)| &property.value);
+            let Some(SemanticValue::Text(record)) = value else {
+                return Err(fail("complete Program attachment record missing"));
+            };
+            Ok(record)
+        }
+        let BlueprintProgramDocument {
+            schema_id,
+            schema_version,
+            attachment: _,
+            main_graph,
+        } = &document;
+        let unchanged = old_schema
+            && schema_id == crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID
+            && *schema_version == old_version
+            && *main_graph == old_main
+            && record(&before, asset, old_slot)?
+                == record(&after, asset, document.attachment.slot_id)?;
+        after.revision = if unchanged {
+            revision
+        } else {
+            revision
+                .checked_add(1)
+                .ok_or_else(|| fail("revision exhausted"))?
+        };
+    }
     Ok(ProjectDomainApplyResult {
-        bytes: encode_program(&document)?,
+        bytes: crate::program_document::encode_program_with_host(&document, host)?,
         diff: diff_complete_snapshots(&before, &after).map_err(|e| fail(e.to_string()))?,
         reverse_diff: diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?,
     })
@@ -170,7 +301,14 @@ pub fn source_requirements(
     bytes: &[u8],
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    let document = decode_program(bytes)?;
+    source_requirements_with_host(bytes, descriptors, &StandaloneBehaviorHost)
+}
+pub(crate) fn source_requirements_with_host(
+    bytes: &[u8],
+    descriptors: &ProjectDomainDescriptors,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+    let document = crate::program_document::decode_program_with_host(bytes, host)?;
     attachment_resolution::attachment_source_requirements(
         &document.attachment,
         descriptors,
@@ -181,8 +319,15 @@ pub fn relations(
     bytes: &[u8],
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    let document = decode_program(bytes)?;
-    let requirement = source_requirements(bytes, descriptors)?;
+    relations_with_host(bytes, descriptors, &StandaloneBehaviorHost)
+}
+pub(crate) fn relations_with_host(
+    bytes: &[u8],
+    descriptors: &ProjectDomainDescriptors,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+    let document = crate::program_document::decode_program_with_host(bytes, host)?;
+    let requirement = source_requirements_with_host(bytes, descriptors, host)?;
     if requirement != ProjectDomainRelationCheck::Complete {
         return Ok(requirement);
     }
@@ -192,11 +337,7 @@ pub fn relations(
         .map(|s| &s.definition)
         .or_else(|| document.attachment.inline_definition())
         .unwrap();
-    behavior::validate_behavior_parts(
-        definition,
-        &document.attachment.slot,
-        &StandaloneBehaviorHost,
-    )?;
+    behavior::validate_behavior_parts(definition, &document.attachment.slot, host)?;
     if definition.graph(document.main_graph).is_none() {
         return Err(fail("resolved main graph missing"));
     }
@@ -225,7 +366,13 @@ pub fn relations(
     }
 }
 pub fn references(bytes: &[u8]) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-    let document = decode_program(bytes)?;
+    references_with_host(bytes, &StandaloneBehaviorHost)
+}
+pub(crate) fn references_with_host(
+    bytes: &[u8],
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+    let document = crate::program_document::decode_program_with_host(bytes, host)?;
     let mut references = document
         .attachment
         .inline_definition()
@@ -238,6 +385,12 @@ pub fn references(bytes: &[u8]) -> Result<Vec<ProjectDomainAssetReference>, Proj
     Ok(references)
 }
 pub fn empty(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+    empty_with_host(asset, &StandaloneBehaviorHost)
+}
+pub(crate) fn empty_with_host(
+    asset: AssetId,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<Vec<u8>, ProjectCommandError> {
     let ids = cell_id::NamespacedIdGenerator::new(asset.into_raw());
     let mut body = behavior::deterministic_initial_behavior(asset.into_raw());
     let main = body.definition.graphs[0].id;
@@ -262,17 +415,28 @@ pub fn empty(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         target: None,
         host_event: "blueprint.ready".into(),
     });
-    encode_program(&BlueprintProgramDocument::new(
-        BehaviorAttachment::from_inline(ids.derive("behavior/default-slot"), body),
-        main,
-    ))
+    crate::program_document::encode_program_with_host(
+        &BlueprintProgramDocument::new(
+            BehaviorAttachment::from_inline(ids.derive("behavior/default-slot"), body),
+            main,
+        ),
+        host,
+    )
 }
 pub fn duplicate(
     destination: AssetId,
     bytes: &[u8],
     identities: &ProjectDocumentIdentityMap,
 ) -> Result<Vec<u8>, ProjectCommandError> {
-    let mut document = decode_program(bytes)?;
+    duplicate_with_host(destination, bytes, identities, &StandaloneBehaviorHost)
+}
+pub(crate) fn duplicate_with_host(
+    destination: AssetId,
+    bytes: &[u8],
+    identities: &ProjectDocumentIdentityMap,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<Vec<u8>, ProjectCommandError> {
+    let mut document = crate::program_document::decode_program_with_host(bytes, host)?;
     let map_resource=|reference:&ProjectDomainAssetReference|->Result<ProjectDomainAssetReference,ProjectCommandError>{let identity=identities.remap(ImportAssetIdentity{asset:reference.asset,revision:reference.pinned_revision})?;Ok(ProjectDomainAssetReference{asset:identity.asset,pinned_revision:identity.revision,expected_kind:reference.expected_kind.clone()})};
     match &document.attachment.source {
         BehaviorSource::Inline { definition } => {
@@ -320,7 +484,7 @@ pub fn duplicate(
             )?;
         }
     }
-    encode_program(&document)
+    crate::program_document::encode_program_with_host(&document, host)
 }
 
 pub fn duplicate_with_sources(
@@ -329,9 +493,24 @@ pub fn duplicate_with_sources(
     identities: &ProjectDocumentIdentityMap,
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<Vec<u8>, ProjectCommandError> {
-    let mut document = decode_program(bytes)?;
+    duplicate_with_sources_and_host(
+        destination,
+        bytes,
+        identities,
+        descriptors,
+        &StandaloneBehaviorHost,
+    )
+}
+pub(crate) fn duplicate_with_sources_and_host(
+    destination: AssetId,
+    bytes: &[u8],
+    identities: &ProjectDocumentIdentityMap,
+    descriptors: &ProjectDomainDescriptors,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<Vec<u8>, ProjectCommandError> {
+    let mut document = crate::program_document::decode_program_with_host(bytes, host)?;
     let BehaviorSource::Shared { resource, .. } = &document.attachment.source else {
-        return duplicate(destination, bytes, identities);
+        return duplicate_with_host(destination, bytes, identities, host);
     };
     let source = attachment_resolution::resolve_attachment_definition(
         &document.attachment,
@@ -364,5 +543,5 @@ pub fn duplicate_with_sources(
         },
         |local| match *local {},
     )?;
-    encode_program(&document)
+    crate::program_document::encode_program_with_host(&document, host)
 }

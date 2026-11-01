@@ -495,6 +495,10 @@ enum ProjectTaskEvent {
         result: Result<(), ProjectSessionPortError>,
     },
     PackageImportCompleted {
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        generation: u64,
+        label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
     Blueprint(BlueprintTaskEvent),
@@ -591,6 +595,8 @@ enum ProjectTaskEvent {
     },
     SceneImportCompleted {
         project: ProjectId,
+        session: ProjectSessionHandle,
+        generation: u64,
         result: Result<scene_editor::ImportedScenePrefab, scene_editor::GltfImportError>,
     },
     #[cfg(feature = "memory-authoring-test")]
@@ -2021,6 +2027,7 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         let revision = cell_project::ProjectRevision::new(current.generation);
+        let generation = self.session_binding_generation;
         let destination = if let Some(destination) = destination {
             let target = browser_entry(PROJECT_BROWSER_SOURCE_ID, entry_key(&destination));
             match self.resolve_destination(Some(&target)) {
@@ -2195,6 +2202,8 @@ impl ProjectController {
                             },
                             None => ProjectTaskEvent::SceneImportCompleted {
                                 project,
+                                session,
+                                generation,
                                 result: Err(failure.error),
                             },
                         };
@@ -2227,10 +2236,15 @@ impl ProjectController {
                         );
                     }
                 };
-                if applied.status != ProjectCommandStatus::Applied {
+                if !matches!(
+                    applied.status,
+                    ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+                ) {
                     return match cleanup.cancel(session.as_ref(), context.clone()).await {
                         Ok(()) => ProjectTaskEvent::SceneImportCompleted {
                             project,
+                            session,
+                            generation,
                             result: Err(scene_editor::GltfImportError::NotApplied(Box::new(
                                 applied,
                             ))),
@@ -2245,6 +2259,8 @@ impl ProjectController {
                 }
                 ProjectTaskEvent::SceneImportCompleted {
                     project,
+                    session,
+                    generation,
                     result: Ok(scene_editor::ImportedScenePrefab { prefab, applied }),
                 }
             },
@@ -4353,14 +4369,33 @@ impl ProjectController {
                 cleanup,
                 result,
             } => self.accept_package_import_cleanup(session, cleanup, result),
-            ProjectTaskEvent::PackageImportCompleted { result } => match result {
-                Ok(result) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                    result,
-                    label: "导入资源包".into(),
-                    effects: CommandCompletionEffects::default(),
-                }),
-                Err(error) => self.apply_task_failure(ProjectTaskFailure::Session(error)),
-            },
+            ProjectTaskEvent::PackageImportCompleted {
+                project,
+                session,
+                generation,
+                label,
+                result,
+            } => {
+                if self.current_project_id() != Some(project)
+                    || self.session_binding_generation != generation
+                    || self
+                        .session
+                        .as_ref()
+                        .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &session))
+                {
+                    return outcome(format!(
+                        "原项目 {project} 的{label}已结束，当前视图保持不变"
+                    ));
+                }
+                match result {
+                    Ok(result) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label,
+                        effects: CommandCompletionEffects::default(),
+                    }),
+                    Err(error) => self.apply_task_failure(ProjectTaskFailure::Session(error)),
+                }
+            }
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]
@@ -4488,6 +4523,54 @@ impl ProjectController {
                 {
                     return outcome(format!("{label} · 无变化"));
                 }
+                if result.status == ProjectCommandStatus::AcceptedInSession {
+                    // The direct import API carries the original Diff, but its Revision
+                    // is only Published. Never fabricate a cursor edge or install this
+                    // possibly late receipt's history over a newer in-memory author root.
+                    let session = self.session.clone();
+                    let cursor = session
+                        .as_ref()
+                        .and_then(|source| source.author_cursor().ok().flatten());
+                    if !result.diff.changes.is_empty() {
+                        self.invalidate_scene_snapshot();
+                        #[cfg(feature = "memory-authoring-test")]
+                        self.retire_session_blueprint_projection();
+                        #[cfg(not(feature = "memory-authoring-test"))]
+                        self.retire_blueprint_projection();
+                        self.invalidate_material_author_projection();
+                        self.invalidate_render_recipe_author_projection();
+                        self.invalidate_effect_author_projection();
+                        self.invalidate_saved_material_preview_key();
+                        #[cfg(feature = "memory-authoring-test")]
+                        {
+                            // Old view leases and Draft baselines cannot be rebound
+                            // without the original from/to edge. Reacquire memory views.
+                            self.scene.cached_snapshots.clear();
+                            self.scene.cached_load_plans.clear();
+                            self.scene.session_author_cursors.clear();
+                            self.scene.session_cursor = cursor;
+                        }
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    if let Some(source) = session.as_ref() {
+                        // Retain the actual authority for recovery; a current cursor
+                        // alone proves neither RecoverySynced nor Saved.
+                        self.session_recovery.activate(source);
+                    }
+                    self.refresh();
+                    if let Some(generation) = effects.clear_clipboard_generation {
+                        self.clear_clipboard_if_generation(generation);
+                    }
+                    return ProjectControllerOutcome {
+                        status: cursor.map_or_else(
+                            || format!("{label} · 已被会话接受"),
+                            |cursor| format!("{label} · 已被会话接受，当前会话编辑 {}", cursor.seq),
+                        ),
+                        model_changed: true,
+                        finish_rename: effects.finish_rename,
+                        ..Default::default()
+                    };
+                }
                 let retained_scene_stale = self
                     .scene
                     .snapshot
@@ -4600,19 +4683,34 @@ impl ProjectController {
                 };
                 completed_scene_import(outcome)
             }
-            ProjectTaskEvent::SceneImportCompleted { project, result } => {
-                self.scene_import_cancel = None;
-                if self
-                    .session
-                    .as_ref()
-                    .is_none_or(|session| session.manifest().project_id != project)
+            ProjectTaskEvent::SceneImportCompleted {
+                project,
+                session,
+                generation,
+                result,
+            } => {
+                if self.current_project_id() != Some(project)
+                    || self.session_binding_generation != generation
+                    || self
+                        .session
+                        .as_ref()
+                        .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &session))
                 {
                     return completed_scene_import(outcome("原项目导入已结束，当前项目保持不变"));
                 }
+                self.scene_import_cancel = None;
                 completed_scene_import(match result {
                     Ok(imported) => {
-                        self.scene.browser_selection = Some(imported.prefab);
-                        self.scene.selected_prefab = Some(imported.prefab);
+                        // A later author Undo may already have removed this Prefab.
+                        if session.current_catalog().ok().is_some_and(|catalog| {
+                            catalog
+                                .assets
+                                .get(&imported.prefab)
+                                .is_some_and(|asset| asset.kind == db::AssetKind::Prefab)
+                        }) {
+                            self.scene.browser_selection = Some(imported.prefab);
+                            self.scene.selected_prefab = Some(imported.prefab);
+                        }
                         self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                             result: imported.applied,
                             label: "导入 glTF".into(),

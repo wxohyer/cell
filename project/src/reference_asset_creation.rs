@@ -108,6 +108,7 @@ pub(crate) fn prepare_reference_create(
     budget.stage(body_bound)?;
     budget.resident(body_bound)?;
 
+    crate::domain_preparation::prepare_environment(adapter.as_ref(), budget)?;
     let source = adapter.create_document(owner)?;
     require_initial_buffer(&source, initial_bound, capacity_bound)?;
     let (working, canonical) = crate::domain_preparation::with_open_budget(

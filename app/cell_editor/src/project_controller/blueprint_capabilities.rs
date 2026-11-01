@@ -108,7 +108,7 @@ impl ProjectController {
     /// 只读能力按完整来源只派发一次；每帧仅比较缓存键，不同步查询文档或能力。
     pub(crate) fn blueprint_operation_availability(&mut self) -> BlueprintAvailability {
         let context = self.blueprint_edit_context();
-        if self.has_pending_operation() {
+        if self.blueprint_author_admission_pending() {
             return pending(context, "正在处理项目操作，请稍候");
         }
         let writable = self.project_write_access_for_presentation();
@@ -131,7 +131,7 @@ impl ProjectController {
         if context.is_none() {
             return unavailable(None, "请先打开一个蓝图，等待画布加载完成");
         }
-        if self.has_pending_operation() {
+        if self.blueprint_author_admission_pending() {
             return pending(context, "正在处理项目操作，请稍候");
         }
         if !self.project_write_access_for_presentation() {
@@ -372,7 +372,7 @@ impl ProjectController {
             .blueprint_capabilities
             .retry_due
             .is_some_and(|due| web_time::Instant::now() >= due)
-            && !self.has_pending_operation()
+            && !self.blueprint_author_admission_pending()
             && let Some(key) = self.blueprint_capability_key()
         {
             self.refresh_blueprint_operation_capabilities(key);

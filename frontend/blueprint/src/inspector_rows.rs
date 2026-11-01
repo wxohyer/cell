@@ -12,7 +12,9 @@ use eui::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::blueprint_actions::BlueprintEditContext;
-use crate::blueprint_surface::BlueprintViews;
+use crate::blueprint_surface::{
+    BlueprintInspectorRefresh, BlueprintInspectorSnapshot, BlueprintInspectorSource, BlueprintViews,
+};
 
 #[path = "inspector_color.rs"]
 mod color;
@@ -87,9 +89,27 @@ type Target = (
     blueprint_editor::NodeId,
 );
 
+/// Work performed by the actual Inspector projection; counters exclude cached reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlueprintInspectorWork {
+    pub descriptors: u64,
+    pub values: u64,
+    pub choices: u64,
+    pub reconciles: u64,
+    pub rows_created: u64,
+    pub rows_removed: u64,
+}
+
 /// 声明式蓝图属性行协调器，管理稳定控件、局部草稿及提交反馈；作者写入沿 BlueprintViews 队列。
 pub struct BlueprintInspectorRows {
     container: WidgetId,
+    snapshot: Option<BlueprintInspectorSnapshot>,
+    source: Option<BlueprintInspectorSource>,
+    work: BlueprintInspectorWork,
+    structure_dirty: bool,
+    last_editable: bool,
+    last_draft_editable: bool,
+    last_operation_reason: Option<String>,
     color_draft: Option<color::ColorDraft>,
     library_value_draft: Option<library_value::LibraryValueDraft>,
     error_mode_draft: Option<library_error_mode::ErrorModeDraft>,
@@ -100,6 +120,7 @@ pub struct BlueprintInspectorRows {
     rows: KeyedFieldRows<Target>,
     current: Vec<FieldRowKey<Target>>,
     submitted: Option<FieldRowKey<Target>>,
+    submitted_generation: u64,
     draft_leases: BTreeMap<FieldRowKey<Target>, BlueprintEditContext>,
     cancelled_blurs: BTreeSet<WidgetId>,
     baseline_values: BTreeMap<FieldRowKey<Target>, String>,
@@ -116,6 +137,13 @@ impl BlueprintInspectorRows {
                 })?;
         Ok(Self {
             container,
+            snapshot: None,
+            source: None,
+            work: BlueprintInspectorWork::default(),
+            structure_dirty: true,
+            last_editable: false,
+            last_draft_editable: false,
+            last_operation_reason: None,
             color_draft: None,
             library_value_draft: None,
             error_mode_draft: None,
@@ -131,10 +159,40 @@ impl BlueprintInspectorRows {
             rows: KeyedFieldRows::new_stretched(container),
             current: Vec::new(),
             submitted: None,
+            submitted_generation: 0,
             draft_leases: BTreeMap::new(),
             cancelled_blurs: BTreeSet::new(),
             baseline_values: BTreeMap::new(),
         })
+    }
+
+    fn field_snapshot(
+        &self,
+        views: &BlueprintViews,
+        key: &FieldRowKey<Target>,
+    ) -> Option<BlueprintInspectorSnapshot> {
+        let cached = self.snapshot.as_ref()?;
+        let spec = cached.fields.iter().find(|spec| spec.key == key.field)?;
+        let mut snapshot = BlueprintInspectorSnapshot {
+            context: cached.context,
+            node: cached.node,
+            fields: vec![spec.clone()],
+            choices: cached
+                .choices
+                .iter()
+                .filter(|(field, _)| *field == spec.field)
+                .cloned()
+                .collect(),
+            pending: cached.pending.clone(),
+            editable: cached.editable,
+        };
+        views
+            .refresh_inspector_values(&mut snapshot, &[])
+            .then_some(snapshot)
+    }
+
+    pub fn work(&self) -> BlueprintInspectorWork {
+        self.work
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
@@ -151,7 +209,56 @@ impl BlueprintInspectorRows {
         views: &BlueprintViews,
     ) -> Result<(), DeclarativeError> {
         self.finish_cancelled_blurs(ui);
-        let mut snapshot = views.inspector_snapshot();
+        for lease in self.draft_leases.values_mut() {
+            if let Some(after) = views.inspector_acknowledged_successor(*lease) {
+                *lease = after;
+            }
+        }
+        let next_source = views.inspector_refresh(self.source.as_ref());
+        let mut structure = self.structure_dirty
+            || matches!(
+                next_source.as_ref().map(|(_, change)| change),
+                Some(BlueprintInspectorRefresh::Structure)
+            )
+            || next_source.is_none() != self.snapshot.is_none();
+        let mut affected = match next_source.as_ref().map(|(_, change)| change) {
+            Some(BlueprintInspectorRefresh::Values(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        let mut snapshot = self.snapshot.take();
+        if !structure && let Some(snapshot) = &mut snapshot {
+            let old_pending = snapshot.pending.clone();
+            if !views.refresh_inspector_values(snapshot, &affected) {
+                structure = true;
+            } else {
+                self.work.values += affected
+                    .iter()
+                    .filter(|field| snapshot.fields.iter().any(|spec| spec.field == **field))
+                    .count() as u64;
+                if old_pending != snapshot.pending {
+                    for field in old_pending
+                        .as_ref()
+                        .map(|(field, _)| *field)
+                        .into_iter()
+                        .chain(snapshot.pending.as_ref().map(|(field, _)| *field))
+                    {
+                        if !affected.contains(&field) {
+                            affected.push(field);
+                        }
+                    }
+                }
+            }
+        }
+        if structure {
+            snapshot = views.inspector_snapshot();
+            if let Some(snapshot) = &snapshot {
+                self.work.descriptors += snapshot.fields.len() as u64;
+                self.work.values += snapshot.fields.len() as u64;
+                self.work.choices += snapshot.choices.len() as u64;
+            }
+        }
+        self.source = next_source.map(|(source, _)| source);
+        self.structure_dirty = false;
         if snapshot.is_none()
             && (self.library_value_draft.is_some() || self.error_mode_draft.is_some())
         {
@@ -187,84 +294,113 @@ impl BlueprintInspectorRows {
                 toggle.set_checked(self.show_advanced);
                 toggle.set_enabled(can_toggle);
             });
-        if let Some(snapshot) = &mut snapshot {
-            snapshot.fields.retain(|spec| {
-                !spec.field.is_advanced()
-                    || self.show_advanced
-                    || snapshot
-                        .pending
-                        .as_ref()
-                        .is_some_and(|(field, _)| *field == spec.field)
+        if structure {
+            if let Some(snapshot) = &mut snapshot {
+                snapshot.fields.retain(|spec| {
+                    !spec.field.is_advanced()
+                        || self.show_advanced
+                        || snapshot
+                            .pending
+                            .as_ref()
+                            .is_some_and(|(field, _)| *field == spec.field)
+                });
+            }
+            let mut desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+                snapshot
+                    .fields
+                    .iter()
+                    .map(|spec| {
+                        FieldRowKey::new(
+                            self.container,
+                            [(
+                                snapshot.context.project,
+                                snapshot.context.asset,
+                                snapshot.context.graph,
+                                snapshot.node,
+                            )],
+                            spec.key.clone(),
+                            field_variant(spec.field, spec.editor),
+                        )
+                    })
+                    .collect::<Vec<_>>()
             });
-        }
-        let mut desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-            snapshot
-                .fields
+            // 声明变化可能使选项失效，但仍保留一条禁用行，允许明确取消原本地候选。
+            if let Some(draft) = &self.error_mode_draft
+                && !desired.contains(&draft.key)
+            {
+                desired.push(draft.key.clone());
+            }
+            self.work.reconciles += 1;
+            self.work.rows_created += desired
                 .iter()
-                .map(|spec| {
-                    FieldRowKey::new(
-                        self.container,
-                        [(
-                            snapshot.context.project,
-                            snapshot.context.asset,
-                            snapshot.context.graph,
-                            snapshot.node,
-                        )],
-                        spec.key.clone(),
-                        field_variant(spec.field, spec.editor),
-                    )
-                })
-                .collect::<Vec<_>>()
+                .filter(|key| !self.current.contains(key))
+                .count() as u64;
+            self.work.rows_removed += self
+                .current
+                .iter()
+                .filter(|key| !desired.contains(key))
+                .count() as u64;
+            let theme = ui.theme();
+            self.rows
+                .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
+                    let factories = eui::WidgetFactoryRegistry::new();
+                    match key.variant.as_str() {
+                        "library-error-mode-v1" => {
+                            LIBRARY_ERROR_MODE_ROW.with(|row| row.instantiate(&factories, &theme))
+                        }
+                        "library-value-v1" => {
+                            LIBRARY_VALUE_ROW.with(|row| row.instantiate(&factories, &theme))
+                        }
+                        "library-text-v1" => {
+                            LIBRARY_TEXT_ROW.with(|row| row.instantiate(&factories, &theme))
+                        }
+                        "library-boolean-v1" => {
+                            LIBRARY_BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme))
+                        }
+                        "color-v1" => COLOR_ROW.with(|row| row.instantiate(&factories, &theme)),
+                        "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
+                        "choice-v1" | "reference-v1" => {
+                            CHOICE_ROW.with(|row| row.instantiate(&factories, &theme))
+                        }
+                        _ => TEXT_ROW.with(|row| row.instantiate(&factories, &theme)),
+                    }
+                })?;
+            self.current = desired;
+            self.library_value_errors
+                .retain(|key, _| self.current.contains(key));
+            self.baseline_values
+                .retain(|key, _| self.current.contains(key));
+            self.draft_leases
+                .retain(|key, _| self.current.contains(key));
+            if self
+                .submitted
+                .as_ref()
+                .is_some_and(|submitted| !self.current.contains(submitted))
+            {
+                self.submitted = None;
+            }
+        }
+        let editable = snapshot.as_ref().is_some_and(|snapshot| snapshot.editable)
+            && !self.error_mode_has_unconfirmed_draft();
+        let draft_editable = snapshot.as_ref().is_some_and(|snapshot| {
+            views.inspector_draft_editable(snapshot.context, snapshot.node)
         });
-        // 声明变化可能使选项失效，但仍保留一条禁用行，允许明确取消原本地候选。
-        if let Some(draft) = &self.error_mode_draft
-            && !desired.contains(&draft.key)
-        {
-            desired.push(draft.key.clone());
+        let operation_reason = views.operation_reason("blueprint.property_set");
+        let context_changed = editable != self.last_editable
+            || draft_editable != self.last_draft_editable
+            || operation_reason != self.last_operation_reason;
+        self.last_editable = editable;
+        self.last_draft_editable = draft_editable;
+        self.last_operation_reason = operation_reason;
+        if structure {
+            views.set_inspector_title_widget(None);
         }
-        let theme = ui.theme();
-        self.rows
-            .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
-                let factories = eui::WidgetFactoryRegistry::new();
-                match key.variant.as_str() {
-                    "library-error-mode-v1" => {
-                        LIBRARY_ERROR_MODE_ROW.with(|row| row.instantiate(&factories, &theme))
-                    }
-                    "library-value-v1" => {
-                        LIBRARY_VALUE_ROW.with(|row| row.instantiate(&factories, &theme))
-                    }
-                    "library-text-v1" => {
-                        LIBRARY_TEXT_ROW.with(|row| row.instantiate(&factories, &theme))
-                    }
-                    "library-boolean-v1" => {
-                        LIBRARY_BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme))
-                    }
-                    "color-v1" => COLOR_ROW.with(|row| row.instantiate(&factories, &theme)),
-                    "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
-                    "choice-v1" | "reference-v1" => {
-                        CHOICE_ROW.with(|row| row.instantiate(&factories, &theme))
-                    }
-                    _ => TEXT_ROW.with(|row| row.instantiate(&factories, &theme)),
-                }
-            })?;
-        self.current = desired;
-        self.library_value_errors
-            .retain(|key, _| self.current.contains(key));
-        self.baseline_values
-            .retain(|key, _| self.current.contains(key));
-        self.draft_leases
-            .retain(|key, _| self.current.contains(key));
-        if self
-            .submitted
-            .as_ref()
-            .is_some_and(|submitted| !self.current.contains(submitted))
-        {
-            self.submitted = None;
-        }
-        views.set_inspector_title_widget(None);
-        if let Some(snapshot) = snapshot {
+        if let Some(snapshot) = &snapshot {
             for (key, spec) in self.current.clone().iter().zip(&snapshot.fields) {
-                let editable = snapshot.editable && !self.error_mode_has_unconfirmed_draft();
+                let update_value = structure || affected.contains(&spec.field);
+                if !update_value && !context_changed {
+                    continue;
+                }
                 let row = self.rows.row(key).expect("reconciled Blueprint field");
                 let label = row.id("blueprint-row-label").expect("field label");
                 ui.runtime_mut()
@@ -274,13 +410,11 @@ impl BlueprintInspectorRows {
                             .as_any_mut()
                             .downcast_mut::<eui::Label>()
                             .unwrap()
-                            .set_text(
-                                if views.operation_reason("blueprint.property_set").is_some() {
-                                    format!("{} · 只读", spec.label)
-                                } else {
-                                    spec.label.to_string()
-                                },
-                            );
+                            .set_text(if self.last_operation_reason.is_some() {
+                                format!("{} · 只读", spec.label)
+                            } else {
+                                spec.label.to_string()
+                            });
                     });
                 let pending = snapshot
                     .pending
@@ -288,8 +422,15 @@ impl BlueprintInspectorRows {
                     .filter(|(field, _)| *field == spec.field)
                     .map(|(_, value)| value.as_str());
                 let value = pending.unwrap_or(&spec.value);
-                self.baseline_values.insert(key.clone(), value.to_owned());
-                let submitted = self.submitted.as_ref() == Some(key);
+                if update_value {
+                    self.baseline_values.insert(key.clone(), value.to_owned());
+                }
+                let own_submitted = self.submitted.as_ref() == Some(key);
+                let submitted = own_submitted
+                    && self.submitted_generation == views.inspector_draft_generation();
+                if own_submitted && pending.is_none() {
+                    self.submitted = None;
+                }
                 if spec.field == Field::LibraryErrorMode {
                     self.sync_error_mode_row(ui, key, Some(spec), Some(&snapshot));
                     continue;
@@ -335,7 +476,9 @@ impl BlueprintInspectorRows {
                             .with_widget_mut_preserving_structure(id, |widget| {
                                 let button =
                                     widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                                button.set_label(value);
+                                if update_value {
+                                    button.set_label(value);
+                                }
                                 button.set_enabled(editable);
                             });
                     }
@@ -344,7 +487,9 @@ impl BlueprintInspectorRows {
                         ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                             let checkbox =
                                 widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-                            checkbox.set_checked(value == "true");
+                            if update_value {
+                                checkbox.set_checked(value == "true");
+                            }
                             checkbox.set_enabled(editable);
                         });
                     }
@@ -358,28 +503,33 @@ impl BlueprintInspectorRows {
                                 .find(|(field, _)| *field == spec.field)
                                 .map(|(_, choices)| choices.as_slice())
                                 .unwrap_or(&[]);
-                            let options = if choices.is_empty() {
-                                crate::blueprint_surface::field_choice_options(spec.field)
-                            } else {
-                                choices
-                                    .iter()
-                                    .map(|choice| {
-                                        eui::SelectOption::new(
-                                            choice.key.clone(),
-                                            choice.label.clone(),
-                                        )
-                                    })
-                                    .collect()
-                            };
-                            if select.options() != options.as_slice() {
-                                select.set_option_items(options);
+                            if structure {
+                                let options = if choices.is_empty() {
+                                    crate::blueprint_surface::field_choice_options(spec.field)
+                                } else {
+                                    choices
+                                        .iter()
+                                        .map(|choice| {
+                                            eui::SelectOption::new(
+                                                choice.key.clone(),
+                                                choice.label.clone(),
+                                            )
+                                        })
+                                        .collect()
+                                };
+                                if select.options() != options.as_slice() {
+                                    select.set_option_items(options);
+                                }
                             }
-                            let value = if spec.field == Field::PrintColor && choices.is_empty() {
-                                value.to_ascii_lowercase()
-                            } else {
-                                value.to_owned()
-                            };
-                            select.set_value(Some(&value));
+                            if update_value {
+                                let value = if spec.field == Field::PrintColor && choices.is_empty()
+                                {
+                                    value.to_ascii_lowercase()
+                                } else {
+                                    value.to_owned()
+                                };
+                                select.set_value(Some(&value));
+                            }
                             select.set_enabled(
                                 editable
                                     && (spec.editor != FieldEditorKind::Reference
@@ -398,24 +548,23 @@ impl BlueprintInspectorRows {
                                     .downcast_mut::<eui::TextInput>()
                                     .unwrap();
                                 // 即使重放相同文字也会重置光标与选区；已提交文字保持可见，直到自己的回执结束。
-                                if ((!focused && pending.is_none())
-                                    || (submitted && pending.is_none()))
+                                if update_value
+                                    && !input.has_pending_composition()
+                                    && ((!focused && pending.is_none())
+                                        || (submitted && pending.is_none()))
                                     && input.text() != value
                                 {
                                     input.set_text(value);
                                 }
                                 input.set_read_only(
-                                    !editable || spec.editor == FieldEditorKind::ReadOnly,
+                                    !draft_editable || spec.editor == FieldEditorKind::ReadOnly,
                                 );
                             });
                         if spec.field == Field::Title {
                             views.set_inspector_title_widget(Some(id));
                         }
-                        if spec.editor == FieldEditorKind::Color {
+                        if update_value && spec.editor == FieldEditorKind::Color {
                             self.sync_color_row(ui, key, value, editable);
-                        }
-                        if submitted && pending.is_none() {
-                            self.submitted = None;
                         }
                     }
                 }
@@ -432,6 +581,7 @@ impl BlueprintInspectorRows {
                 self.sync_error_mode_row(ui, &key, None, Some(&snapshot));
             }
         }
+        self.snapshot = snapshot;
         self.sync_color_draft(ui, views);
         self.sync_library_value_draft(ui, views);
         Ok(())
@@ -488,7 +638,7 @@ impl BlueprintInspectorRows {
         {
             return false;
         }
-        let Some(snapshot) = views.inspector_snapshot() else {
+        let Some(snapshot) = self.field_snapshot(views, &key) else {
             return false;
         };
         if key.targets
@@ -646,6 +796,7 @@ impl BlueprintInspectorRows {
                 && !self.has_unconfirmed_draft(ui.runtime().scene())
             {
                 self.show_advanced = *value;
+                self.structure_dirty = true;
                 let _ = self.sync(ui, views);
             }
             return true;
@@ -663,7 +814,7 @@ impl BlueprintInspectorRows {
         if self.handle_error_mode_cancel(action, &key, views, ui) {
             return true;
         }
-        let Some(snapshot) = views.inspector_snapshot() else {
+        let Some(snapshot) = self.field_snapshot(views, &key) else {
             return true;
         };
         if key.targets
@@ -698,6 +849,18 @@ impl BlueprintInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
+        // Focus transfer can repeat Submitted for the already dispatched buffer.
+        // It is an ACK wait, not a second confirmation or a request to reclaim focus.
+        if action.kind == UiActionKind::Submitted
+            && self.submitted.as_ref() == Some(&key)
+            && !self.draft_leases.contains_key(&key)
+            && snapshot
+                .pending
+                .as_ref()
+                .is_some_and(|(field, _)| *field == spec.field)
+        {
+            return true;
+        }
         if let Some(handled) =
             self.handle_library_value_row_action(action, &key, spec, &snapshot, views, ui)
         {
@@ -719,6 +882,7 @@ impl BlueprintInspectorRows {
                     .unwrap_or(false)
                 {
                     self.draft_leases.remove(&key);
+                    self.submitted_generation = views.inspector_draft_generation();
                     self.submitted = Some(key.clone());
                     if let Some(input) = self
                         .rows
@@ -768,6 +932,7 @@ impl BlueprintInspectorRows {
                 )
                 .unwrap_or(false)
             {
+                self.submitted_generation = views.inspector_draft_generation();
                 self.submitted = Some(key);
             }
             return true;
@@ -800,6 +965,10 @@ impl BlueprintInspectorRows {
                 },
             ) if spec.editor == FieldEditorKind::Choice => value.clone(),
             (UiActionKind::ValueChanged, UiActionValue::Text(_)) => {
+                views.advance_inspector_draft();
+                if self.submitted.as_ref() == Some(&key) {
+                    self.submitted = None;
+                }
                 self.draft_leases
                     .entry(key.clone())
                     .or_insert(snapshot.context);
@@ -833,11 +1002,30 @@ impl BlueprintInspectorRows {
         match views.submit_inspector_field(context, snapshot.node, spec.field, value) {
             Ok(true) => {
                 if action.kind == UiActionKind::Submitted {
+                    if let Some(row) = self.rows.row(&key)
+                        && let Some(id) = row.id("blueprint-row-text")
+                    {
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(id, |widget| {
+                                widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::TextInput>()
+                                    .unwrap()
+                                    .clear_error();
+                            });
+                    }
                     self.draft_leases.remove(&key);
+                    self.submitted_generation = views.inspector_draft_generation();
                     self.submitted = Some(key);
                 }
             }
             Ok(false) => {
+                let reason = if views.inspector_confirmation_pending() {
+                    "当前编辑仍在处理，请稍候确认"
+                } else {
+                    "编辑基线已变化，请取消后重新编辑"
+                };
                 if action.kind == UiActionKind::Submitted
                     && let Some(row) = self.rows.row(&key)
                     && let Some(id) = row.id("blueprint-row-text")
@@ -849,7 +1037,7 @@ impl BlueprintInspectorRows {
                                 .as_any_mut()
                                 .downcast_mut::<eui::TextInput>()
                                 .unwrap()
-                                .set_error("编辑基线已变化，请取消后重新编辑");
+                                .set_error(reason);
                         });
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }

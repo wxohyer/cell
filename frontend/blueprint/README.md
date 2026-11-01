@@ -98,6 +98,13 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 断点请求绑定冻结源码和个人配置代际；调试模型只展示 Host 提供的帧、值、监视与轨迹。
 暂停光标不等于已配置断点；定位源码、控制运行及权限判断仍由 Host 执行，前端不创建调试租约。
 
+2026-11-02 S2 输入限定片将 Inspector 刷新分为 Values／Structure／Context；值变化只
+更新实际字段，仅上下文推进不重建字段和选项。字段 ACK 绑定原请求、binding、view 与
+Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖。显示延续只使用 Host 核准的
+旧 snapshot／root lease，确认仍需原 Project Command 准入。Native 与真实新包的
+编辑／取消／SDK运行／保存冷开范围及 Web、慢盘未验项见
+[S2输入证据](../../docs/evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
+
 ## 界面入口
 
 - [`ui/document.eui.xml`](ui/document.eui.xml)：文档画布根。

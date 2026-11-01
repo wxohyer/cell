@@ -925,13 +925,35 @@ false/retrySome，实际1failed。最窄改background_read_in_flight仅看worker
 Reference4、Program1、working2、descriptor6及既有delta格式保持。PinShape1/descriptor7
 正在隔离实现；G4删除、S2主体、S3-D生产页及长cold、S4真实回收和S5仍继续。
 
+### 5.22 S2 输入、分级投影与取消后 Run 结算（限定完成）
+
+本片完成 Values/Structure/Context 分级投影、原 request/binding/view/Draft 代次 ACK、
+EUI composition 保护、非热 Inline／完整 Reference N/M 草稿连续性及成功状态传播。
+显示连续性仅复用原只读 snapshot/root lease，不授新写基线；真实端口 PermissionDenied
+使旧 Inspector 退休，正式 Command 准入仍独立。Reference4／Program1／working2／
+descriptor6 不变，不增加旧格式兼容。真实 SDK concat fixture 的源码／锁／许可与原
+归档随测试保留，专用旧 seed 回归必须显式提供并核账本，普通编译不依赖生成目录。
+
+r13 GUI 验证了接线 SDK gain4 的未保存运行：作者39、Saved38，冻结作者输出16；
+保存39／rev29后新PID快照一致且仍16。改字Esc的额外现场又定位到帧初DraftActive
+在取消后仍冻结，按钮等10秒不恢复；批末结算修复保留批中执行保守门，不增常驻唤醒
+或查询。最终r17的普通Blueprint/普通UI StringEsc、真实Pending writer与scalar
+lifecycle通过，应用MF wasm通过，同源新包首次自然观测即恢复Run；接线gain5输出20，
+Saved40／rev30后PID92067正常退出0，新PID92170完整快照231993B相同、再次20、退出0。
+
+既有declaration lifecycle整例仍FAIL，原behavior.variable_create超当前登记profile；
+本片只记录，不补业务白名单，不以其Pending前置断言伪报整例通过。真实系统IME、
+GUI ACK重叠、Web GUI、ResourceLock Busy/已释放Writing两窗的草稿与P联合门仍待验，
+不同候选/编译/自动化/实际窗口证据分列。源码95项、App/helper摘要、原命令及所有已知
+边界见[S2输入证据](../evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
 | S1 | IN PROGRESS；G1/G2/G3-current及通用依赖事务完成 | 通用费用/公共字段/SDK创建/稳定顺序附属根已验；PinShape、G4删除接续；原600/700长cold仍FAIL |
-| S2 | 隔离候选已验证部分门，未集成 | 接续真实输入，慢盘/背压/迟到ACK与P联合验收 |
+| S2 | 输入限定片完成 | r17 Native/新包GUI与共享编译已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |
 | S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |

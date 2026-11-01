@@ -1,0 +1,1 @@
+QA fixture generated for Cell generic storage validation. CC0-1.0.

@@ -1,0 +1,32 @@
+{
+  "library": "org.qa.s2.concat.qa20261102",
+  "namespace": "6b8320b5-bbfe-4736-bf63-e191db423dc5",
+  "version": "1.0.0",
+  "callable": "concat",
+  "inputs": {
+    "left": {
+      "type": "String",
+      "max_bytes": 4096
+    },
+    "right": {
+      "type": "String",
+      "max_bytes": 4096
+    }
+  },
+  "output": {
+    "type": "String",
+    "max_bytes": 8192
+  },
+  "archive_bytes": 158918,
+  "archive_sha256": "a7bf1bfb6c659d4c2df82f7ce62e27fbff91388133ff82cafc88378936b04c5e",
+  "logical_package_digest": "0bafed84b6dc6ba941b064bbd36b5d5900961cbc53e7bd739855332289676004",
+  "module_digest": "0f1fc2f380e21453e56232f28c34d51c10158423a2267158dfe9a770f3ce1f9c",
+  "origin": "Unmodified archive from actual SDK wasm release build, seal, pack and inspect; all four QA steps exited 0. Guest source only formatted and Cargo dependency path made relative; original lock and archive retained.",
+  "files": {
+    "concat.cellfn": "a7bf1bfb6c659d4c2df82f7ce62e27fbff91388133ff82cafc88378936b04c5e",
+    "license.txt": "83f4b46b24fa84105d6780813772f8946e8f3f3d00254230540de2014ca3d276",
+    "guest/Cargo.toml": "46f02686f75d557dcdb2af240143d14f399217824a2323224557b8a6eff27130",
+    "guest/Cargo.lock": "410b7d65a819e698078c43f91fa1dd835be1c2e0f23e32e19cb016bb70acb63e",
+    "guest/src/lib.rs": "d5a5589663c4f49a53d6ec2fa3539e92190bd827ccadf6a74d68d852246a8ddc"
+  }
+}

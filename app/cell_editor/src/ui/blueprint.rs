@@ -79,6 +79,13 @@ impl CellEditor {
         self.blueprint_views
             .set_operation_feedback(Some(action.context), None);
         let outcome = self.project_controller.apply_blueprint_edit(action.clone());
+        if outcome.error_code.is_none()
+            && let Some((request, binding, view)) =
+                self.project_controller.blueprint_submission_identity()
+        {
+            self.blueprint_views
+                .bind_field_submission(&action, request, binding, view);
+        }
         self.blueprint_views.move_submission_result(
             &action,
             outcome.error_code.is_none() && self.project_controller.has_pending_operation(),
@@ -104,8 +111,10 @@ impl CellEditor {
             context,
             geometry,
             self.editor_area_visible()
-                && self.project_controller.can_modify_project()
-                && !self.project_controller.has_pending_operation(),
+                && self
+                    .project_controller
+                    .project_write_access_for_presentation()
+                && !self.project_controller.blueprint_author_admission_pending(),
         );
         self.blueprint_palette
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());

@@ -90,7 +90,7 @@ impl BlueprintInspectorRows {
         let Some(mut draft) = self.color_draft.take() else {
             return;
         };
-        let snapshot = views.inspector_snapshot();
+        let snapshot = self.field_snapshot(views, &draft.key);
         let current = snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.context == draft.context && snapshot.node == draft.node
         }) && self.current.contains(&draft.key);

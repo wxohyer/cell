@@ -232,3 +232,441 @@ fn property_v4_capability_refresh_retains_focused_unsubmitted_value_buffer() {
     enter(&mut ui, &mut rows, &views);
     assert_eq!(views.take_edit_actions().len(), 1);
 }
+
+#[test]
+fn s2_context_keeps_draft_writable_without_field_or_choice_construction() {
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, id, "12");
+    let before = rows.work();
+    views.set_edit_context(Some(context), false, true);
+    rows.sync(&mut ui, &views).unwrap();
+    text(&mut ui, &mut rows, &views, id, "123");
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        rows.work(),
+        before,
+        "context/pending status must not enumerate the schema"
+    );
+    assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+    assert_eq!(
+        ui.runtime().scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<eui::TextInput>().unwrap();
+            (input.text().to_owned(), input.is_read_only())
+        }),
+        Some(("123".into(), false))
+    );
+    enter(&mut ui, &mut rows, &views);
+    assert!(
+        views.take_edit_actions().is_empty(),
+        "Draft availability never bypasses confirmation admission"
+    );
+    assert_eq!(graph.node(node).unwrap().property, NodeProperty::Float(1.));
+    assert!(rows.cancel_focused_draft(&mut ui, &views));
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn s2_values_touch_one_field_and_keep_another_focused_buffer() {
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let title = tests::control(&mut rows, "title", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, title, "未确认的标题");
+    ui.runtime_mut().scene_mut().with_widget_mut(title, |w| {
+        w.as_any_mut()
+            .downcast_mut::<eui::TextInput>()
+            .unwrap()
+            .set_cursor(3);
+    });
+    let before = rows.work();
+    let mut updated = (*graph).clone();
+    updated.node_mut(node).unwrap().property = NodeProperty::Float(17.25);
+    let next = crate::blueprint_actions::BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    views.set_edit_context(Some(next), false, false);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(updated),
+        next,
+        Some(node),
+        "accepted".into(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    let after = rows.work();
+    assert_eq!(after.values - before.values, 1);
+    assert_eq!(
+        (
+            after.descriptors,
+            after.choices,
+            after.reconciles,
+            after.rows_created,
+            after.rows_removed
+        ),
+        (
+            before.descriptors,
+            before.choices,
+            before.reconciles,
+            before.rows_created,
+            before.rows_removed
+        )
+    );
+    assert_eq!(
+        tests::control(&mut rows, "title", "blueprint-row-text"),
+        title
+    );
+    assert_eq!(
+        ui.runtime().scene().with_widget(title, |w| {
+            let input = w.as_any().downcast_ref::<eui::TextInput>().unwrap();
+            (input.text().to_owned(), input.cursor())
+        }),
+        Some(("未确认的标题".into(), 3))
+    );
+    let value = tests::control(&mut rows, "value", "blueprint-row-text");
+    assert_eq!(
+        ui.runtime().scene().with_widget(value, |w| w
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("17.25".into())
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn s2_old_ack_cannot_replace_a_new_draft_and_own_successor_can_confirm_once() {
+    use cell_id::IdGeneratorExt;
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    let mut ids = cell_id::SequenceIdGenerator::new(870_000);
+    let request = ids.generate();
+    text(&mut ui, &mut rows, &views, id, "10");
+    enter(&mut ui, &mut rows, &views);
+    let actions = views.take_edit_actions();
+    assert_eq!(actions.len(), 1);
+    views.bind_field_submission(&actions[0], request, 7, 11);
+    views.move_submission_result(&actions[0], true);
+    views.set_edit_context(Some(context), false, true);
+    rows.sync(&mut ui, &views).unwrap();
+    text(&mut ui, &mut rows, &views, id, "20");
+    assert!(views.take_edit_actions().is_empty());
+    views.field_submission_result(request, 7, 12, false); // retired Controller view
+    assert!(views.inspector_snapshot().unwrap().pending.is_some());
+    views.field_submission_result(ids.generate(), 7, 11, false); // unrelated command
+    assert!(views.inspector_snapshot().unwrap().pending.is_some());
+    views.field_submission_result(request, 7, 11, true);
+    let next = crate::blueprint_actions::BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    let mut updated = (*graph).clone();
+    updated.node_mut(node).unwrap().property = NodeProperty::Float(10.);
+    views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+        before: context,
+        after: next,
+    }));
+    views.set_edit_context(Some(next), false, false);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(updated),
+        next,
+        Some(node),
+        "accepted N".into(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        ui.runtime().scene().with_widget(id, |w| w
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("20".into())
+    );
+    assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+    enter(&mut ui, &mut rows, &views);
+    let next_actions = views.take_edit_actions();
+    assert!(
+        matches!(next_actions.as_slice(), [action] if action.context == next && matches!(&action.kind,
+        BlueprintEditKind::SetProperty { value: SemanticValue::Number(value), .. } if *value == 20.))
+    );
+    enter(&mut ui, &mut rows, &views);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn s2_structure_reconcile_keeps_the_surviving_title_and_draft() {
+    let (views, mut ui, mut rows, graph, node, context) =
+        tests::fixture_for(NodeTemplate::FormatText);
+    let title = tests::control(&mut rows, "title", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, title, "结构变化中的草稿");
+    let before = rows.work();
+    let mut updated = (*graph).clone();
+    updated.node_mut(node).unwrap().format_text_arguments = 2;
+    let next = crate::blueprint_actions::BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    views.set_edit_context(Some(next), false, false);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(updated),
+        next,
+        Some(node),
+        "structure".into(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(rows.work().reconciles, before.reconciles + 1);
+    assert_eq!(
+        (rows.work().rows_created, rows.work().rows_removed),
+        (before.rows_created, before.rows_removed)
+    );
+    assert_eq!(
+        tests::control(&mut rows, "title", "blueprint-row-text"),
+        title
+    );
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(title));
+    assert_eq!(
+        ui.runtime().scene().with_widget(title, |w| w
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("结构变化中的草稿".into())
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn s2_a_different_field_can_hold_a_draft_while_the_original_command_is_pending() {
+    use cell_id::IdGeneratorExt;
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let value = tests::control(&mut rows, "value", "blueprint-row-text");
+    let title = tests::control(&mut rows, "title", "blueprint-row-text");
+    let request = cell_id::SequenceIdGenerator::new(871_000).generate();
+    text(&mut ui, &mut rows, &views, value, "2");
+    enter(&mut ui, &mut rows, &views);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    views.bind_field_submission(&edits[0], request, 7, 11);
+    views.move_submission_result(&edits[0], true);
+    views.set_edit_context(Some(context), false, true);
+    rows.sync(&mut ui, &views).unwrap();
+    text(&mut ui, &mut rows, &views, title, "下一个字段");
+    assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+    assert!(views.take_edit_actions().is_empty());
+    let next = crate::blueprint_actions::BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    views.field_submission_result(request, 7, 11, true);
+    views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+        before: context,
+        after: next,
+    }));
+    views.set_edit_context(Some(next), false, false);
+    let mut updated = (*graph).clone();
+    updated.node_mut(node).unwrap().property = NodeProperty::Float(2.);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(updated),
+        next,
+        Some(node),
+        "N accepted".into(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(
+        rows.submitted.is_none(),
+        "retiring N must release its presentation marker even while another Draft is newer"
+    );
+    assert_eq!(
+        ui.runtime().scene().with_widget(title, |w| w
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("下一个字段".into())
+    );
+    enter(&mut ui, &mut rows, &views);
+    let edits = views.take_edit_actions();
+    assert!(
+        matches!(edits.as_slice(), [edit] if edit.context == next && matches!(&edit.kind,
+        BlueprintEditKind::SetProperty { name, value: SemanticValue::Text(value), .. }
+            if name == "blueprint.title" && value == "下一个字段"))
+    );
+}
+
+#[test]
+fn s2_real_field_addition_preserves_the_surviving_focused_control() {
+    let (views, mut ui, mut rows, _, _, _) = tests::fixture_for(NodeTemplate::Float);
+    let title = tests::control(&mut rows, "title", "blueprint-row-text");
+    ui.runtime_mut().scene_mut().request_focus(title);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(math::Vec2::new(400., 600.), Default::default());
+    let before = rows.work();
+    let toggle = rows.advanced_toggle;
+    rows.handle_action(
+        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
+        &views,
+        &mut ui,
+    );
+    assert_eq!(rows.work().rows_created, before.rows_created + 2);
+    assert_eq!(rows.work().rows_removed, before.rows_removed);
+    assert_eq!(rows.work().reconciles, before.reconciles + 1);
+    assert_eq!(
+        tests::control(&mut rows, "title", "blueprint-row-text"),
+        title
+    );
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(title));
+    rows.handle_action(
+        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
+        &views,
+        &mut ui,
+    );
+    assert_eq!(rows.work().rows_removed, before.rows_removed + 2);
+    assert_eq!(
+        tests::control(&mut rows, "title", "blueprint-row-text"),
+        title
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn s2_ime_preedit_survives_the_previous_normalized_value_ack() {
+    use cell_id::IdGeneratorExt;
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    let request = cell_id::SequenceIdGenerator::new(872_000).generate();
+    text(&mut ui, &mut rows, &views, id, "2.00");
+    enter(&mut ui, &mut rows, &views);
+    let submitted = views.take_edit_actions();
+    assert_eq!(submitted.len(), 1);
+    views.bind_field_submission(&submitted[0], request, 7, 11);
+    views.move_submission_result(&submitted[0], true);
+    views.set_edit_context(Some(context), false, true);
+    rows.sync(&mut ui, &views).unwrap();
+
+    let selected = ui.runtime_mut().scene_mut().update_with_event(
+        math::Vec2::new(400., 600.),
+        Default::default(),
+        eui::UiEventKind::Command(eui::UiCommandEvent {
+            command: eui::UiCommand::SelectAll,
+            text: None,
+        }),
+    );
+    for action in &selected.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    let generation = views.inspector_draft_generation();
+    let preedit = ui.runtime_mut().scene_mut().update_with_event(
+        math::Vec2::new(400., 600.),
+        Default::default(),
+        eui::UiEventKind::Ime(eui::UiImeEvent {
+            preedit: "3".into(),
+            cursor: Some((0, 1)),
+        }),
+    );
+    assert!(
+        !preedit
+            .actions
+            .iter()
+            .any(|action| action.kind == UiActionKind::ValueChanged)
+    );
+    for action in &preedit.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    let composing = ui
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+            (
+                input.text().to_owned(),
+                input.preedit().to_owned(),
+                input.cursor(),
+            )
+        })
+        .unwrap();
+    assert_eq!((&composing.0[..], &composing.1[..]), ("2.00", "3"));
+    assert_eq!(views.inspector_draft_generation(), generation);
+    assert!(views.take_edit_actions().is_empty());
+
+    views.field_submission_result(request, 7, 11, true);
+    let next = crate::blueprint_actions::BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+        before: context,
+        after: next,
+    }));
+    views.set_edit_context(Some(next), false, false);
+    let mut accepted = (*graph).clone();
+    accepted.node_mut(node).unwrap().property = NodeProperty::Float(2.);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(accepted),
+        next,
+        Some(node),
+        "previous value accepted".into(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        views.inspector_draft_generation(),
+        generation,
+        "the regression must protect composition without pretending preedit emitted ValueChanged"
+    );
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (
+                    input.text().to_owned(),
+                    input.preedit().to_owned(),
+                    input.cursor(),
+                )
+            })
+            .unwrap(),
+        composing,
+        "the older normalized ACK must preserve the newer composition and cursor"
+    );
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+    assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+    assert!(views.take_edit_actions().is_empty());
+    assert_eq!(
+        views
+            .inspector_snapshot()
+            .unwrap()
+            .fields
+            .iter()
+            .find(|spec| spec.field == blueprint_editor::inspector_schema::Field::Value)
+            .unwrap()
+            .value,
+        "2"
+    );
+
+    let committed = ui.runtime_mut().scene_mut().update_with_event(
+        math::Vec2::new(400., 600.),
+        Default::default(),
+        eui::UiEventKind::Text(eui::UiTextEvent { text: "3".into() }),
+    );
+    for action in &committed.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert!(
+        views.take_edit_actions().is_empty(),
+        "IME commit is still a local Draft"
+    );
+    enter(&mut ui, &mut rows, &views);
+    assert!(
+        matches!(views.take_edit_actions().as_slice(), [edit] if edit.context == next
+        && matches!(&edit.kind, BlueprintEditKind::SetProperty { value: SemanticValue::Number(value), .. } if *value == 3.))
+    );
+}

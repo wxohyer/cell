@@ -1,6 +1,9 @@
 #[path = "ui/application_run.rs"]
 mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/application_run_gate_tests.rs"]
+mod application_run_gate_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_preparation_tests.rs"]
 mod application_run_preparation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1163,6 +1166,17 @@ impl CellEditor {
         // before a following close/open request can reuse the same project path.
         self.retire_function_library_scope();
         self.consume_blueprint_member_outcome(&outcome);
+        if let Some(receipt) = outcome.blueprint_submission.as_deref() {
+            self.blueprint_views.field_submission_result(
+                receipt.request,
+                receipt.binding_generation,
+                receipt.view_generation,
+                matches!(
+                    receipt.result,
+                    crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
+                ),
+            );
+        }
         if let Some(pixels) = outcome.preview_pixels
             && !outcome.scene_residency_only
             && !outcome.scene_import_completed
@@ -1226,11 +1240,16 @@ impl CellEditor {
         if outcome.discard_submitted_edit {
             self.scene_ui.reject_submitted_transform();
             self.scene_ui.reject_section(outcome.status.clone());
-            self.editor_documents.discard_submitted_edits();
+            self.editor_documents
+                .discard_submitted_edits(outcome.blueprint_submission.is_some());
             if self.scene_parameter_draft.is_none() {
                 self.editor_documents.set_scene_parameter_preview(None);
             }
-            self.blueprint_views.reject_submitted_move();
+            if outcome.blueprint_submission.is_some() {
+                self.blueprint_views.reject_submitted_pointer_edits();
+            } else {
+                self.blueprint_views.reject_submitted_move();
+            }
         }
         if outcome.model_changed {
             self.scene_drop_configuration = None;
@@ -5571,6 +5590,9 @@ impl EuiApplication for CellEditor {
         }
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
+        // All input-batch actions and their available receipts are complete.
+        // Release only the old frame snapshot before the final Run projection.
+        changed |= self.settle_application_run_gate();
         changed |= self.sync_editor_titlebar();
         // Actions can reveal a dock or restore it after Stop. Publish its newest
         // accepted presentation before this frame is rendered, without another input.

@@ -144,7 +144,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
 }
 
 pub fn fields(node: &BlueprintNode) -> Vec<FieldSpec> {
-    field_values(node)
+    field_values(node, None)
         .into_iter()
         .map(|(field, label, value)| FieldSpec {
             field,
@@ -160,23 +160,159 @@ pub fn fields(node: &BlueprintNode) -> Vec<FieldSpec> {
         .collect()
 }
 
-fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
-    let mut result = vec![
-        (Field::Title, "名称", node.title.clone()),
-        (Field::Enabled, "启用", node.enabled.to_string()),
-        (Field::X, "位置 X", node.position.x.to_string()),
-        (Field::Y, "位置 Y", node.position.y.to_string()),
-    ];
+/// Read one ordinary field without formatting unrelated values.
+pub fn field(node: &BlueprintNode, requested: Field) -> Option<FieldSpec> {
+    field_values(node, Some(requested))
+        .into_iter()
+        .next()
+        .map(|(field, label, value)| FieldSpec {
+            field,
+            key: field.key(),
+            label: label.into(),
+            editor: match field_editor_kind(node, field) {
+                FieldEditorKind::Reference => FieldEditorKind::ReadOnly,
+                editor => editor,
+            },
+            value,
+        })
+}
+
+/// Exact value effects for an unchanged field schema. None requires a structure refresh.
+/// This describes domain fields, never storage or UI widget types.
+pub fn value_effects(before: &BlueprintNode, after: &BlueprintNode) -> Option<Vec<Field>> {
+    if before.id != after.id
+        || before.template != after.template
+        || before.dynamic_pins != after.dynamic_pins
+        || before.format_text_arguments != after.format_text_arguments
+    {
+        return None;
+    }
+    let mut changed = Vec::new();
+    if before.title != after.title {
+        changed.push(Field::Title);
+    }
+    if before.enabled != after.enabled {
+        changed.push(Field::Enabled);
+    }
+    if before.position.x.to_bits() != after.position.x.to_bits() {
+        changed.push(Field::X);
+    }
+    if before.position.y.to_bits() != after.position.y.to_bits() {
+        changed.push(Field::Y);
+    }
+    use crate::NodeProperty as P;
+    match (&before.property, &after.property) {
+        (P::LibraryCall(a), P::LibraryCall(b)) => {
+            if a.import != b.import
+                || a.function_id != b.function_id
+                || a.error_mode != b.error_mode
+                || a.context_target != b.context_target
+            {
+                return None;
+            }
+            for id in a.input_overrides.keys().chain(b.input_overrides.keys()) {
+                if a.input_overrides.get(id) != b.input_overrides.get(id) {
+                    let field = Field::LibraryInput(*id);
+                    if !changed.contains(&field) {
+                        changed.push(field);
+                    }
+                }
+            }
+            for id in a
+                .parameter_overrides
+                .keys()
+                .chain(b.parameter_overrides.keys())
+            {
+                if a.parameter_overrides.get(id) != b.parameter_overrides.get(id) {
+                    let field = Field::LibraryParameter(*id);
+                    if !changed.contains(&field) {
+                        changed.push(field);
+                    }
+                }
+            }
+        }
+        (P::PrintString(a), P::PrintString(b)) => {
+            if a.text != b.text {
+                changed.push(Field::PrintText);
+            }
+            if a.print_to_screen != b.print_to_screen {
+                changed.push(Field::PrintScreen);
+            }
+            if a.print_to_log != b.print_to_log {
+                changed.push(Field::PrintLog);
+            }
+            if a.color != b.color {
+                changed.push(Field::PrintColor);
+            }
+            if a.duration.to_bits() != b.duration.to_bits() {
+                changed.push(Field::PrintDuration);
+            }
+            if a.key != b.key {
+                changed.push(Field::PrintKey);
+            }
+        }
+        (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {
+            // Domain scalar fields have stable schemas; references/collections require
+            // dependent choice/structure refresh rather than guessing their effects.
+            match (a, b) {
+                (P::Float(a), P::Float(b)) | (P::Duration(a), P::Duration(b)) => {
+                    if a.to_bits() != b.to_bits() {
+                        changed.push(Field::Value);
+                    }
+                }
+                (P::Vector(a), P::Vector(b)) => {
+                    if a.iter().zip(b).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                        changed.push(Field::Value);
+                    }
+                }
+                (P::Color(a), P::Color(b)) => {
+                    if a.iter().zip(b).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                        changed.push(Field::Value);
+                    }
+                }
+                (P::Boolean(_), P::Boolean(_))
+                | (P::Integer(_), P::Integer(_))
+                | (P::Text(_), P::Text(_))
+                | (P::Object(_), P::Object(_)) => {
+                    if a != b {
+                        changed.push(Field::Value);
+                    }
+                }
+                _ if a == b => {}
+                _ => return None,
+            }
+        }
+        _ => return None,
+    }
+    Some(changed)
+}
+
+fn field_values(
+    node: &BlueprintNode,
+    requested: Option<Field>,
+) -> Vec<(Field, &'static str, String)> {
+    let mut result = Vec::new();
+    macro_rules! row {
+        ($field:expr, $label:expr, $value:expr $(,)?) => {
+            if requested.is_none_or(|requested| requested == $field) {
+                result.push(($field, $label, $value));
+            }
+        };
+    }
+    row!(Field::Title, "名称", node.title.clone());
+    row!(Field::Enabled, "启用", node.enabled.to_string());
+    row!(Field::X, "位置 X", node.position.x.to_string());
+    row!(Field::Y, "位置 Y", node.position.y.to_string());
     if node.template == crate::NodeTemplate::FormatText {
-        result.push((
+        row!(
             Field::Arguments,
             "参数数量",
             node.format_text_arguments.to_string(),
-        ));
+        );
     }
     match &node.property {
         crate::NodeProperty::LibraryCall(call) => {
-            result.push((
+            row!(
                 Field::LibraryDiagnostic,
                 "函数库合同",
                 if call.is_unselected() {
@@ -184,53 +320,53 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
                 } else {
                     format!("{}；需要当前作者上下文以查看输入和属性", call.function_id)
                 },
-            ));
+            );
         }
         crate::NodeProperty::Collection(p) => {
-            result.push((
+            row!(
                 Field::CollectionType,
                 "受控类型",
                 p.ty.map(|t| t.label().to_owned())
                     .unwrap_or_else(|| "未选择".into()),
-            ));
+            );
             match node.template {
-                crate::NodeTemplate::StructGet | crate::NodeTemplate::StructSet => result.push((
+                crate::NodeTemplate::StructGet | crate::NodeTemplate::StructSet => row!(
                     Field::CollectionField,
                     "字段",
                     p.field
                         .map(|id| id.to_string())
                         .unwrap_or_else(|| "未选择".into()),
-                )),
-                crate::NodeTemplate::EnumConst | crate::NodeTemplate::EnumIs => result.push((
+                ),
+                crate::NodeTemplate::EnumConst | crate::NodeTemplate::EnumIs => row!(
                     Field::CollectionVariant,
                     "枚举标签",
                     p.variant
                         .map(|id| id.to_string())
                         .unwrap_or_else(|| "未选择".into()),
-                )),
-                crate::NodeTemplate::ForEach => result.push((
+                ),
+                crate::NodeTemplate::ForEach => row!(
                     Field::CollectionBody,
                     "遍历函数或任务",
                     p.body
                         .map(|id| id.to_string())
                         .unwrap_or_else(|| "未选择".into()),
-                )),
+                ),
                 crate::NodeTemplate::ArrayMake => {
-                    result.push((Field::CollectionCount, "元素数量", p.count.to_string()))
+                    row!(Field::CollectionCount, "元素数量", p.count.to_string())
                 }
                 _ => {}
             }
         }
         crate::NodeProperty::PublicInterface(p) => {
-            result.push((Field::Symbol, "公开接口", node.property.display_value()));
+            row!(Field::Symbol, "公开接口", node.property.display_value());
             if node.template == crate::NodeTemplate::SubscribePublicSignal {
-                result.push((
+                row!(
                     Field::ReceiverEvent,
                     "接收事件",
                     p.event
                         .map(|id| id.to_string())
                         .unwrap_or_else(|| "未选择事件".into()),
-                ));
+                );
             }
         }
         crate::NodeProperty::Local(_)
@@ -239,38 +375,38 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         | crate::NodeProperty::Parameter(_)
         | crate::NodeProperty::Binding(_)
         | crate::NodeProperty::Export(_) => {
-            result.push((Field::Symbol, "声明", node.property.display_value()))
+            row!(Field::Symbol, "声明", node.property.display_value())
         }
         crate::NodeProperty::HostCall(call) => {
-            result.push((
+            row!(
                 Field::HostOperation,
                 "宿主操作",
                 node.property.display_value(),
-            ));
-            result.push((Field::HostVersion, "签名版本", call.version.to_string()));
+            );
+            row!(Field::HostVersion, "签名版本", call.version.to_string());
         }
-        crate::NodeProperty::Type(_) => result.push((
+        crate::NodeProperty::Type(_) => row!(
             Field::ConversionType,
             "转换类型",
             node.property.display_value(),
-        )),
+        ),
         crate::NodeProperty::Comparison(_) => {
-            result.push((Field::Comparison, "比较", node.property.display_value()))
+            row!(Field::Comparison, "比较", node.property.display_value())
         }
         crate::NodeProperty::None => {}
-        crate::NodeProperty::PrintString(p) => result.extend([
-            (Field::PrintText, "文本", p.text.clone()),
-            (
+        crate::NodeProperty::PrintString(p) => {
+            row!(Field::PrintText, "文本", p.text.clone());
+            row!(
                 Field::PrintScreen,
                 "屏幕输出",
-                p.print_to_screen.to_string(),
-            ),
-            (Field::PrintLog, "日志输出", p.print_to_log.to_string()),
-            (Field::PrintColor, "颜色", format!("{:?}", p.color)),
-            (Field::PrintDuration, "持续秒数", p.duration.to_string()),
-            (Field::PrintKey, "键", p.key.clone()),
-        ]),
-        value => {
+                p.print_to_screen.to_string()
+            );
+            row!(Field::PrintLog, "日志输出", p.print_to_log.to_string());
+            row!(Field::PrintColor, "颜色", format!("{:?}", p.color));
+            row!(Field::PrintDuration, "持续秒数", p.duration.to_string());
+            row!(Field::PrintKey, "键", p.key.clone());
+        }
+        value if requested.is_none_or(|field| field == Field::Value) => {
             let value = match value {
                 crate::NodeProperty::Color(v) => v
                     .iter()
@@ -288,8 +424,9 @@ fn field_values(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
                 crate::NodeProperty::Integer(v) => v.to_string(),
                 _ => value.display_value(),
             };
-            result.push((Field::Value, "值", value));
+            row!(Field::Value, "值", value);
         }
+        _ => {}
     }
     result
 }
@@ -703,34 +840,67 @@ fn port_ref(
         .unwrap(),
     )))
 }
+fn contextualize_field(node: &BlueprintNode, field: &mut FieldSpec, ctx: &InspectorContext) {
+    if matches!(
+        field.field,
+        Field::Symbol
+            | Field::ReceiverEvent
+            | Field::HostOperation
+            | Field::ConversionType
+            | Field::Comparison
+    ) {
+        field.editor = FieldEditorKind::Reference;
+    }
+    if field.field == Field::HostVersion {
+        field.editor = FieldEditorKind::ReadOnly;
+        return;
+    }
+    if field.editor == FieldEditorKind::Reference {
+        if !context_valid(ctx) {
+            field.editor = FieldEditorKind::ReadOnly;
+        } else if let Some(value) = field_value(node, field.field, ctx)
+            && let Some(choice) = choices(node, field.field, ctx)
+                .iter()
+                .find(|c| c.value == value)
+        {
+            field.value = choice.label.clone();
+        }
+    }
+}
+
+/// Contextual single-field read. Dynamic SDK values use their typed descriptor directly.
+pub fn field_with_context(
+    node: &BlueprintNode,
+    requested: Field,
+    ctx: &InspectorContext,
+) -> Option<FieldSpec> {
+    match requested {
+        Field::LibraryInput(_) | Field::LibraryParameter(_) => {
+            let (_, import, _, _) = library_context(node, ctx).ok()?;
+            library_row(
+                requested,
+                library_field(node, requested, ctx).ok()?,
+                import,
+                ctx,
+            )
+            .ok()
+        }
+        Field::LibraryDiagnostic | Field::LibraryErrorMode | Field::LibraryContext => {
+            // These rows depend on the callable schema, so they only participate in Structure.
+            None
+        }
+        _ => {
+            let mut row = field(node, requested)?;
+            contextualize_field(node, &mut row, ctx);
+            Some(row)
+        }
+    }
+}
+
 pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<FieldSpec> {
     let mut result = fields(node);
     for field in &mut result {
-        if matches!(
-            field.field,
-            Field::Symbol
-                | Field::ReceiverEvent
-                | Field::HostOperation
-                | Field::ConversionType
-                | Field::Comparison
-        ) {
-            field.editor = FieldEditorKind::Reference;
-        }
-        if field.field == Field::HostVersion {
-            field.editor = FieldEditorKind::ReadOnly;
-            continue;
-        }
-        if field.editor == FieldEditorKind::Reference {
-            if !context_valid(ctx) {
-                field.editor = FieldEditorKind::ReadOnly;
-            } else if let Some(value) = field_value(node, field.field, ctx)
-                && let Some(choice) = choices(node, field.field, ctx)
-                    .iter()
-                    .find(|c| c.value == value)
-            {
-                field.value = choice.label.clone();
-            }
-        }
+        contextualize_field(node, field, ctx);
     }
     if matches!(node.property, crate::NodeProperty::LibraryCall(_)) {
         match library_fields(node, ctx) {

@@ -200,6 +200,44 @@ impl CellEditor {
             _ => AuthorStartGate::Ready,
         }
     }
+    /// Retire the conservative input-batch snapshot only after all actions and
+    /// receipts have been consumed. Execution earlier in the batch still sees
+    /// the frozen gate; the final toolbar/menu projection sees the live Draft
+    /// and pending facts without needing another input or an idle redraw loop.
+    pub(super) fn settle_application_run_gate(&mut self) -> bool {
+        let gate = self.current_live_gate();
+        if self.application_run_ui.gate == gate {
+            return false;
+        }
+        self.application_run_ui.gate = gate;
+        let ready = std::cell::OnceCell::new();
+        let states = [
+            CellEditorCommand::TryCurrentGraph,
+            CellEditorCommand::TestCurrentUi,
+            CellEditorCommand::PreviewCurrentResource,
+        ]
+        .map(|command| {
+            (
+                command,
+                self.explicit_run_command_enabled_with_gate(command, &ready)
+                    .unwrap_or(false),
+            )
+        });
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.title_menu, |widget| {
+                let Some(menu) = widget.as_any_mut().downcast_mut::<eui::Menu>() else {
+                    return false;
+                };
+                states
+                    .into_iter()
+                    .fold(false, |changed, (command, enabled)| {
+                        menu.set_item_enabled(command.id(), enabled) || changed
+                    })
+            })
+            .unwrap_or(false)
+    }
     pub(super) fn start_application_run(&mut self) -> Result<(), String> {
         self.start_application_run_with_debug(false)
     }

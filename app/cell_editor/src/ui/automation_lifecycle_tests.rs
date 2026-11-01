@@ -497,8 +497,10 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
     app.process_frame(frame, SIZE);
     assert_eq!(
         app.application_run_ui.gate,
-        crate::application_run_control::AuthorStartGate::DraftActive
+        crate::application_run_control::AuthorStartGate::Pending
     );
+    assert!(app.try_current_graph().unwrap_err().contains("确切回执"));
+    assert!(!app.application_run_ui.running());
     assert!(
         app.project_controller.has_pending_operation(),
         "declaration must use the real Project Command"
@@ -728,8 +730,10 @@ fn lifecycle_accepted_scalar_move_save_clears_draft_gate_for_background_open() {
     assert_ne!(submitted, position);
     assert_eq!(
         app.application_run_ui.gate,
-        crate::application_run_control::AuthorStartGate::DraftActive
+        crate::application_run_control::AuthorStartGate::Pending
     );
+    assert!(app.try_current_graph().unwrap_err().contains("确切回执"));
+    assert!(!app.application_run_ui.running());
     assert!(app.project_controller.has_pending_operation());
     assert_eq!(session.history_state().unwrap(), before_history);
     writer.send(()).unwrap();

@@ -5,7 +5,9 @@ mod p1_content_independent_qa;
 #[cfg(test)]
 #[path = "p1_geometry_qa_tests.rs"]
 mod p1_independent_qa;
-use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use crate::blueprint_actions::{
+    BlueprintAppliedReceipt, BlueprintEditAction, BlueprintEditContext, BlueprintEditKind,
+};
 use crate::blueprint_debug::DebugProjection;
 pub use crate::blueprint_debug::{
     BlueprintBreakpointMarker, BlueprintDebugAction, BlueprintDebugContext, BlueprintDebugRequest,
@@ -110,6 +112,7 @@ struct State {
     inspector_metadata: Option<crate::inspector_metadata::BlueprintInspectorMetadata>,
     inspector_validation: Option<InspectorValidation>,
     inspector_metadata_epoch: u64,
+    inspector_values_receipt: Option<BlueprintAppliedReceipt>,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
     cleared_edits_generation: u64,
@@ -131,6 +134,9 @@ struct State {
     disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
     pending_field: Option<PendingField>,
+    field_view_generation: u64,
+    field_draft_generation: u64,
+    field_ack: Option<(BlueprintAppliedReceipt, u64, u64)>,
     pending_wire: Option<PendingWire>,
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
@@ -234,6 +240,22 @@ pub struct BlueprintInspectorSnapshot {
     /// 绑定版本、图和节点的不透明选择键；值保持类型化直到 Command 规划。
     pub choices: Vec<(Field, Vec<BlueprintInspectorChoice>)>,
 }
+/// A bounded read projection of the selected node, bound to its exact author source.
+/// It never writes or advances a document revision.
+#[derive(Clone)]
+pub(crate) struct BlueprintInspectorSource {
+    context: BlueprintEditContext,
+    node: Rc<BlueprintNode>,
+    author_source: Option<std::sync::Weak<BlueprintEditor>>,
+    metadata_epoch: u64,
+}
+
+pub(crate) enum BlueprintInspectorRefresh {
+    Context,
+    Values(Vec<Field>),
+    Structure,
+}
+
 /// 将不透明选择键与标签关联到真实类型化语义值的属性选项。
 #[derive(Clone, Debug)]
 pub struct BlueprintInspectorChoice {
@@ -452,6 +474,52 @@ impl State {
             })
             .collect()
     }
+    fn inspector_field(
+        &self,
+        node: &BlueprintNode,
+        requested: Field,
+    ) -> Option<blueprint_editor::inspector_schema::FieldSpec> {
+        if let Some(metadata) = self.inspector_metadata.as_ref().filter(|metadata| {
+            Some(metadata.context) == self.context && Some(metadata.context) == self.author_context
+        }) {
+            let context = metadata.declaration_context();
+            let mut field =
+                blueprint_editor::inspector_schema::field_with_context(node, requested, &context)?;
+            if let Some(current) =
+                blueprint_editor::inspector_schema::field_value(node, requested, &context)
+                && let Some(choice) = self
+                    .inspector_choices(node, requested)
+                    .into_iter()
+                    .find(|choice| choice.value == current)
+            {
+                field.value = choice.key;
+            }
+            return Some(field);
+        }
+        let mut field = blueprint_editor::inspector_schema::field(node, requested)?;
+        if field_editor_kind(node, requested) == FieldEditorKind::Reference
+            || node.template.requires_definition_context()
+                && !matches!(
+                    requested,
+                    Field::Title | Field::Enabled | Field::X | Field::Y
+                )
+        {
+            field.editor = FieldEditorKind::ReadOnly;
+        }
+        Some(field)
+    }
+
+    fn inspector_editable(&self, context: BlueprintEditContext, node: NodeId) -> bool {
+        self.operation_reason("blueprint.property_set").is_none()
+            && self.author_context == Some(context)
+            && self.selected_nodes.as_slice() == [node]
+            && !self.read_only
+            && !self.busy
+            && self.pending_field.is_none()
+            && self.pending_wire.is_none()
+            && self.pending_move.is_none()
+    }
+
     fn inspector_choices(
         &self,
         node: &BlueprintNode,
@@ -957,6 +1025,7 @@ impl BlueprintViews {
             s.pending_move = None;
         }
         if document.is_none() || selected != s.selected {
+            s.field_view_generation = s.field_view_generation.wrapping_add(1);
             s.pending_field = None;
             s.cancel_unsubmitted_move();
             s.field_select = None;
@@ -1028,6 +1097,7 @@ impl BlueprintViews {
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.last().copied());
         if s.selected_nodes != nodes || s.selected != primary {
+            s.field_view_generation = s.field_view_generation.wrapping_add(1);
             s.pending_field = None;
             s.selected_wire = None;
             s.selected_nodes = nodes;
@@ -1054,34 +1124,220 @@ impl BlueprintViews {
         Some((context, node))
     }
 
+    /// A newer local input generation never changes author state or command identity.
+    pub(crate) fn advance_inspector_draft(&self) {
+        let mut s = self.state.borrow_mut();
+        s.field_draft_generation = s.field_draft_generation.wrapping_add(1);
+    }
+
+    /// Bind the existing controller command ID after dispatch, without generating a second ID.
+    pub fn bind_field_submission(
+        &self,
+        action: &BlueprintEditAction,
+        request: cell_semantics::SemanticRequestId,
+        binding_generation: u64,
+        author_generation: u64,
+    ) {
+        let mut s = self.state.borrow_mut();
+        if let Some(pending) = &mut s.pending_field
+            && pending.lease.context == action.context
+            && field_feedback::same_field_edit(&pending.kind, &action.kind)
+        {
+            pending.submission = Some((request, binding_generation, author_generation));
+        }
+    }
+
+    /// Called only after the original Session/Controller consumed the complete terminal result.
+    /// Retired owners and command IDs cannot acknowledge a newer view or Draft.
+    pub fn field_submission_result(
+        &self,
+        request: cell_semantics::SemanticRequestId,
+        binding_generation: u64,
+        author_generation: u64,
+        accepted: bool,
+    ) {
+        let mut s = self.state.borrow_mut();
+        let Some(pending) = s.pending_field.as_ref() else {
+            return;
+        };
+        if pending.view_generation != s.field_view_generation
+            || !pending.submission.is_some_and(|(id, binding, view)| {
+                id == request && binding == binding_generation && view == author_generation
+            })
+        {
+            return;
+        }
+        if accepted {
+            let pending = s.pending_field.as_mut().unwrap();
+            pending.accepted = true;
+            pending.terminal_accepted = true;
+        } else {
+            s.pending_field = None;
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn inspector_draft_generation(&self) -> u64 {
+        self.state.borrow().field_draft_generation
+    }
+
+    pub(crate) fn inspector_acknowledged_successor(
+        &self,
+        before: BlueprintEditContext,
+    ) -> Option<BlueprintEditContext> {
+        let s = self.state.borrow();
+        let (receipt, view, generation) = s.field_ack?;
+        (receipt.before == before
+            && Some(receipt.after) == s.author_context
+            && view == s.field_view_generation
+            && generation < s.field_draft_generation)
+            .then_some(receipt.after)
+    }
+
+    /// Local text/IME Draft does not occupy the writer or confirm a stale baseline.
+    pub(crate) fn inspector_draft_editable(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+    ) -> bool {
+        let s = self.state.borrow();
+        !s.read_only
+            && (s.operation_reason("blueprint.property_set").is_none()
+                || s.availability
+                    .as_ref()
+                    .is_some_and(|availability| availability.pending))
+            && s.context.is_some_and(|current| current.same_graph(context))
+            && s.selected == Some(node)
+            && s.selected_nodes.as_slice() == [node]
+    }
+
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
         let context = s.context?;
         let node = s.selected?;
         let author = s.document.as_ref()?.node(node)?;
+        let fields = s.inspector_fields(author);
+        let choices = fields
+            .iter()
+            .filter(|field| {
+                matches!(
+                    field.editor,
+                    FieldEditorKind::Choice | FieldEditorKind::Reference
+                )
+            })
+            .map(|field| (field.field, s.inspector_choices(author, field.field)))
+            .collect();
         Some(BlueprintInspectorSnapshot {
             context,
             node,
-            fields: s.inspector_fields(author),
-            choices: s
-                .inspector_fields(author)
-                .iter()
-                .map(|field| (field.field, s.inspector_choices(author, field.field)))
-                .collect(),
+            fields,
+            choices,
             pending: s
                 .pending_field
                 .as_ref()
                 .filter(|pending| pending.lease.node == node)
                 .map(|pending| (pending.lease.field, pending.value.clone())),
-            editable: s.operation_reason("blueprint.property_set").is_none()
-                && s.author_context == Some(context)
-                && s.selected_nodes.as_slice() == [node]
-                && !s.read_only
-                && !s.busy
-                && s.pending_field.is_none()
-                && s.pending_wire.is_none()
-                && s.pending_move.is_none(),
+            editable: s.inspector_editable(context, node),
         })
+    }
+
+    pub(crate) fn inspector_refresh(
+        &self,
+        previous: Option<&BlueprintInspectorSource>,
+    ) -> Option<(BlueprintInspectorSource, BlueprintInspectorRefresh)> {
+        let s = self.state.borrow();
+        let context = s.context?;
+        let node = s.document.as_ref()?.node(s.selected?)?;
+        let unchanged_source = previous.is_some_and(|previous| {
+            previous.context == context
+                && previous.node.id == node.id
+                && previous.metadata_epoch == s.inspector_metadata_epoch
+                && match (&previous.author_source, &s.author_source) {
+                    (Some(before), Some(after)) => std::sync::Weak::ptr_eq(before, after),
+                    _ => false,
+                }
+        });
+        let source = BlueprintInspectorSource {
+            context,
+            node: if unchanged_source {
+                previous.unwrap().node.clone()
+            } else {
+                Rc::new(node.clone())
+            },
+            author_source: s.author_source.clone(),
+            metadata_epoch: s.inspector_metadata_epoch,
+        };
+        if unchanged_source {
+            return Some((source, BlueprintInspectorRefresh::Context));
+        }
+        let refresh = previous
+            .and_then(|previous| {
+                if !previous.context.same_graph(context) || previous.node.id != node.id {
+                    return None;
+                }
+                let effects =
+                    blueprint_editor::inspector_schema::value_effects(&previous.node, node)?;
+                if previous.metadata_epoch != source.metadata_epoch
+                    && s.inspector_values_receipt
+                        != Some(BlueprintAppliedReceipt {
+                            before: previous.context,
+                            after: context,
+                        })
+                {
+                    return None;
+                }
+                Some(if effects.is_empty() {
+                    BlueprintInspectorRefresh::Context
+                } else {
+                    BlueprintInspectorRefresh::Values(effects)
+                })
+            })
+            .unwrap_or(BlueprintInspectorRefresh::Structure);
+        Some((source, refresh))
+    }
+
+    /// Update context and only the explicit domain value effects. No schema/choice enumeration.
+    pub(crate) fn refresh_inspector_values(
+        &self,
+        snapshot: &mut BlueprintInspectorSnapshot,
+        fields: &[Field],
+    ) -> bool {
+        let s = self.state.borrow();
+        let Some(context) = s.context else {
+            return false;
+        };
+        if !snapshot.context.same_graph(context) || s.selected != Some(snapshot.node) {
+            return false;
+        }
+        let Some(author) = s.document.as_ref().and_then(|d| d.node(snapshot.node)) else {
+            return false;
+        };
+        for requested in fields {
+            let Some(current) = snapshot
+                .fields
+                .iter_mut()
+                .find(|field| field.field == *requested)
+            else {
+                continue;
+            };
+            let Some(next) = s.inspector_field(author, *requested) else {
+                return false;
+            };
+            if current.editor != next.editor {
+                return false;
+            }
+            current.value = next.value;
+        }
+        if s.author_context == Some(context) {
+            snapshot.context = context;
+        }
+        snapshot.pending = s
+            .pending_field
+            .as_ref()
+            .filter(|p| p.lease.node == snapshot.node)
+            .map(|p| (p.lease.field, p.value.clone()));
+        snapshot.editable = s.inspector_editable(context, snapshot.node);
+        true
     }
 
     /// 由已授权所属来源读取提供的不可变声明；其它版本/图的迟到元数据不能成为当前选项。
@@ -1145,6 +1401,19 @@ impl BlueprintViews {
         if state.inspector_metadata.is_none() && metadata.is_none() {
             return Ok(true);
         }
+        let preserve_choice_keys = state
+            .inspector_metadata
+            .as_ref()
+            .zip(metadata.as_ref())
+            .is_some_and(|(before, after)| {
+                state.inspector_values_receipt
+                    == Some(BlueprintAppliedReceipt {
+                        before: before.context,
+                        after: after.context,
+                    })
+                    && before.host_specs == after.host_specs
+                    && before.library_bindings == after.library_bindings
+            });
         let metadata = metadata
             .map(|metadata| {
                 crate::inspector_metadata::BlueprintInspectorMetadata::new(
@@ -1163,10 +1432,14 @@ impl BlueprintViews {
                 bindings: metadata.library_bindings.clone(),
             });
         }
-        let next_epoch = state
-            .inspector_metadata_epoch
-            .checked_add(1)
-            .ok_or_else(|| "属性选项租约已耗尽".to_owned())?;
+        let next_epoch = if preserve_choice_keys {
+            state.inspector_metadata_epoch
+        } else {
+            state
+                .inspector_metadata_epoch
+                .checked_add(1)
+                .ok_or_else(|| "属性选项租约已耗尽".to_owned())?
+        };
         state.inspector_metadata = metadata;
         state.inspector_metadata_epoch = next_epoch;
         state.epoch = state.epoch.wrapping_add(1);
@@ -1240,6 +1513,11 @@ impl BlueprintViews {
         self.state.borrow_mut().inspector_title_widget = id;
     }
 
+    pub(crate) fn inspector_confirmation_pending(&self) -> bool {
+        let s = self.state.borrow();
+        s.busy || s.pending_field.is_some() || s.pending_wire.is_some() || s.pending_move.is_some()
+    }
+
     pub fn submit_inspector_field(
         &self,
         context: BlueprintEditContext,
@@ -1268,8 +1546,7 @@ impl BlueprintViews {
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
-        let specifications = s.inspector_fields(author);
-        let Some(specification) = specifications.iter().find(|spec| spec.field == field) else {
+        let Some(specification) = s.inspector_field(author, field) else {
             return Ok(false);
         };
         // 缺少声明目录时引用字段只读，不把类型化身份变成可编辑 UUID 文字；
@@ -1381,9 +1658,8 @@ impl BlueprintViews {
             .and_then(|d| d.node(node))
             .ok_or("节点已失效")?;
         if !state
-            .inspector_fields(author)
-            .iter()
-            .any(|spec| spec.field == field && spec.editor == FieldEditorKind::AuthorValue)
+            .inspector_field(author, field)
+            .is_some_and(|spec| spec.editor == FieldEditorKind::AuthorValue)
         {
             return Ok(None);
         }
@@ -1476,10 +1752,9 @@ impl BlueprintViews {
         if !library_field_has_override(author, field) {
             return Ok(false);
         }
-        let fields = state.inspector_fields(author);
-        let Some(spec) = fields
-            .iter()
-            .find(|spec| spec.field == field && spec.editor != FieldEditorKind::ReadOnly)
+        let Some(spec) = state
+            .inspector_field(author, field)
+            .filter(|spec| spec.editor != FieldEditorKind::ReadOnly)
         else {
             return Ok(false);
         };
@@ -1753,6 +2028,21 @@ impl BlueprintViews {
             s.pending_wire = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
+        if let Some(pending) = s.pending_field.as_ref()
+            && pending.terminal_accepted
+            && pending.view_generation == s.field_view_generation
+            && s.applied_receipt
+                == Some(BlueprintAppliedReceipt {
+                    before: pending.lease.context,
+                    after: context,
+                })
+        {
+            s.field_ack = Some((
+                s.applied_receipt.unwrap(),
+                pending.view_generation,
+                pending.draft_generation,
+            ));
+        }
         if s.pending_field
             .as_ref()
             .is_some_and(|p| p.lease.context != context)
@@ -1868,6 +2158,10 @@ impl BlueprintViews {
             }
         }
         state.document = Some(display);
+        state.inspector_values_receipt = Some(BlueprintAppliedReceipt {
+            before: receipt.before,
+            after: receipt.after,
+        });
         state.author_context = Some(receipt.after);
         state.author_source = Some(Arc::downgrade(source));
         state.author_cursor = Some(receipt.to);
@@ -1937,6 +2231,10 @@ impl BlueprintViews {
         state.author_source = Some(Arc::downgrade(source));
         state.author_cursor = Some(receipt.to);
         state.author_root = Some(receipt.root);
+        state.inspector_values_receipt = Some(BlueprintAppliedReceipt {
+            before: receipt.before,
+            after: receipt.after,
+        });
         state.author_context = Some(receipt.after);
         state.geometry = None;
         state.epoch = state.epoch.wrapping_add(1);
@@ -1944,13 +2242,23 @@ impl BlueprintViews {
     }
     /// 终态拒绝/失败时调用，即使作者修订未变；成功情况在图到达后由 sync_author_snapshot 退役。
     pub fn reject_submitted_move(&self) {
+        self.reject_submitted_edits(false);
+    }
+
+    /// Field feedback is retired by its exact CID receipt; pointer feedback retains
+    /// the existing bounded rejection path for wire/move/organization commands.
+    pub fn reject_submitted_pointer_edits(&self) {
+        self.reject_submitted_edits(true);
+    }
+
+    fn reject_submitted_edits(&self, preserve_field: bool) {
         let mut s = self.state.borrow_mut();
         s.rejected_generation = s.rejected_generation.wrapping_add(1);
         s.epoch = s.epoch.wrapping_add(1);
         if s.pending_wire.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if s.pending_field.take().is_some() {
+        if !preserve_field && s.pending_field.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
         if s.pending_move.take().is_some() {
@@ -2007,6 +2315,7 @@ impl BlueprintViews {
     ) {
         let mut s = self.state.borrow_mut();
         if context.is_some_and(|next| s.graph_owner.is_some_and(|old| next.view_key() != old)) {
+            s.field_view_generation = s.field_view_generation.wrapping_add(1);
             s.cancel_organization_properties();
             s.group_scope = None;
             s.selected_presentation = None;
@@ -2054,7 +2363,13 @@ impl BlueprintViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
         if s.context != context || s.read_only != read_only || s.busy != busy {
-            s.clear_queued_edits();
+            if read_only
+                || s.context
+                    .zip(context)
+                    .is_some_and(|(old, next)| !old.same_graph(next))
+            {
+                s.clear_queued_edits();
+            }
             s.suppress_wheel = false;
             if s.context != context {
                 s.selection_actions.clear();
@@ -6839,6 +7154,10 @@ mod tests {
                 kind: field_kind,
                 value: "draft".into(),
                 accepted: true,
+                terminal_accepted: false,
+                view_generation: 0,
+                draft_generation: 0,
+                submission: None,
             });
             let output = graph.node(node).unwrap().pin_id(0).unwrap();
             let input = graph.node(second).unwrap().pin_id(0).unwrap();

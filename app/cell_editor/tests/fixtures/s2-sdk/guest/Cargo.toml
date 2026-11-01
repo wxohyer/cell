@@ -1,0 +1,16 @@
+[package]
+name = "cell_s2_concat_sdk_qa"
+version = "0.1.0"
+edition = "2024"
+license = "CC0-1.0"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cell_blueprint_function = { path = "../../../../../../blueprint_function" }
+
+[profile.release]
+panic = "abort"

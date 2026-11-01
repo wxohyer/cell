@@ -348,6 +348,13 @@ pub struct ProjectControllerOutcome {
     pub discard_submitted_edit: bool,
     /// Command acknowledgement, independent of presentation/read success.
     pub blueprint_submission: Option<Box<BlueprintSubmissionReceipt>>,
+    /// Exact result-read completion; only merges progress into its original accepted ACK.
+    /// This is presentation causality, not author state or a second result queue.
+    #[cfg(feature = "memory-authoring-test")]
+    pub(crate) blueprint_receipt_progress: Option<(
+        cell_project::ProjectCommandId,
+        cell_project::ProjectEditCursor,
+    )>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,6 +366,8 @@ pub struct BlueprintFailurePresentation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlueprintSubmissionReceipt {
     pub request: cell_semantics::SemanticRequestId,
+    pub binding_generation: u64,
+    pub view_generation: u64,
     pub result: BlueprintSubmissionResult,
 }
 
@@ -5317,13 +5326,31 @@ impl ProjectController {
             if let Some(queued) = self.start_queued_scene_edit(&result) {
                 result = queued;
             }
+            #[cfg(feature = "memory-authoring-test")]
+            let original_blueprint_receipt = result
+                .blueprint_submission
+                .as_deref()
+                .filter(|_| result.error_code.is_none())
+                .and_then(|submission| self.blueprint_receipt_for_submission(submission));
             if self.author_read_requested()
                 && let Some(refresh) = self.start_scene_refresh()
-                && refresh.error_code.is_some()
             {
-                result.status = format!("{} · {}", result.status, refresh.status);
-                result.error_code = refresh.error_code;
-                result.discard_submitted_edit = true;
+                if refresh.error_code.is_some() {
+                    result.status = format!("{} · {}", result.status, refresh.status);
+                    result.error_code = refresh.error_code;
+                    result.discard_submitted_edit = true;
+                } else {
+                    #[cfg(feature = "memory-authoring-test")]
+                    if original_blueprint_receipt.is_some()
+                        && original_blueprint_receipt == refresh.blueprint_receipt_progress
+                    {
+                        // Keep the original command ACK/trace and unrelated effects. Only
+                        // its fully validated result delivery may supersede its wait status.
+                        result.status = refresh.status;
+                        result.model_changed |= refresh.model_changed;
+                        result.blueprint_receipt_progress = refresh.blueprint_receipt_progress;
+                    }
+                }
             }
             return Some(result);
         }

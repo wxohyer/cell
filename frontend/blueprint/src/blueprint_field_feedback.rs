@@ -7,6 +7,10 @@ pub(super) struct PendingField {
     pub kind: BlueprintEditKind,
     pub value: String,
     pub accepted: bool,
+    pub terminal_accepted: bool,
+    pub view_generation: u64,
+    pub draft_generation: u64,
+    pub submission: Option<(cell_semantics::SemanticRequestId, u64, u64)>,
 }
 
 pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Option<BlueprintNode> {
@@ -35,9 +39,7 @@ pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Opti
 }
 
 pub(super) fn unchanged(node: &BlueprintNode, field: Field, kind: &BlueprintEditKind) -> bool {
-    fields(node)
-        .into_iter()
-        .find(|spec| spec.field == field)
+    blueprint_editor::inspector_schema::field(node, field)
         .and_then(|spec| parse_field(node, field, &spec.value).ok())
         .is_some_and(|original| same_field_edit(&original, kind))
 }
@@ -110,6 +112,10 @@ impl State {
             kind: kind.clone(),
             value,
             accepted: false,
+            terminal_accepted: false,
+            view_generation: self.field_view_generation,
+            draft_generation: self.field_draft_generation,
+            submission: None,
         });
         self.edits.push(BlueprintEditAction {
             context: lease.context,
@@ -225,6 +231,10 @@ mod tests {
                 },
                 value: "draft".into(),
                 accepted: true,
+                terminal_accepted: false,
+                view_generation: 0,
+                draft_generation: 0,
+                submission: None,
             };
             let painted = painted_node(author, &pending).unwrap();
             match field {

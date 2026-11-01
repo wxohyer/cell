@@ -26,6 +26,9 @@ struct BusyPort {
     accepted_receipts: Mutex<Vec<ProjectSessionEditReceipt>>,
     result_pages: Mutex<Vec<(ProjectChangeSetRef, usize, usize)>>,
     result_page_limit: AtomicUsize,
+    presentation_read_only: AtomicBool,
+    lease_validation_error: Mutex<Option<ProjectSessionErrorCode>>,
+    lease_validation_checks: AtomicUsize,
 }
 impl BusyPort {
     fn new(inner: ProjectSessionHandle) -> Self {
@@ -45,6 +48,9 @@ impl BusyPort {
             accepted_receipts: Mutex::new(Vec::new()),
             result_pages: Mutex::new(Vec::new()),
             result_page_limit: AtomicUsize::new(usize::MAX),
+            presentation_read_only: AtomicBool::new(false),
+            lease_validation_error: Mutex::new(None),
+            lease_validation_checks: AtomicUsize::new(0),
         }
     }
 }
@@ -229,7 +235,16 @@ impl ProjectSessionQueryPort for BusyPort {
         &self,
         _lease: &cell_project::ProjectAuthorRootLease,
     ) -> Result<(), ProjectSessionPortError> {
-        self.inner.validate_author_root_lease(_lease)
+        self.lease_validation_checks.fetch_add(1, Ordering::SeqCst);
+        self.inner.validate_author_root_lease(_lease)?;
+        if let Some(code) = *self.lease_validation_error.lock().unwrap() {
+            return Err(ProjectSessionPortError::new(
+                code,
+                "QA root lease validation",
+                "controlled current asset.view denial while Desktop access remains Writable",
+            ));
+        }
+        Ok(())
     }
     fn session_author_image(
         &self,
@@ -382,6 +397,9 @@ impl ProjectSessionQueryPort for BusyPort {
         self.inner.query_project_settings(_query)
     }
     fn access_mode(&self) -> Result<cell_project::ProjectAccessMode, ProjectSessionPortError> {
+        if self.presentation_read_only.load(Ordering::SeqCst) {
+            return Ok(cell_project::ProjectAccessMode::ReadOnly);
+        }
         self.inner.access_mode()
     }
     fn current_explorer_snapshot(

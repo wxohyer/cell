@@ -715,14 +715,14 @@ impl EditorDocuments {
                     logic.set_applied_receipt(controller.blueprint_applied_receipt());
                     logic.set_edit_context(
                         if logic_active {
-                            controller.blueprint_edit_context()
+                            controller.blueprint_presentation_context()
                         } else {
                             None
                         },
                         !writable || !logic_active,
-                        busy,
+                        controller.blueprint_author_admission_pending(),
                     );
-                    if !logic_active || controller.blueprint_edit_context().is_none() {
+                    if !logic_active || controller.blueprint_presentation_context().is_none() {
                         record.blueprint_metadata_context = None;
                     }
                     if let Some(snapshot) = controller.blueprint_snapshot().filter(|snapshot| {
@@ -814,17 +814,17 @@ impl EditorDocuments {
                     views.set_applied_receipt(controller.blueprint_applied_receipt());
                     let writable = controller.scene_write_access();
                     let active = Some(key) == active_key.as_ref();
-                    if !active || controller.blueprint_edit_context().is_none() {
+                    if !active || controller.blueprint_presentation_context().is_none() {
                         record.blueprint_metadata_context = None;
                     }
                     views.set_edit_context(
                         if active {
-                            controller.blueprint_edit_context()
+                            controller.blueprint_presentation_context()
                         } else {
                             None
                         },
                         !writable || !active,
-                        busy,
+                        controller.blueprint_author_admission_pending(),
                     );
                     if let Some(snapshot) = controller
                         .blueprint_snapshot()
@@ -896,7 +896,7 @@ impl EditorDocuments {
                 // set_edit_context(None) below retires the view's declaration
                 // lease. Retire the Host's installation marker at the same
                 // boundary so the same author revision is reinstalled on return.
-                if !active || controller.blueprint_edit_context().is_none() {
+                if !active || controller.blueprint_presentation_context().is_none() {
                     record.blueprint_metadata_context = None;
                 }
                 let snapshot = controller
@@ -915,12 +915,12 @@ impl EditorDocuments {
                 views.set_applied_receipt(controller.blueprint_applied_receipt());
                 views.set_edit_context(
                     if active {
-                        controller.blueprint_edit_context()
+                        controller.blueprint_presentation_context()
                     } else {
                         None
                     },
                     !writable || !active,
-                    busy,
+                    controller.blueprint_author_admission_pending(),
                 );
                 if let Some(snapshot) = controller
                     .blueprint_snapshot()
@@ -2218,15 +2218,22 @@ impl EditorDocuments {
                 .select_curve_control_point(component, point);
         }
     }
-    pub fn discard_submitted_edits(&mut self) {
+    pub fn discard_submitted_edits(&mut self, preserve_blueprint_fields: bool) {
+        let reject = |views: &blueprint_editor_frontend::blueprint_surface::BlueprintViews| {
+            if preserve_blueprint_fields {
+                views.reject_submitted_pointer_edits();
+            } else {
+                views.reject_submitted_move();
+            }
+        };
         for record in self.records.values_mut() {
             if let Some(spatial) = &record.spatial {
-                spatial.logic.views.reject_submitted_move();
+                reject(&spatial.logic.views);
             }
 
             match &mut record.surface {
                 Surface::Scene(document) => document.preview.interaction.reject_submission(),
-                Surface::Blueprint(document) => document.views.reject_submitted_move(),
+                Surface::Blueprint(document) => reject(&document.views),
                 Surface::Ui(_) | Surface::Preview(_) => {}
             }
         }

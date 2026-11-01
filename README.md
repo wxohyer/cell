@@ -61,6 +61,13 @@ Reference4，无旧格式兼容；G3/G4、S2、持久页／长历史恢复与安
 PinShape与局部删除继续实施；底栏成功状态传播及未归因菜单崩溃单列，不能据本片
 声明S2、长历史恢复、GC或S5已完成。
 
+同日 S2 输入限定片完成：属性值／结构／上下文分级投影，原请求与代次关联的 ACK，
+草稿及 EUI composition 保护、Reference 成功状态传播已验。真实 GUI 复现并修复改字
+Esc 后 Run 门禁残留；最终新包完成接线 SDK 参数运行20、保存及新PID快照相等／运行20。
+见[S2输入证据](docs/evidence/blueprint-storage-s2-input-2026-11-02/README.md)。真实系统
+IME、Web GUI、慢盘／Save Writing 联合门仍未关闭；原声明操作超当前profile的失败单列，
+不将本片称为全部S2或600/700存储交付。
+
 ## 快速开始
 
 运行 Cell Editor：

@@ -142,7 +142,7 @@ impl BlueprintInspectorRows {
         let Some(mut draft) = self.library_value_draft.take() else {
             return;
         };
-        let Some(snapshot) = views.inspector_snapshot() else {
+        let Some(snapshot) = self.field_snapshot(views, &draft.key) else {
             // Busy 交接可能暂时移除命令上下文；保留原租约与候选，不能当作新选择或写入终态。
             self.show_library_value_modal(ui, &draft.key, false);
             self.library_value_draft = Some(draft);
@@ -285,7 +285,7 @@ impl BlueprintInspectorRows {
             self.show_library_value_modal(ui, &draft.key, false);
             return Some(true);
         }
-        if let Some(snapshot) = views.inspector_snapshot() {
+        if let Some(snapshot) = self.field_snapshot(views, &draft.key) {
             if draft.key.targets
                 != vec![(
                     snapshot.context.project,
@@ -324,8 +324,8 @@ impl BlueprintInspectorRows {
             } else if activated && controls[1] == Some(action.source) {
                 self.dispatch_library_value_reset(&mut draft, views);
             } else {
-                let editable = views
-                    .inspector_snapshot()
+                let editable = self
+                    .field_snapshot(views, &draft.key)
                     .is_some_and(|snapshot| snapshot.context == draft.context && snapshot.editable);
                 if editable || draft.form.is_navigation(action) {
                     match draft.form.action(action) {

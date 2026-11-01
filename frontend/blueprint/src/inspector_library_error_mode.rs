@@ -63,7 +63,7 @@ impl BlueprintInspectorRows {
             return false;
         }
         self.cancel_error_mode_draft();
-        let latest = views.inspector_snapshot();
+        let latest = self.field_snapshot(views, key);
         let spec = latest.as_ref().and_then(|snapshot| {
             snapshot
                 .fields
@@ -299,7 +299,7 @@ impl BlueprintInspectorRows {
             return true;
         }
         // 提交会立即改变待处理接入状态；不能将动作前快照误判为刚排队动作的终态拒绝。
-        let latest = views.inspector_snapshot();
+        let latest = self.field_snapshot(views, key);
         let latest_spec = latest.as_ref().and_then(|snapshot| {
             snapshot
                 .fields

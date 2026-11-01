@@ -63,20 +63,14 @@ pub fn diff_complete_snapshots(
             .cloned()
             .collect::<BTreeSet<_>>();
         for property in property_names {
-            let before = old
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            let after = node
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
+            let before = old.properties.get(&property).map(|value| &value.value);
+            let after = node.properties.get(&property).map(|value| &value.value);
             if before != after {
                 changes.push(SemanticChange::PropertyChanged {
                     target: reference.clone(),
                     property,
-                    before,
-                    after,
+                    before: before.cloned(),
+                    after: after.cloned(),
                 });
             }
         }

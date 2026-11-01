@@ -8,6 +8,171 @@ pub(crate) struct PinnedClosure {
     pub sources: crate::ProjectDomainDescriptors,
 }
 
+/// Same-Images immutable exact Saved descriptor roots. This is data reuse,
+/// never authorization or an author Image/root registry.
+#[derive(Default)]
+pub(crate) struct DescriptorRoots {
+    rows: BTreeMap<(db::AssetId, db::AssetRevisionId), DescriptorRoot>,
+}
+struct DescriptorRoot {
+    raw: refs::ObjectRef,
+    kind: db::AssetKind,
+    codec: refs::CodecIdentity,
+    adapter: Arc<dyn ProjectDomainAdapter>,
+    body: crate::ProjectDocumentBytes,
+}
+impl DescriptorRoots {
+    fn get(
+        &self,
+        owner: db::AssetId,
+        revision: db::AssetRevisionId,
+        raw: &refs::ObjectRef,
+        kind: &db::AssetKind,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        fresh: &[u8],
+        b: &mut refs::Budget,
+    ) -> Result<Option<Arc<dyn crate::ProjectDomainWorkingState>>, ProjectCommandError> {
+        b.work(
+            ((self.rows.len().max(1).ilog2() + 1) as u64)
+                .checked_mul(256)
+                .ok_or_else(|| refs::budget("descriptor root lookup"))?,
+        )?;
+        let Some(found) = self.rows.get(&(owner, revision)) else {
+            return Ok(None);
+        };
+        if found.raw != *raw
+            || found.kind != *kind
+            || !Arc::ptr_eq(&found.adapter, adapter)
+            || !found.body.is_materialized()
+        {
+            return Ok(None);
+        };
+        let Some(root) = found.body.working_state() else {
+            return Ok(None);
+        };
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(None);
+        };
+        let compare = (found.codec.canonical_codec.len()
+            + profile.canonical_codec.len()
+            + found.codec.working_schema.len()
+            + profile.working_schema.len()) as u64;
+        b.work(compare)?;
+        if found.codec.canonical_codec != profile.canonical_codec
+            || found.codec.canonical_version != profile.canonical_version
+            || found.codec.working_schema != profile.working_schema
+            || found.codec.delta_version != profile.delta_version
+        {
+            return Ok(None);
+        };
+        // The retained adapter registration has an immutable domain identity.
+        // Pay its one temporary SemanticName before calling the owned API;
+        // the other codec fields above were compared by borrowing the profile.
+        let domain_native = (found.codec.domain.len() as u64)
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(64))
+            .ok_or_else(|| refs::budget("descriptor domain temporary"))?;
+        crate::domain_preparation::charge(b, domain_native, domain_native, domain_native)?;
+        if adapter.domain().as_str() != found.codec.domain {
+            return Ok(None);
+        };
+
+        b.work(
+            (fresh.len() as u64)
+                .checked_mul(2)
+                .ok_or_else(|| refs::budget("descriptor root complete comparison"))?,
+        )?;
+        refs::require(
+            found.body.materialize(raw.length as usize)? == fresh,
+            "descriptor root exact fresh bytes",
+        )?;
+        if !crate::domain_preparation::validate_retained_open(
+            adapter.as_ref(),
+            owner,
+            fresh,
+            root.as_ref(),
+            raw.digest,
+            b,
+        )? {
+            return Ok(None);
+        };
+        Ok(Some(root.clone()))
+    }
+    fn insert(
+        &mut self,
+        owner: db::AssetId,
+        revision: db::AssetRevisionId,
+        raw: &refs::ObjectRef,
+        kind: &db::AssetKind,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        root: &Arc<dyn crate::ProjectDomainWorkingState>,
+        canonical: Vec<u8>,
+        b: &mut refs::Budget,
+    ) -> Result<(), ProjectCommandError> {
+        refs::require(
+            self.rows.len() < crate::IMPORT_GRAPH_REFERENCES,
+            "descriptor root cache bound",
+        )?;
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(());
+        };
+        let Some(metrics) = root.preparation_metrics() else {
+            return Ok(());
+        };
+        // A complete static operation schema contains its registered domain.
+        // Metrics are from this already validated immutable opener, not wire.
+        if metrics.static_schema_bytes == 0 {
+            return Ok(());
+        }
+        let kind_bytes = match kind {
+            db::AssetKind::Custom(text) => text.len() as u64,
+            _ => 0,
+        };
+        let strings = (profile.canonical_codec.len() + profile.working_schema.len()) as u64;
+        let text = strings
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(kind_bytes.checked_mul(2)?))
+            .and_then(|n| n.checked_add(metrics.static_schema_bytes.checked_mul(4)?))
+            .and_then(|n| n.checked_add(256))
+            .ok_or_else(|| refs::budget("descriptor root retained text"))?;
+        let metadata = (std::mem::size_of::<DescriptorRoot>() as u64)
+            .checked_add(text)
+            .and_then(|n| n.checked_add(256))
+            .ok_or_else(|| refs::budget("descriptor root retained header"))?;
+        crate::domain_preparation::charge(b, metadata, metadata, metadata)?;
+        refs::reserve_reuse_tree_insert::<(db::AssetId, db::AssetRevisionId), DescriptorRoot>(
+            self.rows.len(),
+            b,
+        )?;
+        // All ownership transfers and String/Body/BTree allocations follow the
+        // original job's layout/text admission above.
+        let domain = adapter.domain();
+        refs::require(
+            domain.as_str().len() as u64 <= metrics.static_schema_bytes,
+            "descriptor domain exceeds complete static schema metric",
+        )?;
+        let codec = refs::CodecIdentity {
+            domain: domain.to_string(),
+            canonical_codec: profile.canonical_codec.to_owned(),
+            canonical_version: profile.canonical_version,
+            working_schema: profile.working_schema.to_owned(),
+            delta_version: profile.delta_version,
+        };
+        let body = crate::ProjectDocumentBytes::with_baseline(root.clone(), canonical);
+        self.rows.insert(
+            (owner, revision),
+            DescriptorRoot {
+                raw: raw.clone(),
+                kind: kind.clone(),
+                codec,
+                adapter: adapter.clone(),
+                body,
+            },
+        );
+        Ok(())
+    }
+}
+
 pub(crate) async fn resolve<S: AsyncStorage>(
     storage: &S,
     pending: &refs::ObjectBatch,
@@ -16,6 +181,22 @@ pub(crate) async fn resolve<S: AsyncStorage>(
     references: &[crate::ProjectDomainAssetReference],
     principal: Option<&PrincipalContext>,
     budget: &mut refs::Budget,
+) -> Result<PinnedClosure, ProjectCommandError> {
+    resolve_with_roots(
+        storage, pending, state, domains, references, principal, budget, None,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_with_roots<S: AsyncStorage>(
+    storage: &S,
+    pending: &refs::ObjectBatch,
+    state: &ProjectResourceState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    references: &[crate::ProjectDomainAssetReference],
+    principal: Option<&PrincipalContext>,
+    budget: &mut refs::Budget,
+    mut roots: Option<&mut DescriptorRoots>,
 ) -> Result<PinnedClosure, ProjectCommandError> {
     super::reference_dependencies::validate_known(&state.catalog, references, budget)?;
     let upper = ((references.len() as u64) + 1)
@@ -100,35 +281,79 @@ pub(crate) async fn resolve<S: AsyncStorage>(
             .ok_or_else(|| refs::invalid("pin descriptor registered domain missing"))?;
         refs::require(adapters.next().is_none(), "pin descriptor ambiguous domain")?;
         crate::domain_preparation::prepare_environment(adapter.as_ref(), budget)?;
-        let next = crate::domain_preparation::with_open_budget(
-            adapter.as_ref(),
-            owner,
-            source.as_slice(),
-            budget,
-            |job, bytes, bounded| {
-                if !bounded {
-                    let native = (bytes.len() as u64)
-                        .checked_mul(32)
-                        .and_then(|n| n.checked_add(65536))
-                        .ok_or_else(|| refs::budget("pin descriptor decode native upper"))?;
-                    job.work(native)?;
-                    job.stage(native)?;
-                    job.resident(native)?;
+        let reused = if let Some(cache) = roots.as_deref_mut() {
+            cache.get(
+                owner,
+                revision,
+                &reference,
+                &asset.kind,
+                adapter,
+                &source,
+                budget,
+            )?
+        } else {
+            None
+        };
+        let root = if let Some(root) = reused {
+            root
+        } else {
+            let root = crate::domain_preparation::with_open_budget(
+                adapter.as_ref(),
+                owner,
+                source.as_slice(),
+                budget,
+                |job, bytes, bounded| {
+                    if !bounded {
+                        let native = (bytes.len() as u64)
+                            .checked_mul(32)
+                            .and_then(|n| n.checked_add(65536))
+                            .ok_or_else(|| refs::budget("pin descriptor decode native upper"))?;
+                        crate::domain_preparation::charge(job, native, native, native)?;
+                    }
+                    adapter.validate_document(bytes)?;
+                    let root = adapter
+                        .open_working_state(owner, bytes)?
+                        .ok_or_else(|| refs::invalid("pin descriptor typed root missing"))?;
+                    let metrics = root.preparation_metrics();
+                    Ok((root, metrics))
+                },
+            )?;
+            if adapter.supports_retained_working_state_open() && roots.is_some() {
+                let bound = root.encoded_size_upper_bound() as u64;
+                crate::domain_preparation::charge(
+                    budget,
+                    bound
+                        .checked_mul(2)
+                        .ok_or_else(|| refs::budget("descriptor cache canonical work"))?,
+                    bound
+                        .checked_mul(2)
+                        .ok_or_else(|| refs::budget("descriptor cache canonical stage"))?,
+                    bound,
+                )?;
+                let canonical = root.encode();
+                if canonical.len() as u64 == reference.length
+                    && db::BlobId::for_bytes(&canonical) == reference.digest
+                {
+                    roots.as_deref_mut().unwrap().insert(
+                        owner,
+                        revision,
+                        &reference,
+                        &asset.kind,
+                        adapter,
+                        &root,
+                        canonical,
+                        budget,
+                    )?;
                 }
-                adapter.validate_document(bytes)?;
-                let root = adapter
-                    .open_working_state(owner, bytes)?
-                    .ok_or_else(|| refs::invalid("pin descriptor typed root missing"))?;
-                let refs = root.referenced_assets();
-                let upper = ((refs.len() as u64) + 1).checked_mul(2048).ok_or_else(|| {
-                    crate::reference_format::budget("pin descriptor outgoing native upper")
-                })?;
-                job.work(upper)?;
-                job.stage(upper)?;
-                job.resident(upper)?;
-                Ok((refs.to_vec(), root.preparation_metrics()))
-            },
-        )?;
+            }
+            root
+        };
+        let outgoing = root.referenced_assets();
+        let outgoing_upper = ((outgoing.len() as u64) + 1)
+            .checked_mul(2048)
+            .ok_or_else(|| refs::budget("pin outgoing native upper"))?;
+        crate::domain_preparation::charge(budget, outgoing_upper, outgoing_upper, outgoing_upper)?;
+        let next = outgoing.to_vec();
         super::reference_dependencies::validate_known(&state.catalog, &next, budget)?;
         reference_count = reference_count
             .checked_add(next.len())

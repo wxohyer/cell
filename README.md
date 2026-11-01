@@ -45,6 +45,14 @@ GUI还验证了Author34／Saved33时新运行输出8，冷开历史与最终保�
 格式或业务节点特判；Native/Web中立事务、权限/篡改、N/M/Unknown和新PID已验。
 实现与范围见[核心持久化记录](docs/development/storage-core-persistence-progress.md)。
 
+2026-11-02 G2限定阶段完成：外部SDK正式创建复用同源领域计划，完整来源已保留时
+使用局部NodeInsert2，新增import／callable经通用资源事务原子安装。两套真实SDK的
+Native保存／新PID冷开、100/700同闭包、真实Chrome，以及GUI节点库创建、未保存
+运行、保存与新PID续编已验；GUI自身CAS/history路径另经只读核对。
+见[G2证据](docs/evidence/blueprint-storage-g2-2026-11-02/README.md)。当前容器仍为
+Reference4，无旧格式兼容；G3/G4、S2、持久页／长历史恢复与安全回收继续推进，
+不将本小图闭环等同600/700完整交付。
+
 ## 快速开始
 
 运行 Cell Editor：

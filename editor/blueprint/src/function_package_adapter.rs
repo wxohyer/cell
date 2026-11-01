@@ -2,7 +2,8 @@
 use crate::function_package_document::*;
 use cell_project::{
     ImportDocumentContext, ProjectCommandError, ProjectDocumentIdentityMap, ProjectDomainAdapter,
-    ProjectDomainApplyResult, ProjectDomainSchema, ProjectErrorCode, ProjectImportBlobValidator,
+    ProjectDomainApplyResult, ProjectDomainRetainedOpenReport, ProjectDomainSchema,
+    ProjectDomainWorkingState, ProjectErrorCode, ProjectImportBlobValidator,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticName, SemanticNode, SemanticOrigin, SemanticPath,
@@ -77,6 +78,24 @@ impl ProjectDomainAdapter for FunctionPackageProjectAdapter {
     {
         working_state::opening_upper(bytes, budget).map(Some)
     }
+    fn supports_retained_working_state_open(&self) -> bool {
+        true
+    }
+    fn validate_retained_working_state_open_with_usage(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        retained: &dyn ProjectDomainWorkingState,
+    ) -> Result<Option<ProjectDomainRetainedOpenReport>, ProjectCommandError> {
+        let FunctionPackageProjectAdapter = self; // immutable unit configuration; new fields require review
+        working_state::retained_open(
+            asset,
+            bytes,
+            retained,
+            self.persistence_descriptor()
+                .ok_or_else(|| invalid("function package codec missing"))?,
+        )
+    }
     fn canonical_image_bytes(
         &self,
         _asset: AssetId,
@@ -101,7 +120,13 @@ impl ProjectDomainAdapter for FunctionPackageProjectAdapter {
         Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
         ProjectCommandError,
     > {
-        working_state::open(asset, bytes).map(Some)
+        working_state::open(
+            asset,
+            bytes,
+            self.persistence_descriptor()
+                .ok_or_else(|| invalid("function package codec missing"))?,
+        )
+        .map(Some)
     }
     fn domain(&self) -> SemanticName {
         "cell.blueprint_function_package".parse().unwrap()

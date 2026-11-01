@@ -39,7 +39,7 @@ fn row_error(
 ) -> ProjectCommandError {
     super::super::node_projection_metrics::row_error(error)
 }
-fn context(
+pub(super) fn context(
     state: &Working,
 ) -> Result<
     (

@@ -233,6 +233,9 @@ struct Base {
     references: Vec<ProjectDomainAssetReference>,
     registry: Arc<BlueprintNodeRegistry>,
     retained_native: u64,
+    // Numeric owning DTO size from the original cold visitor. Shared registry,
+    // environment and persistent lookup roots are excluded from this metric.
+    author_document_native: u64,
     create_profiles: node_budget::CreateProfiles,
     environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
 }
@@ -558,7 +561,9 @@ fn open(
         .as_ref()
         .map(|env| env.registry_lease())
         .unwrap_or_else(|| Arc::new(BlueprintNodeRegistry::new()));
-    let (profiles, aux_native, retained_native) = if let Some(indexes) = &node_indexes {
+    let (profiles, aux_native, retained_native, author_document_native) = if let Some(indexes) =
+        &node_indexes
+    {
         let profiles = node_budget::create_profiles(
             asset,
             definition,
@@ -607,9 +612,9 @@ fn open(
                 + std::mem::size_of::<Base>() as u64
                 + 4096,
         ])?;
-        (profiles, aux_native, retained_native)
+        (profiles, aux_native, retained_native, doc_native)
     } else {
-        (node_budget::CreateProfiles::default(), 0, 0)
+        (node_budget::CreateProfiles::default(), 0, 0, 0)
     };
     let mut opened = Working {
         groups,
@@ -638,6 +643,7 @@ fn open(
             references,
             registry,
             retained_native,
+            author_document_native,
             create_profiles: profiles,
             environment,
         }),
@@ -2528,7 +2534,10 @@ impl Working {
         request: &SemanticActionRequest,
         birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if request.operation.as_str() == "blueprint.node_create" {
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_create" | "blueprint.library_call_create"
+        ) {
             if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA
             {
                 return Ok(None);
@@ -2981,8 +2990,10 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         context: Option<&cell_project::ProjectDomainPrepareContext>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if request.operation.as_str() == "blueprint.node_create"
-            && matches!(self.base.document, Document::Program(_))
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_create" | "blueprint.library_call_create"
+        ) && matches!(self.base.document, Document::Program(_))
             && self.schema == PROGRAM_SCHEMA
         {
             let context = context.ok_or_else(|| {

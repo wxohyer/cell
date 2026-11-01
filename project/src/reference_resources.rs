@@ -529,6 +529,8 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
                 adapters,
                 source_owners
                     .ok_or_else(|| refs::invalid("resource action source owner table missing"))?,
+                None,
+                None,
                 change_id,
                 b,
             )
@@ -1216,6 +1218,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut author = refs::Index::default();
         let mut owners = BTreeMap::new();
         let mut proofs = BTreeMap::<(AssetId, refs::ImageId), refs::ResourceImageProof>::new();
+        let mut prepared_canonical_consumed = false;
         for (&owner, copy) in &mut candidate.working_copies {
             if !candidate.catalog.assets.contains_key(&owner) {
                 return Err(refs::invalid("nonactive resource working copy"));
@@ -1265,62 +1268,81 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .ok_or_else(|| refs::invalid("resource codec absent"))?;
                 let bound = copy.bytes.size_upper_bound() as u64;
                 refs::require(bound <= d.max_body_bytes, "resource full image input")?;
-                let canonical_bound = match input.request.command.command {
-                    ProjectCommand::CreateAsset { .. } => {
-                        adapter.initial_document_size_upper_bound()
+                let prepared = output
+                    .prepared_canonical
+                    .as_ref()
+                    .filter(|proof| proof.owner() == owner);
+                let prepared_bytes = if let Some(proof) = prepared {
+                    let bytes = proof.validate(input, owner, copy, &codec)?;
+                    prepared_canonical_consumed = true;
+                    bytes.clone()
+                } else {
+                    let canonical_bound = match input.request.command.command {
+                        ProjectCommand::CreateAsset { .. } => {
+                            adapter.initial_document_size_upper_bound()
+                        }
+                        ProjectCommand::DuplicateAssets { .. } => {
+                            adapter.duplicate_document_size_upper_bound(bound as usize)
+                        }
+                        ProjectCommand::ImportResourceGraph { .. } => {
+                            crate::domain_preparation::canonical_upper(
+                                adapter.as_ref(),
+                                copy.bytes.materialize(d.max_body_bytes as usize)?,
+                                b,
+                            )?
+                        }
+                        ProjectCommand::ApplySemanticAction { .. } => {
+                            output.resource_output_bound.map(|n| n as usize)
+                        }
+                        _ => None,
                     }
-                    ProjectCommand::DuplicateAssets { .. } => {
-                        adapter.duplicate_document_size_upper_bound(bound as usize)
-                    }
-                    ProjectCommand::ImportResourceGraph { .. } => {
-                        crate::domain_preparation::canonical_upper(
-                            adapter.as_ref(),
-                            copy.bytes.materialize(d.max_body_bytes as usize)?,
-                            b,
-                        )?
-                    }
-                    ProjectCommand::ApplySemanticAction { .. } => {
-                        output.resource_output_bound.map(|n| n as usize)
-                    }
-                    _ => None,
-                }
-                .ok_or_else(|| {
-                    refs::invalid("new Full image lacks bounded original factory/remap")
-                })? as u64;
-                refs::require(
-                    canonical_bound > 0 && canonical_bound <= d.max_body_bytes,
-                    "resource canonical controlled output bound",
-                )?;
-                let upper = canonical_bound
-                    .checked_mul(16)
-                    .and_then(|n| n.checked_add(bound.checked_mul(4)?))
-                    .and_then(|n| n.checked_add(65536))
-                    .ok_or_else(|| refs::budget("resource canonical admission"))?;
-                b.work(upper)?;
-                b.stage(upper)?;
-                b.resident(upper)?;
-                let original = copy.bytes.materialize(d.max_body_bytes as usize)?;
-                let (working, canonical) = crate::domain_preparation::with_open_budget(
-                    adapter.as_ref(),
-                    owner,
-                    original,
-                    b,
-                    |_b, original, _bounded| {
-                        let (working, canonical) = crate::domain_preparation::open_canonical_root(
-                            adapter.as_ref(),
-                            owner,
-                            original,
-                            canonical_bound,
-                        )?;
-                        let metrics = working.preparation_metrics();
-                        Ok(((working, canonical), metrics))
-                    },
-                )?;
+                    .ok_or_else(|| {
+                        refs::invalid("new Full image lacks bounded original factory/remap")
+                    })? as u64;
+                    refs::require(
+                        canonical_bound > 0 && canonical_bound <= d.max_body_bytes,
+                        "resource canonical controlled output bound",
+                    )?;
+                    let upper = canonical_bound
+                        .checked_mul(16)
+                        .and_then(|n| n.checked_add(bound.checked_mul(4)?))
+                        .and_then(|n| n.checked_add(65536))
+                        .ok_or_else(|| refs::budget("resource canonical admission"))?;
+                    b.work(upper)?;
+                    b.stage(upper)?;
+                    b.resident(upper)?;
+                    let original = copy.bytes.materialize(d.max_body_bytes as usize)?;
+                    let (working, canonical) = crate::domain_preparation::with_open_budget(
+                        adapter.as_ref(),
+                        owner,
+                        original,
+                        b,
+                        |_b, original, _bounded| {
+                            let (working, canonical) =
+                                crate::domain_preparation::open_canonical_root(
+                                    adapter.as_ref(),
+                                    owner,
+                                    original,
+                                    canonical_bound,
+                                )?;
+                            let metrics = working.preparation_metrics();
+                            Ok(((working, canonical), metrics))
+                        },
+                    )?;
+                    crate::ProjectDocumentBytes::with_baseline(working, canonical)
+                };
+                let working = prepared_bytes
+                    .working_state()
+                    .ok_or_else(|| refs::invalid("resource canonical owning root missing"))?;
                 refs::require(
                     working.schema() == codec.working_schema,
                     "resource full codec",
                 )?;
-                let body = objects.raw(runtime.project, Arc::from(canonical.as_slice()), b)?;
+                let canonical = prepared_bytes.materialize(d.max_body_bytes as usize)?;
+                let body = objects.raw(runtime.project, Arc::from(canonical), b)?;
+                if let Some(proof) = prepared {
+                    proof.validate_raw(&body)?;
+                }
                 let image_id = resource_image_id(
                     runtime.project,
                     input.request.command.command_id,
@@ -1393,7 +1415,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let reference = objects.put(runtime.project, refs::Role::Image, &image, b)?;
                 objects.ledger_image(&reference, &image);
                 images = images.put(image_id.to_string(), reference, b)?;
-                copy.bytes = crate::ProjectDocumentBytes::with_baseline(working, canonical);
+                copy.bytes = prepared_bytes;
                 refs::AuthorOwner {
                     pinned_content,
                     auxiliary,
@@ -1406,6 +1428,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             author = author.put(owner.to_string(), slot_ref, b)?;
             owners.insert(owner, slot);
         }
+        refs::require(
+            output.prepared_canonical.is_none() || prepared_canonical_consumed,
+            "prepared canonical must belong to the one changed active owner",
+        )?;
         refs::require(
             owners.keys().eq(candidate.catalog.assets.keys()),
             "resource active resident owner set",

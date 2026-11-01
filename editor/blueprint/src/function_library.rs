@@ -457,152 +457,260 @@ pub(crate) fn rebind_from_request(
     Ok(())
 }
 
+/// Parsed request material exists only after the owning preparation reservation.
+pub(crate) fn creation_request(
+    request: &SemanticActionRequest,
+) -> Result<(LibraryCatalogEntry, [f32; 2]), ProjectCommandError> {
+    let text = |name: &str, max: usize| -> Result<&str, ProjectCommandError> {
+        match request.arguments.get(&name.parse().unwrap()) {
+            Some(SemanticValue::Text(value)) if value.len() <= max => Ok(value),
+            _ => Err(fail(format!("bounded {name} text required"))),
+        }
+    };
+    let entry = LibraryCatalogEntry {
+        package_source: request_package_source(request)?,
+        library: Arc::new(
+            serde_json::from_str(text("blueprint.library_spec", 1024 * 1024)?)
+                .map_err(|e| fail(format!("invalid library contract: {e}")))?,
+        ),
+        reference: serde_json::from_str(text("blueprint.callable_ref", 4096)?)
+            .map_err(|e| fail(format!("invalid callable reference: {e}")))?,
+    };
+    let coordinate = |key: &str| match request.arguments.get(&key.parse().unwrap()) {
+        Some(SemanticValue::Number(v)) if v.is_finite() && v.abs() <= 10_000_000. => Ok(*v as f32),
+        _ => Err(fail("library node requires finite layout coordinates")),
+    };
+    Ok((
+        entry,
+        [
+            coordinate("blueprint.position_x")?,
+            coordinate("blueprint.position_y")?,
+        ],
+    ))
+}
+
+/// A borrowed semantic plan, before any candidate Definition or node allocation.
+/// A retained exact callable makes metadata unchanged; otherwise Core must use
+/// its existing atomic body/dependency resource transaction.
+pub(crate) struct CreationPlan<'a> {
+    entry: &'a LibraryCatalogEntry,
+    retained: Option<(usize, &'a LibraryImport)>,
+    append_callable: bool,
+}
+impl<'a> CreationPlan<'a> {
+    pub(crate) fn new(
+        imports: &'a [LibraryImport],
+        entry: &'a LibraryCatalogEntry,
+    ) -> Result<Self, ProjectCommandError> {
+        let key = blueprint_definition::LibraryImportSourceKey::for_callable(
+            &entry.library,
+            entry.package_source,
+            &entry.reference.implementation,
+        );
+        let retained = imports
+            .iter()
+            .enumerate()
+            .find_map(|(i, import)| match import.source_key() {
+                Ok(source) if source == key => Some(Ok((i, import))),
+                Err(e) => Some(Err(fail(e.to_string()))),
+                _ => None,
+            })
+            .transpose()?;
+        let mut append_callable = true;
+        if let Some((_, import)) = retained {
+            if import.library != *entry.library || import.package_source != entry.package_source {
+                return Err(fail(
+                    "library release differs from retained snapshot; explicitly rebind first",
+                ));
+            }
+            if let Some(reference) = import
+                .callables
+                .iter()
+                .find(|r| r.identity.function_id == entry.reference.identity.function_id)
+            {
+                if reference != &entry.reference {
+                    return Err(fail(
+                        "function implementation changed; explicitly rebind first",
+                    ));
+                }
+                append_callable = false;
+            }
+        }
+        Ok(Self {
+            entry,
+            retained,
+            append_callable,
+        })
+    }
+    pub(crate) fn metadata_changes(&self) -> bool {
+        self.retained.is_none() || self.append_callable
+    }
+    pub(crate) fn materialize(
+        &self,
+        id: crate::NodeId,
+        fresh_import: crate::LibraryImportId,
+        position: [f32; 2],
+    ) -> Result<(NodeData, crate::NodePresentation), ProjectCommandError> {
+        if position
+            .iter()
+            .any(|v| !v.is_finite() || v.abs() > 10_000_000.)
+        {
+            return Err(fail("invalid library node position"));
+        }
+        // An exact retained callable inherits the owning import's validated
+        // contract. New metadata performs the same complete SDK validation
+        // under the resource producer's already reserved full preparation.
+        if self.metadata_changes() {
+            self.entry.validate().map_err(fail)?;
+        }
+        let fresh;
+        let import = if let Some((_, import)) = self.retained {
+            import
+        } else {
+            fresh = LibraryImport {
+                reference_owner: None,
+                id: fresh_import,
+                library: self.entry.library.as_ref().clone(),
+                callables: vec![self.entry.reference.clone()],
+                package_source: self.entry.package_source,
+            };
+            &fresh
+        };
+        let spec = self
+            .entry
+            .library
+            .functions
+            .iter()
+            .find(|s| s.id == self.entry.reference.identity.function_id)
+            .ok_or_else(|| fail("function absent"))?;
+        let property = LibraryCallProperty {
+            context_target: None,
+            import: Some(import.id),
+            function_id: spec.id.clone(),
+            error_mode: crate::LibraryErrorMode::Propagate,
+            input_overrides: BTreeMap::new(),
+            parameter_overrides: BTreeMap::new(),
+        };
+        let pins = blueprint_definition::library_call_recipe(
+            import,
+            spec,
+            &self.entry.reference,
+            &property,
+        )
+        .and_then(|r| r.emit())
+        .map_err(|e| fail(e.to_string()))?;
+        let mut node = NodeData::new(id, NodeTemplate::LibraryCall);
+        node.title = spec.name.clone();
+        node.property = NodeProperty::LibraryCall(property);
+        node.dynamic_pins = pins;
+        let ids = NamespacedIdGenerator::new(*id.as_raw());
+        node.pins = node
+            .dynamic_pins
+            .iter()
+            .map(|p| ids.derive(format!("pin/{}", p.id)))
+            .collect();
+        let presentation = crate::NodePresentation::for_node(&node, position);
+        Ok((node, presentation))
+    }
+    fn metadata(
+        &self,
+        fresh_import: crate::LibraryImportId,
+    ) -> Option<(Option<usize>, LibraryImport)> {
+        if !self.metadata_changes() {
+            return None;
+        }
+        let (index, mut import) = if let Some((index, import)) = self.retained {
+            (Some(index), import.clone())
+        } else {
+            (
+                None,
+                LibraryImport {
+                    reference_owner: None,
+                    id: fresh_import,
+                    library: self.entry.library.as_ref().clone(),
+                    callables: Vec::new(),
+                    package_source: self.entry.package_source,
+                },
+            )
+        };
+        import.callables.push(self.entry.reference.clone());
+        Some((index, import))
+    }
+}
+
 pub(crate) fn create_from_request(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
     request: &SemanticActionRequest,
 ) -> Result<(), ProjectCommandError> {
-    let text = |name: &str| -> Result<&str, ProjectCommandError> {
-        match request.arguments.get(&name.parse().unwrap()) {
-            Some(SemanticValue::Text(value)) => Ok(value),
-            _ => Err(fail(format!("{name} must be text"))),
-        }
-    };
-    let library_json = text("blueprint.library_spec")?;
-    let reference_json = text("blueprint.callable_ref")?;
-    if library_json.len() > 1024 * 1024 || reference_json.len() > 4096 {
-        return Err(fail("library creation request exceeds byte budget"));
-    }
-    let entry = LibraryCatalogEntry {
-        package_source: request_package_source(request)?,
-        library: Arc::new(
-            serde_json::from_str(library_json)
-                .map_err(|error| fail(format!("invalid library contract: {error}")))?,
-        ),
-        reference: serde_json::from_str(reference_json)
-            .map_err(|error| fail(format!("invalid callable reference: {error}")))?,
-    };
-    entry.validate().map_err(fail)?;
-    let position = ["blueprint.position_x", "blueprint.position_y"].map(|key| {
-        match request.arguments.get(&key.parse().unwrap()) {
-            Some(SemanticValue::Number(value))
-                if value.is_finite() && value.abs() <= 10_000_000.0 =>
-            {
-                Ok(*value as f32)
-            }
-            _ => Err(fail("library node requires finite layout coordinates")),
-        }
-    });
-    let [x, y] = position;
-    create_call(definition, graph, entry, [x?, y?])?;
-    Ok(())
+    let (entry, position) = creation_request(request)?;
+    create_call(definition, graph, entry, position).map(|_| ())
 }
 
-/// Structural creation is atomic and can preserve an unavailable implementation.
-/// Execution always requires a separately resolved catalog.
-pub fn create_call(
+pub(crate) fn create_confirmed(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
-    entry: LibraryCatalogEntry,
+    request: &SemanticActionRequest,
+    birth: &crate::program_adapter::incremental::node_insert::NodeCreateBirth,
+) -> Result<(), ProjectCommandError> {
+    let (entry, position) = creation_request(request)?;
+    let id = crate::project_adapter::confirmed_create_id(request, birth)?;
+    let import = NamespacedIdGenerator::new(*id.as_raw()).derive("library-import");
+    install_call(definition, graph, &entry, position, id, import).map(|_| ())
+}
+
+fn install_call(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    entry: &LibraryCatalogEntry,
     position: [f32; 2],
+    id: crate::NodeId,
+    import_id: crate::LibraryImportId,
 ) -> Result<crate::NodeId, ProjectCommandError> {
-    entry.validate().map_err(fail)?;
-    if position
-        .iter()
-        .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
-    {
-        return Err(fail("invalid library node position"));
-    }
-    let mut candidate = definition.clone();
-    if candidate.graph(graph).is_none() {
+    if definition.graph(graph).is_none() {
         return Err(fail("library node graph is absent"));
     }
-    let source_key = blueprint_definition::LibraryImportSourceKey::for_callable(
-        &entry.library,
-        entry.package_source,
-        &entry.reference.implementation,
-    );
-    let mut existing = None;
-    for (index, import) in candidate.library_imports.iter().enumerate() {
-        if import
-            .source_key()
-            .map_err(|error| fail(error.to_string()))?
-            == source_key
-        {
-            existing = Some(index);
-            break;
+    let plan = CreationPlan::new(&definition.library_imports, entry)?;
+    let (node, presentation) = plan.materialize(id, import_id, position)?;
+    let metadata = plan.metadata(import_id);
+    let mut candidate = definition.clone();
+    if let Some((index, import)) = metadata {
+        if let Some(index) = index {
+            candidate.library_imports[index] = import;
+        } else {
+            candidate.library_imports.push(import);
         }
     }
-    let import_id = if let Some(index) = existing {
-        let import = &mut candidate.library_imports[index];
-        if import.library != *entry.library || import.package_source != entry.package_source {
-            return Err(fail(
-                "library release differs from retained snapshot; explicitly rebind first",
-            ));
-        }
-        if let Some(reference) = import.callables.iter().find(|reference| {
-            reference.identity.function_id == entry.reference.identity.function_id
-        }) {
-            if reference != &entry.reference {
-                return Err(fail(
-                    "function implementation changed; explicitly rebind first",
-                ));
-            }
-        } else {
-            import.callables.push(entry.reference.clone());
-        }
-        import.id
-    } else {
-        let id = SystemIdGenerator.generate();
-        candidate.library_imports.push(LibraryImport {
-            reference_owner: None,
-            id,
-            library: entry.library.as_ref().clone(),
-            callables: vec![entry.reference.clone()],
-            package_source: entry.package_source,
-        });
-        id
-    };
-    let id = SystemIdGenerator.generate();
-    let mut node = NodeData::new(id, NodeTemplate::LibraryCall);
-    node.property = NodeProperty::LibraryCall(LibraryCallProperty {
-        context_target: None,
-        import: Some(import_id),
-        function_id: entry.reference.identity.function_id.clone(),
-        error_mode: crate::LibraryErrorMode::Propagate,
-        input_overrides: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-    });
-    node.title = entry
-        .library
-        .functions
-        .iter()
-        .find(|function| function.id == entry.reference.identity.function_id)
-        .ok_or_else(|| fail("function absent"))?
-        .name
-        .clone();
-    node.dynamic_pins = blueprint_definition::node_signature(&candidate, graph, &node, &[])
-        .map_err(|error| fail(error.to_string()))?;
-    let ids = NamespacedIdGenerator::new(*id.as_raw());
-    node.pins = node
-        .dynamic_pins
-        .iter()
-        .map(|pin| ids.derive(format!("pin/{}", pin.id)))
-        .collect();
-    let presentation = crate::NodePresentation::for_node(&node, position);
     let data = &mut candidate
         .graphs
         .iter_mut()
-        .find(|value| value.id == graph)
+        .find(|g| g.id == graph)
         .unwrap()
         .data;
     data.nodes.push(node);
     data.presentation.nodes.insert(id, presentation);
     candidate
         .validate(Default::default())
-        .map_err(|error| fail(error.to_string()))?;
+        .map_err(|e| fail(e.to_string()))?;
     *definition = candidate;
     Ok(id)
+}
+
+/// Pure utility authoring shares the same plan as the formal Command producer.
+pub fn create_call(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    entry: LibraryCatalogEntry,
+    position: [f32; 2],
+) -> Result<crate::NodeId, ProjectCommandError> {
+    install_call(
+        definition,
+        graph,
+        &entry,
+        position,
+        SystemIdGenerator.generate(),
+        SystemIdGenerator.generate(),
+    )
 }
 
 pub fn scalar_semantic(value: &ScalarValue) -> SemanticValue {

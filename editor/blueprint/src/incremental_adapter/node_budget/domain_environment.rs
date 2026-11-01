@@ -269,8 +269,10 @@ impl EnvironmentSlot {
             &mut dyn ProjectDomainPreparationBudget,
         ) -> Result<&'static ProjectDomainSchema, ProjectCommandError>,
     ) -> Result<(), ProjectCommandError> {
-        if let Some(existing) = self.environment.get() {
-            budget.reserve(0, 0, existing.retained_upper()?)?;
+        if self.environment.get().is_some() {
+            // This only borrows the initialized OnceLock. It creates neither
+            // a value nor a new retained lease. Actual owning-root construction
+            // still includes the environment in its original opening bound.
             return Ok(());
         }
         let cost = catalog_cost::build(
@@ -450,6 +452,103 @@ mod tests {
         println!(
             "ACTUAL_ENVIRONMENT work={} reserved_stage={} resident={} calls={}",
             budget.work, budget.stage, budget.resident, budget.calls
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn repeated_prepared_environment_has_no_factory_allocation_or_new_retention() {
+        let slot = EnvironmentSlot::default();
+        let mut first = Meter {
+            calls: 0,
+            work: 0,
+            stage: 0,
+            resident: 0,
+        };
+        slot.prepare(&mut first, |budget| {
+            crate::schema_environment::prepare(budget)?;
+            crate::schema_environment::require(
+                crate::action_schema_source::ActionSchemaFlavor::CurrentProject,
+            )
+        })
+        .unwrap();
+        assert!(first.calls > 0 && first.resident > 0);
+        let environment = slot.require().unwrap();
+        let owners = Arc::strong_count(&environment);
+        let mut repeat = Meter {
+            calls: 0,
+            work: 0,
+            stage: 0,
+            resident: 0,
+        };
+        let (result, allocations) =
+            crate::program_adapter::incremental::wire_patch::tests::noalloc_wire_hooks::measured(
+                || {
+                    slot.prepare(&mut repeat, |_| {
+                        panic!("initialized environment must not call schema factory")
+                    })
+                },
+            );
+        result.unwrap();
+        assert_eq!(allocations, 0);
+        assert_eq!(Arc::strong_count(&environment), owners);
+        assert_eq!(
+            (repeat.calls, repeat.work, repeat.stage, repeat.resident),
+            (0, 0, 0, 0)
+        );
+        struct Deny;
+        impl ProjectDomainPreparationBudget for Deny {
+            fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
+                Err(invalid("fresh source must pay"))
+            }
+        }
+        let other = EnvironmentSlot::with_source(ImmutableCatalogSource::Frozen {
+            namespace: "qa.environment.other".into(),
+            generation: 9,
+            schema: 1,
+            rules: 1,
+            specs: Arc::from([]),
+        });
+        assert!(
+            other
+                .prepare(&mut Deny, |_| panic!("denied before factory"))
+                .is_err()
+        );
+        assert!(other.require().is_err());
+        let adapter = crate::BlueprintProjectAdapter::new();
+        let mut prep = Meter {
+            calls: 0,
+            work: 0,
+            stage: 0,
+            resident: 0,
+        };
+        adapter.prepare_environment(&mut prep).unwrap();
+        let asset =
+            AssetId::from_raw(cell_id::CellId::from_bytes(935_000_005u128.to_be_bytes()).unwrap());
+        let bytes = adapter.create_document(asset).unwrap();
+        let mut opening = Meter {
+            calls: 0,
+            work: 0,
+            stage: 0,
+            resident: 0,
+        };
+        let bound = adapter
+            .working_state_open_upper_bound(asset, &bytes, &mut opening)
+            .unwrap()
+            .unwrap();
+        let root = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+        let working = root.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        let shared = working
+            .base
+            .environment
+            .as_ref()
+            .unwrap()
+            .retained_upper()
+            .unwrap();
+        assert!(bound.resident_bytes >= shared);
+        assert!(working.retained_native >= shared);
+        println!(
+            "ENVIRONMENT_REPEAT allocations={allocations} calls={} work={} stage={} resident={} strong_owners={} opening_resident={} actual_environment_bound={shared}",
+            repeat.calls, repeat.work, repeat.stage, repeat.resident, owners, bound.resident_bytes
         );
     }
     #[test]

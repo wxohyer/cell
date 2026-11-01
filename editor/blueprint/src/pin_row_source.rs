@@ -57,8 +57,29 @@ pub(crate) struct PinDefinitionSchema {
     fixed_json_native: u64,
     fixed_pretty_extra: u64,
     fixed_pretty_lines: u64,
+    raw_shape: crate::node_row_schema_plan::RawJsonShape,
 }
 impl PinDefinitionSchema {
+    pub(crate) fn raw_shape_upper(
+        &self,
+        count: u64,
+        ids: u64,
+        labels: u64,
+    ) -> Result<crate::node_row_schema_plan::RawJsonShape, &'static str> {
+        let mut shape = self.raw_shape;
+        macro_rules! scale {($($f:ident),*)=>{$(shape.$f=mul(shape.$f,count)?;)*};}
+        scale!(
+            decoded_string_bytes,
+            strings,
+            scalars,
+            values,
+            entries,
+            items,
+            containers
+        );
+        shape.decoded_string_bytes = sum(&[shape.decoded_string_bytes, ids, labels])?;
+        Ok(shape)
+    }
     pub(crate) fn author_upper(
         &self,
         count: u64,
@@ -168,6 +189,8 @@ pub(crate) fn prepare_pin_definition_schema<E>(
             .checked_sub(fixed_compact_bytes)
             .ok_or(RowBuildError::Source("Pin pretty width underflow"))?,
         fixed_pretty_lines: pretty.lines,
+        raw_shape: crate::program_adapter::incremental::node_budget::schema_raw_shape(&source)
+            .map_err(|_| RowBuildError::Source("Pin schema raw shape measurement failed"))?,
     })
 }
 
@@ -225,6 +248,7 @@ pub(crate) fn prepare_all_pin_definition_schema<E>(
     let mut fixed_json_native = 0;
     let mut fixed_pretty_extra = 0;
     let mut fixed_pretty_lines = 0;
+    let mut raw_shape = crate::node_row_schema_plan::RawJsonShape::default();
     for ty in pin_type_codec_sources() {
         for direction in [PinDirection::Input, PinDirection::Output] {
             for port in [None, Some(port)] {
@@ -234,6 +258,16 @@ pub(crate) fn prepare_all_pin_definition_schema<E>(
                 fixed_json_native = fixed_json_native.max(schema.fixed_json_native);
                 fixed_pretty_extra = fixed_pretty_extra.max(schema.fixed_pretty_extra);
                 fixed_pretty_lines = fixed_pretty_lines.max(schema.fixed_pretty_lines);
+                macro_rules! maximum {($($f:ident),*)=>{$(raw_shape.$f=raw_shape.$f.max(schema.raw_shape.$f);)*};}
+                maximum!(
+                    decoded_string_bytes,
+                    strings,
+                    scalars,
+                    values,
+                    entries,
+                    items,
+                    containers
+                );
             }
         }
     }
@@ -243,6 +277,7 @@ pub(crate) fn prepare_all_pin_definition_schema<E>(
         fixed_json_native,
         fixed_pretty_extra,
         fixed_pretty_lines,
+        raw_shape,
     })
 }
 

@@ -32,7 +32,7 @@ fn reserve_default(
         resident_bytes: c.resident_bytes,
     })
 }
-fn family_header(rows: usize) -> Result<u64, ProjectCommandError> {
+pub(super) fn family_header(rows: usize) -> Result<u64, ProjectCommandError> {
     sum(&[
         size_of::<cell_semantics::SemanticSnapshot>() as u64 + 32,
         2 * "cell.blueprint".len() as u64 + 32,

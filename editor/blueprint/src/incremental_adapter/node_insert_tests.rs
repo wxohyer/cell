@@ -563,3 +563,189 @@ fn independent_transition_prepays_new_30k_text_and_cow_paths_as_resident() {
     );
     assert!(upper.resident_bytes >= text.len() as u64 + std::mem::size_of::<NodeData>() as u64);
 }
+
+mod sdk_creation {
+    use super::*;
+    use cell_blueprint_function::{
+        LibraryTarget, NativeLibrary, blueprint_function, blueprint_library,
+    };
+    #[blueprint_function(
+        id = "creation_probe",
+        version = "1.0.0",
+        name = "Unregistered SDK 创建探针",
+        category = "QA",
+        pure,
+        call = "function",
+        deterministic,
+        inputs(value(id = "value")),
+        outputs(result(id = "result"))
+    )]
+    fn probe(value: f64) -> f64 {
+        value * 2.
+    }
+    blueprint_library! { id:"org.qa.g2.creation",namespace:"d46eb7a0-e3b1-489e-88e0-5a670bcbcd42",version:"1.0.0",name:"G2 creation SDK",functions:[probe] }
+    fn entry() -> crate::LibraryCatalogEntry {
+        let library: NativeLibrary = blueprint_library(
+            "g2-creation-test",
+            vec![LibraryTarget::Native, LibraryTarget::Web],
+        )
+        .unwrap();
+        crate::LibraryCatalogEntry {
+            library: Arc::new(library.spec().clone()),
+            reference: library.exact_ref("creation_probe").unwrap(),
+            package_source: None,
+        }
+    }
+    fn request(
+        asset: AssetId,
+        target: GraphTarget,
+        revision: u64,
+        entry: &crate::LibraryCatalogEntry,
+    ) -> Creation {
+        contextual(
+            asset,
+            SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: graph_semantic_ref(asset.into_raw(), target),
+                operation: name("blueprint.library_call_create"),
+                arguments: BTreeMap::from([
+                    (
+                        name("blueprint.library_spec"),
+                        SemanticValue::Text(serde_json::to_string(entry.library.as_ref()).unwrap()),
+                    ),
+                    (
+                        name("blueprint.callable_ref"),
+                        SemanticValue::Text(serde_json::to_string(&entry.reference).unwrap()),
+                    ),
+                    (name("blueprint.position_x"), SemanticValue::Number(43.)),
+                    (name("blueprint.position_y"), SemanticValue::Number(-0.)),
+                ]),
+                expected_revision: Some(revision),
+                dry_run: false,
+            },
+        )
+    }
+    #[test]
+    fn sdk_same_callable_is_local_and_source_tampering_cannot_replay() {
+        let (asset, mut doc, target, empty) = fixture();
+        let entry = entry();
+        let req = request(asset, target, 0, &entry);
+        assert!(
+            prepare_creation(&empty, asset, 0, &req).unwrap().is_none(),
+            "new import must use resource transaction"
+        );
+        let graph = doc.main_graph;
+        crate::function_library::create_call(
+            doc.attachment.inline_definition_mut().unwrap(),
+            graph,
+            entry.clone(),
+            [0.; 2],
+        )
+        .unwrap();
+        let original = encode_program(&doc).unwrap();
+        let body = open_program(asset, &original).unwrap().unwrap();
+        let req = request(asset, target, 1, &entry);
+        super::super::super::COUNTS.with(|c| c.set((0, 0)));
+        let applied = prepare_creation(&body, asset, 1, &req).unwrap().unwrap();
+        let next = body.transition(&applied.delta, false).unwrap();
+        let observed = super::super::super::COUNTS.with(|c| c.get());
+        println!(
+            "G2_CREATION_OBSERVED case=same_callable full_reconstructions={} full_encodes={}",
+            observed.0, observed.1
+        );
+        assert_eq!(
+            observed,
+            (0, 0),
+            "prepare/replay cannot materialize full author"
+        );
+        assert!(applied.delta.get("node_insert").is_some());
+        assert_eq!(apply_records(&original, &applied.diff), next.encode());
+        assert_eq!(
+            apply_records(&next.encode(), &applied.reverse_diff),
+            original
+        );
+        assert_eq!(
+            next.transition(&applied.delta, true).unwrap().encode(),
+            original
+        );
+        let mut forged = applied.delta.clone();
+        forged["node_insert"]["node"]["dynamic_pins"][0]["label"] =
+            serde_json::json!("forged source label");
+        assert!(body.transition(&forged, false).is_err());
+        let mut changed = entry.clone();
+        let mut library = (*changed.library).clone();
+        library.name.push_str(" changed");
+        changed.library = Arc::new(library);
+        assert!(prepare_creation(&body, asset, 1, &request(asset, target, 1, &changed)).is_err());
+        assert_eq!(body.encode(), original);
+    }
+    #[test]
+    fn sdk_creation_same_closure_at_100_and_700_is_bounded_by_actual_shape() {
+        let entry = entry();
+        let mut costs = Vec::new();
+        for count in [100usize, 700] {
+            let (asset, mut doc, target, _) = fixture();
+            let graph = doc.main_graph;
+            crate::function_library::create_call(
+                doc.attachment.inline_definition_mut().unwrap(),
+                graph,
+                entry.clone(),
+                [0.; 2],
+            )
+            .unwrap();
+            let mut ids = SequenceIdGenerator::new(98_700_000);
+            let data = &mut doc.attachment.inline_definition_mut().unwrap().graphs[0].data;
+            while data.nodes.len() < count {
+                let node = NodeData::new(ids.generate(), NodeTemplate::Float);
+                data.push_node(node, [0.; 2]);
+            }
+            let before = encode_program(&doc).unwrap();
+            let body = open_program(asset, &before).unwrap().unwrap();
+            let req = request(asset, target, 1, &entry);
+            let wire = json_len(&req.action) as u64;
+            let upper = node_budget::prepare_for_source(asset, body.as_ref(), &req.action, wire)
+                .unwrap()
+                .unwrap();
+            assert!(
+                upper.work_units <= 256 << 20
+                    && upper.staged_bytes <= 64 << 20
+                    && upper.resident_bytes <= 64 << 20
+            );
+            super::super::super::COUNTS.with(|c| c.set((0, 0)));
+            let applied = prepare_creation(&body, asset, 1, &req).unwrap().unwrap();
+            let next = body.transition(&applied.delta, false).unwrap();
+            let observed = super::super::super::COUNTS.with(|c| c.get());
+            println!(
+                "G2_CREATION_OBSERVED nodes={count} full_reconstructions={} full_encodes={}",
+                observed.0, observed.1
+            );
+            assert_eq!(observed, (0, 0));
+            let replay = body
+                .transition_upper_bound(&applied.delta, false, json_len(&applied.delta) as u64)
+                .unwrap()
+                .unwrap();
+            assert!(
+                replay.work_units <= 256 << 20
+                    && replay.staged_bytes <= 64 << 20
+                    && replay.resident_bytes <= 64 << 20
+            );
+            assert_eq!(apply_records(&before, &applied.diff), next.encode());
+            assert_eq!(apply_records(&next.encode(), &applied.reverse_diff), before);
+            println!(
+                "G2_CREATION_COST nodes={count} pins={} delta={} paired_diff={} prepare={upper:?} transition={replay:?}",
+                applied.delta["node_insert"]["node"]["pins"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                json_len(&applied.delta),
+                json_len(&applied.diff) + json_len(&applied.reverse_diff)
+            );
+            costs.push(upper);
+        }
+        assert!(
+            costs[1].work_units < costs[0].work_units * 2,
+            "same local closure must not scale with whole graph"
+        );
+        assert!(costs[1].staged_bytes < costs[0].staged_bytes * 2);
+    }
+}

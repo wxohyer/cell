@@ -454,6 +454,7 @@ pub(super) fn try_typed_before_witness(
     };
     let adapter = refs::adapter(&input.source, *asset, &input.domains)?.clone();
     let full_supported = adapter.supports_full_action(action);
+    let resource_supported = adapter.supports_resource_action(action);
     let profile = adapter
         .persistence_descriptor()
         .ok_or_else(|| refs::invalid("Full descriptor missing"))?;
@@ -486,7 +487,9 @@ pub(super) fn try_typed_before_witness(
         None
     };
     if !full_supported && typed_upper.is_none() {
-        // 未 opt-in 新计量的原 Adapter 完全保留 Session 的旧 typed 路线。
+        // Resource-only adapters without a typed A keep their original lane.
+        // A resource capability alone never opts into ordinary DomainFull or
+        // calls a reducer that was not declared by its bounded typed plan.
         return Ok(DomainTypedAttempt::DeferredLegacy);
     }
     if let Some(upper) = typed_upper {
@@ -513,10 +516,10 @@ pub(super) fn try_typed_before_witness(
             return Ok(DomainTypedAttempt::Typed(applied));
         }
     }
-    if !full_supported {
+    if !full_supported && !resource_supported {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
-            "unsupported typed action without Full producer",
+            "unsupported typed action without explicit complete producer",
         ));
     }
     Ok(DomainTypedAttempt::FullNeeded {

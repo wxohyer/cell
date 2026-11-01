@@ -62,6 +62,15 @@ struct ResolvedSaved {
     reference: ObjectRef,
     body: ProjectDocumentBytes,
 }
+// Only the current owned resource-source witness opts into this local capture.
+// Every ordinary/cold Images initializer leaves it None.
+struct ResourcePinCapture {
+    request: crate::history::reference_domain_resource::ResourcePinsRequest,
+    value: Option<(
+        Vec<crate::ProjectDomainAssetReference>,
+        crate::history::reference_pin_closure::PinnedClosure,
+    )>,
+}
 struct Images<'a, S> {
     storage: &'a S,
     project: db::ProjectId,
@@ -84,6 +93,8 @@ struct Images<'a, S> {
     entry_reuse: Option<entry_reuse::EntryReuse<'a>>,
     // 仅独立Save N借同job已验证M的Diff数据；不参与EntryReuse或作者准入。
     diff_source: Option<&'a ValidatedState>,
+    pin_capture: Option<ResourcePinCapture>,
+    descriptor_roots: crate::history::reference_pin_closure::DescriptorRoots,
 }
 impl<S: AsyncStorage> Images<'_, S> {
     fn cold_index(&self) -> Result<&Index> {
@@ -478,12 +489,17 @@ impl<S: AsyncStorage> Images<'_, S> {
             .insert((selection.owner, selection.revision), resolved.clone());
         Ok(resolved)
     }
-    async fn verify_resolved_pins(&self, image: &ResolvedImage, b: &mut Budget) -> Result<()> {
+    async fn verify_resolved_pins(&mut self, image: &ResolvedImage, b: &mut Budget) -> Result<()> {
         let root = image
             .body
             .working_state()
             .ok_or_else(|| invalid("pinned source typed root missing"))?;
-        let expected = crate::history::reference_pin_closure::resolve(
+        let cache = if self.warm_images.is_none() && self.index.is_some() {
+            Some(&mut self.descriptor_roots)
+        } else {
+            None
+        };
+        let expected = crate::history::reference_pin_closure::resolve_with_roots(
             self.storage,
             &ObjectBatch::default(),
             self.state,
@@ -491,14 +507,14 @@ impl<S: AsyncStorage> Images<'_, S> {
             root.referenced_assets(),
             None,
             b,
+            cache,
         )
-        .await?
-        .blobs;
+        .await?;
         require(
-            expected == image.record.pinned_content,
+            expected.blobs == image.record.pinned_content,
             "Image complete exact pinned content closure",
         )?;
-        for blob in expected {
+        for blob in &expected.blobs {
             let reference = ObjectRef {
                 role: Role::RawBody,
                 version: VERSION,
@@ -514,6 +530,34 @@ impl<S: AsyncStorage> Images<'_, S> {
                 b,
             )
             .await?;
+        }
+        if let Some(capture) = self
+            .pin_capture
+            .as_mut()
+            .filter(|capture| capture.request.owner == image.record.owner)
+        {
+            let roots = root.referenced_assets();
+            let native = roots
+                .iter()
+                .try_fold(
+                    std::mem::size_of::<ResourcePinCapture>() as u64,
+                    |sum, reference| {
+                        let text = match &reference.expected_kind {
+                            Some(db::AssetKind::Custom(kind)) => kind.len() as u64,
+                            _ => 0,
+                        };
+                        sum.checked_add(
+                            (4 * std::mem::size_of::<crate::ProjectDomainAssetReference>() + 128)
+                                as u64,
+                        )?
+                        .checked_add(text.checked_mul(2)?)
+                    },
+                )
+                .ok_or_else(|| budget("resource pin capture metadata"))?;
+            b.work(native)?;
+            b.stage(native)?;
+            b.resident(native)?;
+            capture.value = Some((roots.to_vec(), expected));
         }
         Ok(())
     }
@@ -743,8 +787,12 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     related_images: &[IndexMembership],
     warm_images: Box<super::warm_image_lookup::WarmImageLookup>,
+    capture: Option<crate::history::reference_domain_resource::ResourcePinsRequest>,
     b: &mut Budget,
-) -> Result<ObjectBatch> {
+) -> Result<(
+    ObjectBatch,
+    Option<crate::history::reference_domain_resource::VerifiedResourcePins>,
+)> {
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
     warm_images.matches_source(project, source, &header.images)?;
@@ -775,6 +823,11 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
         retained_canonical_bytes: 0,
         causes: Default::default(),
         entry_reuse: None,
+        pin_capture: capture.map(|request| ResourcePinCapture {
+            request,
+            value: None,
+        }),
+        descriptor_roots: Default::default(),
         diff_source: None,
     };
     let related = save_witness::verify_related_metadata(
@@ -787,9 +840,48 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
         b,
     )
     .await?;
+    let mut verified_pins = None;
     for (id, (reference, image)) in related {
-        images.get_exact(&reference, id, image.owner, b).await?;
+        let found = images.get_exact(&reference, id, image.owner, b).await?;
+        if let Some(capture) = images
+            .pin_capture
+            .as_mut()
+            .filter(|capture| capture.request.image == id)
+        {
+            require(
+                found.record.owner == capture.request.owner
+                    && found.record.author_revision == capture.request.revision,
+                "resource pin capture exact owner image revision",
+            )?;
+            if let Some((roots, closure)) = capture.value.take() {
+                require(
+                    found
+                        .body
+                        .working_state()
+                        .is_some_and(|root| root.referenced_assets() == roots.as_slice())
+                        && closure.blobs == found.record.pinned_content,
+                    "resource pin capture exact resolved roots/content",
+                )?;
+                let metadata = std::mem::size_of::<
+                    crate::history::reference_domain_resource::VerifiedResourcePins,
+                >() as u64;
+                b.work(metadata)?;
+                b.stage(metadata)?;
+                b.resident(metadata)?;
+                verified_pins = Some(
+                    crate::history::reference_domain_resource::VerifiedResourcePins::new(
+                        capture.request,
+                        source.clone(),
+                        header.catalog.clone(),
+                        found.record,
+                        roots,
+                        closure,
+                    ),
+                );
+            }
+        }
     }
+    images.pin_capture = None;
     images.hydrate_archive(&header.archive, catalog, b).await?;
     let selected: db::ResourceCatalog = codec::read(
         &view,
@@ -804,7 +896,7 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     images
         .hydrate_archive(&header.selected_archive, layer.as_ref(), b)
         .await?;
-    Ok(images.ledger)
+    Ok((images.ledger, verified_pins))
 }
 
 pub(crate) struct Loaded {
@@ -2092,6 +2184,8 @@ async fn state_with_prior<S: AsyncStorage>(
         retained_canonical_bytes: 0,
         causes: Default::default(),
         entry_reuse,
+        pin_capture: None,
+        descriptor_roots: Default::default(),
         diff_source,
     };
     for (&owner, slot) in &owners {
@@ -4433,6 +4527,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         retained_canonical_bytes: 0,
         causes: Default::default(),
         entry_reuse: None,
+        pin_capture: None,
+        descriptor_roots: Default::default(),
         diff_source: None,
     };
     let mut physical_selections = BTreeMap::new();

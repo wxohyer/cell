@@ -1,0 +1,12 @@
+[package]
+name = "cell_generic_sdk_qa_fixture"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cell_blueprint_function = { path = "../../../../../../blueprint_function" }

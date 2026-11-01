@@ -11,6 +11,7 @@ use std::mem::size_of;
 /// 结构费用输入交给原 preparation sink；不在此建立另一套预算或额度。
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct SignatureCacheCharge {
+    pub work_units: u64,
     pub map_len_after: usize,
     pub map_entry_native: usize,
     pub owned_text_bytes: usize,
@@ -270,6 +271,8 @@ pub(super) struct SignatureMetrics {
     max_callable_entries: usize,
     max_callable_profile_bytes: usize,
     sort_metadata_nodes: u64,
+    library_creation: Option<node_budget::LibraryCreationMetrics>,
+    library_source_native: u64,
 }
 impl SignatureMetrics {
     /// 每次结构访问/索引 append/owner 分配均先调用原 preparation reserve。
@@ -310,6 +313,8 @@ impl SignatureMetrics {
             max_callable_entries: 0,
             max_callable_profile_bytes: 0,
             sort_metadata_nodes: 0,
+            library_creation: None,
+            library_source_native: 0,
         };
         let definition = result.base.document.definition();
         reserve(SignatureCacheCharge {
@@ -355,10 +360,18 @@ impl SignatureMetrics {
         }
         result.sort_metadata_nodes = metadata as u64;
         result.build(reserve)?;
+        result.library_source_native =
+            node_budget::native(&result.base.document.definition().library_imports, true)?;
         Ok(Arc::new(result))
     }
     /// Actual immutable index cardinalities and source text widths; no library
     /// or function directory is scanned while admitting a public field.
+    pub(super) fn library_creation_profile(&self) -> Option<&node_budget::LibraryCreationMetrics> {
+        self.library_creation.as_ref()
+    }
+    pub(super) fn library_creation_source_native(&self) -> u64 {
+        self.library_source_native
+    }
     pub(super) fn library_lookup_upper(
         &self,
         function_id_bytes: usize,
@@ -442,28 +455,33 @@ impl SignatureMetrics {
         graph: GraphId,
         node: SignatureNodeView<'_>,
     ) -> Result<SignatureShape, DefinitionError> {
-        self.recipe(graph, node)?
-            .shape_upper(&|source: SignatureSlice<'_>| {
-                let key = source.key();
-                let upper = SignatureSliceKey {
-                    len: usize::MAX,
-                    ..key
-                };
-                self.sources
-                    .get(&key)
-                    .or_else(|| {
-                        self.sources
-                            .range(..=upper)
-                            .next_back()
-                            .and_then(|(_, proof)| proof.covers(source).then_some(proof))
-                    })
-                    .cloned()
-                    .ok_or_else(|| {
-                        invalid_source(
-                            "signature source was not measured in the current immutable owner",
-                        )
-                    })
-            })
+        self.recipe_shape(&self.recipe(graph, node)?)
+    }
+    pub(super) fn recipe_shape(
+        &self,
+        recipe: &SignatureRecipe<'_>,
+    ) -> Result<SignatureShape, DefinitionError> {
+        recipe.shape_upper(&|source: SignatureSlice<'_>| {
+            let key = source.key();
+            let upper = SignatureSliceKey {
+                len: usize::MAX,
+                ..key
+            };
+            self.sources
+                .get(&key)
+                .or_else(|| {
+                    self.sources
+                        .range(..=upper)
+                        .next_back()
+                        .and_then(|(_, proof)| proof.covers(source).then_some(proof))
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    invalid_source(
+                        "signature source was not measured in the current immutable owner",
+                    )
+                })
+        })
     }
     fn source(
         &mut self,
@@ -807,6 +825,41 @@ impl SignatureMetrics {
                     },
                     reserve,
                 )?;
+                if let Some(&exact_index) = exact.get(function.id.as_str()) {
+                    reserve(SignatureCacheCharge {
+                        source_visits: 1,
+                        work_units: node_budget::library_creation_measure_work(
+                            function.id.len() + function.name.len(),
+                        )?,
+                        temporary_native: function.id.len() + function.name.len() + 256,
+                        ..Default::default()
+                    })?;
+                    let property = blueprint_definition::LibraryCallProperty {
+                        context_target: None,
+                        import: Some(import.id),
+                        function_id: function.id.clone(),
+                        error_mode: LibraryErrorMode::Propagate,
+                        input_overrides: BTreeMap::new(),
+                        parameter_overrides: BTreeMap::new(),
+                    };
+                    let recipe = blueprint_definition::library_call_recipe(
+                        import,
+                        function,
+                        &import.callables[exact_index],
+                        &property,
+                    )
+                    .map_err(|e| super::invalid(e.to_string()))?;
+                    let shape = self
+                        .recipe_shape(&recipe)
+                        .map_err(|e| super::invalid(e.to_string()))?;
+                    let metrics = node_budget::LibraryCreationMetrics::from_source(
+                        import.id, function, property, shape,
+                    )?;
+                    self.library_creation = Some(
+                        self.library_creation
+                            .map_or(metrics, |old| old.maximum(metrics)),
+                    );
+                }
             }
             self.max_callable_entries = self.max_callable_entries.max(functions.len());
             self.callables.entry(import.id).or_insert(functions);
@@ -1110,6 +1163,7 @@ mod tests {
             registry: Arc::new(BlueprintNodeRegistry::new()),
             environment: None,
             retained_native: 0,
+            author_document_native: 0,
             create_profiles: node_budget::CreateProfiles::default(),
         })
     }

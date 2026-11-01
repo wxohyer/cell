@@ -805,7 +805,10 @@ impl NodeInsert {
         }
         let request = &self.node_insert.request;
         if request.target != self.graph
-            || request.operation.as_str() != "blueprint.node_create"
+            || !matches!(
+                request.operation.as_str(),
+                "blueprint.node_create" | "blueprint.library_call_create"
+            )
             || request.expected_revision.is_none()
             || request.dry_run
         {
@@ -813,17 +816,14 @@ impl NodeInsert {
         }
         self.target()?;
         cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
-        let (node, presentation) = crate::project_adapter::planned_node_create(
-            &BlueprintNodeRegistry::new(),
-            request,
-            false,
-            &self.node_insert.birth,
-        )?;
-        if !exact_json_eq(&node, &self.node_insert.node)
-            || !exact_json_eq(&presentation, &self.node_insert.presentation)
+        let node = &self.node_insert.node;
+        if node.id != crate::project_adapter::confirmed_create_id(request, &self.node_insert.birth)?
         {
-            return Err(invalid("insert differs from its confirmed default node"));
+            return Err(invalid("insert deterministic birth differs"));
         }
+        // Source-independent codec validation never authorizes a default or SDK
+        // body. Both accepted transition and cold replay reconstruct it below
+        // against the owning retained imports and the same semantic plan.
         node.validate().map_err(|e| invalid(e.to_string()))?;
         if self.node_insert.before_count >= DefinitionLimits::default().nodes
             || (self.node_insert.before_count == 0) != self.node_insert.previous.is_none()
@@ -994,12 +994,16 @@ impl Working {
             .function_graphs
             .get(&graph)
             .expect("cold graph metadata");
-        let (node, presentation) = crate::project_adapter::planned_node_create(
+        let Some((node, presentation)) = crate::project_adapter::planned_create_for_definition(
+            self.base.document.definition(),
             &self.base.registry,
             request,
             function_graph,
             &birth,
-        )?;
+        )?
+        else {
+            return Ok(None);
+        };
         // Prepare is always fresh. Only replay of this exact accepted patch can
         // restore a retired collection slot and its retained exact value.
         if !matches!(members.status(&node.id), MemberStatus::Missing)
@@ -1114,7 +1118,8 @@ impl Working {
             .ok_or_else(|| invalid("insert graph missing"))?;
         let image = &delta.node_insert;
         let key = (graph, image.node.id);
-        let planned = crate::project_adapter::planned_node_create(
+        let planned = crate::project_adapter::planned_create_for_definition(
+            self.base.document.definition(),
             &self.base.registry,
             &image.request,
             *self
@@ -1123,7 +1128,8 @@ impl Working {
                 .get(&graph)
                 .expect("cold graph metadata"),
             &image.birth,
-        )?;
+        )?
+        .ok_or_else(|| invalid("insert cannot change owning import metadata"))?;
         if !exact_json_eq(&planned.0, &image.node)
             || !exact_json_eq(&planned.1, &image.presentation)
         {

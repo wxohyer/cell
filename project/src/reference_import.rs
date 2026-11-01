@@ -107,6 +107,7 @@ pub(super) async fn prepare_import_proposal<S: AsyncStorage>(
         import: Some(ImportPreparedProof { manifest, proof }),
         pinned_content,
         resource_output_bound: None,
+        prepared_canonical: None,
     })
 }
 

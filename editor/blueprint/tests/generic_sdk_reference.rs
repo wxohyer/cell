@@ -1332,3 +1332,676 @@ fn generic_sdk_reference_native_child() {
     assert!(dir.starts_with(Path::new(TASK).join("acceptance")));
     pollster::block_on(child(&dir));
 }
+
+const G2_TASK: &str = "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101";
+fn g2_request(
+    asset: db::AssetId,
+    author: &ProjectAuthorDocument,
+    entry: LibraryCatalogEntry,
+) -> SemanticActionRequest {
+    let bytes = raw(author);
+    let doc = decode_program(&bytes).unwrap();
+    let (_, editor) = prepared_adapter().decode_graph(&bytes, None).unwrap();
+    let plan = author_commands::BlueprintAuthorPlan::from_kind_for_graph(
+        asset,
+        target(&doc),
+        &editor,
+        BlueprintEditKind::CreateLibraryCall {
+            entry,
+            position: math::Vec2::new(280., 80.),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    SemanticActionRequest {
+        request_id: SystemIdGenerator.generate(),
+        target: plan.target,
+        operation: plan.operation.parse().unwrap(),
+        arguments: plan.arguments,
+        expected_revision: Some(author.document.revision),
+        dry_run: false,
+    }
+}
+fn g2_receipt_records(
+    asset: db::AssetId,
+    before: &ProjectAuthorDocument,
+    after: &ProjectAuthorDocument,
+    created: &NodeData,
+    result: &ProjectSessionEditResult,
+) {
+    let old = decode_program(&raw(before)).unwrap();
+    let new = decode_program(&raw(after)).unwrap();
+    let adapter = prepared_adapter();
+    let old_snapshot = adapter
+        .author_snapshot(asset, &raw(before), before.document.revision)
+        .unwrap();
+    let new_snapshot = adapter
+        .author_snapshot(asset, &raw(after), after.document.revision)
+        .unwrap();
+    let diff = receipt_diff(result, asset);
+    if old.attachment.inline_definition().unwrap().library_imports
+        != new.attachment.inline_definition().unwrap().library_imports
+    {
+        assert_complete_diff(
+            diff,
+            &diff_complete_snapshots(&old_snapshot, &new_snapshot).unwrap(),
+        );
+        assert!(
+            serde_json::to_string(diff)
+                .unwrap()
+                .contains("behavior.attachment_record"),
+            "first metadata change uses complete resource candidate"
+        );
+    } else {
+        let text = serde_json::to_string(diff).unwrap();
+        assert!(
+            !text.contains("behavior.graph_record") && !text.contains("behavior.attachment_record"),
+            "same callable must retain local NodeInsert receipt"
+        );
+        let graph = target(&new);
+        let mut refs = vec![node_semantic_ref(asset.into_raw(), graph, created.id)];
+        refs.extend(
+            created
+                .pins
+                .iter()
+                .map(|pin| pin_semantic_ref(asset.into_raw(), graph, created.id, *pin)),
+        );
+        assert_eq!(
+            diff.changes.len(),
+            refs.len() + 4,
+            "exact complete new node/Pin family plus three records and graph count"
+        );
+        for reference in refs {
+            let expected = new_snapshot
+                .nodes
+                .iter()
+                .find(|n| n.reference == reference)
+                .unwrap();
+            assert_eq!(diff.changes.iter().filter(|change|matches!(change,SemanticChange::NodeAdded{node} if node.as_ref()==expected)).count(),1);
+        }
+        let mut reconstructed = old.clone();
+        let data = &mut reconstructed
+            .attachment
+            .inline_definition_mut()
+            .unwrap()
+            .graphs
+            .iter_mut()
+            .find(|g| g.id == new.main_graph)
+            .unwrap()
+            .data;
+        for property in [
+            "behavior.node_record",
+            "behavior.node_presentation",
+            "behavior.node_order_anchor",
+        ] {
+            let values: Vec<_> = diff
+                .changes
+                .iter()
+                .filter_map(|change| match change {
+                    SemanticChange::PropertyChanged {
+                        property: name,
+                        before: None,
+                        after: Some(SemanticValue::Text(text)),
+                        ..
+                    } if name.as_str() == property => Some(text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(values.len(), 1);
+            match property {
+                "behavior.node_record" => data.nodes.push(serde_json::from_str(values[0]).unwrap()),
+                "behavior.node_presentation" => {
+                    let presentation: Option<NodePresentation> =
+                        serde_json::from_str(values[0]).unwrap();
+                    if let Some(p) = presentation {
+                        data.presentation.nodes.insert(created.id, p);
+                    }
+                }
+                _ => {
+                    let anchor: serde_json::Value = serde_json::from_str(values[0]).unwrap();
+                    assert_eq!(
+                        anchor["previous"],
+                        serde_json::to_value(
+                            old.attachment
+                                .inline_definition()
+                                .unwrap()
+                                .graph(old.main_graph)
+                                .unwrap()
+                                .nodes
+                                .last()
+                                .unwrap()
+                                .id
+                        )
+                        .unwrap()
+                    );
+                    assert!(anchor["next"].is_null());
+                }
+            }
+        }
+        assert_eq!(
+            encode_program(&reconstructed).unwrap(),
+            raw(after),
+            "local records alone reconstruct the exact complete author"
+        );
+    }
+}
+async fn g2_create_checked(
+    s: &ProjectSessionHandle,
+    asset: db::AssetId,
+    entry: LibraryCatalogEntry,
+    dir: &Path,
+    label: &str,
+) {
+    let before = author(s, asset).await;
+    let b = decode_program(&raw(&before)).unwrap();
+    let history = s.history_state().unwrap();
+    let request = g2_request(asset, &before, entry);
+    // Independent read-oracle reservation; this materialized source grants no
+    // credit to the actual command. Author read DTOs intentionally lack the
+    // session's indexed Working root, so never silently skip diagnostics.
+    {
+        let adapter = prepared_adapter();
+        let body = raw(&before);
+        let mut budget = OracleBudget::default();
+        let upper = adapter
+            .working_state_open_upper_bound(asset, &body, &mut budget)
+            .unwrap()
+            .unwrap();
+        budget
+            .reserve(upper.work_units, upper.staged_bytes, upper.resident_bytes)
+            .unwrap();
+        let source = adapter.open_working_state(asset, &body).unwrap().unwrap();
+        let wire = serde_json::to_vec(&request).unwrap().len() as u64;
+        println!(
+            "G2_ADMISSION_ORACLE label={label} encoded={} retained={:?} typed={:?} resource={:?}",
+            source.encoded_size_upper_bound(),
+            source.retained_root_upper_bound(),
+            adapter
+                .typed_action_upper_bound(
+                    asset,
+                    source.as_ref(),
+                    before.document.revision,
+                    &request,
+                    wire
+                )
+                .unwrap(),
+            adapter
+                .resource_action_upper_bound(source.as_ref(), &request, wire)
+                .unwrap()
+        );
+    }
+    let result = edit(
+        s,
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: request.clone(),
+        },
+    )
+    .await;
+    assert_eq!(result.to.seq, result.from.seq + 1);
+    assert_eq!(result.history.undo_len, history.undo_len + 1);
+    let after = author(s, asset).await;
+    let a = decode_program(&raw(&after)).unwrap();
+    let bd = b.attachment.inline_definition().unwrap();
+    let ad = a.attachment.inline_definition().unwrap();
+    assert_eq!(
+        ad.graph(a.main_graph).unwrap().nodes.len(),
+        bd.graph(b.main_graph).unwrap().nodes.len() + 1
+    );
+    assert!(!ad.library_imports.is_empty());
+    let created = ad.graph(a.main_graph).unwrap().nodes.last().unwrap();
+    assert_eq!(created.template, NodeTemplate::LibraryCall);
+    assert_eq!(
+        blueprint_definition::node_signature(ad, a.main_graph, created, &[]).unwrap(),
+        created.dynamic_pins
+    );
+    assert_eq!(created.pins.len(), created.dynamic_pins.len());
+    assert!(!created.pins.is_empty());
+    for graph in &bd.graphs {
+        for node in &graph.data.nodes {
+            assert_eq!(
+                node,
+                ad.graph(graph.id)
+                    .unwrap()
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == node.id)
+                    .unwrap()
+            );
+        }
+    }
+    g2_receipt_records(asset, &before, &after, created, &result);
+    let undo = edit(s, ProjectCommand::Undo).await;
+    assert_eq!(raw(&author(s, asset).await), raw(&before));
+    let reverse = receipt_diff(&undo, asset);
+    let redo = edit(s, ProjectCommand::Redo).await;
+    assert_eq!(raw(&author(s, asset).await), raw(&after));
+    assert_complete_diff(receipt_diff(&redo, asset), receipt_diff(&result, asset));
+    assert!(!reverse.changes.is_empty());
+    json(
+        &dir.join(format!("g2-{label}.json")),
+        &serde_json::json!({"request":request,"result":result,"undo":undo,"redo":redo,
+        "created":created,"before":raw(&before),"after":raw(&after),"source":"formal blueprint.library_call_create, original empty Program, no caller import"}),
+    );
+}
+async fn g2_second_source(
+    s: &ProjectSessionHandle,
+    asset: db::AssetId,
+    affine_source: blueprint_definition::LibraryPackageSource,
+    dir: &Path,
+) {
+    let archive = std::fs::read("/Volumes/App/codex/cell-blueprint-storage-700-20261030/s5-sdk-fixtures-20261101/second/signal.cellfn").unwrap();
+    assert_eq!(archive.len(), 160829);
+    assert_eq!(
+        db::BlobId::for_bytes(&archive).hex(),
+        "4eff945122213dea8e9602cfca5bfed354d87aefb45eb1fd00aa10e567406313"
+    );
+    let descriptor = FunctionPackageDocument::from_archive(&archive).unwrap();
+    let original = raw(&author(s, asset).await);
+    let package = prepare_function_package_import_retained(
+        s.as_ref(),
+        &archive,
+        ProjectEntryRef::Project {
+            id: s.manifest().project_id,
+        },
+        db::AssetPath::new("Signal.cellfunclib").unwrap(),
+        "Second external SDK with two functions".into(),
+        s.current_project_revision().unwrap(),
+        OperationContext::default(),
+    )
+    .await
+    .unwrap();
+    let identity = *package
+        .prepared
+        .preview()
+        .imported_assets
+        .values()
+        .next()
+        .unwrap();
+    let result = s.apply_prepared(package.prepared).await.unwrap();
+    assert_eq!(
+        result.status,
+        ProjectCommandStatus::AcceptedInSession,
+        "{:?}",
+        result.diagnostics
+    );
+    preserve(s, asset).await;
+    assert_eq!(
+        raw(&author(s, asset).await),
+        original,
+        "second package import cannot manufacture caller nodes"
+    );
+    let source = blueprint_definition::LibraryPackageSource {
+        project: s.manifest().project_id.into_raw(),
+        asset: identity.asset.into_raw(),
+        revision: saved(s, identity.asset).await.revision.into_raw(),
+    };
+    let entries = descriptor.catalog_entries(source).unwrap();
+    assert_eq!(entries.len(), 2);
+    let first = entries
+        .iter()
+        .find(|e| e.reference.identity.function_id == "piecewise_soft_limit")
+        .unwrap()
+        .clone();
+    let second = entries
+        .iter()
+        .find(|e| e.reference.identity.function_id == "threshold_reached")
+        .unwrap()
+        .clone();
+    g2_create_checked(s, asset, first, dir, "second-source-first").await;
+    g2_create_checked(s, asset, second.clone(), dir, "same-import-new-callable").await;
+    g2_create_checked(s, asset, second.clone(), dir, "second-callable-repeat").await;
+    let current = author(s, asset).await;
+    let doc = decode_program(&raw(&current)).unwrap();
+    let imports = &doc.attachment.inline_definition().unwrap().library_imports;
+    assert_eq!(imports.len(), 2);
+    assert_ne!(imports[0].id, imports[1].id);
+    assert_ne!(
+        imports[0].source_key().unwrap(),
+        imports[1].source_key().unwrap()
+    );
+    assert!(
+        imports
+            .iter()
+            .any(|i| i.package_source == Some(affine_source) && i.callables.len() == 1)
+    );
+    assert!(
+        imports
+            .iter()
+            .any(|i| i.package_source == Some(source) && i.callables.len() == 2)
+    );
+    let cursor = s.edit_cursor().unwrap();
+    let history = s.history_state().unwrap();
+    let mut wrong = second;
+    wrong.package_source = Some(affine_source);
+    let rejection = s
+        .accept_session_edit(
+            SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: g2_request(asset, &current, wrong),
+            },
+            "Reject second library under affine descriptor".into(),
+            s.current_project_revision().unwrap(),
+            cursor,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejection.status, ProjectSessionEditStatus::Rejected);
+    assert_eq!(s.edit_cursor().unwrap(), cursor);
+    assert_eq!(s.history_state().unwrap(), history);
+    assert_eq!(raw(&author(s, asset).await), raw(&current));
+    json(
+        &dir.join("g2-second-source-proof.json"),
+        &serde_json::json!({"source":source,"affine_source":affine_source,"imports":imports,"wrong_source_rejection":rejection}),
+    );
+}
+
+async fn g2_package_only_seed(
+    dir: &Path,
+) -> (
+    ProjectStoreProviderHandle,
+    ProjectSessionHandle,
+    db::AssetId,
+    LibraryCatalogEntry,
+    blueprint_definition::LibraryPackageSource,
+) {
+    let p = provider(dir);
+    let s = ProjectLifecycleCommands::trusted_local(p.as_ref())
+        .execute(ProjectLifecycleRequest::create_with_profile(
+            ProjectCreateRequest {
+                name: "Formal SDK creation G2".into(),
+                locator: Some(ProjectLocator::DesktopPath(dir.join("sdk.cell"))),
+            },
+            PROFILE.into(),
+        ))
+        .await
+        .into_session()
+        .unwrap();
+    let asset = *s.current_catalog().unwrap().assets.keys().next().unwrap();
+    let empty = raw(&author(&s, asset).await);
+    assert!(
+        decode_program(&empty)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .library_imports
+            .is_empty()
+    );
+    let archive = std::fs::read(Path::new(TASK).join("sdk-fixture/affine.cellfn")).unwrap();
+    let descriptor = FunctionPackageDocument::from_archive(&archive).unwrap();
+    let package = prepare_function_package_import_retained(
+        s.as_ref(),
+        &archive,
+        ProjectEntryRef::Project {
+            id: s.manifest().project_id,
+        },
+        db::AssetPath::new("Original.cellfunclib").unwrap(),
+        "G2 external affine SDK".into(),
+        s.current_project_revision().unwrap(),
+        OperationContext::default(),
+    )
+    .await
+    .unwrap();
+    let imported = *package
+        .prepared
+        .preview()
+        .imported_assets
+        .values()
+        .next()
+        .unwrap();
+    let r = s.apply_prepared(package.prepared).await.unwrap();
+    assert_eq!(
+        r.status,
+        ProjectCommandStatus::AcceptedInSession,
+        "{:?}",
+        r.diagnostics
+    );
+    preserve(&s, asset).await;
+    let package_saved = saved(&s, imported.asset).await;
+    assert_eq!(
+        raw(&author(&s, asset).await),
+        empty,
+        "package import cannot manufacture a caller graph"
+    );
+    let source = blueprint_definition::LibraryPackageSource {
+        project: s.manifest().project_id.into_raw(),
+        asset: imported.asset.into_raw(),
+        revision: package_saved.revision.into_raw(),
+    };
+    let entry = descriptor
+        .catalog_entries(source)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.reference.identity.function_id == "affine_mix")
+        .unwrap();
+    (p, s, asset, entry, source)
+}
+
+async fn g2_parent(dir: &Path) {
+    let (p, s, asset, entry, source) = g2_package_only_seed(dir).await;
+    g2_create_checked(&s, asset, entry.clone(), dir, "first").await;
+    g2_create_checked(&s, asset, entry.clone(), dir, "repeat").await;
+    // A changed exact implementation under the same package source must be
+    // rejected atomically, even though the author already retains the import.
+    let before = author(&s, asset).await;
+    let cursor = s.edit_cursor().unwrap();
+    let history = s.history_state().unwrap();
+    let mut bad = g2_request(asset, &before, entry.clone());
+    let mut reference = entry.reference.clone();
+    if let ImplementationRef::Wasm { module_digest, .. } = &mut reference.implementation {
+        *module_digest = "0".repeat(64);
+    }
+    bad.arguments.insert(
+        "blueprint.callable_ref".parse().unwrap(),
+        SemanticValue::Text(serde_json::to_string(&reference).unwrap()),
+    );
+    let rejection = s
+        .accept_session_edit(
+            SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: bad,
+            },
+            "G2 reject changed module".into(),
+            s.current_project_revision().unwrap(),
+            cursor,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejection.status, ProjectSessionEditStatus::Rejected);
+    assert_eq!(raw(&author(&s, asset).await), raw(&before));
+    assert_eq!(s.edit_cursor().unwrap(), cursor);
+    assert_eq!(s.history_state().unwrap(), history);
+    json(&dir.join("g2-invalid-module.json"), &rejection);
+    g2_second_source(&s, asset, source, dir).await;
+    let bytes = preserve(&s, asset).await;
+    json(
+        &dir.join("g2-handoff.json"),
+        &serde_json::json!({"parent_pid":std::process::id(),"asset":asset,"author":bytes,
+        "cursor":s.edit_cursor().unwrap(),"history":s.history_state().unwrap(),"package_source":source}),
+    );
+    drop(s);
+    drop(p);
+}
+async fn g2_child(dir: &Path) {
+    let h: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("g2-handoff.json")).unwrap()).unwrap();
+    assert_ne!(
+        h["parent_pid"].as_u64().unwrap(),
+        u64::from(std::process::id())
+    );
+    let p = provider(dir);
+    let s = p
+        .open_project(
+            ProjectLocator::DesktopPath(dir.join("sdk.cell")),
+            ProjectAccessMode::Writable,
+        )
+        .await
+        .unwrap();
+    let asset: db::AssetId = serde_json::from_value(h["asset"].clone()).unwrap();
+    let bytes: Vec<u8> = serde_json::from_value(h["author"].clone()).unwrap();
+    assert_eq!(raw(&author(&s, asset).await), bytes);
+    assert_eq!(saved(&s, asset).await.bytes, bytes);
+    let source: blueprint_definition::LibraryPackageSource =
+        serde_json::from_value(h["package_source"].clone()).unwrap();
+    let package_asset = db::AssetId::from_raw(source.asset);
+    let descriptor =
+        decode_function_package_document(&saved(&s, package_asset).await.bytes).unwrap();
+    let entry = descriptor
+        .catalog_entries(source)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.reference.identity.function_id == "affine_mix")
+        .unwrap();
+    g2_create_checked(&s, asset, entry, dir, "cold-continue").await;
+    preserve(&s, asset).await;
+    json(
+        &dir.join("g2-child-proof.json"),
+        &serde_json::json!({"parent_pid":h["parent_pid"],"child_pid":std::process::id(),"asset":asset,"author":raw(&author(&s,asset).await),"saved":saved(&s,asset).await.bytes}),
+    );
+}
+#[test]
+#[ignore = "formal external SDK create/save/new PID; explicit G2 task directory required"]
+fn g2_formal_sdk_create_save_new_process() {
+    let root = PathBuf::from(std::env::var_os("CELL_G2_SDK_ROOT").expect("CELL_G2_SDK_ROOT"));
+    assert!(root.starts_with(G2_TASK));
+    std::fs::create_dir_all(&root).unwrap();
+    let id: ProjectCommandId = SystemIdGenerator.generate();
+    let dir = root.join(format!("g2-{id}"));
+    std::fs::create_dir(&dir).unwrap();
+    println!("G2_FORMAL_SDK_ARTIFACT {}", dir.display());
+    pollster::block_on(g2_parent(&dir));
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "g2_formal_sdk_native_child",
+            "--nocapture",
+        ])
+        .env("CELL_G2_SDK_CHILD", &dir)
+        .output()
+        .unwrap();
+    std::fs::write(dir.join("g2-child.stdout.log"), &output.stdout).unwrap();
+    std::fs::write(dir.join("g2-child.stderr.log"), &output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+#[test]
+#[ignore = "G2 subprocess entry"]
+fn g2_formal_sdk_native_child() {
+    let dir = PathBuf::from(std::env::var_os("CELL_G2_SDK_CHILD").expect("CELL_G2_SDK_CHILD"));
+    assert!(dir.starts_with(G2_TASK));
+    pollster::block_on(g2_child(&dir));
+}
+
+#[test]
+#[ignore = "closed package-only empty Program seed for actual GUI palette acceptance"]
+fn g2_package_only_gui_seed() {
+    let root =
+        PathBuf::from(std::env::var_os("CELL_G2_GUI_SEED_ROOT").expect("CELL_G2_GUI_SEED_ROOT"));
+    assert!(root.starts_with(G2_TASK));
+    std::fs::create_dir_all(&root).unwrap();
+    let id: ProjectCommandId = SystemIdGenerator.generate();
+    let dir = root.join(format!("package-only-{id}"));
+    std::fs::create_dir(&dir).unwrap();
+    pollster::block_on(async {
+        let (p, s, asset, _entry, source) = g2_package_only_seed(&dir).await;
+        let author_document = author(&s, asset).await;
+        let saved_document = saved(&s, asset).await;
+        let bytes = raw(&author_document);
+        assert_eq!(saved_document.bytes, bytes);
+        let document = decode_program(&bytes).unwrap();
+        let definition = document.attachment.inline_definition().unwrap();
+        assert!(definition.library_imports.is_empty());
+        assert!(
+            definition
+                .graphs
+                .iter()
+                .flat_map(|g| &g.data.nodes)
+                .all(|n| n.template != NodeTemplate::LibraryCall)
+        );
+        let project = s.manifest().project_id;
+        let cursor = s.edit_cursor().unwrap();
+        let history = s.history_state().unwrap();
+        assert!(s.session_is_fully_published(project, cursor).unwrap());
+        assert_eq!(s.flush_session_recovery().await.unwrap(), cursor.seq);
+        json(
+            &dir.join("package-only-seed.json"),
+            &serde_json::json!({"pid":std::process::id(),"project":project,"asset":asset,"source":source,
+            "project_path":dir.join("sdk.cell"),"author":bytes,"saved":saved_document.bytes,"cursor":cursor,"history":history,
+            "library_imports":0,"library_call_nodes":0,"seed_creation":"formal Provider create + package-only sealed import + Preserve/flush; no caller graph import"}),
+        );
+        drop(s);
+        drop(p);
+        // Independently reopen the persisted Saved project after releasing its
+        // writer. The subsequent GUI receives this closed seed, never a live copy.
+        let cold = provider(&dir);
+        let reopened = cold
+            .open_project(
+                ProjectLocator::DesktopPath(dir.join("sdk.cell")),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await
+            .unwrap();
+        assert_eq!(raw(&author(&reopened, asset).await), bytes);
+        assert_eq!(reopened.edit_cursor().unwrap(), cursor);
+        assert_eq!(reopened.history_state().unwrap(), history);
+        drop(reopened);
+        drop(cold);
+        json(
+            &dir.join("package-only-seed-released.json"),
+            &serde_json::json!({"pid":std::process::id(),"project":project,
+            "writer_released":true,"independent_readonly_reopen_verified":true,"all_provider_handles_dropped":true,"blueprint_has_library_calls":false}),
+        );
+    });
+    println!(
+        "G2_PACKAGE_ONLY_GUI_SEED {}",
+        dir.join("sdk.cell").display()
+    );
+}
+
+#[test]
+#[ignore = "read-only retry of an existing closed G2 SDK project; no author writes"]
+fn g2_readonly_cold_diagnostic() {
+    let dir =
+        PathBuf::from(std::env::var_os("CELL_G2_READONLY_ROOT").expect("CELL_G2_READONLY_ROOT"));
+    assert!(dir.starts_with(G2_TASK));
+    pollster::block_on(async {
+        let handoff: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("g2-handoff.json")).unwrap()).unwrap();
+        let asset: db::AssetId = serde_json::from_value(handoff["asset"].clone()).unwrap();
+        let expected: Vec<u8> = serde_json::from_value(handoff["author"].clone()).unwrap();
+        let p = provider(&dir);
+        let s = p
+            .open_project(
+                ProjectLocator::DesktopPath(dir.join("sdk.cell")),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await
+            .unwrap();
+        assert_eq!(raw(&author(&s, asset).await), expected);
+        assert_eq!(saved(&s, asset).await.bytes, expected);
+        assert_eq!(
+            s.edit_cursor().unwrap(),
+            serde_json::from_value::<ProjectEditCursor>(handoff["cursor"].clone()).unwrap()
+        );
+        assert_eq!(
+            s.history_state().unwrap(),
+            serde_json::from_value::<ProjectHistoryState>(handoff["history"].clone()).unwrap()
+        );
+        println!(
+            "G2_READONLY_COLD_VERIFIED project={} asset={} bytes={} no_author_commands=true",
+            s.manifest().project_id,
+            asset,
+            expected.len()
+        );
+        drop(s);
+        drop(p);
+    });
+}

@@ -84,6 +84,10 @@ pub(super) struct SavedPresentTypedProposal {
     pub physical: refs::PhysicalReadObservation,
 }
 impl ResourcePreparationOutput {
+    pub(super) fn is_resource_proposal(&self) -> bool {
+        matches!(self, Self::WithWitness(output) if output.proposal.is_some())
+    }
+
     pub(super) fn into_witness(self) -> Result<ResourceProposalOutput, ProjectCommandError> {
         match self {
             Self::WithWitness(output) => Ok(output),
@@ -128,6 +132,7 @@ pub(super) struct ResourceProposalOutput {
     pub import: Option<super::reference_import::ImportPreparedProof>,
     pub pinned_content: BTreeMap<AssetId, Vec<db::BlobReference>>,
     pub resource_output_bound: Option<u64>,
+    pub prepared_canonical: Option<super::reference_domain_resource::PreparedCanonical>,
 }
 impl ReferenceResourceTask {
     #[cfg(test)]
@@ -171,6 +176,11 @@ fn bounded_resource_future<'a, F: std::future::Future>(
     Ok(Box::pin(create(input)))
 }
 
+pub(super) fn phase_error(phase: &str, mut error: ProjectCommandError) -> ProjectCommandError {
+    error.message = format!("{phase}: {}", error.message);
+    error
+}
+
 async fn run_original<S: AsyncStorage>(
     storage: &S,
     input: &mut ResourcePreparationInput,
@@ -183,11 +193,7 @@ async fn run_original<S: AsyncStorage>(
         &input.request.command.command,
         &input.domains,
     )?;
-    let attempt = if resource_action {
-        super::reference_domain_full::DomainTypedAttempt::DeferredLegacy
-    } else {
-        super::reference_domain_full::try_typed_before_witness(input)?
-    };
+    let attempt = super::reference_domain_full::try_typed_before_witness(input)?;
     let attempt = match attempt {
         super::reference_domain_full::DomainTypedAttempt::Typed(applied) => {
             let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
@@ -234,7 +240,8 @@ async fn run_original<S: AsyncStorage>(
         .take()
         .ok_or_else(|| refs::invalid("resource source projection already consumed"))?
         .drive()
-        .await?;
+        .await
+        .map_err(|e| phase_error("resource original prefix", e))?;
     refs::require(
         completion.source() == *input.ticket.live_source(),
         "resource projection original LiveSource",
@@ -410,9 +417,36 @@ async fn run_original<S: AsyncStorage>(
             &witness,
             &mut input.budget,
         )
-        .await?
+        .await
+        .map_err(|e| phase_error("resource frozen source verification", e))?
     };
-    let mut verified_sources = {
+    let pin_capture = if resource_action {
+        let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
+        else {
+            unreachable!()
+        };
+        let owner = input
+            .owners
+            .get(asset)
+            .ok_or_else(|| refs::invalid("resource pin capture original owner"))?;
+        let copy = input
+            .source
+            .working_copies
+            .get(asset)
+            .ok_or_else(|| refs::invalid("resource pin capture original body"))?;
+        Some(super::reference_domain_resource::ResourcePinsRequest {
+            command_id: input.request.command.command_id,
+            source_cursor: input.request.expected,
+            change_id: input.change_id,
+            owner: *asset,
+            image: owner.image,
+            revision: owner.revision,
+            before_root: copy.bytes.root_identity(),
+        })
+    } else {
+        None
+    };
+    let (mut verified_sources, verified_pins) = {
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let _scope = refs::Budget::visit_scope_for_test("resource.archive_context");
         refs::verify_resource_archive_context(
@@ -425,9 +459,11 @@ async fn run_original<S: AsyncStorage>(
             &input.domains,
             &witness.related_images,
             warm_images,
+            pin_capture,
             &mut input.budget,
         )
-        .await?
+        .await
+        .map_err(|e| phase_error("resource archive context verification", e))?
     };
     if matches!(
         input.request.command.command,
@@ -442,7 +478,12 @@ async fn run_original<S: AsyncStorage>(
         .await
         .map(ResourcePreparationOutput::WithWitness);
     }
-    if resource_action {
+    if resource_action
+        && !matches!(
+            attempt,
+            super::reference_domain_full::DomainTypedAttempt::Typed(_)
+        )
+    {
         let prepared = super::reference_domain_resource::prepare(
             storage,
             &input.pending,
@@ -450,10 +491,13 @@ async fn run_original<S: AsyncStorage>(
             &input.request,
             &input.domains,
             &input.owners,
+            Some(&witness),
+            verified_pins,
             input.change_id,
             &mut input.budget,
         )
-        .await?;
+        .await
+        .map_err(|e| phase_error("resource action proposal prepare", e))?;
         let ProjectCommand::ApplySemanticAction { asset, .. } = input.request.command.command
         else {
             unreachable!()
@@ -470,6 +514,7 @@ async fn run_original<S: AsyncStorage>(
                 import: None,
                 pinned_content: [(asset, prepared.pins)].into_iter().collect(),
                 resource_output_bound: Some(prepared.output_bound),
+                prepared_canonical: Some(prepared.canonical),
             },
         ));
     }
@@ -499,6 +544,7 @@ async fn run_original<S: AsyncStorage>(
                 import: None,
                 pinned_content: BTreeMap::new(),
                 resource_output_bound: None,
+                prepared_canonical: None,
             },
         ));
     }
@@ -711,6 +757,7 @@ async fn run_original<S: AsyncStorage>(
             import: None,
             pinned_content,
             resource_output_bound: None,
+            prepared_canonical: None,
         },
     ))
 }

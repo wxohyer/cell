@@ -398,11 +398,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_seq,
         ) = match &command.command {
             cmd if super::reference_resources::is_topology_command(cmd)
-                || super::reference_domain_resource::supports(
-                    &self.state,
-                    cmd,
-                    &self.domain_adapters,
-                )? =>
+                || resource
+                    .as_ref()
+                    .is_some_and(|(_, output)| output.is_resource_proposal()) =>
             {
                 let (input, output) = resource.take().ok_or_else(|| {
                     refs::invalid("resource topology requires original async materialization")

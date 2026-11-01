@@ -1,0 +1,20 @@
+{
+  "bundle": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101/gui/apps/Cell Editor.app",
+  "bundle_id": "dev.cell.g2.qa20261102",
+  "bundle_tree_sha256": "b2537bcc73f97dcdbdc938e751b1753ae6ea7c43e503d0dbd5a02d6eafc2fe0e",
+  "bundle_file_count": 7,
+  "files": {
+    "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101/gui/apps/Cell Editor.app/Contents/MacOS/cell_editor_desktop": {
+      "sha256": "bb10e56e8315368c534eaf2a6eca04139790faca7b6641789d7b4802f8bf7614",
+      "bytes": 488902784
+    },
+    "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101/gui/apps/Cell Editor.app/Contents/Helpers/cell-function-runner": {
+      "sha256": "40b0511b7f81bcaf234ca58b48f114d06f6365c015054bb5996ca220be02a890",
+      "bytes": 37054384
+    },
+    "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s0/build/debug/cell_editor_cli": {
+      "sha256": "c064c4a062d38cc163f4a091a736788351d66f06ad054fb8d0cad09ce09ef878",
+      "bytes": 288381984
+    }
+  }
+}

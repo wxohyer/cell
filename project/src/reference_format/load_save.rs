@@ -48,6 +48,8 @@ async fn verify_body<S: AsyncStorage>(
         retained_canonical_bytes: 0,
         causes: Default::default(),
         entry_reuse: None,
+        pin_capture: None,
+        descriptor_roots: Default::default(),
         diff_source: None,
     };
     let resolved = images.saved_content(target, b).await?;
@@ -342,6 +344,8 @@ pub(super) async fn verify<S: AsyncStorage>(
                 retained_canonical_bytes: 0,
                 causes: Default::default(),
                 entry_reuse: None,
+                pin_capture: None,
+                descriptor_roots: Default::default(),
                 diff_source: None,
             };
             resolver
@@ -631,6 +635,8 @@ pub(super) async fn verify<S: AsyncStorage>(
                 retained_canonical_bytes: 0,
                 causes: Default::default(),
                 entry_reuse: None,
+                pin_capture: None,
+                descriptor_roots: Default::default(),
                 diff_source: None,
             };
             // 原Entry验证是父future最大variant；同预算先收容器费，再构造child。

@@ -27,12 +27,58 @@ fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
     a.checked_mul(b).ok_or_else(budget_error)
 }
 
+struct FixedPackageOpeningRulesV1;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OpeningRules {
+    rule: std::any::TypeId,
+    document: std::any::TypeId,
+    decode: usize,
+    encode: usize,
+    validate: usize,
+    body_limit: usize,
+    codec: cell_project::ProjectDomainPersistenceDescriptor,
+}
+fn rules(codec: cell_project::ProjectDomainPersistenceDescriptor) -> OpeningRules {
+    OpeningRules {
+        rule: std::any::TypeId::of::<FixedPackageOpeningRulesV1>(),
+        document: std::any::TypeId::of::<FunctionPackageDocument>(),
+        decode: decode_function_package_document
+            as fn(&[u8]) -> Result<FunctionPackageDocument, ProjectCommandError>
+            as usize,
+        encode: encode_function_package_document
+            as fn(&FunctionPackageDocument) -> Result<Vec<u8>, ProjectCommandError>
+            as usize,
+        validate: FunctionPackageDocument::validate
+            as fn(&FunctionPackageDocument) -> Result<(), ProjectCommandError>
+            as usize,
+        body_limit: FUNCTION_PACKAGE_DOCUMENT_BYTES,
+        codec,
+    }
+}
+struct OpeningSuccess {
+    owner: AssetId,
+    canonical: std::sync::Weak<[u8]>,
+    digest: db::BlobId,
+    metrics: ProjectDomainPreparationMetrics,
+    rules: OpeningRules,
+}
 /// The root keeps only canonical descriptor bytes. The decoding AST and its
 /// library/module validation scratch die before the root reaches the Session.
 struct Working {
     _asset: AssetId,
     canonical: Arc<[u8]>,
     metrics: ProjectDomainPreparationMetrics,
+    success: Option<OpeningSuccess>,
+}
+impl Clone for Working {
+    fn clone(&self) -> Self {
+        Self {
+            _asset: self._asset,
+            canonical: self.canonical.clone(),
+            metrics: self.metrics,
+            success: None,
+        }
+    }
 }
 impl ProjectDomainWorkingState for Working {
     fn schema(&self) -> &str {
@@ -76,6 +122,7 @@ impl ProjectDomainWorkingState for Working {
 pub(super) fn open(
     asset: AssetId,
     bytes: &[u8],
+    codec: cell_project::ProjectDomainPersistenceDescriptor,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let document = decode_function_package_document(bytes)?;
     let canonical = encode_function_package_document(&document)?;
@@ -109,10 +156,72 @@ pub(super) fn open(
         style_staged_bytes: 0,
     };
     let canonical: Arc<[u8]> = canonical.into();
+    let success = OpeningSuccess {
+        owner: asset,
+        canonical: Arc::downgrade(&canonical),
+        digest: db::BlobId::for_bytes(&canonical),
+        metrics,
+        rules: rules(codec),
+    };
     Ok(Arc::new(Working {
         _asset: asset,
         canonical,
         metrics,
+        success: Some(success),
+    }))
+}
+
+pub(super) fn retained_open(
+    asset: AssetId,
+    bytes: &[u8],
+    retained: &dyn ProjectDomainWorkingState,
+    codec: cell_project::ProjectDomainPersistenceDescriptor,
+) -> Result<Option<cell_project::ProjectDomainRetainedOpenReport>, ProjectCommandError> {
+    let Some(root) = retained
+        .as_any()
+        .and_then(|value| value.downcast_ref::<Working>())
+    else {
+        return Ok(None);
+    };
+    let Some(success) = &root.success else {
+        return Ok(None);
+    };
+    let Some(canonical) = success.canonical.upgrade() else {
+        return Ok(None);
+    };
+    if root._asset != asset
+        || success.owner != asset
+        || success.rules != rules(codec)
+        || success.metrics != root.metrics
+        || !Arc::ptr_eq(&canonical, &root.canonical)
+        || bytes.len() as u64 != root.metrics.canonical_bytes
+        || bytes != root.canonical.as_ref()
+        || root.schema() != codec.working_schema
+    {
+        return Ok(None);
+    };
+    let digest = db::BlobId::for_bytes(bytes);
+    if digest != success.digest {
+        return Ok(None);
+    };
+    let input = bytes.len() as u64;
+    let work = add(
+        add(
+            add(mul(input, 8)?, mul(root.metrics.snapshot_bytes, 8)?)?,
+            mul(root.metrics.static_schema_bytes, 4)?,
+        )?,
+        mul(input, 3)?,
+    )?;
+    let frame = (size_of::<OpeningRules>()
+        + size_of::<cell_project::ProjectDomainRetainedOpenReport>()
+        + 512) as u64;
+    Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
+        canonical_digest: digest,
+        canonical_bytes: input,
+        usage: Some(cell_project::ProjectDomainRetainedOpenUsage {
+            work_units: add(work, frame)?,
+            staged_bytes: frame,
+        }),
     }))
 }
 
@@ -581,8 +690,55 @@ mod tests {
         assert!(large.work_units > small.work_units);
         assert!(large.staged_bytes > small.staged_bytes);
         assert!(large.resident_bytes > small.resident_bytes);
-        let root = open(SystemIdGenerator.generate(), &bytes).unwrap();
+        let root = open(
+            SystemIdGenerator.generate(),
+            &bytes,
+            FunctionPackageProjectAdapter
+                .persistence_descriptor()
+                .unwrap(),
+        )
+        .unwrap();
         assert!(small.resident_bytes >= root.retained_root_upper_bound().unwrap());
+    }
+    #[test]
+    fn package_retained_open_success_binds_owner_bytes_rules_and_clone() {
+        let (_, document) = fixture();
+        let bytes = encode_function_package_document(&document).unwrap();
+        let asset = SystemIdGenerator.generate();
+        let adapter = FunctionPackageProjectAdapter;
+        let codec = adapter.persistence_descriptor().unwrap();
+        let root = open(asset, &bytes, codec).unwrap();
+        let report = retained_open(asset, &bytes, root.as_ref(), codec)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.canonical_digest, db::BlobId::for_bytes(&bytes));
+        assert!(report.usage.unwrap().staged_bytes > 0);
+        let owning = root.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        let cloned = owning.clone();
+        assert!(
+            retained_open(asset, &bytes, &cloned, codec)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            retained_open(SystemIdGenerator.generate(), &bytes, root.as_ref(), codec)
+                .unwrap()
+                .is_none()
+        );
+        let mut changed = bytes.clone();
+        changed.push(b' ');
+        assert!(
+            retained_open(asset, &changed, root.as_ref(), codec)
+                .unwrap()
+                .is_none()
+        );
+        let mut other = codec;
+        other.delta_version += 1;
+        assert!(
+            retained_open(asset, &bytes, root.as_ref(), other)
+                .unwrap()
+                .is_none()
+        );
     }
     #[test]
     fn descriptor_root_does_not_claim_archive_blob_verification() {

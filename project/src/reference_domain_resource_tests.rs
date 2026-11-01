@@ -49,8 +49,11 @@ async fn action(
     )
 }
 async fn fixture() -> (Fixture, AssetId, AssetId, db::AssetRevisionId) {
-    std::fs::create_dir_all(ARTIFACT).unwrap();
-    let mut f = Fixture::new_in(Some(std::path::Path::new(ARTIFACT))).await;
+    fixture_in(std::path::Path::new(ARTIFACT)).await
+}
+async fn fixture_in(root: &std::path::Path) -> (Fixture, AssetId, AssetId, db::AssetRevisionId) {
+    std::fs::create_dir_all(root).unwrap();
+    let mut f = Fixture::new_in(Some(root)).await;
     f.session.domain_adapters.push(neutral::adapter());
     for name in ["C.neutral", "D.neutral"] {
         let request = command(
@@ -552,6 +555,69 @@ fn domain_resource_save_n_tail_m_and_original_unknown_recovery_preserve_author()
             assert_eq!(
                 cold.state.working_copies[&a].bytes,
                 f.session.state.working_copies[&a].bytes
+            );
+        }
+    });
+}
+
+#[test]
+fn prepared_canonical_resource_receipt_binds_original_task_and_exact_body() {
+    pollster::block_on(async {
+        let root = std::path::Path::new(
+            "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101/qa/canonical-receipt-security",
+        );
+        for field in [
+            "project",
+            "cid",
+            "cursor",
+            "change",
+            "owner",
+            "before_root",
+            "before_revision",
+            "after_revision",
+            "codec",
+            "digest",
+            "length",
+            "body",
+        ] {
+            let (mut f, a, b, revision) = fixture_in(root).await;
+            let request = action(
+                &f,
+                a,
+                neutral::Body {
+                    owner: a,
+                    value: 2,
+                    target: Some((b, revision)),
+                },
+                "body.bind",
+            )
+            .await;
+            let task = f.session.capture_reference_resource_task(&request).unwrap();
+            let mut completion = task.run(&f.session.storage).await;
+            let output=match completion.result.as_mut().unwrap() {
+                crate::history::reference_resource_prepare::ResourcePreparationOutput::WithWitness(output)=>output,
+                _=>panic!("neutral resource action must have its original witness"),
+            };
+            output
+                .prepared_canonical
+                .as_mut()
+                .expect("only resource prepare seals canonical receipt")
+                .corrupt_for_test(field);
+            let before = f.session.state.clone();
+            let cursor = f.session.edit_cursor();
+            let history = f.session.history_state();
+            assert!(
+                f.session.continue_reference_resource(completion).is_err(),
+                "tampered receipt accepted: {field}"
+            );
+            assert_eq!(
+                f.session.state, before,
+                "author mutation before receipt rejection: {field}"
+            );
+            assert_eq!(f.session.edit_cursor(), cursor);
+            assert_eq!(f.session.history_state(), history);
+            println!(
+                "PREPARED_CANONICAL_REJECT field={field} unchanged_author_cursor_history=true"
             );
         }
     });

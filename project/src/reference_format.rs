@@ -21,7 +21,7 @@ mod history_ledger;
 mod live_source;
 mod read_lineage;
 pub(crate) use flush::{FrozenFlush, PreparedFlush, notify_lane, read_mixed};
-pub(crate) use history_ledger::HistoryLedger;
+pub(crate) use history_ledger::{HistoryLedger, reserve_reuse_tree_insert};
 pub(crate) use live_source::{LiveSource, ProjectionSource};
 pub(crate) use read_lineage::{PhysicalReadCapture, PhysicalReadObservation};
 mod index;

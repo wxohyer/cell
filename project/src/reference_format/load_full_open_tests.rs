@@ -223,6 +223,8 @@ impl Fixture {
             retained_canonical_bytes: 0,
             causes: Default::default(),
             entry_reuse: None,
+            pin_capture: None,
+            descriptor_roots: Default::default(),
             diff_source: None,
         }
     }

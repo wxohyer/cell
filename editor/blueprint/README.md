@@ -47,21 +47,17 @@ attachment。当前descriptor6继续拒绝旧standalone topology wire载荷，�
 预算预检借用Value和实际缓存，先预付再两次借用反序列化DTO；不克隆Value，不依赖
 载荷自报闭包降低费用。具体本轮已验范围及尚未通过的整体目标以实施记录为准。
 
-普通Program的Float.title另有局部费用证明：读取已有精确NodeData字节缓存和Core请求
-字节上界，以纯checked整数计算四个原局部门；不扫描旧标题、不序列化请求Ref、不生成
-临时JSON。闭集请求按真实Request/BTree槽位和借用字符串长度计原生费用，避免路径
-serializer的复制。新增的默认Float行常量只在冷profile中计算，初次打开和所有会重建
-profile的回退路径均预付其工作、临时分配和布局；非Program不构造该profile。
-证明不足或任一门超限时仍走原保守路径。NodeDelta和作者正文格式不变；Enabled的Diff2
-联合片将空Diff计费校准为66B，当时以descriptor5与所有消费者同片切换；当前Pin身份
-候选为descriptor6。标题片本身没有关闭
-长历史cold或Inspector回显，实际验收见上述实施记录。
+G1后，公共title/enabled/move使用同源领域规则和实际记录／签名／行schema费用，
+覆盖内置节点和真实外部LibraryCall；不再按Float、固定Host目录或库名选择存储费用。
+NodeDelta、Move和Diff2保持各自协议，预算预检只读已计量数据和实际请求形状，不为
+取得费用先复制全文或分配临时JSON。原Float专项收据保留其历史范围，不能代表当前
+通用算法或600/700长历史cold与Inspector回显已经通过。
 
 Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref、原值与基线均须
 核对，不再通过缺关系的Pin `NodeUpdated`表达状态，也不复制未变的outgoing关系。
-NodeUpdated保持完整行语义；普通Float.enabled复用现精确compact缓存和原四门证明，
-不按degree预留全图重建。当前预算豁免仅闭集Float，其它模板保持原保守费用，不能
-由通用协议改进推论全部模板在大图均已通过。新nestedDiff严格使用`cell.semantic_diff`
+NodeUpdated保持完整行语义；G1的公共enabled费用消费实际目标记录与同源行schema，
+不按degree预留全图重建，也不按模板名豁免费用。各操作的大图准入仍以实际闭包与
+本轮收据为准。nestedDiff严格使用`cell.semantic_diff`
 schema2，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
 
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
@@ -82,7 +78,7 @@ schema2，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enable
 第四版将 `blueprint.property_set` 接入相同 Reference producer。普通独立蓝图可修改
 名称、启用、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
 宿主签名和既有声明的节点选择。现有 LibraryCall 的输入／参数覆盖及上下文绑定复用
-原正式稀疏规则；不新增函数库节点创建、重绑定、声明写入、独立 Library、Shared 或
+原正式稀疏规则；不新增重绑定、声明写入、独立 Library、Shared 或
 内嵌行为的持久 producer。界面与无窗口仍共用现有字段 schema、完整身份和 Command。
 
 常量和 Print String 保持拓扑，复用原 NodeDelta。改变 Pin 清单的参数采用当前
@@ -131,6 +127,10 @@ EditSession 和确认回放显式接收真实图上下文：`BlueprintAuthorPlan
 重映射所有内部稳定身份以及当前接口/类型/局部声明引用。
 
 函数库节点由 `blueprint.library_call_create` 与定义的 `library_imports` 同事务创建；
+G2将该原语接入Reference项目，精确来源与callable已保留时沿NodeInsert2局部创建；
+新增import或同包新增callable时由原通用ResourceTopology事务同时安装正文与精确依赖，
+保留该metadata变化的有界Full成本。两条路径共用领域CreationPlan、签名规则、原CID／
+source cursor的出生身份和Project Command，不新增节点专属持久化算法或项目格式。
 `blueprint.library_input`/`blueprint.library_parameter` 仅覆盖描述中已声明的稳定字段，
 Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的确认投影，
 不重新编码整个作品。输入／参数确认与当前已保留覆盖值完全相同时，仍核验完整目标、字段、

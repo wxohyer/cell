@@ -297,6 +297,61 @@ pub(crate) fn apply_with_host(
         reverse_diff: diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?,
     })
 }
+/// The resource route uses the same borrowed creation plan as NodeInsert.
+/// Core supplies the original CID/cursor and atomically installs exact deps.
+pub(crate) fn create_library_call(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: &ProjectDomainDescriptors,
+    context: &ProjectDomainPrepareContext,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+    let mut document = crate::program_document::decode_program_with_host(bytes, host)?;
+    let (owner, GraphTarget::Definition { definition, graph }) =
+        crate::parse_graph_target(&request.target)
+            .ok_or_else(|| fail("library creation requires complete graph identity"))?;
+    if owner != asset.into_raw()
+        || context.asset() != asset
+        || request.expected_revision != Some(revision)
+        || request.dry_run
+    {
+        return Err(fail("library creation owner/context/baseline differs"));
+    }
+    let current = document
+        .attachment
+        .inline_definition()
+        .ok_or_else(|| fail("library creation requires Inline Program"))?;
+    if current.id != definition || current.graph(graph).is_none() {
+        return Err(fail("library creation definition/graph differs"));
+    }
+    crate::function_library::validate_request_source(request, descriptors)?;
+    let before = snapshot_with_host(asset, revision, &document, None, host)?;
+    let birth = incremental::node_insert::NodeCreateBirth::from_context(context);
+    crate::function_library::create_confirmed(
+        document.attachment.inline_definition_mut().unwrap(),
+        graph,
+        request,
+        &birth,
+    )?;
+    let after = snapshot_with_host(
+        asset,
+        revision
+            .checked_add(1)
+            .ok_or_else(|| fail("revision exhausted"))?,
+        &document,
+        None,
+        host,
+    )?;
+    Ok(ProjectDomainApplyResult {
+        bytes: crate::program_document::encode_program_with_host(&document, host)?,
+        diff: diff_complete_snapshots(&before, &after).map_err(|e| fail(e.to_string()))?,
+        reverse_diff: diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?,
+    })
+}
+
 pub fn source_requirements(
     bytes: &[u8],
     descriptors: &ProjectDomainDescriptors,

@@ -844,13 +844,52 @@ Effect变体、格式兼容或Blueprint业务特判。中立A/B Native/Web主链
 [事务验收](../evidence/domain-resource-transactions-2026-11-01/README.md)。
 Blueprint G2的领域创建计划／当前import根、S2回显以及后续持久页与回收继续原计划。
 
+### 5.20 通用节点创建与双 SDK 保存冷开（G2，限定阶段完成）
+
+2026-11-02，正式 `blueprint.library_call_create` 接入原 Reference Command。领域
+CreationPlan 与共享签名 recipe 核对真实来源、合法性及原CID／cursor出生身份；已保留
+完整 import／callable 时使用局部 NodeInsert2，新增 import 或同包新增 callable 使用
+原 ResourceTopology 一次事务安装正文与精确依赖，后者仍有真实有界 Full 成本。
+Core 不按节点或库名分支，typed prepare 错误不吞掉，也不重复执行准备。
+
+本轮冷预算首红定位到同任务 canonical 重开、冻结 witness 丢弃后重复解析完整 pin
+闭包、同冷 Images 内精确 Saved 包描述重复 opening，以及只借已初始化环境却重复
+收取 resident。修复采用三类私有非序列化凭据与原 retained-opener 接口，完整绑定
+任务／来源／根／规则，保留当前 Principal、fresh read/hash、aux、关系、原历史 cause、
+正反 Diff 与精确 Saved。空环境 prepare 实测 allocations／calls／work／stage／resident
+均为0；首次工厂与工作根开销仍收费，没有提高配额或清历史。缓存 owned metadata
+预约顺序问题经独立审查修正，原失败副本保留。
+
+最终37源码／fixture及Cargo.lock前后摘要一致，两个真实外部SDK的首次、第二来源、
+同包新callable、重复创建、非法来源／module拒绝、Undo/Redo、Save、新OS进程及冷开
+继续创建通过，父／子PID35789→35795。原失败副本只读冷开通过，author／Saved27024B，
+原与副本各258文件摘要不变。100/700同闭包创建delta3283B、配对Diff19640B且全文
+重构／编码为0；最终局部2项及真实Chrome1项通过，reconnect不称新浏览器进程。
+
+同源官方包GUI从仅有包的空蓝图真实拖放创建，重复创建和Undo/Redo保持完整身份；
+实际Run输出4，gain2未保存时Author20／Saved19、ConfirmedAuthor运行输出8。
+保存至cursor／Saved20、revision13后PID37408正常退出0，新PID39492冷开完整语义
+快照相等，重新授权Run仍输出8；再创建第三调用、补输入、Run8，最终Save24／rev15，
+第二PID正常退出0。种子缺main和重复任务缺输入的两次准备失败单列，均以GUI补齐。
+
+独立只读核验GUI项目731个CAS SHA、735文件读前后相同，三次原palette请求分别对应
+ResourceTopology、NodeInsert2、NodeInsert2，后两次delta4890／4940B。Native另核
+303CAS／308文件与6条原请求路径。GUI没有以CLI作者写替代，最终第三节点未再冷开。
+完整边界、工具feature区别、源码／二进制摘要和复验入口见
+[G2证据](../evidence/blueprint-storage-g2-2026-11-02/README.md)。
+
+Reference4、Program1、working2、descriptor6及既有delta格式保持，不提供旧格式兼容。
+本阶段不关闭G3顺序／附属根／PinShape、G4删除、S2连续输入与慢盘、S3-D持久页及
+600/700长历史、S4回收或S5。后续隔离候选的测试与未验证项见
+[S5交付清单](blueprint-storage-s5-delivery-checklist.md)。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS；G1及Project通用依赖事务已完成 | 通用费用/公共字段/SDK及中立结构事务已验；G2领域创建、G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
-| S2 | NOT STARTED；G1接口已冻结 | 接续公共操作连续输入，慢盘/背压/迟到ACK与P联合验收 |
+| S1 | IN PROGRESS；G1/G2及Project通用依赖事务已完成 | 通用费用/公共字段/SDK创建及中立结构事务已验；G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
+| S2 | 隔离候选已验证部分门，未集成 | 接续真实输入，慢盘/背压/迟到ACK与P联合验收 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |
 | S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |

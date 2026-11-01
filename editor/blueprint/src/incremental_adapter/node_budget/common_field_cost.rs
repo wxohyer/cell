@@ -603,21 +603,27 @@ pub(super) fn request_native(
     let SemanticIdentity::DocumentPath { document: _, path } = identity else {
         return Ok(None);
     };
-    if operation.as_str() != "blueprint.property_set" || arguments.len() != 2 {
-        return Ok(None);
-    }
-    let property = arguments
-        .iter()
-        .find(|(key, _)| key.as_str() == "blueprint.property_name")
-        .map(|(_, value)| value);
-    let value = arguments
-        .iter()
-        .find(|(key, _)| key.as_str() == "blueprint.property_value")
-        .map(|(_, value)| value);
-    if !matches!((property,value),(Some(SemanticValue::Text(p)),Some(SemanticValue::Text(_))) if p=="blueprint.title")
-        && !matches!((property,value),(Some(SemanticValue::Text(p)),Some(SemanticValue::Bool(_))) if p=="blueprint.enabled")
-    {
-        return Ok(None);
+    let creation = operation.as_str() == "blueprint.library_call_create"
+        && arguments
+            .values()
+            .all(|value| matches!(value, SemanticValue::Text(_) | SemanticValue::Number(_)));
+    if !creation {
+        if operation.as_str() != "blueprint.property_set" || arguments.len() != 2 {
+            return Ok(None);
+        }
+        let property = arguments
+            .iter()
+            .find(|(key, _)| key.as_str() == "blueprint.property_name")
+            .map(|(_, value)| value);
+        let value = arguments
+            .iter()
+            .find(|(key, _)| key.as_str() == "blueprint.property_value")
+            .map(|(_, value)| value);
+        if !matches!((property,value),(Some(SemanticValue::Text(p)),Some(SemanticValue::Text(_))) if p=="blueprint.title")
+            && !matches!((property,value),(Some(SemanticValue::Text(p)),Some(SemanticValue::Bool(_))) if p=="blueprint.enabled")
+        {
+            return Ok(None);
+        }
     }
     let mut counter = Native {
         bytes: size_of::<SemanticActionRequest>() as u64 + 32,

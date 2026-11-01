@@ -342,6 +342,55 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         )
         .map(Some)
     }
+    fn supports_resource_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_call_create"
+    }
+    fn resource_action_upper_bound(
+        &self,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        crate::program_adapter::incremental::node_budget::resource_create_upper(
+            source,
+            request,
+            request_bytes,
+        )
+    }
+    fn resource_action_sources(
+        &self,
+        _source: &dyn cell_project::ProjectDomainWorkingState,
+        request: &SemanticActionRequest,
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(crate::function_library::request_package_source(request)?
+            .map(crate::function_library::package_source_reference)
+            .into_iter()
+            .collect())
+    }
+    fn prepare_resource_action(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        sources: &cell_project::ProjectDomainDescriptors,
+        _context: &cell_project::ProjectDomainActionContext<'_>,
+        prepare: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        let environment = self.environment.require()?;
+        crate::program_adapter::create_library_call(
+            asset,
+            bytes,
+            revision,
+            request,
+            sources,
+            prepare,
+            &crate::standalone_host::PreparedProgramHost {
+                catalog: environment.catalog(),
+                registry: environment.registry(),
+            },
+        )
+    }
     fn typed_action_upper_bound(
         &self,
         asset: AssetId,
@@ -404,6 +453,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             delta_version: 6,
             operations: &[
                 "blueprint.node_create",
+                "blueprint.library_call_create",
                 "blueprint.node_move",
                 "blueprint.nodes_move",
                 "blueprint.node_delete",
@@ -1005,6 +1055,17 @@ pub(crate) fn planned_node_create(
         }
         _ => return Err(invalid_request("supply both layout coordinates or neither")),
     };
+    let id = confirmed_create_id(request, birth)?;
+    let node = crate::NodeData::new(id, template);
+    let presentation = position.map(|position| crate::NodePresentation::for_node(&node, position));
+    Ok((node, presentation))
+}
+
+/// Exact birth identity; the original default-node namespace remains stable.
+pub(crate) fn confirmed_create_id(
+    request: &SemanticActionRequest,
+    birth: &crate::program_adapter::incremental::node_insert::NodeCreateBirth,
+) -> Result<NodeId, ProjectCommandError> {
     let (owner, crate::GraphTarget::Definition { definition, graph }) =
         crate::parse_graph_target(&request.target)
             .ok_or_else(|| invalid_request("complete create graph target required"))?;
@@ -1016,9 +1077,39 @@ pub(crate) fn planned_node_create(
         birth.source_cursor.session,
         birth.source_cursor.seq
     ));
-    let node = crate::NodeData::new(id, template);
-    let presentation = position.map(|position| crate::NodePresentation::for_node(&node, position));
-    Ok((node, presentation))
+    if request.operation.as_str() == "blueprint.library_call_create" {
+        let wire = serde_json::to_vec(request).map_err(adapter_error)?;
+        return Ok(ids.derive(format!(
+            "blueprint/library-create/v1/{owner}/{definition}/{graph}/{}/{}/{}/{}",
+            db::BlobId::for_bytes(&wire),
+            birth.source_cursor.session,
+            birth.source_cursor.seq,
+            request.request_id
+        )));
+    }
+    Ok(id)
+}
+
+pub(crate) fn planned_create_for_definition(
+    definition: &crate::BlueprintDefinition,
+    registry: &BlueprintNodeRegistry,
+    request: &SemanticActionRequest,
+    function_graph: bool,
+    birth: &crate::program_adapter::incremental::node_insert::NodeCreateBirth,
+) -> Result<Option<(crate::NodeData, Option<crate::NodePresentation>)>, ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.library_call_create" {
+        let (entry, position) = crate::function_library::creation_request(request)?;
+        let plan = crate::function_library::CreationPlan::new(&definition.library_imports, &entry)?;
+        if plan.metadata_changes() {
+            return Ok(None);
+        }
+        let id = confirmed_create_id(request, birth)?;
+        let import = cell_id::NamespacedIdGenerator::new(*id.as_raw()).derive("library-import");
+        let (node, presentation) = plan.materialize(id, import, position)?;
+        Ok(Some((node, Some(presentation))))
+    } else {
+        planned_node_create(registry, request, function_graph, birth).map(Some)
+    }
 }
 
 fn apply_scoped_reducer(

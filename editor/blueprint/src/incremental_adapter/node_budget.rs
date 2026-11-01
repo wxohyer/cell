@@ -7,7 +7,7 @@ mod common_field_adapter;
 #[path = "node_budget/common_field_cost.rs"]
 mod common_field_cost;
 #[path = "node_budget/creation_profiles.rs"]
-mod creation_profiles;
+pub(super) mod creation_profiles;
 pub(super) fn common_fields_fit(
     state: &Working,
     request: &SemanticActionRequest,
@@ -1054,6 +1054,237 @@ pub(super) struct CreateProfile {
     wire: u64,
 }
 
+pub(super) fn library_creation_measure_work(text: usize) -> Result<u64, ProjectCommandError> {
+    sum(&[
+        (size_of::<NodeData>() + 3 * size_of::<crate::node_row_schema_plan::RawJsonShape>()) as u64
+            * 32,
+        (text as u64)
+            .checked_mul(32)
+            .ok_or_else(|| invalid("creation source text overflow"))?,
+    ])
+}
+/// Numeric creation facts from the actual retained callable. No Pin/node body
+/// is retained here. The generic owning visitor supplies property/record shape.
+#[derive(Clone, Copy)]
+pub(super) struct LibraryCreationMetrics {
+    shape: blueprint_definition::SignatureShape,
+    row: crate::node_row_schema_plan::RawNodeRowShape,
+    node_native: u64,
+}
+impl LibraryCreationMetrics {
+    pub(super) fn from_source(
+        import: crate::LibraryImportId,
+        spec: &crate::function_library::CallableSpec,
+        property: blueprint_definition::LibraryCallProperty,
+        shape: blueprint_definition::SignatureShape,
+    ) -> Result<Self, ProjectCommandError> {
+        let id = NodeId::from_raw(import.into_raw());
+        let node = NodeData {
+            id,
+            template: NodeTemplate::LibraryCall,
+            title: spec.name.clone(),
+            enabled: true,
+            property: NodeProperty::LibraryCall(property),
+            format_text_arguments: 1,
+            pins: Vec::new(),
+            dynamic_pins: Vec::new(),
+        };
+        let row = crate::node_row_schema_plan::RawNodeRowShape {
+            template: node.template,
+            title_utf8: spec.name.len() as u64,
+            property: schema_raw_shape(&node.property)?,
+            record: schema_raw_shape(&node)?,
+            dynamic_pins: shape.pins,
+            persistent_pins: shape.pins,
+            record_sequence: false,
+            property_sequence: false,
+        };
+        Ok(Self {
+            shape,
+            row,
+            node_native: native(&node, true)?,
+        })
+    }
+    pub(super) fn maximum(mut self, rhs: Self) -> Self {
+        macro_rules! max_shape {($($f:ident),*)=>{$(self.shape.$f=self.shape.$f.max(rhs.shape.$f);)*};}
+        max_shape!(inputs, outputs, id_bytes, label_bytes, generated_work);
+        self.shape.pins = self.shape.inputs.saturating_add(self.shape.outputs);
+        self.row.title_utf8 = self.row.title_utf8.max(rhs.row.title_utf8);
+        fn maximum(
+            a: &mut crate::node_row_schema_plan::RawJsonShape,
+            b: crate::node_row_schema_plan::RawJsonShape,
+        ) {
+            macro_rules! max {($($f:ident),*)=>{$(a.$f=a.$f.max(b.$f);)*};}
+            max!(
+                decoded_string_bytes,
+                strings,
+                scalars,
+                values,
+                entries,
+                items,
+                containers
+            );
+        }
+        maximum(&mut self.row.property, rhs.row.property);
+        maximum(&mut self.row.record, rhs.row.record);
+        self.row.dynamic_pins = self.shape.pins;
+        self.row.persistent_pins = self.shape.pins;
+        self.node_native = self.node_native.max(rhs.node_native);
+        self
+    }
+}
+/// Upper structure from the same allocation-free owning serializer. Scalar and
+/// container totals intentionally include all values, so enum tag wrappers and
+/// omitted/default fields remain covered without parsing or a JSON allocation.
+pub(crate) fn schema_raw_shape<T: ?Sized + Serialize>(
+    source: &T,
+) -> Result<crate::node_row_schema_plan::RawJsonShape, ProjectCommandError> {
+    let s = json_owning::measure(source)?;
+    Ok(crate::node_row_schema_plan::RawJsonShape {
+        decoded_string_bytes: s.string_bytes,
+        strings: s.strings,
+        scalars: s.values,
+        values: sum(&[s.values, s.strings, s.objects])?,
+        entries: s.entries,
+        items: s.list_elements,
+        containers: sum(&[s.values, s.objects])?,
+    })
+}
+fn library_create_profile(
+    state: &Working,
+) -> Result<
+    Option<(
+        CreateProfile,
+        cell_project::ProjectDomainTypedActionUpperBound,
+    )>,
+    ProjectCommandError,
+> {
+    let Some(metric) = state
+        .signature_metrics
+        .as_ref()
+        .and_then(|s| s.library_creation_profile())
+    else {
+        return Ok(None);
+    };
+    let environment = state
+        .base
+        .environment
+        .as_ref()
+        .ok_or_else(|| invalid("creation row environment missing"))?;
+    let shape = metric.shape;
+    let mut row = metric.row;
+    row.record
+        .merge(
+            environment
+                .pin_definition_schema()
+                .raw_shape_upper(shape.pins, shape.id_bytes, shape.label_bytes)
+                .map_err(invalid)?,
+        )
+        .map_err(invalid)?;
+    // One actual persistent PinId string per signature member; raw collection
+    // slots are reflected before folding the unique NodeRow schema.
+    row.record.decoded_string_bytes = sum(&[
+        row.record.decoded_string_bytes,
+        shape
+            .pins
+            .checked_mul(64)
+            .ok_or_else(|| invalid("Pin ID width overflow"))?,
+    ])?;
+    row.record.strings = sum(&[row.record.strings, shape.pins])?;
+    row.record.values = sum(&[row.record.values, shape.pins])?;
+    row.record.items = sum(&[row.record.items, shape.pins])?;
+    let mut rows = crate::node_row_schema_plan::RawRowAggregate::default();
+    environment
+        .record_schemas()
+        .fold(row, &mut rows, |_| Ok::<_, ProjectCommandError>(()))
+        .map_err(super::node_projection_metrics::row_error)?;
+    let (node_ref, pin_ref, document_width) = property_growth::context(state)?;
+    let pins = environment
+        .pin_schema()
+        .signature_direction_upper(
+            shape.pins,
+            shape.inputs,
+            shape.outputs,
+            shape.id_bytes,
+            sum(&[shape.label_bytes, shape.id_bytes])?,
+            node_ref,
+            pin_ref,
+            document_width,
+        )
+        .map_err(invalid)?;
+    let definitions = environment
+        .pin_definition_schema()
+        .author_upper(shape.pins, shape.id_bytes, shape.label_bytes)
+        .map_err(invalid)?;
+    let node = sum(&[
+        metric.node_native,
+        definitions,
+        shape
+            .pins
+            .checked_mul((4 * size_of::<BlueprintPinId>() + 128) as u64)
+            .ok_or_else(|| invalid("creation Pin allocation overflow"))?,
+    ])?;
+    let family = sum(&[
+        creation_profiles::family_header(
+            usize::try_from(shape.pins).map_err(|_| invalid("creation Pin count width"))? + 1,
+        )?,
+        rows.native,
+        pins.native_bytes,
+    ])?;
+    let source = state
+        .signature_metrics
+        .as_ref()
+        .ok_or_else(|| invalid("creation source lookup missing"))?;
+    let lookup = source.library_lookup_upper(
+        usize::try_from(metric.row.property.decoded_string_bytes)
+            .map_err(|_| invalid("creation lookup text width"))?,
+    )?;
+    let cost = cell_project::ProjectDomainTypedActionUpperBound {
+        // One owning row metric and the complete node/Pin family projection;
+        // paired Diff clones/serialization stay in the existing family/wire item.
+        work_units: sum(&[
+            rows.measurement_work
+                .checked_mul(2)
+                .ok_or_else(|| invalid("creation row work overflow"))?,
+            rows.materialize_work,
+            pins.work_units
+                .checked_mul(2)
+                .ok_or_else(|| invalid("creation Pin row work overflow"))?,
+            lookup
+                .0
+                .checked_mul(8)
+                .ok_or_else(|| invalid("creation lookup work overflow"))?,
+            shape
+                .generated_work
+                .checked_mul(4)
+                .ok_or_else(|| invalid("creation signature work overflow"))?,
+        ])?,
+        staged_bytes: sum(&[
+            rows.measurement_stage
+                .checked_mul(2)
+                .ok_or_else(|| invalid("creation row scratch overflow"))?,
+            rows.materialize_stage,
+            pins.temporary_bytes
+                .checked_mul(2)
+                .ok_or_else(|| invalid("creation Pin scratch overflow"))?,
+        ])?,
+        resident_bytes: 0,
+    };
+    Ok(Some((
+        CreateProfile {
+            node,
+            family,
+            #[cfg(test)]
+            raw_family: family,
+            node_row: rows.native.max(rows.compact),
+            pin_row: pins.native_bytes.max(pins.compact_bytes),
+            pins: usize::try_from(shape.pins).map_err(|_| invalid("creation Pin width"))?,
+            wire: sum(&[rows.record_canonical, 256])?,
+        },
+        cost,
+    )))
+}
+
 /// Program-only profile owner. The Base field becomes one nullable Box word
 /// rather than a BTreeMap header: non-Program roots have no extra allocation or
 /// header growth. There remains one existing profile map, not a second index.
@@ -1467,6 +1698,31 @@ pub(super) fn transition_upper(
     let temporary = native(delta, true)?
         .checked_mul(2)
         .ok_or_else(|| invalid("delta native clone bound overflow"))?;
+    let library_insert = delta
+        .get("node_insert")
+        .and_then(|v| v.get("request"))
+        .and_then(|v| v.get("operation"))
+        .and_then(serde_json::Value::as_str)
+        == Some("blueprint.library_call_create");
+    let library_replay = if library_insert {
+        library_create_profile(state)?.map(|(_, cost)| cost)
+    } else {
+        None
+    };
+    let library_source = if library_insert {
+        sum(&[
+            state
+                .signature_metrics
+                .as_ref()
+                .ok_or_else(|| invalid("replay creation source missing"))?
+                .library_creation_source_native(),
+            wire.checked_mul(8)
+                .ok_or_else(|| invalid("replay request source overflow"))?,
+        ])?
+    } else {
+        0
+    };
+
     let allocation = if let Some(insert) = delta.get("node_insert") {
         let pins = insert
             .get("node")
@@ -1662,6 +1918,8 @@ pub(super) fn transition_upper(
         title.as_ref().map_or(0, |u| u.resident_bytes),
     ])?;
     let total = sum(&[
+        library_replay.as_ref().map_or(0, |c| c.staged_bytes),
+        library_source,
         before_pin_snapshots.as_ref().map_or(0, |u| u.staged_bytes),
         scope.as_ref().map_or(0, |u| u.staged_bytes),
         birth.as_ref().map_or(0, |u| u.staged_bytes),
@@ -1706,6 +1964,10 @@ pub(super) fn transition_upper(
     };
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
+            library_replay.as_ref().map_or(0, |c| c.work_units),
+            library_source
+                .checked_mul(8)
+                .ok_or_else(|| invalid("replay creation source work overflow"))?,
             before_pin_snapshots.as_ref().map_or(0, |u| u.work_units),
             scope.as_ref().map_or(0, |u| u.work_units),
             birth.as_ref().map_or(0, |u| u.work_units),
@@ -1745,14 +2007,25 @@ pub(super) fn prepare_upper(
             .find(|(key, _)| key.as_str() == wanted)
             .map(|(_, v)| v)
     };
-    let allocation = if request.operation.as_str() == "blueprint.node_create" {
-        let profile = argument("blueprint.node_kind").and_then(|v| {
-            if let SemanticValue::Text(k) = v {
-                state.base.create_profiles.get(k)
-            } else {
-                None
-            }
-        });
+    let library = request.operation.as_str() == "blueprint.library_call_create";
+    let actual_library_profile = if library {
+        library_create_profile(state)?
+    } else {
+        None
+    };
+    let library_cost = actual_library_profile.as_ref().map(|(_, cost)| *cost);
+    let allocation = if request.operation.as_str() == "blueprint.node_create" || library {
+        let profile = if library {
+            actual_library_profile.as_ref().map(|(profile, _)| profile)
+        } else {
+            argument("blueprint.node_kind").and_then(|v| {
+                if let SemanticValue::Text(k) = v {
+                    state.base.create_profiles.get(k)
+                } else {
+                    None
+                }
+            })
+        };
         if let Some(p) = profile {
             sum(&[
                 {
@@ -1900,7 +2173,25 @@ pub(super) fn prepare_upper(
     } else {
         None
     };
+    let creation_source = if library {
+        sum(&[
+            state
+                .signature_metrics
+                .as_ref()
+                .ok_or_else(|| invalid("creation source cache missing"))?
+                .library_creation_source_native(),
+            request_native
+                .checked_mul(8)
+                .ok_or_else(|| invalid("creation request native overflow"))?,
+            wire.checked_mul(8)
+                .ok_or_else(|| invalid("creation request wire overflow"))?,
+        ])?
+    } else {
+        0
+    };
     let domain_stage = sum(&[
+        library_cost.as_ref().map_or(0, |c| c.staged_bytes),
+        creation_source,
         scope.as_ref().map_or(0, |u| u.staged_bytes),
         birth.as_ref().map_or(0, |u| u.staged_bytes),
         growth.as_ref().map_or(0, |u| u.staged_bytes),
@@ -1928,6 +2219,10 @@ pub(super) fn prepare_upper(
             growth.as_ref().map_or(0, |u| u.work_units),
             title.as_ref().map_or(0, |u| 2 * u.work_units),
             stage,
+            library_cost.as_ref().map_or(0, |c| c.work_units),
+            creation_source
+                .checked_mul(8)
+                .ok_or_else(|| invalid("creation request compare overflow"))?,
             cache_work,
             wire.checked_mul(16)
                 .ok_or_else(|| invalid("prepare work overflow"))?,
@@ -1955,6 +2250,74 @@ pub(super) fn interface_native(v: &InterfaceDeclaration) -> Result<u64, ProjectC
         native(&v.name, false)?,
         v.name.capacity() as u64,
     ])
+}
+
+/// Full metadata changes use the existing owner-resource transaction. The
+/// original root counts, actual prepared row profiles and request wire bound
+/// cover the whole candidate; no candidate or JSON is built during admission.
+pub(crate) fn resource_create_upper(
+    source: &dyn ProjectDomainWorkingState,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+    if request.operation.as_str() != "blueprint.library_call_create" {
+        return Ok(None);
+    }
+    let state = source
+        .as_any()
+        .and_then(|v| v.downcast_ref::<Working>())
+        .ok_or_else(|| invalid("resource creation owning root missing"))?;
+    let mul = |a: u64, b: u64| {
+        a.checked_mul(b)
+            .ok_or_else(|| invalid("resource creation bound overflow"))
+    };
+    let request = common_field_cost::request_native(request)?
+        .ok_or_else(|| invalid("resource creation requires flat bounded request"))?;
+    let output = sum(&[state.encoded_upper_bound as u64, mul(wire, 24)?, 4096])?;
+    let (node_row, pin_row) = state
+        .base
+        .create_profiles
+        .values()
+        .fold((0u64, 0u64), |(n, p), row| {
+            (n.max(row.node_row), p.max(row.pin_row))
+        });
+    let current_rows = sum(&[
+        mul(node_row, state.indexes().live_count() as u64 + 1)?,
+        mul(pin_row, state.indexes().live_pin_count() as u64)?,
+        mul(state.encoded_upper_bound as u64, 16)?,
+    ])?;
+    // A new callable's text, Pin lists and metadata all occur in the full
+    // request; its owning JSON layout is charged separately from wire text.
+    let candidate_rows = sum(&[current_rows, mul(request, 8)?, mul(wire, 32)?])?;
+    let paired = sum(&[mul(candidate_rows, 2)?, mul(output, 8)?])?;
+    // Full authoring decodes/clones the domain DTO, not the entire Working
+    // owner with shared catalog, schema, signature/index and path caches.
+    // Keep the cold DTO plus current node/aux/wire/presentation payload bounds;
+    // unchanged old payload may be counted twice, never omitted. Core reserves
+    // the new indexed owning root separately in its original open escrow.
+    let author_dto = sum(&[
+        state.base.author_document_native,
+        state.indexes().payload_native(),
+        state.aux_native,
+        state.wires.as_ref().map_or(0, |w| w.retained_native()),
+        map::<NodeId, NodePresentation>(state.indexes().live_count())?,
+    ])?;
+    let stage = sum(&[
+        mul(author_dto, 4)?,
+        mul(request, 16)?,
+        mul(candidate_rows, 8)?,
+        mul(output, 12)?,
+    ])?;
+    Ok(Some(cell_project::ProjectDomainFullActionUpperBound {
+        admission_work_units: sum(&[wire, request])?,
+        admission_staged_bytes: sum(&[request, 4096])?,
+        admission_resident_bytes: 4096,
+        output_bytes: output,
+        paired_diff_bytes: paired,
+        work_units: sum(&[mul(stage, 4)?, mul(wire, 64)?])?,
+        staged_bytes: stage,
+        resident_bytes: stage,
+    }))
 }
 
 pub(crate) fn prepare_for_source(
@@ -2334,6 +2697,7 @@ pub(crate) fn validate_program_action_source(
     if !matches!(
         request.operation.as_str(),
         "blueprint.node_create"
+            | "blueprint.library_call_create"
             | "blueprint.node_move"
             | "blueprint.nodes_move"
             | "blueprint.node_delete"

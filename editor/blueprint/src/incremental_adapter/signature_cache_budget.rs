@@ -190,6 +190,7 @@ impl DecodedSignatureCounts {
         self.exact_refs = add(self.exact_refs, library.callables.len() as u64)?;
         for function in &library.library.functions {
             self.text(&function.id)?;
+            self.text(&function.name)?;
             for port in function.inputs.iter().chain(&function.outputs) {
                 self.callable_ports = add(self.callable_ports, 1)?;
                 self.text(&port.key)?;
@@ -335,6 +336,7 @@ pub(super) fn cache_upper(
         source.host_operations,
     ])?;
     let scans = sum(&[
+        counts.functions, // one creation-metric numeric pass in the existing loop
         source.static_sources,
         source.static_pins,
         counts.ports,
@@ -406,11 +408,27 @@ pub(super) fn cache_upper(
         source.host_identity_text,
         discovery,
         shared_headers,
+        mul(counts.functions, 256)?,
+        counts.semantic_text,
     ])?;
     let work = sum(&[
         mul(map_appends, mul(add(height, 1)?, add(key, 1)?)?)?,
         mul(scans, size_of::<CacheEntryLayout>() as u64)?,
         mul(text, 2)?,
+        mul(
+            counts.functions,
+            node_budget::library_creation_measure_work(0)?,
+        )?,
+        mul(counts.semantic_text, 32)?,
+        // Two actual measured signature slices per callable. BTree lookup uses
+        // the same source-key dimensions and height as the original cache.
+        mul(
+            counts.functions,
+            mul(
+                2 * (height + 1),
+                (2 * size_of::<SignatureSliceKey>()) as u64,
+            )?,
+        )?,
         stage,
         resident,
     ])?;
@@ -485,6 +503,7 @@ impl ConstructionMeter {
         ])?;
         next.work_units = sum(&[
             next.work_units,
+            cost.work_units,
             mul(
                 cost.source_visits as u64,
                 size_of::<CacheEntryLayout>() as u64,
@@ -628,7 +647,7 @@ impl Place {
                 _ => Self::Skip,
             },
             Self::Record(Function) => match key {
-                "id" => Self::Text,
+                "id" | "name" => Self::Text,
                 "inputs" | "outputs" => Self::List(CallablePort),
                 _ => Self::Skip,
             },
@@ -1132,6 +1151,7 @@ mod tests {
             references: Vec::new(),
             registry: Arc::new(crate::semantics::BlueprintNodeRegistry::new()),
             retained_native: 0,
+            author_document_native: 0,
             create_profiles: node_budget::CreateProfiles::default(),
             environment: None,
         });
@@ -1171,6 +1191,7 @@ mod tests {
             ])?;
             actual.work_units = sum(&[
                 actual.work_units,
+                cost.work_units,
                 mul(
                     cost.source_visits as u64,
                     size_of::<CacheEntryLayout>() as u64,

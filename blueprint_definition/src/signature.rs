@@ -8,6 +8,58 @@ pub struct HostSignature {
     pub inputs: Vec<PinDefinition>,
     pub outputs: Vec<PinDefinition>,
 }
+/// Borrowed signature of an exactly resolved library call. Creation and existing
+/// author nodes share these rules; this does not resolve or authorize a source.
+pub fn library_call_recipe<'a>(
+    import: &'a LibraryImport,
+    spec: &'a function_library::CallableSpec,
+    reference: &'a function_library::ExactCallableRef,
+    property: &'a LibraryCallProperty,
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    let mut result = SignatureRecipe::new();
+    result.validate_library(property);
+    property.validate_error_mode(spec, reference)?;
+    let has_flow = spec.effect == function_library::CallableEffect::Write
+        || spec.call_kind == function_library::CallableKind::Task
+        || property.error_mode == LibraryErrorMode::CaptureBusiness;
+    if has_flow {
+        result.push(recipe_exec());
+    }
+    if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+        result.push(recipe_pin(
+            LIBRARY_PUBLIC_TARGET_PIN,
+            "公开属性目标",
+            PinType::Handle,
+            PinDirection::Input,
+            None,
+        ));
+    }
+    result.extend(SignatureFragment::Callable {
+        values: &spec.inputs,
+        import,
+        callable: spec,
+        direction: PinDirection::Input,
+    });
+    if has_flow {
+        result.push(recipe_then(
+            if spec.call_kind == function_library::CallableKind::Task {
+                "completed"
+            } else {
+                "then"
+            },
+        ));
+    }
+    result.extend(SignatureFragment::Callable {
+        values: &spec.outputs,
+        import,
+        callable: spec,
+        direction: PinDirection::Output,
+    });
+    if property.error_mode == LibraryErrorMode::CaptureBusiness {
+        result.extend(SignatureFragment::LibraryErrors);
+    }
+    Ok(result)
+}
 #[cfg(test)]
 mod library_error_identity_tests {
     use super::*;
@@ -183,46 +235,7 @@ pub fn node_signature_recipe_from_resolved<'a>(
                 return Ok(result);
             }
             let (import, spec, reference) = lookup.library_callable(property)?;
-            property.validate_error_mode(spec, reference)?;
-            let has_flow = spec.effect == function_library::CallableEffect::Write
-                || spec.call_kind == function_library::CallableKind::Task
-                || property.error_mode == LibraryErrorMode::CaptureBusiness;
-            if has_flow {
-                result.push(recipe_exec());
-            }
-            if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
-                result.push(recipe_pin(
-                    LIBRARY_PUBLIC_TARGET_PIN,
-                    "公开属性目标",
-                    PinType::Handle,
-                    PinDirection::Input,
-                    None,
-                ));
-            }
-            result.extend(SignatureFragment::Callable {
-                values: &spec.inputs,
-                import,
-                callable: spec,
-                direction: PinDirection::Input,
-            });
-            if has_flow {
-                result.push(recipe_then(
-                    if spec.call_kind == function_library::CallableKind::Task {
-                        "completed"
-                    } else {
-                        "then"
-                    },
-                ));
-            }
-            result.extend(SignatureFragment::Callable {
-                values: &spec.outputs,
-                import,
-                callable: spec,
-                direction: PinDirection::Output,
-            });
-            if property.error_mode == LibraryErrorMode::CaptureBusiness {
-                result.extend(SignatureFragment::LibraryErrors);
-            }
+            return library_call_recipe(import, spec, reference, property);
         }
         NodeProperty::Collection(p) => {
             let Some(ty) = p.ty else {

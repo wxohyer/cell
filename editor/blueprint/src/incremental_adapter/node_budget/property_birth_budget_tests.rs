@@ -438,6 +438,7 @@ fn builtin_host_inventory_cold_shape_and_native_probe() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn replay_fee_accessors_cover_owning_graph_node_property_and_value_sequences() {
     let (asset, original, mut request, context) = fixture();
     let mut document = decode_program(&original.encode()).unwrap();

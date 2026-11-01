@@ -251,6 +251,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn borrowed_type_arguments_match_the_current_owning_argument_codec() {
         let mut ids = SequenceIdGenerator::new(994_720_000);
         let ty = ids.generate();

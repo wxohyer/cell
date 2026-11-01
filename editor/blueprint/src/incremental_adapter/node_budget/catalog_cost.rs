@@ -431,6 +431,7 @@ mod tests {
         .unwrap()
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn unknown_catalog_shape_controls_all_bounds() {
         let small = catalog("p", 1);
         let large = catalog("an_unlisted_long_parameter_name", 7);

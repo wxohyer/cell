@@ -36,6 +36,16 @@ canonical program1、working2 保持，Library/embedded 不联动升版。项目
 具体已验结果与600冷开、连线剩余首红见
 [700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
+G3当前根子片将节点业务顺序统一为同一持久槽表的NodeId前后链接，保留退休值，
+删除重复ordinal／tail／previous来源。comments、groupPins、events、handlers的当前
+持久根及Node／Pin／Group精确反向定位，与现NodeInsert、字段、移动、完整物化和
+App显示读取同一Working。冷预算按实际object／struct-sequence位置预付附属集合，
+不把普通Node／Pin数组计作附属。事件参数签名仍绑定Base，本片没有局部改声明的
+producer；后续变更须同步失效该来源。格式仍descriptor6，无旧reader。
+Native／真实Chrome／Main双SDK及GUI保存新PID范围见
+[G3证据](../../docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)；
+该片不替代后续PinShape与局部删除。
+
 S1b为Program建立当前边顺序、Pin邻接和route的持久根，借用
 `connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
 统一安装当前根，App显示DTO在消费处collect。连接/断开使用局部WireDelta1，按真实

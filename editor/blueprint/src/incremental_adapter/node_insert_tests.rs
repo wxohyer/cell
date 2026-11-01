@@ -383,6 +383,11 @@ fn actual_pretty_credit_matches_empty_and_nonempty_owning_containers() {
             let undone = cold.transition(&prepared.delta, true).unwrap();
             assert_eq!(undone.encode(), before);
             assert_eq!(
+                state(&undone).encoded_upper_bound,
+                before.len(),
+                "canonical inverse counter count={count} layouts={layouts}"
+            );
+            assert_eq!(
                 undone.encoded_size_upper_bound(),
                 before.len(),
                 "exact inverse count={count} layouts={layouts}"

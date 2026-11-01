@@ -1,0 +1,47 @@
+{
+  "query_stages": [
+    {
+      "stage": "move",
+      "cursor": 29,
+      "published_revision": 19,
+      "document_revision": 23,
+      "dirty": true,
+      "snapshot_nodes_sha256": "857a59bc1b288779a7905a78e0bd4ee64124d0ca4bc83e99f836648c2ed805e2",
+      "title_present": false
+    },
+    {
+      "stage": "title",
+      "cursor": 30,
+      "published_revision": 20,
+      "document_revision": 24,
+      "dirty": true,
+      "snapshot_nodes_sha256": "dc95bee57ed12edfaadc4bb3372b5d9fc7802749d557ff99943164679ec23e5b",
+      "title_present": true
+    },
+    {
+      "stage": "undo",
+      "cursor": 31,
+      "published_revision": 21,
+      "document_revision": 24,
+      "dirty": true,
+      "snapshot_nodes_sha256": "dc95bee57ed12edfaadc4bb3372b5d9fc7802749d557ff99943164679ec23e5b",
+      "title_present": true
+    },
+    {
+      "stage": "redo",
+      "cursor": 32,
+      "published_revision": 22,
+      "document_revision": 24,
+      "dirty": false,
+      "snapshot_nodes_sha256": "75df02f9be284da7a3cf8be755d86ebd5b3c108959d7a8ab6acac99e93a1dd8d",
+      "title_present": true
+    }
+  ],
+  "checkpoint_saved_body": {
+    "digest": "4c3c7d66a2e726894dde88357a574b487fafbd2eb1a49570542da6fc244a7014",
+    "length": 22182,
+    "contains_fixed_title": true
+  },
+  "limits": "This Undo/Redo does not verify reversing Title. It reverses/reapplies checkpoint saved selection. No additional author commands issued.",
+  "source_evidence_sha256": "73c05d41236c6298e284c1ee7650f41cebe7033536feca50fbfb99aa99edffa4"
+}

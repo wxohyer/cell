@@ -83,8 +83,9 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
         assert_eq!(old_fee.native, new_fee.native);
         assert_ne!(old_fee.compact_bytes, new_fee.compact_bytes);
         assert!(!original.indexes().shares_payload_root(current.indexes()));
-        // The count-only compact cache changed; its real persistent map write
-        // is additional to the four existing collection payload replacements.
+        // Five local map writes: current linked slot, graph root, dirty root,
+        // compact/native record metrics, then the actual changed row projection.
+        // These last two write the same payload map in this owning operation.
         assert_eq!(current.collection_edit_stats.payload_entries_replaced, 5);
         let same_length = NodeDelta {
             edit: FieldDelta::Property {
@@ -106,7 +107,9 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
             same_state.indexes().payload_fee((graph, target_id))
         );
         assert!(original.indexes().shares_payload_root(same_state.indexes()));
-        assert_eq!(same_state.collection_edit_stats.payload_entries_replaced, 4);
+        // Equal final raw and row metrics preserve the payload root. Only the
+        // current linked slot, graph root and dirty root need new values.
+        assert_eq!(same_state.collection_edit_stats.payload_entries_replaced, 3);
         let upper = node_budget::transition_upper(original, &value, json_len(&delta) as u64, false)
             .unwrap();
         assert!(
@@ -129,7 +132,16 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
             .find(|node| node.id == target_id)
             .unwrap()
             .property = NodeProperty::Float(-12.5);
-        assert_eq!(next.encode(), encode_program(&expected).unwrap());
+        let expected_bytes = encode_program(&expected).unwrap();
+        assert_eq!(next.encode(), expected_bytes);
+        // Independently rebuild the actual owning document/row source. Keeping
+        // a previous projection until measurement must not publish it as the
+        // changed record's final projection.
+        let cold = open_program(asset, &expected_bytes).unwrap().unwrap();
+        let cold = cold.as_any().unwrap().downcast_ref::<Working>().unwrap();
+        let cold_fee = cold.indexes().payload_fee((graph, target_id)).unwrap();
+        assert_ne!(old_fee.projection, new_fee.projection);
+        assert_eq!(new_fee.projection, cold_fee.projection);
         assert_eq!(undone.encode(), bytes);
         assert!(next.transition(&value, false).is_err());
         let mut foreign = delta.clone();

@@ -12,10 +12,10 @@
 | G1 通用费用与真实 SDK | 完成限定门 | `87c0a615`，Native／GUI／guest／保存新PID |
 | P1/P2 不可变对象确认 | 完成 | `87a56099`，Native/IDB同源六项、N/M/故障/SDK/GUI |
 | 通用领域正文／精确依赖事务 | 完成 | `61194171`，原v4 ResourceTopology，中立Native/Web/安全/新PID |
-| G2 通用创建／正式 SDK 创建 | 限定阶段完成 | 双SDK多callable、原失败副本、真实Web及同源GUI创建／Run4／未保存8／保存新PID续编均通过；GUI自身731 CAS物理路径已核，原预算不变 |
-| G3 当前顺序／附属根／PinShape | 当前根隔离候选已冻结，待独立首编 | 当前NodeId顺序／附属根／反向定位已接读出口与物化；PinShape仍待下一子门 |
+| G2 通用创建／正式 SDK 创建 | 限定阶段完成 | `e07d1fd3`；双SDK多callable、原失败副本、真实Web及同源GUI创建／Run4／未保存8／保存新PID续编均通过；原预算不变 |
+| G3 当前顺序／附属根／PinShape | 当前根子阶段完成；PinShape隔离实施 | 稳定NodeId链／附属根／反向定位／object-sequence费用、Native/Web及Main SDK已验；真实Reference回执调度红绿、新包GUI标题历史／运行／保存新PID完成；PinShape另片 |
 | G4 局部删除 | 未开始 | 消费G3根及反向引用，单删／批删／恢复全闭包 |
-| S2 回显／连续输入 | 隔离候选已冻结，未集成 | Values/Structure/Context、精确ACK、Draft及IME回归已验；集成后仍须真实Native/Web输入及慢盘联合门 |
+| S2 回显／连续输入 | 隔离候选未集成；回执调度必要片已随G3修复 | Values/Structure/Context、精确ACK、Draft及IME回归已验；单页Reference成功底栏传播另有真实源码缺口待验；真实输入／慢盘联合门未关闭 |
 | S3-D 通用记录页骨干 | 隔离候选Native/Web各5项通过，未集成 | 完整验证资格与point/range分开，不信磁盘自报范围或root hash；尚未切换生产表示 |
 | S3-D 领域映射／生产切换／恢复 | 未开始 | 一次当前表示切换闭合Saved/历史/读者，600/700/1000操作/两CP新PID |
 | S3-P 余下联合门 | 待S2接口 | 真背压、失败保作者、关闭与Unknown，保原队列／原任务 |

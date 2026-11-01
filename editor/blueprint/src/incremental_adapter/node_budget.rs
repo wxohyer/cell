@@ -491,10 +491,7 @@ pub(super) fn members(live: usize, retired: usize) -> Result<u64, ProjectCommand
     let slots = live
         .checked_add(retired)
         .ok_or_else(|| invalid("member count overflow"))?;
-    sum(&[
-        map::<NodeId, [usize; 3]>(slots)?,
-        map::<u64, (NodeId, Arc<NodeImage>)>(live)?,
-    ])
+    map::<NodeId, super::ordered_members::Slot<NodeId, NodeImage>>(slots)
 }
 pub(super) fn sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0u64, |n, v| {
@@ -520,26 +517,129 @@ struct Shape {
     wire_route_points: u64,
     wire_route_strings: u64,
     wire_route_string_count: u64,
+    current_items: u64,
+    current_strings: u64,
 }
+// Current derive decoders accept both named fields and positional structs.
+// These are the same owning field positions used by the existing row/signature
+// raw scanners and property_scope_budget; collection arrays remain Other.
+#[derive(Clone, Copy)]
+enum CurrentPlace {
+    Program,
+    Attachment,
+    Source,
+    Definition,
+    Graphs,
+    Graph,
+    GraphData,
+    Presentation,
+    Other,
+}
+impl CurrentPlace {
+    fn field(self, key: u16) -> Self {
+        match (self, key) {
+            (Self::Program, 256) => Self::Attachment,
+            (Self::Attachment, 512) => Self::Source,
+            (Self::Source, 1024) => Self::Definition,
+            (Self::Definition, 2048) => Self::Graphs,
+            (Self::Graph, 4096) => Self::GraphData,
+            (Self::GraphData, 8192) => Self::Presentation,
+            _ => Self::Other,
+        }
+    }
+    fn position(self, index: u64) -> (Self, bool) {
+        if matches!(self, Self::Graphs) {
+            return (Self::Graph, false);
+        }
+        let key = match (self, index) {
+            (Self::Program, 2) => 256,
+            (Self::Attachment, 1) => 512,
+            (Self::Source, 1) => 1024,
+            (Self::Definition, 2) => 2048,
+            (Self::Definition, 5 | 7) => 128, // events / handlers
+            (Self::Graph, 3) => 4096,
+            (Self::GraphData, 2) => 8192,
+            (Self::Presentation, 1..=3) => 128, // comments / groups / group_pins
+            _ => 0,
+        };
+        (self.field(key), key == 128)
+    }
+}
+// Any owning field addition requires reauditing the positional projection.
+const _: fn(BlueprintProgramDocument) = |BlueprintProgramDocument {
+                                             schema_id: _,
+                                             schema_version: _,
+                                             attachment: _,
+                                             main_graph: _,
+                                         }| {};
+const _: fn(BehaviorAttachment<ProjectDomainAssetReference, NoLocalTarget>) =
+    |BehaviorAttachment {
+         slot_id: _,
+         source: _,
+         slot: _,
+     }| {};
+const _: fn(BehaviorSource<ProjectDomainAssetReference>) = |source| match source {
+    BehaviorSource::Inline { definition: _ } => {}
+    BehaviorSource::Shared {
+        resource: _,
+        definition: _,
+    } => {}
+};
+const _: fn(blueprint_definition::GraphDefinition) =
+    |blueprint_definition::GraphDefinition {
+         locals: _,
+         id: _,
+         name: _,
+         data: _,
+     }| {};
+const _: fn(GraphData) = |GraphData {
+                              nodes: _,
+                              connections: _,
+                              presentation: _,
+                          }| {};
+const _: fn(blueprint_definition::GraphPresentation) =
+    |blueprint_definition::GraphPresentation {
+         nodes: _,
+         comments: _,
+         groups: _,
+         group_pins: _,
+         routes: _,
+     }| {};
+const _: fn(BlueprintDefinition) = |BlueprintDefinition {
+                                        types: _,
+                                        id: _,
+                                        graphs: _,
+                                        main_event_graph: _,
+                                        variables: _,
+                                        events: _,
+                                        interfaces: _,
+                                        handlers: _,
+                                        bindings: _,
+                                        imports: _,
+                                        library_imports: _,
+                                    }| {};
+
 struct Seed<'a> {
     shape: &'a mut Shape,
     depth: usize,
     array_item: bool,
     points_array: bool,
+    current_members: bool,
+    place: CurrentPlace,
 }
 struct ShapeKey<'a>(&'a mut Shape);
 impl<'de> DeserializeSeed<'de> for ShapeKey<'_> {
-    type Value = u8;
-    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<u8, D::Error> {
+    type Value = u16;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<u16, D::Error> {
         d.deserialize_str(self)
     }
 }
 impl<'de> Visitor<'de> for ShapeKey<'_> {
-    type Value = u8;
+    type Value = u16;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("JSON object key")
     }
-    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<u8, E> {
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<u16, E> {
         self.0.strings = self
             .0
             .strings
@@ -554,6 +654,13 @@ impl<'de> Visitor<'de> for ShapeKey<'_> {
             "id" => 16,
             "connection" => 32,
             "points" => 64,
+            "comments" | "groups" | "group_pins" | "events" | "handlers" => 128,
+            "attachment" => 256,
+            "source" => 512,
+            "definition" => 1024,
+            "graphs" => 2048,
+            "data" => 4096,
+            "presentation" => 8192,
             _ => 0,
         })
     }
@@ -613,6 +720,13 @@ impl<'de> Visitor<'de> for Seed<'_> {
             self.shape.item_inline += 32;
         }
         self.shape.string_count += 1;
+        if self.current_members {
+            self.shape.current_strings = self
+                .shape
+                .current_strings
+                .checked_add(s.len() as u64)
+                .ok_or_else(|| E::custom("current member strings overflow"))?;
+        }
         self.shape.strings = self
             .shape
             .strings
@@ -622,6 +736,14 @@ impl<'de> Visitor<'de> for Seed<'_> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         self.shape.arrays += 1;
+        if self.current_members {
+            // A struct sequence owns the same header/fields as a map. Count its
+            // container too, including empty parameter/member Vecs.
+            self.shape.current_items =
+                self.shape.current_items.checked_add(1).ok_or_else(|| {
+                    serde::de::Error::custom("current sequence container overflow")
+                })?;
+        }
         let mut count = 0u64;
         while seq
             .next_element_seed(Seed {
@@ -629,10 +751,18 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 depth: self.depth + 1,
                 array_item: true,
                 points_array: false,
+                current_members: self.current_members || self.place.position(count).1,
+                place: self.place.position(count).0,
             })?
             .is_some()
         {
             self.shape.items += 1;
+            if self.current_members {
+                self.shape.current_items =
+                    self.shape.current_items.checked_add(1).ok_or_else(|| {
+                        serde::de::Error::custom("current sequence count overflow")
+                    })?;
+            }
             count += 1;
         }
         if self.points_array {
@@ -660,15 +790,31 @@ impl<'de> Visitor<'de> for Seed<'_> {
             self.shape.string_count,
             self.shape.wire_points,
         );
-        let mut fields = 0u8;
+        let mut fields = 0u16;
+        if self.current_members {
+            self.shape.current_items = self
+                .shape
+                .current_items
+                .checked_add(1)
+                .ok_or_else(|| serde::de::Error::custom("current map count overflow"))?;
+        }
         while let Some(key) = map.next_key_seed(ShapeKey(self.shape))? {
             fields |= key;
             self.shape.entries += 1;
+            if self.current_members {
+                self.shape.current_items = self
+                    .shape
+                    .current_items
+                    .checked_add(1)
+                    .ok_or_else(|| serde::de::Error::custom("current map entries overflow"))?;
+            }
             map.next_value_seed(Seed {
                 shape: self.shape,
                 depth: self.depth + 1,
                 array_item: false,
                 points_array: key == 64,
+                current_members: self.current_members || key == 128,
+                place: self.place.field(key),
             })?;
         }
         if fields & 15 == 15 {
@@ -710,6 +856,8 @@ pub(crate) fn canonical_upper(
         depth: 0,
         array_item: false,
         points_array: false,
+        current_members: false,
+        place: CurrentPlace::Program,
     }
     .deserialize(&mut decoder)
     .map_err(|e| invalid(e.to_string()))?;
@@ -860,6 +1008,8 @@ pub(super) fn opening_analysis(
         depth: 0,
         array_item: false,
         points_array: false,
+        current_members: false,
+        place: CurrentPlace::Program,
     }
     .deserialize(&mut decoder)
     .map_err(|e| invalid(e.to_string()))?;
@@ -934,7 +1084,13 @@ pub(super) fn opening_analysis(
         .items
         .checked_mul((size_of::<node_insert::NodeRecordMetrics>() - size_of::<u64>()) as u64)
         .ok_or_else(|| invalid("node projection opening slots overflow"))?;
+    let (current_roots, current_paths) = current_members::opening_upper(
+        shape.current_items,
+        shape.current_strings,
+        raw_rows.records,
+    )?;
     let resident = sum(&[
+        current_roots,
         record_projection_slots,
         pin_positions,
         shape
@@ -992,6 +1148,7 @@ pub(super) fn opening_analysis(
     Ok((
         cell_project::ProjectDomainWorkingStateOpenUpperBound {
             work_units: sum(&[
+                current_paths,
                 record_work,
                 row_credit.work_units,
                 row_paths,
@@ -1017,6 +1174,7 @@ pub(super) fn opening_analysis(
                     .ok_or_else(|| invalid("open native work overflow"))?,
             ])?,
             staged_bytes: sum(&[
+                current_paths,
                 RECORD_SCALAR_SCRATCH,
                 row_credit.staged_bytes,
                 row_paths,
@@ -2896,3 +3054,7 @@ mod property_birth_budget_tests;
 #[cfg(test)]
 #[path = "node_budget/type_resolution_cost_tests.rs"]
 mod type_resolution_cost_tests;
+
+#[cfg(test)]
+#[path = "node_budget/current_shape_tests.rs"]
+mod current_shape_tests;

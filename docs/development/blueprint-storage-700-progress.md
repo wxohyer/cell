@@ -883,12 +883,54 @@ Reference4、Program1、working2、descriptor6及既有delta格式保持，不�
 600/700长历史、S4回收或S5。后续隔离候选的测试与未验证项见
 [S5交付清单](blueprint-storage-s5-delivery-checklist.md)。
 
+### 5.21 稳定顺序、附属当前根与实际回执调度（G3-current，限定完成）
+
+G3先交通用当前根，再接PinShape。节点值、前后NodeId和退休值归同一持久槽表，删除
+ordinal顺序树及重复tail/previous。comments/groupPins/events/handlers纳当前根，
+Node/Pin/Group反向定位覆盖实际引用；查询、App DTO、canonical和Run物化共用原Working。
+Base事件参数签名目前不原地改变，现完整拓扑会重建Base；未来局部声明不得借旧缓存信用。
+
+冷费用增加CurrentPlace按owning字段模型识别object及合法struct-sequence，附属root
+预付不漏序列布局，也不把普通Node/Pin数组虚算进去。真实大UTF8/转义文本、三种合法
+布局、实际retained上界及不足预算零安装通过Native1/真实Chrome1；当前根Native2/
+Chrome2通过。原NodeInsert9及集合2回归保留正文/顺序/Arc共享，修正无用旧source
+字节信用和先清零再写回行指标的问题，真实冷行oracle覆盖32/256/1024。
+
+Main双SDK保存新PID45158→45168通过；构建资格修正后50401→50423再次通过。共享
+target曾因跨隔离Source旧mtime/dep-info伪Fresh引用错误Core/DB，不能用源码hash
+代替依赖编译资格。现定点刷新差异crate入口/manifest，内容hash不变，核编译路径和
+dep-info来自Main；不清整个target。新旧包SHA不同，故新包另验，旧结果单独保留。
+
+实际GUI遇到Reference回执读取长等。只读sample排除主线程锁死，源码确定存在能力
+retry timer与receipt互锁；真实Main测试Core已接受但cursor4/期望5、offset0、worker
+false/retrySome，实际1failed。最窄改background_read_in_flight仅看worker_pending，
+同Main回归1passed：115949B真实分段完整、原CID一次接受/历史一次、真实worker持有仍挡。
+只合入该必要修复及真实回归，不混S2的14个字段回显/Draft/ACK文件。
+
+最终61文件冻结a61706fd…新包587b01d9…实际GUI已核pending=false，证明无额外作者输入
+后receipt槽已清。首个64KiB页成功progress被原等待文案覆盖是另一已证源码缺口，留S2
+状态传播，不把旧底栏当回执仍未完成。Undo31/Redo32另经29对象CAS审计，实际目标为
+中间checkpoint Save，不曾撤销Title，不据此伪报逆应用错误或Title通过。
+
+随后真实GUIUndo34/Redo35完整附件分别与move/title记录逐字一致，Run8零诊断/故障/
+丢弃；明确Save35/rev25后PID57180正常退出0，新PID57444完整snapshot逐字一致，重新
+授权Run8仍零错误，第二PID正常退出0。CLI旧构建仅作不变协议只读观察，不称同源。
+
+另一次原生菜单ZeroWidth panic/exit101仍未归因；新full backtrace单次复现未再崩，
+完整续验通过也不抹去原失败。Host/muda裸指针生命周期风险已只读审计，不猜测性升级
+依赖或catch panic。此平台异常和底栏缺口分别保留，S5整体可靠性不据本片豁免。
+源码/包SHA、所有门、环境中断及未关闭边界见
+[G3当前根证据](../evidence/blueprint-storage-g3-current-2026-11-02/README.md)。
+
+Reference4、Program1、working2、descriptor6及既有delta格式保持。PinShape1/descriptor7
+正在隔离实现；G4删除、S2主体、S3-D生产页及长cold、S4真实回收和S5仍继续。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS；G1/G2及Project通用依赖事务已完成 | 通用费用/公共字段/SDK创建及中立结构事务已验；G3 PinShape/顺序、G4删除接续；原600/700长cold仍FAIL |
+| S1 | IN PROGRESS；G1/G2/G3-current及通用依赖事务完成 | 通用费用/公共字段/SDK创建/稳定顺序附属根已验；PinShape、G4删除接续；原600/700长cold仍FAIL |
 | S2 | 隔离候选已验证部分门，未集成 | 接续真实输入，慢盘/背压/迟到ACK与P联合验收 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |

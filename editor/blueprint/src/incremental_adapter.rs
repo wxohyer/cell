@@ -220,7 +220,14 @@ type GroupTables =
     PersistentAuthorMap<GraphId, PersistentAuthorMap<PresentationId, CollapsedGroup>>;
 
 type NodeKey = (GraphId, NodeId);
-type NodeTables = PersistentAuthorMap<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>;
+#[path = "incremental_adapter/current_members.rs"]
+mod current_members;
+#[path = "incremental_adapter/node_indexes.rs"]
+mod node_indexes;
+#[path = "incremental_adapter/ordered_members.rs"]
+mod ordered_members;
+type NodeMembers = ordered_members::OrderedMembers<NodeId, NodeImage>;
+type NodeTables = PersistentAuthorMap<GraphId, NodeMembers>;
 
 struct Base {
     asset: AssetId,
@@ -269,6 +276,7 @@ struct Working {
     variables: DeclarationMembers<VariableDeclaration>,
     interfaces: DeclarationMembers<InterfaceDeclaration>,
     groups: GroupTables,
+    current_members: current_members::CurrentMembers,
     aux_native: u64,
     retained_native: u64,
 }
@@ -500,7 +508,7 @@ fn open(
             .nodes
             .iter()
             .any(|node| node.template == NodeTemplate::FunctionEntry);
-        let mut members = OrderedAuthorMembers::default();
+        let mut members = NodeMembers::default();
         text_bytes += graph.name.len();
         let target = GraphTarget::Definition {
             definition: definition.id,
@@ -547,6 +555,7 @@ fn open(
         }
         groups = groups.inserted(graph.id, entries).0;
     }
+    let current_members = current_members::CurrentMembers::cold(definition)?;
     let mut node_indexes = if standalone {
         Some(node_insert::NodeIndexes::cold(definition)?)
     } else {
@@ -604,9 +613,7 @@ fn open(
             node_budget::profiles_native(&profiles)?,
             node_budget::native(&references, false)?,
             node_budget::native(&required_enabled, false)?,
-            node_budget::map::<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>(
-                definition.graphs.len(),
-            )?,
+            node_budget::map::<GraphId, NodeMembers>(definition.graphs.len())?,
             bytes.len() as u64,
             std::mem::size_of::<BlueprintDefinition>() as u64
                 + std::mem::size_of::<Base>() as u64
@@ -617,6 +624,7 @@ fn open(
         (node_budget::CreateProfiles::default(), 0, 0, 0)
     };
     let mut opened = Working {
+        current_members,
         groups,
         variables,
         interfaces,
@@ -738,11 +746,10 @@ impl Working {
                 indexes.live_count(),
                 indexes.known_count().saturating_sub(indexes.live_count()),
             )?,
-            node_budget::map::<GraphId, OrderedAuthorMembers<NodeId, NodeImage>>(
-                self.node_tables.len(),
-            )?,
+            node_budget::map::<GraphId, NodeMembers>(self.node_tables.len())?,
             node_budget::map::<NodeKey, ()>(self.changed_nodes.len())?,
             self.aux_native,
+            self.current_members.retained_native(),
             node_budget::map::<GraphId, PersistentAuthorMap<PresentationId, CollapsedGroup>>(
                 self.groups.len(),
             )?,
@@ -784,6 +791,7 @@ impl Working {
     fn is_original(&self) -> bool {
         let definition = self.base.document.definition();
         self.changed_nodes.is_empty()
+            && self.current_members.exact_original(definition)
             && match (&self.wires, &self.base.initial_wires) {
                 (Some(current), Some(base)) => current.exact_contents(base),
                 (None, None) => true,
@@ -855,6 +863,7 @@ impl Working {
     }
     fn write_current_members(&self, definition: &mut BlueprintDefinition) {
         // Explicit full DTO construction for canonical encode/materialize only.
+        self.current_members.install(definition);
         definition.variables = self.variables.iter().cloned().collect();
         definition.interfaces = self.interfaces.iter().cloned().collect();
         for graph in &mut definition.graphs {
@@ -894,6 +903,7 @@ impl Working {
             .node_tables
             .get(&graph)
             .expect("validated graph member root");
+        self.current_members.install_graph(graph, data);
         data.nodes = members
             .iter()
             .map(|(_, image)| image.node.as_ref().clone())
@@ -1267,6 +1277,7 @@ impl Working {
             variables: self.variables.clone(),
             interfaces: self.interfaces.clone(),
             groups: self.groups.clone(),
+            current_members: self.current_members.clone(),
             aux_native: self.aux_native,
             retained_native: 0,
         };
@@ -2859,9 +2870,16 @@ impl ProjectDomainWorkingState for Working {
         (schema == self.schema()).then_some(self)
     }
     fn encoded_size_upper_bound(&self) -> usize {
-        // Explicit encode may return the original valid noncanonical bytes.
-        // Keep the internal canonical delta counter unchanged and this query O(1).
-        self.encoded_upper_bound.max(self.base.original.len())
+        // Any changed node makes is_original() false, so encode() must use the
+        // current canonical projection. In particular a cold source containing
+        // an inserted node must not retain its longer byte credit after Undo.
+        // Empty dirty roots can still emit original valid noncanonical bytes;
+        // retain that separate bound without scanning the author collections.
+        if self.changed_nodes.is_empty() {
+            self.encoded_upper_bound.max(self.base.original.len())
+        } else {
+            self.encoded_upper_bound
+        }
     }
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
         &self.base.references
@@ -3255,8 +3273,13 @@ impl BlueprintWorkingDefinition {
     pub fn bindings(&self) -> &[BindingDeclaration] {
         &self.state.base.document.definition().bindings
     }
-    pub fn events(&self) -> &[EventDeclaration] {
-        &self.state.base.document.definition().events
+    pub fn events(&self) -> impl Clone + ExactSizeIterator<Item = &EventDeclaration> {
+        self.state.current_members.events()
+    }
+    pub fn handlers(
+        &self,
+    ) -> impl Clone + ExactSizeIterator<Item = &blueprint_definition::EventHandlerDeclaration> {
+        self.state.current_members.handlers()
     }
     /// Explicit full typed snapshot for compilation/export. This clones the
     /// complete definition; warm projection delivery should use graph leases.
@@ -3285,7 +3308,7 @@ impl BlueprintWorkingGraph {
     pub fn name(&self) -> &str {
         &self.state.base.document.definition().graphs[self.graph_index].name
     }
-    fn node_members(&self) -> &OrderedAuthorMembers<NodeId, NodeImage> {
+    fn node_members(&self) -> &NodeMembers {
         self.state
             .node_tables
             .get(&self.state.base.document.definition().graphs[self.graph_index].id)
@@ -3359,13 +3382,24 @@ impl BlueprintWorkingGraph {
     pub fn group(&self, id: blueprint_definition::PresentationId) -> Option<&CollapsedGroup> {
         self.state.group_table(self.graph_index).get(&id)
     }
-    pub fn comments(&self) -> &BTreeMap<blueprint_definition::PresentationId, CommentBox> {
-        &self.data().presentation.comments
+    pub fn comments(&self) -> impl Clone + ExactSizeIterator<Item = (PresentationId, &CommentBox)> {
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        self.state
+            .current_members
+            .comments(graph)
+            .iter()
+            .map(|(id, value)| (*id, value))
     }
     pub fn group_pins(
         &self,
-    ) -> &BTreeMap<blueprint_definition::PresentationId, Vec<blueprint_definition::GroupPin>> {
-        &self.data().presentation.group_pins
+    ) -> impl Clone + ExactSizeIterator<Item = (PresentationId, &Vec<blueprint_definition::GroupPin>)>
+    {
+        let graph = self.state.base.document.definition().graphs[self.graph_index].id;
+        self.state
+            .current_members
+            .group_pins(graph)
+            .iter()
+            .map(|(id, value)| (*id, value))
     }
     pub fn routes_iter(
         &self,
@@ -3594,3 +3628,7 @@ mod p2_member_name_tests;
 #[cfg(test)]
 #[path = "p2_declaration_collection_tests.rs"]
 mod p2_declaration_collection_tests;
+
+#[cfg(test)]
+#[path = "incremental_adapter/working_state_roots_tests.rs"]
+mod working_state_roots_tests;

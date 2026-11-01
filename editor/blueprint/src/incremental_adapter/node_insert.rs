@@ -1,7 +1,7 @@
 //! Standalone current-protocol node insertion. Only stable identities enter wire;
-//! collection ordinals are resident implementation details and may change on Save.
+//! current order is the stable NodeId link root, including after canonical reopen.
+use super::ordered_members::MemberStatus;
 use super::*;
-use blueprint_definition::author_collections::MemberStatus;
 
 #[derive(Clone)]
 struct IdentitySlot<T> {
@@ -116,8 +116,6 @@ const _: () = {
 pub(super) struct NodeIndexes {
     nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
     pins: PersistentAuthorMap<BlueprintPinId, PinIdentitySlot>,
-    tails: PersistentAuthorMap<GraphId, Option<NodeId>>,
-    previous: PersistentAuthorMap<NodeKey, Option<NodeId>>,
     references: PersistentAuthorMap<NodeKey, usize>,
     function_graphs: PersistentAuthorMap<GraphId, bool>,
     presentations: PersistentAuthorMap<GraphId, usize>,
@@ -135,7 +133,6 @@ impl NodeIndexes {
     pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
         let mut result = Self::default();
         for graph in &definition.graphs {
-            let mut previous = None;
             result.function_graphs = result
                 .function_graphs
                 .inserted(
@@ -149,10 +146,7 @@ impl NodeIndexes {
                 .0;
             for node in &graph.data.nodes {
                 result = result.replaced((graph.id, node.id), None, Some(node), false)?;
-                result.previous = result.previous.inserted((graph.id, node.id), previous).0;
-                previous = Some(node.id);
             }
-            result.tails = result.tails.inserted(graph.id, previous).0;
             result.presentations = result
                 .presentations
                 .inserted(graph.id, graph.data.presentation.nodes.len())
@@ -382,6 +376,14 @@ impl NodeIndexes {
             u32::try_from(label_bytes).map_err(|_| invalid("Pin text metric width"))?;
         fee.static_declaration_bytes =
             u32::try_from(static_bytes).map_err(|_| invalid("Pin text metric width"))?;
+        // This is an operation-local raw-record update. Its caller still
+        // measures the actual new row and calls set_projection before installing
+        // a Working root. Keep the previous projection until that measurement;
+        // clearing it to a placeholder would rewrite an otherwise identical
+        // metrics slot twice and destroy unchanged-payload Arc sharing.
+        if let Some(previous) = self.payloads.get(&key) {
+            fee.projection = previous.projection;
+        }
         self.install_payload(key, fee)
     }
     fn install_payload(
@@ -556,8 +558,6 @@ impl NodeIndexes {
             self.payload_native,
             node_budget::map::<NodeId, IdentitySlot<GraphId>>(self.nodes.len())?,
             node_budget::map::<BlueprintPinId, PinIdentitySlot>(self.pins.len())?,
-            node_budget::map::<GraphId, Option<NodeId>>(self.tails.len())?,
-            node_budget::map::<NodeKey, Option<NodeId>>(self.previous.len())?,
             node_budget::map::<NodeKey, usize>(self.references.len())?,
             node_budget::map::<GraphId, bool>(self.function_graphs.len())?,
             node_budget::map::<GraphId, usize>(self.presentations.len())?,
@@ -596,7 +596,6 @@ impl NodeIndexes {
             for _ in 0..pins {
                 add(self.pins.insert_value_upper())?;
             }
-            add(self.tails.replace_value_upper(&graph))?;
             if self.insertions.get(&key).is_some() {
                 add(self.insertions.replace_value_upper(&key))?;
             } else {
@@ -606,8 +605,6 @@ impl NodeIndexes {
             add(self.nodes.insert_value_upper())?;
             add(self.pins.insert_values_upper(pins))?;
             add(self.payloads.insert_value_upper())?;
-            add(self.tails.replace_value_upper(&graph))?;
-            add(self.previous.insert_value_upper())?;
             if let Some(key) = key.filter(|key| self.insertions.get(key).is_some()) {
                 add(self.insertions.replace_value_upper(&key))?;
             } else {
@@ -670,32 +667,6 @@ impl NodeIndexes {
             .work
             .checked_add(work)
             .map_err(|_| invalid("presentation index work overflow"))?;
-        Ok(())
-    }
-    fn set_tail(
-        &mut self,
-        graph: GraphId,
-        tail: Option<NodeId>,
-    ) -> Result<(), ProjectCommandError> {
-        let (root, work) = self.tails.inserted(graph, tail);
-        self.tails = root;
-        self.work = self
-            .work
-            .checked_add(work)
-            .map_err(|_| invalid("tail index work overflow"))?;
-        Ok(())
-    }
-    fn set_previous(
-        &mut self,
-        key: NodeKey,
-        previous: Option<NodeId>,
-    ) -> Result<(), ProjectCommandError> {
-        let (root, work) = self.previous.inserted(key, previous);
-        self.previous = root;
-        self.work = self
-            .work
-            .checked_add(work)
-            .map_err(|_| invalid("order index work overflow"))?;
         Ok(())
     }
     fn bind_insert(&mut self, key: NodeKey, digest: db::BlobId) -> Result<(), ProjectCommandError> {
@@ -911,7 +882,7 @@ impl Working {
         let member = if reverse {
             members.retire_upper(&key.ok_or_else(|| invalid("inverse allocation node missing"))?)
         } else if let Some(node) =
-            key.filter(|id| matches!(members.status(id), MemberStatus::Retired { .. }))
+            key.filter(|id| matches!(members.status(id), MemberStatus::Retired))
         {
             members.restore_upper(&node)
         } else {
@@ -1021,7 +992,7 @@ impl Working {
                 node,
                 presentation,
                 before_count: members.len(),
-                previous: *self.indexes().tails.get(&graph).expect("cold graph tail"),
+                previous: members.tail(),
             },
         };
         delta.validate(asset)?;
@@ -1154,7 +1125,7 @@ impl Working {
             node: Arc::new(image.node.clone()),
             presentation: image.presentation.clone(),
         };
-        let tail = *self.indexes().tails.get(&graph).expect("cold graph tail");
+        let tail = members.tail();
         let digest =
             db::BlobId::for_bytes(&serde_json::to_vec(delta).map_err(|e| invalid(e.to_string()))?);
         if self
@@ -1169,7 +1140,7 @@ impl Working {
         let (members, work) = if reverse {
             if members.len() != image.before_count + 1
                 || tail != Some(image.node.id)
-                || self.indexes().previous.get(&key) != Some(&image.previous)
+                || members.previous(&key.1) != Some(&image.previous)
                 || members.get(&image.node.id) != Some(&expected_image)
                 || self.indexes().references.get(&key).copied().unwrap_or(0) != 0
             {
@@ -1178,7 +1149,6 @@ impl Working {
                 ));
             }
             indexes = indexes.replaced(key, Some(&image.node), None, false)?;
-            indexes.set_tail(graph, image.previous)?;
             members
                 .retire_exact(&image.node.id, &expected_image, MemberBudget::UNRESTRICTED)
                 .map_err(|_| invalid("insert inverse member differs"))?
@@ -1186,10 +1156,10 @@ impl Working {
             if members.len() != image.before_count || tail != image.previous {
                 return Err(invalid("insert current stable anchor differs"));
             }
-            let restore = matches!(members.status(&image.node.id), MemberStatus::Retired { .. });
+            let restore = matches!(members.status(&image.node.id), MemberStatus::Retired);
             if restore
                 && (self.indexes().insertions.get(&key) != Some(&digest)
-                    || self.indexes().previous.get(&key) != Some(&image.previous))
+                    || members.previous(&key.1) != Some(&image.previous))
             {
                 return Err(invalid(
                     "retired insert has no exact accepted patch/order proof",
@@ -1219,17 +1189,14 @@ impl Working {
                     |_| Ok(()),
                 )?,
             )?;
-            indexes.set_tail(graph, Some(image.node.id))?;
-            indexes.set_previous(key, image.previous)?;
             match members.status(&image.node.id) {
                 MemberStatus::Missing => members.append_new(
                     image.node.id,
                     Arc::new(expected_image.clone()),
                     MemberBudget::UNRESTRICTED,
                 ),
-                MemberStatus::Retired { ordinal } => members.restore_exact(
+                MemberStatus::Retired => members.restore_exact(
                     &image.node.id,
-                    ordinal,
                     Arc::new(expected_image.clone()),
                     MemberBudget::UNRESTRICTED,
                 ),

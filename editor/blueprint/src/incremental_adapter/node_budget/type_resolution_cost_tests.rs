@@ -44,6 +44,7 @@ mod tests {
         (asset, document)
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn real_plot_raw_predecode_bounds_dominate_borrowed_projection_and_digest() {
         let (_, document) = fixture();
         let definition = document.attachment.inline_definition().unwrap();
@@ -158,6 +159,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn real_plot_full_property_and_inverse_fit_original_caps() {
         let (asset, mut doc) = fixture();
         let graph = doc.main_graph;

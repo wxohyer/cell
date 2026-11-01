@@ -3732,13 +3732,19 @@ fn read_blueprint_graph_slice(
                 data_type: pin.data_type,
             });
     }
-    editor.presentation.comments = graph.comments().clone();
+    editor.presentation.comments = graph
+        .comments()
+        .map(|(id, value)| (id, value.clone()))
+        .collect();
     // Explicit display DTO construction stays here; never collect in a lease getter.
     editor.presentation.groups = graph
         .groups_iter()
         .map(|(id, group)| (id, group.clone()))
         .collect();
-    editor.presentation.group_pins = graph.group_pins().clone();
+    editor.presentation.group_pins = graph
+        .group_pins()
+        .map(|(id, value)| (id, value.clone()))
+        .collect();
     editor.presentation.routes = graph
         .routes_iter()
         .map(|(id, route)| (id, route.clone()))

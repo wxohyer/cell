@@ -178,7 +178,7 @@ impl super::ProjectController {
         if self.model_traces.read_in_flight() {
             return true;
         }
-        self.blueprint_capabilities.needs_poll()
+        self.blueprint_capabilities.worker_pending()
             || self.asset_creation.worker_pending()
             || self.model_previews.read_in_flight()
             || self.author_material_previews.read_in_flight()

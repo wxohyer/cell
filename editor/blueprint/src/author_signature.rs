@@ -544,6 +544,7 @@ mod signature_projection_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn signature_projection_borrows_large_overrides_and_inlines_collection_scalars() {
         let mut ids = SequenceIdGenerator::new(994_810_000);
         let mut node = NodeData::new(ids.generate(), NodeTemplate::LibraryCall);

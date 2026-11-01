@@ -54,6 +54,10 @@ impl BlueprintCapabilityState {
     pub(super) fn worker_pending(&self) -> bool {
         self.tasks.is_pending()
     }
+    #[cfg(test)]
+    pub(super) fn retry_due_for_test(&self) -> Option<web_time::Instant> {
+        self.retry_due
+    }
     pub(super) fn retire(&mut self) {
         // 旧只读回执仍须排空，不能清掉 task host 再开启无限旧读取。
         self.cached = None;

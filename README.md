@@ -53,6 +53,14 @@ Native保存／新PID冷开、100/700同闭包、真实Chrome，以及GUI节点�
 Reference4，无旧格式兼容；G3/G4、S2、持久页／长历史恢复与安全回收继续推进，
 不将本小图闭环等同600/700完整交付。
 
+同日G3当前根子阶段补齐稳定NodeId顺序、当前comments/groupPins/events/handlers及
+精确反向定位，保存／运行物化共用原Working。Native/真实Chrome及Main双SDK新PID
+已验；实际GUI发现并修复能力重试timer阻塞已接受Reference回执的循环，新包完成
+标题Undo/Redo、Run8、保存及新PID冷开。见
+[G3当前根证据](docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)。
+PinShape与局部删除继续实施；底栏成功状态传播及未归因菜单崩溃单列，不能据本片
+声明S2、长历史恢复、GC或S5已完成。
+
 ## 快速开始
 
 运行 Cell Editor：

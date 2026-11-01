@@ -7,6 +7,9 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+#[path = "s2_receipt_scheduler_tests.rs"]
+mod s2_receipt_scheduler;
+
 struct BusyPort {
     inner: ProjectSessionHandle,
     arm: AtomicBool,
@@ -18,6 +21,11 @@ struct BusyPort {
     roots: AtomicUsize,
     busy_hits: AtomicUsize,
     remaining_busy: AtomicUsize,
+    capability_gate: Mutex<Option<Arc<s2_receipt_scheduler::CapabilityGate>>>,
+    capability_busy_once: AtomicBool,
+    accepted_receipts: Mutex<Vec<ProjectSessionEditReceipt>>,
+    result_pages: Mutex<Vec<(ProjectChangeSetRef, usize, usize)>>,
+    result_page_limit: AtomicUsize,
 }
 impl BusyPort {
     fn new(inner: ProjectSessionHandle) -> Self {
@@ -32,10 +40,37 @@ impl BusyPort {
             roots: AtomicUsize::new(0),
             busy_hits: AtomicUsize::new(0),
             remaining_busy: AtomicUsize::new(1),
+            capability_gate: Mutex::new(None),
+            capability_busy_once: AtomicBool::new(false),
+            accepted_receipts: Mutex::new(Vec::new()),
+            result_pages: Mutex::new(Vec::new()),
+            result_page_limit: AtomicUsize::new(usize::MAX),
         }
     }
 }
 impl ProjectSessionQueryPort for BusyPort {
+    fn query_effective_capabilities(
+        &self,
+        query: ProjectEffectiveCapabilitiesQuery,
+    ) -> ProjectSessionFuture<'_, ProjectEffectiveCapabilities> {
+        Box::pin(async move {
+            let gate = query
+                .asset
+                .and_then(|_| self.capability_gate.lock().unwrap().clone());
+            if let Some(gate) = gate {
+                gate.wait();
+            }
+            if query.asset.is_some() && self.capability_busy_once.swap(false, Ordering::SeqCst) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "S2 capability retry",
+                    "one controlled transient read failure",
+                ));
+            }
+            self.inner.query_effective_capabilities(query).await
+        })
+    }
+
     fn capture_resource_package_source(
         &self,
         _project: db::ProjectId,
@@ -129,8 +164,18 @@ impl ProjectSessionQueryPort for BusyPort {
         _limit: usize,
         _max_bytes: usize,
     ) -> Result<cell_project::ProjectSessionResultBytePage, ProjectSessionPortError> {
-        self.inner
-            .session_edit_result_byte_page(_reference, _offset, _limit, _max_bytes)
+        let page = self.inner.session_edit_result_byte_page(
+            _reference,
+            _offset,
+            _limit.min(self.result_page_limit.load(Ordering::SeqCst)),
+            _max_bytes,
+        )?;
+        self.result_pages.lock().unwrap().push((
+            page.reference.clone(),
+            page.offset,
+            page.next_offset,
+        ));
+        Ok(page)
     }
     fn session_edit_change_page(
         &self,
@@ -467,6 +512,7 @@ impl ProjectSessionCommandPort for BusyPort {
                     _expected_edit,
                 )
                 .await?;
+            self.accepted_receipts.lock().unwrap().push(result.clone());
             if result.status == ProjectSessionEditStatus::AcceptedInSession
                 && self.arm.swap(false, Ordering::SeqCst)
             {
@@ -1071,7 +1117,21 @@ fn setup_busy_branch() -> (
     AssetId,
     NodeId,
 ) {
-    let base = std::path::Path::new("/Volumes/App/codex/cell-large-document-p1/busy-projection");
+    setup_busy_branch_in(std::path::Path::new(
+        "/Volumes/App/codex/cell-large-document-p1/busy-projection",
+    ))
+}
+
+fn setup_busy_branch_in(
+    base: &std::path::Path,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    Arc<BusyPort>,
+    ProjectSessionHandle,
+    AssetId,
+    NodeId,
+) {
     std::fs::create_dir_all(base).unwrap();
     let temporary = tempfile::Builder::new()
         .prefix("native-")

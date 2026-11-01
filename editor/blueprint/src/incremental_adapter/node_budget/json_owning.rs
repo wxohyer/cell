@@ -341,6 +341,7 @@ mod tests {
         map: BTreeMap<String, String>,
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn owning_slots_cover_struct_variants_sequences_and_dense_short_key_maps() {
         let value = Envelope {
             empty: BTreeMap::new(),

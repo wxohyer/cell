@@ -2269,6 +2269,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn all_real_node_rows_count_exact_json_and_dominate_owning_allocations() {
         let registry = BlueprintNodeRegistry::new();
         let raw_operations = raw_operations();
@@ -2467,6 +2468,7 @@ mod tests {
         ));
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn typed_reference_metrics_match_actual_node_and_pin_refs_without_heap() {
         let node = NodeId::from_raw(id(43));
         let pin = BlueprintPinId::from_raw(id(44));
@@ -2494,6 +2496,7 @@ mod tests {
         assert!(pin_metrics.native_bytes > node_metrics.native_bytes);
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn prepared_schema_upper_covers_every_exact_measure_callback_and_row() {
         let registry = BlueprintNodeRegistry::new();
         let raw_operations = raw_operations();

@@ -1,0 +1,183 @@
+{
+  "qa/main-current-shape.json": {
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "blueprint_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "current_shape_tests::",
+      "--",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 0,
+    "seconds": 61.453102111816406,
+    "source_unchanged": true,
+    "full_evidence_sha256": "32d6fb5db4db6179fd5429c6da290a93dc6e933d8d97557b52c320d41ad49a0b"
+  },
+  "qa/main-roots.json": {
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "blueprint_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "working_state_roots_tests::",
+      "--",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 0,
+    "seconds": 0.41509294509887695,
+    "source_unchanged": true,
+    "full_evidence_sha256": "28a9c2cd9ab1877861dd5916ff9255f20ce1fb53d8e2f5b8ac3edf1420b95ff8"
+  },
+  "qa/main-sdk.json": {
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "blueprint_editor",
+      "--features",
+      "memory-first-authoring",
+      "--test",
+      "generic_sdk_reference",
+      "g2_formal_sdk_create_save_new_process",
+      "--",
+      "--ignored",
+      "--exact",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 0,
+    "seconds": 28.935056924819946,
+    "source_unchanged": true,
+    "full_evidence_sha256": "99b4310bf4bca6e1041474014c42b636c8c7f7a9dea3614b879b970d24bdb1a9"
+  },
+  "qa/main-current-shape-web.json": {
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "blueprint_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "--target",
+      "wasm32-unknown-unknown",
+      "current_shape_tests::",
+      "--",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 43.36276626586914,
+    "source_unchanged": true,
+    "full_evidence_sha256": "2d8833ec4ef182d1b562aa2acc325a82c763a63185aac993cfea4ec73a97d7e6"
+  },
+  "qa/main-roots-web.json": {
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "blueprint_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "--target",
+      "wasm32-unknown-unknown",
+      "working_state_roots_tests::",
+      "--",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 17.794256925582886,
+    "source_unchanged": true,
+    "full_evidence_sha256": "f7c9af392378a192254a1c84691bbd386340f2941eec10d04c01524a985dd746"
+  },
+  "qa/main-scheduler-red-test.json": {
+    "source": "/Volumes/App/worktrees/3dc9/Cell",
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "cell_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "accepted_reference_progresses_past_due_capability_retry_without_new_input",
+      "--",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 101,
+    "seconds": 480.04987478256226,
+    "io_errors": [],
+    "source_unchanged": true,
+    "full_evidence_sha256": "cc7604a25d39b115ec4498549de599ea6480c5a05d3739e7fbca5b05c5bb113a"
+  },
+  "qa/main-scheduler-green-test.json": {
+    "source": "/Volumes/App/worktrees/3dc9/Cell",
+    "command": [
+      "cargo",
+      "+1.99.0",
+      "test",
+      "--locked",
+      "-j1",
+      "-p",
+      "cell_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "accepted_reference_progresses_past_due_capability_retry_without_new_input",
+      "--",
+      "--nocapture",
+      "--test-threads=1"
+    ],
+    "exit_code": 0,
+    "seconds": 22.97850489616394,
+    "io_errors": [],
+    "source_unchanged": true,
+    "full_evidence_sha256": "b4366386a881614469732699fb10dc1028f33f8706cc2f0ff4d27c7b8d05fbea"
+  },
+  "qa/scheduler-fixed-package-build.json": {
+    "source": "/Volumes/App/worktrees/3dc9/Cell",
+    "command": [
+      "python3",
+      "scripts/package_macos_app.py",
+      "cell_editor",
+      "--offline",
+      "--output",
+      "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-20261102/gui/apps-scheduler-fixed",
+      "--bundle-id",
+      "dev.cell.g3current.fixed.qa20261102"
+    ],
+    "exit_code": 0,
+    "seconds": 48.6854190826416,
+    "io_errors": [],
+    "source_unchanged": true,
+    "full_evidence_sha256": "869d72c0b8f0a25900f078fc9aecddda2ba4138acb21e23ee123db0b5c10a0f3"
+  }
+}

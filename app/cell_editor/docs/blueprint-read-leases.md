@@ -44,6 +44,47 @@ A read failure retains the last valid body, selection and submitted pose. Editin
 is suspended until a valid source is delivered. The read error is not a rejected
 Project Command and must not discard an already confirmed gesture or replay it.
 
+## Temporary presentation suspension
+
+The presentation boundary distinguishes `Qualified(context)`, `BusySuspended`
+and `Invalid`. Busy has no context payload and cannot provide an author baseline.
+The existing Session handle, binding/view generations, complete owner/graph,
+original Accepted command/cursor and exact weak display-source identity must
+still match before a live lease/cursor Busy may suspend the view. Current
+ReadOnly, permission denial, conflict and known source/cursor changes invalidate
+the presentation. Cached Writable or a successful earlier read never replaces
+the failing live qualification.
+
+EditorDocuments computes this status once for the active Blueprint presentation
+in a sync, after target selection, and uses it for both metadata retirement and
+view installation. Busy preserves already mounted Inspector rows and their local
+text, selection, focus, baseline and Draft leases. It publishes no new Inspector
+snapshot, metadata or body, does not reconcile against an empty row list, and
+does not acknowledge/rebase Draft leases. Confirmation is rejected without
+queueing a command. Invalid owner/view/source retires local rows and modal
+Drafts; previously dispatched commands still belong to their original Session.
+
+After release, the original live lease/access/cursor/source checks run again.
+Only the original ACK successor can renew a Draft lease for an Accepted result;
+a new confirmation still uses the normal Project Command admission path.
+
+The default-off `resource-mutex-test-support` feature enables a Native-only,
+project-bound test handshake that holds the actual Desktop resource mutex.
+It exposes no resource reference, writer or mutation callback. Owner Drop and a
+five-second hold deadline release the guard. App tests pause only the original
+post-Accepted root-read timing and then call the real inner Port, recording the
+actual root/old-lease/cursor Busy errors. The legacy injected-Busy branch must
+remain unused. Real widgets are exercised through production EditorDocuments
+and Inspector sync. This test seam is not enabled by ordinary product defaults.
+
+These source changes have not been compiled or executed by implementation;
+independent QA owns the red/green run. The mutex test is separate from Save
+Writing. The prepared-Save path already exits its resource scope before
+`frozen.publish`, but this does not prove Draft confirmation during actual
+Writing or the joint P07 admission protocol. No writer algorithm, fake Writing
+ACK, lock-release shortcut or publication replacement is added here. Real
+Writing I/O-gate, system IME and Web GUI acceptance remain separate gates.
+
 ## Retained tabs
 
 The same Published revision alone cannot prove that a cached author body is still

@@ -185,7 +185,13 @@ mod read_retry;
 pub mod retention;
 mod revision;
 pub use read_retry::retry_immutable_session_read;
+#[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
+mod resource_mutex_test_support;
 mod session_port;
+#[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
+pub use resource_mutex_test_support::{
+    ProjectResourceMutexTestBarrier, ProjectResourceMutexTestToken,
+};
 mod session_refs;
 mod snapshot;
 mod staging;

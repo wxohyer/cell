@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 description = "Blueprint editor presentation registration"
 
+[features]
+resource-mutex-test-support = []
+
 [dependencies]
 editor_ui_shared = { path = "../shared" }
 blueprint = { path = "../../blueprint" }

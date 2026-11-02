@@ -2,6 +2,9 @@
 //! Only query delivery is controlled; the original Native Session owns acceptance.
 use super::*;
 use std::time::{Duration, Instant};
+#[cfg(feature = "resource-mutex-test-support")]
+#[path = "resource_mutex_busy_tests.rs"]
+pub(super) mod resource_mutex_busy;
 
 #[derive(Default)]
 pub(super) struct CapabilityGate {

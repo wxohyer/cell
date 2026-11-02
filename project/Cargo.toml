@@ -8,6 +8,8 @@ readme = "README.md"
 [features]
 # Staged ProjectSession authoring migration. Do not enable in product apps before Save/Recovery gates.
 memory-first-authoring = []
+# Native QA handshake only; holds the real mutex without exposing resource data.
+resource-mutex-test-support = []
 
 [dependencies]
 cell_id = { workspace = true, features = ["system-generator"] }

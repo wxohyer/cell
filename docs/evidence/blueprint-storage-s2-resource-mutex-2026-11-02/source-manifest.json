@@ -1,0 +1,167 @@
+{
+  "source": "/Volumes/App/worktrees/3dc9/Cell",
+  "main_base_head": "3daa28c263f6984458b2c0e1ff3f44fe106018a9",
+  "current_head": "3daa28c263f6984458b2c0e1ff3f44fe106018a9",
+  "frozen_utc": "2026-11-02T04:26:40.620947+00:00",
+  "files": [
+    {
+      "path": "app/cell_editor/Cargo.toml",
+      "new": false,
+      "baseline_sha256": "4343d3145b2618459e66712933c507ae4cb259603cf83fe920f10f87c39f6f64",
+      "sha256": "8e00ccde578050c5a74e4886f5a1a3b6c9e2a04e918c0ff88fb390c269a6b4c4"
+    },
+    {
+      "path": "app/cell_editor/docs/blueprint-read-leases.md",
+      "new": false,
+      "baseline_sha256": "f367f5ebb2c0ac283d960ae3000f5d54876f2a6a77897efbc845eeb6079491d2",
+      "sha256": "523c47fd0a1188db7363c287d8cc450f7b2a06e41db29ec6480596cd8b481d08"
+    },
+    {
+      "path": "app/cell_editor/src/editor_documents.rs",
+      "new": false,
+      "baseline_sha256": "fb9fbb56b19a43d895949ab2c26e985bc0f125b770bc398655fa2dfb8135a86a",
+      "sha256": "9c4ab4015da1cede650e2c6df6e8150862c7e15c35766554ce3454faef2d637f"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "new": false,
+      "baseline_sha256": "50ba549ed82ff3bc5475d7d3b83d3e7248ad8f1efed568b33a85994f2fa17323",
+      "sha256": "fb1a1a1148c7bd4f46feb78cc1d8e82d3b3e36685d3c2318ea7b199e0606be86"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/p1_busy_projection_qa_tests.rs",
+      "new": false,
+      "baseline_sha256": "9379bb9044479ee78aaacddee90331b8511f86db0bc9aaefe80f21d274e5d731",
+      "sha256": "859e24fb988ca00d0028c86b3b412c9657fe29eb207434f3df28782b55efd48d"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/s2_receipt_scheduler_tests.rs",
+      "new": false,
+      "baseline_sha256": "700dbc61c6c30e366f8f7259f00146e4d373ebe69c1114514f254c1e2ddb319f",
+      "sha256": "2e496bdca47dbdfff54da2f535dfa0662fd1f059a79bffd21e4c20973e1f7e3e"
+    },
+    {
+      "path": "frontend/blueprint/Cargo.toml",
+      "new": false,
+      "baseline_sha256": "d2998e324adfea40c131d77331726530110bd62520b88ac8b07f22b35b96bc5f",
+      "sha256": "a241a56276c42d7efbd3c7eb2b055bb2b95911227f961ad3e3e71808f29f09e5"
+    },
+    {
+      "path": "frontend/blueprint/README.md",
+      "new": false,
+      "baseline_sha256": "0d5e96c9337da916d9aaa1c031168d630d2f561f11a4abcdd74f9f7690280a53",
+      "sha256": "44b890bd949bf2e74b10329851f2f607c438f7764452d9244963509ed6566cfa"
+    },
+    {
+      "path": "frontend/blueprint/src/blueprint_actions.rs",
+      "new": false,
+      "baseline_sha256": "8adc260cee8dafd645138aa3c228c39afe8edd827ec63c0b9e887269031c3e7d",
+      "sha256": "fd5cc1eeb46acd22b3186329694565ce60d0f0eb3ae9909a13d2787c6f3ad7aa"
+    },
+    {
+      "path": "frontend/blueprint/src/blueprint_surface.rs",
+      "new": false,
+      "baseline_sha256": "9c55e7c3791f89cd361add5066ac3a5024e065b8105d05f7ff6aedf95b87b276",
+      "sha256": "9265ccab3fe7a826645d6fde93b338d774e3465ef8dde8578090970f8877a4e8"
+    },
+    {
+      "path": "frontend/blueprint/src/inspector_rows.rs",
+      "new": false,
+      "baseline_sha256": "e3283b1de1087526f938c750ba93af2c9e1c5ae9225032081ffb9880476fed89",
+      "sha256": "11098017bad16d5247d27de027b8f8112ffb79a12cf32a1dde95425c9b233610"
+    },
+    {
+      "path": "project/Cargo.toml",
+      "new": false,
+      "baseline_sha256": "ab3cbcdffb0a5cedf22fffb1f0f6423e4e87c30168f87a636f21d554e57d56d2",
+      "sha256": "e4845f2f27e37db64dd3335ca9e6f66e846642bddf5013a62e224dde2aa029ed"
+    },
+    {
+      "path": "project/src/lib.rs",
+      "new": false,
+      "baseline_sha256": "e3d015180c9120a1a07c791dd078ae84243a8045deba0a38de8f61eced1673e0",
+      "sha256": "2cfe5b7c0350d1209ab5dba0d2fb45d3c1743014bcb1600628ab167281bd5925"
+    },
+    {
+      "path": "project/src/open.rs",
+      "new": false,
+      "baseline_sha256": "2c9af1a603773ecb043812c6ac8d60b519470b8c7e31299d75b4e7405fb8638a",
+      "sha256": "f549647b79b90f0d0ad35636992a3979bbff6f31fb6a9bc99bcda595e732e83e"
+    },
+    {
+      "path": "project/src/session_port.rs",
+      "new": false,
+      "baseline_sha256": "a41d96d479551d159027a253650233b53537f7438a4f49763e49a7175d14e16c",
+      "sha256": "c9ad6d6c8ba22296a056801848c012e750f604dd8b728e1b4346a2ac67e4bd0b"
+    },
+    {
+      "path": "project/src/resource_mutex_test_support.rs",
+      "new": true,
+      "baseline_sha256": null,
+      "sha256": "0e202c77a084dbd31af1805b41cf604f3784e6666c599e452615e08c72921eab"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/resource_mutex_busy_tests.rs",
+      "new": true,
+      "baseline_sha256": null,
+      "sha256": "2e3e6d36d1763d2a23c4d091f995db739651ec57798df27a48fc35d323e0d16c",
+      "previous_sha256": "f701526734c36dca36af6ec3d0d796cbb81f1da4eb2d8a404c9378d4cf08c210"
+    }
+  ],
+  "path_count": 17,
+  "all_17_equal_independent_R2": true,
+  "independent_R2_manifest": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/s2-resourcebusy-candidate-r2-manifest.json",
+  "independent_R2_manifest_sha256": "30fc6b4a262dc672371a89c992e5d480d627a41c781385e48650d6de6f3d571d",
+  "original_R2_manifest_preserved": "independent-r2-manifest-original.json",
+  "applied_patch_sha256": "0ae100f36a86c4c9c9c01541c825264d21e8c438f0d1b165f07cc6a6ddaa014e",
+  "cargo_lock_sha256": "ea86ddc27840526471b0be9ea9a2b0bdbb6d45c3b5f6c67931728cd4ad4544fd",
+  "rust_toolchain_sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+  "g4_domain_preserved": "g4-domain-and-contract-preservation.json",
+  "checks": {
+    "rustfmt": {
+      "exit_code": 0,
+      "output": ""
+    },
+    "diff": {
+      "exit_code": 0,
+      "output": ""
+    },
+    "docs": {
+      "exit_code": 0,
+      "output": "Documentation checks passed (1019 Markdown files)."
+    }
+  },
+  "evidence_inheritance": [
+    {
+      "basis": "Independent R1 on1921; production same bytes",
+      "receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/qa/qualified-s2-resourcebusy-green-four.json",
+      "actual": "3PASS1FAIL:Core realBusy/recovery,Confirm1,Invalid classifier PASS;Cancel driver failed to invoke App intent",
+      "not_claimed": "Not relabeled Main or all4green."
+    },
+    {
+      "basis": "Independent R1 red variant",
+      "receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/qa/qualified-s2-resourcebusy-red-confirm.json",
+      "actual": "real Busy/guard originalN seq3→4;Invalid rows_removed0→2;real field removed;1FAIL expected",
+      "not_claimed": "Not a fake Busy or Main run."
+    },
+    {
+      "basis": "Independent R2;only test Cancel driver changed;production16+lockequalR1",
+      "receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/qa/qualified-s2-resourcebusy-r2-cancel.json",
+      "actual": "1PASS2.46s; normalizedEscape actualCancel;N seq3→4 final4 accepts1;restoredN/Draftretired/zeroM/guardnotimeout",
+      "not_claimed": "Not a same-window four-test run."
+    }
+  ],
+  "pending_main_gates": [
+    "soleQA Main4 real_mutex tests",
+    "shared/frontend wasm compile",
+    "official Main package",
+    "actual GUI SDK field/Draft cancel/Run/Save/newPID on current G4format8 QA project"
+  ],
+  "unverified": [
+    "actual Writing I/Ogate and M admission under P07/joint",
+    "system IME unless separately observed in real GUI",
+    "Web GUI"
+  ],
+  "cargo_by_integrator": false,
+  "commit": false
+}

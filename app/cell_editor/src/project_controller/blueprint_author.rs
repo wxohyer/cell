@@ -191,6 +191,7 @@ struct BlueprintSnapshotQualification {
 const MAX_BLUEPRINT_READ_ATTEMPTS: u8 = 4;
 #[cfg(feature = "memory-authoring-test")]
 struct BlueprintPendingReceipt {
+    source: std::sync::Weak<BlueprintEditor>,
     key: (ProjectId, AssetId, u64, Option<GraphTarget>),
     session: ProjectSessionHandle,
     generation: u64,
@@ -2819,6 +2820,10 @@ impl ProjectController {
                             }
                             self.blueprint_author.receipt_delivery =
                                 Some(BlueprintPendingReceipt {
+                                    source: self
+                                        .blueprint_snapshot()
+                                        .map(|s| Arc::downgrade(&s.document))
+                                        .unwrap_or_default(),
                                     key,
                                     session,
                                     generation,
@@ -5663,75 +5668,131 @@ impl ProjectController {
         .then_some((pending.receipt.command_id, to))
     }
 
-    /// View binding only: an accepted Reference may temporarily lack a command
-    /// baseline while its previously confirmed author image remains valid for Draft.
-    /// This never changes blueprint_edit_context or author/confirmation admission.
-    pub(crate) fn blueprint_presentation_context(&self) -> Option<BlueprintEditContext> {
+    /// Qualification does not authorize a command. Busy carries no context and
+    /// can preserve only the exact already displayed source's UI/Draft.
+    pub(crate) fn blueprint_presentation_state(
+        &self,
+    ) -> crate::blueprint_actions::BlueprintPresentationState {
+        use crate::blueprint_actions::BlueprintPresentationState as P;
         if let Some(context) = self.blueprint_edit_context() {
-            return Some(context);
+            return P::Qualified(context);
         }
         #[cfg(feature = "memory-authoring-test")]
         {
-            if let Some(context) = self.accepted_blueprint_presentation_context() {
-                return Some(context);
+            if let Some(state) = self.accepted_blueprint_presentation_state() {
+                return state;
             }
-            let pending = self.blueprint_author.receipt_delivery.as_ref()?;
-            let session = self.session.as_ref()?;
-            // Current access, never the cached presentation permission, qualifies
-            // this fallback. An unavailable permission read grants no new baseline.
-            if session.access_mode().ok()? != cell_project::ProjectAccessMode::Writable {
-                return None;
-            }
-            let snapshot = self.blueprint_snapshot()?;
-            let cursor = snapshot.edit_cursor?;
-            let lease = self.blueprint_author.root_lease.as_ref()?;
-            session.validate_author_root_lease(lease).ok()?;
-            let (_, context, view, binding) = self.blueprint_author.feedback_submission?;
-            let expected = BlueprintEditContext {
-                project: snapshot.project,
-                asset: snapshot.asset,
-                graph: snapshot.graph,
-                project_revision: snapshot.project_revision,
-                document_revision: snapshot.document_revision,
-            };
-            (context == expected
-                && binding == self.session_binding_generation
-                && view == pending.generation
-                && self.blueprint_author.generation.load(Ordering::Acquire) == pending.generation
-                && ProjectSessionHandle::ptr_eq(session, &pending.session)
-                && self.current_project_id() == Some(snapshot.project)
-                && self.blueprint_key() == Some(pending.key)
-                && pending.key
-                    == (
-                        snapshot.project,
-                        snapshot.asset,
-                        snapshot.project_revision.value(),
-                        Some(snapshot.graph),
-                    )
-                && pending.receipt.project == snapshot.project
-                && pending.receipt.from == cursor
-                && pending.receipt.to.session == cursor.session
-                && pending.receipt.to.seq > cursor.seq
-                && self.blueprint_author.read_lease == Some((binding, Some(cursor)))
-                && lease.project() == snapshot.project
-                && lease.asset() == snapshot.asset
-                && lease.published_revision() == snapshot.project_revision
-                && lease.author_revision() == snapshot.document_revision
-                && lease.cursor() == cursor)
-                .then_some(expected)
+            return self
+                .pending_blueprint_presentation_state()
+                .unwrap_or(P::Invalid);
         }
         #[cfg(not(feature = "memory-authoring-test"))]
+        P::Invalid
+    }
+    pub(crate) fn blueprint_presentation_context(&self) -> Option<BlueprintEditContext> {
+        self.blueprint_presentation_state().context()
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn classify_blueprint_presentation(
+        session: &ProjectSessionHandle,
+        lease: &cell_project::ProjectAuthorRootLease,
+        context: BlueprintEditContext,
+        expected_cursor: Option<cell_project::ProjectEditCursor>,
+    ) -> crate::blueprint_actions::BlueprintPresentationState {
+        use crate::blueprint_actions::BlueprintPresentationState as P;
+        if session.access_mode().ok() != Some(cell_project::ProjectAccessMode::Writable) {
+            return P::Invalid;
+        }
+        let validation = session.validate_author_root_lease(lease);
+        let cursor = session.author_cursor();
+        // Known denial/conflict/source change wins even if another read is Busy.
+        if validation
+            .as_ref()
+            .is_err_and(|e| e.code() != ProjectSessionErrorCode::Busy)
+            || cursor
+                .as_ref()
+                .is_err_and(|e| e.code() != ProjectSessionErrorCode::Busy)
+            || cursor.as_ref().is_ok_and(|c| {
+                c.is_none() || expected_cursor.is_some_and(|expected| *c != Some(expected))
+            })
         {
-            None
+            return P::Invalid;
+        }
+        if validation.is_err() || cursor.is_err() {
+            P::BusySuspended
+        } else {
+            P::Qualified(context)
         }
     }
 
     #[cfg(feature = "memory-authoring-test")]
+    fn pending_blueprint_presentation_state(
+        &self,
+    ) -> Option<crate::blueprint_actions::BlueprintPresentationState> {
+        use crate::blueprint_actions::BlueprintPresentationState as P;
+        let pending = self.blueprint_author.receipt_delivery.as_ref()?;
+        let session = self.session.as_ref()?;
+        let snapshot = self.blueprint_snapshot()?;
+        let cursor = snapshot.edit_cursor?;
+        let lease = self.blueprint_author.root_lease.as_ref()?;
+        let (_, context, view, binding) = self.blueprint_author.feedback_submission?;
+        let expected = BlueprintEditContext {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            graph: snapshot.graph,
+            project_revision: snapshot.project_revision,
+            document_revision: snapshot.document_revision,
+        };
+        if !(context == expected
+            && binding == self.session_binding_generation
+            && view == pending.generation
+            && self.blueprint_author.generation.load(Ordering::Acquire) == pending.generation
+            && ProjectSessionHandle::ptr_eq(session, &pending.session)
+            && self.current_project_id() == Some(snapshot.project)
+            && self.blueprint_key() == Some(pending.key)
+            && pending.key
+                == (
+                    snapshot.project,
+                    snapshot.asset,
+                    snapshot.project_revision.value(),
+                    Some(snapshot.graph),
+                )
+            && pending.receipt.project == snapshot.project
+            && pending.receipt.from == cursor
+            && pending.receipt.to.session == cursor.session
+            && pending.receipt.to.seq > cursor.seq
+            && self.blueprint_author.read_lease == Some((binding, Some(cursor)))
+            && lease.project() == snapshot.project
+            && lease.asset() == snapshot.asset
+            && lease.published_revision() == snapshot.project_revision
+            && lease.author_revision() == snapshot.document_revision
+            && lease.cursor() == cursor
+            && std::sync::Weak::ptr_eq(&pending.source, &Arc::downgrade(&snapshot.document)))
+        {
+            return Some(P::Invalid);
+        }
+        Some(Self::classify_blueprint_presentation(
+            session,
+            lease,
+            expected,
+            Some(pending.receipt.to),
+        ))
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
     fn accepted_blueprint_presentation_context(&self) -> Option<BlueprintEditContext> {
+        self.accepted_blueprint_presentation_state()?.context()
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn accepted_blueprint_presentation_state(
+        &self,
+    ) -> Option<crate::blueprint_actions::BlueprintPresentationState> {
+        use crate::blueprint_actions::BlueprintPresentationState as P;
         let accepted = self.blueprint_author.accepted_presentation.as_ref()?;
         let session = self.session.as_ref()?;
         let snapshot = self.blueprint_snapshot()?;
-        session.validate_author_root_lease(&accepted.lease).ok()?;
         let (request, before, view, binding) = self.blueprint_author.feedback_submission?;
         let context = BlueprintEditContext {
             project: snapshot.project,
@@ -5740,9 +5801,7 @@ impl ProjectController {
             project_revision: snapshot.project_revision,
             document_revision: snapshot.document_revision,
         };
-        (session.access_mode().ok()? == cell_project::ProjectAccessMode::Writable
-            && ProjectSessionHandle::ptr_eq(session, &accepted.session)
-            && session.author_cursor().ok()? == Some(accepted.to)
+        if !(ProjectSessionHandle::ptr_eq(session, &accepted.session)
             && accepted.binding == binding
             && binding == self.session_binding_generation
             && accepted.view == view
@@ -5768,7 +5827,15 @@ impl ProjectController {
             && accepted.lease.published_revision() == context.project_revision
             && accepted.lease.author_revision() == context.document_revision
             && accepted.lease.cursor() == accepted.from)
-            .then_some(context)
+        {
+            return Some(P::Invalid);
+        }
+        Some(Self::classify_blueprint_presentation(
+            session,
+            &accepted.lease,
+            context,
+            Some(accepted.to),
+        ))
     }
 
     #[cfg(feature = "memory-authoring-test")]

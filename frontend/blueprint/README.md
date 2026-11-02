@@ -57,6 +57,12 @@
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
   不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
 - 属性行复用真实 TextInput、Checkbox、Select 和共享 `KeyedFieldRows`。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
+- Host 的 `Qualified`／`BusySuspended`／`Invalid` 展示状态与作者确认资格分离。
+  Busy 不携带 context，仅保留同一已显示来源的现有 Inspector／Draft，不生成新 snapshot，
+  不执行空行 reconcile、Blur 或 Cancel；确认仍拒绝且不排队。Invalid 清退本地草稿，
+  已发送 Command 继续由原 Session 消费。恢复只沿原授权读取及 ACK successor，不换基线重发。
+  Native 真实 mutex 测试使用默认关闭的 `resource-mutex-test-support`，实现未自行运行 Cargo；
+  实际运行与 Writing／系统 IME／Web GUI 仍由独立验收分别记录。
 - 拖动、连续输入和布局整理只更新 Draft；确认一次命令，取消零命令。Busy、冲突和新版本保留原候选与租约，不后台重试或自动更换基线。
 - 支持对齐、等距、布局预览、注释框、折叠组、组内边界 Pin、route point、命名 route，以及普通/纯函数/异步任务抽取。
 - 组织数据写入 `GraphData.presentation`；边界节点和 sockets 是真实图的投影，不增加运行包装节点。组织 reducer 和成员移动由核心领域实现。

@@ -81,6 +81,12 @@ Native／真实 Chrome／600及700局部规模、外部 SDK 新包 GUI 删除／
 Main仍为Reference4；正式长历史、生产Records／Saved／恢复与GC继续联合，不将本片
 等同600/700完整交付。
 
+同日补齐 S2 真实资源锁 Busy 的限定闭环：在已接受结果的展示缺口中保留原 Widget／
+Draft，确认仍须原真实基线，失效照常清退。真实 Desktop 锁红／绿、Main四项及新生产
+包 SDK 草稿取消／一次确认／Run3／Saved／新PID续编已验，见
+[资源锁证据](docs/evidence/blueprint-storage-s2-resource-mutex-2026-11-02/README.md)。
+它不替代P07 Writing、系统IME及最终600/700联合门。
+
 ## 快速开始
 
 运行 Cell Editor：

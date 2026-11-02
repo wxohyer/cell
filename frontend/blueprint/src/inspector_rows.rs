@@ -186,6 +186,17 @@ impl BlueprintInspectorRows {
             pending: cached.pending.clone(),
             editable: cached.editable,
         };
+        if views.presentation_suspended()
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| views.inspector_retained_target(s.context, s.node))
+        {
+            // Existing row-local values remain Draft input, never a refreshed
+            // author snapshot or a confirmable baseline.
+            snapshot.editable = false;
+            return Some(snapshot);
+        }
         views
             .refresh_inspector_values(&mut snapshot, &[])
             .then_some(snapshot)
@@ -193,6 +204,21 @@ impl BlueprintInspectorRows {
 
     pub fn work(&self) -> BlueprintInspectorWork {
         self.work
+    }
+    #[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
+    pub fn draft_observation_for_test(
+        &self,
+    ) -> Vec<(String, Option<BlueprintEditContext>, Option<String>)> {
+        self.current
+            .iter()
+            .map(|key| {
+                (
+                    format!("{key:?}"),
+                    self.draft_leases.get(key).copied(),
+                    self.baseline_values.get(key).cloned(),
+                )
+            })
+            .collect()
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
@@ -208,6 +234,23 @@ impl BlueprintInspectorRows {
         ui: &mut DeclarativeUi,
         views: &BlueprintViews,
     ) -> Result<(), DeclarativeError> {
+        let suspended = views.presentation_suspended();
+        let retained_target = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| views.inspector_retained_target(s.context, s.node));
+        if suspended && retained_target {
+            // A transient mutex Busy is not an empty Inspector, Blur or Cancel.
+            // Preserve actual rows, widgets, source and original Draft leases.
+            return Ok(());
+        }
+        if (suspended && !retained_target) || views.presentation_invalid() {
+            // Invalid owner/view/source retires local buffers, including modal
+            // Drafts. Already dispatched commands remain with their original owner.
+            self.cancel_error_mode_draft();
+            self.cancel_library_value_draft(ui);
+            self.cancel_color_draft(ui);
+        }
         self.finish_cancelled_blurs(ui);
         for lease in self.draft_leases.values_mut() {
             if let Some(after) = views.inspector_acknowledged_successor(*lease) {

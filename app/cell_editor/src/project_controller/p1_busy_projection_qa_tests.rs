@@ -11,6 +11,8 @@ use std::sync::{
 mod s2_receipt_scheduler;
 
 struct BusyPort {
+    #[cfg(feature = "resource-mutex-test-support")]
+    resource_root_gate: Mutex<Option<Arc<s2_receipt_scheduler::resource_mutex_busy::RootReadGate>>>,
     inner: ProjectSessionHandle,
     arm: AtomicBool,
     busy_to: Mutex<Option<ProjectEditCursor>>,
@@ -33,6 +35,8 @@ struct BusyPort {
 impl BusyPort {
     fn new(inner: ProjectSessionHandle) -> Self {
         Self {
+            #[cfg(feature = "resource-mutex-test-support")]
+            resource_root_gate: Mutex::new(None),
             inner,
             arm: AtomicBool::new(false),
             busy_to: Mutex::new(None),
@@ -202,6 +206,12 @@ impl ProjectSessionQueryPort for BusyPort {
         _max_retained_bytes: u64,
     ) -> Result<cell_project::ProjectAuthorRootLease, ProjectSessionPortError> {
         self.roots.fetch_add(1, Ordering::SeqCst);
+        #[cfg(feature = "resource-mutex-test-support")]
+        let resource_gate = { self.resource_root_gate.lock().unwrap().clone() };
+        #[cfg(feature = "resource-mutex-test-support")]
+        if let Some(gate) = &resource_gate {
+            gate.before_read(_project, _asset, _expected_cursor);
+        }
         let injected = {
             let mut pending = self.busy_to.lock().unwrap();
             if *pending == Some(_expected_cursor) {
@@ -223,13 +233,18 @@ impl ProjectSessionQueryPort for BusyPort {
                 "one controlled projection read Busy",
             ));
         }
-        self.inner.session_author_root_lease(
+        let result = self.inner.session_author_root_lease(
             _project,
             _asset,
             _expected_published,
             _expected_cursor,
             _max_retained_bytes,
-        )
+        );
+        #[cfg(feature = "resource-mutex-test-support")]
+        if let Some(gate) = &resource_gate {
+            gate.observe(_expected_cursor, &result);
+        }
+        result
     }
     fn validate_author_root_lease(
         &self,

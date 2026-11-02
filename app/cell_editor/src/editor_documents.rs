@@ -1,5 +1,6 @@
 //! Real document views in the shared Workbench grid. ProjectSession owns all edits.
 use crate::{
+    blueprint_actions::BlueprintPresentationState,
     blueprint_surface::BlueprintViews,
     editor_registry::EditorKind,
     project_controller::{ProjectController, ProjectControllerOutcome},
@@ -713,20 +714,28 @@ impl EditorDocuments {
                     }
                     let logic = &document.logic.views;
                     logic.set_applied_receipt(controller.blueprint_applied_receipt());
-                    logic.set_edit_context(
-                        if logic_active {
-                            controller.blueprint_presentation_context()
-                        } else {
-                            None
-                        },
+                    let presentation = if logic_active {
+                        controller.blueprint_presentation_state()
+                    } else {
+                        BlueprintPresentationState::Invalid
+                    };
+                    if presentation.is_suspended() {
+                        logic.set_selections(
+                            &controller.blueprint_selected_nodes(),
+                            controller.blueprint_selected_node(),
+                        );
+                    }
+                    logic.set_presentation_state(
+                        presentation,
                         !writable || !logic_active,
                         controller.blueprint_author_admission_pending(),
                     );
-                    if !logic_active || controller.blueprint_presentation_context().is_none() {
+                    if matches!(presentation, BlueprintPresentationState::Invalid) {
                         record.blueprint_metadata_context = None;
                     }
                     if let Some(snapshot) = controller.blueprint_snapshot().filter(|snapshot| {
                         logic_active
+                            && presentation.context().is_some()
                             && snapshot.project == project
                             && snapshot.asset == record.asset
                     }) {
@@ -814,22 +823,31 @@ impl EditorDocuments {
                     views.set_applied_receipt(controller.blueprint_applied_receipt());
                     let writable = controller.scene_write_access();
                     let active = Some(key) == active_key.as_ref();
-                    if !active || controller.blueprint_presentation_context().is_none() {
+                    let presentation = if active {
+                        controller.blueprint_presentation_state()
+                    } else {
+                        BlueprintPresentationState::Invalid
+                    };
+                    if matches!(presentation, BlueprintPresentationState::Invalid) {
                         record.blueprint_metadata_context = None;
                     }
-                    views.set_edit_context(
-                        if active {
-                            controller.blueprint_presentation_context()
-                        } else {
-                            None
-                        },
+                    if presentation.is_suspended() {
+                        views.set_selections(
+                            &controller.blueprint_selected_nodes(),
+                            controller.blueprint_selected_node(),
+                        );
+                    }
+                    views.set_presentation_state(
+                        presentation,
                         !writable || !active,
                         controller.blueprint_author_admission_pending(),
                     );
-                    if let Some(snapshot) = controller
-                        .blueprint_snapshot()
-                        .filter(|s| active && s.project == project && s.asset == record.asset)
-                    {
+                    if let Some(snapshot) = controller.blueprint_snapshot().filter(|s| {
+                        active
+                            && presentation.context().is_some()
+                            && s.project == project
+                            && s.asset == record.asset
+                    }) {
                         #[cfg(feature = "memory-authoring-test")]
                         if let Some(receipt) = controller.blueprint_geometry_receipt() {
                             views.apply_author_geometry_receipt(receipt, &snapshot.document);
@@ -893,39 +911,54 @@ impl EditorDocuments {
             }
             if let Some(spatial) = &mut record.spatial {
                 let active = logic_active && Some(key) == active_key.as_ref();
+                let presentation = if active {
+                    controller.blueprint_presentation_state()
+                } else {
+                    BlueprintPresentationState::Invalid
+                };
                 // set_edit_context(None) below retires the view's declaration
                 // lease. Retire the Host's installation marker at the same
                 // boundary so the same author revision is reinstalled on return.
-                if !active || controller.blueprint_presentation_context().is_none() {
-                    record.blueprint_metadata_context = None;
+
+                let snapshot = controller.blueprint_snapshot().filter(|s| {
+                    active
+                        && presentation.context().is_some()
+                        && s.project == project
+                        && s.asset == record.asset
+                });
+                if !presentation.is_suspended() {
+                    spatial.sync_local_choices(
+                        ui,
+                        snapshot.and_then(|_| controller.blueprint_edit_context()),
+                        snapshot
+                            .into_iter()
+                            .flat_map(|s| s.spatial_local_choices.iter())
+                            .map(|c| (c.label.clone(), c.reference.clone())),
+                        writable && !busy && active,
+                    );
                 }
-                let snapshot = controller
-                    .blueprint_snapshot()
-                    .filter(|s| active && s.project == project && s.asset == record.asset);
-                spatial.sync_local_choices(
-                    ui,
-                    snapshot.and_then(|_| controller.blueprint_edit_context()),
-                    snapshot
-                        .into_iter()
-                        .flat_map(|s| s.spatial_local_choices.iter())
-                        .map(|c| (c.label.clone(), c.reference.clone())),
-                    writable && !busy && active,
-                );
                 let views = &spatial.logic.views;
                 views.set_applied_receipt(controller.blueprint_applied_receipt());
-                views.set_edit_context(
-                    if active {
-                        controller.blueprint_presentation_context()
-                    } else {
-                        None
-                    },
+                if matches!(presentation, BlueprintPresentationState::Invalid) {
+                    record.blueprint_metadata_context = None;
+                }
+                if presentation.is_suspended() {
+                    views.set_selections(
+                        &controller.blueprint_selected_nodes(),
+                        controller.blueprint_selected_node(),
+                    );
+                }
+                views.set_presentation_state(
+                    presentation,
                     !writable || !active,
                     controller.blueprint_author_admission_pending(),
                 );
-                if let Some(snapshot) = controller
-                    .blueprint_snapshot()
-                    .filter(|s| active && s.project == project && s.asset == record.asset)
-                {
+                if let Some(snapshot) = controller.blueprint_snapshot().filter(|s| {
+                    active
+                        && presentation.context().is_some()
+                        && s.project == project
+                        && s.asset == record.asset
+                }) {
                     let context = crate::blueprint_actions::BlueprintEditContext {
                         project,
                         asset: record.asset,

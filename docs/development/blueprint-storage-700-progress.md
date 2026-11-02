@@ -995,15 +995,33 @@ PID41645退出0，新PID42362完整snapshot175494B相同、再次2。冷开后De
 cold失败；另有旧Ref4 seeded9 resident失败仍待D阶段。源身份、格式门、原失败与全部
 收据见[G4证据](../evidence/blueprint-storage-g4-2026-11-02/README.md)。
 
+### 5.25 S2 真实资源锁 Busy 的展示保留（限定完成）
+
+在 Main `3daa28c26` 接入 Qualified／BusySuspended／Invalid 三态。真实 resource
+mutex占用时，若当前Session／binding／view／owner／graph及显示source仍匹配，保留
+原Widget和本地Draft；Suspended不带context，不授新基线、不排队确认。真实校验
+恢复后继续原ACK；Denied／Conflict／ReadOnly及身份失效正常退休。
+
+默认关闭的Native测试seam只持原Desktop resource guard，无Resource写引用；真实
+红将Busy映回原Invalid并复现控件卸载。新Cancel测试先因漏正式Host取消入口失败，
+仅修输入driver后R2单项通过；Main重新执行四项全通过，确认一次／取消零Command。
+测试feature不在默认生产包，原存储格式、G4与保存算法不改。
+
+新包GUI SDK2→草稿3→Esc回2，完整snapshot及cursor18不变；再次确认恰到19，普通
+String取消无作者修改。Run Value3、Saved19／rev20，PID52121退出0；新PID54574完整
+175658B snapshot相同、复跑3，标题续编保存20／rev21、退出0。GUI没有测试持锁能力，
+不冒称窗口制造真实Mutex；IME composing／Writing P07／Web GUI另待联合。全部原失败、
+测试／编译／窗口及限制见[资源锁证据](../evidence/blueprint-storage-s2-resource-mutex-2026-11-02/README.md)。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
 | S1 | IN PROGRESS；G1/G2/G3-current/PinShape/G4限定片及通用依赖事务完成 | 通用字段/SDK创建/当前根/Pin/局部删除已验；原600/700正式长cold仍FAIL，待D联合回验 |
-| S2 | 输入限定片完成 | r17 Native/新包GUI与共享编译已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
-| S3 | P1/P2确认片完成；P/D生产联合候选未集成Main | Ref5/Records/精确Saved及writer独立门已有收据；正式100构图仍受visits阻塞，未通过600/700长cold，继续原预算内定位 |
-| S4 | 隔离候选实施，未集成Main | 独立25role/Native回收及Storage真实IDB门已验；Project WebGC恢复步骤运行异常仍阻塞，不能据此开放用户项目回收 |
+| S2 | 输入及真实Mutex限定片完成 | r17与本轮Main四项/默认新包SDK草稿/运行/保存新PID已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
+| S3 | P1/P2确认片完成；P/D生产联合候选未集成Main | Ref5/Records/精确Saved及writer独立门已有收据；正式100构图+12编辑warm已过，cold仍resident拒绝，600/700长cold未过 |
+| S4 | 隔离候选关键门已验，未集成Main | 25role/Native及Storage原收据保原标签；r12 Project WebGC六项含真实第二window、Native普通重开新PID通过，完整联合后才能交付 |
 | S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |
 
 600/700局部wire／字段／Pin／删除读数未构成完整性能或恢复通过证据。Main尚未切换

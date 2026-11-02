@@ -1,0 +1,7 @@
+
+running 1 test
+test project_controller::blueprint_author::p1_busy_projection_independent_qa::s2_receipt_scheduler::resource_mutex_busy::real_resource_mutex_keeps_inspector_draft_then_cancel_zero ... S2_REAL_MUTEX_WIDGET request=semreq:01a19a7a-d4ce-7223-a07f-78ce7f4902e2 command=projectcmd:01a19a7a-d4ce-7223-a07f-78d6a2c5c26d from=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a19a7a-cbaa-7e43-a091-e2bcf03c85af"), seq: 3 } to=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a19a7a-cbaa-7e43-a091-e2bcf03c85af"), seq: 4 } state=BusySuspended entered=(true, false, false) rows_removed_before=0 rows_removed_after=0 root_errors=[Busy] widget=dfb50400-c312-44c1-8abb-5658f33e7ea4
+S2_REAL_MUTEX_FINISH original_command=projectcmd:01a19a7a-d4ce-7223-a07f-78d6a2c5c26d request=semreq:01a19a7a-d4ce-7223-a07f-78ce7f4902e2 final_cursor=Some(ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a19a7a-cbaa-7e43-a091-e2bcf03c85af"), seq: 4 }) accepts=1 guard=(true, true, false)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1714 filtered out; finished in 2.46s

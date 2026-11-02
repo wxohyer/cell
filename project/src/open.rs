@@ -33,6 +33,47 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    #[cfg(feature = "resource-mutex-test-support")]
+    fn hold_resource_mutex_for_test(
+        &self,
+        token: &crate::ProjectResourceMutexTestToken,
+    ) -> Result<(), ProjectSessionPortError> {
+        if token.project() != self.manifest.project_id {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "resource mutex test barrier",
+                "barrier belongs to another project",
+            ));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let _resource_guard = loop {
+            match self.resource.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Internal,
+                        "resource mutex test barrier",
+                        "poisoned resource mutex",
+                    ));
+                }
+                Err(std::sync::TryLockError::WouldBlock)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    std::thread::yield_now()
+                }
+                Err(_) => {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "resource mutex test barrier",
+                        "real resource guard did not become available before deadline",
+                    ));
+                }
+            }
+        };
+        // The real private guard stays alive through the handshake. No resource
+        // reference, write closure, authorization or fabricated Busy is exposed.
+        token.hold_entered()
+    }
     fn query_effective_capabilities(
         &self,
         query: crate::ProjectEffectiveCapabilitiesQuery,

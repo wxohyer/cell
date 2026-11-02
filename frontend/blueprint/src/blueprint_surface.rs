@@ -119,6 +119,8 @@ struct State {
     pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
     read_only: bool,
     busy: bool,
+    presentation_suspended: bool,
+    presentation_invalid: bool,
     edits: Vec<BlueprintEditAction>,
     geometry: Option<CanvasGeometry>,
     requested_zoom: Option<CanvasZoomRequest>,
@@ -511,6 +513,7 @@ impl State {
 
     fn inspector_editable(&self, context: BlueprintEditContext, node: NodeId) -> bool {
         self.operation_reason("blueprint.property_set").is_none()
+            && !self.presentation_suspended
             && self.author_context == Some(context)
             && self.selected_nodes.as_slice() == [node]
             && !self.read_only
@@ -744,7 +747,9 @@ impl BlueprintViews {
     }
     pub fn operation_owner_context(&self) -> Option<BlueprintEditContext> {
         let s = self.state.borrow();
-        s.context.or(s.author_context)
+        (!s.presentation_suspended)
+            .then_some(s.context.or(s.author_context))
+            .flatten()
     }
     pub fn operation_reason(&self, operation: &str) -> Option<String> {
         self.state.borrow().operation_reason(operation)
@@ -1186,6 +1191,9 @@ impl BlueprintViews {
         before: BlueprintEditContext,
     ) -> Option<BlueprintEditContext> {
         let s = self.state.borrow();
+        if s.presentation_suspended {
+            return None;
+        }
         let (receipt, view, generation) = s.field_ack?;
         (receipt.before == before
             && Some(receipt.after) == s.author_context
@@ -1195,6 +1203,19 @@ impl BlueprintViews {
     }
 
     /// Local text/IME Draft does not occupy the writer or confirm a stale baseline.
+    pub(crate) fn inspector_retained_target(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+    ) -> bool {
+        let state = self.state.borrow();
+        !state.read_only
+            && state
+                .context
+                .is_some_and(|current| current.same_graph(context))
+            && state.selected == Some(node)
+            && state.selected_nodes.as_slice() == [node]
+    }
     pub(crate) fn inspector_draft_editable(
         &self,
         context: BlueprintEditContext,
@@ -1213,6 +1234,9 @@ impl BlueprintViews {
 
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
+        if s.presentation_suspended {
+            return None;
+        }
         let context = s.context?;
         let node = s.selected?;
         let author = s.document.as_ref()?.node(node)?;
@@ -1246,6 +1270,9 @@ impl BlueprintViews {
         previous: Option<&BlueprintInspectorSource>,
     ) -> Option<(BlueprintInspectorSource, BlueprintInspectorRefresh)> {
         let s = self.state.borrow();
+        if s.presentation_suspended {
+            return None;
+        }
         let context = s.context?;
         let node = s.document.as_ref()?.node(s.selected?)?;
         let unchanged_source = previous.is_some_and(|previous| {
@@ -1303,6 +1330,9 @@ impl BlueprintViews {
         fields: &[Field],
     ) -> bool {
         let s = self.state.borrow();
+        if s.presentation_suspended {
+            return false;
+        }
         let Some(context) = s.context else {
             return false;
         };
@@ -2307,6 +2337,47 @@ impl BlueprintViews {
             }
         }
     }
+    /// Keep only existing UI/Draft. The suspended state issues no new context.
+    pub fn set_presentation_state(
+        &self,
+        presentation: crate::blueprint_actions::BlueprintPresentationState,
+        read_only: bool,
+        busy: bool,
+    ) {
+        use crate::blueprint_actions::BlueprintPresentationState as P;
+        let retain_existing = !read_only && self.state.borrow().context.is_some();
+        match presentation {
+            P::Qualified(context) => self.set_edit_context(Some(context), read_only, busy),
+            P::Invalid => {
+                self.set_edit_context(None, read_only, busy);
+                let mut state = self.state.borrow_mut();
+                state.author_context = None;
+                state.presentation_invalid = true;
+            }
+            P::BusySuspended if retain_existing => {
+                let mut state = self.state.borrow_mut();
+                state.presentation_invalid = false;
+                if !state.presentation_suspended || !state.busy {
+                    state.presentation_suspended = true;
+                    state.busy = true;
+                    state.epoch = state.epoch.wrapping_add(1);
+                }
+            }
+            P::BusySuspended => {
+                self.set_edit_context(None, read_only, true);
+                let mut state = self.state.borrow_mut();
+                state.author_context = None;
+                state.presentation_invalid = true;
+            }
+        }
+    }
+    pub fn presentation_suspended(&self) -> bool {
+        self.state.borrow().presentation_suspended
+    }
+    pub(crate) fn presentation_invalid(&self) -> bool {
+        self.state.borrow().presentation_invalid
+    }
+
     pub fn set_edit_context(
         &self,
         context: Option<BlueprintEditContext>,
@@ -2314,6 +2385,11 @@ impl BlueprintViews {
         busy: bool,
     ) {
         let mut s = self.state.borrow_mut();
+        s.presentation_invalid = false;
+        if s.presentation_suspended {
+            s.presentation_suspended = false;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
         if context.is_some_and(|next| s.graph_owner.is_some_and(|old| next.view_key() != old)) {
             s.field_view_generation = s.field_view_generation.wrapping_add(1);
             s.cancel_organization_properties();

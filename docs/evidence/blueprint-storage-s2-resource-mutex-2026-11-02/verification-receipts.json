@@ -1,0 +1,266 @@
+{
+  "status": "limited Main S2 real Mutex tests and production GUI save/newPID passed",
+  "receipts": [
+    {
+      "identity": "independent red or R2",
+      "name": "qualified-s2-resourcebusy-red-confirm",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/qa/qualified-s2-resourcebusy-red-confirm.json",
+      "original_receipt_sha256": "b04ac76a4e3f4a3dd892a495f107254ef342b7090c6287010383c3f313551199",
+      "source": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/source",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "test",
+        "--locked",
+        "--offline",
+        "-j1",
+        "-p",
+        "cell_editor",
+        "--no-default-features",
+        "--features",
+        "resource-mutex-test-support",
+        "--lib",
+        "real_resource_mutex_keeps_inspector_draft_then_confirm_once",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit_code": 101,
+      "seconds": 20.03378915786743,
+      "source_unchanged": true,
+      "io_errors": [],
+      "stdout": "qualified-s2-resourcebusy-red-confirm.txt",
+      "stdout_format": "Original stdout; extra blank lines at EOF removed."
+    },
+    {
+      "identity": "independent red or R2",
+      "name": "qualified-s2-resourcebusy-r2-cancel",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/qa/qualified-s2-resourcebusy-r2-cancel.json",
+      "original_receipt_sha256": "203555c11f765115b76391c749bc166c3d2984a14bd1ad7018161db8f9954753",
+      "source": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/source",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "test",
+        "--locked",
+        "--offline",
+        "-j1",
+        "-p",
+        "cell_editor",
+        "--no-default-features",
+        "--features",
+        "resource-mutex-test-support",
+        "--lib",
+        "real_resource_mutex_keeps_inspector_draft_then_cancel_zero",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 130.9623417854309,
+      "source_unchanged": true,
+      "io_errors": [],
+      "stdout": "qualified-s2-resourcebusy-r2-cancel.txt",
+      "stdout_format": "Original stdout; extra blank lines at EOF removed."
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-four",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-four.json",
+      "original_receipt_sha256": "6eea93a7d2c93bb440c44806671f1e1546947862488a6270eace3a6ba987b243",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "test",
+        "--locked",
+        "--offline",
+        "-j1",
+        "-p",
+        "cell_editor",
+        "--no-default-features",
+        "--features",
+        "resource-mutex-test-support",
+        "--lib",
+        "resource_mutex_busy::",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 324.0280647277832,
+      "source_unchanged": true,
+      "io_errors": [],
+      "stdout": "qualified-main-resourcebusy-four.txt",
+      "stdout_format": "Original stdout; extra blank lines at EOF removed."
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-wasm",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-wasm.json",
+      "original_receipt_sha256": "eb69a9a0c0cd60b9848c10ecfaefffc65d2a8e88ce2b2f0a431f786082da99ec",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "check",
+        "--locked",
+        "--offline",
+        "-j1",
+        "-p",
+        "blueprint_editor_frontend",
+        "--features",
+        "blueprint_editor/memory-first-authoring,cell_project/memory-first-authoring",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exit_code": 0,
+      "seconds": 45.36202812194824,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-environment",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-environment.json",
+      "original_receipt_sha256": "df7aecc9f83475de8032d66a14317b1b37d7e74fc30cdba7bdcc19a5b3163ffe",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "python3",
+        "scripts/check_environment.py"
+      ],
+      "exit_code": 0,
+      "seconds": 1.0918307304382324,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-docs",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-docs.json",
+      "original_receipt_sha256": "70e0a0d7a4343f24f64d95d1cb4b12008ac9c7c78af3d30cf79c00baae0695a3",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.7276451587677002,
+      "source_unchanged": true,
+      "io_errors": [],
+      "stdout": "qualified-main-resourcebusy-docs.txt",
+      "stdout_format": "Original stdout; extra blank lines at EOF removed."
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-package",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-package.json",
+      "original_receipt_sha256": "631cf30b91ff76a10c7ed331758dbe9f149e1256f9329d1d4c0b8c080a466c16",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "python3",
+        "scripts/package_macos_app.py",
+        "cell_editor",
+        "--offline",
+        "--output",
+        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/gui/apps-main-r2",
+        "--bundle-id",
+        "dev.cell.s2.resourcebusy.qa20261102"
+      ],
+      "exit_code": 0,
+      "seconds": 130.0681369304657,
+      "source_unchanged": true,
+      "io_errors": [],
+      "stdout": "qualified-main-resourcebusy-package.txt",
+      "stdout_format": "Original stdout; extra blank lines at EOF removed."
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-sign-app",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-sign-app.json",
+      "original_receipt_sha256": "0ad763128d09505bc0ff89f372e31b65070c3e5d6790c39a3b809b64312ec681",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/gui/apps-main-r2/Cell Editor.app"
+      ],
+      "exit_code": 0,
+      "seconds": 0.21137309074401855,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main17sameR2",
+      "name": "qualified-main-resourcebusy-sign-helper",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-sign-helper.json",
+      "original_receipt_sha256": "91f81abd20253aa583b272c8caa955fe3ca79bd1fab2224f9779d8fa6e66df7a",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--strict",
+        "--verbose=2",
+        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/gui/apps-main-r2/Cell Editor.app/Contents/Helpers/cell-function-runner"
+      ],
+      "exit_code": 0,
+      "seconds": 0.023242950439453125,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main final precommit",
+      "name": "docs",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-final-docs.json",
+      "original_receipt_sha256": "0eaf8338c7743bead47e1dc58fb18ae6f4cd1f439d9f96c939f11c829f5efe91",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.8062880039215088,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main final precommit",
+      "name": "fmt",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-final-fmt.json",
+      "original_receipt_sha256": "a29e9427054d9677f42c16dc13405d45a5202b9c3ef1a163ef4e78b6b660fcf5",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "cargo",
+        "+1.99.0",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 9.440336227416992,
+      "source_unchanged": true,
+      "io_errors": []
+    },
+    {
+      "identity": "Main final precommit",
+      "name": "diff",
+      "original_receipt": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-resourcebusy-20261102/main-integration/qa/qualified-main-resourcebusy-final-diff.json",
+      "original_receipt_sha256": "1ae6742ff8ec799607bb84ad38d9d58184f04605feb7e34060533a11c41760b8",
+      "source": "/Volumes/App/worktrees/3dc9/Cell",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 0.035284996032714844,
+      "source_unchanged": true,
+      "io_errors": []
+    }
+  ],
+  "count_note": "Main four tests executed together and passed. Independent R1 three pass and Cancel driver failure keep their original identity; R2 single Cancel passed after driver-only fix. Red is an expected actual failure."
+}

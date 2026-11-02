@@ -14,6 +14,26 @@ pub struct BlueprintEditContext {
     pub document_revision: u64,
 }
 
+/// Display qualification only. A suspended view receives no author baseline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlueprintPresentationState {
+    Qualified(BlueprintEditContext),
+    BusySuspended,
+    #[default]
+    Invalid,
+}
+impl BlueprintPresentationState {
+    pub fn context(self) -> Option<BlueprintEditContext> {
+        match self {
+            Self::Qualified(context) => Some(context),
+            Self::BusySuspended | Self::Invalid => None,
+        }
+    }
+    pub fn is_suspended(self) -> bool {
+        self == Self::BusySuspended
+    }
+}
+
 /// 仅在 Applied 写入完成且局部投影或完整作者交付核验后签发的精确前驱回执。
 /// 排队的指针意图可据此建立重新校验的草稿；不能用它替换已构造 Command 的修订基线。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -101,6 +101,18 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Native-only QA seam. Default providers expose neither a lock nor data.
+    #[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
+    fn hold_resource_mutex_for_test(
+        &self,
+        _token: &crate::ProjectResourceMutexTestToken,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "resource mutex test barrier",
+            "provider has no Native resource mutex barrier",
+        ))
+    }
     /// 查询原来源绑定的实际作者 producer 与当前权限；不授予写入能力。
     /// 未实现的 Provider 不可回退为静态协议所列的全部命令可写。
     fn query_effective_capabilities(

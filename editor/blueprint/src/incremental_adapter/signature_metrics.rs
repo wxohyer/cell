@@ -246,6 +246,18 @@ struct EntryLocator {
     proof: EntrySignatureContract,
 }
 
+/// Target-only current entry membership, borrowing the unchanged parameter
+/// contracts from their existing immutable event source. This is a temporary
+/// lookup view, not another signature cache or declaration authority.
+pub(super) struct CurrentEntryLookup<'a> {
+    cache: &'a SignatureMetrics,
+    graph: GraphId,
+    node: NodeId,
+    first: Option<&'a [blueprint_definition::PortDeclaration]>,
+    proof: EntrySignatureContract,
+    current_membership: bool,
+}
+
 pub(super) struct SignatureMetrics {
     base: Arc<Base>,
     hosts: Arc<ResolvedHostSignatures>,
@@ -277,6 +289,128 @@ pub(super) struct SignatureMetrics {
     library_source_native: u64,
 }
 impl SignatureMetrics {
+    /// Current-root source visitor. It walks borrowed declarations once and
+    /// never constructs an EventId Vec/BTree before the caller's typed upper.
+    pub(super) fn with_current_source_visit<'a>(
+        &'a self,
+        graph: GraphId,
+        node: NodeId,
+        parameter: Option<blueprint_definition::PortId>,
+        visit: impl FnOnce(
+            &mut dyn FnMut(&EventDeclaration) -> Result<(), ProjectCommandError>,
+        ) -> Result<(), ProjectCommandError>,
+    ) -> Result<CurrentEntryLookup<'a>, ProjectCommandError> {
+        let mut first: Option<&'a [blueprint_definition::PortDeclaration]> = None;
+        visit(&mut |source| {
+            let retained = self.event(source.id).ok_or_else(|| {
+                super::invalid("current event source missing from immutable signature owner")
+            })?;
+            if retained.parameters != source.parameters {
+                return Err(super::invalid(
+                    "current signature declaration source differs",
+                ));
+            }
+            let ports = match parameter {
+                Some(port) => retained
+                    .parameters
+                    .iter()
+                    .find(|p| p.id == port)
+                    .map(std::slice::from_ref),
+                None => Some(retained.parameters.as_slice()),
+            };
+            if let Some(ports) = ports {
+                if let Some(original) = first {
+                    EntrySignatureContract::check([original, ports].into_iter())
+                        .resolve(Some(original))
+                        .map_err(|e| super::invalid(e.to_string()))?;
+                } else {
+                    first = Some(ports);
+                }
+            }
+            Ok(())
+        })?;
+        let proof = EntrySignatureContract::check(first.into_iter());
+        proof
+            .resolve(first)
+            .map_err(|e| super::invalid(e.to_string()))?;
+        Ok(CurrentEntryLookup {
+            cache: self,
+            graph,
+            node,
+            first,
+            proof,
+            current_membership: true,
+        })
+    }
+    /// The caller supplies the actual current/restored entry's EventIds in
+    /// declaration order, after paying their locator and parameter-comparison
+    /// visits. Event declarations and parameters are not edited by NodeDelete;
+    /// selecting their original immutable slices preserves the measured-source
+    /// proof even after cold canonical load has lost the old entry mapping.
+    pub(super) fn with_current_entry_events(
+        &self,
+        graph: GraphId,
+        node: NodeId,
+        events: impl Clone + Iterator<Item = blueprint_definition::EventId>,
+    ) -> Result<CurrentEntryLookup<'_>, DefinitionError> {
+        for event in events.clone() {
+            if self.event(event).is_none() {
+                return Err(invalid_source("current entry event source is missing"));
+            }
+        }
+        let parameters = |id| {
+            self.event(id)
+                .expect("checked immutable current entry event source")
+                .parameters
+                .as_slice()
+        };
+        let first = events.clone().next().map(parameters);
+        let proof = EntrySignatureContract::check(events.map(parameters));
+        proof.resolve(first)?;
+        Ok(CurrentEntryLookup {
+            cache: self,
+            graph,
+            node,
+            first,
+            proof,
+            current_membership: false,
+        })
+    }
+    /// A parameter node selects only its exact PortId from the affected current
+    /// event sources. Unrelated parameters in different handlers may differ;
+    /// only duplicate matches for this actual symbol must agree exactly.
+    pub(super) fn with_current_parameter_events(
+        &self,
+        graph: GraphId,
+        node: NodeId,
+        port: blueprint_definition::PortId,
+        events: impl Clone + Iterator<Item = blueprint_definition::EventId>,
+    ) -> Result<CurrentEntryLookup<'_>, DefinitionError> {
+        for event in events.clone() {
+            if self.event(event).is_none() {
+                return Err(invalid_source("current parameter event source is missing"));
+            }
+        }
+        let parameter = |id| {
+            self.event(id)
+                .expect("checked immutable current parameter event source")
+                .parameters
+                .iter()
+                .find(|candidate| candidate.id == port)
+                .map(std::slice::from_ref)
+        };
+        let first = events.clone().find_map(parameter);
+        let proof = EntrySignatureContract::check(events.filter_map(parameter));
+        proof.resolve(first)?;
+        Ok(CurrentEntryLookup {
+            cache: self,
+            graph,
+            node,
+            first,
+            proof,
+            current_membership: false,
+        })
+    }
     /// 每次结构访问/索引 append/owner 分配均先调用原 preparation reserve。
     /// full open 与来源替换重建；公共字段更新保留同一 Base，不能重新扫描来源。
     pub(super) fn cold_from_base(
@@ -1210,6 +1344,178 @@ impl SignatureLookup for SignatureMetrics {
     }
 }
 
+impl CurrentEntryLookup<'_> {
+    pub(super) fn matches_base(&self, base: &Arc<Base>) -> bool {
+        self.cache.matches_base(base)
+    }
+    pub(super) fn belongs_to(&self, graph: GraphId, node: NodeId) -> bool {
+        self.graph == graph && self.node == node
+    }
+    pub(super) fn recipe<'a>(
+        &'a self,
+        graph: GraphId,
+        node: SignatureNodeView<'a>,
+    ) -> Result<SignatureRecipe<'a>, DefinitionError> {
+        if !self.belongs_to(graph, node.id) {
+            return Err(invalid_source(
+                "current entry lookup belongs to another target",
+            ));
+        }
+        blueprint_definition::node_pin_layout_recipe_from_resolved(
+            self,
+            graph,
+            node,
+            self.cache.hosts.as_ref(),
+        )
+    }
+    pub(super) fn shape(
+        &self,
+        graph: GraphId,
+        node: SignatureNodeView<'_>,
+    ) -> Result<SignatureShape, DefinitionError> {
+        self.cache.recipe_shape(&self.recipe(graph, node)?)
+    }
+    /// Called only after the ordinary signature emission reservation. Entry
+    /// membership can disappear on delete, but a restored parameterized node
+    /// cannot silently adopt the cold after-image's empty entry signature.
+    pub(super) fn validate_node_signature(
+        &self,
+        graph: GraphId,
+        node: &NodeData,
+    ) -> Result<(), DefinitionError> {
+        if !self.belongs_to(graph, node.id) {
+            return Err(invalid_source(
+                "current entry lookup belongs to another target",
+            ));
+        }
+        if !node.template.has_dynamic_signature() {
+            return Ok(());
+        }
+        let expected = self.recipe(graph, node.into())?.emit()?;
+        let matches = if node.template == NodeTemplate::BeginPlay && node.dynamic_pins.is_empty() {
+            !expected.iter().any(|pin| pin.port.is_some())
+        } else {
+            node.dynamic_pins == expected
+        };
+        if !matches {
+            return Err(invalid_source("current node signature needs rebind"));
+        }
+        Ok(())
+    }
+    pub(super) fn row_lookup(
+        &self,
+        property: &NodeProperty,
+    ) -> Result<crate::node_row_source::RowSignatureLookup<'_>, ProjectCommandError> {
+        let cached = self.cache.row_lookup(property)?;
+        Ok(crate::node_row_source::RowSignatureLookup {
+            lookup: self,
+            source_work: cached.source_work,
+            source_temporary: cached.source_temporary,
+        })
+    }
+}
+impl SignatureLookup for CurrentEntryLookup<'_> {
+    fn entry_parameters(
+        &self,
+        graph: GraphId,
+        node: NodeId,
+    ) -> Result<Option<&[blueprint_definition::PortDeclaration]>, DefinitionError> {
+        if !self.belongs_to(graph, node) {
+            return Err(invalid_source(
+                "current entry lookup belongs to another target",
+            ));
+        }
+        self.proof.resolve(self.first)
+    }
+    fn interface(&self, id: blueprint_definition::ExportId) -> Option<&InterfaceDeclaration> {
+        self.cache.interface(id)
+    }
+    fn local(
+        &self,
+        graph: GraphId,
+        id: blueprint_definition::LocalVariableId,
+    ) -> Option<&blueprint_definition::LocalVariableDeclaration> {
+        self.cache.local(graph, id)
+    }
+    fn variable(&self, id: blueprint_definition::VariableId) -> Option<&VariableDeclaration> {
+        self.cache.variable(id)
+    }
+    fn binding(
+        &self,
+        id: blueprint_definition::BindingId,
+    ) -> Option<&blueprint_definition::BindingDeclaration> {
+        self.cache.binding(id)
+    }
+    fn parameter(
+        &self,
+        graph: GraphId,
+        id: blueprint_definition::PortId,
+    ) -> Option<&blueprint_definition::PortDeclaration> {
+        if graph == self.graph
+            && let Some(port) = self
+                .first
+                .and_then(|ports| ports.iter().find(|port| port.id == id))
+        {
+            return Some(port);
+        }
+        if self.current_membership
+            && self
+                .cache
+                .parameters
+                .get(&(graph, id))
+                .is_some_and(|(source, _)| matches!(source, PortLocator::Event(_)))
+        {
+            return None;
+        }
+        self.cache.parameter(graph, id)
+    }
+    fn event(
+        &self,
+        id: blueprint_definition::EventId,
+    ) -> Option<&blueprint_definition::EventDeclaration> {
+        self.cache.event(id)
+    }
+    fn public_import(
+        &self,
+        id: blueprint_definition::ImportId,
+    ) -> Option<&blueprint_definition::InterfaceImport> {
+        self.cache.public_import(id)
+    }
+    fn type_declaration(
+        &self,
+        ty: PinType,
+    ) -> Result<&blueprint_definition::TypeDeclaration, DefinitionError> {
+        self.cache.type_declaration(ty)
+    }
+    fn struct_field(
+        &self,
+        ty: PinType,
+        field: blueprint_definition::FieldId,
+    ) -> Result<&blueprint_definition::StructFieldDeclaration, DefinitionError> {
+        self.cache.struct_field(ty, field)
+    }
+    fn has_enum_variant(
+        &self,
+        ty: PinType,
+        variant: blueprint_definition::VariantId,
+    ) -> Result<bool, DefinitionError> {
+        self.cache.has_enum_variant(ty, variant)
+    }
+    fn library_callable(
+        &self,
+        property: &blueprint_definition::LibraryCallProperty,
+    ) -> Result<
+        (
+            &blueprint_definition::LibraryImport,
+            &blueprint_definition::function_library::CallableSpec,
+            &blueprint_definition::function_library::ExactCallableRef,
+        ),
+        DefinitionError,
+    > {
+        self.cache.library_callable(property)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1381,6 +1687,165 @@ mod tests {
         definition.events.push(incompatible);
         let cache = build_cache(base(definition));
         assert!(cache.recipe(graph, (&begin).into()).is_err());
+    }
+    #[test]
+    fn current_entry_lookup_restores_cold_deleted_parameter_source_without_rebuilding_cache() {
+        let (old, graph, _) = fixture();
+        let mut definition = old.document.definition().clone();
+        let mut ids = SequenceIdGenerator::new(95_310_000);
+        let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+        let event = ids.generate();
+        let port = ids.generate();
+        // This is the canonical after-delete shape: declaration retained, both
+        // old entry and handler removed. The cold cache must not invent membership.
+        definition.events.push(EventDeclaration {
+            host_event: Some("test.parameterized".into()),
+            entry: None,
+            id: event,
+            name: "Parameterized".into(),
+            parameters: vec![PortDeclaration {
+                id: port,
+                name: "value".into(),
+                data_type: PinType::Number,
+            }],
+        });
+        let cache = build_cache(base(definition));
+        assert!(cache.entry_parameters(graph, begin.id).unwrap().is_none());
+        let lookup = cache
+            .with_current_entry_events(graph, begin.id, [event].into_iter())
+            .unwrap();
+        let pins = lookup
+            .recipe(graph, (&begin).into())
+            .unwrap()
+            .emit()
+            .unwrap();
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[1].port, Some(port));
+        assert_eq!(pins[1].data_type, PinType::Number);
+        assert!(lookup.validate_node_signature(graph, &begin).is_err());
+        let mut restored = begin.clone();
+        restored.dynamic_pins = pins.clone();
+        restored.pins.push(ids.generate());
+        assert!(lookup.validate_node_signature(graph, &restored).is_ok());
+        assert_eq!(lookup.shape(graph, (&begin).into()).unwrap().pins, 2);
+        assert!(std::ptr::eq(
+            lookup
+                .entry_parameters(graph, begin.id)
+                .unwrap()
+                .unwrap()
+                .as_ptr(),
+            cache.event(event).unwrap().parameters.as_ptr(),
+        ));
+        assert!(
+            cache.entry_parameters(graph, begin.id).unwrap().is_none(),
+            "the temporary lookup must not mutate the cold cache"
+        );
+        let other = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+        assert!(lookup.recipe(graph, (&other).into()).is_err());
+    }
+    #[test]
+    fn current_entry_lookup_rejects_missing_and_incompatible_current_event_contracts() {
+        let (old, graph, _) = fixture();
+        let mut definition = old.document.definition().clone();
+        let mut ids = SequenceIdGenerator::new(95_320_000);
+        let node = ids.generate();
+        let first = ids.generate();
+        let second = ids.generate();
+        let port = ids.generate();
+        for (id, ty) in [(first, PinType::Number), (second, PinType::String)] {
+            definition.events.push(EventDeclaration {
+                host_event: None,
+                entry: None,
+                id,
+                name: id.to_string(),
+                parameters: vec![PortDeclaration {
+                    id: port,
+                    name: "value".into(),
+                    data_type: ty,
+                }],
+            });
+        }
+        let cache = build_cache(base(definition));
+        assert!(
+            cache
+                .with_current_entry_events(graph, node, [ids.generate()].into_iter())
+                .is_err()
+        );
+        assert!(
+            cache
+                .with_current_entry_events(graph, node, [first, second].into_iter())
+                .is_err()
+        );
+    }
+    #[test]
+    fn current_parameter_lookup_compares_only_the_selected_symbol_across_affected_events() {
+        let (old, graph, _) = fixture();
+        let mut definition = old.document.definition().clone();
+        let mut ids = SequenceIdGenerator::new(95_330_000);
+        let mut parameter_node = NodeData::new(ids.generate(), NodeTemplate::EventParameter);
+        let selected = ids.generate();
+        parameter_node.property = NodeProperty::Parameter(Some(selected));
+        let first = ids.generate();
+        let second = ids.generate();
+        let conflicting = ids.generate();
+        for (id, ty, extra) in [
+            (first, PinType::Number, false),
+            (second, PinType::Number, true),
+            (conflicting, PinType::String, false),
+        ] {
+            let mut parameters = vec![PortDeclaration {
+                id: selected,
+                name: "value".into(),
+                data_type: ty,
+            }];
+            if extra {
+                parameters.push(PortDeclaration {
+                    id: ids.generate(),
+                    name: "unrelated".into(),
+                    data_type: PinType::Boolean,
+                });
+            }
+            definition.events.push(EventDeclaration {
+                host_event: None,
+                entry: None,
+                id,
+                name: id.to_string(),
+                parameters,
+            });
+        }
+        let cache = build_cache(base(definition));
+        assert!(cache.parameter(graph, selected).is_none());
+        assert!(
+            cache
+                .with_current_entry_events(graph, parameter_node.id, [first, second].into_iter())
+                .is_err()
+        );
+        let lookup = cache
+            .with_current_parameter_events(
+                graph,
+                parameter_node.id,
+                selected,
+                [first, second].into_iter(),
+            )
+            .unwrap();
+        let pins = lookup
+            .recipe(graph, (&parameter_node).into())
+            .unwrap()
+            .emit()
+            .unwrap();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].port, Some(selected));
+        assert_eq!(pins[0].data_type, PinType::Number);
+        assert!(
+            cache
+                .with_current_parameter_events(
+                    graph,
+                    parameter_node.id,
+                    selected,
+                    [first, conflicting].into_iter(),
+                )
+                .is_err()
+        );
     }
     #[test]
     fn callable_and_struct_sources_use_resolved_declarations_with_exact_pin_order() {

@@ -1,0 +1,6 @@
+
+running 1 test
+test real_sdk_local_delete_formal_command_save_and_provider_reopen ... G4_REAL_SDK_DELETE_COMMAND project=project:01a19a3e-dcce-72c1-9005-a63d30610c46 from=0 to=3 package_imports_retained=1 provider_reopened=true new_os_process=false
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.83s

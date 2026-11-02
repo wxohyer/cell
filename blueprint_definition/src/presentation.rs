@@ -97,23 +97,121 @@ pub struct GraphPresentation {
     pub routes: BTreeMap<PresentationId, WireRoute>,
 }
 impl GraphPresentation {
+    /// The same borrowed row rule serves full author validation and a prepared
+    /// local structural candidate. Callers own source identity and visit budgets.
+    pub fn validate_comment_row(
+        id: PresentationId,
+        comment: &CommentBox,
+        limits: DefinitionLimits,
+        node_exists: impl Fn(NodeId) -> bool,
+    ) -> bool {
+        id == comment.id
+            && comment.members.len() <= limits.nodes
+            && comment.members.iter().all(|id| node_exists(*id))
+            && comment.members.iter().collect::<BTreeSet<_>>().len() == comment.members.len()
+            && (NodePresentation {
+                position: comment.position,
+                size: comment.size,
+            })
+            .validate()
+            && comment
+                .color
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+    }
+    pub fn validate_group_row<'a>(
+        id: PresentationId,
+        group: &CollapsedGroup,
+        limits: DefinitionLimits,
+        node_exists: impl Fn(NodeId) -> bool,
+        group_lookup: impl Fn(PresentationId) -> Option<&'a CollapsedGroup>,
+    ) -> bool {
+        if id != group.id
+            || group.members.is_empty()
+            || group.members.len() > limits.nodes
+            || !group.members.iter().all(|id| node_exists(*id))
+            || group.members.iter().collect::<BTreeSet<_>>().len() != group.members.len()
+            || !(NodePresentation {
+                position: group.position,
+                size: group.size,
+            })
+            .validate()
+        {
+            return false;
+        }
+        let mut seen = BTreeSet::from([id]);
+        let mut parent = group.parent;
+        while let Some(id) = parent {
+            if !seen.insert(id) || seen.len() > limits.nodes {
+                return false;
+            }
+            let Some(owner) = group_lookup(id) else {
+                return false;
+            };
+            if !group.members.iter().all(|id| owner.members.contains(id)) {
+                return false;
+            }
+            parent = owner.parent;
+        }
+        true
+    }
+    pub fn validate_group_pin_row(
+        pins: &[GroupPin],
+        group: Option<&CollapsedGroup>,
+        budget: usize,
+        pin_exists: impl Fn(NodeId, crate::BlueprintPinId) -> bool,
+    ) -> bool {
+        let Some(group) = group else {
+            return false;
+        };
+        let mut seen = BTreeSet::new();
+        pins.len() <= budget
+            && pins.iter().all(|p| {
+                seen.insert(*p) && group.members.contains(&p.node) && pin_exists(p.node, p.pin)
+            })
+    }
+    pub fn groups_overlap_compatible<'a>(
+        left_id: PresentationId,
+        left: &CollapsedGroup,
+        right_id: PresentationId,
+        right: &CollapsedGroup,
+        limit: usize,
+        lookup: impl Fn(PresentationId) -> Option<&'a CollapsedGroup>,
+    ) -> bool {
+        if left_id == right_id || !left.members.iter().any(|id| right.members.contains(id)) {
+            return true;
+        }
+        let ancestor = |child: &CollapsedGroup, wanted: PresentationId| {
+            let mut parent = child.parent;
+            let mut depth = 0;
+            while let Some(id) = parent {
+                if id == wanted {
+                    return true;
+                }
+                depth += 1;
+                if depth > limit {
+                    return false;
+                }
+                let Some(group) = lookup(id) else {
+                    return false;
+                };
+                parent = group.parent;
+            }
+            false
+        };
+        ancestor(left, right_id) || ancestor(right, left_id)
+    }
     /// Explicitly exposed Pins must retain complete membership and Pin identity.
     pub fn validate_group_pins(&self, graph: &GraphData, budget: usize) -> bool {
         let mut total = 0usize;
         for (id, pins) in &self.group_pins {
             total = total.saturating_add(pins.len());
-            let Some(group) = self.groups.get(id) else {
-                return false;
-            };
-            let mut seen = BTreeSet::new();
             if total > budget
-                || pins.iter().any(|pin| {
-                    !seen.insert(*pin)
-                        || !group.members.contains(&pin.node)
-                        || !graph
-                            .nodes
-                            .iter()
-                            .any(|node| node.id == pin.node && node.pin_index(pin.pin).is_some())
+                || !Self::validate_group_pin_row(pins, self.groups.get(id), budget, |id, pin| {
+                    graph
+                        .nodes
+                        .iter()
+                        .any(|node| node.id == id && node.pin_index(pin).is_some())
                 })
             {
                 return false;
@@ -138,11 +236,6 @@ impl GraphPresentation {
             return Err(DefinitionError::Budget);
         }
         let nodes = graph.nodes.iter().map(|n| n.id).collect::<BTreeSet<_>>();
-        let members_valid = |members: &[NodeId]| {
-            members.len() <= limits.nodes
-                && members.iter().all(|id| nodes.contains(id))
-                && members.iter().collect::<BTreeSet<_>>().len() == members.len()
-        };
         if self
             .nodes
             .iter()
@@ -154,64 +247,37 @@ impl GraphPresentation {
         let mut bytes = 0usize;
         for (id, comment) in &self.comments {
             bytes = bytes.saturating_add(comment.title.len());
-            if *id != comment.id
-                || !identities.insert(*id)
-                || !members_valid(&comment.members)
-                || !(NodePresentation {
-                    position: comment.position,
-                    size: comment.size,
-                })
-                .validate()
-                || comment
-                    .color
-                    .iter()
-                    .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+            if !identities.insert(*id)
+                || !Self::validate_comment_row(*id, comment, limits, |id| nodes.contains(&id))
             {
                 return Err(invalid());
             }
         }
         for (id, group) in &self.groups {
             bytes = bytes.saturating_add(group.title.len());
-            if *id != group.id
-                || !identities.insert(*id)
-                || !members_valid(&group.members)
-                || group.members.is_empty()
-                || !(NodePresentation {
-                    position: group.position,
-                    size: group.size,
-                })
-                .validate()
+            if !identities.insert(*id)
+                || !Self::validate_group_row(
+                    *id,
+                    group,
+                    limits,
+                    |id| nodes.contains(&id),
+                    |id| self.groups.get(&id),
+                )
             {
                 return Err(invalid());
-            }
-            let mut seen = BTreeSet::from([*id]);
-            let mut parent = group.parent;
-            while let Some(parent_id) = parent {
-                if !seen.insert(parent_id) {
-                    return Err(invalid());
-                }
-                let owner = self.groups.get(&parent_id).ok_or_else(invalid)?;
-                if !group.members.iter().all(|n| owner.members.contains(n)) {
-                    return Err(invalid());
-                }
-                parent = owner.parent;
             }
         }
         let groups = self.groups.values().collect::<Vec<_>>();
         for (index, left) in groups.iter().enumerate() {
             for right in &groups[index + 1..] {
-                let overlap = left.members.iter().any(|n| right.members.contains(n));
-                let ancestor = |child: &CollapsedGroup, wanted: PresentationId| {
-                    let mut parent = child.parent;
-                    while let Some(id) = parent {
-                        if id == wanted {
-                            return true;
-                        }
-                        parent = self.groups.get(&id).and_then(|group| group.parent);
-                    }
-                    false
-                };
-                if overlap && !ancestor(left, right.id) && !ancestor(right, left.id) {
+                if !Self::groups_overlap_compatible(
+                    left.id,
+                    left,
+                    right.id,
+                    right,
+                    limits.nodes,
+                    |id| self.groups.get(&id),
+                ) {
                     return Err(invalid());
                 }
             }

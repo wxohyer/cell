@@ -17,6 +17,12 @@ pub(super) fn common_fields_fit(
 }
 #[path = "node_budget/json_owning.rs"]
 mod json_owning;
+#[path = "node_budget/node_delete_budget.rs"]
+mod node_delete_budget;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn delete_components_for_test() -> serde_json::Value {
+    node_delete_budget::components_for_test()
+}
 #[path = "node_budget/pin_shape_budget.rs"]
 mod pin_shape_budget;
 #[path = "node_budget/property_growth.rs"]
@@ -1091,8 +1097,20 @@ pub(super) fn opening_analysis(
         shape.current_strings,
         raw_rows.records,
     )?;
+    // Every actual author NodeData may carry one Parameter-reference role.
+    // The index itself filters the role during the same cold node traversal;
+    // reserve both outer-key and inner-consumer paths before construction.
+    let parameter_consumer_native = raw_rows
+        .records
+        .checked_mul(node_insert::parameter_consumer_entry_upper()?)
+        .ok_or_else(|| invalid("parameter consumer opening native overflow"))?;
+    let parameter_consumer_paths = node_insert::parameter_consumer_cold_paths_upper(
+        usize::try_from(raw_rows.records)
+            .map_err(|_| invalid("parameter consumer opening node width"))?,
+    )?;
     let resident = sum(&[
         current_roots,
+        parameter_consumer_native,
         record_projection_slots,
         pin_positions,
         shape
@@ -1151,6 +1169,11 @@ pub(super) fn opening_analysis(
         cell_project::ProjectDomainWorkingStateOpenUpperBound {
             work_units: sum(&[
                 current_paths,
+                parameter_consumer_paths.staged_shallow_bytes,
+                u64::try_from(parameter_consumer_paths.branch_allocations)
+                    .ok()
+                    .and_then(|n| n.checked_mul(256))
+                    .ok_or_else(|| invalid("parameter consumer opening work overflow"))?,
                 record_work,
                 row_credit.work_units,
                 row_paths,
@@ -1177,6 +1200,7 @@ pub(super) fn opening_analysis(
             ])?,
             staged_bytes: sum(&[
                 current_paths,
+                parameter_consumer_paths.staged_shallow_bytes,
                 RECORD_SCALAR_SCRATCH,
                 row_credit.staged_bytes,
                 row_paths,
@@ -1686,6 +1710,9 @@ pub(super) fn transition_upper(
     wire: u64,
     reverse: bool,
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    if let Some(upper) = node_delete_budget::transition(state, delta, wire, reverse)? {
+        return Ok(upper);
+    }
     if delta.get("wire_patch").is_some() {
         return state
             .wire_transition_upper_value(delta, reverse, wire)
@@ -1981,6 +2008,9 @@ pub(super) fn prepare_upper(
     request: &SemanticActionRequest,
     wire: u64,
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    if let Some(upper) = node_delete_budget::prepare(state, request, wire)? {
+        return Ok(upper);
+    }
     // Wire preflight must precede generic typed serde: SemanticPath's
     // serde(into=String) allocates even in an otherwise count-only visitor.
     if let Some(upper) = state.wire_prepare_upper(request, wire)? {

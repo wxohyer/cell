@@ -6,7 +6,16 @@
 SDK导入、保存冷开与GUI运行已验，见[G1证据](../evidence/blueprint-storage-g1-2026-11-01/README.md)；格式登记不代表其它领域或600/700长历史已通过。不增加v3兼容reader、迁移器
 或双写，Blueprint正文、Pin增量和SemanticDiff不随Reference机械升版。下方v3描述保留历史范围。
 
-2026-11-02 普通Blueprint PinShape候选的当前standalone descriptor为7，使用
+2026-11-02 G4将普通Blueprint standalone descriptor切换为唯一当前8，新增嵌套
+`LocalNodeDelete1`：原单／批删除request、完整asset/graph身份、被删NodeData/presentation、
+稳定Node/Handler锚段及实际wire/routes/comment/group/groupPin/event/handler闭包同片读写。
+必填可空字段和嵌套object形状由typed canonical Value比对约束；来源覆盖在owning replan前
+拒绝缺项，正反重放沿原纯规则核验身份、当前来源、附属不变量及完整Diff。
+拒绝旧standalone topology nodes_delete及descriptor7历史，不保留兼容reader、迁移或双写。
+PinShape1、NodeInsert2、WireDelta1、Diff2、Snapshot1、Program1、working2与Reference4
+各自版本保持。格式登记不代表Main GUI、新进程或600/700长历史已验。
+
+2026-11-02 PinShape限定片当时将standalone descriptor切到7，使用
 PinShape schema1：外层schema_version/asset/完整graph/pin_shape，内层保留完整
 request、必填可空birth、仅目标node/presentation的before/after、原Pin/groupPin计数及
 实际移除的wire runs/routes和groupPin行。仅真实新增Pin时携带原Project CID/cursor；

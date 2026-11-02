@@ -428,7 +428,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "PropertyTopology is not a current Program delta",
             ));
         }
-        if delta.get("pin_shape").is_some() {
+        if delta.get("node_delete").is_some() {
+            crate::program_adapter::incremental::node_delete::validate_persisted(asset, delta)?;
+        } else if delta.get("pin_shape").is_some() {
             crate::program_adapter::incremental::pin_shape::validate_persisted(asset, delta)?;
         } else if delta.get("wire_patch").is_some() {
             crate::program_adapter::incremental::wire_patch::validate_persisted(asset, delta)?;
@@ -437,7 +439,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         } else {
             if matches!(
                 delta.get("topology").and_then(serde_json::Value::as_str),
-                Some("pin_connect" | "pin_disconnect")
+                Some("pin_connect" | "pin_disconnect" | "nodes_delete")
             ) {
                 return Err(invalid_request(
                     "standalone topology wire variant is not current",
@@ -461,7 +463,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 7,
+            delta_version: 8,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.library_call_create",

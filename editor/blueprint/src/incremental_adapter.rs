@@ -28,6 +28,11 @@ mod common_mutation_plan;
 mod embedded;
 #[path = "incremental_adapter/node_budget.rs"]
 pub(crate) mod node_budget;
+#[path = "incremental_adapter/node_delete.rs"]
+pub(crate) mod node_delete;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "incremental_adapter/node_delete_scale_tests.rs"]
+mod node_delete_scale_tests;
 #[path = "incremental_adapter/node_insert.rs"]
 pub(crate) mod node_insert;
 #[path = "incremental_adapter/node_projection_metrics.rs"]
@@ -857,10 +862,19 @@ impl Working {
         group: CollapsedGroup,
     ) -> Result<CollectionEditStats, ProjectCommandError> {
         let graph = self.base.document.definition().graphs[graph_index].id;
+        let before = self.group_table(graph_index).get(&id).cloned();
+        let (current, c) = self.current_members.replace_group_metadata(
+            graph,
+            id,
+            before.as_ref(),
+            Some(&group),
+        )?;
         let (members, a) = self.group_table(graph_index).inserted(id, group);
         let (groups, b) = self.groups.inserted(graph, members);
         self.groups = groups;
+        self.current_members = current;
         a.checked_add(b)
+            .and_then(|w| w.checked_add(c))
             .map_err(|_| invalid("group collection work count overflow"))
     }
     fn write_current_members(&self, definition: &mut BlueprintDefinition) {
@@ -2552,6 +2566,15 @@ impl Working {
         {
             return self.prepare_wire_patch(asset, revision, request);
         }
+        if self.schema == PROGRAM_SCHEMA
+            && matches!(self.base.document, Document::Program(_))
+            && matches!(
+                request.operation.as_str(),
+                "blueprint.node_delete" | "blueprint.nodes_delete"
+            )
+        {
+            return self.prepare_node_delete(asset, revision, request);
+        }
         if matches!(
             request.operation.as_str(),
             "blueprint.node_delete"
@@ -3051,6 +3074,12 @@ impl ProjectDomainWorkingState for Working {
         if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid("no-op proof cannot be replayed"));
         }
+        if delta.get("node_delete").is_some() {
+            let delta = node_delete::decode(self.base.asset, delta)?;
+            return self
+                .apply_node_delete(&delta, reverse)
+                .map(|s| Arc::new(s) as Arc<dyn ProjectDomainWorkingState>);
+        }
         if delta.get("pin_shape").is_some() {
             let delta = pin_shape::decode(self.base.asset, delta, true)?;
             return self
@@ -3082,7 +3111,7 @@ impl ProjectDomainWorkingState for Working {
         if self.schema == PROGRAM_SCHEMA
             && matches!(
                 delta.get("topology").and_then(serde_json::Value::as_str),
-                Some("pin_connect" | "pin_disconnect")
+                Some("pin_connect" | "pin_disconnect" | "nodes_delete")
             )
         {
             return Err(invalid("standalone topology wire variant is not current"));
@@ -3278,6 +3307,23 @@ impl BlueprintWorkingDefinition {
                 graph: graph.id,
             })
     }
+    /// Exact accepted identity roots for domain record codecs, including retired
+    /// identities. None means this host has no standalone identity-root contract.
+    pub fn known_node_identities(
+        &self,
+    ) -> Option<impl Iterator<Item = (NodeId, GraphId, bool)> + '_> {
+        Some(self.state.node_indexes.as_ref()?.known_nodes())
+    }
+    pub fn known_pin_identities(
+        &self,
+    ) -> Option<impl Iterator<Item = (BlueprintPinId, GraphId, NodeId, bool, usize)> + '_> {
+        Some(self.state.node_indexes.as_ref()?.known_pins())
+    }
+    pub fn accepted_insert_proofs(
+        &self,
+    ) -> Option<impl Iterator<Item = (GraphId, NodeId, db::BlobId)> + '_> {
+        Some(self.state.node_indexes.as_ref()?.accepted_insert_proofs())
+    }
     pub fn bindings(&self) -> &[BindingDeclaration] {
         &self.state.base.document.definition().bindings
     }
@@ -3288,6 +3334,19 @@ impl BlueprintWorkingDefinition {
         &self,
     ) -> impl Clone + ExactSizeIterator<Item = &blueprint_definition::EventHandlerDeclaration> {
         self.state.current_members.handlers()
+    }
+    pub fn known_handler_records(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            blueprint_definition::HandlerId,
+            bool,
+            &blueprint_definition::EventHandlerDeclaration,
+            Option<blueprint_definition::HandlerId>,
+            Option<blueprint_definition::HandlerId>,
+        ),
+    > {
+        self.state.current_members.known_handlers()
     }
     /// Explicit full typed snapshot for compilation/export. This clones the
     /// complete definition; warm projection delivery should use graph leases.
@@ -3329,6 +3388,32 @@ impl BlueprintWorkingGraph {
     }
     pub fn node_count(&self) -> usize {
         self.node_members().len()
+    }
+    /// Borrowed current slot inventory; retired payloads and stable slot links
+    /// remain observable separately from the live canonical Node list.
+    pub fn known_node_records(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            NodeId,
+            bool,
+            &NodeData,
+            Option<&NodePresentation>,
+            Option<NodeId>,
+            Option<NodeId>,
+        ),
+    > {
+        let members = self.node_members();
+        members.known_iter().map(move |(id, live, image)| {
+            (
+                id,
+                live,
+                image.node.as_ref(),
+                image.presentation.as_ref(),
+                *members.previous(&id).unwrap(),
+                *members.next(&id).unwrap(),
+            )
+        })
     }
     pub fn node(&self, id: NodeId) -> Option<&NodeData> {
         self.node_members()

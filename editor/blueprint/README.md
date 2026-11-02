@@ -29,8 +29,8 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 普通独立 Program 的节点创建使用局部 NodeInsert（schema2），以原 Project CID 和
 source cursor 绑定出生身份，只记录真实新增节点／Pin、presentation 与稳定末尾锚；
 正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
-显式物化与保存使用。当前 standalone descriptor.delta_version 为6，只接受该当前
-codec，不读取此前内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
+显式物化与保存使用。当前 standalone descriptor.delta_version 为8，只接受该当前
+codec，不读取此前 descriptor6/7 或内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
 canonical program1、working2 保持，Library/embedded 不联动升版。项目容器在 G1
 通用资源导入候选中统一为 Reference4，见[导入设计](../../docs/architecture/reference-resource-import-design.md)；不读取旧容器。
 具体已验结果与600冷开、连线剩余首红见
@@ -40,17 +40,30 @@ G3当前根子片将节点业务顺序统一为同一持久槽表的NodeId前后
 删除重复ordinal／tail／previous来源。comments、groupPins、events、handlers的当前
 持久根及Node／Pin／Group精确反向定位，与现NodeInsert、字段、移动、完整物化和
 App显示读取同一Working。冷预算按实际object／struct-sequence位置预付附属集合，
-不把普通Node／Pin数组计作附属。事件参数签名仍绑定Base，本片没有局部改声明的
-producer；后续变更须同步失效该来源。格式仍descriptor6，无旧reader。
+不把普通Node／Pin数组计作附属。声明内容仍绑定不可变来源；G4的入口与Parameter来源
+成员资格读取当前handler／interface，冷Undo恢复后也采用同一lookup。本轮没有局部改声明
+的producer；后续变更须同步失效该来源。该子片当时格式为descriptor6；现仅读当前descriptor8。
 Native／真实Chrome／Main双SDK及GUI保存新PID范围见
 [G3证据](../../docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)；
-该片不替代后续PinShape与局部删除。
+该片不替代后续PinShape与局部删除的独立验收。
+
+G4的单节点／原批量节点删除使用当前 `LocalNodeDelete1`，与PinShape1、NodeInsert2、
+WireDelta1共同位于唯一standalone descriptor8。记录仅含原request、完整asset/graph、
+被删NodeData/presentation、稳定Node/Handler run锚和实际wire/routes及辅助行闭包，
+不带完整graph、attachment或order数组。comments可保留空成员，Group及GroupPin沿原
+规则清理，合法空GroupPin行也完整计入删除／逆向恢复；事件声明和SDK imports保留。
+节点／Pin／Handler退休身份、原顺序、parent/peer、参数来源及完整正反Diff同源校验。
+正向来源覆盖在owning replan前拒绝遗漏行，逆向核当前＋incoming＋empty/children，
+避免非法小payload借大来源分配。预算将DTO／codec／读取比较与候选各根I/R/D分开，
+保留真实before全删／after全加和GroupPin四层引用更新；不提高Hot限额。
+旧standalone topology nodes_delete与descriptor7历史明确拒绝，无兼容reader。
+Main GUI、Saved／新进程和后续长历史范围以[实施记录](../../docs/development/blueprint-storage-700-progress.md)为准。
 
 S1b为Program建立当前边顺序、Pin邻接和route的持久根，借用
 `connections_iter` / `connection_count` / `routes_iter` / `route`读取；显式完整物化出口
 统一安装当前根，App显示DTO在消费处collect。连接/断开使用局部WireDelta1，按真实
 邻接闭包记录删除段、稳定存活锚和route，反向恢复原顺序与浮点位，不带完整graph或
-attachment。当前descriptor6继续拒绝旧standalone topology wire载荷，瞬态wire_noop不可
+attachment。当前descriptor8继续拒绝旧standalone topology wire载荷，瞬态wire_noop不可
 持久或回放。新费用缓存仅在Program已有payload map内；有限Float.value
 在四个原局部门均获证明后免去不会执行的索引重建预留，其余情况保持保守。
 只读connection/route作者记录Ref描述完整局部Diff，不因此新增Query节点或写能力。
@@ -92,16 +105,17 @@ schema2，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enable
 内嵌行为的持久 producer。界面与无窗口仍共用现有字段 schema、完整身份和 Command。
 
 常量和 Print String 保持拓扑，复用原 NodeDelta。改变 Pin 清单的参数采用当前
-PropertyTopology schema1，冻结原语义请求、必填可空 birth 及精确前后像；删除原
-TopologyDelta.property reader，不提供旧格式迁移。正式 transition 在完整 owning
-Definition 上重执行同一 reducer，比对全部结果字节；Undo 也核验正向候选后才恢复
-前像，不接受借参数改写其它节点、声明、边或布局。
+PinShape1，冻结原语义请求、必填可空 birth 及目标NodeData/presentation的精确前后像，
+并保存实际移除的wire/routes和GroupPin行。PropertyTopology1及原TopologyDelta.property
+producer/reader已删除，不提供旧格式迁移。正式 transition 在同一当前Working根上重执行
+目标作者规则，核精确闭包与存活／退休身份；Undo 恢复同一组Pin和原关系，
+不接受借参数改写其它节点、声明、边或布局。
 普通 Program 的新增 Pin 绑定原 Project CID、source cursor、完整目标、原语义请求、
 作者基线和最终槽位，并检查当前已知的退休身份；存活 Pin 保留身份。FormatText 和
 动态签名共用同一派生规则，缩参仍遵循原连接与 route 规则，Undo 恢复原身份与次序。
 正式请求实际需要新增 Pin 而缺少确认来源时拒绝；纯候选与 Draft 不获得项目写权限。
 具体合同见[ADR-0054](../../docs/adr/0054-confirmed-property-pin-birth.md)。本身份片仍在
-验证中，保留完整拓扑成本，不代表局部 PinShape 或 600/700 长历史恢复已通过。
+验证范围见当前实施记录；PinShape的限定通过不代替600/700长历史恢复。
 
 普通属性同值仍核对目标、类型、权限及基线，以不可持久化的临时 no-op proof 返回
 零事务／零历史；普通 Float／Vector 的正负零按原持久字节区分，Library override 原有

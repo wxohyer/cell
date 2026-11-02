@@ -1,0 +1,14 @@
+
+running 10 tests
+test program_adapter::incremental::property_tests::connected_enabled_sparse_diff_matches_complete_snapshot_and_inverse ... ok
+test program_adapter::incremental::property_tests::connected_title_sparse_diff_matches_complete_snapshot_and_inverse ... ok
+test program_adapter::incremental::property_tests::current_wire_connect_disconnect_reconnect_then_enabled_preserves_complete_facts ... ok
+test program_adapter::incremental::property_tests::existing_library_scalar_same_value_keeps_its_original_delta_contract ... ok
+test program_adapter::incremental::property_tests::format_parameters_replan_exact_pins_undo_and_cold_continue ... ok
+test program_adapter::incremental::property_tests::pin_shape_rejects_forged_unrelated_changes_and_request ... ok
+test program_adapter::incremental::property_tests::print_settings_use_sparse_delta_and_exact_history ... ok
+test program_adapter::incremental::property_tests::scalar_negative_zero_is_real_author_change_and_invalid_values_are_atomic ... ok
+test program_adapter::incremental::property_tests::typed_parameter_choices_replay_same_signature_and_cold_history ... ok
+test program_adapter::incremental::property_tests::unchanged_properties_validate_then_return_only_ephemeral_proof ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 267 filtered out; finished in 0.82s

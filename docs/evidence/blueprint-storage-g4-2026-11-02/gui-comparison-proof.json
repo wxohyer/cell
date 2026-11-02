@@ -1,0 +1,48 @@
+{
+  "verified_by": "root actual JSON comparisons",
+  "checks": {
+    "pre_undo_undo2_full_attachment": true,
+    "deleted_redo_cold_delete_full_attachment": true,
+    "cold_undo_full_attachment": true,
+    "saved_cold_complete_snapshot": true
+  },
+  "saved_cold_snapshot_bytes": 175494,
+  "saved_cold_snapshot_sha256": "5b8b36b860d13a2936a855cb1f589e22a4cfb1631582566bc97fd943a26a2fc0",
+  "source_paths": {
+    "pre-delete": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/pre-delete.json",
+    "deleted": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/deleted.json",
+    "undo": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/undo.json",
+    "redo": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/redo.json",
+    "undo2": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/undo2.json",
+    "saved-query": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/saved-query.json",
+    "cold-query": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/cold-query.json",
+    "cold-delete": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/cold-delete.json",
+    "cold-undo": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/gui/cold-undo.json"
+  },
+  "original_file_sha256": {
+    "pre-delete": "e9d07461c4f4d4ccca4d41bc25038683d32758596e0d657ae3e2a0c68be81765",
+    "deleted": "d0563474f1bd1e54f1ffeee96fa2339009457cb6bb4b9c2145814497597bfa41",
+    "undo": "46523efed7fb8b3581c5489b8fbf74baf228defa1d805694feb462d62ecb56ec",
+    "redo": "1b1991a8fbeb8d2ba1c67cfc6f30ee15c70bf63464a894639d2daab6585428ce",
+    "undo2": "aebd4d7ed579acbe323c53a4839e1fe1a71593bc52059ebfb3a3c3f261ae439c",
+    "saved-query": "38cb7f294b7fbb98555b9cd3072bb99d05bc07e8a7d1cef560e41d9f982763c8",
+    "cold-query": "7eb33522efe92dce60a595690552533c37ce64c98eb7cd31f3a43150cbccbb47",
+    "cold-delete": "afd2f6a6b2b653c241d52bc7ba4b4da7c9456fc00f244aeeaf13813715753626",
+    "cold-undo": "9627f3698f43de1cea5f24acf1c36fbd9d7c587559fd7da099ca9e3fc713a785"
+  },
+  "processes": {
+    "author-exit": {
+      "pid": 41645,
+      "exit": 0
+    },
+    "cold-exit": {
+      "pid": 42362,
+      "exit": 0
+    }
+  },
+  "limitations": [
+    "GUI sample auxiliary collections are empty",
+    "offline old CLI codec mismatch is not a current app cold-open failure",
+    "not large-history or performance evidence"
+  ]
+}

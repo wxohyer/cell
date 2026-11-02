@@ -22,6 +22,14 @@ pub(super) struct ReverseReferences {
     max_node_len: usize,
     max_pin_height: usize,
     max_pin_len: usize,
+    max_group_height: usize,
+    max_group_len: usize,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct LocatorMetrics {
+    pub(super) count: u64,
+    pub(super) height: usize,
+    pub(super) native: u64,
 }
 impl ReverseReferences {
     fn node(&mut self, key: NodeKey, reference: AttachmentRef) {
@@ -103,6 +111,8 @@ impl ReverseReferences {
             ])?;
         }
         for (_, refs) in result.groups.iter() {
+            result.max_group_height = result.max_group_height.max(refs.height());
+            result.max_group_len = result.max_group_len.max(refs.len());
             result.nested_native = node_budget::sum(&[
                 result.nested_native,
                 node_budget::map::<PresentationId, ()>(refs.len())?,
@@ -112,6 +122,26 @@ impl ReverseReferences {
     }
     pub(super) fn node_refs(&self, key: NodeKey) -> Option<&Refs> {
         self.nodes.get(&key)
+    }
+    pub(super) fn node_ref_lookup_height(&self) -> usize {
+        self.nodes.height()
+    }
+    pub(super) fn source_lookup_height(&self) -> usize {
+        self.nodes
+            .height()
+            .max(self.pins.height())
+            .max(self.groups.height())
+            .saturating_add(
+                self.max_node_height
+                    .max(self.max_pin_height)
+                    .max(self.max_group_height),
+            )
+    }
+    pub(super) fn max_group_children(&self) -> usize {
+        self.max_group_len
+    }
+    pub(super) fn max_node_refs(&self) -> usize {
+        self.max_node_len
     }
     pub(super) fn pin_refs(
         &self,
@@ -238,6 +268,189 @@ impl ReverseReferences {
             )
             .and_then(|n| n.checked_mul(256))
             .ok_or_else(|| invalid("group Pin lookup upper overflow"))
+    }
+    /// Numeric source facts; callers reserve closure lookup before enumeration.
+    pub(super) fn node_refs_summary(
+        &self,
+        key: NodeKey,
+    ) -> Result<LocatorMetrics, ProjectCommandError> {
+        let refs = self.nodes.get(&key);
+        Ok(LocatorMetrics {
+            count: refs.map_or(0, |r| r.len()) as u64,
+            height: refs.map_or(0, |r| r.height()),
+            native: node_budget::map::<AttachmentRef, ()>(refs.map_or(0, |r| r.len()))?,
+        })
+    }
+    pub(super) fn group_children_summary(
+        &self,
+        graph: GraphId,
+        group: PresentationId,
+    ) -> Result<LocatorMetrics, ProjectCommandError> {
+        let refs = self.groups.get(&(graph, group));
+        Ok(LocatorMetrics {
+            count: refs.map_or(0, |r| r.len()) as u64,
+            height: refs.map_or(0, |r| r.height()),
+            native: node_budget::map::<PresentationId, ()>(refs.map_or(0, |r| r.len()))?,
+        })
+    }
+    pub(super) fn replace_node_row(
+        &self,
+        graph: GraphId,
+        reference: AttachmentRef,
+        before: &[NodeId],
+        after: &[NodeId],
+    ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
+        if before == after {
+            return Ok((self.clone(), Default::default()));
+        }
+        let mut next = self.clone();
+        let mut work = CollectionEditStats::default();
+        for (nodes, adding) in [(before, false), (after, true)] {
+            for node in nodes {
+                let key = (graph, *node);
+                let old = next.nodes.get(&key).cloned().unwrap_or_default();
+                if old.get(&reference).is_some() == adding {
+                    return Err(invalid("current attachment exact node locator differs"));
+                }
+                let (refs, a) = if adding {
+                    old.inserted(reference, ())
+                } else {
+                    old.removed(&reference)
+                };
+                next.max_node_height = next.max_node_height.max(refs.height());
+                next.max_node_len = next.max_node_len.max(refs.len());
+                next.nested_native = next
+                    .nested_native
+                    .checked_sub(node_budget::map::<AttachmentRef, ()>(old.len())?)
+                    .and_then(|n| {
+                        n.checked_add(node_budget::map::<AttachmentRef, ()>(refs.len()).ok()?)
+                    })
+                    .ok_or_else(|| invalid("attachment locator native overflow"))?;
+                let (root, b) = if refs.is_empty() {
+                    next.nodes.removed(&key)
+                } else {
+                    next.nodes.inserted(key, refs)
+                };
+                next.nodes = root;
+                work = work
+                    .checked_add(a)
+                    .and_then(|w| w.checked_add(b))
+                    .map_err(|_| invalid("attachment locator work overflow"))?;
+            }
+        }
+        Ok((next, work))
+    }
+    pub(super) fn replace_group_parent(
+        &self,
+        graph: GraphId,
+        group: PresentationId,
+        before: Option<PresentationId>,
+        after: Option<PresentationId>,
+    ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
+        if before == after {
+            return Ok((self.clone(), Default::default()));
+        }
+        let mut next = self.clone();
+        let mut work = CollectionEditStats::default();
+        for (parent, adding) in [(before, false), (after, true)] {
+            let Some(parent) = parent else {
+                continue;
+            };
+            let key = (graph, parent);
+            let old = next.groups.get(&key).cloned().unwrap_or_default();
+            if old.get(&group).is_some() == adding {
+                return Err(invalid("current exact group parent locator differs"));
+            }
+            let (refs, a) = if adding {
+                old.inserted(group, ())
+            } else {
+                old.removed(&group)
+            };
+            next.max_group_height = next.max_group_height.max(refs.height());
+            next.max_group_len = next.max_group_len.max(refs.len());
+            next.nested_native = next
+                .nested_native
+                .checked_sub(node_budget::map::<PresentationId, ()>(old.len())?)
+                .and_then(|n| {
+                    n.checked_add(node_budget::map::<PresentationId, ()>(refs.len()).ok()?)
+                })
+                .ok_or_else(|| invalid("parent locator native overflow"))?;
+            let (root, b) = if refs.is_empty() {
+                next.groups.removed(&key)
+            } else {
+                next.groups.inserted(key, refs)
+            };
+            next.groups = root;
+            work = work
+                .checked_add(a)
+                .and_then(|w| w.checked_add(b))
+                .map_err(|_| invalid("parent locator work overflow"))?;
+        }
+        Ok((next, work))
+    }
+    pub(super) fn delete_mutation_paths_upper(
+        &self,
+        n: &super::current_members::DeleteAuxMutations,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        use blueprint_definition::author_collections::CollectionAllocationUpper as Upper;
+        let mut total = Upper::default();
+        let mut append = |part: Result<Upper, ProjectCommandError>| {
+            total = total
+                .checked_add(part?)
+                .map_err(|_| invalid("delete reverse reference paths overflow"))?;
+            Ok::<_, ProjectCommandError>(())
+        };
+        // One member edit changes its inner set and the corresponding outer
+        // bucket. An outer removal may instead replace a nonempty bucket.
+        append(wire_state::map_operations_upper(
+            &self.nodes,
+            n.node_ref_add,
+            n.node_ref_add
+                .checked_add(n.node_ref_remove)
+                .ok_or_else(|| invalid("node reference edits overflow"))?,
+            n.node_ref_remove,
+        ))?;
+        append(wire_state::map_operations_at::<AttachmentRef, ()>(
+            self.max_node_height,
+            self.max_node_len,
+            n.node_ref_add,
+            0,
+            n.node_ref_remove,
+        ))?;
+        append(wire_state::map_operations_upper(
+            &self.pins,
+            n.pin_ref_add,
+            n.pin_ref_add
+                .checked_add(n.pin_ref_remove)
+                .ok_or_else(|| invalid("Pin reference edits overflow"))?,
+            n.pin_ref_remove,
+        ))?;
+        append(wire_state::map_operations_at::<PresentationId, ()>(
+            self.max_pin_height,
+            self.max_pin_len,
+            n.pin_ref_add,
+            0,
+            n.pin_ref_remove,
+        ))?;
+        append(wire_state::map_operations_upper(
+            &self.groups,
+            n.parent_ref_add,
+            n.parent_ref_add
+                .checked_add(n.parent_ref_remove)
+                .ok_or_else(|| invalid("parent reference edits overflow"))?,
+            n.parent_ref_remove,
+        ))?;
+        append(wire_state::map_operations_at::<PresentationId, ()>(
+            self.max_group_height,
+            self.max_group_len,
+            n.parent_ref_add,
+            0,
+            n.parent_ref_remove,
+        ))?;
+        Ok(total)
     }
     pub(super) fn retained_native(&self) -> Result<u64, ProjectCommandError> {
         let mut bytes = node_budget::sum(&[

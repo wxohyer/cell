@@ -25,6 +25,31 @@ pub(super) fn measure_body(
     record_compact_upper: u64,
     row_schema: &crate::node_row_source::PreparedRowSchema<'static>,
     lookup: &super::signature_metrics::SignatureMetrics,
+    reserve: impl FnMut(
+        crate::action_schema_source::SchemaPreparationCost,
+    ) -> Result<(), ProjectCommandError>,
+) -> Result<node_insert::NodeBodyProjection, ProjectCommandError> {
+    measure_body_with_row_lookup(
+        asset,
+        definition,
+        graph,
+        node,
+        registry,
+        record_compact_upper,
+        row_schema,
+        lookup.row_lookup(&node.property)?,
+        reserve,
+    )
+}
+pub(super) fn measure_body_with_row_lookup(
+    asset: AssetId,
+    definition: &BlueprintDefinition,
+    graph: GraphId,
+    node: &NodeData,
+    registry: &BlueprintNodeRegistry,
+    record_compact_upper: u64,
+    row_schema: &crate::node_row_source::PreparedRowSchema<'static>,
+    lookup: crate::node_row_source::RowSignatureLookup<'_>,
     mut reserve: impl FnMut(
         crate::action_schema_source::SchemaPreparationCost,
     ) -> Result<(), ProjectCommandError>,
@@ -41,7 +66,7 @@ pub(super) fn measure_body(
         selected: false,
         registry: registry.definition(node.template),
         definition: Some(definition),
-        signature_lookup: Some(lookup.row_lookup(&node.property)?),
+        signature_lookup: Some(lookup),
         actions: &actions,
         overrides: RowOverrides::default(),
         record_compact_upper,
@@ -58,10 +83,50 @@ pub(super) fn measure_body(
     node_insert::NodeBodyProjection::checked(measured.metrics())
 }
 impl Working {
+    pub(super) fn current_node_signature_lookup(
+        &self,
+        graph: GraphId,
+        node: &NodeData,
+    ) -> Result<super::signature_metrics::CurrentEntryLookup<'_>, ProjectCommandError> {
+        let cache = self
+            .signature_metrics
+            .as_ref()
+            .ok_or_else(|| invalid("current signature source absent"))?;
+        if !cache.matches_base(&self.base) {
+            return Err(invalid("current signature source lease differs"));
+        }
+        match &node.property {
+            NodeProperty::Parameter(Some(port)) => {
+                cache.with_current_source_visit(graph, node.id, Some(*port), |visit| {
+                    self.current_members
+                        .visit_parameter_event_sources(graph, *port, |event| visit(event))
+                })
+            }
+            _ => cache.with_current_source_visit(graph, node.id, None, |visit| {
+                self.current_members
+                    .visit_entry_event_sources(graph, node.id, |event| visit(event))
+            }),
+        }
+    }
     pub(super) fn common_row(
         &self,
         graph: GraphId,
         image: &NodeImage,
+    ) -> Result<cell_semantics::SemanticNode, ProjectCommandError> {
+        self.common_row_with_lookup(
+            graph,
+            image,
+            self.signature_metrics
+                .as_ref()
+                .ok_or_else(|| invalid("row signature lookup missing"))?
+                .row_lookup(&image.node.property)?,
+        )
+    }
+    pub(super) fn common_row_with_lookup(
+        &self,
+        graph: GraphId,
+        image: &NodeImage,
+        lookup: crate::node_row_source::RowSignatureLookup<'_>,
     ) -> Result<cell_semantics::SemanticNode, ProjectCommandError> {
         let actions = current_source(ActionSchemaFlavor::Behavior);
         let source = NodeRowSource {
@@ -81,12 +146,7 @@ impl Working {
             selected: false,
             registry: self.base.registry.definition(image.node.template),
             definition: Some(self.base.document.definition()),
-            signature_lookup: Some(
-                self.signature_metrics
-                    .as_ref()
-                    .ok_or_else(|| invalid("row signature lookup missing"))?
-                    .row_lookup(&image.node.property)?,
-            ),
+            signature_lookup: Some(lookup),
             actions: &actions,
             overrides: RowOverrides::default(),
             record_compact_upper: self
@@ -107,6 +167,76 @@ impl Working {
         )
         .map_err(row_error)?;
         materialize_node_row(measured, |_| Ok::<_, ProjectCommandError>(())).map_err(row_error)
+    }
+    /// Actual target node plus all its current Pin rows. Only that node's
+    /// outgoing adjacency is visited; no graph/editor/Definition clone is used.
+    /// Callers reserve the same row/Pin/adjacency work before entering here.
+    pub(super) fn node_family_with_lookup(
+        &self,
+        graph: GraphId,
+        image: &NodeImage,
+        revision: u64,
+        lookup: &super::signature_metrics::CurrentEntryLookup<'_>,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        use crate::pin_row_source::{
+            PinConnections, PinRowSource, PinTarget, materialize_pin_row, measure_pin_row,
+        };
+        if !lookup.matches_base(&self.base) || !lookup.belongs_to(graph, image.node.id) {
+            return Err(invalid("current row lookup belongs to another target"));
+        }
+        lookup
+            .validate_node_signature(graph, &image.node)
+            .map_err(|error| invalid(error.to_string()))?;
+        let target = GraphTarget::Definition {
+            definition: self.base.document.definition().id,
+            graph,
+        };
+        let mut snapshot = cell_semantics::SemanticSnapshot::new(name("cell.blueprint"), revision);
+        snapshot.nodes.push(self.common_row_with_lookup(
+            graph,
+            image,
+            lookup.row_lookup(&image.node.property)?,
+        )?);
+        let wires = self
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("current family wire root missing"))?
+            .graph(graph);
+        for index in 0..image.node.pin_count() {
+            let pin = image.node.pins[index];
+            let port = image
+                .node
+                .pin(index)
+                .ok_or_else(|| invalid("current family Pin missing"))?;
+            let targets: Vec<PinTarget> = wires
+                .outgoing
+                .get(&(image.node.id, pin))
+                .into_iter()
+                .flat_map(|adjacency| adjacency.edges.iter())
+                .map(|(key, _)| PinTarget {
+                    node: key.to_node,
+                    pin: key.to_pin,
+                })
+                .collect();
+            let source = PinRowSource {
+                document: self.base.asset.into_raw(),
+                graph: target,
+                node: image.node.id,
+                pin,
+                enabled: image.node.enabled,
+                port,
+                connections: PinConnections::Targets(&targets),
+                schema: crate::schema_environment::raw_pin_schema(),
+            };
+            let measured = measure_pin_row(&source, |_| Ok::<_, ProjectCommandError>(()))
+                .map_err(row_error)?;
+            let mut row = materialize_pin_row(measured, |_| Ok::<_, ProjectCommandError>(()))
+                .map_err(row_error)?;
+            crate::behavior::normalize_graph_node(&mut row);
+            snapshot.nodes.push(row);
+        }
+        snapshot.canonicalize();
+        Ok(snapshot)
     }
 }
 

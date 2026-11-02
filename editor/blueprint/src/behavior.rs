@@ -219,42 +219,55 @@ pub fn validate_behavior_parts<R, L>(
         host.validate_local(local)?;
     }
     for handler in &definition.handlers {
-        if handler.host_event == "behavior.custom" {
-            if handler.target.is_some() {
-                return Err(failure("custom event cannot bind arbitrary host target"));
-            }
-            continue;
-        }
-        let abstract_target = handler
-            .target
-            .map(|id| host.abstract_local(id))
-            .transpose()?
-            .flatten();
-        let target = handler
-            .target
-            .and_then(|id| slot.targets.get(&id).or(abstract_target.as_ref()));
         let event = definition
             .events
             .iter()
             .find(|event| event.id == handler.event)
             .ok_or_else(|| failure("handler event is missing"))?;
-        if handler.target.is_some() && target.is_none() {
-            host.validate_unbound_event(&handler.host_event, &event.parameters)?;
-            continue;
+        validate_handler_host(event, handler, slot, host)?;
+    }
+    Ok(())
+}
+
+/// The original target-only Host contract, shared with a local structural candidate.
+pub(crate) fn validate_handler_host<R, L>(
+    event: &EventDeclaration,
+    handler: &EventHandlerDeclaration,
+    slot: &BehaviorSlot<R, L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    if event.id != handler.event {
+        return Err(failure("handler event is missing"));
+    }
+    if handler.host_event == "behavior.custom" {
+        if handler.target.is_some() {
+            return Err(failure("custom event cannot bind arbitrary host target"));
         }
-        let parameters = host.event_schema(&handler.host_event, target)?;
-        if parameters.len() != event.parameters.len()
-            || parameters
-                .iter()
-                .zip(&event.parameters)
-                .any(|(expected, actual)| {
-                    expected.name != actual.name || expected.data_type != actual.data_type
-                })
-        {
-            return Err(failure(
-                "host event signature is incompatible with the author declaration",
-            ));
-        }
+        return Ok(());
+    }
+    let abstract_target = handler
+        .target
+        .map(|id| host.abstract_local(id))
+        .transpose()?
+        .flatten();
+    let target = handler
+        .target
+        .and_then(|id| slot.targets.get(&id).or(abstract_target.as_ref()));
+    if handler.target.is_some() && target.is_none() {
+        return host.validate_unbound_event(&handler.host_event, &event.parameters);
+    }
+    let parameters = host.event_schema(&handler.host_event, target)?;
+    if parameters.len() != event.parameters.len()
+        || parameters
+            .iter()
+            .zip(&event.parameters)
+            .any(|(expected, actual)| {
+                expected.name != actual.name || expected.data_type != actual.data_type
+            })
+    {
+        return Err(failure(
+            "host event signature is incompatible with the author declaration",
+        ));
     }
     Ok(())
 }
@@ -389,6 +402,42 @@ fn semantic_node(reference: SemanticRef, label: String, operations: &[&str]) -> 
             .collect(),
     }
 }
+/// One current handler row, shared by full projection and sparse structural Diff.
+pub(crate) fn handler_snapshot_node(
+    document: CellId,
+    definition: DefinitionId,
+    handler: &EventHandlerDeclaration,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let mut node = semantic_node(
+        member_ref(document, definition, "handlers", handler.id),
+        handler.host_event.clone(),
+        &["behavior.handler_remove"],
+    );
+    node.properties
+        .insert(name("behavior.declaration"), property(metadata(handler)?));
+    node.properties.insert(
+        name("blueprint.entry_graph"),
+        property(SemanticValue::Reference(Box::new(graph_semantic_ref(
+            document,
+            GraphTarget::Definition {
+                definition: definition,
+                graph: handler.graph,
+            },
+        )))),
+    );
+    node.properties.insert(
+        name("blueprint.entry_event"),
+        property(SemanticValue::Reference(Box::new(member_ref(
+            document,
+            definition,
+            "events",
+            handler.event,
+        )))),
+    );
+    contained(&mut node, definition_ref(document, definition));
+    Ok(node)
+}
+
 pub fn normalize_graph_node(node: &mut SemanticNode) {
     node.state.selected = false;
     node.state.status = None;
@@ -914,34 +963,9 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             snapshot.nodes.push(node);
         }
         for handler in &definition.handlers {
-            let mut node = semantic_node(
-                member_ref(document, definition.id, "handlers", handler.id),
-                handler.host_event.clone(),
-                &["behavior.handler_remove"],
-            );
-            node.properties
-                .insert(name("behavior.declaration"), property(metadata(handler)?));
-            node.properties.insert(
-                name("blueprint.entry_graph"),
-                property(SemanticValue::Reference(Box::new(graph_semantic_ref(
-                    document,
-                    GraphTarget::Definition {
-                        definition: definition.id,
-                        graph: handler.graph,
-                    },
-                )))),
-            );
-            node.properties.insert(
-                name("blueprint.entry_event"),
-                property(SemanticValue::Reference(Box::new(member_ref(
-                    document,
-                    definition.id,
-                    "events",
-                    handler.event,
-                )))),
-            );
-            contained(&mut node, definition_ref(document, definition.id));
-            snapshot.nodes.push(node);
+            snapshot
+                .nodes
+                .push(handler_snapshot_node(document, definition.id, handler)?);
         }
     }
     if let Some(current) = current {

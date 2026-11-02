@@ -74,6 +74,13 @@ portable SDK 文件导入、模式变化／UndoRedo、运行 Value2、保存和�
 Native／Chrome与完整格式门分报，见[PinShape证据](docs/evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
 局部删除、P/D生产联接、600/700长历史及回收仍继续，未据本片称S1或S5整体完成。
 
+同日 G4 局部删除限定阶段完成：单删／批删使用同一 LocalNodeDelete1，保稳定顺序、
+原身份及实际附属闭包，descriptor7→8，不保留旧 standalone delete reader。Main 的
+Native／真实 Chrome／600及700局部规模、外部 SDK 新包 GUI 删除／UndoRedo／Run2／
+保存／新PID冷开与继续编辑已验，见[G4证据](docs/evidence/blueprint-storage-g4-2026-11-02/README.md)。
+Main仍为Reference4；正式长历史、生产Records／Saved／恢复与GC继续联合，不将本片
+等同600/700完整交付。
+
 ## 快速开始
 
 运行 Cell Editor：

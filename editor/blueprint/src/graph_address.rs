@@ -131,6 +131,29 @@ pub fn group_pins_record_semantic_ref(
         format!("{}/groups/{group}/pins", graph.graph_path()),
     )
 }
+/// Exact current author attachment records used by sparse structural Diff.
+pub fn comment_record_semantic_ref(
+    document: CellId,
+    graph: GraphTarget,
+    id: PresentationId,
+) -> SemanticRef {
+    reference(
+        document,
+        "blueprint.comment_record",
+        format!("{}/comments/{id}", graph.graph_path()),
+    )
+}
+pub fn group_record_semantic_ref(
+    document: CellId,
+    graph: GraphTarget,
+    id: PresentationId,
+) -> SemanticRef {
+    reference(
+        document,
+        "blueprint.group_record",
+        format!("{}/groups/{id}", graph.graph_path()),
+    )
+}
 pub fn parse_group_pins_record_target(
     record: &SemanticRef,
 ) -> Option<(CellId, GraphTarget, PresentationId)> {

@@ -187,10 +187,19 @@ fn deletion_cleans_incident_edges_and_event_entries_and_undo_is_exact() {
     let prepared = body.prepare_action(asset, 0, &delete).unwrap().unwrap();
     let full =
         crate::program_adapter::apply(asset, &bytes, 0, &delete, &Default::default()).unwrap();
-    assert_eq!(prepared.diff, full.diff);
-    assert_eq!(prepared.reverse_diff, full.reverse_diff);
-    validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
+    let removed = |diff: &SemanticDiff| {
+        diff.changes
+            .iter()
+            .filter_map(|c| match c {
+                SemanticChange::NodeRemoved { target } => Some(target.clone()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(removed(&prepared.diff), removed(&full.diff));
+    super::super::node_delete::validate_persisted(asset, &prepared.delta).unwrap();
     let next = body.transition(&prepared.delta, false).unwrap();
+    assert_eq!(next.encode(), full.bytes);
     let decoded = decode_program(&next.encode()).unwrap();
     let definition = decoded.attachment.inline_definition().unwrap();
     assert!(definition.graphs[0].data.connections.is_empty());

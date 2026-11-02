@@ -56,6 +56,15 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
     pub(super) fn tail(&self) -> Option<K> {
         self.tail
     }
+    pub(super) fn lookup_height(&self) -> usize {
+        self.slots.height()
+    }
+    pub(super) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+    pub(super) fn next(&self, key: &K) -> Option<&Option<K>> {
+        self.slots.get(key).map(|s| &s.next)
+    }
     pub(super) fn previous(&self, key: &K) -> Option<&Option<K>> {
         self.slots.get(key).map(|s| &s.previous)
     }
@@ -73,6 +82,15 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
     /// unrelated COW edit preserved sharing without cloning or exposing slots.
     pub(super) fn get_arc(&self, key: &K) -> Option<&Arc<V>> {
         self.slots.get(key)?.value.as_ref()
+    }
+    /// Read-only current root inventory, including exact resident retired payloads.
+    pub(super) fn known_iter(&self) -> impl Iterator<Item = (K, bool, &V)> {
+        self.slots.iter().filter_map(|(id, slot)| {
+            slot.value
+                .as_deref()
+                .map(|v| (*id, true, v))
+                .or_else(|| slot.retired_value.as_deref().map(|v| (*id, false, v)))
+        })
     }
     pub(super) fn iter(&self) -> MembersIter<'_, K, V> {
         MembersIter {
@@ -101,6 +119,43 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         // One slot plus its two neighbors; include conservative tree growth
         // between sequential updates rather than reuse an old-height credit.
         self.slots.insert_values_upper(3)
+    }
+    pub(super) fn mutation_upper(
+        &self,
+        operations: usize,
+    ) -> Result<CollectionAllocationUpper, ProjectCommandError> {
+        let n = operations
+            .checked_mul(3)
+            .ok_or_else(|| invalid("ordered member batch upper overflow"))?;
+        wire_state::map_operations_at::<K, Slot<K, V>>(
+            self.slots.height(),
+            self.slots.len(),
+            n,
+            n,
+            n,
+        )
+    }
+    pub(super) fn deletion_mutation_upper(
+        &self,
+        retire: usize,
+        restore: usize,
+        replace: usize,
+    ) -> Result<CollectionAllocationUpper, ProjectCommandError> {
+        // Retirement writes the existing slot and at most two live neighbors.
+        // Restoration writes those neighbors and one missing/retired slot;
+        // slots are retained, so no slot-map removal occurs in either path.
+        let replacements = retire
+            .checked_add(restore)
+            .and_then(|v| v.checked_mul(3))
+            .and_then(|v| v.checked_add(replace))
+            .ok_or_else(|| invalid("delete ordered replacement count overflow"))?;
+        wire_state::map_operations_at::<K, Slot<K, V>>(
+            self.slots.height(),
+            self.slots.len(),
+            restore,
+            replacements,
+            0,
+        )
     }
     pub(super) fn append_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
         self.edit_upper()

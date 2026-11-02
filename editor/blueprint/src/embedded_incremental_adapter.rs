@@ -48,7 +48,7 @@ fn validate_scoped_blueprint_delta(
     delta: &serde_json::Value,
     standalone: bool,
 ) -> Result<(), ProjectCommandError> {
-    if delta.get("node_insert").is_some() {
+    if delta.get("node_insert").is_some() || delta.get("node_delete").is_some() {
         return Err(invalid(
             "standalone node insert is unavailable for embedded/Library hosts",
         ));
@@ -218,7 +218,7 @@ pub fn validate_persisted_blueprint_delta(
     if delta.get("wire_noop").is_some() || delta.get("property_noop").is_some() {
         return Err(invalid("no-op proof cannot enter persistent history"));
     }
-    if delta.get("node_insert").is_some() {
+    if delta.get("node_insert").is_some() || delta.get("node_delete").is_some() {
         return Err(invalid(
             "standalone node insert is unavailable for embedded/Library hosts",
         ));

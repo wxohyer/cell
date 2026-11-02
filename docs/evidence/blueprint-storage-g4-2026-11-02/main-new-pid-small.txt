@@ -1,0 +1,11 @@
+
+running 1 test
+test format_birth_save_new_process_and_branch ... PROPERTY_BIRTH_ARTIFACT /Volumes/App/codex/cell-blueprint-storage-700-20261030/s1c-20261101/qa/property-birth/format-projectcmd:01a19a3e-f302-7861-aecf-eef3df287b9d
+FAILED
+
+failures:
+
+failures:
+    format_birth_save_new_process_and_branch
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s

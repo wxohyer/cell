@@ -1708,6 +1708,108 @@ _PIN_SHAPE_SOURCE = 'editor/blueprint/src/incremental_adapter/pin_shape.rs'
 _PROPERTY_BIRTH_SOURCE = 'editor/blueprint/src/property_pin_birth.rs'
 _PROPERTY_ADAPTER_SOURCE = 'editor/blueprint/src/project_adapter.rs'
 _PROPERTY_OLD_TOPOLOGY_SOURCE = 'editor/blueprint/src/incremental_adapter/topology.rs'
+_NODE_DELETE_SOURCE = 'editor/blueprint/src/incremental_adapter/node_delete.rs'
+_NODE_DELETE_WORKING_SOURCE = 'editor/blueprint/src/incremental_adapter.rs'
+
+
+def node_delete_binding_errors(sources):
+    """Closed current nested DTO/decoder binding, not Rust/data-flow proof."""
+    errors = []
+    def need(ok, message):
+        if not ok: errors.append('LocalNodeDelete binding: ' + message)
+    def tokens(text):
+        return _token_values(_rust_tokens(text))
+    def find(items, kind, name):
+        found = [item for item in items if item['kind'] == kind and item['name'] == name]
+        need(len(found) == 1, 'unique ' + kind + ' ' + name)
+        return found[0] if len(found) == 1 else dict(body='', attributes='')
+    def contains(actual, expected):
+        a, b = tokens(actual), tokens(expected)
+        return any(a[i:i + len(b)] == b for i in range(len(a)))
+    try:
+        items = _direct_rust_items(sources[_NODE_DELETE_SOURCE])
+        declarations = {
+            'DeleteNodeImage': 'pub(crate) node: NodeData, pub(crate) presentation: Option<NodePresentation>,',
+            'NodeRun': 'pub(crate) left: Option<NodeId>, pub(crate) right: Option<NodeId>, pub(crate) nodes: Vec<DeleteNodeImage>,',
+            'HandlerRun': 'pub(crate) left: Option<HandlerId>, pub(crate) right: Option<HandlerId>, pub(crate) handlers: Vec<EventHandlerDeclaration>,',
+            'CommentChange': 'pub(crate) id: PresentationId, pub(crate) before: CommentBox, pub(crate) after: CommentBox,',
+            'GroupChange': 'pub(crate) id: PresentationId, pub(crate) before: CollapsedGroup, pub(crate) after: Option<CollapsedGroup>,',
+            'EventEntryChange': 'pub(crate) id: EventId, pub(crate) before: EventDeclaration, pub(crate) after: EventDeclaration,',
+            'DeletePatch': '''pub(crate) request: SemanticActionRequest,
+                pub(crate) before_graph_nodes: usize, pub(crate) before_definition_pins: usize,
+                pub(crate) before_handlers: usize, pub(crate) before_group_pin_entries: usize,
+                pub(crate) node_runs: Vec<NodeRun>, pub(super) wires: WireRemoval,
+                pub(crate) comments: Vec<CommentChange>, pub(crate) groups: Vec<GroupChange>,
+                pub(super) group_pins: Vec<pin_shape::GroupPinChange>,
+                pub(crate) events: Vec<EventEntryChange>, pub(crate) handler_runs: Vec<HandlerRun>,''',
+            'LocalNodeDelete': '''schema_version: u32, pub(crate) asset: AssetId,
+                pub(crate) graph: SemanticRef, pub(crate) node_delete: DeletePatch,''',
+        }
+        attributes = tokens('#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] #[serde(deny_unknown_fields)]')
+        for name, expected in declarations.items():
+            record = find(items, 'struct', name)
+            need(tokens(record['attributes']) == attributes, name + ' exact strict Serde attributes')
+            need(tokens(record['body']) == tokens(expected), name + ' exact current fields')
+        decode = find(items, 'fn', 'decode')
+        need(tokens(decode['body']) == tokens('''
+            if !raw.is_object() { return Err(invalid("LocalNodeDelete1 must be an object")); }
+            let delta: LocalNodeDelete = serde_json::from_value(raw.clone()).map_err(|e| invalid(e.to_string()))?;
+            if serde_json::to_value(&delta).map_err(|e| invalid(e.to_string()))? != *raw {
+                return Err(invalid("LocalNodeDelete1 is not canonical typed object shape",));
+            }
+            delta.validate(asset)?; Ok(delta)
+        '''), 'object-only current canonical typed decoder and original validation')
+        validator = find(items, 'fn', 'validate_persisted')
+        need(tokens(validator['body']) == tokens('decode(asset, raw).map(|_| ())'), 'persistent reader delegates exact current decoder')
+        local_impls = [item for item in items if item['kind'] == 'impl'
+                       and _token_values(item['head']) == tokens('impl LocalNodeDelete')]
+        need(len(local_impls) == 1, 'unique LocalNodeDelete validation owner')
+        methods = _direct_rust_items(local_impls[0]['body']) if len(local_impls) == 1 else []
+        validate = find(methods, 'fn', 'validate')
+        need(contains(validate['body'], 'if asset != self.asset || self.schema_version != 1 {'), 'current schema1/owner guard')
+        producer_impls = [item for item in items if item['kind'] == 'impl'
+                          and _token_values(item['head']) == tokens('impl Working')]
+        need(len(producer_impls) == 1, 'unique Working producer owner')
+        methods = _direct_rust_items(producer_impls[0]['body']) if len(producer_impls) == 1 else []
+        plan = find(methods, 'fn', 'plan_node_delete')
+        need(contains(plan['body'], 'let delta = LocalNodeDelete { schema_version: 1, asset: self.base.asset, graph: graph_semantic_ref(self.base.asset.into_raw(), target), node_delete: patch, };'), 'current schema1 producer')
+        adapter = production_rust_source(sources[_PROPERTY_ADAPTER_SOURCE])
+        descriptors = [adapter[a:b] for a, b, name in _rust_function_spans(adapter) if name == 'persistence_descriptor']
+        need(len(descriptors) == 1 and contains(descriptors[0], 'delta_version: 8,'), 'current standalone descriptor8')
+        need(contains(adapter, 'crate::program_adapter::incremental::node_delete::validate_persisted(asset, delta)?;'), 'owning Adapter current persisted validator')
+        working = production_rust_source(sources[_NODE_DELETE_WORKING_SOURCE])
+        need(contains(working, '''if delta.get("node_delete").is_some() {
+            let delta = node_delete::decode(self.base.asset, delta)?;
+            return self.apply_node_delete(&delta, reverse).map(|s| Arc::new(s) as Arc<dyn ProjectDomainWorkingState>);
+        }'''), 'Working current decoder/transition dispatch')
+        need(contains(working, 'Some("pin_connect" | "pin_disconnect" | "nodes_delete")'), 'old standalone topology delete marker rejected with old wire forms')
+    except (KeyError, ValueError, TypeError, IndexError) as error:
+        errors.append('LocalNodeDelete binding: source scan failed closed: ' + str(error))
+    return errors
+
+
+def node_delete_binding_self_test(root=ROOT):
+    paths = (_NODE_DELETE_SOURCE, _PROPERTY_ADAPTER_SOURCE, _NODE_DELETE_WORKING_SOURCE)
+    sources = {path: (root/path).read_text() for path in paths}
+    assert not node_delete_binding_errors(sources), node_delete_binding_errors(sources)
+    cases = [
+        ('optional schema', _NODE_DELETE_SOURCE, 'schema_version: u32,', 'schema_version: Option<u32>,'),
+        ('strict DTO removed', _NODE_DELETE_SOURCE, '#[serde(deny_unknown_fields)]', ''),
+        ('default anchor', _NODE_DELETE_SOURCE, 'pub(crate) left: Option<NodeId>,', '#[serde(default)] pub(crate) left: Option<NodeId>,'),
+        ('whole graph payload', _NODE_DELETE_SOURCE, 'pub(crate) node_runs: Vec<NodeRun>,', 'pub(crate) node_runs: Vec<NodeRun>, graph_image: GraphData,'),
+        ('canonical shape omitted', _NODE_DELETE_SOURCE, 'if serde_json::to_value(&delta).map_err(|e| invalid(e.to_string()))? != *raw {', 'if false {'),
+        ('version guard drift', _NODE_DELETE_SOURCE, 'self.schema_version != 1', 'self.schema_version != 2'),
+        ('producer version drift', _NODE_DELETE_SOURCE, 'schema_version: 1,', 'schema_version: 2,'),
+        ('persistent validation omitted', _NODE_DELETE_SOURCE, 'decode(asset, raw).map(|_| ())', 'Ok(())'),
+        ('descriptor downgrade', _PROPERTY_ADAPTER_SOURCE, 'delta_version: 8,', 'delta_version: 7,'),
+        ('transition skips decoder', _NODE_DELETE_WORKING_SOURCE, 'node_delete::decode(self.base.asset, delta)?', 'pin_shape::decode(self.base.asset, delta, true)?'),
+    ]
+    for label, path, before, after in cases:
+        assert before in sources[path], 'actual source mutation missing: ' + label
+        changed = dict(sources); changed[path] = changed[path].replace(before, after, 1)
+        assert node_delete_binding_errors(changed), 'accepted LocalNodeDelete mutation: ' + label
+    changed = dict(sources); changed[_NODE_DELETE_SOURCE] = '/* schema_version: 1, delta_version: 8, */\n' + changed[_NODE_DELETE_SOURCE]
+    assert not node_delete_binding_errors(changed), 'comments must not change actual binding'
 
 
 def pin_shape_binding_errors(sources):
@@ -1834,9 +1936,9 @@ def pin_shape_binding_errors(sources):
         adapter = production_rust_source(sources[_PROPERTY_ADAPTER_SOURCE])
         descriptors = [adapter[a:b] for a, b, name in _rust_function_spans(adapter) if name == 'persistence_descriptor']
         descriptor_tokens = values(descriptors[0]) if len(descriptors) == 1 else []
-        need(sum(descriptor_tokens[i:i + 4] == ['delta_version', ':', '7', ',']
+        need(sum(descriptor_tokens[i:i + 4] == ['delta_version', ':', '8', ',']
                  for i in range(len(descriptor_tokens))) == 1,
-             'current standalone descriptor7')
+             'current standalone descriptor8')
         old = all_production_types(sources[_PROPERTY_OLD_TOPOLOGY_SOURCE]).get('TopologyDelta')
         need(old is not None and not re.search(r'\bproperty\s*:', _syntax_words(old['body'])),
              'old Topology.property is not current')
@@ -1970,6 +2072,11 @@ def check(root=ROOT, registry_path=REGISTRY):
             _PIN_SHAPE_SOURCE, _PROPERTY_BIRTH_SOURCE, _PROPERTY_ADAPTER_SOURCE, _PROPERTY_OLD_TOPOLOGY_SOURCE)}))
     except OSError as error:
         errors.append('PinShape binding: source read failed closed: ' + str(error))
+    try:
+        errors.extend(node_delete_binding_errors({path: (root/path).read_text() for path in (
+            _NODE_DELETE_SOURCE, _PROPERTY_ADAPTER_SOURCE, _NODE_DELETE_WORKING_SOURCE)}))
+    except OSError as error:
+        errors.append('LocalNodeDelete binding: source read failed closed: ' + str(error))
     ids = [row['schema_id'] for row in formats]
     require(len(ids) == len(set(ids)), 'duplicate format family ID')
     envelope_source = (root / 'db/src/project_layout.rs').read_text()
@@ -2239,8 +2346,8 @@ def pin_shape_binding_self_test(root=ROOT):
         ('birth producer field drift', _PROPERTY_BIRTH_SOURCE,
          'pub(crate) command_id: ProjectCommandId,', 'pub(crate) original_command_id: ProjectCommandId,'),
         ('cursor identity omitted', _PROPERTY_BIRTH_SOURCE, 'session: ProjectEditSessionId,', ''),
-        ('descriptor downgrade', _PROPERTY_ADAPTER_SOURCE, 'delta_version: 7,', 'delta_version: 6,'),
-        ('comment cannot supply descriptor', _PROPERTY_ADAPTER_SOURCE, 'delta_version: 7,', 'delta_version: 6, // delta_version: 7,'),
+        ('descriptor downgrade', _PROPERTY_ADAPTER_SOURCE, 'delta_version: 8,', 'delta_version: 7,'),
+        ('comment cannot supply descriptor', _PROPERTY_ADAPTER_SOURCE, 'delta_version: 8,', 'delta_version: 7, // delta_version: 8,'),
         ('old property reader restored', _PROPERTY_OLD_TOPOLOGY_SOURCE, '    topology: String,',
          '    topology: String,\n    property: Option<SemanticActionRequest>,'),
     ]
@@ -2622,6 +2729,7 @@ def main():
         nested_header_self_test()
         python_producer_self_test()
         pin_shape_binding_self_test()
+        node_delete_binding_self_test()
         reference_v4_contract_self_test()
         negative_checks()
         explicit_header_binding_self_test()

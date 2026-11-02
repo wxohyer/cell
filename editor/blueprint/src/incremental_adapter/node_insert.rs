@@ -27,6 +27,40 @@ pub(super) fn pin_position_slot_growth() -> u64 {
 pub(super) fn pin_identity_entry_upper() -> Result<u64, ProjectCommandError> {
     node_budget::map::<BlueprintPinId, PinIdentitySlot>(1)
 }
+type ParameterConsumers = PersistentAuthorMap<NodeId, ()>;
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ParameterConsumerSummary {
+    pub(super) count: u64,
+    pub(super) height: usize,
+    pub(super) native: u64,
+    pub(super) lookup_work: u64,
+}
+/// One current reference-role consumer can own at most one outer port row and
+/// one nested NodeId entry. Cold callers multiply actual source NodeData count.
+pub(super) fn parameter_consumer_entry_upper() -> Result<u64, ProjectCommandError> {
+    node_budget::sum(&[
+        node_budget::map::<(GraphId, crate::PortId), ParameterConsumers>(1)?,
+        node_budget::map::<NodeId, ()>(1)?,
+    ])
+}
+pub(super) fn parameter_consumer_cold_paths_upper(
+    nodes: usize,
+) -> Result<blueprint_definition::author_collections::CollectionAllocationUpper, ProjectCommandError>
+{
+    wire_state::map_operations_at::<(GraphId, crate::PortId), ParameterConsumers>(
+        0, 0, nodes, 0, 0,
+    )?
+    .checked_add(wire_state::map_operations_at::<NodeId, ()>(
+        0, 0, nodes, 0, 0,
+    )?)
+    .map_err(|_| invalid("cold parameter consumer COW upper overflow"))
+}
+fn parameter_reference_role(node: &NodeData) -> Option<crate::PortId> {
+    match &node.property {
+        NodeProperty::Parameter(Some(port)) => Some(*port),
+        _ => None,
+    }
+}
 /// 当前NodeData的派生数字；不包含presentation或任何业务节点名称。
 /// cold与所有record替换共用payload入口，Move可复用同一正文metrics。
 #[repr(C)]
@@ -117,6 +151,10 @@ pub(super) struct NodeIndexes {
     nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
     pins: PersistentAuthorMap<BlueprintPinId, PinIdentitySlot>,
     references: PersistentAuthorMap<NodeKey, usize>,
+    parameter_consumers: PersistentAuthorMap<(GraphId, crate::PortId), ParameterConsumers>,
+    parameter_consumers_nested_native: u64,
+    max_parameter_consumer_height: usize,
+    max_parameter_consumer_len: usize,
     function_graphs: PersistentAuthorMap<GraphId, bool>,
     presentations: PersistentAuthorMap<GraphId, usize>,
     insertions: PersistentAuthorMap<NodeKey, db::BlobId>,
@@ -130,6 +168,177 @@ pub(super) struct NodeIndexes {
     static_declaration_bytes: u64,
 }
 impl NodeIndexes {
+    pub(super) fn known_nodes(&self) -> impl Iterator<Item = (NodeId, GraphId, bool)> {
+        self.nodes
+            .iter()
+            .map(|(id, slot)| (*id, slot.owner, slot.live))
+    }
+    pub(super) fn known_pins(
+        &self,
+    ) -> impl Iterator<Item = (BlueprintPinId, GraphId, NodeId, bool, usize)> {
+        self.pins
+            .iter()
+            .map(|(id, slot)| (*id, slot.owner.0, slot.owner.1, slot.live, slot.index))
+    }
+    pub(super) fn accepted_insert_proofs(
+        &self,
+    ) -> impl Iterator<Item = (GraphId, NodeId, db::BlobId)> {
+        self.insertions
+            .iter()
+            .map(|(key, digest)| (key.0, key.1, *digest))
+    }
+    /// A role change is sourced exclusively from actual old/new NodeProperty,
+    /// not the template name or payload-declared counters. All Working mutation
+    /// paths reach this through replaced_using_metrics, including cold and undo.
+    fn replace_parameter_reference_role(
+        &mut self,
+        key: NodeKey,
+        before: Option<crate::PortId>,
+        after: Option<crate::PortId>,
+    ) -> Result<(), ProjectCommandError> {
+        if before == after {
+            return Ok(());
+        }
+        for (port, adding) in [(before, false), (after, true)] {
+            let Some(port) = port else {
+                continue;
+            };
+            let index_key = (key.0, port);
+            let old = self
+                .parameter_consumers
+                .get(&index_key)
+                .cloned()
+                .unwrap_or_default();
+            if old.get(&key.1).is_some() == adding {
+                return Err(invalid("current parameter consumer identity differs"));
+            }
+            let (members, a) = if adding {
+                old.inserted(key.1, ())
+            } else {
+                old.removed(&key.1)
+            };
+            self.max_parameter_consumer_height =
+                self.max_parameter_consumer_height.max(members.height());
+            self.max_parameter_consumer_len = self.max_parameter_consumer_len.max(members.len());
+            self.parameter_consumers_nested_native = self
+                .parameter_consumers_nested_native
+                .checked_sub(node_budget::map::<NodeId, ()>(old.len())?)
+                .and_then(|n| n.checked_add(node_budget::map::<NodeId, ()>(members.len()).ok()?))
+                .ok_or_else(|| invalid("parameter consumer native overflow"))?;
+            let (root, b) = if members.is_empty() {
+                self.parameter_consumers.removed(&index_key)
+            } else {
+                self.parameter_consumers.inserted(index_key, members)
+            };
+            self.parameter_consumers = root;
+            self.work = self
+                .work
+                .checked_add(a)
+                .and_then(|w| w.checked_add(b))
+                .map_err(|_| invalid("parameter consumer COW work overflow"))?;
+        }
+        Ok(())
+    }
+    pub(super) fn visit_parameter_consumers(
+        &self,
+        graph: GraphId,
+        port: crate::PortId,
+        mut visit: impl FnMut(NodeId) -> Result<(), ProjectCommandError>,
+    ) -> Result<(), ProjectCommandError> {
+        let Some(nodes) = self.parameter_consumers.get(&(graph, port)) else {
+            return Ok(());
+        };
+        nodes.try_visit_borrowed(|node, _| {
+            if self
+                .nodes
+                .get(node)
+                .is_none_or(|identity| !identity.live || identity.owner != graph)
+            {
+                return Err(invalid(
+                    "current parameter consumer owner/live identity differs",
+                ));
+            }
+            visit(*node)
+        })
+    }
+    pub(super) fn parameter_consumer_summary(
+        &self,
+        graph: GraphId,
+        port: crate::PortId,
+    ) -> Result<ParameterConsumerSummary, ProjectCommandError> {
+        let nodes = self.parameter_consumers.get(&(graph, port));
+        let count = nodes.map_or(0, |nodes| nodes.len());
+        let height = nodes.map_or(0, |nodes| nodes.height());
+        let steps = self
+            .parameter_consumers
+            .height()
+            .checked_add(height)
+            .and_then(|n| n.checked_add(self.nodes.height()))
+            .and_then(|n| n.checked_add(8))
+            .ok_or_else(|| invalid("parameter consumer lookup height overflow"))?;
+        let lookup_work = (count as u64)
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(steps as u64))
+            .and_then(|n| n.checked_mul(256))
+            .ok_or_else(|| invalid("parameter consumer lookup upper overflow"))?;
+        Ok(ParameterConsumerSummary {
+            count: count as u64,
+            height,
+            native: node_budget::map::<NodeId, ()>(count)?,
+            lookup_work,
+        })
+    }
+    pub(super) fn parameter_consumer_paths_upper(
+        &self,
+        updates: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        wire_state::map_edit_upper(&self.parameter_consumers, updates)?
+            .checked_add(wire_state::map_operations_at::<NodeId, ()>(
+                self.max_parameter_consumer_height,
+                self.max_parameter_consumer_len,
+                updates,
+                0,
+                updates,
+            )?)
+            .map_err(|_| invalid("parameter consumer path upper overflow"))
+    }
+    /// Exact auxiliary owner-reference count edits, shared by local deletion.
+    pub(super) fn attachment_references(
+        &self,
+        graph: GraphId,
+        before: impl IntoIterator<Item = NodeId>,
+        after: impl IntoIterator<Item = NodeId>,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut next = self.clone();
+        next.work = Default::default();
+        let mut adjust = |id: NodeId, adding: bool| -> Result<(), ProjectCommandError> {
+            let key = (graph, id);
+            let count = next.references.get(&key).copied().unwrap_or(0);
+            let count = if adding {
+                count.checked_add(1)
+            } else {
+                count.checked_sub(1)
+            }
+            .ok_or_else(|| invalid("auxiliary reference count differs"))?;
+            let (root, work) = next.references.inserted(key, count);
+            next.references = root;
+            next.work = next
+                .work
+                .checked_add(work)
+                .map_err(|_| invalid("auxiliary reference work overflow"))?;
+            Ok(())
+        };
+        for id in before {
+            adjust(id, false)?;
+        }
+        for id in after {
+            adjust(id, true)?;
+        }
+        Ok(next)
+    }
     pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
         let mut result = Self::default();
         for graph in &definition.graphs {
@@ -233,6 +442,11 @@ impl NodeIndexes {
             {
                 return Err(invalid("current node identity index differs"));
             }
+            next.replace_parameter_reference_role(
+                key,
+                old.and_then(parameter_reference_role),
+                new.and_then(parameter_reference_role),
+            )?;
             if let (Some(old), Some(new)) = (old, new) {
                 if !std::ptr::eq(old, new) {
                     if let Some(metric) = record_metrics {
@@ -336,6 +550,11 @@ impl NodeIndexes {
                 .filter(|n| *n <= DefinitionLimits::default().ports)
                 .ok_or_else(|| invalid("definition Pin budget exceeded"))?;
         }
+        next.replace_parameter_reference_role(
+            key,
+            old.and_then(parameter_reference_role),
+            new.and_then(parameter_reference_role),
+        )?;
         if let Some(new) = new {
             if let Some(metric) = record_metrics {
                 next.install_payload(key, metric)?;
@@ -498,7 +717,6 @@ impl NodeIndexes {
     pub(super) fn edit_work(&self) -> CollectionEditStats {
         self.work
     }
-    #[cfg(test)]
     pub(super) fn reference_count(&self, key: NodeKey) -> usize {
         self.references.get(&key).copied().unwrap_or(0)
     }
@@ -571,6 +789,51 @@ impl NodeIndexes {
     pub(super) fn known_count(&self) -> usize {
         self.nodes.len()
     }
+    pub(super) fn identity_lookup_height(&self) -> usize {
+        self.nodes.height().max(self.pins.height())
+    }
+    pub(super) fn delete_identity_paths_upper(
+        &self,
+        nodes: usize,
+        pins: usize,
+        presentations: usize,
+        parameter_roles: usize,
+        reverse: bool,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        let mut upper = wire_state::map_operations_upper(
+            &self.nodes,
+            if reverse { nodes } else { 0 },
+            nodes,
+            0,
+        )?;
+        for part in [
+            wire_state::map_operations_upper(&self.pins, if reverse { pins } else { 0 }, pins, 0)?,
+            wire_state::map_operations_upper(&self.presentations, 0, presentations, 0)?,
+            // Cold restoration installs raw payload metrics then the measured
+            // projection. Retained metrics may already match and share a slot.
+            wire_state::map_operations_upper(
+                &self.payloads,
+                if reverse { nodes } else { 0 },
+                if reverse {
+                    nodes
+                        .checked_mul(2)
+                        .ok_or_else(|| invalid("restore payload count overflow"))?
+                } else {
+                    0
+                },
+                0,
+            )?,
+            self.parameter_consumer_paths_upper(parameter_roles)?,
+        ] {
+            upper = upper
+                .checked_add(part)
+                .map_err(|_| invalid("delete identity paths overflow"))?;
+        }
+        Ok(upper)
+    }
     pub(super) fn node_payload(&self, key: NodeKey) -> Option<u64> {
         self.payloads.get(&key).map(|fee| u64::from(fee.native))
     }
@@ -603,6 +866,10 @@ impl NodeIndexes {
             node_budget::map::<NodeId, IdentitySlot<GraphId>>(self.nodes.len())?,
             node_budget::map::<BlueprintPinId, PinIdentitySlot>(self.pins.len())?,
             node_budget::map::<NodeKey, usize>(self.references.len())?,
+            node_budget::map::<(GraphId, crate::PortId), ParameterConsumers>(
+                self.parameter_consumers.len(),
+            )?,
+            self.parameter_consumers_nested_native,
             node_budget::map::<GraphId, bool>(self.function_graphs.len())?,
             node_budget::map::<GraphId, usize>(self.presentations.len())?,
             node_budget::map::<NodeKey, db::BlobId>(self.insertions.len())?,
@@ -658,7 +925,9 @@ impl NodeIndexes {
         if presentation {
             add(self.presentations.replace_value_upper(&graph))?;
         }
-        Ok(upper)
+        upper
+            .checked_add(self.parameter_consumer_paths_upper(2)?)
+            .map_err(|_| invalid("identity plus parameter consumer paths overflow"))
     }
     pub(super) fn payload_path_upper(
         &self,
@@ -681,11 +950,14 @@ impl NodeIndexes {
             .checked_mul(2)
             .and_then(|n| n.checked_add(2))
             .ok_or_else(|| invalid("identity path height overflow"))?;
-        (pins as u64)
+        let ordinary = (pins as u64)
             .checked_add(12)
             .and_then(|n| n.checked_mul(height))
             .and_then(|n| n.checked_mul(256))
-            .ok_or_else(|| invalid("identity path bound overflow"))
+            .ok_or_else(|| invalid("identity path bound overflow"))?;
+        ordinary
+            .checked_add(self.parameter_consumer_paths_upper(2)?.staged_shallow_bytes)
+            .ok_or_else(|| invalid("identity and consumer path bound overflow"))
     }
     pub(super) fn update_presentation(
         &mut self,
@@ -1432,3 +1704,155 @@ mod pin_position_tests {
 #[cfg(test)]
 #[path = "generic_record_metrics_tests.rs"]
 mod generic_record_metrics_tests;
+
+#[cfg(test)]
+mod parameter_consumer_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    fn consumers(index: &NodeIndexes, graph: GraphId, port: crate::PortId) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        index
+            .visit_parameter_consumers(graph, port, |node| {
+                found.push(node);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            index.parameter_consumer_summary(graph, port).unwrap().count,
+            found.len() as u64
+        );
+        found
+    }
+
+    #[test]
+    fn parameter_reference_role_index_follows_cold_fast_change_retirement_and_inverse() {
+        let mut ids = SequenceIdGenerator::new(97_640_000);
+        let asset = ids.generate();
+        let mut document = decode_program(&crate::program_adapter::empty(asset).unwrap()).unwrap();
+        let graph = document.main_graph;
+        let first_port = ids.generate();
+        let second_port = ids.generate();
+        let definition = document.attachment.inline_definition_mut().unwrap();
+        definition.events[0].host_event = None;
+        definition.handlers[0].host_event = "behavior.custom".into();
+        definition.events[0].parameters = [(first_port, "first"), (second_port, "second")]
+            .into_iter()
+            .map(|(id, label)| crate::PortDeclaration {
+                id,
+                name: label.into(),
+                data_type: PinType::Number,
+            })
+            .collect();
+        let entry_id = definition.handlers[0].entry;
+        let mut entry = definition
+            .graph(graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|node| node.id == entry_id)
+            .unwrap()
+            .clone();
+        entry.dynamic_pins =
+            blueprint_definition::node_signature(definition, graph, &entry, &[]).unwrap();
+        while entry.pins.len() < entry.dynamic_pins.len() {
+            entry.pins.push(ids.generate());
+        }
+        *definition
+            .graphs
+            .iter_mut()
+            .find(|g| g.id == graph)
+            .unwrap()
+            .data
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == entry_id)
+            .unwrap() = entry;
+        let mut parameter = NodeData::new(ids.generate(), NodeTemplate::EventParameter);
+        parameter.property = NodeProperty::Parameter(Some(first_port));
+        parameter.dynamic_pins =
+            blueprint_definition::node_signature(definition, graph, &parameter, &[]).unwrap();
+        while parameter.pins.len() < parameter.dynamic_pins.len() {
+            parameter.pins.push(ids.generate());
+        }
+        definition
+            .graphs
+            .iter_mut()
+            .find(|g| g.id == graph)
+            .unwrap()
+            .data
+            .push_node(parameter.clone(), [500., 50.]);
+        // Build the cold index from an actually valid owning definition, rather
+        // than inventing a template-based consumer list.
+        let encoded = encode_program(&document).unwrap();
+        let decoded = decode_program(&encoded).unwrap();
+        let cold = NodeIndexes::cold(decoded.attachment.inline_definition().unwrap()).unwrap();
+        assert_eq!(consumers(&cold, graph, first_port), vec![parameter.id]);
+        assert!(consumers(&cold, graph, second_port).is_empty());
+        let foreign_graph = ids.generate();
+        assert!(consumers(&cold, foreign_graph, first_port).is_empty());
+
+        let key = (graph, parameter.id);
+        let mut changed = parameter.clone();
+        changed.property = NodeProperty::Parameter(Some(second_port));
+        changed.dynamic_pins = blueprint_definition::node_signature(
+            decoded.attachment.inline_definition().unwrap(),
+            graph,
+            &changed,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            changed.pins, parameter.pins,
+            "this must exercise the same-id/pins fast branch"
+        );
+        let upper = cold.parameter_consumer_paths_upper(2).unwrap();
+        let moved = cold
+            .replaced(key, Some(&parameter), Some(&changed), false)
+            .unwrap();
+        assert!(consumers(&moved, graph, first_port).is_empty());
+        assert_eq!(consumers(&moved, graph, second_port), vec![parameter.id]);
+        let mut role_only = cold.clone();
+        role_only.work = Default::default();
+        role_only
+            .replace_parameter_reference_role(key, Some(first_port), Some(second_port))
+            .unwrap();
+        assert!(upper.branch_allocations >= role_only.edit_work().branch_nodes_created);
+        assert!(upper.owned_value_allocations >= role_only.edit_work().payload_entries_replaced);
+        assert_eq!(
+            consumers(&cold, graph, first_port),
+            vec![parameter.id],
+            "old immutable root remains intact"
+        );
+
+        let mut unbound = changed.clone();
+        unbound.property = NodeProperty::Parameter(None);
+        unbound.dynamic_pins = blueprint_definition::node_signature(
+            decoded.attachment.inline_definition().unwrap(),
+            graph,
+            &unbound,
+            &[],
+        )
+        .unwrap();
+        let no_role = moved
+            .replaced(key, Some(&changed), Some(&unbound), false)
+            .unwrap();
+        assert!(consumers(&no_role, graph, second_port).is_empty());
+        let rebound = no_role
+            .replaced(key, Some(&unbound), Some(&changed), false)
+            .unwrap();
+        assert_eq!(consumers(&rebound, graph, second_port), vec![parameter.id]);
+        let deleted = rebound.replaced(key, Some(&changed), None, false).unwrap();
+        assert!(consumers(&deleted, graph, second_port).is_empty());
+        let restored = deleted.replaced(key, None, Some(&changed), true).unwrap();
+        assert_eq!(consumers(&restored, graph, second_port), vec![parameter.id]);
+        assert!(
+            deleted.replaced(key, None, Some(&changed), false).is_err(),
+            "known retired identity cannot become a fresh consumer"
+        );
+        let fresh = NodeIndexes::default()
+            .replaced(key, None, Some(&changed), false)
+            .unwrap();
+        assert_eq!(consumers(&fresh, graph, second_port), vec![parameter.id]);
+    }
+}

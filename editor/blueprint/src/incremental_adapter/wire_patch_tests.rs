@@ -1061,6 +1061,14 @@ pub(crate) mod noalloc_wire_hooks {
         PEAK_MODE.with(|n| n.set(false));
         (result, PEAK.with(|n| n.get()), BYTES.with(|n| n.get()))
     }
+    /// Same measurement, including live allocations owned by the returned
+    /// result. The closure must preserve the borrowing/freeing rule above.
+    pub(crate) fn measured_peak_retained_bytes<T>(
+        f: impl FnOnce() -> T,
+    ) -> (T, usize, usize, usize) {
+        let (result, peak, total) = measured_peak_bytes(f);
+        (result, peak, total, LIVE.with(|n| n.get()))
+    }
     #[test]
     fn formal_wire_typed_and_value_preflight_do_not_allocate() {
         let (asset, doc, _, source) = fixture();
@@ -1179,7 +1187,7 @@ fn standalone_current_wire_variant_rejects_old_topology_and_transient_proofs() {
     let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
     let request = disconnect(source);
     let adapter = crate::BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 7);
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 8);
     let current = body.prepare_action(asset, 0, &request).unwrap().unwrap();
     assert!(current.delta.get("wire_patch").is_some());
     adapter

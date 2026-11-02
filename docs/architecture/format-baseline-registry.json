@@ -429,7 +429,8 @@
       "version_constant": "BLUEPRINT_PROGRAM_SCHEMA_VERSION",
       "constant_source": "editor/blueprint/src/program_document.rs",
       "codec_sources": [
-        "editor/blueprint/src/program_document.rs"
+        "editor/blueprint/src/program_document.rs",
+        "editor/blueprint/src/incremental_adapter/node_delete.rs"
       ]
     },
     {
@@ -3069,17 +3070,17 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
       "type": "NodeInsert",
-      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=7; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=8; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "type": "WireDelta",
-      "reason": "Strict nested schema-1 current standalone descriptor7 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
+      "reason": "Strict nested schema-1 current standalone descriptor8 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
       "type": "PinShapeDelta",
-      "reason": "Current nested PinShape1 inside standalone descriptor7 Project history/recovery. Mandatory asset/complete graph/request/nullable birth and exact target-only before/after PinImage, before Pin/group counts, removed wire runs/routes and target-retirement groupPin rows. Original Project birth and current source bind author-rule reexecution and exact inverse identity; no whole graph image, PropertyTopology1 reader, descriptor7 fallback or standalone envelope."
+      "reason": "Current nested PinShape1 inside standalone descriptor8 Project history/recovery. Mandatory asset/complete graph/request/nullable birth and exact target-only before/after PinImage, before Pin/group counts, removed wire runs/routes and target-retirement groupPin rows. Original Project birth and current source bind author-rule reexecution and exact inverse identity; no whole graph image, PropertyTopology1 reader, descriptor8 fallback or standalone envelope."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
@@ -3125,6 +3126,11 @@
       "owner": "editor/blueprint/src/node_row_schema_plan.rs",
       "type": "OwnedIdentity",
       "reason": "Derived in-memory record-row schema-source namespace/generation/schema/rules key retained with actual measured plans. No Serialize/Deserialize or independent persistent envelope; source identity is not author authority."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "type": "LocalNodeDelete",
+      "reason": "Current nested LocalNodeDelete1 in standalone descriptor8 Project history/recovery. Mandatory schema_version=1/asset/complete graph/node_delete with original request, exact full deleted NodeData/presentation, stable Node/Handler run anchors, wire kernel removal, affected comments/groups/groupPins/events/handlers and source counts. Strict typed canonical object comparison rejects omitted nullable fields/sequence alternatives; original source coverage precedes owning source plan, and exact forward/inverse reexecution/output validation remain mandatory. No full graph/order image, old topology nodes_delete reader, descriptor7 fallback, migration or author envelope."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3987,12 +3993,12 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "format": "cell.blueprint_program",
-      "policy": "Current standalone descriptor7 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
+      "policy": "Current standalone descriptor8 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
       "format": "cell.blueprint_program",
-      "policy": "Standalone descriptor7 PinShape1 only. Borrowed exact Value layout preflight precedes serde_json::from_value(value.clone()), an owned clone/DTO decode prepaid by original caller. Custom outer/Patch and strict request/ref plus PropertyPinBirth object helper require original complete identity, revision and required-nullable birth; PinImage and wire/group rows retain mandatory fields. Semantic validate checks target identity, unchanged unrelated fields, fresh Pins iff birth, exact closure/counts/budgets; original reducer/replay independently reexecutes current source and exact inverse restoration. Shared wire_kernel removes/restores only incident runs/routes and affected groupPins from the same Working; no full graph image, old PropertyTopology reader or descriptor7 fallback. Outer Reference canonical-byte gate owns raw duplicate keys. Associated Deserialize boundaries are manual review, not a claim of allocation-free decoding or Rust/data-flow proof."
+      "policy": "Standalone descriptor8 PinShape1 only. Borrowed exact Value layout preflight precedes serde_json::from_value(value.clone()), an owned clone/DTO decode prepaid by original caller. Custom outer/Patch and strict request/ref plus PropertyPinBirth object helper require original complete identity, revision and required-nullable birth; PinImage and wire/group rows retain mandatory fields. Semantic validate checks target identity, unchanged unrelated fields, fresh Pins iff birth, exact closure/counts/budgets; original reducer/replay independently reexecutes current source and exact inverse restoration. Shared wire_kernel removes/restores only incident runs/routes and affected groupPins from the same Working; no full graph image, old PropertyTopology reader or descriptor8 fallback. Outer Reference canonical-byte gate owns raw duplicate keys. Associated Deserialize boundaries are manual review, not a claim of allocation-free decoding or Rust/data-flow proof."
     },
     {
       "owner": "editor/blueprint/src/property_pin_birth.rs",
@@ -4023,6 +4029,11 @@
       "owner": "editor/blueprint/src/function_package_working_state.rs",
       "format": "cell.blueprint_function_package_document",
       "policy": "Immutable readonly Full working root under canonical package descriptor1 / cell.blueprint.function-package-working.v1; operations empty and prepare/transition explicitly Unsupported. Reuses strict owning descriptor decode/encode and source-shaped open/retained metrics; independent archive blob validation remains mandatory. No delta writer or new package format. Actual shape() uses associated serde_json::Deserializer::from_slice, a borrowed/numeric Seed and d.end after prepaid_shape reserves its scan. This pass counts source shape/ordering text only and does not replace descriptor semantic validation or construct a mutation root. Its associated constructor is explicitly reviewed because free-call inventory cannot observe it."
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "format": "cell.blueprint_program",
+      "policy": "Standalone descriptor8 LocalNodeDelete1 only. Original caller prepays borrowed raw layout/typed upper; decode requires an object before serde_json::from_value(raw.clone()), then exact serde_json::to_value typed object equality and delta.validate. This is an owning cloned Value/DTO/canonical comparison, not allocation-free deserialization. Strict deny_unknown_fields DTOs, original request/complete Ref/source counts/stable identity runs, live/retired endpoints, source coverage before owning replan, exact original forward/inverse planner and output attachment/parameter rules are separately enforced. Only current nested LocalNodeDelete1 persists; standalone topology nodes_delete and descriptor7 history are rejected. Not a new author envelope or alternate storage path."
     }
   ],
   "serialization_boundary_audit": [
@@ -8896,7 +8907,7 @@
       "function": "validate_persisted",
       "serde_call": "serde_json::from_value",
       "count": 1,
-      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor7 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
+      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor8 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
       "families": []
     },
     {
@@ -8944,7 +8955,7 @@
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor7 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor8 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {
@@ -9064,7 +9075,7 @@
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor7 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor8 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {
@@ -9081,6 +9092,46 @@
       "serde_call": "serde_json::to_vec",
       "count": 1,
       "review": "Complete existing SemanticActionRequest serialized solely to derive deterministic new-node identity for confirmed library_call_create. UUID namespace uses original Project command_id; hash input includes complete owner/Definition/graph and request, original source session/sequence and request_id. This is a bounded nested identity input, not an author document/envelope writer, permission proof or arbitrary identity restoration.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; Owned current LocalNodeDelete1 clone/DTO after caller raw/native reservation. Strict object DTO/canonical shape/source validation, not full author decoding or version fallback.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "function": "decode",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; Canonical typed object shape witness including all nested required-nullable fields. Compare with the original raw Value, reject sequence/omission/extra forms; caller pays the separate owned Value.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "function": "node_delete_bytes",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party; Exact local stable NodeId presentation-map key byte contribution under current Program indentation. No full author serialization.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "function": "node_delete_diffs",
+      "serde_call": "serde_json::to_string",
+      "count": 13,
+      "review": "nested_dto_or_third_party; Complete local node/presentation/order-anchor/comment/group/groupPin/event/handler record text witnesses for actual forward and reverse SemanticDiff. Shared wire kernel retains full edge/route identity. Caller prepays both record-string codec directions, never whole graph/order replacement.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "function": "delete_map_bytes",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party; Local PresentationId map-key byte contribution for before/after auxiliary rows, exact canonical indentation/count arithmetic only. No full author writer.",
       "families": []
     }
   ]

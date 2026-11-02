@@ -972,16 +972,39 @@ MFwasm、Chrome Pin2/SDK1通过，完整格式check及selftest140families/119typ
 共同冻结，App/helper/归档身份及所有命令见
 [PinShape证据](../evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
 
+### 5.24 G4 通用局部删除与完整恢复（限定完成）
+
+Main `1921f52b` 接入 LocalNodeDelete1，单删／批删共用稳定 NodeId runs、原 wire
+删除／恢复内核、当前辅助根及精确反向定位。闭包包含 comments、groups、groupPins、
+events、handlers 与 routes，包括合法空行及删空组子行；原规则继续拒绝破坏存活
+Parameter 来源的删除。恢复原 Pin／身份／顺序，完整正反 Diff 与 canonical 验证保持。
+descriptor7→8，旧 standalone topology delete 明确拒绝，Reference4／Program1／
+working2 不变，不兼容旧项目。
+
+费用修正将输入 DTO／codec／source plan 与实际候选 I/R/D 分开，保真实 before 全删／
+after 全加和各层 COW；最后加分配前借用 source 覆盖 guard，漏付大行提前拒绝。
+原64MiB stage／resident、256Mi work保持。Main local8、Pin9、property10、正式SDK
+Command1及wasm／真实Chrome SDK1通过；Main 600／700各一个seeded测试内六组均通过，
+该局部规模门不替代正式构图或长history cold。
+
+官方新包 GUI fresh descriptor8 实际文件导入外部 SDK，删除4节点4线→3节点1线，
+Undo／Redo／Undo完整 attachment分别相等；恢复后Run Value2，Saved15／rev16后
+PID41645退出0，新PID42362完整snapshot175494B相同、再次2。冷开后Delete／Undo及
+标题续编保存18／rev19、第二进程退出0。本图辅助集合为空，非空闭包由自动测试另证。
+旧CLI离线codec mismatch及旧property-birth fixture创建前置FAIL均保留，非当前新包
+cold失败；另有旧Ref4 seeded9 resident失败仍待D阶段。源身份、格式门、原失败与全部
+收据见[G4证据](../evidence/blueprint-storage-g4-2026-11-02/README.md)。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS；G1/G2/G3-current/PinShape及通用依赖事务完成 | 通用费用/公共字段/SDK创建/稳定顺序附属根与PinShape已验；G4删除接续；原600/700长cold仍FAIL |
+| S1 | IN PROGRESS；G1/G2/G3-current/PinShape/G4限定片及通用依赖事务完成 | 通用字段/SDK创建/当前根/Pin/局部删除已验；原600/700正式长cold仍FAIL，待D联合回验 |
 | S2 | 输入限定片完成 | r17 Native/新包GUI与共享编译已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
-| S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
-| S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |
+| S3 | P1/P2确认片完成；P/D生产联合候选未集成Main | Ref5/Records/精确Saved及writer独立门已有收据；正式100构图仍受visits阻塞，未通过600/700长cold，继续原预算内定位 |
+| S4 | 隔离候选实施，未集成Main | 独立25role/Native回收及Storage真实IDB门已验；Project WebGC恢复步骤运行异常仍阻塞，不能据此开放用户项目回收 |
 | S5 | NOT STARTED | 扩展节点与持久并发矩阵逐片建立，最终同候选性能/空间/可靠性联合门 |
 
-600/700仅有本轮局部wire子门读数，未构成完整性能或恢复通过证据；页格式和GC尚未实现，
-其它拓扑局部化与公共字段/身份问题仍在后续清单。
+600/700局部wire／字段／Pin／删除读数未构成完整性能或恢复通过证据。Main尚未切换
+生产记录页与GC；隔离候选的部分实现和独立通过门不替代最终同候选联合验收。

@@ -1,0 +1,139 @@
+{
+  "source": "/Volumes/App/worktrees/3dc9/Cell",
+  "head": "1921f52b17a6b16cadd85849fafff6acad8380e5",
+  "branch": "file-storage",
+  "scope": "Main G4 local deletion limited stage; source-only integration relative verified Pin baseline; no Core/P/Ref5/joint/S4 code",
+  "descriptor": 8,
+  "nested_protocol": "LocalNodeDelete1 only; previous standalone topology nodes_delete and descriptor7 rejected",
+  "independent_digest": "1540661dee73c926d997c5cb0ae79b3bcc11d91e3966725c2b16407728120f79",
+  "integration_method": "All17 existing Rust files exactly matched independent patch base; five new Rust paths; no three-way conflicts; only22 G4 resulting Rust files copied",
+  "rust_candidate_identity": "All22 resulting Rust file hashes equal independent R7 exactly",
+  "expected_absent": [
+    "editor/blueprint/src/incremental_adapter/property_topology.rs",
+    "editor/blueprint/src/incremental_adapter/property_topology_tests.rs"
+  ],
+  "patch_sha256": "9c911bc84bb850dc079c963fada849a468b20d8e102d6aa8faeb6f5cd7cd58da",
+  "inherited_evidence_limits": [
+    "Independent R7 source-negative1 is included in local8: not9 unique tests",
+    "Independent R7 scale100 is one test/six rows; R6 scale700/600 remain labeled R6",
+    "No Main Native/wasm/GUI/new-PID pass inferred",
+    "Old Ref4 seeded9 new-PID resident failure remains historical failure; no compatibility or cold fix here"
+  ],
+  "full_freeze_digest": "d5ae12efb79a78677c13bca3585dc7596f590a7f97d60eb6408c79d5a90426c2",
+  "full_freeze_file_count": 4679,
+  "original_full_manifest": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/main-integration/main-g4-r7-freeze-manifest.json",
+  "changed_rows": [
+    [
+      "blueprint_definition/src/presentation.rs",
+      "add54f0c7cb338fc63783dbcb3a80fd2d4420fa17246c90a9e6b770581e0859f"
+    ],
+    [
+      "docs/architecture/format-baseline-registry.json",
+      "ea0af3f68c4eb18c894b78023c63052eac7a7d020ef3ef2c71d53a947c2901ef"
+    ],
+    [
+      "docs/architecture/format-baseline.md",
+      "3e6c2b32953a18eb740b6ac402b03980c9d731ebb845c4a5a310d2e4e4b780f2"
+    ],
+    [
+      "editor/blueprint/README.md",
+      "47ac27a80b52112482419c43a9f7611035a9b62e2ad85a54d82d62a78a2892c2"
+    ],
+    [
+      "editor/blueprint/src/behavior.rs",
+      "611872f1d06a3e8e35f2fcd79d8f95f627c688e2855b9408f9111c1e1631b3f8"
+    ],
+    [
+      "editor/blueprint/src/embedded_incremental_adapter.rs",
+      "cfef5cb1dfcc5ebc3cd78213e954d97447b43f5a152c40b6c57a8b3c74bbb029"
+    ],
+    [
+      "editor/blueprint/src/graph_address.rs",
+      "8083fe4abe3cd386368a2a9dfb732ef079dc3165815744545c7f8ea26a716780"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter.rs",
+      "24bfb027be6be209f570c4e208e832706125b31320fd61887956e3ad4ea74fcd"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/current_members.rs",
+      "58d66978c574b2203a3c9bdf34ebea3424ce3eed779e45bbf804516e7d1ec79d"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_budget.rs",
+      "540300bd8abd186a293b135dd24d9192bec4f7ba264cc6ad7d291acd852e7c4a"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_budget/node_delete_budget.rs",
+      "4503c9c346d638ce33aca98ff66412b6ff4824408fd672756dfc2b13418c2e08"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_delete.rs",
+      "fe23cac25d001aff8aa72391759c3475d2e7a85a01c265323e78e6afe5485390"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_delete_scale_tests.rs",
+      "8a942af742f31d25231eb9e5973ce4473367bdbff0eb612801e4517f7d793437"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_delete_tests.rs",
+      "71bccc9e2152cc814473debb79440bb96151ac58254b11eb9b21961e9ce8be6f"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_indexes.rs",
+      "8e2baf72a4c5ae6d247f6ff6411d699397f6ff091ce7c2531eb0aca0676e1b82"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "4438ef379f5aaf3afcbcf782aa3dcb1bc7944a8e269c53c5477045d8a1f991a1"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/node_projection_metrics.rs",
+      "95658b74f1215dea760d8832530864e05feeec2f8a0a79c72befc9085a727dc2"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/ordered_members.rs",
+      "641c62aada783a85d654b18fb4a181610347e8a721dd471105f1142075366b5f"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/signature_metrics.rs",
+      "36006413e8fa8c5d2c2c2437823fe247285aa3a5c9e710979ed595023bc7d9a3"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/topology_tests.rs",
+      "1d5e20a82cc2322701c3e87beeec965bd6254566d31238d6f41da16539f4ac9b"
+    ],
+    [
+      "editor/blueprint/src/incremental_adapter/wire_patch_tests.rs",
+      "437dc4e821bdc4b86bfc26b122fc193a416efbb15d51dd58bfafb62533bdb237"
+    ],
+    [
+      "editor/blueprint/src/project_adapter.rs",
+      "d0faa23a4c9ab9643736493cd614bd8697adc45f512bc706750d5f6b7e40149e"
+    ],
+    [
+      "editor/blueprint/tests/node_delete_sdk_command.rs",
+      "41c16c35dcdd76715c4227c420e1d84f383b8610419e717a9088f104d6511c96"
+    ],
+    [
+      "editor/blueprint/tests/nodes_move_noop.rs",
+      "11d4eb484383fe0c1d7b3bc85064fd280d39759a33fdf3ae0606d5cbf5f2780a"
+    ],
+    [
+      "editor/blueprint/tests/wire_reference_loop.rs",
+      "67647fc1d7c04aed7b12e77669b8d48da8d22ee70b1bb171e427e4c2280442b3"
+    ],
+    [
+      "scripts/check_format_baseline.py",
+      "6f6ad61ebdabcf1fbb2cdbe5f49ba225f094af1a42933ca9407a0a7583df0446"
+    ]
+  ],
+  "unchanged_build_inputs": {
+    "Cargo.lock": "ea86ddc27840526471b0be9ea9a2b0bdbb6d45c3b5f6c67931728cd4ad4544fd",
+    "Cargo.toml": "dd89278b66297e044947eacb38d6623e50ddc599e36c6b4fe0517661b60869f2",
+    "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+    "app/cell_editor/Cargo.toml": "4343d3145b2618459e66712933c507ae4cb259603cf83fe920f10f87c39f6f64",
+    "app/cell_editor/src/project_controller/blueprint_author.rs": "50ba549ed82ff3bc5475d7d3b83d3e7248ad8f1efed568b33a85994f2fa17323",
+    "scripts/package_macos_app.py": "2a767074fb73820814db3b022d676b0466d4ede817f26331b8dbb2ec6282d759"
+  }
+}

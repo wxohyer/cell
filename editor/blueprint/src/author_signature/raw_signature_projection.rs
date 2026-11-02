@@ -111,6 +111,17 @@ pub(super) fn with_projection<T>(
     if signature_preserving_property(name) {
         return Ok(None);
     }
+    with_views(node, name, value, |_, after| fold(after))
+}
+pub(super) fn with_views<T>(
+    node: &serde_json::Value,
+    name: &str,
+    value: &serde_json::Value,
+    fold: impl FnOnce(
+        blueprint_definition::SignatureNodeView<'_>,
+        blueprint_definition::SignatureNodeView<'_>,
+    ) -> Result<T, ProjectCommandError>,
+) -> Result<Option<T>, ProjectCommandError> {
     let id = text(field(node, "id", 0))?.parse().map_err(|_| invalid())?;
     let template = unit(text(field(node, "template", 1))?)?;
     let format_text_arguments = field(node, "format_text_arguments", 5)
@@ -130,5 +141,5 @@ pub(super) fn with_projection<T>(
         format_text_arguments,
     };
     let projected = project_wire_signature_property(current, name, value)?;
-    fold(projected.view(current)).map(Some)
+    fold(current, projected.view(current)).map(Some)
 }

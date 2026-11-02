@@ -518,6 +518,50 @@ impl NodeIndexes {
     > {
         wire_state::map_edit_upper(&self.references, updates)
     }
+    pub(super) fn presentation_count(&self, graph: GraphId) -> Option<usize> {
+        self.presentations.get(&graph).copied()
+    }
+    pub(super) fn is_function_graph(&self, graph: GraphId) -> bool {
+        self.function_graphs.get(&graph).copied().unwrap_or(false)
+    }
+    pub(super) fn group_pin_references<'a>(
+        &self,
+        graph: GraphId,
+        rows: impl IntoIterator<
+            Item = (
+                Option<&'a [blueprint_definition::GroupPin]>,
+                Option<&'a [blueprint_definition::GroupPin]>,
+            ),
+        >,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut next = self.clone();
+        next.work = CollectionEditStats::default();
+        for (before, after) in rows {
+            for (pins, adding) in [(before.unwrap_or(&[]), false), (after.unwrap_or(&[]), true)] {
+                for pin in pins {
+                    let key = (graph, pin.node);
+                    let old = next.references.get(&key).copied().unwrap_or(0);
+                    let count = if adding {
+                        old.checked_add(1)
+                    } else {
+                        old.checked_sub(1)
+                    }
+                    .ok_or_else(|| invalid("group Pin node reference count overflow"))?;
+                    let (root, work) = if count == 0 {
+                        next.references.removed(&key)
+                    } else {
+                        next.references.inserted(key, count)
+                    };
+                    next.references = root;
+                    next.work = next
+                        .work
+                        .checked_add(work)
+                        .map_err(|_| invalid("group Pin reference work overflow"))?;
+                }
+            }
+        }
+        Ok(next)
+    }
     pub(super) fn live_count(&self) -> usize {
         self.live_nodes
     }

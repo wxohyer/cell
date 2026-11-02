@@ -17,6 +17,8 @@ pub(super) fn common_fields_fit(
 }
 #[path = "node_budget/json_owning.rs"]
 mod json_owning;
+#[path = "node_budget/pin_shape_budget.rs"]
+mod pin_shape_budget;
 #[path = "node_budget/property_growth.rs"]
 mod property_growth;
 #[path = "node_budget/property_relations.rs"]
@@ -1569,130 +1571,7 @@ fn cost(state: &Working, key: NodeKey) -> Option<(u64, usize, u64)> {
     ))
 }
 // Explicit new costs; no exemplar or JSON scan before reservation.
-fn property_birth_upper(
-    state: &Working,
-    wire: u64,
-    fresh: u64,
-    passes: u64,
-    old_pins: usize,
-    edges: u64,
-) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-    let environment = state
-        .base
-        .environment
-        .as_ref()
-        .ok_or_else(|| invalid("Program catalog environment missing"))?;
-    let host = environment.catalog_cost.full_property(passes)?;
-    let relations = property_relations::upper(edges, passes)?;
-    let pin_snapshots = property_growth::snapshots(state, None, wire, passes)?;
-    let resolution = state.base.create_profiles.0.as_ref().map_or(
-        Ok(type_resolution_cost::TypeResolutionMetrics::default()),
-        |p| {
-            p.resolution.scans(
-                passes
-                    .checked_mul(14)
-                    .ok_or_else(|| invalid("nominal conversion count overflow"))?,
-            )
-        },
-    )?;
-    let map = (11 * (size_of::<String>() + size_of::<serde_json::Value>())
-        + 12 * size_of::<usize>()
-        + 256) as u64;
-    let mut envelope = sum(&[
-        size_of::<property_topology::PropertyTopologyDelta>() as u64,
-        map.checked_mul(3)
-            .ok_or_else(|| invalid("property birth map overflow"))?,
-    ])?;
-    for len in [
-        "property_topology".len(),
-        "birth".len(),
-        "command_id".len(),
-        "source_cursor".len(),
-        "session".len(),
-        "seq".len(),
-        cell_project::ProjectCommandId::PREFIX.len() + 1 + 36,
-        cell_project::ProjectEditSessionId::PREFIX.len() + 1 + 36,
-    ] {
-        envelope = sum(&[envelope, 2 * len as u64 + 32])?;
-    }
-    // str equality reads both strings only when their lengths match. The old
-    // attachment compact record is bounded by the source canonical Program size
-    // in forward evaluation; the additional 2*wire below covers reverse payloads.
-    let record = (state.encoded_upper_bound as u64)
-        .checked_mul(2)
-        .ok_or_else(|| invalid("property record compare work overflow"))?;
-    let derivation = fresh
-        .checked_mul(2048)
-        .ok_or_else(|| invalid("property Pin hash work overflow"))?;
-    // Four fresh validators plus two confirmed typed membership sets in
-    // prepare; decode/persistent/apply validators plus one typed set in replay.
-    let builds = if passes == 2 { 6u64 } else { 4u64 };
-    let count = old_pins as u64;
-    let nodes = if count == 0 { 0 } else { 1 + (count - 1) / 5 };
-    let set_native = nodes
-        .checked_mul((11 * size_of::<BlueprintPinId>() + 12 * size_of::<usize>() + 256) as u64)
-        .ok_or_else(|| invalid("property BTreeSet layout overflow"))?;
-    let scratch = count
-        .checked_mul(2 * size_of::<BlueprintPinId>() as u64)
-        .and_then(|n| n.checked_add(64))
-        .ok_or_else(|| invalid("property set collection scratch overflow"))?;
-    let set_stage = sum(&[
-        set_native
-            .checked_mul(2)
-            .ok_or_else(|| invalid("property live sets overflow"))?,
-        scratch,
-    ])?;
-    let levels = u64::from(usize::BITS - old_pins.max(1).leading_zeros());
-    let set_work = sum(&[
-        count
-            .checked_mul(levels)
-            .and_then(|n| n.checked_mul(128))
-            .ok_or_else(|| invalid("property set comparison overflow"))?,
-        set_native,
-        scratch,
-    ])?
-    .checked_mul(builds)
-    .ok_or_else(|| invalid("property set visits overflow"))?;
-    // Reverse replay's before comes from the frozen payload, which can exceed
-    // current encoded size on hostile input. Its bytes are bounded by wire.
-    let work = sum(&[
-        record,
-        derivation,
-        16384,
-        wire.checked_mul(2)
-            .ok_or_else(|| invalid("property birth record wire overflow"))?,
-    ])?
-    .checked_mul(passes)
-    .and_then(|n| n.checked_add(set_work))
-    .ok_or_else(|| invalid("property birth passes overflow"))?;
-    Ok(cell_project::ProjectDomainTypedActionUpperBound {
-        work_units: sum(&[
-            work,
-            host.work_units,
-            resolution.work,
-            relations.work_units,
-            pin_snapshots.work_units,
-        ])?,
-        // Per-Pin keys are released before the next Pin. Four envelopes cover
-        // Value/typed/candidate/returned forms; 4KiB covers key realloc growth,
-        // strict-ID scratch and two canonical attachment Ref lookup temporaries.
-        staged_bytes: sum(&[
-            host.staged_bytes,
-            pin_snapshots.staged_bytes,
-            resolution.stage,
-            relations.staged_bytes,
-            set_stage,
-            envelope
-                .checked_mul(4)
-                .ok_or_else(|| invalid("property birth stage overflow"))?,
-            4096,
-        ])?,
-        resident_bytes: envelope
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(relations.resident_bytes))
-            .ok_or_else(|| invalid("property birth resident overflow"))?,
-    })
-}
+#[cfg(test)]
 fn property_signature_upper(
     state: &Working,
     request: &SemanticActionRequest,
@@ -1733,6 +1612,7 @@ fn property_signature_upper(
         )
         .map_err(|e| invalid(e.to_string()))
 }
+#[cfg(test)]
 fn raw_property_name(request: &serde_json::Value) -> Option<&str> {
     fee_field(
         fee_field(request, "arguments", 3)?.get("blueprint.property_name")?,
@@ -1741,6 +1621,7 @@ fn raw_property_name(request: &serde_json::Value) -> Option<&str> {
     )?
     .as_str()
 }
+#[cfg(test)]
 fn property_signature_value(
     state: &Working,
     request: &serde_json::Value,
@@ -1770,6 +1651,7 @@ fn property_signature_value(
     })
     .map(|shape| shape.unwrap_or_default())
 }
+#[cfg(test)]
 fn property_before_node_value<'a>(
     request: &serde_json::Value,
     image: &'a serde_json::Value,
@@ -1785,6 +1667,7 @@ fn property_before_node_value<'a>(
                 == Some(key.1)
         })
 }
+#[cfg(test)]
 fn property_old_pins_value(request: &serde_json::Value, image: &serde_json::Value) -> usize {
     if let Some(node) = property_before_node_value(request, image) {
         return property_scope_budget::node_pins(node).len();
@@ -1811,46 +1694,13 @@ pub(super) fn transition_upper(
     if delta.get("wire_noop").is_some() {
         return Err(invalid("wire no-op proof cannot be replayed"));
     }
-    let whole = delta.get("topology").is_some() || delta.get("property_topology").is_some();
-    let image_source = delta.get("property_topology").unwrap_or(delta);
-    let signature_shape = if delta.get("property_topology").is_some() {
-        property_signature_value(state, &image_source["request"], image_source)?
-    } else {
-        Default::default()
-    };
-    let before_pin_snapshots = if delta.get("property_topology").is_some() {
-        Some(property_growth::snapshots(
-            state,
-            Some(image_source),
-            wire,
-            1,
-        )?)
-    } else {
-        None
-    };
-    let birth = if delta.get("property_topology").is_some() {
-        Some(property_birth_upper(
-            state,
-            wire,
-            signature_shape.pins,
-            1,
-            property_old_pins_value(&image_source["request"], image_source),
-            property_relations::edges(state, Some(delta))?,
-        )?)
-    } else {
-        None
-    };
-    let growth_detail = if delta.get("property_topology").is_some() {
-        Some(property_growth::upper(state, signature_shape)?)
-    } else {
-        None
-    };
-    let growth = growth_detail.map(|upper| upper.bound()).transpose()?;
-    let scope = if delta.get("property_topology").is_some() {
-        Some(property_scope_budget::upper_transition(delta)?)
-    } else {
-        None
-    };
+    if let Some(upper) = pin_shape_budget::transition(state, delta, wire, reverse)? {
+        return Ok(upper);
+    }
+    if delta.get("property_topology").is_some() {
+        return Err(invalid("PropertyTopology is not a current Program delta"));
+    }
+    let whole = delta.get("topology").is_some();
     // Core has prepaid the wire scan before this O(kDelta), borrowed visitor.
     // JSON Value clone and the parsed owned DTO can coexist; retain both bounds.
     let temporary = native(delta, true)?
@@ -2012,13 +1862,7 @@ pub(super) fn transition_upper(
     } else {
         0
     };
-    let allocation = sum(&[
-        allocation,
-        candidate_payload,
-        member_payload,
-        birth.as_ref().map_or(0, |u| u.resident_bytes),
-        growth.as_ref().map_or(0, |u| u.resident_bytes),
-    ])?;
+    let allocation = sum(&[allocation, candidate_payload, member_payload])?;
     // Remaining full-topology producers rebuild typed wire indexes. Reserve
     // their actual construction separately from the old whole-author DTO cost.
     let rebuilt = if whole {
@@ -2027,7 +1871,7 @@ pub(super) fn transition_upper(
         let mut points = 0usize;
         let mut names = 0usize;
         for side in ["before", "after"] {
-            if let Some(data) = image_source.get(side).and_then(|v| v.get("data")) {
+            if let Some(data) = delta.get(side).and_then(|v| v.get("data")) {
                 edges = edges
                     .checked_add(property_scope_budget::graph_connections(data).len())
                     .ok_or_else(|| invalid("topology edge count overflow"))?;
@@ -2078,10 +1922,6 @@ pub(super) fn transition_upper(
     let total = sum(&[
         library_replay.as_ref().map_or(0, |c| c.staged_bytes),
         library_source,
-        before_pin_snapshots.as_ref().map_or(0, |u| u.staged_bytes),
-        scope.as_ref().map_or(0, |u| u.staged_bytes),
-        birth.as_ref().map_or(0, |u| u.staged_bytes),
-        growth.as_ref().map_or(0, |u| u.staged_bytes),
         title.as_ref().map_or(0, |u| u.staged_bytes),
         allocation,
         temporary,
@@ -2126,10 +1966,6 @@ pub(super) fn transition_upper(
             library_source
                 .checked_mul(8)
                 .ok_or_else(|| invalid("replay creation source work overflow"))?,
-            before_pin_snapshots.as_ref().map_or(0, |u| u.work_units),
-            scope.as_ref().map_or(0, |u| u.work_units),
-            birth.as_ref().map_or(0, |u| u.work_units),
-            growth.as_ref().map_or(0, |u| u.work_units),
             title.as_ref().map_or(0, |u| u.work_units),
             cache_work,
             wire.checked_mul(16)
@@ -2152,6 +1988,9 @@ pub(super) fn prepare_upper(
     }
     // Core prepays request scan work before this borrowed O(kRequest) traversal.
     if let Some(upper) = common_field_adapter::upper(state, request, wire)? {
+        return Ok(upper);
+    }
+    if let Some(upper) = pin_shape_budget::prepare(state, request, wire)? {
         return Ok(upper);
     }
     let request_native = match common_field_cost::request_native(request)? {
@@ -2241,7 +2080,6 @@ pub(super) fn prepare_upper(
             | "blueprint.pin_disconnect"
             | "blueprint.node_delete"
             | "blueprint.nodes_delete"
-            | "blueprint.property_set"
     );
     let rebuilt = if can_rebuild {
         state
@@ -2259,57 +2097,10 @@ pub(super) fn prepare_upper(
     } else {
         None
     };
-    let signature_shape = if can_rebuild && request.operation.as_str() == "blueprint.property_set" {
-        property_signature_upper(state, request)?
-    } else {
-        Default::default()
-    };
-    let birth = if can_rebuild
-        && state.schema == PROGRAM_SCHEMA
-        && request.operation.as_str() == "blueprint.property_set"
-    {
-        Some(property_birth_upper(
-            state,
-            wire,
-            signature_shape.pins,
-            2,
-            ref_key(&request.target)
-                .and_then(|key| {
-                    state
-                        .node_tables
-                        .get(&key.0)
-                        .and_then(|members| members.get(&key.1))
-                })
-                .map_or(0, |image| image.node.pins.len()),
-            property_relations::edges(state, None)?,
-        )?)
-    } else {
-        None
-    };
-    let growth_detail = if birth.is_some() {
-        Some(property_growth::upper(state, signature_shape)?)
-    } else {
-        None
-    };
-    let growth = growth_detail.map(|upper| upper.bound()).transpose()?;
-    let scope = if birth.is_some() {
-        let detail = growth_detail.unwrap_or_default();
-        Some(property_scope_budget::upper_prepare(
-            state,
-            wire,
-            request_native,
-            signature_shape.pins,
-            detail.scope_author_bytes,
-            detail.scope_wire_bytes,
-        )?)
-    } else {
-        None
-    };
     let cache_work = if can_rebuild {
         sum(&[
             record_metric_work(sum(&[
                 state.retained_native,
-                growth_detail.map_or(0, |detail| detail.scope_author_bytes),
                 request_native
                     .checked_mul(4)
                     .ok_or_else(|| invalid("record candidate metric work overflow"))?,
@@ -2350,16 +2141,11 @@ pub(super) fn prepare_upper(
     let domain_stage = sum(&[
         library_cost.as_ref().map_or(0, |c| c.staged_bytes),
         creation_source,
-        scope.as_ref().map_or(0, |u| u.staged_bytes),
-        birth.as_ref().map_or(0, |u| u.staged_bytes),
-        growth.as_ref().map_or(0, |u| u.staged_bytes),
         title.as_ref().map_or(0, |u| 2 * u.staged_bytes),
         allocation,
         rebuilt.as_ref().map_or(0, |u| u.staged_bytes),
     ])?;
     let allocation = sum(&[
-        birth.as_ref().map_or(0, |u| u.resident_bytes),
-        growth.as_ref().map_or(0, |u| u.resident_bytes),
         allocation,
         rebuilt.as_ref().map_or(0, |u| u.resident_bytes),
         title.as_ref().map_or(0, |u| 2 * u.resident_bytes),
@@ -2372,9 +2158,6 @@ pub(super) fn prepare_upper(
     let stage = sum(&[domain_stage, shell])?;
     Ok(cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
-            scope.as_ref().map_or(0, |u| u.work_units),
-            birth.as_ref().map_or(0, |u| u.work_units),
-            growth.as_ref().map_or(0, |u| u.work_units),
             title.as_ref().map_or(0, |u| 2 * u.work_units),
             stage,
             library_cost.as_ref().map_or(0, |c| c.work_units),
@@ -2863,6 +2646,7 @@ pub(crate) fn validate_program_action_source(
             | "blueprint.pin_connect"
             | "blueprint.pin_disconnect"
             | "blueprint.property_set"
+            | "blueprint.library_error_mode"
     ) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,

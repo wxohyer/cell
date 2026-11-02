@@ -27,7 +27,7 @@ impl NodePresentation {
         }
         Self { position, size }
     }
-    fn validate(&self) -> bool {
+    pub fn validate(&self) -> bool {
         self.position
             .into_iter()
             .chain(self.size)
@@ -70,6 +70,17 @@ pub struct WireRoute {
     pub connection: ConnectionData,
     pub points: Vec<[f32; 2]>,
     pub name: Option<String>,
+}
+impl WireRoute {
+    /// The same bounded geometry rule used by the owning graph validator.
+    pub fn validate_geometry(&self) -> bool {
+        self.points.len() <= 256
+            && self
+                .points
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && v.abs() <= 10_000_000.)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -215,13 +226,8 @@ impl GraphPresentation {
                 || !identities.insert(*id)
                 || !graph.connections.contains(edge)
                 || !routed.insert((edge.from_node, edge.from_pin, edge.to_node, edge.to_pin))
-                || route.points.len() > 256
+                || !route.validate_geometry()
                 || total_points > limits.connections.saturating_mul(4)
-                || route
-                    .points
-                    .iter()
-                    .flatten()
-                    .any(|v| !v.is_finite() || v.abs() > 10_000_000.)
             {
                 return Err(invalid());
             }

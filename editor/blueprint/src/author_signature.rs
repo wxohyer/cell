@@ -13,76 +13,79 @@ use signature_argument::SignatureArgument;
 fn failure(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
-pub(crate) fn configure_node_in_candidate(
-    definition: &mut BlueprintDefinition,
-    graph: GraphId,
-    node: NodeId,
+/// One target-only signature reducer shared by complete author candidates and
+/// sparse Project PinShape. The caller supplies the actual validated recipe and
+/// current adjacency; this kernel owns identity retention and geometry rules.
+pub(crate) fn configured_target(
+    original: &NodeData,
+    presentation: Option<&NodePresentation>,
     property: NodeProperty,
-    specs: &[blueprint::HostOperationSpec],
-) -> Result<(), ProjectCommandError> {
-    let signatures = crate::program_compiler::host_signatures_for_definition(definition, specs)
-        .map_err(|e| failure(e.to_string()))?;
-    let original = definition
-        .graph(graph)
-        .and_then(|g| g.nodes.iter().find(|n| n.id == node))
-        .ok_or_else(|| failure("node missing"))?;
+    expected: Vec<PinDefinition>,
+    owning_function: Option<ExportId>,
+    has_connection: &dyn Fn(NodeId, BlueprintPinId) -> bool,
+    fresh_pin: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
     let mut next = original.clone();
     next.property = property;
-    let expected = blueprint_definition::node_signature_recipe(
-        definition,
-        graph,
-        blueprint_definition::SignatureNodeView::from(&next),
-        signatures.as_slice(),
-    )
-    .and_then(|recipe| recipe.emit())
-    .map_err(|e| failure(e.to_string()))?;
-    if next.property == original.property && expected == original.dynamic_pins {
-        return Ok(());
+    if let Some(export) = owning_function
+        && matches!(
+            next.template,
+            NodeTemplate::FunctionEntry | NodeTemplate::Return
+        )
+        && (!next.enabled || next.property != NodeProperty::Export(Some(export)))
+    {
+        return Err(failure(
+            "function endpoints must retain their owning enabled declaration",
+        ));
     }
-    // A parameterless start uses its current static pin inventory.
+    if next.property == original.property && expected == original.dynamic_pins {
+        return Ok((original.clone(), presentation.cloned()));
+    }
     if original.template == NodeTemplate::BeginPlay
         && original.dynamic_pins.is_empty()
         && next.property == NodeProperty::None
         && !expected.iter().any(|pin| pin.port.is_some())
     {
-        return Ok(());
+        return Ok((original.clone(), presentation.cloned()));
     }
-    let mut ids = Vec::new();
     let mut old_indices = std::collections::BTreeMap::new();
     for index in 0..original.pin_count() {
-        let pin = original.pin(index).unwrap();
+        let pin = original
+            .pin(index)
+            .ok_or_else(|| failure("current signature Pin missing"))?;
         old_indices.insert(
             (pin.direction, pin.id.clone(), pin.port),
             original.pins[index],
         );
     }
-    for pin in &expected {
-        ids.push(
-            old_indices
-                .get(&(pin.direction, pin.id.clone(), pin.port))
-                .filter(|id| {
-                    !matches!(
-                        next.template,
-                        NodeTemplate::FunctionEntry
-                            | NodeTemplate::Return
-                            | NodeTemplate::CallFunction
-                    ) || original
-                        .pin_index(**id)
-                        .and_then(|index| original.pin(index))
-                        .is_some_and(|old| old.data_type == pin.data_type)
-                })
-                .copied()
-                .unwrap_or_else(|| SystemIdGenerator.generate()),
-        );
+    let mut ids = Vec::with_capacity(expected.len());
+    for (index, pin) in expected.iter().enumerate() {
+        let retained = old_indices
+            .get(&(pin.direction, pin.id.clone(), pin.port))
+            .filter(|id| {
+                !matches!(
+                    next.template,
+                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+                ) || original
+                    .pin_index(**id)
+                    .and_then(|index| original.pin(index))
+                    .is_some_and(|old| old.data_type == pin.data_type)
+            })
+            .copied();
+        ids.push(match retained {
+            Some(id) => id,
+            None => fresh_pin(index)?,
+        });
     }
-    let data = definition.graph(graph).unwrap();
-    if data.connections.iter().any(|edge| {
-        (edge.from_node == node && !ids.contains(&edge.from_pin))
-            || (edge.to_node == node && !ids.contains(&edge.to_pin))
-    }) && !matches!(
-        next.template,
-        NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
-    ) {
+    if original
+        .pins
+        .iter()
+        .any(|pin| !ids.contains(pin) && has_connection(original.id, *pin))
+        && !matches!(
+            next.template,
+            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+        )
+    {
         return Err(failure(
             "NeedsRebind: remove affected connections before changing the declaration signature",
         ));
@@ -110,6 +113,78 @@ pub(crate) fn configure_node_in_candidate(
     };
     let minimum_height = next.template.default_size_array()[1].max(70. + rows as f32 * row_gap);
     next.validate().map_err(|e| failure(e.to_string()))?;
+    let mut appearance = presentation
+        .cloned()
+        .unwrap_or_else(|| NodePresentation::for_node(&next, [0., 0.]));
+    appearance.size[1] = appearance.size[1].max(minimum_height);
+    Ok((next, Some(appearance)))
+}
+pub(crate) fn validate_configured_types(
+    definition: &BlueprintDefinition,
+    node: &NodeData,
+) -> Result<(), ProjectCommandError> {
+    for pin in &node.dynamic_pins {
+        definition
+            .validate_type_reference(pin.data_type)
+            .map_err(|e| failure(e.to_string()))?;
+    }
+    Ok(())
+}
+pub(crate) fn configure_node_in_candidate(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    property: NodeProperty,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    let signatures = crate::program_compiler::host_signatures_for_definition(definition, specs)
+        .map_err(|e| failure(e.to_string()))?;
+    let data = definition
+        .graph(graph)
+        .ok_or_else(|| failure("graph missing"))?;
+    let original = data
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .ok_or_else(|| failure("node missing"))?;
+    let mut view = blueprint_definition::SignatureNodeView::from(original);
+    view.property = &property;
+    let expected =
+        blueprint_definition::node_signature_recipe(definition, graph, view, signatures.as_slice())
+            .and_then(|recipe| recipe.emit())
+            .map_err(|e| failure(e.to_string()))?;
+    let owning_function = if data
+        .nodes
+        .iter()
+        .any(|n| n.template == NodeTemplate::FunctionEntry)
+    {
+        Some(
+            definition
+                .interfaces
+                .iter()
+                .find(|export| {
+                    export.graph == Some(graph) && export.kind == InterfaceKind::Function
+                })
+                .ok_or_else(|| failure("function graph declaration missing"))?
+                .id,
+        )
+    } else {
+        None
+    };
+    let (next, appearance) = configured_target(
+        original,
+        data.presentation.nodes.get(&node),
+        property,
+        expected,
+        owning_function,
+        &|node, pin| {
+            data.connections.iter().any(|e| {
+                (e.from_node == node && e.from_pin == pin) || (e.to_node == node && e.to_pin == pin)
+            })
+        },
+        &mut |_| Ok(SystemIdGenerator.generate()),
+    )?;
+    validate_configured_types(definition, &next)?;
     let data = &mut definition
         .graphs
         .iter_mut()
@@ -123,15 +198,19 @@ pub(crate) fn configure_node_in_candidate(
     data.presentation
         .routes
         .retain(|_, route| data.connections.contains(&route.connection));
-    let appearance = data
-        .presentation
-        .nodes
-        .entry(node)
-        .or_insert_with(|| NodePresentation::for_node(&next, [0., 0.]));
-    appearance.size[1] = appearance.size[1].max(minimum_height);
+    match appearance {
+        Some(p) => {
+            data.presentation.nodes.insert(node, p);
+        }
+        None => {
+            data.presentation.nodes.remove(&node);
+        }
+    }
+    cleanup_retired_group_pins(data, node, &next.pins, &mut |_, _| {});
     *data.nodes.iter_mut().find(|n| n.id == node).unwrap() = next;
     Ok(())
 }
+
 pub fn configure_node(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
@@ -165,7 +244,7 @@ pub fn apply_typed_node_property(
     value: &SemanticValue,
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<(), ProjectCommandError> {
-    use crate::inspector_schema::{Field, InspectorContext, choices};
+    use crate::inspector_schema::{Field, signature_choices};
     let current = definition
         .graph(graph)
         .and_then(|g| g.nodes.iter().find(|n| n.id == node))
@@ -174,46 +253,35 @@ pub fn apply_typed_node_property(
         name,
         "blueprint.library_input" | "blueprint.library_parameter" | "blueprint.library_context"
     ) {
-        let mut property = current.property.clone();
-        if name == "blueprint.library_context" {
-            crate::function_library::apply_context(definition, &mut property, value)?;
-        } else {
-            crate::function_library::apply_override(definition, &mut property, name, value)?;
-        }
-        definition
+        let (next, _) = configured_library_field_target(definition, current, None, name, value)?;
+        *definition
             .graphs
             .iter_mut()
-            .find(|value| value.id == graph)
+            .find(|g| g.id == graph)
             .unwrap()
             .data
             .nodes
             .iter_mut()
-            .find(|value| value.id == node)
-            .unwrap()
-            .property = property;
+            .find(|n| n.id == node)
+            .unwrap() = next;
         return Ok(());
     }
-    let editor = BlueprintEditor::from_graph_data(&GraphData {
-        presentation: Default::default(),
-        nodes: vec![current.clone()],
-        connections: Vec::new(),
-    })
-    .map_err(|e| failure(e.to_string()))?;
+    let editor = target_editor(current, None);
     let field = typed_signature_field(name)?;
-    let ctx = InspectorContext {
-        document,
-        graph: GraphTarget::Definition {
-            definition: definition.id,
-            graph,
-        },
-        definition: std::sync::Arc::new(definition.clone()),
-        host_specs: specs.to_vec(),
-        library_bindings: None,
-    };
     if field != Field::CollectionCount
-        && !choices(&editor.nodes[0], field, &ctx)
-            .iter()
-            .any(|c| &c.value == value)
+        && !signature_choices(
+            &editor.nodes[0],
+            field,
+            document,
+            GraphTarget::Definition {
+                definition: definition.id,
+                graph,
+            },
+            definition,
+            specs,
+        )
+        .iter()
+        .any(|c| &c.value == value)
     {
         return Err(failure(
             "typed selection is stale, unavailable or belongs to another owner",
@@ -226,8 +294,9 @@ pub fn apply_typed_node_property(
     if current.template.has_dynamic_signature() {
         configure_node(definition, graph, node, property, specs)
     } else {
+        let (next, _) = configured_static_target(current, None, property)?;
         let mut candidate = definition.clone();
-        candidate
+        *candidate
             .graphs
             .iter_mut()
             .find(|g| g.id == graph)
@@ -236,8 +305,7 @@ pub fn apply_typed_node_property(
             .nodes
             .iter_mut()
             .find(|n| n.id == node)
-            .unwrap()
-            .property = property;
+            .unwrap() = next;
         candidate
             .validate(Default::default())
             .map_err(|e| failure(e.to_string()))?;
@@ -277,7 +345,7 @@ impl ProjectedSignatureProperty<'_> {
         }
     }
 }
-fn typed_signature_field(
+pub(crate) fn typed_signature_field(
     name: &str,
 ) -> Result<crate::inspector_schema::Field, ProjectCommandError> {
     use crate::inspector_schema::Field;
@@ -594,7 +662,7 @@ mod signature_projection_tests {
     }
 }
 
-fn signature_preserving_property(name: &str) -> bool {
+pub(crate) fn signature_preserving_property(name: &str) -> bool {
     matches!(
         name,
         "blueprint.title"
@@ -618,4 +686,196 @@ pub(crate) fn with_wire_signature_projection<T>(
     fold: impl FnOnce(blueprint_definition::SignatureNodeView<'_>) -> Result<T, ProjectCommandError>,
 ) -> Result<Option<T>, ProjectCommandError> {
     raw_signature_projection::with_projection(node, name, value, fold)
+}
+
+/// The existing retain_graph retirement rule, restricted to the changed node.
+/// The returned before rows are only needed by public mutable-candidate rollback.
+pub(crate) fn retain_group_pin_row(
+    pins: &mut Vec<blueprint_definition::GroupPin>,
+    node: NodeId,
+    live: &[BlueprintPinId],
+) {
+    pins.retain(|pin| pin.node != node || live.contains(&pin.pin));
+}
+pub(crate) fn cleanup_retired_group_pins(
+    data: &mut GraphData,
+    node: NodeId,
+    live: &[BlueprintPinId],
+    before: &mut dyn FnMut(PresentationId, &[blueprint_definition::GroupPin]),
+) {
+    data.presentation.group_pins.retain(|id, pins| {
+        if !pins
+            .iter()
+            .any(|pin| pin.node == node && !live.contains(&pin.pin))
+        {
+            return true;
+        }
+        before(*id, pins);
+        retain_group_pin_row(pins, node, live);
+        !pins.is_empty()
+    });
+}
+pub(crate) fn configured_format_target(
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    arguments: usize,
+    fresh: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    if current.template != NodeTemplate::FormatText {
+        return Err(failure("arguments require a Format Text node"));
+    }
+    let pins = crate::model::format_text_pin_layout(
+        &current.pins,
+        current.format_text_arguments,
+        arguments,
+        fresh,
+    )?
+    .ok_or_else(|| failure("invalid Format Text argument layout"))?;
+    if current.format_text_arguments == arguments {
+        return Ok((current.clone(), presentation.cloned()));
+    }
+    let mut next = current.clone();
+    next.pins = pins;
+    next.format_text_arguments = arguments;
+    next.validate().map_err(|e| failure(e.to_string()))?;
+    let mut appearance = presentation
+        .cloned()
+        .unwrap_or_else(|| NodePresentation::for_node(current, [0., 0.]));
+    appearance.size[1] = crate::model::format_text_height(
+        appearance.size[1],
+        current.format_text_arguments,
+        arguments,
+    );
+    Ok((next, Some(appearance)))
+}
+pub(crate) fn configure_format_in_candidate(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    arguments: usize,
+    fresh: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(), ProjectCommandError> {
+    let data = definition
+        .graph(graph)
+        .ok_or_else(|| failure("graph missing"))?;
+    let current = data
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .ok_or_else(|| failure("node missing"))?;
+    let (next, presentation) = configured_format_target(
+        current,
+        data.presentation.nodes.get(&node),
+        arguments,
+        fresh,
+    )?;
+    let data = &mut definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    data.connections.retain(|edge| {
+        (edge.from_node != node || next.pins.contains(&edge.from_pin))
+            && (edge.to_node != node || next.pins.contains(&edge.to_pin))
+    });
+    data.presentation
+        .routes
+        .retain(|_, r| data.connections.contains(&r.connection));
+    cleanup_retired_group_pins(data, node, &next.pins, &mut |_, _| {});
+    match presentation {
+        Some(p) => {
+            data.presentation.nodes.insert(node, p);
+        }
+        None => {
+            data.presentation.nodes.remove(&node);
+        }
+    }
+    *data.nodes.iter_mut().find(|n| n.id == node).unwrap() = next;
+    Ok(())
+}
+
+pub(crate) fn configured_static_target(
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    property: NodeProperty,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    let mut next = current.clone();
+    next.property = property;
+    next.validate().map_err(|e| failure(e.to_string()))?;
+    Ok((next, presentation.cloned()))
+}
+
+/// Shared local field reducer for the existing signature-preserving protocol.
+/// Geometry is a view default unless an explicit presentation was already owned.
+pub(crate) fn configured_scalar_target(
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    document: cell_id::CellId,
+    graph: GraphTarget,
+    request: &cell_semantics::SemanticActionRequest,
+    registry: &BlueprintNodeRegistry,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    let node = target_editor(current, presentation);
+    let edited = crate::project_adapter::apply_semantic_request_to_owned_candidate(
+        node, registry, document, graph, request,
+    )?;
+    let next = NodeData::from(&edited.nodes[0]);
+    next.validate().map_err(|e| failure(e.to_string()))?;
+    Ok((next, presentation.cloned()))
+}
+
+/// A disposable view of one owned record, never a graph/document reconstruction.
+pub(crate) fn target_editor(
+    node: &NodeData,
+    presentation: Option<&NodePresentation>,
+) -> BlueprintEditor {
+    let p = presentation
+        .cloned()
+        .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]));
+    BlueprintEditor::from_document_parts(
+        CanvasView::default(),
+        vec![BlueprintNode {
+            id: node.id,
+            template: node.template,
+            title: node.title.clone(),
+            enabled: node.enabled,
+            property: node.property.clone(),
+            format_text_arguments: node.format_text_arguments,
+            pin_ids: node.pins.clone(),
+            dynamic_pins: node.dynamic_pins.clone(),
+            position: math::Vec2::new(p.position[0], p.position[1]),
+            size: math::Vec2::new(p.size[0], p.size[1]),
+        }],
+        Vec::new(),
+    )
+}
+
+pub(crate) fn with_wire_signature_views<T>(
+    node: &serde_json::Value,
+    name: &str,
+    value: &serde_json::Value,
+    fold: impl FnOnce(
+        blueprint_definition::SignatureNodeView<'_>,
+        blueprint_definition::SignatureNodeView<'_>,
+    ) -> Result<T, ProjectCommandError>,
+) -> Result<Option<T>, ProjectCommandError> {
+    raw_signature_projection::with_views(node, name, value, fold)
+}
+
+pub(crate) fn configured_library_field_target(
+    definition: &BlueprintDefinition,
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    name: &str,
+    value: &SemanticValue,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    let mut next = current.clone();
+    if name == "blueprint.library_context" {
+        crate::function_library::apply_context(definition, &mut next.property, value)?;
+    } else {
+        crate::function_library::apply_override(definition, &mut next.property, name, value)?;
+    }
+    next.validate().map_err(|e| failure(e.to_string()))?;
+    Ok((next, presentation.cloned()))
 }

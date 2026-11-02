@@ -68,6 +68,12 @@ Esc 后 Run 门禁残留；最终新包完成接线 SDK 参数运行20、保存�
 IME、Web GUI、慢盘／Save Writing 联合门仍未关闭；原声明操作超当前profile的失败单列，
 不将本片称为全部S2或600/700存储交付。
 
+同日完成 PinShape 限定阶段：目标签名、原 wire 内核与附属 Pin 变化共用通用局部记录，
+当前 descriptor7／PinShape1 替换旧 PropertyTopology，不保留旧 reader。实际外部
+portable SDK 文件导入、模式变化／UndoRedo、运行 Value2、保存和新PID快照／复跑已验，
+Native／Chrome与完整格式门分报，见[PinShape证据](docs/evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
+局部删除、P/D生产联接、600/700长历史及回收仍继续，未据本片称S1或S5整体完成。
+
 ## 快速开始
 
 运行 Cell Editor：

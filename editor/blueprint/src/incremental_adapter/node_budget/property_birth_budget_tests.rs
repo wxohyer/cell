@@ -439,14 +439,12 @@ fn builtin_host_inventory_cold_shape_and_native_probe() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
-fn replay_fee_accessors_cover_owning_graph_node_property_and_value_sequences() {
+fn pin_shape_replay_budget_covers_actual_target_routes_and_rejects_sequence_delta() {
     let (asset, original, mut request, context) = fixture();
     let mut document = decode_program(&original.encode()).unwrap();
     let graph = document.main_graph;
-    let (_, _, collection) = parse_node_target(&request.target).unwrap();
     let definition = document.attachment.inline_definition_mut().unwrap();
     let definition_id = definition.id;
-    let selected_type = definition.types[0].id;
     let mut ids = SequenceIdGenerator::new(931_000_000);
     let mut format = NodeData::new(ids.generate(), NodeTemplate::FormatText);
     let output = format.pins.pop().unwrap();
@@ -505,130 +503,56 @@ fn replay_fee_accessors_cover_owning_graph_node_property_and_value_sequences() {
     let after = state.transition(&prepared.delta, false).unwrap();
     let current = after.as_any().unwrap().downcast_ref::<Working>().unwrap();
     assert_eq!(current.wires.as_ref().unwrap().edge_count(), 0);
-    let mut sequence = prepared.delta.clone();
-    for side in ["before", "after"] {
-        let d = &mut sequence["property_topology"][side]["data"];
-        for node in d["nodes"].as_array_mut().unwrap() {
-            if node["property"]["kind"] == "collection" {
-                let c = &node["property"]["value"];
-                node["property"] = serde_json::json!([
-                    "collection",
-                    [c["ty"], c["field"], c["variant"], c["body"], c["count"]]
-                ]);
-            }
-            *node = serde_json::json!([
-                node["id"],
-                node["template"],
-                node["title"],
-                node["enabled"],
-                node["property"],
-                node["format_text_arguments"],
-                node["pins"],
-                node.get("dynamic_pins")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!([]))
-            ]);
-        }
-        let p = &mut d["presentation"];
-        for route in p["routes"].as_object_mut().unwrap().values_mut() {
-            *route = serde_json::json!([
-                route["id"],
-                route["connection"],
-                route["points"],
-                route["name"]
-            ]);
-        }
-        *p = serde_json::json!([
-            p["nodes"],
-            p["comments"],
-            p["groups"],
-            p["group_pins"],
-            p["routes"]
-        ]);
-        *d = serde_json::json!([d["nodes"], d["connections"], d["presentation"]]);
-    }
-    let arguments = &mut sequence["property_topology"]["request"]["arguments"];
-    arguments["blueprint.property_name"] = serde_json::json!(["text", "blueprint.arguments"]);
-    arguments["blueprint.property_value"] = serde_json::json!(["integer", 1]);
-    // This is an accepted spelling of the current owning DTO, not a new reader.
-    property_topology::validate_persisted(asset, &sequence).unwrap();
-    let patch = &sequence["property_topology"];
-    assert_eq!(property_old_pins_value(&patch["request"], patch), 4);
+    let delta = prepared.delta.clone();
+    super::super::pin_shape::validate_persisted(asset, &delta).unwrap();
+    let patch = &delta["pin_shape"];
+    assert_eq!(patch["before"]["node"]["pins"].as_array().unwrap().len(), 4);
     assert_eq!(
-        property_signature_value(current, &patch["request"], patch)
-            .unwrap()
-            .pins,
-        3
-    );
-    // The untouched ArrayMake is also a legitimate tuple-form NodeProperty;
-    // its before count must remain visible when a selector computes arity.
-    let mut selector = request.clone();
-    selector.target = node_semantic_ref(
-        asset.into_raw(),
-        GraphTarget::Definition {
-            definition: definition_id,
-            graph,
-        },
-        collection,
-    );
-    selector.arguments.insert(
-        name("blueprint.property_name"),
-        SemanticValue::Text("blueprint.collection_type".into()),
-    );
-    selector.arguments.insert(
-        name("blueprint.property_value"),
-        crate::public_interface::pin_type_semantic(PinType::NamedType(selected_type)),
-    );
-    assert_eq!(
-        property_signature_value(current, &serde_json::to_value(&selector).unwrap(), patch)
-            .unwrap()
-            .pins,
-        property_signature_upper(current, &selector).unwrap().pins
-    );
-    assert_eq!(
-        property_relations::edges(current, Some(&sequence)).unwrap(),
-        1
-    );
-    let restored = after.transition(&sequence, true).unwrap();
-    assert_eq!(restored.encode(), before);
-    let sequence_upper =
-        transition_upper(current, &sequence, json_len(&sequence) as u64, true).unwrap();
-    assert!(
-        restored.retained_root_upper_bound().unwrap()
-            <= current.retained_native + sequence_upper.resident_bytes
-    );
-    let raw_before = &sequence["property_topology"]["before"]["data"];
-    let presentation = fee_field(raw_before, "presentation", 2).unwrap();
-    let route = fee_field(presentation, "routes", 4)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .values()
-        .next()
-        .unwrap();
-    assert_eq!(
-        fee_field(route, "points", 2)
-            .unwrap()
+        patch["removal"]["routes"][0]["points"]
             .as_array()
             .unwrap()
             .len(),
         64
     );
     assert_eq!(
-        fee_field(route, "name", 3).unwrap().as_str().unwrap().len(),
+        patch["removal"]["routes"][0]["name"]
+            .as_str()
+            .unwrap()
+            .len(),
         "old route name ".len() * 64
     );
+    let upper = transition_upper(current, &delta, json_len(&delta) as u64, true).unwrap();
     let (result, peak, allocated) =
         super::super::wire_patch::tests::noalloc_wire_hooks::measured_peak_bytes(|| {
-            after.transition(&sequence, true)
+            after.transition(&delta, true)
         });
-    assert!(result.is_ok());
+    let restored = result.unwrap();
+    assert_eq!(restored.encode(), before);
     assert!(
-        peak as u64 <= sequence_upper.staged_bytes,
-        "peak={peak} upper={sequence_upper:?}"
+        peak as u64 <= upper.staged_bytes,
+        "peak={peak} upper={upper:?}"
     );
     assert!(
-        allocated as u64 <= sequence_upper.work_units,
-        "allocated={allocated} upper={sequence_upper:?}"
+        allocated as u64 <= upper.work_units,
+        "allocated={allocated} upper={upper:?}"
+    );
+    // Owning documents still accept the independently tested struct-sequence
+    // grammar; the new nested persistence protocol is object-only, as promised.
+    let mut sequence = delta.clone();
+    let node = &patch["before"]["node"];
+    sequence["pin_shape"]["before"]["node"] = serde_json::json!([
+        node["id"],
+        node["template"],
+        node["title"],
+        node["enabled"],
+        node["property"],
+        node["format_text_arguments"],
+        node["pins"]
+    ]);
+    assert!(super::super::pin_shape::validate_persisted(asset, &sequence).is_err());
+    assert!(after.transition(&sequence, true).is_err());
+    assert_eq!(
+        after.encode(),
+        state.transition(&prepared.delta, false).unwrap().encode()
     );
 }

@@ -435,7 +435,14 @@ impl LibraryCallProperty {
         spec: &CallableSpec,
         reference: &ExactCallableRef,
     ) -> Result<(), DefinitionError> {
-        if self.error_mode == LibraryErrorMode::CaptureBusiness
+        Self::validate_error_mode_value(self.error_mode, spec, reference)
+    }
+    pub(crate) fn validate_error_mode_value(
+        mode: LibraryErrorMode,
+        spec: &CallableSpec,
+        reference: &ExactCallableRef,
+    ) -> Result<(), DefinitionError> {
+        if mode == LibraryErrorMode::CaptureBusiness
             && !library_call_can_capture_business_errors(spec, reference)
         {
             return Err(invalid(

@@ -105,7 +105,10 @@ impl PreviousPins {
 impl PinIdentitySource<'_> {
     pub(crate) fn defers_revision(self, request: &SemanticActionRequest) -> bool {
         matches!(self, Self::ProgramConfirmed(_))
-            && request.operation.as_str() == "blueprint.property_set"
+            && matches!(
+                request.operation.as_str(),
+                "blueprint.property_set" | "blueprint.library_error_mode"
+            )
     }
     pub(crate) fn previous_pins(self, pins: &[BlueprintPinId]) -> PreviousPins {
         match self {

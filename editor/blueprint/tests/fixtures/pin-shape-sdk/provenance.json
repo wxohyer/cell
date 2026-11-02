@@ -1,0 +1,63 @@
+{
+  "fixture": "PinShape real external SDK package",
+  "license": "CC0-1.0; see license.txt; SDK dependencies retain their original licenses",
+  "archive": {
+    "path": "pin-shape-sdk.cellfn",
+    "physical_bytes": 252722,
+    "physical_sha256": "80030fe346b194686f5597356d0c25aec1c167cd1b23994e226f35410e6c04a0",
+    "logical_package_digest": "sha256:3e20b827ce80a3f250e103c1a2b56f49166c1b4c4ea815be2dbf74c9618f82aa",
+    "original_task_archive": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-pinshape-20261102/main-integration/package/pin-shape-sdk.cellfn",
+    "copied_original_bytes": true,
+    "repacked": false
+  },
+  "module": {
+    "package_path": "code/pin-shape-sdk.wasm",
+    "bytes": 805236,
+    "sha256": "6684332a3747d94faedfe470bd37e3e9bef2355b7857fce4290e7ca1cf6455d8",
+    "profile": "cell.host.task.v1",
+    "abi_version": 1
+  },
+  "library": {
+    "id": "org.qa.pinshape.dynamic",
+    "namespace": "96751325-0827-49a9-b9e6-b0880b0a1e45",
+    "version": "1.0.0",
+    "function": "bounded",
+    "call_kind": "task",
+    "effect": "compute",
+    "capabilities": [
+      "cell.host.progress"
+    ],
+    "input": "value:Number, default2",
+    "output": "result:Number",
+    "declared_business_error": "org.qa.pinshape.dynamic.range"
+  },
+  "repository_sources": {
+    "guest_source": "guest/src/lib.rs",
+    "guest_source_sha256": "037faf9982ccd7db122e609b5d1be7ad519e99190847fe1f3449ad7c07c3154d",
+    "cargo_manifest": "guest/Cargo.toml",
+    "cargo_manifest_change": "Only SDK dependency location changed from original build absolute path to ../../../../../../blueprint_function; package archive remains untouched.",
+    "cargo_lock": "guest/Cargo.lock",
+    "cargo_lock_sha256": "77203a51865ca7cdab764673f713fa5a745102eb6f65532d79e1f8d22057117f",
+    "lock_changed": false
+  },
+  "native_support_comparison": {
+    "source": "../../support/pin_shape_sdk.rs",
+    "sha256": "0a0a382110c8ff680640a11af0349d869740daa5c3c16e99012f9f9da89921bc",
+    "same_function_namespace_body_inputs_outputs_errors_and_observation_flag": true,
+    "native_registered_capabilities": [],
+    "portable_guest_capabilities": [
+      "cell.host.progress"
+    ],
+    "difference": "Official cell.host.task.v1 requires exactly cell.host.progress. Portable source adds that explicit capability and guest/profile export flags. Its exact callable contract and WASM implementation are not interchangeable with the NativeLibrary registration contract."
+  },
+  "qa_receipts": {
+    "root": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-pinshape-20261102/main-integration/qa",
+    "build": "qualified-main-pin-guest2-guest-build.json",
+    "seal": "qualified-main-pin-guest2-seal.json",
+    "pack": "qualified-main-pin-guest4-pack.json",
+    "inspect": "qualified-main-pin-guest4-inspect.json",
+    "archive": "guest-archive-artifacts.json"
+  },
+  "copy_validation": "Original archive/source/lock/license bytes and embedded module SHA verified on copy. No Cargo, rebuild, seal or repack was performed for this repository fixture.",
+  "rebuild_policy": "A rebuild is a new exact implementation/package. Use a new output path and record new hashes; never silently replace this frozen archive."
+}

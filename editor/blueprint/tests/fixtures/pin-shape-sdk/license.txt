@@ -1,0 +1,7 @@
+SPDX-License-Identifier: CC0-1.0
+
+PinShape SDK QA fixture (guest source, package metadata and provenance).
+Dedicated to the public domain under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Cell SDK dependencies retain their original licenses.

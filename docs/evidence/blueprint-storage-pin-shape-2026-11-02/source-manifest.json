@@ -1,0 +1,312 @@
+{
+  "source_root": "/Volumes/App/worktrees/3dc9/Cell",
+  "main_head": "d909f3d7d805a12e00f925b8b5bc2a225bf1f4ab",
+  "baseline_41_manifest": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-pinshape-20261102/main-integration/main-integrated-manifest.json",
+  "baseline_41_hashes_preserved": true,
+  "baseline_production_rust_paths_preserved": 35,
+  "new_fixture_paths": [
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/README.md",
+      "exists": true,
+      "sha256": "f162c6f607d60e8597e4e12afa488a57afbc3dc0e08a2770d32f18617f515422",
+      "bytes": 4770
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/Cargo.lock",
+      "exists": true,
+      "sha256": "77203a51865ca7cdab764673f713fa5a745102eb6f65532d79e1f8d22057117f",
+      "bytes": 11995
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/Cargo.toml",
+      "exists": true,
+      "sha256": "053cd1c1f94dface4f43b590ee54ce97842594d4e54b3d38b812e9b7ddb326c6",
+      "bytes": 228
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/src/lib.rs",
+      "exists": true,
+      "sha256": "037faf9982ccd7db122e609b5d1be7ad519e99190847fe1f3449ad7c07c3154d",
+      "bytes": 869
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/license.txt",
+      "exists": true,
+      "sha256": "bef8a9fc57c6ce7523e04a71f04222e5663cf791880d4c705dbe7ffc1f19529a",
+      "bytes": 269
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/pin-shape-sdk.cellfn",
+      "exists": true,
+      "sha256": "80030fe346b194686f5597356d0c25aec1c167cd1b23994e226f35410e6c04a0",
+      "bytes": 252722
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/provenance.json",
+      "exists": true,
+      "sha256": "c84587210aa66f4ced6451b63df4b57a4fcfe2a42b536741e6fab6e5ec016392",
+      "bytes": 3213
+    }
+  ],
+  "all_paths": [
+    {
+      "path": "blueprint_definition/src/author_collections.rs",
+      "exists": true,
+      "sha256": "7c1da76fc97c458a5ae0b9ac3905e9ee0b6189a6f4453f7d502c8163d094a3de"
+    },
+    {
+      "path": "blueprint_definition/src/library_call.rs",
+      "exists": true,
+      "sha256": "ec6fbeeb654d2371cd590aaa6442a3295da8cda4afbe8def3a49e1804f266041"
+    },
+    {
+      "path": "blueprint_definition/src/presentation.rs",
+      "exists": true,
+      "sha256": "ddf22158601697e9848013b5834bde8cdf752032e553bf99d7f12dcf1c62a42d"
+    },
+    {
+      "path": "blueprint_definition/src/signature.rs",
+      "exists": true,
+      "sha256": "8d3d2ee60a4540aa7994857ff9656b23cc3e5cab713dd0b2beedf9c515444326"
+    },
+    {
+      "path": "editor/blueprint/src/author_signature.rs",
+      "exists": true,
+      "sha256": "07ce19b61386982dd71bf2d17a2a0d25529b9664fec71196b26839c9bb6c8484"
+    },
+    {
+      "path": "editor/blueprint/src/author_signature/raw_signature_projection.rs",
+      "exists": true,
+      "sha256": "117426c800c26ead3085633fc2a19a5c76d35c396a5bc371f40c9f2132b44018"
+    },
+    {
+      "path": "editor/blueprint/src/behavior.rs",
+      "exists": true,
+      "sha256": "b1a4b6feb878b8dd83b3bf614d4f1bcb050dd49e4e6afa148174e6e1c1bc477c"
+    },
+    {
+      "path": "editor/blueprint/src/graph_address.rs",
+      "exists": true,
+      "sha256": "04279803b12a3acbb34156d41eff7f8c1288b8334503c11aeaaef92b59783d06"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter.rs",
+      "exists": true,
+      "sha256": "c21f4fd66510c6f4ef69767f3f417ea2c66b1adc8f6014860d7751bb73d3e83d"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/current_members.rs",
+      "exists": true,
+      "sha256": "87100d9e57a82a63be4390d319bf3e527feb085177a8def017780cc4cb94a889"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_budget.rs",
+      "exists": true,
+      "sha256": "7ac04cc426f826027bc42c2fd2a9908b8c7166c350cfbcf9a40b999b88ef17e1"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_budget/pin_shape_budget.rs",
+      "exists": true,
+      "sha256": "1a417afe621b9945f364e2f95976ad0c577ff1c5c48ff7fa1e9b991768a8a75e"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_budget/property_birth_budget_tests.rs",
+      "exists": true,
+      "sha256": "37ac68c32d7c724d2c20955733c75c202a69f2819645a56c91ff379029c7b9c8"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_budget/property_relations.rs",
+      "exists": true,
+      "sha256": "c5675600b1e94a91ba766d3afb52fd8b03d0d4d319510a049682b1a3480acdec"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_budget/property_scope_budget.rs",
+      "exists": true,
+      "sha256": "4444a496a6a9e220cb0730454df780d8722b8e02870a69a65cbc30000d43e143"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_indexes.rs",
+      "exists": true,
+      "sha256": "87fb02953d9754c4ff3ccdb4225996baf2720412b248adfed3592e2100c3299a"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/node_insert.rs",
+      "exists": true,
+      "sha256": "765b40ac94dc3bf050b7a11aeebf0080d7bf6c869900b9c769f5d15b14474456"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
+      "exists": true,
+      "sha256": "a024e36e1ce3b0b8699f1249e15cb43a950b7b1f28e165f8297865d844de36ff"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/pin_shape_tests.rs",
+      "exists": true,
+      "sha256": "6882fca522566d4d652eddf8a4772720a09a0cb77fa19c4bd184cdce808c12c5"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/property_tests.rs",
+      "exists": true,
+      "sha256": "d82469da02a8c0238aa55e58b18f39a46f9b8fb1caab8e2801473acf3d89d576"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/property_topology.rs",
+      "exists": false,
+      "sha256": null
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/property_topology_tests.rs",
+      "exists": false,
+      "sha256": null
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/signature_metrics.rs",
+      "exists": true,
+      "sha256": "cc4a459e925093c6ddcb063b557db9bc15840362bdb6de3e0a99fe0b05cc91fc"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/wire_kernel.rs",
+      "exists": true,
+      "sha256": "180fee7d8e8f80c0b2e0b625cee1292cedf702b5f0a1d1e2f3baf1cc623db77d"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
+      "exists": true,
+      "sha256": "30c16cae89ba05a1e76540066744dc83bd11c908aee2a3b21b25fbbff1648ab5"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/wire_patch_tests.rs",
+      "exists": true,
+      "sha256": "0b16d8e05fcd91a8b17579774215eaf29cc4d3b7784a2280c98fa7388d81990a"
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter/wire_state.rs",
+      "exists": true,
+      "sha256": "033316eab6185cb9cc79c998f02244223f27daec4a97b435035a2966b3cf5caa"
+    },
+    {
+      "path": "editor/blueprint/src/inspector_schema.rs",
+      "exists": true,
+      "sha256": "7818d27a8a54dc6f4b180668e373bf98aa5680fcc9212c89173fbe9acec6a4ca"
+    },
+    {
+      "path": "editor/blueprint/src/library_error_authoring.rs",
+      "exists": true,
+      "sha256": "9f7e434730d2aa477782d14bf226bf45f7c92cd242208de3c5ed165702371224"
+    },
+    {
+      "path": "editor/blueprint/src/model.rs",
+      "exists": true,
+      "sha256": "07e911eb4b7b1576f9ef75cb2429c6138a18a74ef74103e19c0cd760ae323e6f"
+    },
+    {
+      "path": "editor/blueprint/src/project_adapter.rs",
+      "exists": true,
+      "sha256": "c19162df80140d0f131b824147938d132391002fbb6c33eab31a707ef14bf405"
+    },
+    {
+      "path": "editor/blueprint/src/property_pin_birth.rs",
+      "exists": true,
+      "sha256": "6eb660fa56a12e205ffc16b01b20c343b0603a528b7b8ec1dcfbb2a69055c49b"
+    },
+    {
+      "path": "editor/blueprint/tests/nodes_move_noop.rs",
+      "exists": true,
+      "sha256": "e112d9d08f4ea3c15271a4c9704dd00a16e99bafabee198928990b225d0abc0f"
+    },
+    {
+      "path": "editor/blueprint/tests/pin_shape_sdk_command.rs",
+      "exists": true,
+      "sha256": "2f54b252845dc6823fd19ef6714d3a107897b59c1e8d3e1fbe0842ca37644194"
+    },
+    {
+      "path": "editor/blueprint/tests/property_pin_birth_lifecycle.rs",
+      "exists": true,
+      "sha256": "7658a55c8a63e3c27076d6b749ff2e2e540874321b17edd657abcf4167e7406c"
+    },
+    {
+      "path": "editor/blueprint/tests/support/pin_shape_sdk.rs",
+      "exists": true,
+      "sha256": "0a0a382110c8ff680640a11af0349d869740daa5c3c16e99012f9f9da89921bc"
+    },
+    {
+      "path": "editor/blueprint/tests/wire_reference_loop.rs",
+      "exists": true,
+      "sha256": "f2439ecbd654136359bcc15c05f01902c667117f4e72bae3a3f0988f60a4e715"
+    },
+    {
+      "path": "scripts/check_format_baseline.py",
+      "exists": true,
+      "sha256": "223cf5e42660a232f791bf8540ece35e293ce8e071f3ee2533a0c884e5a08f4b"
+    },
+    {
+      "path": "docs/architecture/format-baseline-registry.json",
+      "exists": true,
+      "sha256": "b548315685b62b4a138c4e3f94a3f1a62e16f68bdcc96f6d86b912c711d03b1b"
+    },
+    {
+      "path": "scripts/tests/format_enum_parameter/profiles/reviewed-declaration-shapes.json",
+      "exists": true,
+      "sha256": "463550a9107c48483b45080c9b554840e0f61582b0dbfd07aa1b3bef2c73af6f"
+    },
+    {
+      "path": "docs/architecture/format-baseline.md",
+      "exists": true,
+      "sha256": "a30a01359b29a82bab4377125e290b6906d7f3eec4e52b79a4564b12ece617ad"
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/README.md",
+      "exists": true,
+      "sha256": "f162c6f607d60e8597e4e12afa488a57afbc3dc0e08a2770d32f18617f515422",
+      "bytes": 4770
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/Cargo.lock",
+      "exists": true,
+      "sha256": "77203a51865ca7cdab764673f713fa5a745102eb6f65532d79e1f8d22057117f",
+      "bytes": 11995
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/Cargo.toml",
+      "exists": true,
+      "sha256": "053cd1c1f94dface4f43b590ee54ce97842594d4e54b3d38b812e9b7ddb326c6",
+      "bytes": 228
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/guest/src/lib.rs",
+      "exists": true,
+      "sha256": "037faf9982ccd7db122e609b5d1be7ad519e99190847fe1f3449ad7c07c3154d",
+      "bytes": 869
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/license.txt",
+      "exists": true,
+      "sha256": "bef8a9fc57c6ce7523e04a71f04222e5663cf791880d4c705dbe7ffc1f19529a",
+      "bytes": 269
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/pin-shape-sdk.cellfn",
+      "exists": true,
+      "sha256": "80030fe346b194686f5597356d0c25aec1c167cd1b23994e226f35410e6c04a0",
+      "bytes": 252722
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/pin-shape-sdk/provenance.json",
+      "exists": true,
+      "sha256": "c84587210aa66f4ced6451b63df4b57a4fcfe2a42b536741e6fab6e5ec016392",
+      "bytes": 3213
+    }
+  ],
+  "all_path_count": 48,
+  "archive_original_bytes_preserved": true,
+  "archive_repacked": false,
+  "guest_source_lock_license_equal_original_and_embedded": true,
+  "relative_sdk_dependency": "../../../../../../blueprint_function",
+  "rustfmt_check": "PASS fixture guest source",
+  "diff_check": "PASS tracked diff and explicit whitespace/newline check for all new text files",
+  "docs_check": "PASS 1011 Markdown files",
+  "harness_or_include_added": false,
+  "cargo_run": false,
+  "app_rebuilt": false,
+  "joint_written": false
+}

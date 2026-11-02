@@ -821,11 +821,41 @@ fn library_context_choices(bindings: &[crate::BindingDeclaration]) -> Vec<Refere
     );
     result
 }
-fn context_valid(ctx: &InspectorContext) -> bool {
+#[derive(Clone, Copy)]
+struct ChoiceContext<'a> {
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    definition: &'a crate::BlueprintDefinition,
+    host_specs: &'a [blueprint::HostOperationSpec],
+    library_bindings: Option<&'a LibraryBindingContext>,
+}
+impl<'a> From<&'a InspectorContext> for ChoiceContext<'a> {
+    fn from(ctx: &'a InspectorContext) -> Self {
+        Self {
+            document: ctx.document,
+            graph: ctx.graph,
+            definition: &ctx.definition,
+            host_specs: &ctx.host_specs,
+            library_bindings: ctx.library_bindings.as_ref(),
+        }
+    }
+}
+fn choice_context_valid(ctx: &ChoiceContext<'_>) -> bool {
     matches!(ctx.graph,crate::GraphTarget::Definition{definition,graph} if definition==ctx.definition.id&&ctx.definition.graph(graph).is_some())
+}
+fn context_valid(ctx: &InspectorContext) -> bool {
+    choice_context_valid(&ctx.into())
 }
 fn port_ref(
     ctx: &InspectorContext,
+    group: &str,
+    owner: impl std::fmt::Display,
+    port: crate::PortId,
+) -> cell_semantics::SemanticValue {
+    choice_port_ref(&ctx.into(), group, owner, port)
+}
+fn choice_port_ref(
+    ctx: &ChoiceContext<'_>,
     group: &str,
     owner: impl std::fmt::Display,
     port: crate::PortId,
@@ -937,7 +967,13 @@ fn library_context<'a>(
     node: &BlueprintNode,
     ctx: &'a InspectorContext,
 ) -> Result<LibraryContextParts<'a>, String> {
-    if !context_valid(ctx) {
+    library_choice_context(node, &ctx.into())
+}
+fn library_choice_context<'a>(
+    node: &BlueprintNode,
+    ctx: &ChoiceContext<'a>,
+) -> Result<LibraryContextParts<'a>, String> {
+    if !choice_context_valid(ctx) {
         return Err("函数库字段上下文已失效或属于另一份定义".into());
     }
     let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
@@ -1560,9 +1596,38 @@ fn library_edit(
 }
 
 pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Vec<ReferenceChoice> {
+    choice_values(node, field, &ctx.into())
+}
+/// The owning author reducer borrows the same eligible choices as Inspector.
+/// This grants no source/command permission and never clones a Definition.
+pub(crate) fn signature_choices(
+    node: &BlueprintNode,
+    field: Field,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    definition: &crate::BlueprintDefinition,
+    host_specs: &[blueprint::HostOperationSpec],
+) -> Vec<ReferenceChoice> {
+    choice_values(
+        node,
+        field,
+        &ChoiceContext {
+            document,
+            graph,
+            definition,
+            host_specs,
+            library_bindings: None,
+        },
+    )
+}
+fn choice_values(
+    node: &BlueprintNode,
+    field: Field,
+    ctx: &ChoiceContext<'_>,
+) -> Vec<ReferenceChoice> {
     use crate::{NodeProperty as P, NodeTemplate as T};
     use cell_semantics::SemanticValue as V;
-    if !context_valid(ctx) {
+    if !choice_context_valid(ctx) {
         return Vec::new();
     }
     let d = &ctx.definition;
@@ -1586,9 +1651,11 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
     }
     match field {
         Field::LibraryContext => {
-            if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| spec.host_context.is_some()) {
+            if library_choice_context(node, ctx)
+                .is_ok_and(|(_, _, spec, _)| spec.host_context.is_some())
+            {
                 let (_, _, spec, _) =
-                    library_context(node, ctx).expect("validated library context");
+                    library_choice_context(node, ctx).expect("validated library context");
                 let context = spec.host_context.expect("context callable");
                 let Some(expected) = context.bound_object_kind() else {
                     result.push(ReferenceChoice {
@@ -1642,7 +1709,7 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
             }
         }
         Field::LibraryErrorMode => {
-            if library_context(node, ctx).is_ok_and(|(_, _, spec, reference)| {
+            if library_choice_context(node, ctx).is_ok_and(|(_, _, spec, reference)| {
                 crate::library_error_authoring::capture_business_eligible(spec, reference)
             }) {
                 result.extend([
@@ -1914,7 +1981,7 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                         for p in &event.parameters {
                             result.push(ReferenceChoice {
                                 label: format!("{} / {}", event.name, p.name),
-                                value: port_ref(ctx, "events", event.id, p.id),
+                                value: choice_port_ref(ctx, "events", event.id, p.id),
                             });
                         }
                     }
@@ -1923,7 +1990,7 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                     for p in &export.inputs {
                         result.push(ReferenceChoice {
                             label: format!("{} / {}", export.name, p.name),
-                            value: port_ref(ctx, "interfaces", export.id, p.id),
+                            value: choice_port_ref(ctx, "interfaces", export.id, p.id),
                         });
                     }
                 }

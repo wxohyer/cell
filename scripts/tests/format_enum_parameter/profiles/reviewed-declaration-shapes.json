@@ -176,7 +176,11 @@
         "history_ledger",
         ":",
         ":",
+        "{",
         "HistoryLedger",
+        ",",
+        "reserve_reuse_tree_insert",
+        "}",
         ";"
       ],
       "attributes": []

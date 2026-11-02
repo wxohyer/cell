@@ -5,12 +5,18 @@ use super::*;
 use blueprint_definition::{EventHandlerDeclaration, EventId, GroupPin, HandlerId};
 type Comments = PersistentAuthorMap<PresentationId, CommentBox>;
 type GroupPins = PersistentAuthorMap<PresentationId, Vec<GroupPin>>;
+#[derive(Clone, Copy)]
+struct GraphAuxMetrics {
+    fixed_text: u64,
+    group_pins: usize,
+}
 #[derive(Clone)]
 pub(super) struct CurrentMembers {
     comments: PersistentAuthorMap<GraphId, Comments>,
     group_pins: PersistentAuthorMap<GraphId, GroupPins>,
     events: ordered_members::OrderedMembers<EventId, EventDeclaration>,
     handlers: ordered_members::OrderedMembers<HandlerId, EventHandlerDeclaration>,
+    fixed_presentation_text: PersistentAuthorMap<GraphId, GraphAuxMetrics>,
     pub(super) references: node_indexes::ReverseReferences,
     retained_native: u64,
 }
@@ -21,11 +27,46 @@ impl CurrentMembers {
             group_pins: Default::default(),
             events: Default::default(),
             handlers: Default::default(),
-            references: node_indexes::ReverseReferences::cold(definition),
+            fixed_presentation_text: Default::default(),
+            references: node_indexes::ReverseReferences::cold(definition)?,
             retained_native: 0,
         };
         let mut native = 0;
         for graph in &definition.graphs {
+            let fixed = graph
+                .data
+                .presentation
+                .comments
+                .values()
+                .map(|c| c.title.len() as u64)
+                .chain(
+                    graph
+                        .data
+                        .presentation
+                        .groups
+                        .values()
+                        .map(|g| g.title.len() as u64),
+                )
+                .try_fold(0u64, |n, l| {
+                    n.checked_add(l)
+                        .ok_or_else(|| invalid("presentation text source overflow"))
+                })?;
+            current.fixed_presentation_text = current
+                .fixed_presentation_text
+                .inserted(
+                    graph.id,
+                    GraphAuxMetrics {
+                        fixed_text: fixed,
+                        group_pins: graph
+                            .data
+                            .presentation
+                            .group_pins
+                            .values()
+                            .map(Vec::len)
+                            .sum(),
+                    },
+                )
+                .0;
             let mut comments = Comments::default();
             let mut pins = GroupPins::default();
             for (id, value) in &graph.data.presentation.comments {
@@ -71,6 +112,7 @@ impl CurrentMembers {
         current.retained_native = node_budget::sum(&[
             native,
             current.references.retained_native()?,
+            node_budget::map::<GraphId, GraphAuxMetrics>(current.fixed_presentation_text.len())?,
             node_budget::map::<GraphId, Comments>(current.comments.len())?,
             node_budget::map::<GraphId, GroupPins>(current.group_pins.len())?,
             node_budget::map::<EventId, ordered_members::Slot<EventId, EventDeclaration>>(
@@ -83,6 +125,16 @@ impl CurrentMembers {
         ])?;
         Ok(current)
     }
+    pub(super) fn fixed_presentation_text(&self, graph: GraphId) -> u64 {
+        self.fixed_presentation_text
+            .get(&graph)
+            .map_or(0, |m| m.fixed_text)
+    }
+    pub(super) fn group_pin_count(&self, graph: GraphId) -> usize {
+        self.fixed_presentation_text
+            .get(&graph)
+            .map_or(0, |m| m.group_pins)
+    }
     pub(super) fn retained_native(&self) -> u64 {
         self.retained_native
     }
@@ -93,6 +145,110 @@ impl CurrentMembers {
         self.group_pins
             .get(&graph)
             .expect("current graph group Pins")
+    }
+    pub(super) fn group_pin_paths_upper(
+        &self,
+        graph: GraphId,
+        rows: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        if rows == 0 {
+            return Ok(Default::default());
+        }
+        let upper = wire_state::map_edit_upper(self.group_pins(graph), rows)?;
+        upper
+            .checked_add(wire_state::map_operations_at::<GraphId, GroupPins>(
+                self.group_pins.height(),
+                self.group_pins.len(),
+                0,
+                rows,
+                0,
+            )?)
+            .and_then(|u| {
+                u.checked_add(
+                    wire_state::map_operations_at::<GraphId, GraphAuxMetrics>(
+                        self.fixed_presentation_text.height(),
+                        self.fixed_presentation_text.len(),
+                        0,
+                        rows,
+                        0,
+                    )
+                    .map_err(|_| {
+                        blueprint_definition::author_collections::CollectionError::Budget
+                    })?,
+                )
+            })
+            .map_err(|_| invalid("group Pin graph path overflow"))
+    }
+    pub(super) fn replace_group_pins(
+        &self,
+        graph: GraphId,
+        group: PresentationId,
+        expected: Option<&[GroupPin]>,
+        replacement: Option<&[GroupPin]>,
+    ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
+        let old = self.group_pins(graph);
+        if old.get(&group).map(Vec::as_slice) != expected {
+            return Err(invalid("current group Pin row differs"));
+        }
+        if replacement.is_some_and(|p| p.is_empty()) {
+            return Err(invalid("retired group Pin row must be absent"));
+        }
+        let before_native = old
+            .get(&group)
+            .map_or(Ok(0), |v| node_budget::native(v, false))?;
+        let replacement_owned = replacement.map(|v| v.to_vec());
+        let after_native = replacement_owned
+            .as_ref()
+            .map_or(Ok(0), |v| node_budget::native(v, false))?;
+        let (members, a) = match replacement_owned {
+            Some(v) => old.inserted(group, v),
+            None => old.removed(&group),
+        };
+        let (references, b) = self.references.replace_group_pin_row(
+            graph,
+            group,
+            expected.unwrap_or(&[]),
+            replacement.unwrap_or(&[]),
+        )?;
+        let mut next = self.clone();
+        next.retained_native = self
+            .retained_native
+            .checked_sub(before_native)
+            .and_then(|n| {
+                n.checked_sub(node_budget::map::<PresentationId, Vec<GroupPin>>(old.len()).ok()?)
+            })
+            .and_then(|n| n.checked_sub(self.references.retained_native().ok()?))
+            .and_then(|n| n.checked_add(after_native))
+            .and_then(|n| {
+                n.checked_add(
+                    node_budget::map::<PresentationId, Vec<GroupPin>>(members.len()).ok()?,
+                )
+            })
+            .and_then(|n| n.checked_add(references.retained_native().ok()?))
+            .ok_or_else(|| invalid("current group Pin native overflow"))?;
+        let (root, c) = self.group_pins.inserted(graph, members);
+        next.group_pins = root;
+        let mut metrics = *self
+            .fixed_presentation_text
+            .get(&graph)
+            .ok_or_else(|| invalid("current graph aux source missing"))?;
+        metrics.group_pins = metrics
+            .group_pins
+            .checked_sub(expected.map_or(0, |p| p.len()))
+            .and_then(|n| n.checked_add(replacement.map_or(0, |p| p.len())))
+            .ok_or_else(|| invalid("current group Pin count overflow"))?;
+        let (counts, d) = self.fixed_presentation_text.inserted(graph, metrics);
+        next.fixed_presentation_text = counts;
+        next.references = references;
+        let work = a
+            .checked_add(b)
+            .and_then(|w| w.checked_add(c))
+            .and_then(|w| w.checked_add(d))
+            .map_err(|_| invalid("current group Pin work overflow"))?;
+        Ok((next, work))
     }
     pub(super) fn events(&self) -> impl Clone + ExactSizeIterator<Item = &EventDeclaration> {
         self.events.iter().map(|(_, v)| v)
@@ -157,6 +313,7 @@ pub(super) fn opening_upper(
         )?,
     ])?;
     let graph_roots = node_budget::sum(&[
+        node_budget::map::<GraphId, GraphAuxMetrics>(DefinitionLimits::default().graphs)?,
         node_budget::map::<GraphId, Comments>(DefinitionLimits::default().graphs)?,
         node_budget::map::<GraphId, GroupPins>(DefinitionLimits::default().graphs)?,
     ])?;

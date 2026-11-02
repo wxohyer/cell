@@ -183,6 +183,26 @@ impl<K, V> PersistentAuthorMap<K, V> {
             .ok_or(CollectionError::Budget)?;
         shallow_upper::<K, V>(branches, count)
     }
+    /// Allocation-free ordered borrowing for source/budget inspection. The
+    /// private immutable AVL bounds recursion by its real height; each payload
+    /// callback may stop the visit without changing the root or its values.
+    pub fn try_visit_borrowed<E>(
+        &self,
+        mut visit: impl FnMut(&K, &V) -> Result<(), E>,
+    ) -> Result<(), E> {
+        fn walk<K, V, E>(
+            node: Option<&Node<K, V>>,
+            visit: &mut impl FnMut(&K, &V) -> Result<(), E>,
+        ) -> Result<(), E> {
+            let Some(node) = node else {
+                return Ok(());
+            };
+            walk(node.left.0.as_deref(), visit)?;
+            visit(&node.key, &node.value)?;
+            walk(node.right.0.as_deref(), visit)
+        }
+        walk(self.0.as_deref(), &mut visit)
+    }
     pub fn iter(&self) -> MapIter<'_, K, V> {
         let mut iter = MapIter {
             stack: Vec::with_capacity(self.height()),

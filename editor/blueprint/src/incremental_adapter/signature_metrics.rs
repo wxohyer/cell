@@ -266,6 +266,8 @@ pub(super) struct SignatureMetrics {
     >,
     sources: BTreeMap<SignatureSliceKey, SignatureSliceMeasure>,
     source_owner_native: usize,
+    selection_native: u64,
+    selection_work: u64,
     type_lookup_scan_items: usize,
     type_lookup_stage_native: usize,
     max_callable_entries: usize,
@@ -308,6 +310,8 @@ impl SignatureMetrics {
             callables: BTreeMap::new(),
             sources: BTreeMap::new(),
             source_owner_native: 0,
+            selection_native: 0,
+            selection_work: 0,
             type_lookup_scan_items: 0,
             type_lookup_stage_native: 0,
             max_callable_entries: 0,
@@ -360,6 +364,10 @@ impl SignatureMetrics {
         }
         result.sort_metadata_nodes = metadata as u64;
         result.build(reserve)?;
+        let selection =
+            selection_source_upper(result.base.document.definition(), &result.hosts.catalog);
+        result.selection_native = selection.0?;
+        result.selection_work = selection.1?;
         result.library_source_native =
             node_budget::native(&result.base.document.definition().library_imports, true)?;
         Ok(Arc::new(result))
@@ -449,6 +457,62 @@ impl SignatureMetrics {
             node,
             self.hosts.as_ref(),
         )
+    }
+    pub(super) fn static_shape(
+        &self,
+        node: NodeId,
+        template: NodeTemplate,
+        arguments: usize,
+    ) -> Result<SignatureShape, DefinitionError> {
+        if template.has_dynamic_signature() {
+            return Err(DefinitionError::InvalidNode(node));
+        }
+        self.recipe_shape(&blueprint_definition::declared_pin_layout_recipe(
+            template, arguments, node,
+        )?)
+    }
+    pub(super) fn library_shape_key(
+        &self,
+        import: blueprint_definition::LibraryImportId,
+        function: &str,
+        mode: LibraryErrorMode,
+    ) -> Result<SignatureShape, DefinitionError> {
+        let (i, f, exact) = self
+            .callables
+            .get(&import)
+            .and_then(|v| v.get(function))
+            .ok_or_else(|| {
+                DefinitionError::InvalidDeclaration("library shape exact source missing".into())
+            })?;
+        let import = &self.base.document.definition().library_imports[*i];
+        let spec = &import.library.functions[*f];
+        let exact = &import.callables[exact.ok_or_else(|| {
+            DefinitionError::InvalidDeclaration("library exact reference missing".into())
+        })?];
+        let recipe = blueprint_definition::library_pin_layout_recipe(import, spec, exact, mode)?;
+        self.recipe_shape(&recipe)
+    }
+    pub(super) fn mode_shape(
+        &self,
+        node: &NodeData,
+        mode: LibraryErrorMode,
+    ) -> Result<SignatureShape, DefinitionError> {
+        let NodeProperty::LibraryCall(property) = &node.property else {
+            return Err(DefinitionError::InvalidDeclaration(
+                "error mode requires LibraryCall".into(),
+            ));
+        };
+        let (import, spec, reference) =
+            blueprint_definition::SignatureLookup::library_callable(self, property)?;
+        if !crate::library_error_authoring::capture_business_eligible(spec, reference) {
+            return Err(DefinitionError::InvalidDeclaration(
+                "business error mode source is not eligible".into(),
+            ));
+        }
+        let recipe = blueprint_definition::library_call_recipe_with_mode(
+            import, spec, reference, property, mode,
+        )?;
+        self.recipe_shape(&recipe)
     }
     pub(super) fn shape(
         &self,
@@ -1017,6 +1081,9 @@ impl SignatureMetrics {
                 })
                 .sum::<usize>()
     }
+    pub(super) fn selection_upper(&self) -> (u64, u64) {
+        (self.selection_native, self.selection_work)
+    }
     pub(super) fn source_owner_native(&self) -> usize {
         self.source_owner_native
     }
@@ -1441,4 +1508,112 @@ mod tests {
             );
         }
     }
+}
+
+fn selection_source_upper(
+    definition: &BlueprintDefinition,
+    hosts: &[blueprint::HostOperationSpec],
+) -> (
+    Result<u64, ProjectCommandError>,
+    Result<u64, ProjectCommandError>,
+) {
+    let mut count = 0u64;
+    let mut labels = 0u64;
+    let mut overflow = false;
+    let mut add = |bytes: usize| match (count.checked_add(1), labels.checked_add(bytes as u64)) {
+        (Some(c), Some(l)) => {
+            count = c;
+            labels = l
+        }
+        _ => overflow = true,
+    };
+    for value in &definition.variables {
+        add(value.name.len());
+    }
+    for value in &definition.bindings {
+        add(value.name.len());
+    }
+    for value in &definition.events {
+        add(value.name.len());
+        for port in &value.parameters {
+            add(value.name.len() + port.name.len() + 3);
+        }
+    }
+    for value in &definition.interfaces {
+        add(value.name.len());
+        for port in value.inputs.iter().chain(&value.outputs) {
+            add(value.name.len() + port.name.len() + 3);
+        }
+    }
+    for graph in &definition.graphs {
+        for local in &graph.locals {
+            add(local.name.len());
+        }
+    }
+    fn ty(value: &TypeDeclaration, prefix: usize, add: &mut impl FnMut(usize)) {
+        add(prefix + value.name.len() + 3);
+        match &value.body {
+            TypeDeclarationKind::Struct { fields } => {
+                for f in fields {
+                    add(f.name.len());
+                }
+            }
+            TypeDeclarationKind::Enum { variants } => {
+                for v in variants {
+                    add(v.name.len());
+                }
+            }
+            _ => {}
+        }
+    }
+    for value in &definition.types {
+        ty(value, 0, &mut add);
+    }
+    for library in &definition.library_imports {
+        for value in &library.library.types {
+            ty(value, library.library.name.len(), &mut add);
+        }
+    }
+    for import in &definition.imports {
+        add(import.name.len());
+        for value in &import.signature.required_types {
+            ty(value, import.name.len(), &mut add);
+        }
+        for library in &import.signature.required_library_types {
+            for value in &library.library.types {
+                ty(
+                    value,
+                    import.name.len() + library.library.name.len() + 3,
+                    &mut add,
+                );
+            }
+        }
+    }
+    for host in hosts {
+        add(host.operation.identifier().len() + 24);
+    }
+    drop(add);
+    let error = || super::invalid("signature selector source upper overflow");
+    if overflow {
+        return (Err(error()), Err(error()));
+    }
+    // Static scalar/null/mode choices belong to this closed Inspector grammar;
+    // 32KiB is its fixed envelope. Variable choices pay actual source names and
+    // typed Reference/PinType object slots, including sparse first BTree nodes.
+    let tree = (11
+        * (size_of::<cell_semantics::SemanticName>() + size_of::<cell_semantics::SemanticValue>())
+        + 12 * size_of::<usize>()
+        + 256) as u64;
+    let one = tree * 3 + 8 * size_of::<cell_semantics::SemanticValue>() as u64 + 4096;
+    let native = count
+        .checked_mul(one)
+        .and_then(|n| labels.checked_mul(4).and_then(|l| n.checked_add(l)))
+        .and_then(|n| n.checked_add(32768))
+        .ok_or_else(error);
+    let work = count
+        .checked_mul(4096)
+        .and_then(|n| labels.checked_mul(8).and_then(|l| n.checked_add(l)))
+        .and_then(|n| n.checked_add(32768))
+        .ok_or_else(error);
+    (native, work)
 }

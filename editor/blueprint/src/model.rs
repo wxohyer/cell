@@ -303,40 +303,31 @@ impl BlueprintEditor {
         id
     }
     pub fn add_format_text_argument(&mut self, id: NodeId) -> bool {
-        let Some(node) = self.node_mut(id) else {
+        let Some(count) = self
+            .node(id)
+            .filter(|n| n.template == NodeTemplate::FormatText)
+            .map(|n| n.format_text_arguments.saturating_add(1))
+        else {
             return false;
         };
-        if node.template != NodeTemplate::FormatText || node.format_text_arguments >= 8 {
-            return false;
-        }
-        let output_index = node.format_text_arguments + 1;
-        node.pin_ids
-            .insert(output_index, SystemIdGenerator.generate());
-        node.format_text_arguments += 1;
-        node.size.y += 28.0;
-        for connection in &mut self.connections {
-            if connection.from_node == id && connection.from_pin == output_index {
-                connection.from_pin += 1;
-            }
-        }
-        true
+        self.set_format_text_arguments(id, count)
     }
-
-    /// Resize Format Text inputs while retaining surviving pin identities and the output pin.
+    /// Resize Format Text inputs through the same target-only author layout
+    /// used by Project PinShape. Connection indices are merely this view's DTO.
     pub fn set_format_text_arguments(&mut self, id: NodeId, count: usize) -> bool {
         let Some(node) = self.node(id) else {
             return false;
         };
-        if node.template != NodeTemplate::FormatText || !(1..=8).contains(&count) {
+        if node.template != NodeTemplate::FormatText {
             return false;
         }
         let old = node.format_text_arguments;
-        if count >= old {
-            for _ in old..count {
-                self.add_format_text_argument(id);
-            }
-            return true;
-        }
+        let Some(pins) = format_text_pin_layout(&node.pin_ids, old, count, |_| {
+            Ok::<_, std::convert::Infallible>(SystemIdGenerator.generate())
+        })
+        .expect("infallible editor Pin allocation") else {
+            return false;
+        };
         self.connections
             .retain(|edge| !(edge.to_node == id && edge.to_pin > count && edge.to_pin <= old));
         for edge in &mut self.connections {
@@ -345,9 +336,9 @@ impl BlueprintEditor {
             }
         }
         let node = self.node_mut(id).expect("validated node");
-        node.pin_ids.drain(count + 1..old + 1);
+        node.pin_ids = pins;
         node.format_text_arguments = count;
-        node.size.y -= (old - count) as f32 * 28.;
+        node.size.y = format_text_height(node.size.y, old, count);
         true
     }
 
@@ -1176,4 +1167,35 @@ mod tests {
             "R 0.1 G 0.2 B 0.3 A 0.4"
         );
     }
+}
+
+/// Existing surviving inputs and output keep identity; only genuinely new
+/// final slots invoke the caller's confirmed (or Draft) allocation source.
+pub(crate) fn format_text_pin_layout<E>(
+    current: &[BlueprintPinId],
+    old: usize,
+    new: usize,
+    mut fresh: impl FnMut(usize) -> Result<BlueprintPinId, E>,
+) -> Result<Option<Vec<BlueprintPinId>>, E> {
+    if !(1..=8).contains(&old) || !(1..=8).contains(&new) || current.len() != old + 2 {
+        return Ok(None);
+    }
+    let mut pins = Vec::with_capacity(new + 2);
+    pins.extend_from_slice(&current[..=old.min(new)]);
+    for index in old + 1..=new {
+        pins.push(fresh(index)?);
+    }
+    pins.push(current[old + 1]);
+    Ok(Some(pins))
+}
+pub(crate) fn format_text_height(mut height: f32, old: usize, new: usize) -> f32 {
+    // Preserve the existing f32 operation order, including exact Undo witnesses.
+    if new >= old {
+        for _ in old..new {
+            height += 28.;
+        }
+    } else {
+        height -= (old - new) as f32 * 28.;
+    }
+    height
 }

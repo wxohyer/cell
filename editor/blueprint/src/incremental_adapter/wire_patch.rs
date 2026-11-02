@@ -30,15 +30,7 @@ pub(super) struct PinWitness {
     direction: PinDirection,
     data_type: PinType,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RemovedRun {
-    #[serde(deserialize_with = "required_nullable")]
-    left: Option<EdgeKey>,
-    #[serde(deserialize_with = "required_nullable")]
-    right: Option<EdgeKey>,
-    edges: Vec<ConnectionData>,
-}
+pub(super) use super::wire_kernel::RemovedRun;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct InsertedEdge {
@@ -323,52 +315,9 @@ impl Working {
         }
         #[cfg(test)]
         PLAN_ENUMERATED_EDGES.with(|n| n.set(n.get() + keys.len()));
-        let mut runs = Vec::new();
-        let mut routes = BTreeMap::new();
-        for key in &keys {
-            let link = wires
-                .edges
-                .get(key)
-                .ok_or_else(|| invalid("wire adjacency edge missing"))?;
-            if let Some(id) = wires.edge_route.get(key) {
-                routes.insert(
-                    *id,
-                    wires
-                        .routes
-                        .get(id)
-                        .ok_or_else(|| invalid("wire reverse route missing"))?
-                        .clone(),
-                );
-            }
-            if link.previous.is_some_and(|p| keys.contains(&p)) {
-                continue;
-            }
-            let mut cursor = Some(*key);
-            let mut edges = Vec::new();
-            let right;
-            loop {
-                let current = cursor.ok_or_else(|| invalid("wire run cursor missing"))?;
-                let link = wires
-                    .edges
-                    .get(&current)
-                    .ok_or_else(|| invalid("wire run edge missing"))?;
-                edges.push(link.edge.clone());
-                cursor = link.next;
-                if cursor.is_none_or(|next| !keys.contains(&next)) {
-                    right = cursor;
-                    break;
-                }
-                if edges.len() > keys.len() {
-                    return Err(invalid("wire chain cycle"));
-                }
-            }
-            runs.push(RemovedRun {
-                left: link.previous,
-                right,
-                edges,
-            });
-        }
-        runs.sort_by_key(|r| EdgeKey::from(&r.edges[0]));
+        let removal = super::wire_kernel::plan_removal(wires, &keys)?;
+        let runs = removal.runs;
+        let routes = removal.routes;
         let mut tail = wires.tail;
         while let Some(key) = tail {
             if !keys.contains(&key) {
@@ -395,7 +344,7 @@ impl Working {
                     edge,
                     previous: tail,
                 }),
-                removed_routes: routes.into_values().collect(),
+                removed_routes: routes,
             },
         };
         delta.validate_shape()?;
@@ -441,14 +390,7 @@ impl Working {
             if delta.is_noop() {
                 return Ok(self.clone());
             }
-            for route in &p.removed_routes {
-                wires.remove_route(route)?;
-            }
-            for run in &p.removed_runs {
-                for edge in &run.edges {
-                    wires.remove_edge(EdgeKey::from(edge))?;
-                }
-            }
+            super::wire_kernel::remove(&mut wires, &p.removed_runs, &p.removed_routes)?;
             if let Some(insert) = &p.inserted {
                 wires.insert_between(&insert.edge, insert.previous, None)?;
             }
@@ -474,13 +416,7 @@ impl Working {
                 }
                 wires.remove_edge(key)?;
             }
-            for run in &p.removed_runs {
-                let mut previous = run.left;
-                for edge in &run.edges {
-                    wires.insert_between(edge, previous, run.right)?;
-                    previous = Some(EdgeKey::from(edge));
-                }
-            }
+            super::wire_kernel::restore_edges(&mut wires, &p.removed_runs)?;
             for route in &p.removed_routes {
                 let presentation = &self
                     .base
@@ -594,127 +530,20 @@ fn wire_diff(
     after: &GraphWireState,
     reverse: bool,
 ) -> Result<SemanticDiff, ProjectCommandError> {
-    let target = delta.target()?;
-    let p = &delta.wire_patch;
-    let (old, new) = if reverse {
-        (after, before)
-    } else {
-        (before, after)
-    };
-    let mut keys = BTreeSet::new();
-    for run in &p.removed_runs {
-        keys.extend(run.edges.iter().map(EdgeKey::from));
-        keys.extend(run.left);
-        keys.extend(run.right);
-    }
-    if let Some(i) = &p.inserted {
+    let mut keys = super::wire_kernel::affected_keys(&delta.wire_patch.removed_runs);
+    if let Some(i) = &delta.wire_patch.inserted {
         keys.insert(EdgeKey::from(&i.edge));
         keys.extend(i.previous);
     }
-    let mut changes = Vec::new();
-    let mut records = BTreeMap::new();
-    for key in keys {
-        let a = old.edges.get(&key);
-        let b = new.edges.get(&key);
-        let edge = a
-            .or(b)
-            .ok_or_else(|| invalid("wire diff edge missing"))?
-            .edge
-            .clone();
-        if a.is_some() != b.is_some() {
-            let relation = cell_semantics::SemanticRelation {
-                kind: name("blueprint.connected_to"),
-                source: pin_semantic_ref(
-                    delta.asset.into_raw(),
-                    target,
-                    key.from_node,
-                    key.from_pin,
-                ),
-                target: pin_semantic_ref(delta.asset.into_raw(), target, key.to_node, key.to_pin),
-                label: None,
-            };
-            changes.push(if a.is_some() {
-                SemanticChange::RelationRemoved { relation }
-            } else {
-                SemanticChange::RelationAdded { relation }
-            });
-        }
-        let reference = crate::graph_address::connection_record_semantic_ref(
-            delta.asset.into_raw(),
-            target,
-            &edge,
-        );
-        let mut add = |field: &str, a: Option<String>, b: Option<String>| {
-            if a == b {
-                return;
-            }
-            let sort = (
-                wire_compact(&reference).expect("typed Ref"),
-                field.to_string(),
-            );
-            records.insert(
-                sort,
-                SemanticChange::PropertyChanged {
-                    target: reference.clone(),
-                    property: name(field),
-                    before: a.map(SemanticValue::Text),
-                    after: b.map(SemanticValue::Text),
-                },
-            );
-        };
-        if a.is_some() != b.is_some() {
-            add(
-                "behavior.connection_record",
-                a.map(|l| wire_compact(&l.edge).unwrap()),
-                b.map(|l| wire_compact(&l.edge).unwrap()),
-            );
-        }
-        let anchor = |l: &wire_state::EdgeLink| {
-            wire_compact(&OrderAnchor {
-                previous: l.previous,
-                next: l.next,
-            })
-            .unwrap()
-        };
-        add(
-            "behavior.connection_order_anchor",
-            a.map(anchor),
-            b.map(anchor),
-        );
-    }
-    // Relations removed before additions regardless of EdgeKey tuple ordering.
-    changes.sort_by_key(|change| matches!(change, SemanticChange::RelationAdded { .. }));
-    for route in &p.removed_routes {
-        let reference = crate::graph_address::wire_route_record_semantic_ref(
-            delta.asset.into_raw(),
-            target,
-            route.id,
-        );
-        let a = old.routes.get(&route.id).map(|r| wire_compact(r).unwrap());
-        let b = new.routes.get(&route.id).map(|r| wire_compact(r).unwrap());
-        records.insert(
-            (
-                wire_compact(&reference).unwrap(),
-                "behavior.wire_route_record".into(),
-            ),
-            SemanticChange::PropertyChanged {
-                target: reference,
-                property: name("behavior.wire_route_record"),
-                before: a.map(SemanticValue::Text),
-                after: b.map(SemanticValue::Text),
-            },
-        );
-    }
-    changes.extend(records.into_values());
-    if old.edges.len() != new.edges.len() {
-        changes.push(SemanticChange::PropertyChanged {
-            target: delta.graph.clone(),
-            property: name("blueprint.connection_count"),
-            before: Some(SemanticValue::Integer(old.edges.len() as i64)),
-            after: Some(SemanticValue::Integer(new.edges.len() as i64)),
-        });
-    }
-    Ok(SemanticDiff { changes })
+    super::wire_kernel::records_diff(
+        delta.asset,
+        delta.target()?,
+        &keys,
+        &delta.wire_patch.removed_routes,
+        before,
+        after,
+        reverse,
+    )
 }
 #[cfg(test)]
 #[path = "wire_patch_tests.rs"]
@@ -724,18 +553,15 @@ pub(crate) mod tests;
 // exact local array/map difference remains stable after Save/cold reconstruction.
 fn wire_byte_change(delta: &WireDelta) -> Result<i128, ProjectCommandError> {
     let p = &delta.wire_patch;
-    let mut removed = 0usize;
-    let mut bytes = 0i128;
-    for edge in p.removed_runs.iter().flat_map(|r| &r.edges) {
-        let text = wire_pretty(edge).map_err(|e| invalid(e.to_string()))?;
-        bytes -= (text.len() + text.bytes().filter(|b| *b == b'\n').count() * 16 + 18) as i128;
-        removed += 1;
-    }
-    if removed > 0 && removed == p.before_edge_count {
-        bytes -= 14;
-    }
+    let mut bytes = super::wire_kernel::removal_byte_change(
+        p.before_edge_count,
+        p.before_route_count,
+        &p.removed_runs,
+        &p.removed_routes,
+    )?;
     if let Some(insert) = &p.inserted {
-        let text = wire_pretty(&insert.edge).map_err(|e| invalid(e.to_string()))?;
+        let removed = p.removed_runs.iter().map(|r| r.edges.len()).sum::<usize>();
+        let text = wire_pretty(&insert.edge)?;
         bytes += (text.len()
             + text.bytes().filter(|b| *b == b'\n').count() * 16
             + if p.before_edge_count == removed {
@@ -743,15 +569,6 @@ fn wire_byte_change(delta: &WireDelta) -> Result<i128, ProjectCommandError> {
             } else {
                 18
             }) as i128;
-    }
-    for route in &p.removed_routes {
-        let text = wire_pretty(route).map_err(|e| invalid(e.to_string()))?;
-        let key = wire_compact(&route.id).map_err(|e| invalid(e.to_string()))?;
-        bytes -= (text.len() + text.bytes().filter(|b| *b == b'\n').count() * 18 + key.len() + 22)
-            as i128;
-    }
-    if !p.removed_routes.is_empty() && p.removed_routes.len() == p.before_route_count {
-        bytes -= 16;
     }
     Ok(bytes)
 }

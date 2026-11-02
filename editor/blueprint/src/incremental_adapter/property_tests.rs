@@ -79,6 +79,239 @@ fn full_with_context(
     .unwrap()
 }
 
+// Full carries whole attachment/graph witnesses; PinShape carries only changed
+// author rows. Derive their exact correspondence from independent canonical
+// before/Full-after DTOs, never from the PinShape delta or production planner.
+fn assert_pin_shape_full_oracle(
+    asset: AssetId,
+    bytes: &[u8],
+    full: &cell_project::ProjectDomainApplyResult,
+    prepared: &cell_project::ProjectDomainDeltaResult,
+) {
+    let before = decode_program(bytes).unwrap();
+    let after = decode_program(&full.bytes).unwrap();
+    let old_definition = before.attachment.inline_definition().unwrap();
+    let new_definition = after.attachment.inline_definition().unwrap();
+    assert_eq!(old_definition.id, new_definition.id);
+    assert_eq!(before.main_graph, after.main_graph);
+    let graph = GraphTarget::Definition {
+        definition: old_definition.id,
+        graph: before.main_graph,
+    };
+    let old = old_definition.graph(before.main_graph).unwrap();
+    let new = new_definition.graph(after.main_graph).unwrap();
+    fn text(value: &impl serde::Serialize) -> SemanticValue {
+        SemanticValue::Text(serde_json::to_string(value).unwrap())
+    }
+    let record = |target, property: &str, before, after| SemanticChange::PropertyChanged {
+        target,
+        property: name(property),
+        before,
+        after,
+    };
+    let aggregates = [
+        record(
+            crate::attachment_authoring::attachment_ref(
+                asset.into_raw(),
+                before.attachment.slot_id,
+            ),
+            "behavior.attachment_record",
+            Some(text(&before.attachment)),
+            Some(text(&after.attachment)),
+        ),
+        record(
+            graph_semantic_ref(asset.into_raw(), graph),
+            "behavior.graph_record",
+            Some(text(old)),
+            Some(text(new)),
+        ),
+    ];
+    let mut rows = Vec::new();
+    assert_eq!(old.nodes.len(), new.nodes.len());
+    for (a, b) in old.nodes.iter().zip(&new.nodes) {
+        assert_eq!(
+            a.id, b.id,
+            "PinShape must preserve every node and its order"
+        );
+        if text(a) != text(b) {
+            rows.push(record(
+                node_semantic_ref(asset.into_raw(), graph, a.id),
+                "behavior.node_record",
+                Some(text(a)),
+                Some(text(b)),
+            ));
+        }
+    }
+    let ids: BTreeSet<_> = old
+        .presentation
+        .nodes
+        .keys()
+        .chain(new.presentation.nodes.keys())
+        .copied()
+        .collect();
+    for id in ids {
+        let a = old.presentation.nodes.get(&id);
+        let b = new.presentation.nodes.get(&id);
+        if text(&a) != text(&b) {
+            rows.push(record(
+                node_semantic_ref(asset.into_raw(), graph, id),
+                "behavior.node_presentation",
+                Some(text(&a)),
+                Some(text(&b)),
+            ));
+        }
+    }
+    let groups: BTreeSet<_> = old
+        .presentation
+        .group_pins
+        .keys()
+        .chain(new.presentation.group_pins.keys())
+        .copied()
+        .collect();
+    for group in groups {
+        let a = old.presentation.group_pins.get(&group);
+        let b = new.presentation.group_pins.get(&group);
+        if text(&a) != text(&b) {
+            rows.push(record(
+                crate::graph_address::group_pins_record_semantic_ref(
+                    asset.into_raw(),
+                    graph,
+                    group,
+                ),
+                "behavior.group_pins_record",
+                a.map(|v| text(v)),
+                b.map(|v| text(v)),
+            ));
+        }
+    }
+    let inverse = |change: &SemanticChange| {
+        let SemanticChange::PropertyChanged {
+            target,
+            property,
+            before,
+            after,
+        } = change
+        else {
+            unreachable!()
+        };
+        SemanticChange::PropertyChanged {
+            target: target.clone(),
+            property: property.clone(),
+            before: after.clone(),
+            after: before.clone(),
+        }
+    };
+    for (complete, actual, reverse) in [
+        (&full.diff, &prepared.diff, false),
+        (&full.reverse_diff, &prepared.reverse_diff, true),
+    ] {
+        let replaced: Vec<_> = aggregates
+            .iter()
+            .map(|r| if reverse { inverse(r) } else { r.clone() })
+            .collect();
+        for aggregate in &replaced {
+            assert_eq!(
+                complete.changes.iter().filter(|c| *c == aggregate).count(),
+                1,
+                "verify the exact complete author witness before replacing it"
+            );
+        }
+        let mut expected = SemanticDiff {
+            changes: complete
+                .changes
+                .iter()
+                .filter(|c| !replaced.contains(c))
+                .cloned()
+                .collect(),
+        };
+        expected.changes.extend(
+            rows.iter()
+                .map(|r| if reverse { inverse(r) } else { r.clone() }),
+        );
+        assert_eq!(
+            connected_property_canonical_changes(actual),
+            connected_property_canonical_changes(&expected),
+            "all public and local author changes must match exact identities and values"
+        );
+
+        // Apply the ACTUAL row values to an independent canonical document.
+        // Unrepresented changes to order, wires, declarations, comments, routes
+        // or any other auxiliary state cannot survive this whole-byte check.
+        let mut rebuilt = if reverse {
+            after.clone()
+        } else {
+            before.clone()
+        };
+        let data = &mut rebuilt
+            .attachment
+            .inline_definition_mut()
+            .unwrap()
+            .graphs
+            .iter_mut()
+            .find(|g| g.id == before.main_graph)
+            .unwrap()
+            .data;
+        for change in &actual.changes {
+            let SemanticChange::PropertyChanged {
+                target,
+                property,
+                after,
+                ..
+            } = change
+            else {
+                continue;
+            };
+            fn json(value: &Option<SemanticValue>) -> &str {
+                match value {
+                    Some(SemanticValue::Text(value)) => value.as_str(),
+                    _ => panic!("local author row requires exact JSON text"),
+                }
+            }
+            match property.as_str() {
+                "behavior.node_record" | "behavior.node_presentation" => {
+                    let (owner, scope, node) = parse_node_target(target).unwrap();
+                    assert_eq!((owner, scope), (asset.into_raw(), graph));
+                    if property.as_str() == "behavior.node_record" {
+                        let row: NodeData = serde_json::from_str(json(after)).unwrap();
+                        assert_eq!(row.id, node);
+                        *data.nodes.iter_mut().find(|r| r.id == node).unwrap() = row;
+                    } else {
+                        let row: Option<NodePresentation> =
+                            serde_json::from_str(json(after)).unwrap();
+                        if let Some(row) = row {
+                            data.presentation.nodes.insert(node, row);
+                        } else {
+                            data.presentation.nodes.remove(&node);
+                        }
+                    }
+                }
+                "behavior.group_pins_record" => {
+                    let (owner, scope, group) =
+                        crate::graph_address::parse_group_pins_record_target(target).unwrap();
+                    assert_eq!((owner, scope), (asset.into_raw(), graph));
+                    if after.is_some() {
+                        data.presentation
+                            .group_pins
+                            .insert(group, serde_json::from_str(json(after)).unwrap());
+                    } else {
+                        data.presentation.group_pins.remove(&group);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            encode_program(&rebuilt).unwrap(),
+            if reverse {
+                bytes
+            } else {
+                full.bytes.as_slice()
+            },
+            "actual local rows must reconstruct every canonical author byte"
+        );
+    }
+}
+
 #[test]
 fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
     let (asset, document, graph, node) = fixture(NodeTemplate::FormatText);
@@ -97,7 +330,7 @@ fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
         .unwrap()
         .unwrap();
     assert_eq!(prepared.delta["schema_version"], 1);
-    assert!(prepared.delta.get("property_topology").is_some());
+    assert!(prepared.delta.get("pin_shape").is_some());
     assert_eq!(
         prepared.delta,
         state
@@ -114,8 +347,7 @@ fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
         "embedded/Library helper does not admit standalone PropertyTopology"
     );
     let full = full_with_context(asset, &bytes, 0, &action, &prepare_context);
-    assert_eq!(prepared.diff, full.diff);
-    assert_eq!(prepared.reverse_diff, full.reverse_diff);
+    assert_pin_shape_full_oracle(asset, &bytes, &full, &prepared);
     let next = state.transition(&prepared.delta, false).unwrap();
     assert_eq!(next.encode(), full.bytes);
     let undone = next.transition(&prepared.delta, true).unwrap();
@@ -204,7 +436,7 @@ fn format_parameters_replan_exact_pins_undo_and_cold_continue() {
 }
 
 #[test]
-fn property_topology_rejects_forged_unrelated_changes_and_request() {
+fn pin_shape_rejects_forged_unrelated_changes_and_request() {
     let (asset, document, graph, node) = fixture(NodeTemplate::FormatText);
     let bytes = encode_program(&document).unwrap();
     let state = open_program(asset, &bytes).unwrap().unwrap();
@@ -225,18 +457,14 @@ fn property_topology_rejects_forged_unrelated_changes_and_request() {
         .validate_persisted_delta(asset, PROGRAM_SCHEMA, &prepared.delta)
         .unwrap();
     let mut changed = prepared.delta.clone();
-    changed["property_topology"]["after"]["data"]["nodes"][0]["title"] = "forged".into();
+    changed["pin_shape"]["after"]["node"]["title"] = "forged".into();
     let error = owner
         .validate_persisted_delta(asset, PROGRAM_SCHEMA, &changed)
         .unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("unrelated nodes/edges/declarations/presentation")
-    );
+    assert!(error.message.contains("unrelated node title"));
     assert!(state.transition(&changed, false).is_err());
     let mut changed = prepared.delta.clone();
-    changed["property_topology"]["request"]["arguments"]["blueprint.property_value"] =
+    changed["pin_shape"]["request"]["arguments"]["blueprint.property_value"] =
         serde_json::to_value(SemanticValue::Number(3.)).unwrap();
     assert!(
         state.transition(&changed, false).is_err(),
@@ -261,8 +489,7 @@ fn print_settings_use_sparse_delta_and_exact_history() {
         let action = request(asset, graph, node, field, value);
         let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
         assert!(
-            prepared.delta.get("topology").is_none()
-                && prepared.delta.get("property_topology").is_none(),
+            prepared.delta.get("topology").is_none() && prepared.delta.get("pin_shape").is_none(),
             "{field}"
         );
         validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
@@ -421,7 +648,7 @@ fn typed_parameter_choices_replay_same_signature_and_cold_history() {
             .unwrap()
             .unwrap();
         assert_eq!(prepared.delta["schema_version"], 1);
-        assert!(prepared.delta.get("property_topology").is_some());
+        assert!(prepared.delta.get("pin_shape").is_some());
         assert_eq!(
             prepared.delta,
             state
@@ -435,11 +662,7 @@ fn typed_parameter_choices_replay_same_signature_and_cold_history() {
             .validate_persisted_delta(asset, PROGRAM_SCHEMA, &prepared.delta)
             .unwrap();
         let full = full_with_context(asset, &bytes, 0, &action, &prepare_context);
-        assert_eq!(prepared.diff, full.diff, "{template:?} full forward Diff");
-        assert_eq!(
-            prepared.reverse_diff, full.reverse_diff,
-            "{template:?} full reverse Diff"
-        );
+        assert_pin_shape_full_oracle(asset, &bytes, &full, &prepared);
         let next = state.transition(&prepared.delta, false).unwrap();
         assert_eq!(next.encode(), full.bytes);
         assert_eq!(

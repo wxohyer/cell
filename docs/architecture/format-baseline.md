@@ -6,12 +6,16 @@
 SDK导入、保存冷开与GUI运行已验，见[G1证据](../evidence/blueprint-storage-g1-2026-11-01/README.md)；格式登记不代表其它领域或600/700长历史已通过。不增加v3兼容reader、迁移器
 或双写，Blueprint正文、Pin增量和SemanticDiff不随Reference机械升版。下方v3描述保留历史范围。
 
-2026-11-01正在实施的普通Blueprint Pin身份候选将standalone descriptor切为6，新增
-PropertyTopology schema1：外层schema_version/asset/graph/property_topology，内层
-request/birth/before/after，birth必填可空，仅真实新增Pin时携带原Project CID/cursor。
-原TopologyDelta.property reader删除；NodeInsert2、WireDelta1、Diff2、Snapshot1、
-作者正文和working版本保持。合同见[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)，
-本候选仍在预算、正式保存重开及GUI验证中；登记不代表阶段验收完成。
+2026-11-02 普通Blueprint PinShape候选的当前standalone descriptor为7，使用
+PinShape schema1：外层schema_version/asset/完整graph/pin_shape，内层保留完整
+request、必填可空birth、仅目标node/presentation的before/after、原Pin/groupPin计数及
+实际移除的wire runs/routes和groupPin行。仅真实新增Pin时携带原Project CID/cursor；
+正反回放重新核对同一作者规则、存活/退休身份及完整影响闭包。PropertyTopology1的
+producer/reader已物理删除，不读descriptor6历史，不增加fallback或迁移器。
+NodeInsert2、WireDelta1、Diff2、Snapshot1、Program1、working2与Reference4保持；
+Pin出生合同见[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)，实施范围见
+[700节点记录](../development/blueprint-storage-700-progress.md)。格式登记及静态检查
+不代表Main运行、真实外部包GUI、保存新进程或600/700完整阶段验收已完成。
 
 2026-11-01 Enabled联合候选新增独立`cell.semantic_diff`当前schema2，要求显式
 schema_id/schema_version/changes，只读当前格式；SemanticSnapshot保持1，Blueprint

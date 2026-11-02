@@ -119,6 +119,31 @@ pub fn parse_wire_route_record_target(
         .then_some((*document, graph, route))
 }
 
+/// Read-only witness for one owning group interface row, never a second Pin.
+pub fn group_pins_record_semantic_ref(
+    document: CellId,
+    graph: GraphTarget,
+    group: PresentationId,
+) -> SemanticRef {
+    reference(
+        document,
+        "blueprint.group_pins_record",
+        format!("{}/groups/{group}/pins", graph.graph_path()),
+    )
+}
+pub fn parse_group_pins_record_target(
+    record: &SemanticRef,
+) -> Option<(CellId, GraphTarget, PresentationId)> {
+    let SemanticIdentity::DocumentPath { document, path } = &record.identity else {
+        return None;
+    };
+    let prefix = path.as_str().strip_suffix("/pins")?;
+    let (prefix, group) = prefix.rsplit_once("/groups/")?;
+    let target = GraphTarget::parse_graph_path(prefix)?;
+    let group = group.parse::<PresentationId>().ok()?;
+    (group_pins_record_semantic_ref(*document, target, group) == *record)
+        .then_some((*document, target, group))
+}
 #[cfg(test)]
 mod record_tests {
     use super::*;

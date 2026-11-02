@@ -1179,7 +1179,7 @@ fn standalone_current_wire_variant_rejects_old_topology_and_transient_proofs() {
     let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
     let request = disconnect(source);
     let adapter = crate::BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 6);
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 7);
     let current = body.prepare_action(asset, 0, &request).unwrap().unwrap();
     assert!(current.delta.get("wire_patch").is_some());
     adapter

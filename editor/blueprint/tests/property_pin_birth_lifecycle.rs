@@ -651,8 +651,8 @@ fn recas(
         assert_eq!(value["version"], r.version);
         assert_eq!(value["project"], serde_json::json!(r.project));
         if r.role == "delta"
-            && !value["payload"]["property_topology"]["birth"].is_null()
-            && value["payload"].get("property_topology").is_some()
+            && !value["payload"]["pin_shape"]["birth"].is_null()
+            && value["payload"].get("pin_shape").is_some()
         {
             assert_eq!(
                 *changed, 0,
@@ -661,10 +661,10 @@ fn recas(
             bytes = replace_raw(&bytes, b"\"seq\":0", b"\"seq\":9", Some(1));
             let mut expected = value.clone();
             assert_eq!(
-                expected["payload"]["property_topology"]["birth"]["source_cursor"]["seq"],
+                expected["payload"]["pin_shape"]["birth"]["source_cursor"]["seq"],
                 0
             );
-            expected["payload"]["property_topology"]["birth"]["source_cursor"]["seq"] =
+            expected["payload"]["pin_shape"]["birth"]["source_cursor"]["seq"] =
                 serde_json::json!(9);
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),

@@ -947,12 +947,37 @@ GUI ACK重叠、Web GUI、ResourceLock Busy/已释放Writing两窗的草稿与P�
 不同候选/编译/自动化/实际窗口证据分列。源码95项、App/helper摘要、原命令及所有已知
 边界见[S2输入证据](../evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
 
+### 5.23 PinShape 签名与附属 Pin 局部化（限定完成）
+
+在 `d909f3d7` 上逐文件三方接入 PinShape1，保留 S2 字段投影与 Main scheduler。
+签名变化复用原纯领域 recipe、稳定 Pin 出生／退休规则、当前 groupPins 与同一 wire
+删除／恢复内核，完整表达真实局部变化和双 Diff；费用先原预算预约再构造，不按 SDK
+名或节点白名单分配存储路径。descriptor6→7，旧 PropertyTopology reader/producer
+物理删除，不做旧历史兼容；Program1／working2／Reference4不变。
+
+旧 property 两项红是全文聚合记录与稀疏局部作者行的 oracle 表示差异。修正只在测试：
+保全部公共项、独立 before/Full-after 枚举、actual行双向回填完整正文、canonical ±0、
+Undo/Redo/cold严格比较。Main Native Pin9/property10/birth5/显式ignored wire1/SDK1、
+MFwasm、Chrome Pin2/SDK1通过，完整格式check及selftest140families/119types通过。
+没有把浏览器0tests或wire被ignored计作运行成功。
+
+真实Task guest经正式SDK build/seal/pack/inspect，必须progress capability及合法docs
+角色来源材料；失败配方原收据保留，未放宽SDK规则。新包GUI新建descriptor7项目、
+实际文件import/palette创建，模式变化Pin refs13→17→Undo13→Redo17；原执行连线四端点
+和顺序不变。数值链Run Value2、Saved16/rev17、PID12572正常退出0，新PID14217完整
+188118B快照相同，重新授权Run仍2/零错误，第二进程退出0。
+
+冷开后再切换模式的退休身份仅自动专项，不冒GUI已验。真实系统IME、GUI ACK重叠、
+700长history/S3-D/S4/最终Release指标不由本片替代。生产41路径与7个正式fixture
+共同冻结，App/helper/归档身份及所有命令见
+[PinShape证据](../evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
+
 ## 6. 阶段状态
 
 | 阶段 | 状态 | 已完成／剩余 |
 | --- | --- | --- |
 | S0 | NATIVE BASELINE CAPTURED | Native 配方、原始结果及首红已冻结；GUI/Web 等未测轴如上单列，不称产品门通过 |
-| S1 | IN PROGRESS；G1/G2/G3-current及通用依赖事务完成 | 通用费用/公共字段/SDK创建/稳定顺序附属根已验；PinShape、G4删除接续；原600/700长cold仍FAIL |
+| S1 | IN PROGRESS；G1/G2/G3-current/PinShape及通用依赖事务完成 | 通用费用/公共字段/SDK创建/稳定顺序附属根与PinShape已验；G4删除接续；原600/700长cold仍FAIL |
 | S2 | 输入限定片完成 | r17 Native/新包GUI与共享编译已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验；D接通用页/Saved/消费者/长cold，再回验S1/S2 |
 | S4 | NOT STARTED | 保护来源在P设计时确定，生产删除待P/D及完整闭包/读者门 |

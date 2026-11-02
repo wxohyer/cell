@@ -32,11 +32,11 @@ pub(crate) mod node_budget;
 pub(crate) mod node_insert;
 #[path = "incremental_adapter/node_projection_metrics.rs"]
 mod node_projection_metrics;
+#[path = "incremental_adapter/pin_shape.rs"]
+pub(crate) mod pin_shape;
 #[cfg(test)]
 #[path = "incremental_adapter/property_tests.rs"]
 mod property_tests;
-#[path = "incremental_adapter/property_topology.rs"]
-pub(crate) mod property_topology;
 #[path = "incremental_adapter/signature_cache_budget.rs"]
 mod signature_cache_budget;
 #[path = "incremental_adapter/signature_construction.rs"]
@@ -45,6 +45,8 @@ mod signature_construction;
 mod signature_metrics;
 #[path = "incremental_adapter/topology.rs"]
 mod topology;
+#[path = "incremental_adapter/wire_kernel.rs"]
+mod wire_kernel;
 #[path = "incremental_adapter/wire_patch.rs"]
 pub(crate) mod wire_patch;
 #[path = "incremental_adapter/wire_state.rs"]
@@ -940,27 +942,7 @@ impl Working {
         }
     }
     fn editor(&self, image: &NodeImage) -> BlueprintEditor {
-        let node = &image.node;
-        let presentation = image
-            .presentation
-            .clone()
-            .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]));
-        BlueprintEditor::from_document_parts(
-            CanvasView::default(),
-            vec![BlueprintNode {
-                id: node.id,
-                template: node.template,
-                title: node.title.clone(),
-                enabled: node.enabled,
-                property: node.property.clone(),
-                format_text_arguments: node.format_text_arguments,
-                pin_ids: node.pins.clone(),
-                dynamic_pins: node.dynamic_pins.clone(),
-                position: math::Vec2::new(presentation.position[0], presentation.position[1]),
-                size: math::Vec2::new(presentation.size[0], presentation.size[1]),
-            }],
-            Vec::new(),
-        )
+        crate::author_signature::target_editor(&image.node, image.presentation.as_ref())
     }
     fn apply(&self, delta: &NodeDelta, reverse: bool) -> Result<Self, ProjectCommandError> {
         if delta.schema_version != 1
@@ -991,6 +973,11 @@ impl Working {
                 before_presentation,
                 after_presentation,
             } => {
+                if self.schema == PROGRAM_SCHEMA
+                    && matches!(self.base.document, Document::Program(_))
+                {
+                    return Err(invalid("Program mode changes require PinShape1"));
+                }
                 let (_, target, _) = parse_node_target(&delta.target)
                     .ok_or_else(|| invalid("complete mode target required"))?;
                 let GraphTarget::Definition { graph, .. } = target;
@@ -2533,7 +2520,7 @@ impl Working {
         birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if request.operation.as_str() == "blueprint.property_set" {
-            self.prepare_property_topology(asset, revision, request, birth)
+            self.prepare_pin_shape(asset, revision, request, birth)
         } else {
             self.prepare_topology(asset, revision, request)
         }
@@ -2578,6 +2565,9 @@ impl Working {
             return self.prepare_organization(asset, revision, request);
         }
         if request.operation.as_str() == "blueprint.library_error_mode" {
+            if self.schema == PROGRAM_SCHEMA && matches!(self.base.document, Document::Program(_)) {
+                return self.prepare_pin_shape(asset, revision, request, birth);
+            }
             return self.prepare_error_mode(asset, revision, request);
         }
         if let Some(proof) = self.prepare_override_noop(asset, revision, request)? {
@@ -2987,6 +2977,16 @@ impl ProjectDomainWorkingState for Working {
         {
             return Ok(false);
         }
+        if self.schema == PROGRAM_SCHEMA && matches!(self.base.document, Document::Program(_)) {
+            return Ok(self
+                .prepare_pin_shape(asset, revision, request, None)?
+                .is_some_and(|verified| {
+                    verified.delta.get("property_noop").is_some()
+                        && verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && exact_json_eq(&verified.delta, &prepared.delta)
+                }));
+        }
         // Re-run the same bounded author reducer against this immutable state.
         // Empty presentation Diff alone cannot establish that authorship is
         // unchanged: the exact node, Pin inventory and appearance must agree.
@@ -3021,7 +3021,10 @@ impl ProjectDomainWorkingState for Working {
         }
         if self.schema == PROGRAM_SCHEMA
             && matches!(self.base.document, Document::Program(_))
-            && request.operation.as_str() == "blueprint.property_set"
+            && matches!(
+                request.operation.as_str(),
+                "blueprint.property_set" | "blueprint.library_error_mode"
+            )
         {
             let birth = context
                 .map(|context| {
@@ -3048,9 +3051,14 @@ impl ProjectDomainWorkingState for Working {
         if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid("no-op proof cannot be replayed"));
         }
+        if delta.get("pin_shape").is_some() {
+            let delta = pin_shape::decode(self.base.asset, delta, true)?;
+            return self
+                .apply_pin_shape(&delta, reverse)
+                .map(|s| Arc::new(s) as Arc<dyn ProjectDomainWorkingState>);
+        }
         if delta.get("property_topology").is_some() {
-            let delta = property_topology::decode(self.base.asset, delta, true)?;
-            return self.apply_property_topology(&delta, reverse);
+            return Err(invalid("PropertyTopology is not a current Program delta"));
         }
         if delta.get("wire_patch").is_some() {
             if self.schema != PROGRAM_SCHEMA {

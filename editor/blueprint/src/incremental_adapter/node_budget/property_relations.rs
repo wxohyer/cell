@@ -30,26 +30,23 @@ pub(super) fn edges(
     let Some(delta) = delta else {
         return Ok(current);
     };
-    let patch = &delta["property_topology"];
-    let payload = ["before", "after"]
-        .into_iter()
-        .map(|side| property_scope_budget::graph_connections(&patch[side]["data"]).len())
-        .max()
-        .unwrap_or(0) as u64;
-    // A forged before-image can replace the target graph. Existing other graphs
-    // remain, so the sum bounds the entire replay even when graph fee parsing
-    // cannot recover a canonical target from hostile input.
-    let target = delta["graph"]["identity"]["path"]
-        .as_str()
-        .and_then(cost_graph)
-        .filter(|id| state.node_tables.get(id).is_some());
-    let old = target
-        .and_then(|id| state.wires.as_ref().map(|w| w.graph(id).edges.len() as u64))
-        .unwrap_or(0);
+    let patch = &delta["pin_shape"];
+    let payload = patch
+        .get("removal")
+        .and_then(|r| r.get("runs"))
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, |runs| {
+            runs.iter()
+                .map(|r| {
+                    r.get("edges")
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(0, Vec::len)
+                })
+                .sum::<usize>()
+        }) as u64;
     current
-        .checked_sub(old)
-        .and_then(|n| n.checked_add(payload))
-        .ok_or_else(|| invalid("property relation count overflow"))
+        .checked_add(payload)
+        .ok_or_else(|| invalid("PinShape relation count overflow"))
 }
 pub(super) fn upper(
     edges: u64,

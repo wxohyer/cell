@@ -1,6 +1,6 @@
 # Blueprint 600–700 节点存储与编辑实施计划
 
-> 状态：2026-11-02 G1/G2/G3-current、S2输入限定门、S3-P不可变对象确认片及Project通用领域／依赖事务骨干已完成；PinShape、局部删除、S3-P余下并发与S3-D生产页在隔离候选验证。真实慢盘Draft联合、S3-D长历史恢复与S4删除未交付。既有专项收据保留，600/700长历史cold及整体交付未通过，不把限定子片记为整个阶段完成。
+> 状态：2026-11-02 G1/G2/G3-current/PinShape、S2输入限定门、S3-P不可变对象确认片及Project通用领域／依赖事务骨干已完成；局部删除、S3-P余下并发与S3-D生产页在隔离候选验证。真实慢盘Draft联合、S3-D长历史恢复与S4整体删除未交付。既有专项收据保留，600/700长历史cold及整体交付未通过，不把限定子片记为整个阶段完成。
 > 原始源码观察基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，2026-10-30；本次规划复核基线为`1160f260`加当前未提交候选，不将工作区修改视为已交付。
 > 先完成 S0 再进入后续阶段；具体 wire 按阶段冻结，用户原项目清理不在本轮授权内。
 
@@ -486,7 +486,7 @@ wasm 检查；最终按跨 crate 风险运行 workspace/all-targets 门。先读
 | --- | --- | --- |
 | 设计和实施计划 | 已审查，用户授权实施 | 审查边界、阶段门和具体格式待审项 |
 | S0 | NATIVE BASELINE CAPTURED | 原始 Native 数据/首红已留证；GUI/Web/充分分布与未覆盖操作仍待对应阶段补齐，不称产品门通过 |
-| S1 | IN PROGRESS；G1/G2/G3-current及通用依赖事务已完成 | PinShape→G4删除；600/700长cold待D回验 |
+| S1 | IN PROGRESS；G1/G2/G3-current/PinShape及通用依赖事务已完成 | G4删除；600/700长cold待D回验 |
 | S2 | 输入限定片完成 | r17字段/ACK/EUI IME、应用wasm、新包GUI取消/SDK运行/保存新PID已验；系统IME/Web GUI/慢盘背压与P联合门继续 |
 | S3 | P1/P2不可变对象确认片完成；其余P/D待接续 | [核心持久化记录](storage-core-persistence-progress.md)；Native/Web/SDK/GUI已验，复用原发布任务去重复回读；D完成页/Saved/消费者/长cold |
 | S4 | NOT STARTED | 完整根证明、隔离真实删除与回收后能力通过 |

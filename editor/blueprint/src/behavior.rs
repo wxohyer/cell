@@ -3096,7 +3096,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 if owner != document || actual_graph != graph {
                     return Err(failure("foreign library error mode target"));
                 }
-                return crate::library_error_authoring::set_error_mode(
+                return crate::library_error_authoring::set_error_mode_with_identity(
                     &mut behavior.definition,
                     graph_id,
                     node,
@@ -3104,6 +3104,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         request,
                         "blueprint.error_mode",
                     )?)?,
+                    request,
+                    pin_identity,
                 );
             }
             if matches!(
@@ -3218,6 +3220,61 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
             if operation == "blueprint.property_set" {
                 let property = required_text(request, "blueprint.property_name")?;
+                if property == "blueprint.arguments" {
+                    let (_, _, node) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("complete property node target required"))?;
+                    let count = crate::author_signature::format_arguments(argument(
+                        request,
+                        "blueprint.property_value",
+                    )?)?;
+                    return crate::author_signature::configure_format_in_candidate(
+                        &mut behavior.definition,
+                        graph_id,
+                        node,
+                        count,
+                        &mut |index| pin_identity.fresh_pin(request, index),
+                    );
+                }
+                if crate::author_signature::signature_preserving_property(property)
+                    && !matches!(
+                        property,
+                        "blueprint.library_input"
+                            | "blueprint.library_parameter"
+                            | "blueprint.library_context"
+                    )
+                {
+                    let (_, _, node) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("complete property node target required"))?;
+                    let data = behavior
+                        .definition
+                        .graph(graph_id)
+                        .ok_or_else(|| failure("graph missing"))?;
+                    let current = data
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == node)
+                        .ok_or_else(|| failure("node missing"))?;
+                    let (next, _) = crate::author_signature::configured_scalar_target(
+                        current,
+                        data.presentation.nodes.get(&node),
+                        document,
+                        graph,
+                        request,
+                        &BlueprintNodeRegistry::new(),
+                    )?;
+                    *behavior
+                        .definition
+                        .graphs
+                        .iter_mut()
+                        .find(|g| g.id == graph_id)
+                        .unwrap()
+                        .data
+                        .nodes
+                        .iter_mut()
+                        .find(|n| n.id == node)
+                        .unwrap() = next;
+                    return Ok(());
+                }
                 if matches!(
                     property,
                     "blueprint.symbol"

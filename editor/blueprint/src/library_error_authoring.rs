@@ -102,6 +102,27 @@ pub(crate) fn mode_candidate_with_connections(
     assigned_pins: Option<&[BlueprintPinId]>,
     has_connection: &dyn Fn(NodeId, BlueprintPinId) -> bool,
 ) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    mode_candidate_with_allocator(
+        definition,
+        graph,
+        current,
+        presentation,
+        mode,
+        assigned_pins,
+        has_connection,
+        &mut |_| Ok(SystemIdGenerator.generate()),
+    )
+}
+pub(crate) fn mode_candidate_with_allocator(
+    definition: &BlueprintDefinition,
+    graph: GraphId,
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    mode: LibraryErrorMode,
+    assigned_pins: Option<&[BlueprintPinId]>,
+    has_connection: &dyn Fn(NodeId, BlueprintPinId) -> bool,
+    fresh_pin: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
     let old_signature = validate_mode_target(definition, graph, current)?;
     let NodeProperty::LibraryCall(call) = &current.property else {
         unreachable!()
@@ -140,7 +161,7 @@ pub(crate) fn mode_candidate_with_connections(
                 )),
                 (Some(id), _) => Ok(id),
                 (None, Some(pins)) => Ok(pins[index]),
-                (None, None) => Ok(SystemIdGenerator.generate()),
+                (None, None) => fresh_pin(index),
             }
         })
         .collect::<Result<_, _>>()?;
@@ -183,6 +204,32 @@ pub fn set_error_mode(
     node: NodeId,
     mode: LibraryErrorMode,
 ) -> Result<(), ProjectCommandError> {
+    set_error_mode_with_allocator(definition, graph, node, mode, &mut |_| {
+        Ok(SystemIdGenerator.generate())
+    })
+}
+pub(crate) fn set_error_mode_with_identity(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    mode: LibraryErrorMode,
+    request: &cell_semantics::SemanticActionRequest,
+    identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<(), ProjectCommandError> {
+    set_error_mode_with_allocator(definition, graph, node, mode, &mut |index| match identity {
+        crate::property_pin_birth::PinIdentitySource::Unconfirmed => {
+            Ok(SystemIdGenerator.generate())
+        }
+        _ => identity.fresh_pin(request, index),
+    })
+}
+fn set_error_mode_with_allocator(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    mode: LibraryErrorMode,
+    fresh_pin: &mut dyn FnMut(usize) -> Result<BlueprintPinId, ProjectCommandError>,
+) -> Result<(), ProjectCommandError> {
     let graph_index = definition
         .graphs
         .iter()
@@ -196,18 +243,28 @@ pub fn set_error_mode(
         .ok_or_else(|| invalid("node missing"))?;
     let data = &definition.graphs[graph_index].data;
     let original = &data.nodes[node_index];
-    let (next, presentation) = mode_candidate(
+    let (next, presentation) = mode_candidate_with_allocator(
         definition,
         graph,
         original,
         data.presentation.nodes.get(&node),
         mode,
         None,
+        &|node, pin| {
+            data.connections.iter().any(|e| {
+                (e.from_node == node && e.from_pin == pin) || (e.to_node == node && e.to_pin == pin)
+            })
+        },
+        fresh_pin,
     )?;
     if &next == original && presentation.as_ref() == data.presentation.nodes.get(&node) {
         return Ok(());
     }
     let data = &mut definition.graphs[graph_index].data;
+    let mut group_rows = Vec::new();
+    crate::author_signature::cleanup_retired_group_pins(data, node, &next.pins, &mut |id, pins| {
+        group_rows.push((id, pins.to_vec()))
+    });
     let old = std::mem::replace(&mut data.nodes[node_index], next);
     let previous_presentation = match presentation {
         Some(presentation) => data.presentation.nodes.insert(node, presentation),
@@ -216,6 +273,9 @@ pub fn set_error_mode(
     if let Err(error) = definition.validate(Default::default()) {
         let data = &mut definition.graphs[graph_index].data;
         data.nodes[node_index] = old;
+        for (id, pins) in group_rows {
+            data.presentation.group_pins.insert(id, pins);
+        }
         match previous_presentation {
             Some(presentation) => {
                 data.presentation.nodes.insert(node, presentation);

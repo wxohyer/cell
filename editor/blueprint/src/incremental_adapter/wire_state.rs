@@ -883,7 +883,7 @@ pub(super) fn map_operations_upper<K, V>(
 {
     map_operations_at::<K, V>(map.height(), map.len(), inserts, replaces, removes)
 }
-fn map_operations_at<K, V>(
+pub(super) fn map_operations_at<K, V>(
     height: usize,
     len: usize,
     inserts: usize,

@@ -16,12 +16,34 @@ pub fn library_call_recipe<'a>(
     reference: &'a function_library::ExactCallableRef,
     property: &'a LibraryCallProperty,
 ) -> Result<SignatureRecipe<'a>, DefinitionError> {
-    let mut result = SignatureRecipe::new();
+    library_call_recipe_with_mode(import, spec, reference, property, property.error_mode)
+}
+/// Borrow the exact same property/spec/contract while projecting only its mode.
+/// This is the original recipe, not a candidate node or override-map copy.
+pub fn library_call_recipe_with_mode<'a>(
+    import: &'a LibraryImport,
+    spec: &'a function_library::CallableSpec,
+    reference: &'a function_library::ExactCallableRef,
+    property: &'a LibraryCallProperty,
+    mode: LibraryErrorMode,
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    let mut result = library_pin_layout_recipe(import, spec, reference, mode)?;
     result.validate_library(property);
-    property.validate_error_mode(spec, reference)?;
+    Ok(result)
+}
+/// Pure layout from the exact immutable callable source. Predecode readers can
+/// borrow its real key and mode without constructing an author property/tree.
+pub fn library_pin_layout_recipe<'a>(
+    import: &'a LibraryImport,
+    spec: &'a function_library::CallableSpec,
+    reference: &'a function_library::ExactCallableRef,
+    mode: LibraryErrorMode,
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    let mut result = SignatureRecipe::new();
+    LibraryCallProperty::validate_error_mode_value(mode, spec, reference)?;
     let has_flow = spec.effect == function_library::CallableEffect::Write
         || spec.call_kind == function_library::CallableKind::Task
-        || property.error_mode == LibraryErrorMode::CaptureBusiness;
+        || mode == LibraryErrorMode::CaptureBusiness;
     if has_flow {
         result.push(recipe_exec());
     }
@@ -55,7 +77,7 @@ pub fn library_call_recipe<'a>(
         callable: spec,
         direction: PinDirection::Output,
     });
-    if property.error_mode == LibraryErrorMode::CaptureBusiness {
+    if mode == LibraryErrorMode::CaptureBusiness {
         result.extend(SignatureFragment::LibraryErrors);
     }
     Ok(result)
@@ -163,7 +185,7 @@ pub fn node_pin_layout_recipe_from_resolved<'a>(
     }
     declared_pin_layout_recipe(node.template, node.format_text_arguments, node.id)
 }
-pub(crate) fn declared_pin_layout_recipe(
+pub fn declared_pin_layout_recipe(
     template: NodeTemplate,
     arguments: usize,
     node_id: NodeId,

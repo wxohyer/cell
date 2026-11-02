@@ -13,7 +13,7 @@
 | P1/P2 不可变对象确认 | 完成 | `87a56099`，Native/IDB同源六项、N/M/故障/SDK/GUI |
 | 通用领域正文／精确依赖事务 | 完成 | `61194171`，原v4 ResourceTopology，中立Native/Web/安全/新PID |
 | G2 通用创建／正式 SDK 创建 | 限定阶段完成 | `e07d1fd3`；双SDK多callable、原失败副本、真实Web及同源GUI创建／Run4／未保存8／保存新PID续编均通过；原预算不变 |
-| G3 当前顺序／附属根／PinShape | 当前根子阶段完成；PinShape隔离实施 | 稳定NodeId链／附属根／反向定位／object-sequence费用、Native/Web及Main SDK已验；真实Reference回执调度红绿、新包GUI标题历史／运行／保存新PID完成；PinShape另片 |
+| G3 当前顺序／附属根／PinShape | 当前根与PinShape限定阶段完成 | PinShape1／descriptor7、Native旧调用方／Chrome／完整格式门、新包真实SDK文件导入／Pin与wire历史／Value2／保存新PID通过；600/700长history与D联合继续 |
 | G4 局部删除 | 未开始 | 消费G3根及反向引用，单删／批删／恢复全闭包 |
 | S2 回显／连续输入 | Main 输入限定片完成；慢盘联合门未关闭 | r17字段／ACK／EUI IME／Reference及应用wasm、新包GUI Esc恢复Run／接线SDK20／保存新PID通过；真实系统IME／GUI ACK重叠／Web GUI未验；原声明profile整例FAIL单列，见阶段证据 |
 | S3-D 通用记录页骨干 | 隔离候选Native/Web各5项通过，未集成 | 完整验证资格与point/range分开，不信磁盘自报范围或root hash；尚未切换生产表示 |

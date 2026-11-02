@@ -1,0 +1,655 @@
+//! PinShape costs come from the actual target, resolved SignatureRecipe, cached
+//! Pin adjacency and exact attachment locators. No candidate/graph is built to
+//! discover fees. The original caller owns the one cumulative budget.
+use super::super::node_indexes::AttachmentRef;
+use super::super::wire_state::{self, EdgeKey};
+use super::*;
+use blueprint_definition::SignatureShape;
+use cell_project::ProjectDomainTypedActionUpperBound as Upper;
+use cell_semantics::{SemanticIdentity, SemanticName};
+fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
+    a.checked_add(b)
+        .ok_or_else(|| invalid("PinShape upper addition"))
+}
+fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
+    a.checked_mul(b)
+        .ok_or_else(|| invalid("PinShape upper multiplication"))
+}
+fn text(n: usize) -> Result<u64, ProjectCommandError> {
+    add(n as u64, 64)
+}
+fn tree<K, V>(n: usize) -> Result<u64, ProjectCommandError> {
+    if n == 0 {
+        return Ok(0);
+    }
+    mul(
+        1 + (n as u64 - 1) / 5,
+        (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64,
+    )
+}
+fn ref_native(reference: &SemanticRef) -> Result<u64, ProjectCommandError> {
+    let more = match &reference.identity {
+        SemanticIdentity::Persistent { .. } => 0,
+        SemanticIdentity::Runtime { local, .. } => text(local.len())?,
+        SemanticIdentity::DocumentPath { path, .. } => text(path.as_str().len())?,
+    };
+    sum(&[
+        size_of::<SemanticRef>() as u64,
+        128,
+        text(reference.kind.as_str().len())?,
+        more,
+    ])
+}
+fn value_native(value: &SemanticValue, depth: usize) -> Result<u64, ProjectCommandError> {
+    if depth > 64 {
+        return Err(invalid("PinShape request depth"));
+    }
+    let owned = match value {
+        SemanticValue::Null
+        | SemanticValue::Bool(_)
+        | SemanticValue::Integer(_)
+        | SemanticValue::Number(_) => 0,
+        SemanticValue::Text(v) => text(v.len())?,
+        SemanticValue::Reference(r) => ref_native(r)?,
+        SemanticValue::List(v) => {
+            let mut n = add(256, mul(v.len() as u64, size_of::<SemanticValue>() as u64)?)?;
+            for item in v {
+                n = add(n, value_native(item, depth + 1)?)?;
+            }
+            n
+        }
+        SemanticValue::Object(v) => {
+            let mut n = tree::<SemanticName, SemanticValue>(v.len())?;
+            for (k, item) in v {
+                n = add(
+                    n,
+                    add(text(k.as_str().len())?, value_native(item, depth + 1)?)?,
+                )?;
+            }
+            n
+        }
+    };
+    add(size_of::<SemanticValue>() as u64 + 64, owned)
+}
+fn request_native(request: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
+    let mut n = sum(&[
+        size_of::<SemanticActionRequest>() as u64,
+        256,
+        ref_native(&request.target)?,
+        text(request.operation.as_str().len())?,
+        tree::<SemanticName, SemanticValue>(request.arguments.len())?,
+    ])?;
+    for (k, v) in &request.arguments {
+        n = add(n, add(text(k.as_str().len())?, value_native(v, 0)?)?)?;
+    }
+    Ok(n)
+}
+fn combined(a: SignatureShape, b: SignatureShape) -> Result<SignatureShape, ProjectCommandError> {
+    Ok(SignatureShape {
+        pins: add(a.pins, b.pins)?,
+        inputs: add(a.inputs, b.inputs)?,
+        outputs: add(a.outputs, b.outputs)?,
+        id_bytes: add(a.id_bytes, b.id_bytes)?,
+        label_bytes: add(a.label_bytes, b.label_bytes)?,
+        generated_work: add(a.generated_work, b.generated_work)?,
+    })
+}
+fn supported(state: &Working, operation: &str) -> bool {
+    state.schema == PROGRAM_SCHEMA
+        && matches!(state.base.document, Document::Program(_))
+        && matches!(
+            operation,
+            "blueprint.property_set" | "blueprint.library_error_mode"
+        )
+}
+fn selection(state: &Working, property: Option<&str>) -> (u64, u64) {
+    match property {
+        Some("blueprint.collection_count" | "blueprint.arguments") | None => (0, 0),
+        Some(p) if crate::author_signature::signature_preserving_property(p) => (0, 0),
+        Some("blueprint.comparison" | "blueprint.conversion_type") => (32768, 32768),
+        _ => state
+            .signature_metrics
+            .as_ref()
+            .map_or((0, 0), |s| s.selection_upper()),
+    }
+}
+fn typed_shapes<'a>(
+    state: &Working,
+    key: NodeKey,
+    request: &'a SemanticActionRequest,
+) -> Result<(SignatureShape, SignatureShape, Option<&'a str>), ProjectCommandError> {
+    let node = &state
+        .node_tables
+        .get(&key.0)
+        .and_then(|m| m.get(&key.1))
+        .ok_or_else(|| invalid("PinShape fee target missing"))?
+        .node;
+    let cache = state
+        .signature_metrics
+        .as_ref()
+        .ok_or_else(|| invalid("PinShape fee signature source missing"))?;
+    if !cache.matches_base(&state.base) {
+        return Err(invalid("PinShape fee source scope changed"));
+    }
+    let old = cache
+        .shape(key.0, node.as_ref().into())
+        .map_err(|e| invalid(e.to_string()))?;
+    if request.operation.as_str() == "blueprint.library_error_mode" {
+        let mode = crate::library_error_authoring::parse_error_mode(
+            crate::project_adapter::argument(request, "blueprint.error_mode")?,
+        )?;
+        return Ok((
+            old,
+            cache
+                .mode_shape(node, mode)
+                .map_err(|e| invalid(e.to_string()))?,
+            None,
+        ));
+    }
+    let property = crate::project_adapter::argument_text(request, "blueprint.property_name")?;
+    let projected = crate::author_signature::project_signature_property(
+        node,
+        property,
+        crate::project_adapter::argument(request, "blueprint.property_value")?,
+    )?;
+    let new = cache
+        .shape(key.0, projected.view(node.as_ref().into()))
+        .map_err(|e| invalid(e.to_string()))?;
+    Ok((old, new, Some(property)))
+}
+#[derive(Default)]
+struct Closure {
+    edges: usize,
+    routes: usize,
+    route_native: u64,
+    route_wire: u64,
+    groups: usize,
+    group_entries: usize,
+    group_native: u64,
+    group_wire: u64,
+}
+fn current_closure(state: &Working, key: NodeKey) -> Result<Closure, ProjectCommandError> {
+    let node = &state
+        .node_tables
+        .get(&key.0)
+        .and_then(|m| m.get(&key.1))
+        .ok_or_else(|| invalid("PinShape current fee node missing"))?
+        .node;
+    let wires = state
+        .wires
+        .as_ref()
+        .ok_or_else(|| invalid("PinShape current fee wires missing"))?
+        .graph(key.0);
+    let mut c = Closure::default();
+    for pin in &node.pins {
+        for map in [&wires.incoming, &wires.outgoing] {
+            if let Some(a) = map.get(&(node.id, *pin)) {
+                c.edges = c
+                    .edges
+                    .checked_add(a.edges.len())
+                    .ok_or_else(|| invalid("PinShape degree upper overflow"))?;
+                c.routes = c
+                    .routes
+                    .checked_add(a.route_count)
+                    .ok_or_else(|| invalid("PinShape route upper overflow"))?;
+                c.route_native = add(c.route_native, a.route_native_bytes)?;
+                c.route_wire = add(c.route_wire, a.route_encoded_bytes as u64)?;
+            }
+        }
+    }
+    if let Some(refs) = state.current_members.references.node_refs(key) {
+        let mut previous = None;
+        refs.try_visit_borrowed(|r, _| -> Result<(), ProjectCommandError> {
+            if let AttachmentRef::GroupPin(group, _) = r {
+                if previous != Some(*group) {
+                    previous = Some(*group);
+                    let pins = state
+                        .current_members
+                        .group_pins(key.0)
+                        .get(group)
+                        .ok_or_else(|| invalid("PinShape fee group row locator differs"))?;
+                    c.groups = c
+                        .groups
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("PinShape group count overflow"))?;
+                    c.group_entries = c
+                        .group_entries
+                        .checked_add(pins.len())
+                        .ok_or_else(|| invalid("PinShape group entries overflow"))?;
+                    // A GroupPin is two inline typed IDs. Clone keeps len, not
+                    // incoming capacity; the metadata/serde forms have their
+                    // separately closed sparse BTree/Vec allowance below.
+                    c.group_native = add(
+                        c.group_native,
+                        add(
+                            256,
+                            mul(
+                                pins.len() as u64,
+                                (size_of::<blueprint_definition::GroupPin>() * 4 + 256) as u64,
+                            )?,
+                        )?,
+                    )?;
+                    c.group_wire = add(
+                        c.group_wire,
+                        add(4, mul(pins.len() as u64, 2 * (43 + 16) + 64)?)?,
+                    )?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(c)
+}
+fn shape_rows(
+    state: &Working,
+    shape: SignatureShape,
+) -> Result<(u64, u64, u64, u64), ProjectCommandError> {
+    let env = state
+        .base
+        .environment
+        .as_ref()
+        .ok_or_else(|| invalid("PinShape row environment missing"))?;
+    let (node, pin, doc) = property_growth::context(state)?;
+    let rows = env
+        .pin_schema()
+        .signature_direction_upper(
+            shape.pins,
+            shape.inputs,
+            shape.outputs,
+            shape.id_bytes,
+            add(shape.label_bytes, shape.id_bytes)?,
+            node,
+            pin,
+            doc,
+        )
+        .map_err(invalid)?;
+    let author = env
+        .pin_definition_schema()
+        .author_upper(shape.pins, shape.id_bytes, shape.label_bytes)
+        .map_err(invalid)?;
+    let json = env
+        .pin_definition_schema()
+        .json_upper(shape.pins, shape.id_bytes, shape.label_bytes)
+        .map_err(invalid)?;
+    Ok((rows.native_bytes, rows.work_units, author, json))
+}
+fn upper(
+    state: &Working,
+    key: NodeKey,
+    shape: SignatureShape,
+    wire: u64,
+    request: u64,
+    incoming: u64,
+    mut c: Closure,
+    reverse: bool,
+    selector: (u64, u64),
+) -> Result<Upper, ProjectCommandError> {
+    let (pin_rows, row_work, pin_author, pin_json) = shape_rows(state, shape)?;
+    let indexes = state.indexes();
+    let raw = indexes
+        .node_payload(key)
+        .ok_or_else(|| invalid("PinShape target fee missing"))?;
+    let source = indexes
+        .record_metrics(key)
+        .ok_or_else(|| invalid("PinShape target row fee missing"))?;
+    let node_row = sum(&[
+        source.projection.body_native as u64,
+        source.projection.geometry_native as u64,
+        request,
+        pin_author,
+        8192,
+    ])?;
+    let pins = usize::try_from(shape.pins).map_err(|_| invalid("PinShape fee Pin width"))?;
+    let mut paths = state
+        .node_tables
+        .get(&key.0)
+        .unwrap()
+        .replace_upper(&key.1)
+        .map_err(|_| invalid("PinShape member fee source"))?;
+    for part in [
+        state
+            .node_tables
+            .replace_value_upper(&key.0)
+            .map_err(|_| invalid("PinShape graph fee source"))?,
+        wire_state::map_edit_upper(&state.changed_nodes, 1)?,
+        state
+            .wires
+            .as_ref()
+            .unwrap()
+            .graph(key.0)
+            .patch_paths_upper(c.edges, c.routes, 0, reverse)?,
+        state.wires.as_ref().unwrap().graph_path_upper(key.0)?,
+        state
+            .current_members
+            .group_pin_paths_upper(key.0, c.groups)?,
+        state.current_members.references.group_pin_paths_upper(
+            c.group_entries
+                .checked_mul(2)
+                .ok_or_else(|| invalid("PinShape reverse path count"))?,
+        )?,
+        indexes.reference_paths_upper(
+            c.edges
+                .checked_add(c.routes)
+                .and_then(|n| n.checked_mul(2))
+                .and_then(|n| n.checked_add(c.group_entries * 2))
+                .ok_or_else(|| invalid("PinShape reference path count"))?,
+        )?,
+    ] {
+        paths = paths
+            .checked_add(part)
+            .map_err(|_| invalid("PinShape combined COW path overflow"))?;
+    }
+    let identity = indexes.existing_field_paths_upper(pins)?;
+    let body = sum(&[raw, mul(request, 2)?, pin_author, incoming, 8192])?;
+    let codec = sum(&[
+        mul(wire, 16)?,
+        incoming,
+        pin_json,
+        mul(c.group_wire, 4)?,
+        mul(c.route_wire, 4)?,
+        body,
+        32768,
+    ])?;
+    let closure = sum(&[
+        mul(c.edges as u64, 1024)?,
+        mul(c.groups as u64, 512)?,
+        c.group_native,
+        c.route_native,
+    ])?;
+    let native = sum(&[
+        mul(body, 8)?,
+        mul(node_row, 8)?,
+        mul(pin_rows, 8)?,
+        mul(codec, 4)?,
+        mul(closure, 8)?,
+        mul(selector.0, 3)?,
+        mul(paths.staged_shallow_bytes, 4)?,
+        mul(identity, 4)?,
+    ])?;
+    let references = state
+        .current_members
+        .references
+        .group_pin_lookup_work(c.group_entries as u64)?;
+    let pair_sort = add(shape.pins, c.edges as u64 * 4)?;
+    let levels = u64::from(u64::BITS - pair_sort.saturating_add(1).leading_zeros());
+    let sort = mul(mul(pair_sort, levels + 1)?, 1024)?;
+    let square = mul(mul(shape.pins, shape.pins)?, 128)?;
+    let source_work = state
+        .signature_metrics
+        .as_ref()
+        .unwrap()
+        .library_creation_source_native();
+    Ok(Upper {
+        work_units: sum(&[
+            mul(native, 3)?,
+            mul(row_work, 8)?,
+            mul(selector.1, 4)?,
+            mul(source_work, 8)?,
+            square,
+            sort,
+            references,
+            mul(shape.generated_work, 64)?,
+        ])?,
+        staged_bytes: native,
+        resident_bytes: native,
+    })
+}
+pub(super) fn prepare(
+    state: &Working,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<Option<Upper>, ProjectCommandError> {
+    if !supported(state, request.operation.as_str()) {
+        return Ok(None);
+    }
+    let key =
+        ref_key(&request.target).ok_or_else(|| invalid("PinShape fee complete target missing"))?;
+    let (a, b, property) = typed_shapes(state, key, request)?;
+    Ok(Some(upper(
+        state,
+        key,
+        combined(a, b)?,
+        wire,
+        request_native(request)?,
+        0,
+        if property.is_some_and(crate::author_signature::signature_preserving_property) {
+            Closure::default()
+        } else {
+            current_closure(state, key)?
+        },
+        false,
+        selection(state, property),
+    )?))
+}
+
+fn library_header_shape(
+    state: &Working,
+    raw: &serde_json::Value,
+    mode: Option<LibraryErrorMode>,
+) -> Result<SignatureShape, ProjectCommandError> {
+    let p = raw
+        .get("property")
+        .and_then(|p| p.get("value"))
+        .ok_or_else(|| invalid("PinShape library source header"))?;
+    let import = p
+        .get("import")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("PinShape library import header"))?
+        .parse::<blueprint_definition::LibraryImportId>()
+        .map_err(|_| invalid("PinShape library import identity"))?;
+    let function = p
+        .get("function_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("PinShape library function header"))?;
+    let mode = match mode {
+        Some(mode) => mode,
+        None => match p.get("error_mode") {
+            // Match LibraryCallProperty's current serde default/skip policy.
+            // Only absence means default; explicit null/other types stay invalid.
+            None => LibraryErrorMode::Propagate,
+            Some(serde_json::Value::String(mode)) if mode == "propagate" => {
+                LibraryErrorMode::Propagate
+            }
+            Some(serde_json::Value::String(mode)) if mode == "capture_business" => {
+                LibraryErrorMode::CaptureBusiness
+            }
+            _ => return Err(invalid("PinShape library mode header")),
+        },
+    };
+    state
+        .signature_metrics
+        .as_ref()
+        .ok_or_else(|| invalid("PinShape library signature source"))?
+        .library_shape_key(import, function, mode)
+        .map_err(|e| invalid(e.to_string()))
+}
+fn wire_shapes<'a>(
+    state: &Working,
+    key: NodeKey,
+    request: &'a serde_json::Value,
+    before: &serde_json::Value,
+) -> Result<(SignatureShape, SignatureShape, Option<&'a str>), ProjectCommandError> {
+    let current = &state
+        .node_tables
+        .get(&key.0)
+        .and_then(|m| m.get(&key.1))
+        .ok_or_else(|| invalid("PinShape current source missing"))?
+        .node;
+    let operation = request
+        .get("operation")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("PinShape request operation"))?;
+    let cache = state
+        .signature_metrics
+        .as_ref()
+        .ok_or_else(|| invalid("PinShape current signature source"))?;
+    if !cache.matches_base(&state.base) {
+        return Err(invalid("PinShape signature scope changed"));
+    }
+    if operation == "blueprint.library_error_mode" {
+        let mode = match request
+            .get("arguments")
+            .and_then(|a| a.get("blueprint.error_mode"))
+            .and_then(|v| v.get("value"))
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("propagate") => LibraryErrorMode::Propagate,
+            Some("capture_business") => LibraryErrorMode::CaptureBusiness,
+            _ => return Err(invalid("PinShape requested mode")),
+        };
+        return Ok((
+            library_header_shape(state, before, None)?,
+            library_header_shape(state, before, Some(mode))?,
+            None,
+        ));
+    }
+    let property = request
+        .get("arguments")
+        .and_then(|a| a.get("blueprint.property_name"))
+        .and_then(|v| v.get("value"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("PinShape property header"))?;
+    let value = request
+        .get("arguments")
+        .and_then(|a| a.get("blueprint.property_value"))
+        .ok_or_else(|| invalid("PinShape property value header"))?;
+    if !current.template.has_dynamic_signature() {
+        let arguments = before
+            .get("format_text_arguments")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| invalid("PinShape static layout header"))?;
+        let a = cache
+            .static_shape(key.1, current.template, arguments)
+            .map_err(|e| invalid(e.to_string()))?;
+        let after = if property == "blueprint.arguments" {
+            let raw = value
+                .get("value")
+                .and_then(serde_json::Value::as_f64)
+                .ok_or_else(|| invalid("PinShape argument count"))?;
+            if !raw.is_finite() || raw.fract() != 0. || !(1.0..=8.0).contains(&raw) {
+                return Err(invalid("PinShape argument count"));
+            }
+            raw as usize
+        } else {
+            arguments
+        };
+        return Ok((
+            a,
+            cache
+                .static_shape(key.1, current.template, after)
+                .map_err(|e| invalid(e.to_string()))?,
+            Some(property),
+        ));
+    }
+    if matches!(current.property, NodeProperty::LibraryCall(_))
+        && crate::author_signature::signature_preserving_property(property)
+    {
+        let a = library_header_shape(state, before, None)?;
+        return Ok((a, a, Some(property)));
+    }
+    crate::author_signature::with_wire_signature_views(before, property, value, |a, b| {
+        Ok((
+            cache.shape(key.0, a).map_err(|e| invalid(e.to_string()))?,
+            cache.shape(key.0, b).map_err(|e| invalid(e.to_string()))?,
+            Some(property),
+        ))
+    })?
+    .ok_or_else(|| invalid("PinShape signature projection unavailable"))
+}
+pub(super) fn transition(
+    state: &Working,
+    value: &serde_json::Value,
+    wire: u64,
+    reverse: bool,
+) -> Result<Option<Upper>, ProjectCommandError> {
+    let Some(p) = value.get("pin_shape") else {
+        return Ok(None);
+    };
+    let request = p
+        .get("request")
+        .ok_or_else(|| invalid("PinShape request missing"))?;
+    let operation = request
+        .get("operation")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("PinShape operation missing"))?;
+    if !supported(state, operation) {
+        return Err(invalid("PinShape source is not current Program"));
+    }
+    let key = request
+        .get("target")
+        .and_then(value_key)
+        .ok_or_else(|| invalid("PinShape replay target header"))?;
+    let before = p
+        .get("before")
+        .and_then(|v| v.get("node"))
+        .ok_or_else(|| invalid("PinShape original node header"))?;
+    let (a, b, property) = wire_shapes(state, key, request, before)?;
+    let mut c = if property.is_some_and(crate::author_signature::signature_preserving_property) {
+        Closure::default()
+    } else {
+        current_closure(state, key)?
+    };
+    if let Some(removal) = p.get("removal") {
+        let rows = removal
+            .get("runs")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| invalid("PinShape removal runs header"))?;
+        for row in rows {
+            let count = row
+                .get("edges")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            c.edges = c
+                .edges
+                .checked_add(count)
+                .ok_or_else(|| invalid("PinShape replay degree upper"))?;
+        }
+        c.routes = c
+            .routes
+            .checked_add(
+                removal
+                    .get("routes")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len),
+            )
+            .ok_or_else(|| invalid("PinShape replay route count"))?;
+    }
+    let groups = p
+        .get("group_pins")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| invalid("PinShape group rows header"))?;
+    c.groups = c
+        .groups
+        .checked_add(groups.len())
+        .ok_or_else(|| invalid("PinShape replay group count"))?;
+    for row in groups {
+        for side in ["before", "after"] {
+            let count = row
+                .get(side)
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            c.group_entries = c
+                .group_entries
+                .checked_add(count)
+                .ok_or_else(|| invalid("PinShape replay group entries"))?;
+        }
+    }
+    // The original Value already owns input bytes. Native sizing borrows it;
+    // it cannot omit hostile old layouts/routes/labels just because current is small.
+    let incoming = native(value, true)?;
+    let mut upper = upper(
+        state,
+        key,
+        combined(a, b)?,
+        wire,
+        native(request, true)?,
+        incoming,
+        c,
+        reverse,
+        selection(state, property),
+    )?;
+    upper.staged_bytes = add(upper.staged_bytes, mul(incoming, 4)?)?;
+    upper.resident_bytes = add(upper.resident_bytes, mul(incoming, 4)?)?;
+    Ok(Some(upper))
+}

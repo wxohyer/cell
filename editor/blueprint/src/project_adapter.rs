@@ -424,9 +424,12 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             ));
         }
         if delta.get("property_topology").is_some() {
-            crate::program_adapter::incremental::property_topology::validate_persisted(
-                asset, delta,
-            )?;
+            return Err(invalid_request(
+                "PropertyTopology is not a current Program delta",
+            ));
+        }
+        if delta.get("pin_shape").is_some() {
+            crate::program_adapter::incremental::pin_shape::validate_persisted(asset, delta)?;
         } else if delta.get("wire_patch").is_some() {
             crate::program_adapter::incremental::wire_patch::validate_persisted(asset, delta)?;
         } else if delta.get("node_insert").is_some() {
@@ -440,6 +443,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                     "standalone topology wire variant is not current",
                 ));
             }
+            if delta
+                .get("edit")
+                .and_then(|e| e.get("field"))
+                .and_then(serde_json::Value::as_str)
+                == Some("LibraryErrorMode")
+            {
+                return Err(invalid_request("Program mode changes require PinShape1"));
+            }
             crate::validate_persisted_blueprint_delta(asset, delta)?;
         }
         Ok(&[])
@@ -450,7 +461,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 6,
+            delta_version: 7,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.library_call_create",
@@ -461,6 +472,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
                 "blueprint.pin_connect",
                 "blueprint.pin_disconnect",
                 "blueprint.property_set",
+                "blueprint.library_error_mode",
             ],
             max_body_bytes: 32 * 1024 * 1024,
             max_delta_bytes: 4 * 1024 * 1024,

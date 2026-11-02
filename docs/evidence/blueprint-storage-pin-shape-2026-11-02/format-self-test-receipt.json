@@ -1,0 +1,22 @@
+{
+  "collected_utc": "2026-11-01T23:31:02.549598+00:00",
+  "command": "TMPDIR=<task>/main-integration/tmp PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_format_baseline.py --self-test",
+  "original_agent_session": 16038,
+  "original_pid": 2772,
+  "actual_exit_code": 0,
+  "restarted": false,
+  "source_files_changed_during_collection": false,
+  "frozen_paths_verified": 41,
+  "log": "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-pinshape-20261102/main-integration/format-final-self-test.log",
+  "log_sha256": "fad7f5a858feb268439c054441c9b6bab8ff69455f73cea33c40743b47f8494b",
+  "footer": "Current Cell baseline verified: 140 format families, 119 envelope/codec header types; schema identity, current version and automation inventory agree.",
+  "explicit_binding_tests": 12,
+  "enum_parameter_tests": 41,
+  "registry_negative_checks": 43,
+  "pinshape_source_negative_checks": 22,
+  "reference4_source_negative_checks": 18,
+  "reference4_registry_negative_checks": 4,
+  "new_exact_import_negative_checks": 4,
+  "result": "PASS",
+  "cargo_run": false
+}

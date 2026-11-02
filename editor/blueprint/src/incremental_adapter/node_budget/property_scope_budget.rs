@@ -191,54 +191,6 @@ fn upper(
     })
 }
 
-pub(super) fn upper_prepare(
-    state: &Working,
-    request_wire: u64,
-    request_native: u64,
-    final_pin_count: u64,
-    scope_author_bytes: u64,
-    scope_wire_bytes: u64,
-) -> Result<ScopeUpper, ProjectCommandError> {
-    let members = state
-        .base
-        .create_profiles
-        .0
-        .as_ref()
-        .ok_or_else(|| invalid("property scope Program profile missing"))?
-        .scope;
-    let nodes = state.indexes().live_count() as u64;
-    let edges = state.wires.as_ref().map_or(0, |w| w.edge_count()) as u64;
-    let pins = sum(&[state.indexes().live_pin_count() as u64, final_pin_count])?;
-    // 原 root 的公开 native counter 已覆盖 before image 与旧 target；新增
-    // target 内容由同一次请求的 PinGrowth 投影单独供给，不扫描作者正文。
-    // 大目标/大局部delta也会fallback到本producer，fresh=0不能免除请求的
-    // 非Pin作者值增长；沿用现闭集请求到作者DTO的四份native转换口径。
-    let clone_native = sum(&[
-        state.retained_native,
-        scope_author_bytes,
-        mul(4, request_native)?,
-    ])?;
-    let canonical = sum(&[
-        state.encoded_upper_bound as u64,
-        mul(6, request_wire)?,
-        scope_wire_bytes,
-    ])?;
-    upper(
-        Counts {
-            before_nodes: nodes,
-            after_nodes: nodes,
-            pins,
-            before_edges: edges,
-            after_edges: edges,
-            routes: edges, // 正式作者 route 唯一对应现有 edge。
-            members,
-        },
-        clone_native,
-        canonical,
-        2,
-    )
-}
-
 // GraphData/NodeData/GraphPresentation 的 derive decoder 接受 struct sequence；
 // 缺省 presentation/map 也合法。只借用原 Value，绝不先反序列化后再收费。
 pub(super) fn field<'a>(
@@ -394,42 +346,6 @@ fn canonical_image_upper(value: &serde_json::Value) -> Result<u64, ProjectComman
         mul(s.containers, defaults)?,
     ])
 }
-pub(super) fn upper_transition(
-    delta: &serde_json::Value,
-) -> Result<ScopeUpper, ProjectCommandError> {
-    let patch = delta
-        .get("property_topology")
-        .ok_or_else(|| invalid("property scope patch missing"))?;
-    let before = patch
-        .get("before")
-        .ok_or_else(|| invalid("property scope before missing"))?;
-    let after = patch
-        .get("after")
-        .ok_or_else(|| invalid("property scope after missing"))?;
-    let mut c = image_counts(before)?;
-    let a = image_counts(after)?;
-    c.after_nodes = a.before_nodes;
-    c.after_edges = a.before_edges;
-    // expected 的 target 可以来自 after；按最大目标 node 预付，无法规范解析
-    // 的Ref/ID不允许把费用降为零。余图保留before，故无需平方整个payload。
-    let after_data = &after["data"];
-    let mut target_native = 0;
-    let mut target_pins = 0;
-    let mut target_canonical = 0;
-    for node in array(field(after_data, "nodes", 0)) {
-        target_native = target_native.max(native(node, true)?);
-        target_canonical = target_canonical.max(canonical_image_upper(node)?);
-        target_pins = target_pins.max(array(field(node, "pins", 6)).len() as u64);
-    }
-    c.pins = sum(&[c.pins, target_pins])?;
-    let clone_native = sum(&[native(before, true)?, target_native])?;
-    let canonical = canonical_image_upper(before)?
-        .checked_add(target_canonical)
-        .ok_or_else(|| invalid("property scope canonical growth overflow"))?
-        .max(canonical_image_upper(after)?);
-    upper(c, clone_native, canonical, 3)
-}
-
 /// fee-only 借用入口；不验证身份、不授予执行权限。
 pub(super) fn graph_nodes(data: &serde_json::Value) -> &[serde_json::Value] {
     array(field(data, "nodes", 0))

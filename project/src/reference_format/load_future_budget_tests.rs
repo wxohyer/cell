@@ -194,20 +194,88 @@ fn actual_native_entry_future_separates_domain_full_state() {
     ) -> usize {
         size_of::<F>() + size_of::<Pin<Box<F>>>()
     }
+    fn archive<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a mut super::Images<'a, S>,
+            &'a super::ObjectRef,
+            &'a db::ResourceCatalog,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    fn exact<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a mut super::Images<'a, S>,
+            &'a super::ObjectRef,
+            super::ImageId,
+            db::AssetId,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    fn source<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a S,
+            &'a super::ObjectBatch,
+            db::ProjectId,
+            &'a super::FrozenResourceSource,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    fn folders<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a S,
+            db::ProjectId,
+            Option<&'a super::ObjectRef>,
+            &'a db::ResourceCatalog,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
+    // 525260d measured ordinary = 14,072 B after isolating SavedSelection.
+    // Observe the next actual layout without inventing a lower admission cap.
     let ordinary = entry(super::Images::<Native>::entry);
     let retained = entry(super::Images::<Native>::try_reuse_entry);
     let domain_full = full(super::Images::<Native>::domain_full_entry);
     let saved_selection = saved(super::Images::<Native>::saved_entry);
+    let archive = archive(super::Images::<Native>::hydrate_archive);
+    let exact = exact(super::Images::<Native>::get_exact);
+    let source = source(super::save_witness::verify_resource_source::<Native>);
+    let folders = folders(super::read_folders::<Native>);
     println!("actual Native ordinary Images::entry Future plus Pin<Box>: {ordinary} bytes");
     println!(
         "actual Native retained Images::try_reuse_entry Future plus Pin<Box>: {retained} bytes"
     );
     println!("actual Native DomainFull child Future plus Pin<Box>: {domain_full} bytes");
     println!("actual Native SavedSelection child Future plus Pin<Box>: {saved_selection} bytes");
+    println!("actual Native hydrate_archive child Future plus Pin<Box>: {archive} bytes");
+    println!("actual Native get_exact child Future plus Pin<Box>: {exact} bytes");
+    println!("actual Native verify_resource_source child Future plus Pin<Box>: {source} bytes");
+    println!("actual Native read_folders child Future plus Pin<Box>: {folders} bytes");
+    for (name, bytes) in [
+        ("Effect", size_of::<super::Effect>()),
+        ("Entry", size_of::<super::Entry>()),
+        ("RequestData", size_of::<super::RequestData>()),
+        ("StoredEntry", size_of::<super::StoredEntry>()),
+        ("ObjectRef", size_of::<super::ObjectRef>()),
+        (
+            "ProjectSessionEditRequest",
+            size_of::<crate::ProjectSessionEditRequest>(),
+        ),
+    ] {
+        println!("actual Native {name} value: {bytes} bytes");
+    }
     assert!(ordinary > size_of::<Pin<Box<()>>>());
     assert!(retained > size_of::<Pin<Box<()>>>());
     assert!(domain_full > size_of::<Pin<Box<()>>>());
     assert!(saved_selection > size_of::<Pin<Box<()>>>());
+    assert!(archive > size_of::<Pin<Box<()>>>());
+    assert!(source > size_of::<Pin<Box<()>>>());
     assert!(
         ordinary < 24_104,
         "ordinary entry must not retain the measured Full-sized state: {ordinary}"
@@ -216,7 +284,9 @@ fn actual_native_entry_future_separates_domain_full_state() {
         ordinary <= 32 * 1024
             && retained <= 32 * 1024
             && domain_full <= 32 * 1024
-            && saved_selection <= 32 * 1024,
+            && saved_selection <= 32 * 1024
+            && archive <= 32 * 1024
+            && source <= 32 * 1024,
         "all actual production future containers retain the original 32 KiB gate"
     );
 }

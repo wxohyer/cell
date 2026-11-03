@@ -399,6 +399,27 @@ fn absent_typed_keeps_real_witness_and_cannot_be_spoofed_into_saved_present_tag(
                 ..
             }
         ));
+        {
+            let expected_author = f.author(born).await;
+            // This fresh ReadOnly session has no prior Images or warm source.
+            let cold = full_readonly(&f.root).await.unwrap();
+            let actual_author = cold.read_domain_document(&f.principal, born).await.unwrap();
+            assert_eq!(
+                actual_author.bytes.materialize(MAX as usize).unwrap(),
+                expected_author.bytes.materialize(MAX as usize).unwrap(),
+                "cold SavedAbsent preserves complete author bytes"
+            );
+            assert_eq!(actual_author.revision, expected_author.revision);
+            assert_eq!(actual_author.dirty, expected_author.dirty);
+            assert!(actual_author.dirty, "unpublished author remains unsaved");
+            assert_eq!(cold.state.catalog, f.session.state.catalog);
+            assert!(cold.state.catalog.assets[&born].current_revision.is_none());
+            let runtime = cold.reference.as_ref().unwrap();
+            assert!(!runtime.selections.contains_key(&born));
+            assert!(!runtime.physical_selections.contains_key(&born));
+            assert_eq!(cold.edit_cursor(), f.session.edit_cursor());
+            assert_eq!(cold.history_state(), f.session.history_state());
+        }
         let next = f.request(born, 2).await;
         let task = f.session.capture_reference_resource_task(&next).unwrap();
         let mut absent = task.run(&f.session.storage).await;

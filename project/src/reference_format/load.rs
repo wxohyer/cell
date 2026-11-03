@@ -1126,13 +1126,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                     let source = original_source
                         .as_ref()
                         .ok_or_else(|| invalid("Absent domain needs complete original source"))?;
-                    let tables = save_witness::verify_resource_source(
-                        self.storage,
-                        &ObjectBatch::default(),
-                        self.project,
-                        source,
-                        b,
-                    )
+                    let pending = ObjectBatch::default();
+                    let tables = boxed_cold_state_future(b, |b| {
+                        save_witness::verify_resource_source(
+                            self.storage,
+                            &pending,
+                            self.project,
+                            source,
+                            b,
+                        )
+                    })?
                     .await?;
                     require(
                         source.header.cursor == original.expected
@@ -1146,15 +1149,19 @@ impl<S: AsyncStorage> Images<'_, S> {
                             }),
                         "domain original complete SavedAbsent proof",
                     )?;
-                    self.hydrate_archive(&source.header.archive, tables.catalog.as_ref(), b)
-                        .await?;
+                    boxed_cold_state_future(b, |b| {
+                        self.hydrate_archive(&source.header.archive, tables.catalog.as_ref(), b)
+                    })?
+                    .await?;
                     let selected = crate::history::reference_resources::project_resource_metadata(
                         tables.catalog.as_ref(),
                         tables.selected_catalog.as_ref(),
                         b,
                     )?;
-                    self.hydrate_archive(&source.header.selected_archive, selected.as_ref(), b)
-                        .await?;
+                    boxed_cold_state_future(b, |b| {
+                        self.hydrate_archive(&source.header.selected_archive, selected.as_ref(), b)
+                    })?
+                    .await?;
                 }
                 let value: serde_json::Value =
                     codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
@@ -1412,9 +1419,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     &original_catalog,
                     b,
                 )?;
-                let (_, tombstones) = self
-                    .hydrate_archive(before_archive, &original_catalog, b)
-                    .await?;
+                let (_, tombstones) = boxed_cold_state_future(b, |b| {
+                    self.hydrate_archive(before_archive, &original_catalog, b)
+                })?
+                .await?;
                 let original_settings: db::ProjectSettings = codec::read(
                     self.storage,
                     before_settings,
@@ -1524,9 +1532,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )?;
                 let old_value = Arc::new(old_catalog.clone());
-                let (_, tombstones) = self
-                    .hydrate_archive(before_archive, &old_catalog, b)
-                    .await?;
+                let (_, tombstones) = boxed_cold_state_future(b, |b| {
+                    self.hydrate_archive(before_archive, &old_catalog, b)
+                })?
+                .await?;
                 let original_settings: db::ProjectSettings = codec::read(
                     self.storage,
                     before_settings,
@@ -1657,9 +1666,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .await?;
-                let (_, tombstones) = self
-                    .hydrate_archive(before_archive, &old_catalog, b)
-                    .await?;
+                let (_, tombstones) = boxed_cold_state_future(b, |b| {
+                    self.hydrate_archive(before_archive, &old_catalog, b)
+                })?
+                .await?;
                 let source = ProjectResourceState {
                     catalog: old_catalog,
                     folders: original_directories.folders,

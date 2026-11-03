@@ -105,11 +105,20 @@ Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并
 完整 Work／Stage／Resident 预付和 32 KiB 上限不变。SavedSelection 的重放子任务也
 使用这个受控容器，只在实际执行该分支时构造，普通 Domain 任务不再内嵌其异步状态。
 子任务仍先预付全部容器费用，再执行原完整保存证明；没有新增作业额度。
+Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创建受控子任务，保留
+原参数、来源与验证顺序，以及全部 Work／Stage／Resident 预付和 32 KiB 容器上限。
 上述计费节省不等同于 RSS，
 不减少鲜读验证、重置预算、删减历史或改变恢复结果。定向验证见
 [Image 库存测试](src/reference_format/load_image_inventory_tests.rs)、
 [Saved baseline 测试](src/reference_format/load_saved_baseline_tests.rs)及
 [冷 future 门](src/reference_format/load_future_budget_tests.rs)。
+
+[冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
+列表下限为 117 项：SemanticName 3、Blueprint 40、Core 74。Core 包含四个独立的
+Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
+先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
+证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
+这里记录门禁范围，同提交 CI 收据才证明通过。
 
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
